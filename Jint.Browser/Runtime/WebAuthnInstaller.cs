@@ -49,7 +49,7 @@ internal static class WebAuthnInstaller
             return;
         }
 
-        var bridge = new ClrFunction(engine, "webauthn", (_, arguments) => Bridge(runtime, arguments));
+        var bridge = ClrFunction.CreateBuiltIn(engine, "webauthn", (_, arguments) => Bridge(runtime, arguments));
         install.Call(JsValue.Undefined, bridge);
     }
 

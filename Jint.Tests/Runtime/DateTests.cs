@@ -163,19 +163,25 @@ public class DateTests
         engine.Evaluate("new Date(2022,1,1)").ToString().Should().Be(expected);
     }
 
-    [Test]
-    public void ToStringUsesDaylightNameWhenInDst()
+    /// <summary>
+    /// New York's zone. .NET Framework knows it only under the name that Windows gives it.
+    /// </summary>
+    private static TimeZoneInfo EasternTimeZone()
     {
-        TimeZoneInfo timeZoneInfo;
         try
         {
-            timeZoneInfo = TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time");
+            return TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time");
         }
         catch (TimeZoneNotFoundException)
         {
-            timeZoneInfo = TimeZoneInfo.FindSystemTimeZoneById("America/New_York");
+            return TimeZoneInfo.FindSystemTimeZoneById("America/New_York");
         }
+    }
 
+    [Test]
+    public void ToStringUsesDaylightNameWhenInDst()
+    {
+        var timeZoneInfo = EasternTimeZone();
         var engine = new Engine(options => options.TimeZone = timeZoneInfo);
 
         // The zone's own names, which Windows gives in the OS display language ("Eastern Summer Time" on an
@@ -193,16 +199,7 @@ public class DateTests
     [Test]
     public void ToLocaleStringUsesShortTimeZoneAbbreviation()
     {
-        TimeZoneInfo timeZoneInfo;
-        try
-        {
-            timeZoneInfo = TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time");
-        }
-        catch (TimeZoneNotFoundException)
-        {
-            timeZoneInfo = TimeZoneInfo.FindSystemTimeZoneById("America/New_York");
-        }
-
+        var timeZoneInfo = EasternTimeZone();
         var engine = new Engine(options => options.TimeZone = timeZoneInfo);
 
         const string script = """
@@ -622,6 +619,58 @@ public class DateTests
     }
 
     /// <summary>
+    /// https://tc39.es/ecma262/#sec-date-time-string-format: a time may follow a year or a year and month as
+    /// well as a full date, "24:00" is the end of a day, and an offset has any hour from 00 to 23. The time
+    /// value has whole milliseconds, and further digits don't round it up.
+    /// </summary>
+    [TestCase("2020T10:00Z", 1577872800000)]
+    [TestCase("2020-02T12:30Z", 1580560200000)]
+    [TestCase("+002020-02T12:30:15.250+02:00", 1580553015250)]
+    [TestCase("2020-01-01T24:00Z", 1577923200000)]
+    [TestCase("2020-12-31T24:00:00.000Z", 1609459200000)]
+    [TestCase("+012020-12-31T24:00:00Z", 317178979200000)]
+    [TestCase("1970-01-01T00:00+23:59", -86340000)]
+    [TestCase("1970-01-01T00:00-15:30", 55800000)]
+    [TestCase("1970-01-01T00:00:00.5Z", 500)]
+    [TestCase("1970-01-01T00:00:00.999999999Z", 999)]
+    public void ParseReadsTheWholeDateTimeStringFormat(string input, long expected)
+    {
+        _engine.Evaluate($"Date.parse('{input}')").AsNumber().Should().Be(expected);
+    }
+
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-date-time-string-format: an absent offset means local time when there is
+    /// a time, also after a year or a year and month.
+    /// </summary>
+    [TestCase("2020T10:00", "2020, 0, 1, 10")]
+    [TestCase("2020-07T10:00", "2020, 6, 1, 10")]
+    [TestCase("2020-07-31T24:00", "2020, 7, 1")]
+    [TestCase("+012020-07-01T10:00:00", "12020, 6, 1, 10")]
+    public void ParseReadsATimeWithoutAnOffsetAsLocalTime(string input, string components)
+    {
+        var engine = new Engine(options => options.TimeZone = EasternTimeZone());
+        engine.Evaluate($"Date.parse('{input}') === new Date({components}).getTime()").AsBoolean().Should().BeTrue();
+    }
+
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-date.parse: a value out of bounds makes the whole string invalid.
+    /// </summary>
+    [TestCase("2020-02-30T10:00Z")]
+    [TestCase("2019-02-29")]
+    [TestCase("2020-00-01")]
+    [TestCase("2020-01-01T24:00:00.001Z")]
+    [TestCase("2020-01-01T24:01Z")]
+    [TestCase("2020-01-01T25:00Z")]
+    [TestCase("2020-01-01T10:60Z")]
+    [TestCase("2020-01-01T10:00:60Z")]
+    [TestCase("2020-01-01T10:00+24:00")]
+    [TestCase("2020-01-01T10:00+10:60")]
+    public void ParseRejectsAValueOutOfBounds(string input)
+    {
+        double.IsNaN(_engine.Evaluate($"Date.parse('{input}')").AsNumber()).Should().BeTrue();
+    }
+
+    /// <summary>
     /// The round trip year 0 could not make, and its neighbour one millisecond below year 1.
     /// </summary>
     [Test]
@@ -661,7 +710,7 @@ public class DateTests
     [Test]
     public void ParseLeavesNonGrammarYearZeroFormsOnTheLooseParser()
     {
-        _engine.Evaluate("new Date(Date.parse('0000/01/01')).getUTCFullYear()").AsNumber().Should().Be(2000);
+        _engine.Evaluate("new Date(Date.parse('0000/01/01')).getFullYear()").AsNumber().Should().Be(2000);
     }
 
     [Test]
@@ -811,5 +860,95 @@ public class DateTests
         // The DateTime sentinels are finite, in-range time values and must keep reading back as numbers.
         DatePresentation.MinValue.ToJsValue().AsNumber().Should().Be(JsDate.Min);
         DatePresentation.MaxValue.ToJsValue().AsNumber().Should().Be(JsDate.Max);
+    }
+
+    [TestCase("12 Jan 2024 GMT+0530", "2024-01-11T18:30:00.000Z")]
+    [TestCase("12 Jan 2024 GMT-0800", "2024-01-12T08:00:00.000Z")]
+    [TestCase("Jan 12, 2024 UTC+05:30", "2024-01-11T18:30:00.000Z")]
+    [TestCase("Fri, 12 Jan 2024 00:00:00 GMT+0530", "2024-01-11T18:30:00.000Z")]
+    [TestCase("2024-01-12 gmt+0530", "2024-01-11T18:30:00.000Z")]
+    [TestCase("12 Jan 2024 GMT +0530", "2024-01-11T18:30:00.000Z")]
+    [TestCase("12 Jan 2024 10:00 UTC -8", "2024-01-12T18:00:00.000Z")]
+    [TestCase("Fri Jan 12 10:00:00 UTC +05:30 2024", "2024-01-12T04:30:00.000Z")]
+    public void ParsesAnOffsetThatFollowsGmtOrUtc(string date, string expected)
+    {
+        _engine.Evaluate($"new Date('{date}').toISOString()").AsString().Should().Be(expected);
+    }
+
+    /// <summary>
+    /// .NET reads no offset of more than 14 hours, so these were read as if there was none.
+    /// </summary>
+    [TestCase("12 Jan 2024 10:00 GMT+1530", "2024-01-11T18:30:00.000Z")]
+    [TestCase("12 Jan 2024 10:00:00.5 -23:59", "2024-01-13T09:59:00.500Z")]
+    [TestCase("12 Jan 2024 10:00 PM +1530", "2024-01-12T06:30:00.000Z")]
+    [TestCase("2024-1-12 10:00+15:30", "2024-01-11T18:30:00.000Z")]
+    public void ParsesAnOffsetOfMoreThan14Hours(string date, string expected)
+    {
+        _engine.Evaluate($"new Date('{date}').toISOString()").AsString().Should().Be(expected);
+    }
+
+    /// <summary>
+    /// .NET does not read these zones, and the MimeKit fallback, which does, had no year before 1969.
+    /// </summary>
+    [TestCase("26 May 1952 UTC", "1952-05-26T00:00:00.000Z")]
+    [TestCase("09/21/1951 UTC", "1951-09-21T00:00:00.000Z")]
+    [TestCase("Mon May 26 10:00:00 UTC 1952", "1952-05-26T10:00:00.000Z")]
+    [TestCase("26 May 1952 10:00 PST", "1952-05-26T18:00:00.000Z")]
+    public void ParsesADateBefore1969WithAZoneName(string date, string expected)
+    {
+        _engine.Evaluate($"new Date('{date}').toISOString()").AsString().Should().Be(expected);
+    }
+
+    /// <summary>
+    /// The format of asctime in C, which only the MimeKit fallback reads. It was UTC, but a date without a zone is local time.
+    /// </summary>
+    [TestCase("Fri May 26 10:00:00 1972", "1972-05-26T14:00:00.000Z")]
+    [TestCase("Fri Jan  7 10:00:00 1972", "1972-01-07T15:00:00.000Z")]
+    [TestCase("Fri May 26 10:00 PM 1972", "1972-05-27T02:00:00.000Z")]
+    [TestCase("Mon May 26 10:00:00 1952", "1952-05-26T14:00:00.000Z")]
+    [TestCase("Fri May 26 10:00:00 UTC 1972", "1972-05-26T10:00:00.000Z")]
+    [TestCase("26 May 1972 10:00:00 utc", "1972-05-26T10:00:00.000Z")]
+    [TestCase("26 May 1972 10:00:00 pst", "1972-05-26T18:00:00.000Z")]
+    [TestCase("Fri May 26 10:00:00 +0200 1972", "1972-05-26T08:00:00.000Z")]
+    public void ParsesADateWithTheYearLastAndNoZoneAsLocalTime(string date, string expected)
+    {
+        var engine = new Engine(options => options.TimeZone = EasternTimeZone());
+        engine.Evaluate($"new Date('{date}').toISOString()").AsString().Should().Be(expected);
+    }
+
+    /// <summary>
+    /// These were read as UTC, hours away from what they say. V8 has NaN for them too.
+    /// </summary>
+    [TestCase("Thu, 30 Jan 2020 08:00:00 JST")]
+    [TestCase("Thu, 30 Jan 2020 08:00:00 CEST")]
+    [TestCase("Thu Jan 30 08:00:00 CET 2020")]
+    [TestCase("2020-1-30 25:00")]
+    public void RejectsADateWithAZoneOrATimeItDoesNotKnow(string date)
+    {
+        double.IsNaN(_engine.Evaluate($"Date.parse('{date}')").AsNumber()).Should().BeTrue();
+    }
+
+    /// <summary>
+    /// The MimeKit fallback dropped a time with a fraction, and AM and PM.
+    /// </summary>
+    [TestCase("26 May 2024 02:37:30.123 UTC", "2024-05-26T02:37:30.123Z")]
+    [TestCase("26 May 2024 02:37:30.1239 EST", "2024-05-26T07:37:30.123Z")]
+    [TestCase("26 May 2024 02:37 PM UTC", "2024-05-26T14:37:00.000Z")]
+    [TestCase("26 May 2024 12:37am UTC", "2024-05-26T00:37:00.000Z")]
+    [TestCase("26 May 1952 12:37 PM EST", "1952-05-26T17:37:00.000Z")]
+    [TestCase("Sun May 26 02:37:30 PM UTC 2024", "2024-05-26T14:37:30.000Z")]
+    public void ParsesTheWholeTimeBeforeAZoneName(string date, string expected)
+    {
+        _engine.Evaluate($"new Date('{date}').toISOString()").AsString().Should().Be(expected);
+    }
+
+    /// <summary>
+    /// A host whose culture has the day first gets the same date as before: with UTC, the month is first in every culture.
+    /// </summary>
+    [Test]
+    public void TheCultureOfTheHostDoesNotTurnADateWithUtcAround()
+    {
+        var engine = new Engine(options => options.Culture = System.Globalization.CultureInfo.GetCultureInfo("en-GB"));
+        engine.Evaluate("new Date('09/02/2024 UTC').toISOString()").AsString().Should().Be("2024-09-02T00:00:00.000Z");
     }
 }

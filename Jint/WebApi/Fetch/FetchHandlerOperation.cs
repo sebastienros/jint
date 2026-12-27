@@ -176,13 +176,13 @@ public sealed class FetchHandlerOperation
         // Reactions rather than polling the promise's state, so that the operation is also what marks the
         // rejection handled and a failing handler does not read as an unhandled promise rejection to a host
         // watching for those.
-        var onFulfilled = new ClrFunction(_engine, "", (_, args) =>
+        var onFulfilled = ClrFunction.CreateBuiltIn(_engine, "", (_, args) =>
         {
             CompleteFrom(args.At(0));
             return JsValue.Undefined;
         }, 1, PropertyFlag.Configurable);
 
-        var onRejected = new ClrFunction(_engine, "", (_, args) =>
+        var onRejected = ClrFunction.CreateBuiltIn(_engine, "", (_, args) =>
         {
             Fail(new PromiseRejectedException(args.At(0)));
             return JsValue.Undefined;

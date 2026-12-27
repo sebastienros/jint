@@ -5,7 +5,8 @@ namespace Jint.Benchmark;
 
 /// <summary>
 /// Isolates `new Date()` current-time construction (the stopwatch.js hot allocation) and
-/// guards the explicit-milliseconds constructor which must keep full TimeClip semantics.
+/// guards the explicit-milliseconds constructor which must keep full TimeClip semantics. <see cref="NewDateLocal"/> reads a
+/// local time, which asks the time system for offsets; the other two rows do not.
 ///
 /// <para><b>Engine isolation.</b> Each row gets its own engine, warmed with its own script and nothing
 /// else (see <see cref="IsolatedScript"/>). It used to be one engine warmed with both scripts, so each
@@ -22,6 +23,7 @@ public class DateConstructionBenchmarks
 {
     private IsolatedScript _newDateNow;
     private IsolatedScript _newDateMillis;
+    private IsolatedScript _newDateLocal;
 
     private static Engine CreateEngine() => new(static options => options.Strict = true);
 
@@ -47,6 +49,20 @@ public class DateConstructionBenchmarks
                 return last;
             })();
             """, strict: true), CreateEngine);
+
+        _newDateLocal = IsolatedScript.Warm(Engine.PrepareScript("""
+            (function() {
+                var last = null;
+                for (var i = 0; i < 100000; i++) {
+                    last = new Date(2024, 5, 7, 12, 30, 0, i);
+                }
+                return last;
+            })();
+            """, strict: true), () => new Engine(static options =>
+            {
+                options.Strict = true;
+                options.TimeZone = TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time");
+            }));
     }
 
     [Benchmark]
@@ -54,4 +70,7 @@ public class DateConstructionBenchmarks
 
     [Benchmark]
     public JsValue NewDateMillis() => _newDateMillis.Run();
+
+    [Benchmark]
+    public JsValue NewDateLocal() => _newDateLocal.Run();
 }

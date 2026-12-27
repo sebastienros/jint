@@ -407,7 +407,7 @@ internal sealed partial class PromiseConstructor : Constructor
 
             if (allSettled)
             {
-                var onFulfilled = new ClrFunction(_engine, "", (_, args) =>
+                var onFulfilled = ClrFunction.CreateBuiltIn(_engine, "", (_, args) =>
                 {
                     if (!alreadyCalled)
                     {
@@ -426,7 +426,7 @@ internal sealed partial class PromiseConstructor : Constructor
                     return Undefined;
                 }, 1, PropertyFlag.Configurable);
 
-                var onRejected = new ClrFunction(_engine, "", (_, args) =>
+                var onRejected = ClrFunction.CreateBuiltIn(_engine, "", (_, args) =>
                 {
                     if (!alreadyCalled)
                     {
@@ -461,7 +461,7 @@ internal sealed partial class PromiseConstructor : Constructor
             }
             else
             {
-                var onFulfilled = new ClrFunction(_engine, "", (_, args) =>
+                var onFulfilled = ClrFunction.CreateBuiltIn(_engine, "", (_, args) =>
                 {
                     if (!alreadyCalled)
                     {
@@ -626,7 +626,7 @@ internal sealed partial class PromiseConstructor : Constructor
 
                     var alreadyCalled = false;
                     var onSuccess =
-                        new ClrFunction(_engine, "", (_, args) =>
+                        ClrFunction.CreateBuiltIn(_engine, "", (_, args) =>
                         {
                             if (!alreadyCalled)
                             {
@@ -726,7 +726,7 @@ internal sealed partial class PromiseConstructor : Constructor
 
                     var alreadyCalled = false;
                     var onSuccess =
-                        new ClrFunction(_engine, "", (_, args) =>
+                        ClrFunction.CreateBuiltIn(_engine, "", (_, args) =>
                         {
                             if (!alreadyCalled)
                             {
@@ -743,7 +743,7 @@ internal sealed partial class PromiseConstructor : Constructor
                             return Undefined;
                         }, 1, PropertyFlag.Configurable);
                     var onFailure =
-                        new ClrFunction(_engine, "", (_, args) =>
+                        ClrFunction.CreateBuiltIn(_engine, "", (_, args) =>
                         {
                             if (!alreadyCalled)
                             {
@@ -853,7 +853,7 @@ internal sealed partial class PromiseConstructor : Constructor
                     var alreadyCalled = false;
 
                     var onError =
-                        new ClrFunction(_engine, "", (_, args) =>
+                        ClrFunction.CreateBuiltIn(_engine, "", (_, args) =>
                         {
                             if (!alreadyCalled)
                             {
@@ -1042,7 +1042,7 @@ internal sealed partial class PromiseConstructor : Constructor
             return Undefined;
         }
 
-        var executor = new ClrFunction(engine, "", Executor, 2, PropertyFlag.Configurable);
+        var executor = ClrFunction.CreateBuiltIn(engine, "", Executor, 2, PropertyFlag.Configurable);
 
         var instance = ctor.Construct([executor], c);
 

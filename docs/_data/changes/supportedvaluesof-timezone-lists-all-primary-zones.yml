@@ -1,5 +1,5 @@
 page: intl
 kind: fix
 title: "`supportedValuesOf`(\"timeZone\") lists all primary zones"
-also: "the next 4.x"
+also: "4.19.0"
 refs: [4870]

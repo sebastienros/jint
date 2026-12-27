@@ -160,6 +160,7 @@ public static class OptionsExtensions
         options.Host.Factory = Options.HostOptions._defaultFactory;
         options.Host.FunctionToStringHandler = Options.HostOptions._defaultFunctionToStringHandler;
         options.SetReferenceResolverCore(DefaultReferenceResolver.Instance, ReferenceResolverInterests.None);
+        // The memory limit does not see the stacks of the threads this lets a recursion continue on.
         options.Constraints.MaxExecutionStackCount = StackGuard.Disabled;
         options.Constraints.StackOverflowGuard = true;
         options.Constraints.CancellationConstraintRequested = true;

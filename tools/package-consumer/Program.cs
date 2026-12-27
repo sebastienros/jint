@@ -68,6 +68,13 @@ namespace PackageConsumer
             // generator a third party references needs no post-initialization output of its own.
             Check(ref failures, "[JsAccessible] comes from Jint.dll", "Jint", typeof(JsAccessibleAttribute).Assembly.GetName().Name ?? "unknown");
 
+            // Jint.Localization is one netstandard2.0 assembly that uses internals of Jint, here with the build of Jint
+            // each target framework gets from its package.
+            const string Texts = "[(1234.5).toLocaleString('de'), new Intl.RelativeTimeFormat('de').format(-2, 'day'),"
+                + " Temporal.Instant.from('1900-01-01T00:00Z').toZonedDateTimeISO('Europe/Dublin').offset].join()";
+            Check(ref failures, "without UseLocalization a text is English", "1,234.5,2 days ago", new Engine().Evaluate(Texts).AsString().Substring(0, 18));
+            Check(ref failures, "with UseLocalization it is German", "1.234,5,vor 2 Tagen,-00:25:21", new Engine(options => options.UseLocalization()).Evaluate(Texts).AsString());
+
             Console.WriteLine(failures == 0 ? "ALL PROBES PASSED" : failures + " PROBE(S) FAILED");
             return failures == 0 ? 0 : 1;
         }

@@ -20,7 +20,7 @@ namespace Jint.Tests.SourceGenerators;
 /// A diagnostic is its compiler line, 1-based as the compiler prints it — <c>(10,19)-(10,23): info JINT036:
 /// message</c> — followed by the source line it points at with its span marked, or by <c>(no syntax tree)</c>
 /// when its location is a path rather than a tree. That second case is worth seeing:
-/// <c>Jint/Runtime/Interop/AGENTS.md</c> says why a diagnostic a host may promote has to carry a tree.
+/// <c>Jint.SourceGenerators/AGENTS.md</c> says why a diagnostic a host may promote has to carry a tree.
 /// </para>
 /// </remarks>
 internal static class GeneratorSnapshot

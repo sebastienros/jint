@@ -4,5 +4,5 @@ title: "Iterating a .NET collection disposes its enumerator"
 v4: "Only a loop left early disposed the `IEnumerator`; one that ran out kept it open."
 v5: "The enumerator is disposed once however the iteration ends, also when a step throws."
 todo: "Do not read an enumerator after script has iterated it to its end."
-also: "the next 4.x"
+also: "4.19.0"
 refs: [4410]

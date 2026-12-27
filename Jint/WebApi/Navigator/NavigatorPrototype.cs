@@ -94,7 +94,7 @@ internal sealed partial class NavigatorPrototype : Prototype
         // here is the one the engine carries when this prototype is *first* touched. `Engine.WebApi.Enable`
         // sets `_webApiFeatures` before it installs anything, so a live enable reaches an engine whose
         // script has not yet named `navigator`; one whose script already has keeps the prototype it built.
-        var getter = new ClrFunction(_engine, _realm, "locks", LocksGet, length: 0, PropertyFlag.Configurable);
+        var getter = ClrFunction.CreateBuiltIn(_engine, _realm, "locks", LocksGet, length: 0, PropertyFlag.Configurable);
         SetProperty("locks", new GetSetPropertyDescriptor(getter, set: null, PropertyFlag.Configurable | PropertyFlag.Enumerable));
     }
 

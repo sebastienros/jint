@@ -229,6 +229,8 @@ internal abstract class JintExpression
 
     protected internal static JintExpression Build(Expression expression)
     {
+        // INVARIANT: every engine that runs a prepared script shares its AST, so UserData may hold only a handler
+        // without state of an engine: a JintConstantExpression (Engine.Ast.cs). See JintStatement.Build.
         if (expression.UserData is JintExpression preparedExpression)
         {
             return preparedExpression;

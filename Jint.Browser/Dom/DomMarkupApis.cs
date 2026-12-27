@@ -131,11 +131,11 @@ internal static class DomMarkupApis
     internal static void InstallDocumentStatics(DomRealm realm, ObjectInstance interfaceObject)
     {
         interfaceObject.DefineOwnPropertyUnchecked("parseHTML", new PropertyDescriptor(
-            new ClrFunction(realm.Engine, "parseHTML", (_, arguments) => ParseHtml(realm, arguments, safe: true),
+            ClrFunction.CreateBuiltIn(realm.Engine, "parseHTML", (_, arguments) => ParseHtml(realm, arguments, safe: true),
                 length: 1, lengthFlags: PropertyFlag.Configurable),
             PropertyFlag.ConfigurableEnumerableWritable));
         interfaceObject.DefineOwnPropertyUnchecked("parseHTMLUnsafe", new PropertyDescriptor(
-            new ClrFunction(realm.Engine, "parseHTMLUnsafe", (_, arguments) => ParseHtml(realm, arguments, safe: false),
+            ClrFunction.CreateBuiltIn(realm.Engine, "parseHTMLUnsafe", (_, arguments) => ParseHtml(realm, arguments, safe: false),
                 length: 1, lengthFlags: PropertyFlag.Configurable),
             PropertyFlag.ConfigurableEnumerableWritable));
     }

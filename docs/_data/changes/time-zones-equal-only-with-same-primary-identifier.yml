@@ -5,5 +5,5 @@ v4: "On .NET 8+, zones sharing one Windows zone were equal; on .NET Framework, l
 v5: "Equality follows ECMA-402 primary identifiers from an embedded table, on every platform."
 todo: "Do not use `ZonedDateTime.equals` to group zones by Windows zone."
 restore: "Derive from DefaultTimeZoneProvider and override GetPrimaryTimeZoneIdentifier"
-also: "the next 4.x"
+also: "4.19.0"
 refs: [4862]

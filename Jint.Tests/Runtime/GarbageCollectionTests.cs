@@ -117,6 +117,174 @@ public class GarbageCollectionTests
     }
 
     /// <summary>
+    /// The three places where script gives a value to a weakly held key. When each value is the next key, a
+    /// <c>ConditionalWeakTable</c> makes the collector of .NET (not of .NET Framework) start over for each link:
+    /// 6,000 links took it five to eleven seconds, in every full collection, and no constraint can interrupt one.
+    /// </summary>
+    [TestCase("""
+        var map = new WeakMap();
+        function link(key, value) { map.set(key, value); }
+        function make() { return {}; }
+        """, TestName = "AChainOfWeakKeysDoesNotSlowTheCollector(WeakMap)")]
+    [TestCase("""
+        class ReturnsItsArgument { constructor(o) { return o; } }
+        class Stamp extends ReturnsItsArgument { #value; constructor(o, value) { super(o); this.#value = value; } }
+        function link(key, value) { new Stamp(key, value); }
+        function make() { return []; }
+        """, TestName = "AChainOfWeakKeysDoesNotSlowTheCollector(PrivateField)")]
+    [TestCase("""
+        var registry = new FinalizationRegistry(() => {});
+        function link(key, value) { registry.register(key, value); }
+        function make() { return {}; }
+        """, TestName = "AChainOfWeakKeysDoesNotSlowTheCollector(FinalizationRegistry)")]
+    public void AChainOfWeakKeysDoesNotSlowTheCollector(string script)
+    {
+        var engine = new Engine();
+        engine.Execute(script);
+        var before = TimeACollection();
+
+        engine.Execute("""
+            var root = make();
+            for (var i = 0, key = root; i < 6000; i++) {
+                var value = make();
+                link(key, value);
+                key = value;
+            }
+            """);
+
+        TimeACollection().Should().BeLessThan(before + TimeSpan.FromSeconds(2));
+        GC.KeepAlive(engine);
+
+        static TimeSpan TimeACollection()
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            GC.Collect(2, GCCollectionMode.Forced, blocking: true);
+            return watch.Elapsed;
+        }
+    }
+
+    [TestCase("map.set({}, value)", false)]
+    [TestCase("map.set(Symbol(), value)", false)]
+    [TestCase("map.set(value, value)", false)]
+    [TestCase("var k = {}; Object.assign(value, { k }); map.set(k, value)", false)]
+    [TestCase("map.set(key, value); map.delete(key)", false)]
+    [TestCase("map.set(key, value); map.set(key, 1)", false)]
+    [TestCase("for (var i = 0; i < 20; i++) new WeakMap().set(key, value)", false)]
+    [TestCase("for (var i = 0; i < 20; i++) new WeakMap().set(symbol, value)", false)]
+    [TestCase("new WeakMap().set(Symbol.iterator, value)", false)]
+    [TestCase("map.set(key, value)", true)]
+    [TestCase("map.set(symbol, value)", true)]
+    [TestCase("map.set(Symbol.iterator, value)", true)]
+    [TestCase("for (var i = 0; i < 20; i++) new WeakMap().set(key, 1); map.set(key, value)", true)]
+    public void AWeakMapKeepsAValueWhileTheKeyAndTheMapLive(string script, bool alive)
+    {
+        var engine = new Engine();
+        engine.Execute("var map = new WeakMap(), key = {}, symbol = Symbol();");
+
+        var value = RunWithAValue(engine, script);
+
+        // The finalizer of a dead map empties its entries, so their values go in the collection after that.
+        Collect();
+        Collect();
+
+        value.IsAlive.Should().Be(alive);
+        GC.KeepAlive(engine);
+    }
+
+    /// <summary>
+    /// A finalizer of the host can bring back a key that nothing else reaches any more. Its entry has to follow the map
+    /// as any other does.
+    /// </summary>
+    [Test]
+    public void AKeyThatAFinalizerBringsBackLosesItsValueWithTheMap()
+    {
+        var engine = new Engine();
+        engine.Execute("var map = new WeakMap();");
+
+        var value = RunWithAValue(engine, "var key = {}; map.set(key, value); bringBack(key);");
+        CollectAndSetWhatCameBack(engine, "key");
+
+        engine.Evaluate("map.has(key)").AsBoolean().Should().BeTrue();
+        value.IsAlive.Should().BeTrue();
+
+        engine.Execute("map = undefined;");
+        Collect();
+        Collect();
+
+        value.IsAlive.Should().BeFalse();
+        GC.KeepAlive(engine);
+    }
+
+    /// <summary>
+    /// A finalizer of the host can also bring back the map or a registry. It is as it was and goes on working: it takes
+    /// more entries, and releases their values when it goes for good.
+    /// </summary>
+    [Test]
+    public void AMapThatAFinalizerBringsBackKeepsItsEntries()
+    {
+        var engine = new Engine();
+        engine.Execute("""
+            class Holder { #map; constructor(map) { this.#map = map; } get(key) { return this.#map.get(key); } }
+
+            var key = {};
+            """);
+
+        RunWithAValue(engine, """
+            var map = new WeakMap([[key, 1]]);
+            var holder = new Holder(new WeakMap([[key, 2]]));
+            var inner = new FinalizationRegistry(() => {});
+            inner.register(key, 3, key);
+            bringBack({ map, holder, inner });
+            """);
+        CollectAndSetWhatCameBack(engine, "held");
+
+        engine.Evaluate("[held.map.get(key), held.holder.get(key), held.inner.unregister(key)].join()").AsString().Should().Be("1,2,true");
+
+        var value = RunWithAValue(engine, """
+            for (var i = 0; i < 10; i++) held.map.set({}, i);
+            held.map.set(key, value);
+            """);
+        Collect();
+        value.IsAlive.Should().BeTrue();
+
+        engine.Execute("held = undefined;");
+        Collect();
+        Collect();
+
+        value.IsAlive.Should().BeFalse();
+        GC.KeepAlive(engine);
+    }
+
+    /// <summary>An object of the host that saves the value it holds from the collection it dies in itself.</summary>
+    private sealed class BringsBack(JsValue value)
+    {
+        internal static readonly System.Collections.Concurrent.ConcurrentQueue<JsValue> Saved = new();
+
+        ~BringsBack() => Saved.Enqueue(value);
+    }
+
+    // NoInlining so the value cannot stay stack-rooted in the caller's frame across the collections that follow.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static void CollectAndSetWhatCameBack(Engine engine, string name)
+    {
+        Collect();
+        BringsBack.Saved.TryDequeue(out var value).Should().BeTrue();
+        engine.SetValue(name, value);
+    }
+
+    /// <summary>Runs <paramref name="script"/> in a function where <c>value</c> is a new object, and returns a weak
+    /// reference to that object.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static WeakReference RunWithAValue(Engine engine, string script)
+    {
+        WeakReference observed = null;
+        engine.SetValue("observe", new Action<JsValue>(value => observed ??= new WeakReference(value, trackResurrection: true)));
+        engine.SetValue("bringBack", new Action<JsValue>(value => _ = new BringsBack(value)));
+        engine.Execute($$"""(function () { var value = {}; observe(value); {{script}}; })(); observe({});""");
+        return observed;
+    }
+
+    /// <summary>
     /// A host that hands the engine a fresh script per operation - <c>Evaluate(string)</c> and
     /// <c>Execute(string)</c> both parse a new one on every call - must not leave that engine holding
     /// every script it has ever run.

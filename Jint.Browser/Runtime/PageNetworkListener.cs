@@ -41,10 +41,10 @@ internal enum PageRequestKind
     /// </remarks>
     EventSource,
 
-    /// <summary>An image the document referenced, which this browser records and does not fetch.</summary>
+    /// <summary>An image the document referenced, which is fetched for its size and not decoded.</summary>
     Image,
 
-    /// <summary>A nested browsing context's document — a frame's, fetched and parsed and not scripted.</summary>
+    /// <summary>A nested browsing context's document — a frame's.</summary>
     Frame,
 
     /// <summary>A font a script asked a <c>FontFace</c> to load.</summary>

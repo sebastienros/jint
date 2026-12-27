@@ -6,4 +6,5 @@ v5: "0.4 is 40%, all options apply, and -123n in USD is -$123.00."
 todo: "Set `minimumFractionDigits` where trailing zeros of a percentage are wanted."
 restore: "{ minimumFractionDigits: 1 }"
 must: true
+also: "the next 4.x"
 refs: [3498, 3504, 3514]

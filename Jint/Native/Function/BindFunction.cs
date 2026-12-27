@@ -131,9 +131,9 @@ public sealed class BindFunction : Function, IConstructor
     /// <para>
     /// Any other method is called, and that call is where script can come back here with the native frames of
     /// everything below it — a method that asks <c>instanceof</c> of another bound chain is a recursion script
-    /// controls. So the call is probed. The called function usually probes for itself, but on the
-    /// <see cref="Options.ConstraintOptions.MaxExecutionStackCount"/> lane a script function does not, and this
-    /// probe is then the only thing between such a chain and a dead process.
+    /// controls. So the call is probed. The called function usually probes for itself, but a built-in or a host's
+    /// <see cref="Constructor"/> need not, and this probe is then the only thing between such a chain and a dead
+    /// process.
     /// </para>
     /// </remarks>
     internal override bool OrdinaryHasInstance(JsValue v)

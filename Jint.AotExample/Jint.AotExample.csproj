@@ -52,6 +52,11 @@
       at all. Rooting it would make the probe pass whether or not either of those is true.
     -->
     <ProjectReference Include="..\Jint.DevTools\Jint.DevTools.csproj" />
+    <!--
+      The CLDR data of the other languages, NOT rooted below either: it is netstandard2.0 and read as manifest resources by name,
+      so the probe shows that a native program keeps them.
+    -->
+    <ProjectReference Include="..\Jint.Localization\Jint.Localization.csproj" />
 
     <!--
       The unrooted half. Deliberately absent from the TrimmerRootAssembly list below, and that absence is

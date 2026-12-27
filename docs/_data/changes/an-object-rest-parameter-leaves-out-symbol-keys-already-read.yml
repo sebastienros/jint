@@ -1,0 +1,5 @@
+page: language
+kind: fix
+title: "An object rest parameter leaves out symbol keys already read"
+also: "4.19.0"
+refs: [5103]

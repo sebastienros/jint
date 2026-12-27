@@ -147,8 +147,7 @@ public class DocumentLoadTests
         (await loopback.Page.EvaluateAsync<string>("getComputedStyle(document.getElementById('p')).fontSize"))
             .Should().Be("33px");
 
-        // The former CSS integration serializes every colour with an alpha channel; see the divergence table in
-        // Jint.Browser/AGENTS.md. What matters here is that the sheet was fetched and cascaded at all.
+        // What matters here is that the sheet was fetched and cascaded at all.
         (await loopback.Page.EvaluateAsync<string>("getComputedStyle(document.getElementById('p')).color"))
             .Should().Contain("1, 2, 3");
 

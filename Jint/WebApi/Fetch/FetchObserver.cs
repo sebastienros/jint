@@ -533,7 +533,7 @@ public sealed class FetchResponseInterception
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>Every callback runs on a transport thread and must never touch the <see cref="Engine"/>.</b> The
+/// <b>A callback may run on any thread and must never touch the <see cref="Engine"/>.</b> The
 /// engine is not thread-safe and the script that started the fetch is still running; an observer that has to
 /// reach it posts to the engine's own loop instead.
 /// </para>

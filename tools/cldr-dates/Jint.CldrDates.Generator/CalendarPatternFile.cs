@@ -19,7 +19,7 @@ internal static class CalendarPatternFile
 
     internal static ReadOnlySpan<byte> Magic => "JDTC"u8;
 
-    internal static PatternFileResult Write(string cldrVersion, List<CalendarData> calendars, ParentLocales parents)
+    internal static PatternFileResult Write(string cldrVersion, List<CalendarData> calendars, ParentLocales parents, Func<string, bool> holds)
     {
         var byId = calendars.Select(c => c.Locales.ToDictionary(l => l.Id, StringComparer.Ordinal)).ToList();
         using var payload = new MemoryStream();
@@ -36,10 +36,10 @@ internal static class CalendarPatternFile
                 {
                     var locale = byId[c][id];
                     PatternFile.WriteRecord(raw, locale, parents.ParentOf(id) is { } parent ? byId[c][parent] : null);
-                    foreach (var ownKeys in calendars[c].OwnKeys[id])
+                    foreach (var keys in calendars[c].OwnKeys[id])
                     {
-                        PatternFile.WriteVarint(raw, ownKeys.Length);
-                        foreach (var key in ownKeys)
+                        PatternFile.WriteVarint(raw, keys.Length);
+                        foreach (var key in keys)
                         {
                             PatternFile.WriteString(raw, key);
                         }
@@ -47,11 +47,7 @@ internal static class CalendarPatternFile
                 }
             }
 
-            var rawBytes = raw.ToArray();
-            var compressed = PatternFile.Deflate(rawBytes);
-            blocks.Add(new PatternBlock(group.Key, (int) blockArea.Length, compressed.Length, rawBytes.Length, ids));
-            blockArea.Write(compressed);
-            payload.Write(rawBytes);
+            blocks.Add(PatternFile.WriteBlock(group.Key, ids, raw.ToArray(), holds, blockArea, payload));
         }
 
         using var index = new MemoryStream();
@@ -115,10 +111,21 @@ internal static class CalendarPatternFile
     }
 
     /// <summary>
-    /// Decodes <paramref name="file"/> the way the loader does, independently of the writer, resolving every locale of
-    /// every calendar through <paramref name="parents"/>, and requires each to come back exactly as it went in.
+    /// Decodes the two files the way the loader does, independently of the writer, resolving every locale of every calendar
+    /// through <paramref name="parents"/>, and requires each to be in one of them and to come back exactly as it went in.
     /// </summary>
-    internal static void VerifyRoundTrip(byte[] file, List<CalendarData> expected, ParentLocales parents)
+    internal static void VerifyRoundTrip(byte[][] files, List<CalendarData> expected, ParentLocales parents)
+    {
+        var records = new Dictionary<(int Calendar, string Locale), DecodedRecord>();
+        foreach (var file in files)
+        {
+            Decode(file, expected, records);
+        }
+
+        VerifyRecords(records, expected, parents);
+    }
+
+    private static void Decode(byte[] file, List<CalendarData> expected, Dictionary<(int Calendar, string Locale), DecodedRecord> records)
     {
         var reader = new PatternFile.Reader(file);
         if (!reader.ReadBytes(4).SequenceEqual(Magic.ToArray()) || reader.ReadByte() != FormatVersion)
@@ -171,7 +178,6 @@ internal static class CalendarPatternFile
             slotCounts[c] = names.Length;
         }
 
-        var records = new Dictionary<(int Calendar, string Locale), DecodedRecord>();
         var localeOrder = expected[0].Locales.Select(l => l.Id).GroupBy(PatternFile.LanguageOf).OrderBy(g => g.Key, StringComparer.Ordinal).ToList();
         var blockCount = index.ReadVarint();
         if (blockCount != localeOrder.Count)
@@ -195,6 +201,11 @@ internal static class CalendarPatternFile
                 throw new InvalidDataException("calendar round trip: a block's locale count differs");
             }
 
+            if (rawLength == 0)
+            {
+                continue;
+            }
+
             var block = new PatternFile.Reader(PatternFile.Inflate(file.AsSpan(blockArea + offset, compressedLength).ToArray(), rawLength));
             foreach (var id in ids)
             {
@@ -214,8 +225,11 @@ internal static class CalendarPatternFile
         {
             throw new InvalidDataException("calendar round trip: trailing bytes in the index");
         }
+    }
 
-        for (var c = 0; c < calendarCount; c++)
+    private static void VerifyRecords(Dictionary<(int Calendar, string Locale), DecodedRecord> records, List<CalendarData> expected, ParentLocales parents)
+    {
+        for (var c = 0; c < expected.Count; c++)
         {
             var resolved = new Dictionary<string, (string[] Slots, SortedDictionary<string, string> Formats, SortedDictionary<IntervalKey, string> Intervals)>(StringComparer.Ordinal);
             foreach (var locale in expected[c].Locales)

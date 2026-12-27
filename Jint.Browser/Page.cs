@@ -379,7 +379,7 @@ public sealed partial class Page : IAsyncDisposable
                 return;
             }
 
-            var onFulfilled = new ClrFunction(engine, "", (_, arguments) =>
+            var onFulfilled = ClrFunction.CreateBuiltIn(engine, "", (_, arguments) =>
             {
                 try
                 {
@@ -393,7 +393,7 @@ public sealed partial class Page : IAsyncDisposable
                 return JsValue.Undefined;
             });
 
-            var onRejected = new ClrFunction(engine, "", (_, arguments) =>
+            var onRejected = ClrFunction.CreateBuiltIn(engine, "", (_, arguments) =>
             {
                 try
                 {

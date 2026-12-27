@@ -294,18 +294,26 @@ public class RuntimeSessionTests
     }
 
     /// <summary>
-    /// The <c>Runtime</c> commands that need engine surface this package cannot reach say so with the one
-    /// error a client feature-detects on rather than with a made-up success.
+    /// The commands that need something the engine or this package does not have say so with the one error a
+    /// client feature-detects on rather than with a made-up success.
     /// </summary>
     /// <remarks>
     /// <c>queryObjects</c> would need the heap enumerated by prototype, which is the CLR's heap.
     /// <c>terminateExecution</c> would let a client stop a host's script at will, which is a different
     /// security posture from the one the constraints define. <c>globalLexicalScopeNames</c> used to be here
     /// beside them and is answered now, over the engine seam that closed it — see
-    /// <see cref="RuntimeGlobalLexicalScopeNamesTests"/>.
+    /// <see cref="RuntimeGlobalLexicalScopeNamesTests"/>. The <c>Debugger</c> and <c>HeapProfiler</c> commands
+    /// are absent from <c>tools/devtools-protocol/manifest.json</c>: an empty answer to one of them would tell
+    /// a client that its edit, its breakpoint or its snapshot exists.
     /// </remarks>
     [TestCase("Runtime.queryObjects")]
     [TestCase("Runtime.terminateExecution")]
+    [TestCase("Debugger.setScriptSource")]
+    [TestCase("Debugger.restartFrame")]
+    [TestCase("Debugger.setReturnValue")]
+    [TestCase("Debugger.getStackTrace")]
+    [TestCase("Debugger.setBreakpointOnFunctionCall")]
+    [TestCase("HeapProfiler.enable")]
     public async Task TheCommandsThisPackageCannotAnswerAreMethodNotFound(string method)
     {
         await using var session = await AttachedSession.CreateAsync();

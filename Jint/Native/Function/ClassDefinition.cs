@@ -1184,12 +1184,12 @@ internal sealed class ClassDefinition
             var privateEnv = engine.ExecutionContext.PrivateEnvironment;
             var privateName = privateEnv!.Names[(PrivateIdentifier) accessorProperty.Key];
 
-            var getter = new ClrFunction(engine, "get", (thisObj, _) =>
+            var getter = ClrFunction.CreateBuiltIn(engine, "get", (thisObj, _) =>
             {
                 return thisObj.AsObject().PrivateGet(backingName);
             }, 0, PropertyFlag.Configurable);
 
-            var setter = new ClrFunction(engine, "set", (thisObj, args) =>
+            var setter = ClrFunction.CreateBuiltIn(engine, "set", (thisObj, args) =>
             {
                 thisObj.AsObject().PrivateSet(backingName, args.At(0));
                 return JsValue.Undefined;
@@ -1235,12 +1235,12 @@ internal sealed class ClassDefinition
             // This ensures that static auto-accessors are per-class (derived classes
             // calling inherited getter/setter will throw TypeError because they don't
             // have the backing private element).
-            var getter = new ClrFunction(engine, "get", (thisObj, _) =>
+            var getter = ClrFunction.CreateBuiltIn(engine, "get", (thisObj, _) =>
             {
                 return thisObj.AsObject().PrivateGet(backingName);
             }, 0, PropertyFlag.Configurable);
 
-            var setter = new ClrFunction(engine, "set", (thisObj, args) =>
+            var setter = ClrFunction.CreateBuiltIn(engine, "set", (thisObj, args) =>
             {
                 thisObj.AsObject().PrivateSet(backingName, args.At(0));
                 return JsValue.Undefined;
@@ -1842,7 +1842,7 @@ internal sealed class ClassDefinition
             // has not been through NamedEvaluation, so DefineField must not name it a second time.
             var ownFunctionName = field.InitializerFunctionName;
             field.InitializerFunctionName = null;
-            field.Initializer = new ClrFunction(engine, "", (thisObj, _) =>
+            field.Initializer = ClrFunction.CreateBuiltIn(engine, "", (thisObj, _) =>
             {
                 var value = own is not null ? engine.Call(own, thisObj, Arguments.Empty) : JsValue.Undefined;
                 if (ownFunctionName is not null && value is Function functionValue)
@@ -2077,7 +2077,7 @@ internal sealed class ClassDefinition
     /// </summary>
     private static ClrFunction CreateAddInitializerFunction(Engine engine, List<ICallable> extraInitializers, DecorationState decorationState)
     {
-        return new ClrFunction(engine, "addInitializer", (_, arguments) =>
+        return ClrFunction.CreateBuiltIn(engine, "addInitializer", (_, arguments) =>
         {
             if (decorationState.Finished)
             {
@@ -2107,7 +2107,7 @@ internal sealed class ClassDefinition
 
         if (kind is DecoratedElementKind.Field or DecoratedElementKind.Method or DecoratedElementKind.Accessor or DecoratedElementKind.Getter)
         {
-            access.CreateDataPropertyOrThrow(CommonProperties.Get, new ClrFunction(engine, "", (_, arguments) =>
+            access.CreateDataPropertyOrThrow(CommonProperties.Get, ClrFunction.CreateBuiltIn(engine, "", (_, arguments) =>
             {
                 var target = AccessTarget(engine, arguments.At(0));
                 return privateName is not null ? target.PrivateGet(privateName) : target.Get(name);
@@ -2116,7 +2116,7 @@ internal sealed class ClassDefinition
 
         if (kind is DecoratedElementKind.Field or DecoratedElementKind.Accessor or DecoratedElementKind.Setter)
         {
-            access.CreateDataPropertyOrThrow(CommonProperties.Set, new ClrFunction(engine, "", (_, arguments) =>
+            access.CreateDataPropertyOrThrow(CommonProperties.Set, ClrFunction.CreateBuiltIn(engine, "", (_, arguments) =>
             {
                 var target = AccessTarget(engine, arguments.At(0));
                 var value = arguments.At(1);
@@ -2133,7 +2133,7 @@ internal sealed class ClassDefinition
             }, 2, PropertyFlag.Configurable));
         }
 
-        access.CreateDataPropertyOrThrow("has", new ClrFunction(engine, "has", (_, arguments) =>
+        access.CreateDataPropertyOrThrow("has", ClrFunction.CreateBuiltIn(engine, "has", (_, arguments) =>
         {
             var target = AccessTarget(engine, arguments.At(0));
             var found = privateName is not null ? target.PrivateElementFind(privateName) is not null : target.HasProperty(name);

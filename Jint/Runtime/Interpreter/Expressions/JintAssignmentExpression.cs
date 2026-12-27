@@ -971,7 +971,10 @@ internal sealed class JintAssignmentExpression : JintExpression
                                       && _right is not JintClassExpression;
 
             TryEnableNumericFastPath(assignmentExpression);
-            _rightSumOfProducts = JintBinaryExpression.SumOfProductsLane.TryBuild(_right);
+            if (_leftIdentifier is null)
+            {
+                _rightSumOfProducts = JintBinaryExpression.SumOfProductsLane.TryBuild(_right);
+            }
         }
 
         private void TryEnableNumericFastPath(AssignmentExpression assignmentExpression)
@@ -1041,46 +1044,10 @@ internal sealed class JintAssignmentExpression : JintExpression
                     return slotResult;
                 }
 
-                return AssignToIdentifier(context, _leftIdentifier, _right, _evalOrArguments, !_leftIsCoverParenthesized)
-                       ?? AssignToUnresolvable(context);
+                return AssignToIdentifier(context, _leftIdentifier, _right, _evalOrArguments, !_leftIsCoverParenthesized);
             }
 
             return SetValue(context);
-        }
-
-        /// <summary>
-        /// The assignment to an identifier no environment binds. An anonymous function definition takes the name here
-        /// as it does for a binding, a class before its static elements run
-        /// (https://tc39.es/ecma262/#sec-assignment-operators-runtime-semantics-evaluation); every other right-hand
-        /// side goes through <see cref="SetValue"/>, which names nothing.
-        /// </summary>
-        /// <remarks>
-        /// Nothing is parked when the class suspends: evaluating the target has no result to keep, and the resume
-        /// comes back here, or to the binding the name has got in the meantime.
-        /// </remarks>
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private JsValue AssignToUnresolvable(EvaluationContext context)
-        {
-            if (_leftIsCoverParenthesized || !(_rightIsAnonymousClassExpression || _rightNeedsFunctionName))
-            {
-                return SetValue(context);
-            }
-
-            var engine = context.Engine;
-            var name = _leftIdentifier!.Identifier.Value;
-
-            var rval = _right.EvaluateNamed(context, name.ToString());
-            if (context.IsGeneratorAborted() || context.IsSuspended())
-            {
-                return rval;
-            }
-
-            // Set LastSyntaxElement for proper error location if PutValue throws
-            context.LastSyntaxElement = _left._expression;
-            var lref = engine._referencePool.Rent(Reference.Unresolvable, name, engine.ExecutionContext.Strict, thisValue: null);
-            engine.PutValue(lref, rval);
-            engine._referencePool.Return(lref);
-            return rval;
         }
 
         /// <summary>
@@ -1450,7 +1417,18 @@ internal sealed class JintAssignmentExpression : JintExpression
             return rval;
         }
 
-        internal static object? AssignToIdentifier(
+        /// <summary>
+        /// Stores the value of an expression under a name: a plain assignment
+        /// (https://tc39.es/ecma262/#sec-assignment-operators-runtime-semantics-evaluation), a <c>var</c> declarator
+        /// (https://tc39.es/ecma262/#sec-variable-statement-runtime-semantics-evaluation) or the initializer of a
+        /// <c>for (var x = … in …)</c>.
+        /// </summary>
+        /// <remarks>
+        /// The name is looked up once, before the right-hand side runs. When that side suspends and a second lookup could
+        /// be told from the first (<see cref="CanLookupDiffer"/>), the environment found is parked and the resume stores
+        /// into it. Otherwise the resume looks the name up again, which costs less than parking.
+        /// </remarks>
+        internal static JsValue AssignToIdentifier(
             EvaluationContext context,
             JintIdentifierExpression left,
             JintExpression right,
@@ -1461,12 +1439,21 @@ internal sealed class JintAssignmentExpression : JintExpression
             ref readonly var executionContext = ref engine.ExecutionContext;
             var env = executionContext.LexicalEnvironment;
             var strict = executionContext.Strict;
+            var suspendable = executionContext.Suspendable;
             var identifier = left.Identifier;
+
+            AssignmentTargetSuspendData? parked = null;
+            var isResuming = suspendable is { IsResuming: true };
+            if (isResuming)
+            {
+                suspendable!.Data.TryTake(left, out parked);
+            }
 
             // Global-binding fast path: write directly through the cached plain data descriptor.
             // The null pre-check keeps the cost for non-global identifiers to a single field
-            // test; the rest stays out-of-line.
-            if (left._cachedGlobalEnv is not null)
+            // test; the rest stays out-of-line. A resume may take it when the global environment
+            // is where the name was found before the wait.
+            if (left._cachedGlobalEnv is not null && (parked is null || ReferenceEquals(parked.Target, left._cachedGlobalEnv)))
             {
                 // Writable is re-checked through the cached reference: the cache holds read-only
                 // globals too, for reads, and defineProperty flips the flag in place without
@@ -1479,57 +1466,156 @@ internal sealed class JintAssignmentExpression : JintExpression
                 }
             }
 
-            if (JintEnvironment.TryGetIdentifierEnvironmentWithBinding(
-                    env,
-                    identifier,
-                    out var environmentRecord))
+            // null when no environment binds the name
+            Environment? target;
+            if (parked is not null)
             {
-                if (strict && hasEvalOrArguments && identifier.Key != KnownKeys.Eval)
-                {
-                    Throw.SyntaxError(engine.Realm, "Invalid assignment target");
-                }
+                target = parked.Target;
+            }
+            else if (!JintEnvironment.TryGetIdentifierEnvironmentWithBinding(env, identifier, out target))
+            {
+                // Without something parked, the name was found before the wait. Only the global object can lose a name
+                // then, and it stays the target: the value may still bring the name back.
+                target = isResuming ? engine.Realm.GlobalEnv : null;
+            }
+            else if (strict && hasEvalOrArguments && identifier.Key != KnownKeys.Eval)
+            {
+                Throw.SyntaxError(engine.Realm, "Invalid assignment target");
+            }
 
-                JsValue completion;
-                if (nameAnonymousFunction && right is JintClassExpression classExpression && right._expression.IsAnonymousFunctionDefinition())
-                {
-                    completion = classExpression.EvaluateWithName(context, identifier.Value.ToString());
-                }
-                else
-                {
-                    completion = right.GetValue(context);
-                }
+            JsValue rval;
+            if (nameAnonymousFunction && right is JintClassExpression && right._expression.IsAnonymousFunctionDefinition())
+            {
+                rval = right.EvaluateNamed(context, identifier.Value.ToString());
+            }
+            else
+            {
+                rval = right.GetValue(context);
+            }
 
-                // If generator suspended or return requested during right-hand side evaluation, don't assign.
-                // IsSuspended also covers an async function suspending at an `await` in the right-hand side
-                // (see the note in SetValue): storing the suspension sentinel here permanently clobbers the
-                // target when the awaited promise rejects.
-                if (context.IsGeneratorAborted() || context.IsSuspended())
-                {
-                    return completion;
-                }
-
-                var rval = completion;
-
-                if (nameAnonymousFunction && right._expression.IsFunctionDefinition() && right is not JintClassExpression)
-                {
-                    ((Function) rval).SetFunctionName(identifier.Value);
-                }
-
-                environmentRecord.SetMutableBinding(identifier, rval, strict);
-
-                // Populate the global-binding cache from the write side too, so write-first
-                // patterns benefit from the next access on. Must run after the set: the set
-                // may have created the property (bumping the shape version). No hop
-                // restriction — the validator re-walks with shadow probes on every use.
-                if (environmentRecord is GlobalEnvironment globalEnv)
-                {
-                    left.TryRememberGlobalBinding(globalEnv);
-                }
-
+            if (IsUnfinished(context, left, env, target))
+            {
                 return rval;
             }
 
-            return null;
+            if (nameAnonymousFunction && right._expression.IsFunctionDefinition() && right is not JintClassExpression)
+            {
+                ((Function) rval).SetFunctionName(identifier.Value);
+            }
+
+            if (target is null)
+            {
+                AssignToUnresolvable(context, left, rval, strict);
+                return rval;
+            }
+
+            target.SetMutableBinding(identifier, rval, strict);
+
+            // Populate the global-binding cache from the write side too, so write-first
+            // patterns benefit from the next access on. Must run after the set: the set
+            // may have created the property (bumping the shape version). No hop
+            // restriction — the validator re-walks with shadow probes on every use.
+            if (target is GlobalEnvironment globalEnv)
+            {
+                left.TryRememberGlobalBinding(globalEnv);
+            }
+
+            return rval;
+        }
+
+        /// <summary>
+        /// Whether the right-hand side has no value to store yet, or will not get one because the generator returns.
+        /// Storing the placeholder of a suspended one would clobber the target, for good when the awaited promise
+        /// rejects. For a suspension, parks <paramref name="target"/> for the resume when that is needed.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool IsUnfinished(EvaluationContext context, JintIdentifierExpression left, Environment env, Environment? target)
+        {
+            var suspendable = context.Engine.ExecutionContext.Suspendable;
+            if (suspendable is null)
+            {
+                return false;
+            }
+
+            if (!suspendable.IsSuspended)
+            {
+                return context.IsGeneratorAborted();
+            }
+
+            if (CanLookupDiffer(left, env, target))
+            {
+                suspendable.Data.GetOrCreate<AssignmentTargetSuspendData>(left).Target = target;
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// Whether a second lookup of the name, from <paramref name="env"/> and after a wait, could end elsewhere than at
+        /// <paramref name="target"/> or be seen by the script.
+        /// </summary>
+        /// <remarks>
+        /// The names of a scope are fixed, with these exceptions: an object environment (<c>with</c>), the variables that
+        /// a sloppy direct <c>eval</c> adds to the function that calls it and that <c>delete</c> removes again, and the
+        /// global object. The global environment is the last one, so a lookup that ended there ends there again, or finds
+        /// nothing, and the resume knows that case. But a proxy among the prototypes of the global object sees the lookup,
+        /// unless the name is an own data property, which the cache of the name tells. A name that nothing binds may be
+        /// bound after the wait.
+        /// </remarks>
+        private static bool CanLookupDiffer(JintIdentifierExpression left, Environment env, Environment? target)
+        {
+            if (target is null)
+            {
+                return true;
+            }
+
+            while (true)
+            {
+                if (env is FunctionEnvironment function)
+                {
+                    if (function._functionObject._functionDefinition?.Initialize().NeedsEvalContext != false)
+                    {
+                        return true;
+                    }
+                }
+                else if (env is DeclarativeEnvironment declarative)
+                {
+                    // the variables of a function with parameter expressions have an environment of their own
+                    if (declarative._hasInjectedBindings)
+                    {
+                        return true;
+                    }
+                }
+                else
+                {
+                    // an object environment, or the global one
+                    return !ReferenceEquals(env, left._cachedGlobalEnv);
+                }
+
+                if (ReferenceEquals(env, target))
+                {
+                    return false;
+                }
+
+                env = env._outerEnv!;
+            }
+        }
+
+        /// <summary>
+        /// PutValue (https://tc39.es/ecma262/#sec-putvalue) for a name that no environment bound when the assignment
+        /// began: a ReferenceError in strict code and a property of the global object in sloppy code, also when the
+        /// right-hand side has bound the name in the meantime.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void AssignToUnresolvable(EvaluationContext context, JintIdentifierExpression left, JsValue value, bool strict)
+        {
+            var engine = context.Engine;
+
+            // Set LastSyntaxElement for proper error location if PutValue throws
+            context.LastSyntaxElement = left._expression;
+            var lref = engine._referencePool.Rent(Reference.Unresolvable, left.Identifier.Value, strict, thisValue: null);
+            engine.PutValue(lref, value);
+            engine._referencePool.Return(lref);
         }
 
         /// <summary>
@@ -1558,29 +1644,23 @@ internal sealed class JintAssignmentExpression : JintExpression
                 Throw.SyntaxError(engine.Realm, "Invalid assignment target");
             }
 
-            var write = new CachedGlobalWrite(left._cachedGlobalEnv!, descriptor);
+            var globalEnv = left._cachedGlobalEnv!;
+            var write = new CachedGlobalWrite(globalEnv, descriptor);
 
-            JsValue completion;
-            if (nameAnonymousFunction && right is JintClassExpression classExpression && right._expression.IsAnonymousFunctionDefinition())
+            JsValue rval;
+            if (nameAnonymousFunction && right is JintClassExpression && right._expression.IsAnonymousFunctionDefinition())
             {
-                completion = classExpression.EvaluateWithName(context, identifier.Value.ToString());
+                rval = right.EvaluateNamed(context, identifier.Value.ToString());
             }
             else
             {
-                completion = right.GetValue(context);
+                rval = right.GetValue(context);
             }
 
-            // If generator suspended or return requested during right-hand side evaluation, don't assign.
-            // IsSuspended also covers an async function suspending at an `await` in the right-hand side:
-            // the RHS value at that point is the suspension sentinel (undefined), and storing it would
-            // clobber the target's previous value - visible forever if the awaited promise then REJECTS,
-            // because the resumed re-entry throws before it can re-assign.
-            if (context.IsGeneratorAborted() || context.IsSuspended())
+            if (IsUnfinished(context, left, engine.ExecutionContext.LexicalEnvironment, globalEnv))
             {
-                return completion;
+                return rval;
             }
-
-            var rval = completion;
 
             if (nameAnonymousFunction && right._expression.IsFunctionDefinition() && right is not JintClassExpression)
             {

@@ -22,7 +22,7 @@ namespace Jint.Tests.Runtime;
 /// </remarks>
 public class IntlDateTimeFormatHourCycleTests
 {
-    private readonly Engine _engine = new();
+    private readonly Engine _engine = EveryLanguage.NewEngine();
 
     private string Evaluate(string script) => _engine.Evaluate(script).AsString();
 
@@ -263,7 +263,7 @@ public class IntlDateTimeFormatHourCycleTests
         disagreements.Should().BeEmpty();
     }
 
-    private sealed class RecordsWhatItWasAsked : DefaultCldrProvider
+    private sealed class RecordsWhatItWasAsked() : DefaultCldrProvider(EveryLanguage.Provider)
     {
         public List<string> HourCyclesAsked { get; } = [];
 
@@ -282,5 +282,5 @@ public class IntlDateTimeFormatHourCycleTests
         }
     }
 
-    private sealed class ChangesNothing : DefaultCldrProvider;
+    private sealed class ChangesNothing() : DefaultCldrProvider(EveryLanguage.Provider);
 }

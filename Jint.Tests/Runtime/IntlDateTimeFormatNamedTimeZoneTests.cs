@@ -22,7 +22,7 @@ public class IntlDateTimeFormatNamedTimeZoneTests
     [TestCase("+05:30", "0", "05:30")]
     public void FormatsTheZonesWallClock(string timeZone, string instant, string expected)
     {
-        new Engine().Evaluate($"new Intl.DateTimeFormat('en-US', {{ timeZone: '{timeZone}', {Clock} }}).format({instant})")
+        EveryLanguage.NewEngine().Evaluate($"new Intl.DateTimeFormat('en-US', {{ timeZone: '{timeZone}', {Clock} }}).format({instant})")
             .AsString().Should().Be(expected);
     }
 
@@ -37,7 +37,7 @@ public class IntlDateTimeFormatNamedTimeZoneTests
     [TestCase("America/New_York", "Date.UTC(2024, 10, 3, 6, 30)", "01:30 Eastern Standard Time")]
     public void NamesTheZoneAtTheInstantItFormats(string timeZone, string instant, string expected)
     {
-        new Engine().Evaluate($"new Intl.DateTimeFormat('en-US', {{ timeZone: '{timeZone}', {Clock}, timeZoneName: 'long' }}).format({instant})")
+        EveryLanguage.NewEngine().Evaluate($"new Intl.DateTimeFormat('en-US', {{ timeZone: '{timeZone}', {Clock}, timeZoneName: 'long' }}).format({instant})")
             .AsString().Should().Be(expected);
     }
 
@@ -53,7 +53,7 @@ public class IntlDateTimeFormatNamedTimeZoneTests
     [TestCase("America/New_York", "Date.UTC(2024, 10, 3, 6, 30)", "02:30 Eastern Standard Time")]
     public void NamesTheZoneFromAHostProvidersOffsetsAndTransitions(string timeZone, string instant, string expected)
     {
-        new Engine(options => options.Temporal.TimeZoneProvider = new AnHourAheadWithExactTransitions())
+        EveryLanguage.NewEngine(options => options.Temporal.TimeZoneProvider = new AnHourAheadWithExactTransitions())
             .Evaluate($"new Intl.DateTimeFormat('en-US', {{ timeZone: '{timeZone}', {Clock}, timeZoneName: 'long' }}).format({instant})")
             .AsString().Should().Be(expected);
     }
@@ -63,7 +63,7 @@ public class IntlDateTimeFormatNamedTimeZoneTests
     [Test]
     public void DoesNotNameAStandardOffsetAZoneMovedToSummerTime()
     {
-        new Engine(options => options.Temporal.TimeZoneProvider = new AnHourAheadWithExactTransitions())
+        EveryLanguage.NewEngine(options => options.Temporal.TimeZoneProvider = new AnHourAheadWithExactTransitions())
             .Evaluate($"new Intl.DateTimeFormat('en-US', {{ timeZone: 'Europe/Volgograd', {Clock}, timeZoneName: 'long' }}).format(Date.UTC(2018, 10, 15, 12))")
             .AsString().Should().StartWith("17:00 ").And.EndWith(" Standard Time");
     }
@@ -80,7 +80,7 @@ public class IntlDateTimeFormatNamedTimeZoneTests
     [TestCase("Europe/Dublin", "Date.UTC(2024, 6, 15, 12)", "short", "13:00 GMT+1")]
     public void NamesAZoneByItsOwnNameBeforeItsMetazones(string timeZone, string instant, string style, string expected)
     {
-        new Engine().Evaluate($"new Intl.DateTimeFormat('en-US', {{ timeZone: '{timeZone}', {Clock}, timeZoneName: '{style}' }}).format({instant})")
+        EveryLanguage.NewEngine().Evaluate($"new Intl.DateTimeFormat('en-US', {{ timeZone: '{timeZone}', {Clock}, timeZoneName: '{style}' }}).format({instant})")
             .AsString().Should().Be(expected);
     }
 
@@ -147,7 +147,7 @@ public class IntlDateTimeFormatNamedTimeZoneTests
     [TestCase("Etc/GMT+0", "Date.UTC(2024, 0, 15, 12)", "long", "Greenwich Mean Time")]
     public void NamesAZoneByCldrsEnglishNames(string timeZone, string instant, string style, string expected)
     {
-        new Engine().Evaluate($"new Intl.DateTimeFormat('en-US', {{ timeZone: '{timeZone}', timeZoneName: '{style}' }}).formatToParts({instant}).find(p => p.type === 'timeZoneName').value")
+        EveryLanguage.NewEngine().Evaluate($"new Intl.DateTimeFormat('en-US', {{ timeZone: '{timeZone}', timeZoneName: '{style}' }}).formatToParts({instant}).find(p => p.type === 'timeZoneName').value")
             .AsString().Should().Be(expected);
     }
 
@@ -199,7 +199,7 @@ public class IntlDateTimeFormatNamedTimeZoneTests
     [TestCase("ar-EG", "Europe/Paris", "Date.UTC(2024, 0, 15, 12)", "short", "غرينتش+١")]
     public void NamesAZoneInTheFormattersLocale(string locale, string timeZone, string instant, string style, string expected)
     {
-        new Engine().Evaluate($"new Intl.DateTimeFormat('{locale}', {{ timeZone: '{timeZone}', timeZoneName: '{style}' }}).formatToParts({instant}).find(p => p.type === 'timeZoneName').value")
+        EveryLanguage.NewEngine().Evaluate($"new Intl.DateTimeFormat('{locale}', {{ timeZone: '{timeZone}', timeZoneName: '{style}' }}).formatToParts({instant}).find(p => p.type === 'timeZoneName').value")
             .AsString().Should().Be(expected);
     }
 
@@ -218,14 +218,14 @@ public class IntlDateTimeFormatNamedTimeZoneTests
     [TestCase("Europe/London", "longOffset", "1 PM GMT+01:00")]
     public void WritesAnOffsetNameAsTheZonesOffset(string timeZone, string style, string expected)
     {
-        new Engine().Evaluate($"new Intl.DateTimeFormat('en-US', {{ timeZone: '{timeZone}', hour: 'numeric', timeZoneName: '{style}' }}).format(Date.UTC(2024, 6, 15, 12))")
+        EveryLanguage.NewEngine().Evaluate($"new Intl.DateTimeFormat('en-US', {{ timeZone: '{timeZone}', hour: 'numeric', timeZoneName: '{style}' }}).format(Date.UTC(2024, 6, 15, 12))")
             .AsString().Should().Be(expected);
     }
 
     [Test]
     public void EveryFormattingEntryShowsTheZonesWallClock()
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         engine.Execute($"var tokyo = new Intl.DateTimeFormat('en-US', {{ timeZone: 'Asia/Tokyo', {Clock} }});");
 
         engine.Evaluate("tokyo.format(new Date(0))").AsString().Should().Be("09:00");
@@ -237,9 +237,17 @@ public class IntlDateTimeFormatNamedTimeZoneTests
     }
 
     [Test]
+    public void AnOffsetIsNamedWithoutAskingTheProviderForTransitions()
+    {
+        EveryLanguage.NewEngine(options => options.Temporal.TimeZoneProvider = new HasNoTransitions())
+            .Evaluate($"new Intl.DateTimeFormat('en-US', {{ timeZone: '+00:00', {Clock}, timeZoneName: 'long' }}).format(Date.UTC(2024, 6, 15, 12))")
+            .AsString().Should().Be("12:00 Greenwich Mean Time");
+    }
+
+    [Test]
     public void AZoneTheProviderCannotResolveIsRefusedAtConstruction()
     {
-        var engine = new Engine(options => options.Temporal.TimeZoneProvider = new KnowsNoRiga());
+        var engine = EveryLanguage.NewEngine(options => options.Temporal.TimeZoneProvider = new KnowsNoRiga());
 
         engine.Evaluate("try { new Intl.DateTimeFormat('en-US', { timeZone: 'Europe/Riga' }); 'accepted' } catch (e) { e.constructor.name }")
             .AsString().Should().Be("RangeError");
@@ -253,6 +261,13 @@ file sealed class KnowsNoRiga : DefaultTimeZoneProvider
     public override bool IsValidTimeZone(string timeZoneId) => timeZoneId != "Europe/Riga" && base.IsValidTimeZone(timeZoneId);
 
     public override string? CanonicalizeTimeZone(string timeZoneId) => timeZoneId == "Europe/Riga" ? null : base.CanonicalizeTimeZone(timeZoneId);
+}
+
+file sealed class HasNoTransitions : DefaultTimeZoneProvider
+{
+    public override BigInteger? GetNextTransition(string timeZoneId, BigInteger epochNanoseconds) => throw new NotSupportedException();
+
+    public override BigInteger? GetPreviousTransition(string timeZoneId, BigInteger epochNanoseconds) => throw new NotSupportedException();
 }
 
 /// <summary>

@@ -77,7 +77,7 @@ public class IntlDateTimeFormatStyleTests
     [Test]
     public void EveryGoldenRowFormatsAsTheReferenceModel()
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         var styleRow = engine.Evaluate("""
             (function (locale, options, first, second) {
                 var f = new Intl.DateTimeFormat(locale, Object.assign({ timeZone: 'UTC', calendar: 'gregory', numberingSystem: 'latn' }, JSON.parse(options)));
@@ -215,7 +215,7 @@ public class IntlDateTimeFormatStyleTests
     [TestCase("he", "{ timeStyle: 'short', hour12: true }", "3:07 PM")]
     public void AStyleWritesTheLocalesCldrPattern(string locale, string options, string expected)
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         var script = $"new Intl.DateTimeFormat('{locale}', Object.assign({{ timeZone: 'UTC' }}, {options}))";
 
         engine.Evaluate($"{script}.format(Date.UTC(2022, 11, 24, 15, 7, 9))").AsString().Should().Be(expected);
@@ -238,7 +238,7 @@ public class IntlDateTimeFormatStyleTests
     [TestCase("ja", "{ dateStyle: 'long', timeStyle: 'long', hour12: true }", 15, "2022/12/24 午後3:07:09 UTC", "year,literal,month,literal,day,literal,dayPeriod,hour,literal,minute,literal,second,literal,timeZoneName")]
     public void ATimeStyleIsWrittenInTheResolvedHourCycle(string locale, string options, int hour, string expected, string types)
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         var script = $"new Intl.DateTimeFormat('{locale}', Object.assign({{ timeZone: 'UTC' }}, {options}))";
         var date = $"Date.UTC(2022, 11, 24, {hour}, 7, 9)";
 
@@ -264,7 +264,7 @@ public class IntlDateTimeFormatStyleTests
     [TestCase("new Temporal.PlainDate(2022, 12, 24)", "de", "{ dateStyle: 'medium' }", "24.12.2022")]
     public void ATemporalValueWritesTheStyleItsFieldsAllow(string value, string locale, string options, string expected)
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         engine.Evaluate($"{value}.toLocaleString('{locale}', {options})").AsString().Should().Be(expected);
         engine.Evaluate($"new Intl.DateTimeFormat('{locale}', {options}).format({value})").AsString().Should().Be(expected);
     }
@@ -284,14 +284,13 @@ public class IntlDateTimeFormatStyleTests
     }
 
     /// <summary>
-    /// A provider that answers as the default does — one overriding something else, or implementing the interface and
-    /// delegating, as the test262 harness's does — leaves a style with CLDR's names: Mexican Spanish writes CLDR's
-    /// "p.m." where .NET's culture has "p. m.".
+    /// A provider that answers as the default does, such as one that overrides something else, leaves a style with CLDR's
+    /// names: Mexican Spanish writes CLDR's "p.m." where .NET's culture has "p. m.".
     /// </summary>
     [Test]
     public void AProviderAnsweringAsTheDefaultKeepsTheCldrNamesInAStyle()
     {
-        foreach (var provider in new ICldrProvider[] { new UnrelatedOverride(), DefaultCldrProvider.Instance })
+        foreach (var provider in new ICldrProvider[] { new UnrelatedOverride(), EveryLanguage.Provider })
         {
             var engine = new Engine(options => options.Intl.CldrProvider = provider);
             engine.Evaluate("new Intl.DateTimeFormat('es-MX', { timeStyle: 'short', timeZone: 'UTC' }).format(Date.UTC(2022, 11, 24, 15, 7))")
@@ -308,9 +307,9 @@ public class IntlDateTimeFormatStyleTests
     public void EveryLocaleResolvesEveryStyleInEveryHourCycle()
     {
         var problems = new List<string>();
-        foreach (var locale in DateTimePatternData.Shared.Locales)
+        foreach (var locale in EveryLanguage.Data.DateTimePatterns.Locales)
         {
-            var generator = DateTimePatternGenerator.ForLocale(locale);
+            var generator = EveryLanguage.Data.PatternGenerators.ForLocale(locale);
             for (var date = DateTimeStyleWidth.Full; date <= DateTimeStyleWidth.Short; date++)
             {
                 for (var time = DateTimeStyleWidth.Full; time <= DateTimeStyleWidth.Short; time++)
@@ -442,13 +441,13 @@ public class IntlDateTimeFormatStyleTests
         => Regex.Replace(value, @"\\u([0-9a-f]{4})", m => ((char) Convert.ToInt32(m.Groups[1].Value, 16)).ToString());
 
     /// <summary>Overrides a member that has nothing to do with dates.</summary>
-    private sealed class UnrelatedOverride : DefaultCldrProvider
+    private sealed class UnrelatedOverride() : DefaultCldrProvider(EveryLanguage.Provider)
     {
         public override string? GetCurrencyDisplayName(string locale, string code) => "Space Credits";
     }
 
     /// <summary>Names the afternoon and the long weekdays its own way, and answers every other name as the default does.</summary>
-    private sealed class EveningDayPeriods : DefaultCldrProvider
+    private sealed class EveningDayPeriods() : DefaultCldrProvider(EveryLanguage.Provider)
     {
         public override string[]? GetDayPeriods(string locale, string style, string? calendar) => ["MORN", "EVE"];
 

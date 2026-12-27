@@ -13,6 +13,12 @@ public sealed class ClrFunction : Function, IEquatable<ClrFunction>
     internal readonly JsCallDelegate _func;
     private readonly bool _bubbleExceptions;
 
+    /// <summary>
+    /// Whether the steps are Jint's own (<see cref="CreateBuiltIn(Engine, string, JsCallDelegate, int, PropertyFlag)"/>)
+    /// rather than code of the host.
+    /// </summary>
+    private bool _isBuiltIn;
+
     public ClrFunction(
         Engine engine,
         string name,
@@ -60,6 +66,32 @@ public sealed class ClrFunction : Function, IEquatable<ClrFunction>
         _bubbleExceptions = ClrExceptionsBubble(engine);
     }
 
+    /// <summary>
+    /// Creates a built-in function (https://tc39.es/ecma262/#sec-built-in-function-objects): one whose steps are Jint's
+    /// own. An error it raises without an engine, the TypeError of ToNumber(Symbol()) for one, is then the script's, message
+    /// included. A function that runs code of the host (a delegate, a method, a member) comes from a constructor
+    /// instead, and such an error is redacted like any other exception of the host.
+    /// </summary>
+    internal static ClrFunction CreateBuiltIn(
+        Engine engine,
+        string name,
+        JsCallDelegate func,
+        int length = 0,
+        PropertyFlag lengthFlags = PropertyFlag.AllForbidden)
+        => new(engine, name, func, length, lengthFlags) { _isBuiltIn = true };
+
+    /// <summary>
+    /// <see cref="CreateBuiltIn(Engine, string, JsCallDelegate, int, PropertyFlag)"/>, pinned to <paramref name="realm"/>.
+    /// </summary>
+    internal static ClrFunction CreateBuiltIn(
+        Engine engine,
+        Realm realm,
+        string name,
+        JsCallDelegate func,
+        int length,
+        PropertyFlag lengthFlags = PropertyFlag.AllForbidden)
+        => new(engine, realm, name, func, length, lengthFlags) { _isBuiltIn = true };
+
     protected internal override JsValue Call(JsValue thisObject, JsCallArguments arguments)
     {
         _engine._stackGuard.EnsureNativeStackHeadroom();
@@ -73,7 +105,9 @@ public sealed class ClrFunction : Function, IEquatable<ClrFunction>
         {
             return _func(thisObject, arguments);
         }
-        catch (Exception e) when (e is not JavaScriptException && !Throw.MustPropagateHostException(e))
+        catch (Exception e) when (e is not JavaScriptException
+                                  && !(_isBuiltIn && ThrowCompletion.Is(e))
+                                  && !Throw.MustPropagateHostException(e))
         {
             return TranslateClrException(_engine, e);
         }

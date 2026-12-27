@@ -864,20 +864,21 @@ internal abstract class JintBinaryExpression : JintExpression
             {
                 var engine = context.Engine;
                 var arguments = new[] { leftValue, rightValue };
-                var method = InteropHelper
-                    .FindBestMatch(engine, candidates, static (_, state) => state.Arguments, new MethodResolverState(arguments))
-                    .FirstOrDefault().Method;
-
-                if (method != null)
+                foreach (var (method, _, _) in InteropHelper.FindBestMatch(engine, candidates, static (_, state) => state.Arguments, new MethodResolverState(arguments)))
                 {
                     try
                     {
-                        result = method.Call(engine, null, arguments);
+                        if (!method.TryCall(engine, null, arguments, out var answer))
+                        {
+                            continue;
+                        }
+
+                        result = answer;
                     }
                     catch (Exception e)
                     {
                         // The same normalization every other interop call site uses. Wrapping e.InnerException
-                        // instead reported the wrong exception twice over: MethodDescriptor.Call has already
+                        // instead reported the wrong exception twice over: MethodDescriptor.TryCall has already
                         // unwrapped the invoke, so `e` is the host's own exception and its InnerException is
                         // that exception's cause - null for the common case, which left MeaningfulException
                         // with a contentless TargetInvocationException to report.

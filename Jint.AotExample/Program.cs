@@ -110,6 +110,35 @@ Probe("regular expressions (GregsEx ECMAScript engine)", static () =>
     Expect(2000002, engine.Evaluate("/\"(?:[^\"\\\\]|\\\\.)*\"/.exec('\"' + 'a'.repeat(2000000) + '\"')[0].length"));
 });
 
+// Jint has the texts of English and Jint.Localization those of the other languages, both as manifest resources read by name.
+Probe("Intl texts, in English and with Jint.Localization in every language", static () =>
+{
+    const string Script = """
+        [
+            (1234567.5).toLocaleString("de"),
+            new Date(Date.UTC(2026, 11, 24)).toLocaleDateString("de", { timeZone: "UTC" }),
+            new Intl.RelativeTimeFormat("de").format(-2, "day"),
+            new Intl.DisplayNames("de", { type: "region" }).of("FR"),
+        ].join(" | ")
+        """;
+    Expect("1,234,567.5 | 12/24/2026 | 2 days ago | France", new Engine().Evaluate(Script));
+    var engine = new Engine(static options => options.UseLocalization());
+    Expect("1.234.567,5 | 24.12.2026 | vor 2 Tagen | Frankreich", engine.Evaluate(Script));
+});
+
+// The tz database is a resource of NodaTime's assembly, which decodes a zone the first time it is asked for. Dublin's summer
+// time was an hour ahead of UTC in 1950 too, and its offset was -00:25:21 until 1916.
+Probe("time zones, with Jint.Localization", static () =>
+{
+    var engine = new Engine(static options =>
+    {
+        options.TimeZone = TimeZoneInfo.FindSystemTimeZoneById("Europe/Dublin");
+        options.UseLocalization();
+    });
+    Expect("-60,25", engine.Evaluate("[new Date(1950, 6, 1), new Date(1900, 0, 1)].map(d => Math.floor(d.getTimezoneOffset())).join()"));
+    Expect("-00:25:21", engine.Evaluate("Temporal.Instant.from('1900-01-01T00:00Z').toZonedDateTimeISO('Europe/Dublin').offset"));
+});
+
 // Binds to SetValue<T>(string, T[]), which infers T = int rather than T = int[]. That is what keeps
 // this registration free of the four IL3050 an embedder used to pay here: annotating an ARRAY type
 // preserves all public methods of System.Array, Array.CreateInstance among them, which is

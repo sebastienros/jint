@@ -113,12 +113,12 @@ public class IntlNumberRangeTests
     [TestCase("en", "notation: 'scientific'", "1000, 2000", "integer:startRange:1|exponentSeparator:startRange:E|exponentInteger:startRange:3|literal:shared: \u2013 |integer:endRange:2|exponentSeparator:endRange:E|exponentInteger:endRange:3")]
     [TestCase("en", Usd, "-3.1, -2.9", "approximatelySign:shared:~|minusSign:shared:-|currency:shared:$|integer:shared:3")]
     public void ReportsTheSourceOfEachPart(string locale, string options, string ends, string expected)
-        => new Engine().Evaluate($"new Intl.NumberFormat('{locale}', {{ {options} }}).formatRangeToParts({ends}).map(p => [p.type, p.source, p.value].join(':')).join('|')")
+        => EveryLanguage.NewEngine().Evaluate($"new Intl.NumberFormat('{locale}', {{ {options} }}).formatRangeToParts({ends}).map(p => [p.type, p.source, p.value].join(':')).join('|')")
             .AsString().Should().Be(expected);
 
     private static void Check(string locale, string options, string ends, string expected)
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         engine.Evaluate($"var format = new Intl.NumberFormat('{locale}', {{ {options} }})");
         engine.Evaluate($"format.formatRange({ends})").AsString().Should().Be(expected);
         engine.Evaluate($"format.formatRangeToParts({ends}).map(p => p.value).join('')").AsString().Should().Be(expected, "the parts are the same text");

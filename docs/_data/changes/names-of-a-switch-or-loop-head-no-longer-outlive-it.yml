@@ -1,0 +1,5 @@
+page: language
+kind: fix
+title: "Names of a `switch` or loop head no longer outlive it"
+also: "4.19.0"
+refs: [5101]

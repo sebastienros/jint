@@ -279,8 +279,8 @@ public class AsyncModuleLoaderTests
     //
     // A settle that happens while the engine is still inside IAsyncModuleLoader.LoadModuleAsync, on the very
     // thread the engine called it from, finishes the load on the importing stack; every other settle is
-    // queued and only runs when the host gives the engine a turn. See AGENTS.md, "Asynchronous module
-    // loading", and ModuleLoadCompletion.Settle. For a failure the engine must propagate rather than flatten
+    // queued and only runs when the host gives the engine a turn. See
+    // ModuleLoadCompletion.Settle. For a failure the engine must propagate rather than flatten
     // into a rejection - a limit that became a rejection would no longer bound anything - that difference
     // decides *where* the exception erupts: out of the call that started the import, or out of the pump, with
     // the importing promise left unsettled. A host cannot predict which side a given load lands on, so both

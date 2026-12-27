@@ -399,7 +399,7 @@ internal sealed class InteropHelper
         // *target* type - none of which any rule above can see, which is what "rarely succeeds" was for.
         // Only the converter can tell the two apart, and it has to, because FindBestMatch discards a
         // negative score and accepts every other: a hopeless candidate scored 100 is the best match
-        // whenever it is the only one. Ask the very converter MethodDescriptor.Call would use, so the
+        // whenever it is the only one. Ask the very converter MethodDescriptor.TryCall would use, so the
         // score cannot claim a conversion the call then fails to perform.
         //
         // A parameter type still carrying open type parameters (T, Func<T, bool>) is the one case that
@@ -445,7 +445,7 @@ internal sealed class InteropHelper
     /// </para>
     /// <para>
     /// That <c>-1</c> is the converter's own answer, reached through the same ladder
-    /// <c>MethodDescriptor.Call</c> will use to perform the conversion - the
+    /// <c>MethodDescriptor.TryCall</c> will use to perform the conversion - the
     /// <see href="https://github.com/sebastienros/jint/issues/3407">#3407</see> invariant applied one level
     /// down, so the score cannot claim an element conversion the call then fails to perform. The recursion
     /// terminates because each level strips one array rank off the <em>parameter</em> type, which is finite.
@@ -803,16 +803,6 @@ internal sealed class InteropHelper
         public static MethodMatches Single(in MethodMatch match) => new(in match, list: null, hasSingle: true);
 
         public static MethodMatches Sorted(List<MethodMatch> list) => new(default, list, hasSingle: false);
-
-        public MethodMatch FirstOrDefault()
-        {
-            if (_hasSingle)
-            {
-                return _single;
-            }
-
-            return _list is { Count: > 0 } ? _list[0] : default;
-        }
 
         public Enumerator GetEnumerator() => new(in this);
 

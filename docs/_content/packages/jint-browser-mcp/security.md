@@ -26,4 +26,4 @@ Snapshot length, navigation timeout, task duration, and memory limit should be s
 
 ## Uploads
 
-The `upload` tool can send a file from your computer to a site that the model chose. It is off until you set `BrowserAgentOptions.UploadDirectory`, and reads only files inside that directory. Links are followed before this check. The `jint-browser mcp` command has no option for it.
+The `upload` tool can send a file from your computer to a site that the model chose. It is off until you set `BrowserAgentOptions.UploadDirectory`, and reads only files inside that directory. Links to files and to folders are followed before this check. The `jint-browser mcp` command has no option for it.

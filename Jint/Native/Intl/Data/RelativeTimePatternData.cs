@@ -11,8 +11,6 @@ namespace Jint.Native.Intl.Data;
 /// </summary>
 internal sealed partial class RelativeTimePatternData
 {
-    private const string ResourceName = "Jint.Native.Intl.Data.RelativeTimePatterns.bin";
-
     /// <summary>The units, in the resource's order.</summary>
     private static readonly string[] Units = ["year", "quarter", "month", "week", "day", "hour", "minute", "second"];
 
@@ -32,15 +30,14 @@ internal sealed partial class RelativeTimePatternData
     /// <summary>A unit's future patterns, its past patterns and its phrases, in one style.</summary>
     private const int SlotsPerStyle = 2 * CategoryCount + (MaxOffset - MinOffset + 1);
 
-    internal static readonly RelativeTimePatternData Shared = new(OpenEmbeddedResource, DateTimePatternData.Shared);
-
     private readonly LocaleSlotData<RelativeTimeLocale> _data;
 
     /// <param name="openResource">Opens a seekable stream over the resource; called once for the index and once per block inflated.</param>
     /// <param name="patterns">The date and time data whose locales and parents this data follows.</param>
-    internal RelativeTimePatternData(Func<Stream> openResource, DateTimePatternData patterns)
+    /// <param name="english">The data with English and the root, for a resource that holds the other languages.</param>
+    internal RelativeTimePatternData(Func<Stream> openResource, DateTimePatternData patterns, RelativeTimePatternData? english = null)
     {
-        _data = new LocaleSlotData<RelativeTimeLocale>("relative time pattern", nameof(RelativeTimePatternData), "JRTP", openResource, patterns, CldrVersion, SlotCount, LocaleCount, static slotNames =>
+        _data = new LocaleSlotData<RelativeTimeLocale>("relative time pattern", nameof(RelativeTimePatternData), "JRTP", openResource, patterns, english?._data, CldrVersion, SlotCount, LocaleCount, static slotNames =>
         {
             CheckLayout(slotNames);
             return static slots => new RelativeTimeLocale(slots);
@@ -91,13 +88,6 @@ internal sealed partial class RelativeTimePatternData
         {
             Throw.InvalidOperationException("The embedded relative time pattern data has a layout RelativeTimePatternData does not read; update both together.");
         }
-    }
-
-    private static Stream OpenEmbeddedResource()
-    {
-        // As DateTimePatternData's: a constant name on the declaring type's own assembly, which trimming and Native AOT keep.
-        return typeof(RelativeTimePatternData).Assembly.GetManifestResourceStream(ResourceName)
-               ?? throw new InvalidOperationException("Could not load the embedded Intl relative time pattern data.");
     }
 
     /// <summary>

@@ -1,4 +1,5 @@
 page: intl
 kind: fix
 title: "`Locale.getNumberingSystems` answers for the locale"
+also: "the next 4.x"
 refs: [4944]

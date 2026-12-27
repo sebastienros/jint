@@ -159,7 +159,7 @@ internal sealed partial class PromisePrototype : Prototype
 
     // https://tc39.es/ecma262/#sec-thenfinallyfunctions
     private ClrFunction ThenFinallyFunctions(ICallable onFinally, IConstructor ctor) =>
-        new ClrFunction(_engine, "", (_, args) =>
+        ClrFunction.CreateBuiltIn(_engine, "", (_, args) =>
         {
             var value = args.At(0);
 
@@ -170,7 +170,7 @@ internal sealed partial class PromisePrototype : Prototype
             var promise = _realm.Intrinsics.Promise.Resolve((JsValue) ctor, [result]);
 
             // 8. Let valueThunk be equivalent to a function that returns value.
-            var valueThunk = new ClrFunction(_engine, "", (_, _) => value, 0, PropertyFlag.Configurable);
+            var valueThunk = ClrFunction.CreateBuiltIn(_engine, "", (_, _) => value, 0, PropertyFlag.Configurable);
 
             // 9. Return ? Invoke(promise, "then", « valueThunk »).
             return _engine.Invoke(promise, "then", [valueThunk]);
@@ -178,7 +178,7 @@ internal sealed partial class PromisePrototype : Prototype
 
     // https://tc39.es/ecma262/#sec-catchfinallyfunctions
     private ClrFunction CatchFinallyFunctions(ICallable onFinally, IConstructor ctor) =>
-        new ClrFunction(_engine, "", (_, args) =>
+        ClrFunction.CreateBuiltIn(_engine, "", (_, args) =>
         {
             var reason = args.At(0);
 
@@ -189,7 +189,7 @@ internal sealed partial class PromisePrototype : Prototype
             var promise = _realm.Intrinsics.Promise.Resolve((JsValue) ctor, [result]);
 
             // 8. Let thrower be equivalent to a function that throws reason.
-            var thrower = new ClrFunction(_engine, "", (_, _) => throw new JavaScriptException(reason), 0, PropertyFlag.Configurable);
+            var thrower = ClrFunction.CreateBuiltIn(_engine, "", (_, _) => throw new JavaScriptException(reason), 0, PropertyFlag.Configurable);
 
             // 9. Return ? Invoke(promise, "then", « thrower »).
             return _engine.Invoke(promise, "then", [thrower]);

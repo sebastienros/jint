@@ -10,7 +10,7 @@ namespace Jint.Tests.Runtime;
 /// </summary>
 public class IntlUnitFormatTests
 {
-    private readonly Engine _engine = new();
+    private readonly Engine _engine = EveryLanguage.NewEngine();
 
     [TestCase("es", "year", "long", 12345, "12.345 a\u00f1os")]
     [TestCase("en", "month", "short", 2, "2 mths")]
@@ -113,7 +113,7 @@ public class IntlUnitFormatTests
         return _engine.Evaluate($"new Intl.NumberFormat('{locale}', {options}).formatToParts(value).map(function (p) {{ return p.type + ':' + p.value; }}).join('|')").AsString();
     }
 
-    private sealed class SomeUnits : DefaultCldrProvider
+    private sealed class SomeUnits() : DefaultCldrProvider(EveryLanguage.Provider)
     {
         public override UnitPatterns? GetUnitPatterns(string locale, string unit, string style) => unit switch
         {

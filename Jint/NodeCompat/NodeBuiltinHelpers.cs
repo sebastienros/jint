@@ -26,7 +26,7 @@ internal static class NodeBuiltinHelpers
     /// enumerable, as an ordinary function's is.
     /// </summary>
     internal static ClrFunction Operation(Engine engine, Realm realm, string name, int length, JsCallDelegate body)
-        => new(engine, realm, name, body, length, PropertyFlag.Configurable);
+        => ClrFunction.CreateBuiltIn(engine, realm, name, body, length, PropertyFlag.Configurable);
 
     /// <summary>
     /// Node's <c>validateString</c>: the argument has to <em>be</em> a string, never merely convert to one, so

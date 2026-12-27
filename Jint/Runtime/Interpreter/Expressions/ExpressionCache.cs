@@ -20,7 +20,7 @@ internal sealed class ExpressionCache
         if (arguments.Length == 0)
         {
             _fullyCached = true;
-            _expressions = [];
+            _expressions = Arguments.Empty;
             return;
         }
 
@@ -58,6 +58,19 @@ internal sealed class ExpressionCache
                     HasSpreads |= CanSpread(e);
                 }
             }
+        }
+
+        if (_fullyCached)
+        {
+            // The callee gets this array itself, so it has to be a JsValue[]: a span over an object[] throws,
+            // and Native AOT fails fast when a host enumerates one as IEnumerable<JsValue>.
+            var values = new JsValue[_expressions.Length];
+            for (var i = 0; i < values.Length; i++)
+            {
+                values[i] = (JsValue) _expressions[i]!;
+            }
+
+            _expressions = values;
         }
     }
 

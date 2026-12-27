@@ -50,7 +50,7 @@ internal sealed class NavigationRealm(DomRealm dom)
     private void InstallPromiseAccessor(ObjectInstance prototype, string name, Func<JsNavigationTransition, JsValue> getter)
     {
         prototype.DefineOwnPropertyUnchecked(name, new GetSetPropertyDescriptor(
-            new ClrFunction(Engine, Realm, "get " + name, (receiver, _) =>
+            ClrFunction.CreateBuiltIn(Engine, Realm, "get " + name, (receiver, _) =>
                 receiver is JsNavigationTransition transition ? getter(transition)
                     : StreamPromises.RejectedWith(Engine, Realm, Realm.Intrinsics.TypeError.Construct("Illegal invocation.")), 0),
             null, PropertyFlag.Configurable | PropertyFlag.Enumerable));
@@ -61,12 +61,12 @@ internal sealed class NavigationRealm(DomRealm dom)
     {
         var realm = dom.OwningRealm;
         realm.GlobalObject.SetProperty("navigation", new GetSetPropertyDescriptor(
-            new ClrFunction(dom.Engine, realm, "get navigation", (receiver, _) =>
+            ClrFunction.CreateBuiltIn(dom.Engine, realm, "get navigation", (receiver, _) =>
             {
                 if (!ReferenceEquals(receiver, realm.GlobalObject)) Throw.TypeError(realm, "Illegal invocation of Window.navigation");
                 return dom.Navigation.Window;
             }, 0),
-            new ClrFunction(dom.Engine, realm, "set navigation", (receiver, args) =>
+            ClrFunction.CreateBuiltIn(dom.Engine, realm, "set navigation", (receiver, args) =>
             {
                 if (!ReferenceEquals(receiver, realm.GlobalObject)) Throw.TypeError(realm, "Illegal invocation of Window.navigation");
                 realm.GlobalObject.DefineOwnProperty("navigation", new PropertyDescriptor(args.At(0), PropertyFlag.ConfigurableEnumerableWritable));

@@ -283,8 +283,8 @@ public class HostArrayElementOverloadTests
     [Test]
     public void AConstructorParamsOverloadIsChosenByTheElementTypeToo()
     {
-        // Constructor resolution has no retry - TypeReference calls the first match and stops - so the wrong
-        // selection was not merely a preference here, it was the whole answer.
+        // TypeReference called the first match and stopped, so the wrong selection was not merely a preference
+        // here, it was the whole answer.
         NewEngine().Evaluate("new Bag(a, b).Kind").AsString().Should().Be("CInteger:2");
     }
 
@@ -299,5 +299,70 @@ public class HostArrayElementOverloadTests
 
         engine.Evaluate("try { new Bag('text') } catch (e) { e instanceof TypeError }")
             .AsBoolean().Should().BeTrue();
+    }
+
+    // ---- an element that scoring does not read -------------------------------------------------------
+
+    public sealed class Numbers
+    {
+        public Numbers(int[] items) => Kind = "int:" + items.Length;
+
+        public string Kind { get; }
+
+        public static string operator +(Numbers left, int[] right) => "operator:" + right.Length;
+    }
+
+    public sealed class NumbersOrWords
+    {
+        public NumbersOrWords(int[] items) => Kind = "int:" + items.Length;
+
+        public NumbersOrWords(string[] items) => Kind = "string:" + items.Length;
+
+        public string Kind { get; }
+    }
+
+    private static Engine NewNumbersEngine(bool catchClrExceptions = false)
+    {
+        var engine = new Engine(options =>
+        {
+            options.Interop.AllowOperatorOverloading = true;
+            if (catchClrExceptions)
+            {
+                options.CatchClrExceptions();
+            }
+        });
+        engine.SetValue("Numbers", typeof(Numbers));
+        engine.SetValue("NumbersOrWords", typeof(NumbersOrWords));
+        return engine;
+    }
+
+    [Test]
+    public void AConstructorRefusesAnArrayOverAnElementThatScoringDoesNotRead(
+        [Values("[1, 2, 3, 4, 5, 6, 7, 8, 'x']", "[1, 2, 3, 4, 5, 6, 7, 8, null]", "new Proxy(['x'], {})", "new Proxy([null], {})")] string items,
+        [Values] bool catchClrExceptions)
+    {
+        // the conversion finds the element only when the constructor is about to be called
+        NewNumbersEngine(catchClrExceptions)
+            .Evaluate($"try {{ new Numbers({items}).Kind }} catch (e) {{ '' + e }}").AsString()
+            .Should().Be("TypeError: Could not resolve a constructor for the specified arguments.");
+    }
+
+    [Test]
+    public void AConstructorThatRefusesALateElementLeavesTheCallToTheNextOne()
+    {
+        var engine = NewNumbersEngine();
+
+        engine.Evaluate("new NumbersOrWords([1, 2, 3, 4, 5, 6, 7, 8, 9]).Kind").AsString().Should().Be("int:9");
+        engine.Evaluate("new NumbersOrWords([1, 2, 3, 4, 5, 6, 7, 8, 'x']).Kind").AsString().Should().Be("string:9");
+    }
+
+    [Test]
+    public void AnOperatorThatRefusesALateElementLeavesTheExpressionToTheLanguage()
+    {
+        var engine = NewNumbersEngine();
+
+        engine.Evaluate("new Numbers([]) + [1, 2, 3, 4, 5, 6, 7, 8, 9]").AsString().Should().Be("operator:9");
+        engine.Evaluate("new Numbers([]) + [1, 2, 3, 4, 5, 6, 7, 8, 'x']").AsString().Should().EndWith("1,2,3,4,5,6,7,8,x");
+        engine.Evaluate("new Numbers([]) + ['x']").AsString().Should().EndWith("x").And.NotStartWith("operator");
     }
 }

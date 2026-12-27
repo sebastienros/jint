@@ -18,7 +18,7 @@ internal static class FontShapes
     private static JsFontFaceSet Set(JsValue t, string member) => SystemBrand.Of<JsFontFaceSet>(t, "FontFaceSet", member);
 
     /// <summary>https://drafts.csswg.org/css-font-loading/#fontface-interface, in IDL order.</summary>
-    private static JsObjectShape BuildFontFace() => new JsObjectShape.Builder()
+    private static JsObjectShape BuildFontFace() => JsObjectShape.CreateBuiltInBuilder()
         .PerRealmSlot("constructor")
         .ToStringTag("FontFace")
         .Accessor("family",
@@ -48,7 +48,7 @@ internal static class FontShapes
         .Build();
 
     /// <summary>https://drafts.csswg.org/css-font-loading/#fontfaceset, with WebIDL's setlike members.</summary>
-    private static JsObjectShape BuildFontFaceSet() => new JsObjectShape.Builder()
+    private static JsObjectShape BuildFontFaceSet() => JsObjectShape.CreateBuiltInBuilder()
         .PerRealmSlot("constructor")
         .ToStringTag("FontFaceSet")
         .Accessor("size", static (t, _) => JsNumber.Create(Set(t, "size").Size))

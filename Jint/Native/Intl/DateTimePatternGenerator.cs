@@ -6,6 +6,61 @@ using Jint.Native.Intl.Data;
 namespace Jint.Native.Intl;
 
 /// <summary>
+/// The generators over one <see cref="CldrDataSet"/>, each built the first time its locale is written.
+/// </summary>
+internal sealed class DateTimePatternGenerators
+{
+    /// <summary>How many requested locale tags are remembered against the generator that serves them.</summary>
+    private const int MaxCachedLocaleTags = 1024;
+
+    private readonly DateTimePatternData _gregorian;
+    private readonly DateTimeCalendarPatternData _calendars;
+    private readonly ConcurrentDictionary<string, DateTimePatternGenerator> _generators = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, DateTimePatternGenerator> _generatorsByTag = new(StringComparer.Ordinal);
+    private int _generatorsByTagCount;
+
+    internal DateTimePatternGenerators(DateTimePatternData gregorian, DateTimeCalendarPatternData calendars)
+    {
+        _gregorian = gregorian;
+        _calendars = calendars;
+    }
+
+    /// <summary>
+    /// The generator for the CLDR locale that serves the BCP 47 tag <paramref name="locale"/>
+    /// (<see cref="DateTimePatternData.ResolveDataLocale"/>), over the data of the ECMA-402 calendar
+    /// <paramref name="calendar"/> where <see cref="DateTimeCalendarPatternData"/> carries it, and over the Gregorian data
+    /// otherwise (<c>gregory</c>, <c>iso8601</c>, a host's calendar, or none).
+    /// </summary>
+    internal DateTimePatternGenerator ForLocale(string locale, string? calendar = null)
+    {
+        var index = DateTimeCalendarPatternData.CalendarOf(calendar);
+
+        // A calendar the data carries is one of a closed set of identifiers, so it can share the key with the tag.
+        var tagKey = index < 0 ? locale : string.Concat(locale, "\u0001", calendar);
+        if (_generatorsByTag.TryGetValue(tagKey, out var generator))
+        {
+            return generator;
+        }
+
+        var data = index < 0 ? _gregorian.GetLocale(locale) : _calendars.GetLocale(locale, index);
+        var key = data.Calendar is null ? data.Locale : string.Concat(data.Locale, "\u0001", data.Calendar);
+        if (!_generators.TryGetValue(key, out generator))
+        {
+            generator = _generators.GetOrAdd(key, new DateTimePatternGenerator(data));
+        }
+
+        // A tag is script-controlled, so the map from tags is bounded; the map from CLDR locales is bounded by the data.
+        // The count is kept beside the map because ConcurrentDictionary.Count takes every lock it has.
+        if (System.Threading.Volatile.Read(ref _generatorsByTagCount) < MaxCachedLocaleTags && _generatorsByTag.TryAdd(tagKey, generator))
+        {
+            System.Threading.Interlocked.Increment(ref _generatorsByTagCount);
+        }
+
+        return generator;
+    }
+}
+
+/// <summary>
 /// The format matcher <c>Intl.DateTimeFormat</c> resolves a component bag with: the pattern a locale writes for a
 /// set of fields, chosen from CLDR's <c>availableFormats</c> the way ICU's <c>DateTimePatternGenerator</c> chooses it.
 /// https://tc39.es/ecma402/#sec-bestfitformatmatcher leaves the choice to the implementation, and this is the one the
@@ -31,7 +86,8 @@ namespace Jint.Native.Intl;
 /// <c>dateFormats</c> and <c>timeFormats</c>, matched again by the same matcher only where the resolved hour cycle is
 /// not the one they are written in, as V8 does; and so does the format Temporal adjusts a style to for a value without
 /// some of its fields (<see cref="AdjustStyleFormat"/>). One generator serves every engine that formats in its CLDR
-/// locale; it is immutable apart from its caches, which are concurrent and bounded.
+/// locale from the same data (<see cref="DateTimePatternGenerators"/>); it is immutable apart from its caches, which are
+/// concurrent and bounded.
 /// </para>
 /// </remarks>
 internal sealed class DateTimePatternGenerator
@@ -76,13 +132,7 @@ internal sealed class DateTimePatternGenerator
     /// <summary>How many resolved patterns a generator keeps; the rest are resolved again each time.</summary>
     private const int MaxCachedPatterns = 512;
 
-    /// <summary>How many requested locale tags are remembered against the generator that serves them.</summary>
-    private const int MaxCachedLocaleTags = 1024;
-
     private static readonly FieldTypeRow[] FieldTypes = BuildFieldTypes();
-    private static readonly ConcurrentDictionary<string, DateTimePatternGenerator> Generators = new(StringComparer.Ordinal);
-    private static readonly ConcurrentDictionary<string, DateTimePatternGenerator> GeneratorsByTag = new(StringComparer.Ordinal);
-    private static int _generatorsByTagCount;
 
     private readonly DateTimePatternLocale _data;
     private readonly Candidate[] _candidates;
@@ -93,49 +143,10 @@ internal sealed class DateTimePatternGenerator
     private DateTimeIntervalFormat.IntervalTable? _intervalTable;
     private readonly string[]?[] _names = new string[]?[NameTableCount];
 
-    private DateTimePatternGenerator(DateTimePatternLocale data)
+    internal DateTimePatternGenerator(DateTimePatternLocale data)
     {
         _data = data;
         _candidates = BuildCandidates(data);
-    }
-
-    /// <summary>
-    /// The generator for the CLDR locale that serves the BCP 47 tag <paramref name="locale"/>
-    /// (<see cref="DateTimePatternData.ResolveLocale"/>), over its Gregorian data.
-    /// </summary>
-    internal static DateTimePatternGenerator ForLocale(string locale) => ForLocale(locale, calendar: null);
-
-    /// <summary>
-    /// The generator for the CLDR locale that serves the BCP 47 tag <paramref name="locale"/>, over the data of the
-    /// ECMA-402 calendar <paramref name="calendar"/> where <see cref="DateTimeCalendarPatternData"/> carries it, and over
-    /// the Gregorian data otherwise (<c>gregory</c>, <c>iso8601</c>, a host's calendar).
-    /// </summary>
-    internal static DateTimePatternGenerator ForLocale(string locale, string? calendar)
-    {
-        var index = DateTimeCalendarPatternData.CalendarOf(calendar);
-
-        // A calendar the data carries is one of a closed set of identifiers, so it can share the key with the tag.
-        var tagKey = index < 0 ? locale : string.Concat(locale, "\u0001", calendar);
-        if (GeneratorsByTag.TryGetValue(tagKey, out var generator))
-        {
-            return generator;
-        }
-
-        var data = index < 0 ? DateTimePatternData.Shared.GetLocale(locale) : DateTimeCalendarPatternData.Shared.GetLocale(locale, index);
-        var key = data.Calendar is null ? data.Locale : string.Concat(data.Locale, "\u0001", data.Calendar);
-        if (!Generators.TryGetValue(key, out generator))
-        {
-            generator = Generators.GetOrAdd(key, new DateTimePatternGenerator(data));
-        }
-
-        // A tag is script-controlled, so the map from tags is bounded; the map from CLDR locales is bounded by the data.
-        // The count is kept beside the map because ConcurrentDictionary.Count takes every lock it has.
-        if (System.Threading.Volatile.Read(ref _generatorsByTagCount) < MaxCachedLocaleTags && GeneratorsByTag.TryAdd(tagKey, generator))
-        {
-            System.Threading.Interlocked.Increment(ref _generatorsByTagCount);
-        }
-
-        return generator;
     }
 
     /// <summary>

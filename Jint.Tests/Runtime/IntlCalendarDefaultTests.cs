@@ -12,7 +12,7 @@ namespace Jint.Tests.Runtime;
 /// </summary>
 public class IntlCalendarDefaultTests
 {
-    private readonly Engine _engine = new();
+    private readonly Engine _engine = EveryLanguage.NewEngine();
 
     /// <summary>
     /// CLDR 48.2's <c>calendarPreferenceData</c> names three regions that put something other than
@@ -198,7 +198,7 @@ public class IntlCalendarDefaultTests
     /// <summary>
     /// The month a name is written for moves with the resolved calendar's month, in every style — including
     /// <c>"narrow"</c>, whose name is not read out of a pattern but derived from the abbreviated slot, which
-    /// the shipped <see cref="DefaultCldrProvider"/> fills from the locale's own calendar.
+    /// the shipped provider fills from the locale's own calendar.
     /// </summary>
     [TestCase("narrow")]
     [TestCase("short")]
@@ -228,7 +228,7 @@ public class IntlCalendarDefaultTests
         Format("th-TH", "{ calendar: 'gregory', timeZone: 'UTC' }").Value.Should().Contain("2026");
         Format("th-TH", "{ timeZone: 'UTC' }").Value.Should().Contain("2569");
 
-        new Engine().Evaluate(
+        EveryLanguage.NewEngine().Evaluate(
             "new Intl.DateTimeFormat('th-TH', { timeZone: 'UTC' }).format(new Date(Date.UTC(2026, 7, 27)))")
             .AsString().Should().Contain("2569");
     }
@@ -281,19 +281,19 @@ public class IntlCalendarDefaultTests
 }
 
 /// <summary>One datum, and the other twenty members inherited.</summary>
-file sealed class EverywhereIsHebrew : DefaultCldrProvider
+file sealed class EverywhereIsHebrew() : DefaultCldrProvider(EveryLanguage.Provider)
 {
     public override string? GetDefaultCalendar(string locale) => "hebrew";
 }
 
 /// <summary>A provider naming a calendar this engine has no conversions for.</summary>
-file sealed class NamesACalendarNobodyHas : DefaultCldrProvider
+file sealed class NamesACalendarNobodyHas() : DefaultCldrProvider(EveryLanguage.Provider)
 {
     public override string? GetDefaultCalendar(string locale) => "mayan";
 }
 
 /// <summary>A provider that declines to answer.</summary>
-file sealed class NoOpinion : DefaultCldrProvider
+file sealed class NoOpinion() : DefaultCldrProvider(EveryLanguage.Provider)
 {
     public override string? GetDefaultCalendar(string locale) => null;
 }

@@ -31,16 +31,21 @@ namespace Jint.Tests;
 /// </para>
 /// <para>
 /// <b>What it does not catch.</b> Rot in an anchor nobody touched — the exact failure #3508 describes — is
-/// found only by re-running the update, which re-verifies every registered anchor against the living
-/// documents. That is a periodic chore rather than a gate, and the <c>verified</c> date at the top of the
-/// register is what says how stale the answer is.
+/// found only by a run with <c>JINT_SPEC_ANCHORS=verify</c>, which looks every registered anchor up in the
+/// living documents. That is a periodic chore rather than a gate, and the <c>verified</c> date at the top of
+/// the register is the day of the last one.
+/// </para>
+/// <para>
+/// <b>Nothing in the register changes with every citation.</b> Pull requests that each cite a new anchor are
+/// merged without seeing each other, so a line that all of them edit, such as a count of the entries, either
+/// conflicts or merges into a wrong value. An update therefore adds and removes entries and leaves the date.
 /// </para>
 /// <para>
 /// <b>The absent list is debt, not configuration.</b> A <c>!</c> line records an anchor that is cited and
 /// that its document does not have — because the citation is waiting on another pull request, or because the
-/// rendered document is itself frozen behind the text it describes. Each carries its reason, and an update
-/// refuses to add one on its own: an anchor that stops resolving fails the run, and a person decides whether
-/// it is repointed or recorded.
+/// rendered document is itself frozen behind the text it describes. Each carries its reason, and no run adds
+/// one on its own: an anchor that does not resolve fails the run, and a person decides whether it is
+/// repointed or recorded.
 /// </para>
 /// </remarks>
 public class SpecCitationTests
@@ -54,14 +59,15 @@ public class SpecCitationTests
         var register = SpecAnchorRegister.Read();
         var cited = SpecCitations.InRepository();
 
-        if (SpecAnchorRegister.UpdateRequested())
+        var verify = SpecAnchorRegister.Requested("verify");
+        if (verify || SpecAnchorRegister.Requested("update"))
         {
-            Regenerate(register, cited);
+            Regenerate(register, cited, verify);
             return;
         }
 
         var unregistered = cited
-            .Where(citation => !register.Holds(citation))
+            .Where(citation => register.KeyOf(citation) is null)
             .OrderBy(citation => citation.Location, StringComparer.Ordinal)
             .ToList();
 
@@ -83,11 +89,11 @@ public class SpecCitationTests
         }
 
         report.AppendLine();
-        report.AppendLine("""
+        report.AppendLine($"""
             An anchor reaches the register only once something has fetched the document and found the clause,
             which is the whole point of the register. Re-run with a network available:
 
-                JINT_SPEC_ANCHORS=update dotnet test -c Release Jint.Tests/Jint.Tests.csproj -f net10.0 --filter "FullyQualifiedName~SpecCitationTests"
+                {SpecAnchorRegister.UpdateCommand}
 
             then review the diff. If that run reports the anchor as absent instead, the citation is wrong:
             find the clause in the current document and repoint it.
@@ -128,72 +134,97 @@ public class SpecCitationTests
             + " anchor(s) nothing cites any more:" + Environment.NewLine + Environment.NewLine
             + string.Join(Environment.NewLine, orphaned.Select(entry => "  " + entry))
             + Environment.NewLine + Environment.NewLine
-            + "Re-run with JINT_SPEC_ANCHORS=update to prune them.");
+            + "To prune them, run:" + Environment.NewLine + Environment.NewLine
+            + "    " + SpecAnchorRegister.UpdateCommand);
     }
 
     /// <summary>
-    /// The register states the counts it holds, which is what catches a hand edit.
+    /// The register reads as an update writes it: in order, and with no entry twice. That catches a merge that
+    /// went wrong and most edits by hand. An anchor typed into its right place passes, and only a verification
+    /// looks it up.
     /// </summary>
     [Test]
-    public void TheRegisterStatesTheCountsItHolds()
+    public void TheRegisterReadsAsAnUpdateWritesIt()
     {
-        var register = SpecAnchorRegister.Read();
+        var actual = File.ReadAllLines(SpecAnchorRegister.Path());
+        var expected = SpecAnchorRegister.Read().Lines();
 
-        register.StatedAnchors.Should().Be(register.Anchors.Count, "'" + SpecAnchorRegister.RelativePath + "' states its own anchor count");
-        register.StatedAbsent.Should().Be(register.Absent.Count, "'" + SpecAnchorRegister.RelativePath + "' states its own absent count");
-        register.Verified.Should().NotBeEmpty("'" + SpecAnchorRegister.RelativePath + "' says when it was last checked");
-    }
-
-    private static void Regenerate(SpecAnchorRegister register, IReadOnlyList<SpecCitation> cited)
-    {
-        var documents = cited
-            .Select(citation => citation.Document)
-            .Distinct(StringComparer.Ordinal)
-            .OrderBy(name => name, StringComparer.Ordinal)
-            .ToList();
-
-        var anchorsByDocument = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
-        foreach (var document in documents)
+        var line = 0;
+        while (line < actual.Length && line < expected.Count && string.Equals(actual[line], expected[line], StringComparison.Ordinal))
         {
-            anchorsByDocument[document] = SpecDocument.AnchorsOf(document);
+            line++;
         }
 
-        var resolved = new HashSet<string>(StringComparer.Ordinal);
-        var absent = new List<SpecCitation>();
+        if (line == actual.Length && line == expected.Count)
+        {
+            return;
+        }
+
+        Assert.Fail($"""
+            '{SpecAnchorRegister.RelativePath}' is not what an update writes. The first difference is in line {line + 1}:
+
+                the file has:     {(line < actual.Length ? actual[line] : "(nothing)")}
+                an update writes: {(line < expected.Count ? expected[line] : "(nothing)")}
+
+            Its entries are sorted by ordinal comparison, each is there once, and its header comes from
+            Jint.Tests/SpecCitationTests.cs. To write it again, run:
+
+                {SpecAnchorRegister.UpdateCommand}
+            """);
+    }
+
+    /// <summary>
+    /// Rewrites the register for what the tree cites now. An update looks up only the anchors the register
+    /// does not hold; a verification looks up all of them, and only that moves the <c>verified</c> date.
+    /// </summary>
+    private static void Regenerate(SpecAnchorRegister register, IReadOnlyList<SpecCitation> cited, bool verify)
+    {
+        var documents = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        var anchors = new HashSet<string>(StringComparer.Ordinal);
+        var absent = new Dictionary<string, string>(StringComparer.Ordinal);
+        var unaccepted = new List<SpecCitation>();
 
         foreach (var citation in cited)
         {
-            var anchors = anchorsByDocument[citation.Document];
-            if (anchors.Contains(citation.Anchor))
+            var key = register.KeyOf(citation);
+            if (verify || key is null)
             {
-                resolved.Add(citation.Key);
-                continue;
+                if (!documents.TryGetValue(citation.Document, out var defined))
+                {
+                    documents[citation.Document] = defined = SpecDocument.AnchorsOf(citation.Document);
+                }
+
+                var found = citation.KeyIn(candidate => defined.Contains(candidate.Substring(citation.Document.Length + 1)));
+                if (found is not null)
+                {
+                    anchors.Add(found);
+                    continue;
+                }
             }
 
-            var trimmed = citation.TrimmedKey;
-            if (trimmed is not null && anchors.Contains(trimmed.Substring(citation.Document.Length + 1)))
+            if (key is not null && register.Absent.TryGetValue(key, out var reason))
             {
-                resolved.Add(trimmed);
-                continue;
+                absent[key] = reason;
             }
-
-            absent.Add(citation);
+            else if (verify || key is null)
+            {
+                unaccepted.Add(citation);
+            }
+            else
+            {
+                anchors.Add(key);
+            }
         }
-
-        var unaccepted = absent
-            .Where(citation => !register.Records(citation.Key) && !(citation.TrimmedKey is not null && register.Records(citation.TrimmedKey)))
-            .OrderBy(citation => citation.Location, StringComparer.Ordinal)
-            .ToList();
 
         if (unaccepted.Count > 0)
         {
             var report = new StringBuilder();
             report.AppendLine(string.Format(
                 CultureInfo.InvariantCulture,
-                "{0} citation(s) name an anchor the document no longer has:",
+                "{0} citation(s) name an anchor the document does not have:",
                 unaccepted.Count));
             report.AppendLine();
-            foreach (var citation in unaccepted)
+            foreach (var citation in unaccepted.OrderBy(citation => citation.Location, StringComparer.Ordinal))
             {
                 report.AppendLine("  " + citation.Location + ": " + citation.Url);
             }
@@ -209,24 +240,16 @@ public class SpecCitationTests
             Assert.Fail(report.ToString());
         }
 
-        var keptAbsent = new List<string>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var citation in absent)
-        {
-            var key = register.Records(citation.Key) || citation.TrimmedKey is null ? citation.Key : citation.TrimmedKey;
-            if (seen.Add(key))
-            {
-                keptAbsent.Add(register.RecordOf(key));
-            }
-        }
+        var verified = verify ? DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : register.Verified;
+        new SpecAnchorRegister(verified, anchors, absent).Write();
 
-        var path = SpecAnchorRegister.Write(resolved, keptAbsent);
         TestContext.Out.WriteLine(string.Format(
             CultureInfo.InvariantCulture,
-            "Wrote {0} verified anchor(s) and {1} absent one(s) to {2}.",
-            resolved.Count,
-            keptAbsent.Count,
-            path));
+            "Wrote {0} anchor(s) and {1} absent one(s) to {2}, after reading {3} document(s).",
+            anchors.Count,
+            absent.Count,
+            SpecAnchorRegister.Path(),
+            documents.Count));
     }
 }
 
@@ -250,6 +273,10 @@ internal sealed record SpecCitation(string Document, string Anchor, string Locat
             return trimmed.Length == Anchor.Length ? null : Document + " " + trimmed;
         }
     }
+
+    /// <summary>Which of the two keys something has, <see cref="Key"/> first, or null when it has neither.</summary>
+    internal string? KeyIn(Func<string, bool> has)
+        => has(Key) ? Key : TrimmedKey is { } trimmed && has(trimmed) ? trimmed : null;
 
     /// <summary>The citation as it is written.</summary>
     internal string Url => "https://tc39.es/" + Document + "/#" + Anchor;
@@ -382,15 +409,20 @@ internal static class SpecDocument
 /// </summary>
 internal sealed class SpecAnchorRegister
 {
-    /// <summary>Set to <c>update</c> to re-verify every anchor and rewrite the file.</summary>
-    internal const string UpdateVariable = "JINT_SPEC_ANCHORS";
+    /// <summary>
+    /// Set to <c>update</c> to bring the file in line with what the tree cites, or to <c>verify</c> to look up
+    /// every anchor again as well.
+    /// </summary>
+    internal const string ModeVariable = "JINT_SPEC_ANCHORS";
+
+    /// <summary>The command that updates the register, for the file and an error message to name.</summary>
+    internal const string UpdateCommand =
+        ModeVariable + "=update dotnet test --project Jint.Tests/Jint.Tests.csproj -c Release -f net10.0 --filter \"FullyQualifiedName~SpecCitationTests\"";
 
     /// <summary>Where the register lives, for an error message to name.</summary>
     internal const string RelativePath = "Jint.Tests/SpecAnchors.txt";
 
     private const string VerifiedPrefix = "verified: ";
-    private const string AnchorsPrefix = "anchors: ";
-    private const string AbsentPrefix = "absent: ";
 
     private static readonly string[] _header =
     [
@@ -398,70 +430,46 @@ internal sealed class SpecAnchorRegister
         "#",
         "# One line per anchor, as \"<document> <anchor>\", where <document> is the path segment under",
         "# tc39.es. A '!' line is the opposite: an anchor that is cited and that the document does not have,",
-        "# kept with the reason it is still written that way. Those are debt, and a regeneration will not",
-        "# add one on its own — an anchor that stops resolving fails the run instead.",
+        "# kept with the reason it is still written that way. Those are debt, and no run adds one on its",
+        "# own — an anchor that does not resolve fails the run instead.",
         "#",
-        "# The gate is Jint.Tests/SpecCitationTests.cs. To re-verify every anchor against the living",
-        "# documents and rewrite this file, with a network available:",
+        "# The gate is Jint.Tests/SpecCitationTests.cs. After citing a new anchor, or removing the last",
+        "# citation of one, rewrite this file with a network available:",
         "#",
-        "#     JINT_SPEC_ANCHORS=update dotnet test -c Release Jint.Tests/Jint.Tests.csproj \\",
-        "#         -f net10.0 --filter \"FullyQualifiedName~SpecCitationTests\"",
+        "#     " + UpdateCommand,
         "#",
-        "# The 'verified' date is the only thing bounding anchor rot: a clause renamed upstream keeps",
-        "# resolving here until somebody re-runs that.",
+        "# That looks up only the new anchors. The same command with " + ModeVariable + "=verify looks up every",
+        "# one again. The 'verified' date is the day of the last such run, and the only thing bounding",
+        "# anchor rot: a clause renamed upstream keeps resolving here until somebody re-runs that.",
         "#",
     ];
 
-    private readonly Dictionary<string, string> _absent;
     private readonly HashSet<string> _anchors;
+    private readonly Dictionary<string, string> _absent;
 
-    private SpecAnchorRegister(string verified, int statedAnchors, int statedAbsent, List<string> anchors, Dictionary<string, string> absent)
+    internal SpecAnchorRegister(string verified, HashSet<string> anchors, Dictionary<string, string> absent)
     {
         Verified = verified;
-        StatedAnchors = statedAnchors;
-        StatedAbsent = statedAbsent;
-        Anchors = anchors;
-        _anchors = new HashSet<string>(anchors, StringComparer.Ordinal);
+        _anchors = anchors;
         _absent = absent;
     }
 
-    /// <summary>The date the file states its anchors were last checked, as <c>yyyy-MM-dd</c>.</summary>
+    /// <summary>The date every anchor was last looked up, as <c>yyyy-MM-dd</c>.</summary>
     internal string Verified { get; }
 
-    /// <summary>The anchor count the file states.</summary>
-    internal int StatedAnchors { get; }
-
-    /// <summary>The absent-anchor count the file states.</summary>
-    internal int StatedAbsent { get; }
-
-    /// <summary>The verified anchors, as <c>"{document} {anchor}"</c> keys.</summary>
-    internal IReadOnlyList<string> Anchors { get; }
-
-    /// <summary>The recorded absences, as <c>"{document} {anchor}"</c> keys.</summary>
-    internal IReadOnlyCollection<string> Absent => _absent.Keys;
+    /// <summary>The recorded absences: the reason of each, by its <c>"{document} {anchor}"</c> key.</summary>
+    internal IReadOnlyDictionary<string, string> Absent => _absent;
 
     /// <summary>Every key the file holds, verified or recorded absent.</summary>
-    internal IEnumerable<string> All => Anchors.Concat(_absent.Keys);
+    internal IEnumerable<string> All => _anchors.Concat(_absent.Keys);
 
-    /// <summary>Whether the register accounts for this citation at all.</summary>
-    internal bool Holds(SpecCitation citation)
-        => Holds(citation.Key) || (citation.TrimmedKey is not null && Holds(citation.TrimmedKey));
+    /// <summary>The key under which the register accounts for this citation, or null when it does not.</summary>
+    internal string? KeyOf(SpecCitation citation)
+        => citation.KeyIn(key => _anchors.Contains(key) || _absent.ContainsKey(key));
 
-    private bool Holds(string key) => _anchors.Contains(key) || _absent.ContainsKey(key);
-
-    /// <summary>Whether the register already records this key as absent from its document.</summary>
-    internal bool Records(string key) => _absent.ContainsKey(key);
-
-    /// <summary>The recorded absence line for this key, reason and all.</summary>
-    internal string RecordOf(string key)
-    {
-        var reason = _absent[key];
-        return reason.Length == 0 ? key : key + "  # " + reason;
-    }
-
-    /// <summary>Whether this run was asked to re-verify and rewrite the register.</summary>
-    internal static bool UpdateRequested()
-        => string.Equals(Environment.GetEnvironmentVariable(UpdateVariable), "update", StringComparison.OrdinalIgnoreCase);
+    /// <summary>Whether this run was asked for the given mode of <see cref="ModeVariable"/>.</summary>
+    internal static bool Requested(string mode)
+        => string.Equals(Environment.GetEnvironmentVariable(ModeVariable), mode, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The register's absolute path in this checkout.</summary>
     internal static string Path()
@@ -471,9 +479,7 @@ internal sealed class SpecAnchorRegister
     internal static SpecAnchorRegister Read()
     {
         var verified = "";
-        var statedAnchors = -1;
-        var statedAbsent = -1;
-        var anchors = new List<string>();
+        var anchors = new HashSet<string>(StringComparer.Ordinal);
         var absent = new Dictionary<string, string>(StringComparer.Ordinal);
 
         foreach (var raw in File.ReadLines(Path()))
@@ -490,18 +496,6 @@ internal sealed class SpecAnchorRegister
                 continue;
             }
 
-            if (line.StartsWith(AnchorsPrefix, StringComparison.Ordinal))
-            {
-                statedAnchors = int.Parse(line.Substring(AnchorsPrefix.Length).Trim(), CultureInfo.InvariantCulture);
-                continue;
-            }
-
-            if (line.StartsWith(AbsentPrefix, StringComparison.Ordinal))
-            {
-                statedAbsent = int.Parse(line.Substring(AbsentPrefix.Length).Trim(), CultureInfo.InvariantCulture);
-                continue;
-            }
-
             if (line[0] == '!')
             {
                 var comment = line.IndexOf('#');
@@ -514,11 +508,25 @@ internal sealed class SpecAnchorRegister
             anchors.Add(line);
         }
 
-        return new SpecAnchorRegister(verified, statedAnchors, statedAbsent, anchors, absent);
+        return new SpecAnchorRegister(verified, anchors, absent);
     }
 
-    /// <summary>Rewrites the register, and answers where it was written.</summary>
-    internal static string Write(IReadOnlyCollection<string> anchors, IReadOnlyCollection<string> absent)
+    /// <summary>The lines of the file for what this register holds.</summary>
+    internal IReadOnlyList<string> Lines()
+    {
+        var lines = new List<string>(_header) { VerifiedPrefix + Verified };
+
+        foreach (var entry in _absent.OrderBy(entry => entry.Key, StringComparer.Ordinal))
+        {
+            lines.Add("!" + entry.Key + (entry.Value.Length == 0 ? "" : "  # " + entry.Value));
+        }
+
+        lines.AddRange(_anchors.OrderBy(entry => entry, StringComparer.Ordinal));
+        return lines;
+    }
+
+    /// <summary>Rewrites the file with what this register holds.</summary>
+    internal void Write()
     {
         var path = Path();
 
@@ -526,27 +534,6 @@ internal sealed class SpecAnchorRegister
         // regeneration is a diff of the entries and nothing else.
         var newLine = File.Exists(path) && File.ReadAllText(path).Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
 
-        var builder = new StringBuilder();
-        foreach (var line in _header)
-        {
-            builder.Append(line).Append(newLine);
-        }
-
-        builder.Append(VerifiedPrefix).Append(DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)).Append(newLine);
-        builder.Append(AnchorsPrefix).Append(anchors.Count.ToString(CultureInfo.InvariantCulture)).Append(newLine);
-        builder.Append(AbsentPrefix).Append(absent.Count.ToString(CultureInfo.InvariantCulture)).Append(newLine);
-
-        foreach (var line in absent.OrderBy(entry => entry, StringComparer.Ordinal))
-        {
-            builder.Append('!').Append(line).Append(newLine);
-        }
-
-        foreach (var line in anchors.OrderBy(entry => entry, StringComparer.Ordinal))
-        {
-            builder.Append(line).Append(newLine);
-        }
-
-        File.WriteAllText(path, builder.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-        return path;
+        File.WriteAllText(path, string.Join(newLine, Lines()) + newLine, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
     }
 }

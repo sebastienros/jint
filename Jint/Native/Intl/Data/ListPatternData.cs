@@ -10,8 +10,6 @@ namespace Jint.Native.Intl.Data;
 /// </summary>
 internal sealed partial class ListPatternData
 {
-    private const string ResourceName = "Jint.Native.Intl.Data.ListPatterns.bin";
-
     /// <summary>The types, in the resource's order, as ECMA-402 names them and as CLDR does.</summary>
     private static readonly string[] Types = ["conjunction", "disjunction", "unit"];
 
@@ -25,15 +23,14 @@ internal sealed partial class ListPatternData
     /// <summary>A type's patterns in one style, in the resource's order.</summary>
     private static readonly string[] Parts = ["start", "middle", "end", "2"];
 
-    internal static readonly ListPatternData Shared = new(OpenEmbeddedResource, DateTimePatternData.Shared);
-
     private readonly LocaleSlotData<ListPatternLocale> _data;
 
     /// <param name="openResource">Opens a seekable stream over the resource; called once for the index and once per block inflated.</param>
     /// <param name="patterns">The date and time data whose locales and parents this data follows.</param>
-    internal ListPatternData(Func<Stream> openResource, DateTimePatternData patterns)
+    /// <param name="english">The data with English and the root, for a resource that holds the other languages.</param>
+    internal ListPatternData(Func<Stream> openResource, DateTimePatternData patterns, ListPatternData? english = null)
     {
-        _data = new LocaleSlotData<ListPatternLocale>("list pattern", nameof(ListPatternData), "JLPT", openResource, patterns, CldrVersion, SlotCount, LocaleCount, static slotNames =>
+        _data = new LocaleSlotData<ListPatternLocale>("list pattern", nameof(ListPatternData), "JLPT", openResource, patterns, english?._data, CldrVersion, SlotCount, LocaleCount, static slotNames =>
         {
             CheckLayout(slotNames);
             return static slots => new ListPatternLocale(slots);
@@ -75,13 +72,6 @@ internal sealed partial class ListPatternData
         {
             Throw.InvalidOperationException("The embedded list pattern data has a layout ListPatternData does not read; update both together.");
         }
-    }
-
-    private static Stream OpenEmbeddedResource()
-    {
-        // As DateTimePatternData's: a constant name on the declaring type's own assembly, which trimming and Native AOT keep.
-        return typeof(ListPatternData).Assembly.GetManifestResourceStream(ResourceName)
-               ?? throw new InvalidOperationException("Could not load the embedded Intl list pattern data.");
     }
 
     /// <summary>One locale's list patterns, resolved through its CLDR parents, built once for each type and style.</summary>

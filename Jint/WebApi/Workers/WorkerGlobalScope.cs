@@ -246,7 +246,7 @@ internal sealed class WorkerGlobalScope
     }
 
     private ClrFunction CreateFunction(string name, int length, JsCallDelegate body)
-        => new(_engine, _realm, name, body, length, PropertyFlag.Configurable);
+        => ClrFunction.CreateBuiltIn(_engine, _realm, name, body, length, PropertyFlag.Configurable);
 
     /// <summary>
     /// An event handler IDL attribute over the engine's synthetic global listener list —

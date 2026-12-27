@@ -36,7 +36,7 @@ public class IntlListFormatTests
     [TestCase("ff-Adlm", "unit", "long", "['a', 'b', 'c', 'd']", "a⹁ b, c \U0001E92B d")]
     public void WritesTheLocalesCldrPatterns(string locale, string type, string style, string list, string expected)
     {
-        new Engine().Evaluate($"new Intl.ListFormat('{locale}', {{ type: '{type}', style: '{style}' }}).format({list})")
+        EveryLanguage.NewEngine().Evaluate($"new Intl.ListFormat('{locale}', {{ type: '{type}', style: '{style}' }}).format({list})")
             .AsString().Should().Be(expected);
     }
 
@@ -67,7 +67,7 @@ public class IntlListFormatTests
     [TestCase("he", "unit", "long", "['א', 'ב', 'abc']", "א, ב ו-abc")]
     public void PicksTheConjunctionByTheElementAfterIt(string locale, string type, string style, string list, string expected)
     {
-        new Engine().Evaluate($"new Intl.ListFormat('{locale}', {{ type: '{type}', style: '{style}' }}).format({list})")
+        EveryLanguage.NewEngine().Evaluate($"new Intl.ListFormat('{locale}', {{ type: '{type}', style: '{style}' }}).format({list})")
             .AsString().Should().Be(expected);
     }
 
@@ -78,14 +78,14 @@ public class IntlListFormatTests
     [TestCase("es", "disjunction", "['a', 'b', 'ocho']", """[{"type":"element","value":"a"},{"type":"literal","value":", "},{"type":"element","value":"b"},{"type":"literal","value":" u "},{"type":"element","value":"ocho"}]""")]
     public void FormatsToPartsAroundEachPatternsLiterals(string locale, string type, string list, string expected)
     {
-        new Engine().Evaluate($"JSON.stringify(new Intl.ListFormat('{locale}', {{ type: '{type}' }}).formatToParts({list}))")
+        EveryLanguage.NewEngine().Evaluate($"JSON.stringify(new Intl.ListFormat('{locale}', {{ type: '{type}' }}).formatToParts({list}))")
             .AsString().Should().Be(expected);
     }
 
     [Test]
     public void FormatsToPartsWithTheStartPattern()
     {
-        new Engine().Evaluate("JSON.stringify(new Intl.ListFormat('ff-Adlm', { type: 'unit' }).formatToParts(['a', 'b', 'c', 'd']).map(p => p.value))")
+        EveryLanguage.NewEngine().Evaluate("JSON.stringify(new Intl.ListFormat('ff-Adlm', { type: 'unit' }).formatToParts(['a', 'b', 'c', 'd']).map(p => p.value))")
             .AsString().Should().Be("[\"a\",\"⹁ \",\"b\",\", \",\"c\",\" \U0001E92B \",\"d\"]");
     }
 
@@ -105,7 +105,7 @@ public class IntlListFormatTests
         engine.Evaluate("new Intl.ListFormat('de').format(['a', 'b', 'c'])").AsString().Should().Be("a, b und c");
     }
 
-    private sealed class BracketedLists : DefaultCldrProvider
+    private sealed class BracketedLists() : DefaultCldrProvider(EveryLanguage.Provider)
     {
         public override ListPatterns? GetListPatterns(string locale, string type, string style)
             => locale.StartsWith("fr", StringComparison.Ordinal)

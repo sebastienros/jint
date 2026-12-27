@@ -17,7 +17,7 @@ namespace Jint.Tests.Runtime;
 /// </remarks>
 public class IntlLocaleCalendarsTests
 {
-    private readonly Engine _engine = new();
+    private readonly Engine _engine = EveryLanguage.NewEngine();
 
     private string Calendars(string tag) => Calendars(_engine, tag);
 
@@ -115,7 +115,7 @@ public class IntlLocaleCalendarsTests
     [Test]
     public void ACalendarAHostProviderClaimsIsListed()
     {
-        var engine = new Engine(options => options.Temporal.CalendarProvider = new WithObservationalIslamic());
+        var engine = EveryLanguage.NewEngine(options => options.Temporal.CalendarProvider = new WithObservationalIslamic());
 
         Calendars(engine, "ar-SA").Should().Be("""["gregory","islamic-umalqura","islamic"]""");
         Calendars(engine, "en-US").Should().Be("""["gregory"]""");
@@ -178,7 +178,7 @@ public class IntlLocaleCalendarsTests
     [Test]
     public void AHostAnswerIsCanonicalizedFilteredAndListedOnce()
     {
-        var engine = new Engine(options => options.Intl.CldrProvider =
+        var engine = EveryLanguage.NewEngine(options => options.Intl.CldrProvider =
             new AnswersWith(["mayan", "ethiopic-amete-alem", null!, "gregory", "GREGORY", "islamicc", "islamic", "ethioaa"]));
         Calendars(engine, "en-US").Should().Be("""["ethioaa","gregory","islamic-civil"]""");
 
@@ -215,17 +215,17 @@ public class IntlLocaleCalendarsTests
         public override IReadOnlyCollection<string> GetSupportedCalendars() => [.. base.GetSupportedCalendars(), "islamic"];
     }
 
-    private sealed class EverywhereIsHebrew : DefaultCldrProvider
+    private sealed class EverywhereIsHebrew() : DefaultCldrProvider(EveryLanguage.Provider)
     {
         public override string? GetDefaultCalendar(string locale) => "hebrew";
     }
 
-    private sealed class AnswersWith(string[]? calendars) : DefaultCldrProvider
+    private sealed class AnswersWith(string[]? calendars) : DefaultCldrProvider(EveryLanguage.Provider)
     {
         public override string[]? GetCalendars(string locale) => calendars;
     }
 
-    private sealed class RecordsWhatItWasAsked : DefaultCldrProvider
+    private sealed class RecordsWhatItWasAsked() : DefaultCldrProvider(EveryLanguage.Provider)
     {
         public List<string> Asked { get; } = [];
 

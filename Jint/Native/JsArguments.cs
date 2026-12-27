@@ -209,7 +209,7 @@ public sealed class JsArguments : ObjectInstance
             // tens of thousands of times in an axe-core scan (#4619). The miss is the same one
             // ProbeOwnProperty answers, under the same empty-bag premise.
             if (_properties is null or { Count: 0 }
-                && _symbols is null or { Count: 0 }
+                && !HasSymbolProperties
                 && ProbeOwnProperty(property) == OwnPropertyProbe.Missing)
             {
                 return Prototype is { } prototype ? prototype.Get(property, receiver) : Undefined;
@@ -307,7 +307,7 @@ public sealed class JsArguments : ObjectInstance
     {
         if (_virtualMode
             && _properties is null or { Count: 0 }
-            && _symbols is null or { Count: 0 })
+            && !HasSymbolProperties)
         {
             if (Array.ArrayInstance.IsArrayIndex(property, out var index))
             {

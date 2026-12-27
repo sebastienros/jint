@@ -25,8 +25,8 @@ namespace Jint.Browser.DevTools;
 /// rather than watched by this domain. <see cref="CssDomain"/> reconciles the
 /// document's sheets against this table at the four moments a client can tell the difference: when it
 /// enables the domain, when a document commits, when it reads a sheet's text, and before it is handed
-/// coverage. <c>styleSheetRemoved</c> and <c>styleSheetChanged</c> are absent for the same reason and are
-/// stated in <c>DevTools/AGENTS.md</c>.
+/// coverage. <c>styleSheetRemoved</c> and <c>styleSheetChanged</c> are absent for the same reason, so a client
+/// can keep a text that the page has edited since.
 /// </para>
 /// <para>
 /// Everything here runs on the page loop.

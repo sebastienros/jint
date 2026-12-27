@@ -188,7 +188,7 @@ public class IntlDisplayNamesTests
     [TestCase("region", "")]
     [TestCase("dateTimeField", "")]
     public void ACodeOfTheWrongFormIsARangeError(string type, string argument)
-        => new Engine().Evaluate($"try {{ new Intl.DisplayNames('en', {{ type: '{type}' }}).of({argument}) }} catch (e) {{ e.name }}").AsString()
+        => EveryLanguage.NewEngine().Evaluate($"try {{ new Intl.DisplayNames('en', {{ type: '{type}' }}).of({argument}) }} catch (e) {{ e.name }}").AsString()
             .Should().Be("RangeError");
 
     /// <summary>A provider's name takes the place of CLDR's in every locale, and null is no name.</summary>
@@ -204,9 +204,9 @@ public class IntlDisplayNamesTests
     }
 
     private static string Of(string locale, string type, string code, string options = "")
-        => new Engine().Evaluate($"String(new Intl.DisplayNames('{locale}', {{ type: '{type}', {options} }}).of('{code}'))").AsString();
+        => EveryLanguage.NewEngine().Evaluate($"String(new Intl.DisplayNames('{locale}', {{ type: '{type}', {options} }}).of('{code}'))").AsString();
 
-    private sealed class Credits : DefaultCldrProvider
+    private sealed class Credits() : DefaultCldrProvider(EveryLanguage.Provider)
     {
         public override string? GetCurrencyDisplayName(string locale, string code) => code switch
         {

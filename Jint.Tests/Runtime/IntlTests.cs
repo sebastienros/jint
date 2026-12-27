@@ -10,7 +10,7 @@ public class IntlTests
 
     public IntlTests()
     {
-        _engine = new Engine();
+        _engine = EveryLanguage.NewEngine();
     }
 
     [Test]
@@ -1580,7 +1580,7 @@ public class IntlTests
 
     /// <summary>
     /// <c>Intl.DateTimeFormat</c> seeds each formatter's <c>DateTimeFormatInfo</c> from
-    /// <c>Options.Intl.CldrProvider</c>, and skips the shared <c>DefaultCldrProvider.Instance</c> by identity
+    /// <c>Options.Intl.CldrProvider</c>, and skips a shipped provider (<c>DefaultCldrProvider.IsShipped</c>)
     /// rather than asking it and comparing — because it reads those names out of the very same
     /// <c>CultureInfo</c> the formatter would otherwise have used, so it can only answer with what is
     /// already there.
@@ -1825,7 +1825,7 @@ public class IntlTests
     [TestCase("th")]
     public void BothLanesWriteTheLocalesOwnDayPeriod(string locale)
     {
-        var cldr = Jint.Native.Intl.Data.DateTimePatternData.Shared.GetLocale(locale).GetDayPeriodNames(Jint.Native.Intl.Data.DateTimeNameWidth.Abbreviated)[1];
+        var cldr = EveryLanguage.Data.DateTimePatterns.GetLocale(locale).GetDayPeriodNames(Jint.Native.Intl.Data.DateTimeNameWidth.Abbreviated)[1];
 
         var script = $$"""
             new Intl.DateTimeFormat('{{locale}}', { timeStyle: 'short', hour12: true, timeZone: 'UTC', numberingSystem: 'latn' })

@@ -201,7 +201,9 @@ internal sealed partial class CollatorConstructor : Constructor
         // Get options (options override unicode extensions)
         var collation = GetCollationOption(optionsObj, uCollation, resolvedLocale);
         var numeric = GetNumericOption(optionsObj, uNumeric);
-        var caseFirst = GetCaseFirstOption(optionsObj, uCaseFirst);
+        var compareInfo = (GetCollationCulture(resolvedLocale, usage, collation) ?? CultureInfo.InvariantCulture).CompareInfo;
+        var localeCaseFirst = GetLocaleCaseFirst(compareInfo);
+        var caseFirst = GetCaseFirstOption(optionsObj, uCaseFirst, localeCaseFirst ?? "false");
         var sensitivity = GetSensitivity(optionsObj);
 
         // Build locale with unicode extensions - include extension if it was present AND final value matches
@@ -210,14 +212,10 @@ internal sealed partial class CollatorConstructor : Constructor
             numeric, uNumeric,
             caseFirst, uCaseFirst);
 
-        // Get CompareInfo for the locale
-        var culture = IntlUtilities.GetCultureInfo(resolvedLocale) ?? CultureInfo.InvariantCulture;
-
         // Get ignorePunctuation with locale-specific default
         // Thai (th) defaults to true, others default to false
         var ignorePunctuationDefault = resolvedLocale.StartsWith("th", StringComparison.OrdinalIgnoreCase);
         var ignorePunctuation = GetIgnorePunctuationOption(optionsObj, ignorePunctuationDefault);
-        var compareInfo = culture.CompareInfo;
 
         // Map sensitivity to CompareOptions
         var compareOptions = MapSensitivityToCompareOptions(sensitivity, ignorePunctuation);
@@ -232,8 +230,41 @@ internal sealed partial class CollatorConstructor : Constructor
             collation,
             numeric,
             caseFirst,
+            reordersCase: localeCaseFirst is not null && !string.Equals(caseFirst, localeCaseFirst, StringComparison.Ordinal),
             compareInfo,
             compareOptions);
+    }
+
+    /// <summary>
+    /// The culture that sorts by the resolved collation. Without one, usage "search" takes CLDR's "search" collation,
+    /// the [[SearchLocaleData]] of https://tc39.es/ecma402/#sec-intl-collator-internal-slots. A script can neither
+    /// request that type nor see it, so the resolved collation stays "default".
+    /// </summary>
+    private static CultureInfo? GetCollationCulture(string locale, string usage, string collation)
+    {
+        if (!string.Equals(collation, "default", StringComparison.Ordinal))
+        {
+            return IntlUtilities.GetCultureInfo(locale, collation);
+        }
+
+        return string.Equals(usage, "search", StringComparison.Ordinal)
+            ? IntlUtilities.GetCultureInfo(locale, "search")
+            : IntlUtilities.GetCultureInfo(locale);
+    }
+
+    /// <summary>
+    /// The case a locale sorts first, as the "caseFirst" value that asks for it: "upper" for Danish and Maltese, "false"
+    /// for the rest. Null when .NET has no culture data and sorts by code unit, with "B" before "a": case is not the
+    /// last thing compared then, so no other order of case can be put on top.
+    /// </summary>
+    private static string? GetLocaleCaseFirst(CompareInfo compareInfo)
+    {
+        if (compareInfo.Compare("a", "B", CompareOptions.None) > 0)
+        {
+            return null;
+        }
+
+        return compareInfo.Compare("A", "a", CompareOptions.None) < 0 ? "upper" : "false";
     }
 
     private static string BuildLocaleWithExtensions(string baseLocale,
@@ -458,7 +489,7 @@ internal sealed partial class CollatorConstructor : Constructor
         return unicodeExtension ?? false;
     }
 
-    private string GetCaseFirstOption(ObjectInstance options, string? unicodeExtension)
+    private string GetCaseFirstOption(ObjectInstance options, string? unicodeExtension, string localeDefault)
     {
         var value = options.Get("caseFirst");
         if (!value.IsUndefined())
@@ -478,7 +509,7 @@ internal sealed partial class CollatorConstructor : Constructor
             return unicodeExtension;
         }
 
-        return "false";
+        return localeDefault;
     }
 
     private static CompareOptions MapSensitivityToCompareOptions(string sensitivity, bool ignorePunctuation)

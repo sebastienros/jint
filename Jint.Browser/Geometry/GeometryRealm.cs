@@ -182,7 +182,7 @@ internal sealed class GeometryRealm
         iface.DefineOwnPropertyUnchecked(
             name,
             new PropertyDescriptor(
-                new ClrFunction(Engine, Realm, name, body, length, PropertyFlag.Configurable),
+                ClrFunction.CreateBuiltIn(Engine, Realm, name, body, length, PropertyFlag.Configurable),
                 PropertyFlag.ConfigurableEnumerableWritable));
     }
 

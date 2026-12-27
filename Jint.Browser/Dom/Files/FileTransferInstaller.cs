@@ -10,14 +10,14 @@ namespace Jint.Browser.Dom.Files;
 /// <summary>The HTML drag data store interfaces used to move files into file inputs.</summary>
 internal static class FileTransferInstaller
 {
-    private static readonly JsObjectShape _fileList = new JsObjectShape.Builder()
+    private static readonly JsObjectShape _fileList = JsObjectShape.CreateBuiltInBuilder()
         .ToStringTag("FileList")
         .PerRealmSlot("constructor", enumerable: false)
         .PerRealmSlot(GlobalSymbolRegistry.Iterator, DomIterator.ArrayValues)
         .Method("item", static (t, args) => JsFileList.Brand(t, "item").Item(args), length: 1)
         .Build();
 
-    private static readonly JsObjectShape _dataTransfer = new JsObjectShape.Builder()
+    private static readonly JsObjectShape _dataTransfer = JsObjectShape.CreateBuiltInBuilder()
         .ToStringTag("DataTransfer")
         .PerRealmSlot("constructor", enumerable: false)
         .Accessor("dropEffect",
@@ -35,7 +35,7 @@ internal static class FileTransferInstaller
         .Method("setDragImage", static (t, args) => JsDataTransfer.Brand(t, "setDragImage").SetDragImage(args), length: 3)
         .Build();
 
-    private static readonly JsObjectShape _dataTransferItemList = new JsObjectShape.Builder()
+    private static readonly JsObjectShape _dataTransferItemList = JsObjectShape.CreateBuiltInBuilder()
         .ToStringTag("DataTransferItemList")
         .PerRealmSlot("constructor", enumerable: false)
         .Method("add", static (t, args) => JsDataTransferItemList.Brand(t, "add").Add(args), length: 1)
@@ -43,7 +43,7 @@ internal static class FileTransferInstaller
         .Method("remove", static (t, args) => JsDataTransferItemList.Brand(t, "remove").Remove(args), length: 1)
         .Build();
 
-    private static readonly JsObjectShape _dataTransferItem = new JsObjectShape.Builder()
+    private static readonly JsObjectShape _dataTransferItem = JsObjectShape.CreateBuiltInBuilder()
         .ToStringTag("DataTransferItem")
         .PerRealmSlot("constructor", enumerable: false)
         .Accessor("kind", static (t, _) => JsString.Create(JsDataTransferItem.Brand(t, "kind").Kind))

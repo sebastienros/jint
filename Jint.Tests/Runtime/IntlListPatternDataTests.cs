@@ -20,12 +20,13 @@ public class IntlListPatternDataTests
     public void TheEmbeddedResourceIsTheOneItsGeneratedHeaderDescribes()
     {
         var slotNames = IntlLocaleSlotResource.Verify(
-            "Jint.Native.Intl.Data.ListPatterns.bin",
+            "ListPatterns.bin",
             "JLPT",
             ListPatternData.CldrVersion,
             ListPatternData.SlotCount,
             ListPatternData.LocaleCount,
-            ListPatternData.PayloadSha256);
+            ListPatternData.EnglishPayloadSha256,
+            ListPatternData.OtherLanguagesPayloadSha256);
 
         slotNames.Should().HaveCount(3 * 3 * 4);
         slotNames[0].Should().Be("standard/start");
@@ -41,7 +42,7 @@ public class IntlListPatternDataTests
     [Test]
     public void ResolvesALocaleThroughItsParents()
     {
-        var data = ListPatternData.Shared;
+        var data = EveryLanguage.Data.ListPatterns;
         Expect(data.GetLocale("en").GetPatterns("conjunction", "short"), "{0}, {1}", "{0}, {1}", "{0}, & {1}", "{0} & {1}");
         Expect(data.GetLocale("en-GB").GetPatterns("conjunction", "short"), "{0}, {1}", "{0}, {1}", "{0} and {1}", "{0} and {1}");
         Expect(data.GetLocale("de-AT").GetPatterns("unit", "long"), "{0}, {1}", "{0}, {1}", "{0} und {1}", "{0}, {1}");
@@ -55,15 +56,14 @@ public class IntlListPatternDataTests
     }
 
     /// <summary>
-    /// <see cref="DefaultCldrProvider"/> answers from the same data, so a locale other than de, en, es and pl no longer falls
-    /// back to English.
+    /// the shipped provider answers from the same data.
     /// </summary>
     [Test]
-    public void TheDefaultProviderAnswersFromIt()
+    public void TheFullProviderAnswersFromIt()
     {
-        var patterns = DefaultCldrProvider.Instance.GetListPatterns("fr", "conjunction", "long");
+        var patterns = EveryLanguage.Provider.GetListPatterns("fr", "conjunction", "long");
         Expect(patterns, "{0}, {1}", "{0}, {1}", "{0} et {1}", "{0} et {1}");
-        DefaultCldrProvider.Instance.GetListPatterns("fr", "conjunction", "wide").Should().BeNull();
+        EveryLanguage.Provider.GetListPatterns("fr", "conjunction", "wide").Should().BeNull();
     }
 
     private static void Expect(ListPatterns? patterns, string start, string middle, string end, string two)

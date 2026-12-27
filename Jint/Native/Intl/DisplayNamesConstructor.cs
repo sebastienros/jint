@@ -95,7 +95,7 @@ internal sealed partial class DisplayNamesConstructor : Constructor
         var languageDisplay = string.Equals(type, "language", StringComparison.Ordinal) ? languageDisplayOption : null;
 
         // Resolve locale
-        var availableLocales = IntlUtilities.GetAvailableLocales();
+        var availableLocales = IntlUtilities.GetAvailableLocales(_engine);
         var resolvedLocale = ResolveDisplayNamesLocale(_engine, availableLocales, requestedLocales, localeMatcher);
 
         return new JsDisplayNames(
@@ -145,7 +145,7 @@ internal sealed partial class DisplayNamesConstructor : Constructor
     {
 
         var requestedLocales = IntlUtilities.CanonicalizeLocaleList(_engine, locales);
-        var availableLocales = IntlUtilities.GetAvailableLocales();
+        var availableLocales = IntlUtilities.GetAvailableLocales(_engine);
 
         // Validate localeMatcher option
         var optionsObj = IntlUtilities.CoerceOptionsToObject(_engine, options);

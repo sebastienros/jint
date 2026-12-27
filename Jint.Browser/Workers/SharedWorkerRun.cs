@@ -119,12 +119,12 @@ internal sealed class SharedWorkerRun
         {
             var operation = _engine.Modules.StartImport(_entry.Key.Url);
             var promise = (JsPromise) operation.Promise;
-            var fulfilled = new ClrFunction(_engine, "", (_, _) =>
+            var fulfilled = ClrFunction.CreateBuiltIn(_engine, "", (_, _) =>
             {
                 _registry.Ready(_entry);
                 return JsValue.Undefined;
             }, 1, PropertyFlag.Configurable);
-            var rejected = new ClrFunction(_engine, "", (_, arguments) =>
+            var rejected = ClrFunction.CreateBuiltIn(_engine, "", (_, arguments) =>
             {
                 var error = arguments.At(0);
                 if (_engine.Modules.TryGetRegisteredModule(new Engine.ModuleCacheKey(_entry.Key.Url, []), out var module)

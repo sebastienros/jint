@@ -477,9 +477,8 @@ internal static class FocusController
     /// rendering to their children". So <c>display: none</c> on the element or on any flat-tree ancestor
     /// removes it — a light-DOM child of a shadow host is reached through its assigned slot, and one no slot
     /// takes is not rendered at all — as does a metadata ancestor. <c>display: contents</c> delegates and
-    /// keeps the element, except on the replaced elements and form controls CSS Display §2.8 makes compute
-    /// it to <c>none</c>. The <c>hidden</c> attribute is the UA sheet's <c>display: none</c>, so an author
-    /// rule overriding it is honoured, while <c>hidden=until-found</c> is <c>content-visibility: hidden</c>,
+    /// keeps the element, and computes to <c>none</c> on replaced elements and form controls. The
+    /// <c>hidden</c> attribute is the UA sheet's <c>display: none</c>, so an author rule overriding it is honoured, while <c>hidden=until-found</c> is <c>content-visibility: hidden</c>,
     /// which the cascade does not compute and which hides what it contains. <c>visibility: hidden|collapse</c>
     /// is the element's own computed value, because CSS inherits it and a <c>visibility: visible</c>
     /// descendant escapes it; every engine skips such an element in sequential navigation and refuses it to
@@ -533,12 +532,6 @@ internal static class FocusController
             return false;
         }
 
-        if (string.Equals(display, "contents", StringComparison.OrdinalIgnoreCase) && isHtml
-            && IsNonDelegatingContentsElement(element.LocalName))
-        {
-            return false;
-        }
-
         if (string.Equals(visibility, "hidden", StringComparison.OrdinalIgnoreCase)
             || string.Equals(visibility, "collapse", StringComparison.OrdinalIgnoreCase))
         {
@@ -584,22 +577,11 @@ internal static class FocusController
                 {
                     return false;
                 }
-
-                if (string.Equals(ancestorDisplay, "contents", StringComparison.OrdinalIgnoreCase)
-                    && ancestor.NamespaceUri == Namespaces.Html
-                    && IsNonDelegatingContentsElement(ancestor.LocalName))
-                {
-                    return false;
-                }
             }
 
             node = FlatParent(node);
         }
     }
-
-    private static bool IsNonDelegatingContentsElement(string localName)
-        => localName is "input" or "textarea" or "select" or "iframe" or "img" or "video" or "audio"
-            or "canvas" or "embed" or "object" or "meter" or "progress" or "br" or "wbr" or "frame" or "frameset";
 
     /// <summary>
     /// One cascade read shared by every candidate of a single focus question: the document's traversal is
@@ -736,12 +718,6 @@ internal static class FocusController
             var isHtml = element.NamespaceUri == Namespaces.Html;
             if (string.Equals(display, "none", StringComparison.OrdinalIgnoreCase)
                 && !(self && isHtml && element.LocalName == "area"))
-            {
-                return false;
-            }
-
-            if (string.Equals(display, "contents", StringComparison.OrdinalIgnoreCase) && isHtml
-                && IsNonDelegatingContentsElement(element.LocalName))
             {
                 return false;
             }

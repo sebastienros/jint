@@ -4,5 +4,5 @@ title: "Time, cancellation and memory limits stop slow built-ins"
 v4: "`map(re.test, re)` and similar loops of slow matches ran seconds past the limit."
 v5: "The limit is also checked after each match and each native function call."
 todo: "Raise the limit if such a script is meant to take that long."
-also: "the next 4.x"
+also: "4.19.0"
 refs: [4894, 4955]

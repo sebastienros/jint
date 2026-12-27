@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using Jint.Native.Symbol;
 using Jint.Runtime;
 
 namespace Jint.Native;
@@ -17,6 +18,12 @@ public sealed class JsSymbol : JsValue, IEquatable<JsSymbol>
     /// <c>Symbol("x")</c> must answer no even when <c>Symbol.for("x")</c> has also run.
     /// </summary>
     internal bool _registered;
+
+    /// <summary>One of the symbols of <see cref="GlobalSymbolRegistry"/> that all engines of the process share.</summary>
+    internal bool _wellKnown;
+
+    /// <summary>What each <see cref="Collections.InvertedWeakTable{TValue}"/> with this symbol as a key keeps for it.</summary>
+    internal object? _weakEntries;
 
     internal JsSymbol(string value) : this(new JsString(value))
     {

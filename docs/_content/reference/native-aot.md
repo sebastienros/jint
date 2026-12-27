@@ -68,6 +68,7 @@ scripts the static members, but `new T()` throws.
 
 | Package | Native AOT |
 | --- | --- |
+| [`Jint.Localization`](../packages/jint-localization/index.md) | Supported, and tested as a published application |
 | `Jint.DevTools` | Supported |
 | [`Jint.HtmlParser`](../packages/jint-htmlparser/index.md) | Supported. Each change is tested as a published application |
 | `Jint.Browser`, `Jint.Browser.Mcp` | Not declared as compatible |

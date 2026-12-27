@@ -15,6 +15,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Jint/Jint.csproj" />
+    <ProjectReference Include="../Jint.Localization/Jint.Localization.csproj" />
     <RuntimeHostConfigurationOption Include="Jint.Runtime.Interop.ReflectionEnabled" Value="$(JintReflectionEnabled)" Trim="true" Condition="'$(JintReflectionEnabled)' != 'default'" />
   </ItemGroup>
 </Project>

@@ -22,7 +22,7 @@ internal enum DumpFormat
 /// <remarks>
 /// The document goes to standard output and everything the page got wrong goes to standard error, so the
 /// output is pipeable whatever the page did. The exit code says which kind of thing went wrong — see
-/// <see cref="ExitCode"/>, whose four values are what a script driving this needs to tell "I asked for the
+/// <see cref="ExitCode"/>, whose values are what a script driving this needs to tell "I asked for the
 /// wrong thing" from "the site is down" from "the page ran away with itself".
 /// </remarks>
 internal static class FetchCommand

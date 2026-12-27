@@ -1,0 +1,7 @@
+page: language
+kind: change
+title: "A date like `Fri May 26 10:00:00 1972` is local time"
+v4: "`Date.parse` read this format as UTC, unlike other dates without a zone."
+v5: "It is local time, as in browsers and Node."
+todo: "If such a date is in UTC, say so in it: `Fri May 26 10:00:00 UTC 1972`."
+refs: [5149]

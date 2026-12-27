@@ -41,7 +41,7 @@ public class IntlDateTimeFormatDayPeriodTests
     [TestCase("ga", "long", "r.n.|r.n.|r.n.|r.n.|r.n.|r.n.|r.n.|r.n.|r.n.|r.n.|r.n.|r.n.|i.n.|i.n.|i.n.|i.n.|i.n.|i.n.|i.n.|i.n.|i.n.|i.n.|i.n.|i.n.")]
     public void TheDayPeriodIsTheLocalesForEachHour(string locale, string width, string expected)
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         var actual = engine.Evaluate($$"""
             (function () {
                 var f = new Intl.DateTimeFormat('{{locale}}', { dayPeriod: '{{width}}', {{Base}} });
@@ -67,7 +67,7 @@ public class IntlDateTimeFormatDayPeriodTests
     [TestCase("{ weekday: 'short', hour: 'numeric', minute: '2-digit', hour12: true }", 19, 45, 0, "週六下午7:45", "下午")]
     public void AZhHantTimeWritesTheFlexibleDayPeriod(string options, int hour, int minute, int second, string expected, string dayPeriod)
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         var formatter = $"new Intl.DateTimeFormat('zh-Hant', Object.assign({{ {Base} }}, {options}))";
         var date = $"Date.UTC(2022, 11, 24, {hour}, {minute}, {second})";
 
@@ -82,7 +82,7 @@ public class IntlDateTimeFormatDayPeriodTests
     [Test]
     public void APlainTimeWritesTheFlexibleDayPeriod()
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         engine.Evaluate("new Temporal.PlainTime(6, 5).toLocaleString('zh-Hant', { timeStyle: 'short' })").AsString().Should().Be("清晨6:05");
     }
 
@@ -100,7 +100,7 @@ public class IntlDateTimeFormatDayPeriodTests
     [TestCase("ga", "{ hour: 'numeric', dayPeriod: 'narrow', hour12: true }", 15, 0, 0, "3 i.n.")]
     public void NoonIsATimeShownAsExactlyNoon(string locale, string options, int hour, int minute, int second, string expected)
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         var formatter = $"new Intl.DateTimeFormat('{locale}', Object.assign({{ {Base} }}, {options}))";
         var date = $"Date.UTC(2022, 11, 24, {hour}, {minute}, {second})";
 
@@ -117,7 +117,7 @@ public class IntlDateTimeFormatDayPeriodTests
     [TestCase("zh-Hant-MY", "{ hour: 'numeric', minute: '2-digit' }", 6, 5, 19, 30, "清晨6:05至晚上7:30", "dayPeriod:startRange:清晨|hour:startRange:6|literal:startRange::|minute:startRange:05|literal:shared:至|dayPeriod:endRange:晚上|hour:endRange:7|literal:endRange::|minute:endRange:30")]
     public void ARangeWritesEachDatesDayPeriod(string locale, string options, int startHour, int startMinute, int endHour, int endMinute, string expected, string parts)
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         var formatter = $"new Intl.DateTimeFormat('{locale}', Object.assign({{ {Base} }}, {options}))";
         var dates = $"Date.UTC(2022, 11, 24, {startHour}, {startMinute}), Date.UTC(2022, 11, 24, {endHour}, {endMinute})";
 
@@ -139,7 +139,7 @@ public class IntlDateTimeFormatDayPeriodTests
         engine.Evaluate($"new Intl.DateTimeFormat('en', {{ hour: 'numeric', minute: 'numeric', {Base} }}).format(Date.UTC(2022, 11, 24, 15))").AsString().Should().Be("3:00 EVE");
     }
 
-    private sealed class MornAndEve : DefaultCldrProvider
+    private sealed class MornAndEve() : DefaultCldrProvider(EveryLanguage.Provider)
     {
         public override string[]? GetDayPeriods(string locale, string style, string? calendar) => ["MORN", "EVE"];
     }

@@ -20,14 +20,14 @@ namespace Jint.Tests.Browser.Wpt;
 /// <para>
 /// <b>A harness error is for the whole file and no per-test exclusion can name it</b>, so a document that
 /// cannot produce a report belongs in <see cref="WptBrowserExclusions.NotVendored"/> with its reason rather
-/// than in the exclusion table. That is the ninth rule of <c>Jint.Tests/Wpt/AGENTS.md</c>, and it decides more
+/// than in the exclusion table. <c>Jint.Tests/Wpt/AGENTS.md</c> has the same rule, and it decides more
 /// here than it does there: a document is a whole environment, and the ways one can fail to report — a frame
 /// that had to run script, a navigation the page really performed, a document that replaced itself — have no
 /// analogue in a file handed to an engine.
 /// </para>
 /// <para>
 /// <b><see cref="WptDivergence.NeedsTriage"/> is the debt.</b> A non-zero count there means this corpus has
-/// found something and somebody still owes the engine or the package a fix; <c>Wpt/AGENTS.md</c> lists what
+/// found something and somebody still owes the engine or the package a fix; <c>Wpt/README.md</c> lists what
 /// each of them is.
 /// </para>
 /// </remarks>

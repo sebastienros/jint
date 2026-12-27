@@ -187,6 +187,8 @@ export function toCSharp(options) {
   const o = normalizeOptions(options);
   const lines = [];
   if (o.strict) lines.push("options.Strict = true;");
+  // Always on in the playground: without it, toString() of a function gives "[native code]" in the copied code.
+  lines.push("options.RetainFunctionSourceText = true;");
   lines.push(`options.LimitExecutionTime(TimeSpan.FromMilliseconds(${o.timeoutMs}));`);
   if (o.maxStatements > 0) lines.push(`options.LimitStatements(${o.maxStatements});`);
   if (o.memoryMb > 0) lines.push(`options.LimitMemory(${o.memoryMb}L * 1024 * 1024);`);

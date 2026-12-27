@@ -46,6 +46,11 @@ using (var engine = new Engine())
     Check(rejected, "unknown CLR object must fail closed");
 }
 
+using (var engine = new Engine(options => options.UseLocalization()))
+{
+    Check(engine.Evaluate("new Intl.DisplayNames('de', { type: 'region' }).of('FR')").AsString() == "Frankreich", "Jint.Localization");
+}
+
 using (var engine = new Engine(options => options.AddObjectConverter(new HostValueConverter())))
 {
     engine.SetValue("value", JsValue.FromObject(engine, new HostValue()));

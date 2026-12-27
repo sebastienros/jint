@@ -505,7 +505,6 @@ internal static class NumberSymbols
     internal sealed record Result(
         Dictionary<string, Dictionary<string, SymbolSet>> Resolved,
         SortedDictionary<string, SymbolSet> Entries,
-        List<SymbolSet> Sets,
         string[] NumericSystems);
 
     internal static Result Build(Inputs inputs, List<string> ids, ParentLocales parents)
@@ -550,8 +549,7 @@ internal static class NumberSymbols
         }
 
         var entries = SystemEntries.Build(ids, parents, numeric, resolved);
-        var sets = entries.Values.Distinct().OrderByDescending(s => entries.Values.Count(e => e == s)).ThenBy(s => s.ToString(), StringComparer.Ordinal).ToList();
-        return new Result(resolved, entries, sets, numeric);
+        return new Result(resolved, entries, numeric);
     }
 
     private static string[] NumericSystems(Inputs inputs)
@@ -677,21 +675,33 @@ internal static class NumberSymbols
     }
 
     /// <summary>
-    /// <c>NumberSymbolData.Data.cs</c>: the distinct symbol sets and the entries that differ from their parent's, and the
-    /// minimum grouping digits and the number patterns that do.
+    /// The distinct symbol sets and the entries that differ from their parent's, and the minimum grouping digits and the number
+    /// patterns that do: those of English in <c>NumberSymbolData.Data.cs</c>, which <c>Jint</c> has, or those of the other
+    /// languages in <c>OtherLanguagesNumberSymbols.cs</c>, which <c>Jint.Localization</c> has.
     /// </summary>
-    internal static string EmitCode(Pin pin, int localeCount, Result result, SortedDictionary<string, int> minimumGroupingDigits, SortedDictionary<string, NumberPatterns> patterns)
+    internal static string EmitCode(
+        Pin pin,
+        int localeCount,
+        Result result,
+        SortedDictionary<string, int> allMinimumGroupingDigits,
+        SortedDictionary<string, NumberPatterns> allPatterns,
+        bool english)
     {
         var numbers = pin.Package("cldr-numbers-full");
-        var names = new Dictionary<SymbolSet, string>();
-        for (var i = 0; i < result.Sets.Count; i++)
-        {
-            names.Add(result.Sets[i], "S" + i.ToString(CultureInfo.InvariantCulture));
-        }
+        var entries = Rows(result.Entries);
+        var minimumGroupingDigits = Rows(allMinimumGroupingDigits);
+        var patterns = Rows(allPatterns);
+        var names = Names(entries, "S");
+        var patternSets = Names(patterns, "P");
 
-        var patternSets = patterns.Values.Distinct().OrderByDescending(s => patterns.Values.Count(p => p == s)).ThenBy(s => s.ToString(), StringComparer.Ordinal)
-            .Select((set, i) => (Set: set, Name: "P" + i.ToString(CultureInfo.InvariantCulture)))
-            .ToDictionary(s => s.Set, s => s.Name);
+        List<KeyValuePair<string, T>> Rows<T>(SortedDictionary<string, T> all)
+            => all.Where(row => LanguageFiles.IsEnglish(row.Key.Split('-')[0]) == english).ToList();
+
+        // The distinct values of the rows, the most used first.
+        static Dictionary<T, string> Names<T>(List<KeyValuePair<string, T>> rows, string prefix) where T : notnull
+            => rows.GroupBy(static row => row.Value).OrderByDescending(static set => set.Count()).ThenBy(static set => set.Key.ToString(), StringComparer.Ordinal)
+                .Select((set, i) => (Set: set.Key, Name: prefix + i.ToString(CultureInfo.InvariantCulture)))
+                .ToDictionary(static set => set.Set, static set => set.Name);
 
         var builder = new StringBuilder();
         builder.Append(CultureInfo.InvariantCulture, $$"""
@@ -699,8 +709,9 @@ internal static class NumberSymbols
             // do not edit. From {{pin.CldrCommon.FileName}}'s common/main/*.xml, checked against {{numbers.FileName}}:
             // the decimal, group, percent, plus, minus, approximately, monetary, time, exponent, NaN and infinity symbols of each locale's
             // symbols[@numberSystem], resolved as ICU's DecimalFormatSymbols resolves them. Of the {{localeCount}} locales' {{localeCount * result.NumericSystems.Length}} pairs of locale and numeric system,
-            // the {{result.Entries.Count}} below differ from what their parent locale gives; a key is the locale for latn and the locale with a
-            // -u-nu- extension for any other system. The {{result.Sets.Count}} distinct sets come first, the most used first.
+            // {{result.Entries.Count}} differ from what their parent locale gives, and the {{entries.Count}} below are those of {{(english ? "English and the root" : "the languages other than English")}}; a key is the
+            // locale for latn and the locale with a -u-nu- extension for any other system. The {{names.Count}} distinct sets come first, the
+            // most used first.
             // Then the minimumGroupingDigits of {{numbers.FileName}}'s main/<locale>/numbers.json, for the {{minimumGroupingDigits.Count}}
             // locales where it differs from what the parent locale gives, the root giving 1.
             // Last, the primary and secondary group sizes of the decimal, percent, currency and accounting patterns, the pattern of a
@@ -708,17 +719,15 @@ internal static class NumberSymbols
             // same XML with the same keys and lookup as the symbols: the {{patterns.Count}} pairs that differ, over {{patternSets.Count}} distinct sets.
             // Unicode License v3 (CREDITS.txt). The data is CLDR's own: update it from a later release, not entry by entry.
 
-            namespace Jint.Native.Intl.Data;
+            {{(english ? "namespace Jint.Native.Intl.Data;" : "using Jint.Native.Intl.Data;\n\nnamespace Jint.Localization;")}}
 
-            internal static partial class NumberSymbolData
+            internal {{(english ? "sealed partial class NumberSymbolData" : "static class OtherLanguagesNumberSymbols")}}
             {
-                internal const string CldrVersion = "{{pin.CldrVersion}}";
-
 
             """);
-        foreach (var set in result.Sets)
+        foreach (var (set, name) in names)
         {
-            builder.Append("    private static readonly NumberSymbols ").Append(names[set]).Append(" = new(")
+            builder.Append("    private static readonly NumberSymbols ").Append(name).Append(" = new(")
                 .Append(Literal(set.Decimal)).Append(", ").Append(Literal(set.Group)).Append(", ")
                 .Append(Literal(set.PercentSign)).Append(", ").Append(Literal(set.PlusSign)).Append(", ").Append(Literal(set.MinusSign));
             if (!string.Equals(set.CurrencyDecimal, set.Decimal, StringComparison.Ordinal))
@@ -777,11 +786,11 @@ internal static class NumberSymbols
 
         builder.Append(CultureInfo.InvariantCulture, $$"""
 
-                private static readonly Dictionary<string, NumberSymbols> Entries = new({{result.Entries.Count}}, StringComparer.Ordinal)
+                private static readonly Dictionary<string, NumberSymbols> Entries = new({{entries.Count}}, StringComparer.Ordinal)
                 {
 
             """);
-        foreach (var (key, set) in result.Entries)
+        foreach (var (key, set) in entries)
         {
             builder.Append("        [\"").Append(key).Append("\"] = ").Append(names[set]).Append(",\n");
         }
@@ -810,7 +819,7 @@ internal static class NumberSymbols
             builder.Append("        [\"").Append(key).Append("\"] = ").Append(patternSets[pattern]).Append(",\n");
         }
 
-        builder.Append("    };\n}\n");
+        builder.Append("    };\n\n    internal static readonly NumberSymbolRows ").Append(english ? "EnglishRows" : "Rows").Append(" = new(Entries, MinimumGroupingDigits, Patterns);\n}\n");
 
         // The raw strings above have the line endings of this file's checkout, which are CRLF under core.autocrlf.
         return builder.ToString().ReplaceLineEndings("\n");

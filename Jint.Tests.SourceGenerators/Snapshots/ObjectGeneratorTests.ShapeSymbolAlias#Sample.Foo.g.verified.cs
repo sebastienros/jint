@@ -35,7 +35,7 @@ internal sealed partial class Foo : global::Jint.Native.Object.IBuiltinShaped
     /// <summary>Generated symbol-keyed registration. Call from <c>Initialize()</c>, after <c>CreateProperties_Generated()</c>.</summary>
     private void CreateSymbols_Generated()
     {
-        var symbols = new global::Jint.Collections.DictionarySlim<global::Jint.Native.JsSymbol, global::Jint.Runtime.Descriptors.PropertyDescriptor>(1);
+        var symbols = new global::Jint.Collections.SymbolDictionary(1);
         var __symbolAlias_Iterator = GetOwnProperty("values").Value;
         symbols[global::Jint.Native.Symbol.GlobalSymbolRegistry.Iterator] = new global::Jint.Runtime.Descriptors.PropertyDescriptor(__symbolAlias_Iterator, global::Jint.Runtime.Descriptors.PropertyFlag.Writable | global::Jint.Runtime.Descriptors.PropertyFlag.Configurable);
         SetSymbols(symbols);

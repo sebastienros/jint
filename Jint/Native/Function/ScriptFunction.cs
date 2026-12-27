@@ -171,13 +171,16 @@ public sealed class ScriptFunction : Function, IConstructor
         // only probe in the engine is the call expression's. Being first also keeps it outside the
         // try/finally in CallOnce: a throw from inside it must not reach a finally that pops an
         // execution context this frame never pushed. On unless the host explicitly disables
-        // Options.Constraints.StackOverflowGuard or selects MaxExecutionStackCount; what is left here
-        // is one branch on a cached bool — see StackGuard.EnsureStackHeadroom.
+        // Options.Constraints.StackOverflowGuard; what is left here is one branch on a cached bool —
+        // see StackGuard.MayStayOnCurrentStack.
         //
         // The probe belongs on the entry points that add a native frame, which is why it is here and in
         // CallWithStackFrame rather than inside CallOnce: ContinueTailCalls re-enters CallOnce and
         // CallCore from a loop, and a trampolined tail call consumes no stack to probe for.
-        _engine._stackGuard.EnsureStackHeadroom();
+        if (!_engine._stackGuard.MayStayOnCurrentStack())
+        {
+            return CallOnEmptyStack(thisObject, arguments, ownsFrame: false);
+        }
 
         var result = CallOnce(thisObject, arguments);
         return result is TailCallRequest ? ContinueTailCalls(result, ownsFrame: false) : result;
@@ -186,11 +189,22 @@ public sealed class ScriptFunction : Function, IConstructor
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal JsValue CallWithStackFrame(JsValue thisObject, JsCallArguments arguments)
     {
-        _engine._stackGuard.EnsureStackHeadroom();
+        if (!_engine._stackGuard.MayStayOnCurrentStack())
+        {
+            return CallOnEmptyStack(thisObject, arguments, ownsFrame: true);
+        }
 
         var result = CallOnce(thisObject, arguments);
         return result is TailCallRequest ? ContinueTailCalls(result, ownsFrame: true) : result;
     }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private JsValue CallOnEmptyStack(JsValue thisObject, JsCallArguments arguments, bool ownsFrame)
+        => _engine._stackGuard.RunOnEmptyStack(static call =>
+        {
+            var result = call.Function.CallOnce(call.ThisObject, call.Arguments);
+            return result is TailCallRequest ? call.Function.ContinueTailCalls(result, call.OwnsFrame) : result;
+        }, (Function: this, ThisObject: thisObject, Arguments: arguments, OwnsFrame: ownsFrame));
 
     /// <summary>
     /// Builds the function's State on its first call. Analysing the body is part of the call, so a body too deep for
@@ -286,11 +300,11 @@ public sealed class ScriptFunction : Function, IConstructor
 
         try
         {
-            ref readonly var calleeContext = ref PrepareForOrdinaryCall(Undefined, state, strict);
+            var localEnv = PrepareForOrdinaryCall(Undefined, state, strict);
 
             if (_isClassConstructor)
             {
-                Throw.TypeError(calleeContext.Realm, ClassConstructorWithoutNewMessage());
+                Throw.TypeError(_realm, ClassConstructorWithoutNewMessage());
             }
 
             // Capture funcEnv for end-of-call pool return when bindings can't escape. Direct-recursive
@@ -298,7 +312,7 @@ public sealed class ScriptFunction : Function, IConstructor
             // env); other non-escaping functions use the single-slot pool. Escaping envs are not pooled.
             if (!state.EnvironmentMayEscape)
             {
-                funcEnv = (FunctionEnvironment) calleeContext.LexicalEnvironment;
+                funcEnv = localEnv;
             }
 
             // Bodies that provably never resolve this/super/new.target leave the this-binding
@@ -307,7 +321,7 @@ public sealed class ScriptFunction : Function, IConstructor
             // so debug mode always binds.
             if (!state.CanSkipThisBinding || _engine._isDebugMode)
             {
-                OrdinaryCallBindThis(in calleeContext, thisObject);
+                OrdinaryCallBindThis(localEnv, thisObject);
             }
 
             // actual call
@@ -320,7 +334,7 @@ public sealed class ScriptFunction : Function, IConstructor
             // Calling it here would dispose too early (before awaits complete).
             if (!_functionDefinition.Function.Async)
             {
-                result = calleeContext.LexicalEnvironment.DisposeResources(result);
+                result = DisposeBodyResources(localEnv, state, result);
             }
 
             if (result.Type == CompletionType.Throw)
@@ -355,6 +369,16 @@ public sealed class ScriptFunction : Function, IConstructor
 
         return Undefined;
     }
+
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-disposeresources for the <c>using</c> declarations of a body that has completed.
+    /// They registered in the body's lexical environment: the function's own, or a child of it where parameter
+    /// expressions, a sloppy direct eval or a debugger call for one.
+    /// </summary>
+    private Completion DisposeBodyResources(FunctionEnvironment localEnv, JintFunctionDefinition.State state, Completion result)
+        => state.HasParameterExpressions || state.NeedsEvalContext || _engine._isDebugMode
+            ? _engine.ExecutionContext.LexicalEnvironment.DisposeResources(result)
+            : localEnv.DisposeResources(result);
 
     /// <summary>
     /// The message for calling a class constructor as a function. The class's name lives on the constructor's
@@ -454,19 +478,19 @@ public sealed class ScriptFunction : Function, IConstructor
 
         try
         {
-            ref readonly var calleeContext = ref PrepareForOrdinaryCall(Undefined, state, _strict);
+            var localEnv = PrepareForOrdinaryCall(Undefined, state, _strict);
 
             // Capture funcEnv for end-of-call pool return when bindings can't escape.
             if (!state.EnvironmentMayEscape)
             {
-                funcEnv = (FunctionEnvironment) calleeContext.LexicalEnvironment;
+                funcEnv = localEnv;
             }
 
             // Bodies that provably never resolve this/super/new.target leave the this-binding
             // Uninitialized. Debug mode, which always binds, is excluded by the gate.
             if (!state.CanSkipThisBinding)
             {
-                OrdinaryCallBindThis(in calleeContext, thisObject);
+                OrdinaryCallBindThis(localEnv, thisObject);
             }
 
             // actual call
@@ -474,8 +498,9 @@ public sealed class ScriptFunction : Function, IConstructor
 
             var result = _functionDefinition!.EvaluateBodyFast(context, in args, state);
 
-            // Not async by the gate, so disposal is never deferred to AsyncBlockStart.
-            result = calleeContext.LexicalEnvironment.DisposeResources(result);
+            // Not async by the gate, so disposal is never deferred to AsyncBlockStart. Fixed slots also mean that the
+            // body has no environment but the function's own (see DisposeBodyResources).
+            result = localEnv.DisposeResources(result);
 
             if (result.Type == CompletionType.Throw)
             {
@@ -523,10 +548,11 @@ public sealed class ScriptFunction : Function, IConstructor
         JintFunctionDefinition.State state,
         bool ownsFrame)
     {
-        // The register lane is dispatched straight from JintCallExpression, so it never passes through
-        // Call above and needs a probe of its own. As there, the probe sits on the entry that adds the
-        // native frame, not on the CallCore the trampoline re-enters.
-        _engine._stackGuard.EnsureStackHeadroom();
+        // The register lane is dispatched straight from JintCallExpression or a built-in's CallbackInvoker,
+        // so it never passes through Call above and needs a probe of its own. As there, the probe sits on the
+        // entry that adds the native frame, not on the CallCore the trampoline re-enters. Only the backstop: the
+        // call expression, or the one that called the built-in, has just asked whether to move.
+        _engine._stackGuard.EnsureNativeStackHeadroom();
 
         _functionDefinition!.EnsureTailCallMarkers(state, _strict);
         var result = CallCore(thisObject, new RegisterArguments(arg0, arg1, arg2, arg3, argCount), state);
@@ -749,7 +775,10 @@ public sealed class ScriptFunction : Function, IConstructor
     {
         // `function F() { new F(); } new F();` reaches a function body without ever evaluating a
         // CallExpression, so [[Construct]] carries the probe as [[Call]] does.
-        _engine._stackGuard.EnsureStackHeadroom();
+        if (!_engine._stackGuard.MayStayOnCurrentStack())
+        {
+            return ConstructOnEmptyStack(arguments, newTarget, ownsFrame);
+        }
 
         var state = _functionDefinition!.BuiltState ?? _functionDefinition.InitializeOrThrowRangeError(_realm);
         _functionDefinition.EnsureTailCallMarkers(state, _strict);
@@ -803,15 +832,14 @@ public sealed class ScriptFunction : Function, IConstructor
         }
 
         var strict = _thisMode == FunctionThisMode.Strict;
-        ref readonly var calleeContext = ref PrepareForOrdinaryCall(newTarget, state, strict);
-        var constructorEnv = (FunctionEnvironment) calleeContext.LexicalEnvironment;
+        var constructorEnv = PrepareForOrdinaryCall(newTarget, state, strict);
         TailCallRequest? tailCallRequest = null;
 
         try
         {
             if (kind == ConstructorKind.Base)
             {
-                OrdinaryCallBindThis(in calleeContext, thisArgument);
+                OrdinaryCallBindThis(constructorEnv, thisArgument);
                 ((ObjectInstance) thisArgument).InitializeInstanceElements(this);
             }
 
@@ -819,12 +847,7 @@ public sealed class ScriptFunction : Function, IConstructor
 
             var result = _functionDefinition.EvaluateBody(context, this, arguments, state);
 
-            // The body's `using` declarations registered in its lexical environment, which parameter expressions,
-            // a sloppy direct eval or a debugger make a child of the constructor's own. Read it off the live
-            // context: calleeContext is stale once the context stack has grown under the body.
-            result = state.HasParameterExpressions || state.NeedsEvalContext || _engine._isDebugMode
-                ? _engine.ExecutionContext.LexicalEnvironment.DisposeResources(result)
-                : constructorEnv.DisposeResources(result);
+            result = DisposeBodyResources(constructorEnv, state, result);
 
             // The DebugHandler needs the current execution context before the return for stepping through the return point
             // We exclude the constructors Jint synthesizes for classes without an explicit one: their body
@@ -874,6 +897,14 @@ public sealed class ScriptFunction : Function, IConstructor
 
         return (ObjectInstance) constructorEnv.GetThisBinding();
     }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private ObjectInstance ConstructOnEmptyStack(JsCallArguments arguments, JsValue newTarget, bool ownsFrame)
+        => _engine._stackGuard.RunOnEmptyStack(static call =>
+        {
+            call.Function._engine._stackGuard.StayOnEmptyStack();
+            return call.Function.Construct(call.Arguments, call.NewTarget, call.OwnsFrame);
+        }, (Function: this, Arguments: arguments, NewTarget: newTarget, OwnsFrame: ownsFrame));
 
     private static ObjectInstance? ResolveConstructorReturn(
         JsValue value,

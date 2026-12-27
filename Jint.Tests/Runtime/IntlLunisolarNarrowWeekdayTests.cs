@@ -49,7 +49,7 @@ public class IntlLunisolarNarrowWeekdayTests
     [TestCase("en", "chinese", "S,M,T,W,T,F,S")]
     public void ALunisolarNarrowWeekdayIsCldrs(string locale, string calendar, string expected)
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         var names = Weekdays(engine, locale, calendar);
 
         names.Should().Equal(expected.Split(','));
@@ -62,7 +62,7 @@ public class IntlLunisolarNarrowWeekdayTests
     [Test]
     public void FormatWritesTheSameNameAsFormatToParts()
     {
-        new Engine().Evaluate("new Intl.DateTimeFormat('vi', { weekday: 'narrow', calendar: 'chinese', timeZone: 'UTC' }).format(Date.UTC(2024, 0, 8))")
+        EveryLanguage.NewEngine().Evaluate("new Intl.DateTimeFormat('vi', { weekday: 'narrow', calendar: 'chinese', timeZone: 'UTC' }).format(Date.UTC(2024, 0, 8))")
             .AsString().Should().Be("T2");
     }
 
@@ -73,7 +73,7 @@ public class IntlLunisolarNarrowWeekdayTests
     [Test]
     public void AWeekdayBesideAnotherFieldTakesTheFormatContext()
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
 
         Weekdays(engine, "bs", "chinese", ", day: 'numeric'").Should().Equal("N", "P", "U", "S", "\u010C", "P", "S");
         Weekdays(engine, "bs", "dangi", ", day: 'numeric'").Should().Equal("N", "P", "U", "S", "\u010C", "P", "S");
@@ -102,7 +102,7 @@ public class IntlLunisolarNarrowWeekdayTests
 }
 
 /// <summary>A host with narrow weekday names of its own, and no other datum.</summary>
-file sealed class NumberedNarrowWeekdays : DefaultCldrProvider
+file sealed class NumberedNarrowWeekdays() : DefaultCldrProvider(EveryLanguage.Provider)
 {
     public override string[]? GetWeekdayNames(string locale, string style)
         => string.Equals(style, "narrow", StringComparison.Ordinal)
@@ -111,7 +111,7 @@ file sealed class NumberedNarrowWeekdays : DefaultCldrProvider
 }
 
 /// <summary>A host answering only for the long weekday names.</summary>
-file sealed class ShoutedLongWeekdays : DefaultCldrProvider
+file sealed class ShoutedLongWeekdays() : DefaultCldrProvider(EveryLanguage.Provider)
 {
     public override string[]? GetWeekdayNames(string locale, string style)
         => string.Equals(style, "long", StringComparison.Ordinal)

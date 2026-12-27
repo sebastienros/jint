@@ -1,0 +1,5 @@
+page: language
+kind: fix
+title: "Array patterns and object rests look names up before the value"
+also: "4.19.0"
+refs: [5087]

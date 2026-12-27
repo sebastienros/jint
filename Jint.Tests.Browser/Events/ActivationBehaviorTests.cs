@@ -688,8 +688,7 @@ public sealed class ActivationBehaviorTests
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The test above pins the script's half of the measurement the page runtime's <c>AGENTS.md</c> made by
-    /// hand — "turn 20 of 20; turn 1 now" — by counting the ticks a page had to spin through. This pins the
+    /// The test above pins the script's half of the scheduling by counting the ticks a page had to spin through. This pins the
     /// loop's half, and nothing did before: <c>Page.LoopTurns</c> is the ordinal of the turn the loop is
     /// currently taking, so a click and a listener that read the same number ran in the same one.
     /// </para>

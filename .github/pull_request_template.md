@@ -20,12 +20,10 @@ Fixes #
 
 ## Test plan
 
-- [ ] Added or updated unit tests in `Jint.Tests`
-- [ ] Ran `dotnet test --configuration Release` locally
-- [ ] For ECMAScript spec changes: ran `Jint.Tests.Test262` and confirmed no regressions
-- [ ] For interop changes: covered in `Jint.Tests/Runtime/Interop`
-- [ ] For perf changes: included before/after numbers from `Jint.Benchmark`
+- [ ] Added or changed tests; for a fix, the new test fails without it
+- [ ] Ran what [the table](https://github.com/sebastienros/jint/blob/main/AGENTS.md#what-to-run-for-a-change) names for this change. CI runs the rest
+- [ ] For a claim to be faster: numbers from a [paired comparison](https://github.com/sebastienros/jint/blob/main/Jint.Benchmark/AGENTS.md)
 
 ## Breaking change?
 
-<!-- Yes / No. If yes, describe the public-API impact and any migration steps. -->
+<!-- Yes / No. If yes, say what changes for an application that upgrades, and add a file to docs/_data/changes (docs/README.md says how). -->

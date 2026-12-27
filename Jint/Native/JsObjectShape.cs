@@ -69,18 +69,28 @@ public sealed class JsObjectShape
     private readonly FunctionEntry[] _functions;
     private readonly PerRealmValueSlot[] _perRealmValueSlots;
     private readonly SymbolMember[] _symbolMembers;
+    private readonly bool _isBuiltIn;
 
     private JsObjectShape(
         BuiltinShape layout,
         FunctionEntry[] functions,
         PerRealmValueSlot[] perRealmValueSlots,
-        SymbolMember[] symbolMembers)
+        SymbolMember[] symbolMembers,
+        bool isBuiltIn)
     {
         _layout = layout;
         _functions = functions;
         _perRealmValueSlots = perRealmValueSlots;
         _symbolMembers = symbolMembers;
+        _isBuiltIn = isBuiltIn;
     }
+
+    /// <summary>
+    /// Creates the builder of a shape whose members are Jint's own steps, for the packages of this repository. Its
+    /// functions are the ones of <see cref="ClrFunction.CreateBuiltIn(Engine, Realm, string, JsCallDelegate, int, PropertyFlag)"/>,
+    /// while those of a host's shape run code of the host.
+    /// </summary>
+    internal static Builder CreateBuiltInBuilder() => new() { IsBuiltIn = true };
 
     /// <summary>The number of string-keyed members this shape declares.</summary>
     public int Count => _layout.Count;
@@ -234,7 +244,9 @@ public sealed class JsObjectShape
     internal Jint.Native.Function.Function MakeFunction(Engine engine, Realm realm, ushort slot)
     {
         var entry = _functions[slot];
-        return new ClrFunction(engine, realm, entry.Name, entry.Implementation, entry.Length);
+        return _isBuiltIn
+            ? ClrFunction.CreateBuiltIn(engine, realm, entry.Name, entry.Implementation, entry.Length)
+            : new ClrFunction(engine, realm, entry.Name, entry.Implementation, entry.Length);
     }
 
     /// <summary>
@@ -329,6 +341,9 @@ public sealed class JsObjectShape
         public Builder()
         {
         }
+
+        /// <summary>Set by <see cref="CreateBuiltInBuilder"/>.</summary>
+        internal bool IsBuiltIn { get; init; }
 
         /// <summary>
         /// Declares a method: a data property whose value is a function created per engine on first access,
@@ -859,7 +874,8 @@ public sealed class JsObjectShape
                 layoutBuilder.Build(),
                 _functions.ToArray(),
                 perRealmValueSlots.Count > 0 ? perRealmValueSlots.ToArray() : [],
-                _symbolMembers.Count > 0 ? _symbolMembers.ToArray() : []);
+                _symbolMembers.Count > 0 ? _symbolMembers.ToArray() : [],
+                IsBuiltIn);
         }
 
         private ushort AddFunction(string name, JsCallDelegate implementation, int length)

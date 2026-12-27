@@ -52,7 +52,7 @@ internal static class SvgValueShapes
         var shapes = new Dictionary<string, JsObjectShape>(StringComparer.Ordinal);
         foreach (var name in SvgRealm.InterfaceNames)
         {
-            var builder = new JsObjectShape.Builder().PerRealmSlot("constructor").ToStringTag(name);
+            var builder = JsObjectShape.CreateBuiltInBuilder().PerRealmSlot("constructor").ToStringTag(name);
             foreach (var (constant, value) in Constants(name)) builder.Constant(constant, JsNumber.Create(value));
             if (name.StartsWith("SVGAnimated", StringComparison.Ordinal))
             {

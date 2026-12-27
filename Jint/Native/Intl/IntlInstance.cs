@@ -167,7 +167,7 @@ internal sealed partial class IntlInstance : ObjectInstance
     {
         var timeZoneProvider = _engine.Options.Temporal.TimeZoneProvider;
         var cldrProvider = CldrProvider;
-        var zones = ReferenceEquals(timeZoneProvider, DefaultTimeZoneProvider.Instance) && ReferenceEquals(cldrProvider, DefaultCldrProvider.Instance)
+        var zones = ReferenceEquals(timeZoneProvider, DefaultTimeZoneProvider.Instance) && DefaultCldrProvider.IsShipped(cldrProvider)
             ? _defaultSupportedTimeZones ??= BuildSupportedTimeZones(cldrProvider, timeZoneProvider)
             : _supportedTimeZones ??= BuildSupportedTimeZones(cldrProvider, timeZoneProvider);
 

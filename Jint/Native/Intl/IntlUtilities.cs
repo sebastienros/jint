@@ -773,7 +773,7 @@ internal static class IntlUtilities
     internal static string[] GetLocaleHourCycles(Engine engine, string locale)
     {
         var provider = engine.Options.Intl.CldrProvider;
-        if (!ReferenceEquals(provider, DefaultCldrProvider.Instance) && provider.GetHourCycles(locale) is { } answer)
+        if (!DefaultCldrProvider.IsShipped(provider) && provider.GetHourCycles(locale) is { } answer)
         {
             return KeepHourCycleIdentifiers(answer);
         }
@@ -1396,16 +1396,8 @@ internal static class IntlUtilities
             ? LookupMatcher(engine, availableLocales, requestedLocales)
             : BestFitMatcher(engine, availableLocales, requestedLocales);
 
-        // 4. Let foundLocale be r.[[locale]].
-        var foundLocale = matcherResult.Locale;
-
-        // For now, return a simplified result
-        // Full implementation would process extension keys
-        return new ResolvedLocale(
-            foundLocale,
-            foundLocale, // dataLocale
-            null // numberingSystem
-        );
+        // 4. Let foundLocale be r.[[locale]]. The caller reads its relevant extension keys from the request that matched.
+        return new ResolvedLocale(matcherResult.Locale, matcherResult.Request);
     }
 
     /// <summary>
@@ -1425,12 +1417,12 @@ internal static class IntlUtilities
             // c. If availableLocale is not undefined, return the Record { [[locale]]: availableLocale, [[extension]]: extension }.
             if (availableLocale != null)
             {
-                return new MatcherResult(availableLocale, UnicodeExtension.GetSequence(locale));
+                return new MatcherResult(availableLocale, locale);
             }
         }
 
         // 2. Return the Record { [[locale]]: defaultLocale }.
-        return new MatcherResult(DefaultLocale(engine), null);
+        return new MatcherResult(DefaultLocale(engine, availableLocales), "");
     }
 
     /// <summary>
@@ -1529,22 +1521,34 @@ internal static class IntlUtilities
     }
 
     /// <summary>
-    /// Returns the default locale for the current environment.
-    /// Uses the engine's configured culture if available, otherwise falls back to system culture.
+    /// https://tc39.es/ecma402/#sec-defaultlocale: the engine's culture, or <c>en-US</c> where none of
+    /// <paramref name="availableLocales"/> serves it, since the default has to be a locale the service has data for.
     /// </summary>
-    internal static string DefaultLocale(Engine? engine = null)
+    private static string DefaultLocale(Engine engine, HashSet<string> availableLocales)
     {
-        var culture = engine?.Options.Culture ?? CultureInfo.CurrentCulture;
-        return string.IsNullOrEmpty(culture.Name) ? "en" : culture.Name;
+        var name = engine.Options.Culture.Name;
+        if (string.IsNullOrEmpty(name))
+        {
+            return "en";
+        }
+
+        return BestAvailableLocale(availableLocales, name, resolveCultures: false) is null ? "en-US" : name;
     }
 
     /// <summary>
-    /// The [[AvailableLocales]] of every service whose data is CLDR's: the locales that data serves
-    /// (<see cref="Data.AvailableLocaleData"/>), not the cultures the host's .NET happens to have. <c>Intl.PluralRules</c>
-    /// negotiates against its rules' locales (<see cref="Data.PluralRulesData.AvailableLocales"/>) and <c>Intl.Collator</c>
-    /// against .NET's cultures (<see cref="GetCultureLocales"/>), since it still compares with .NET's.
+    /// The [[AvailableLocales]] of every service that writes CLDR's texts: the locales the engine's data holds the values of
+    /// (<see cref="Data.CldrDataSet.AvailableLocales"/>), not the cultures the host's .NET happens to have.
+    /// <c>Intl.PluralRules</c> negotiates against its rules' locales (<see cref="Data.PluralRulesData.AvailableLocales"/>),
+    /// <c>Intl.Collator</c> against .NET's cultures (<see cref="GetCultureLocales"/>), since it still compares with .NET's, and
+    /// a service that writes no text against <see cref="GetAllLocales"/>.
     /// </summary>
-    internal static HashSet<string> GetAvailableLocales() => Data.AvailableLocaleData.Locales;
+    internal static HashSet<string> GetAvailableLocales(Engine engine) => engine.Options.Intl.LocaleData.AvailableLocales;
+
+    /// <summary>
+    /// Every locale CLDR names, whether the engine's data holds its values or not: what <c>Intl.Segmenter</c> and
+    /// <c>Intl.Locale</c> go by, whose answers need none of those values.
+    /// </summary>
+    internal static HashSet<string> GetAllLocales(Engine engine) => engine.Options.Intl.LocaleData.AllLocales;
 
     /// <summary>
     /// The names of the cultures the host's .NET has (its ICU's on .NET 5 and later, NLS's on .NET Framework), with each
@@ -1576,8 +1580,29 @@ internal static class IntlUtilities
             return cached;
         }
 
-        var culture = CreateCultureInfo(locale);
+        return CacheCulture(locale, CreateCultureInfo(locale));
+    }
 
+    /// <summary>
+    /// The culture whose <see cref="CompareInfo"/> sorts <paramref name="locale"/> by <paramref name="collation"/>, a
+    /// <c>-u-co-</c> value. It sorts in the locale's own order where the host's .NET does not have that collation.
+    /// </summary>
+    internal static CultureInfo? GetCultureInfo(string locale, string collation)
+    {
+        Interlocked.Increment(ref _cultureLookups);
+
+        // Not the tag itself, under which the other overload caches the culture without its extensions.
+        var key = locale + "@" + collation;
+        if (_cultureCache.TryGetValue(key, out var cached))
+        {
+            return cached;
+        }
+
+        return CacheCulture(key, CreateCollationCulture(locale, collation));
+    }
+
+    private static CultureInfo? CacheCulture(string key, CultureInfo? culture)
+    {
         if (_cultureCache.Count >= CultureCacheCapacity)
         {
             _cultureCache.Clear();
@@ -1585,7 +1610,27 @@ internal static class IntlUtilities
 
         // GetOrAdd rather than the indexer: another thread may already have published an instance for this
         // tag, and a caller holding that one has to keep matching what the next lookup returns.
-        return _cultureCache.GetOrAdd(locale, culture);
+        return _cultureCache.GetOrAdd(key, culture);
+    }
+
+    private static CultureInfo? CreateCollationCulture(string locale, string collation)
+    {
+        var tag = locale;
+        if (RegionPreference.GetLocaleRegion(locale) is null)
+        {
+            // .NET reads the collation of a tag only when the tag has a region: "de-u-co-phonebk" is not found.
+            LikelySubtags.ParseBaseName(locale, out var language, out var script, out _, out _);
+            tag = LikelySubtags.BuildBaseTag(language, script, RegionPreference.Of(locale).Region);
+        }
+
+        try
+        {
+            return CultureInfo.ReadOnly(new CultureInfo(tag + "-u-co-" + collation, false));
+        }
+        catch (CultureNotFoundException)
+        {
+            return GetCultureInfo(locale);
+        }
     }
 
     private static CultureInfo? CreateCultureInfo(string locale)
@@ -1775,7 +1820,13 @@ internal static class IntlUtilities
         String
     }
 
-    internal record struct MatcherResult(string Locale, string? Extension);
+    /// <param name="Locale">The available locale that serves <paramref name="Request"/>, or the default locale.</param>
+    /// <param name="Request">
+    /// The requested tag that matched, whose <c>-u-</c> keywords apply; empty where none did, because a tag that was passed over
+    /// has no say in how the default locale writes.
+    /// </param>
+    internal record struct MatcherResult(string Locale, string Request);
 
-    internal record struct ResolvedLocale(string Locale, string DataLocale, string? NumberingSystem);
+    /// <inheritdoc cref="MatcherResult"/>
+    internal record struct ResolvedLocale(string Locale, string Request);
 }

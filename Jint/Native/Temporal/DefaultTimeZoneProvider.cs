@@ -21,8 +21,8 @@ namespace Jint.Native.Temporal;
 /// </para>
 /// <para>
 /// Where .NET knows only Windows time zones, as .NET Framework does, an IANA name resolves to the Windows zone CLDR puts it
-/// in. That zone's rules are right today, but it keeps one history for every IANA zone in it; the tz database's own history
-/// is what a derived provider backed by NodaTime buys.
+/// in. That zone's rules are right today, but it keeps one history for every IANA zone in it. The package
+/// <c>Jint.Localization</c> has the tz database's own history.
 /// </para>
 /// </remarks>
 /// <example>
@@ -67,21 +67,13 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
     // cannot name a zone from the string alone, which makes recomputing a rejection cheaper than the
     // dictionary write that would remember it.
     //
-    // The successes need a bound of their own, because an offset identifier resolves to a zone this provider
-    // manufactures rather than to one the system has: getTimeZoneTransition on a ZonedDateTime built with
-    // '+HH:MM' reaches here, and there are 1440 of those. Once the cache holds Capacity entries it is cleared
-    // and refilled -- the rule RegExpParseCache uses: cheap, thread-safe, nothing on the hit path and
-    // self-healing when the working set shifts. A dropped entry costs one re-resolution and never a different
-    // answer, since the value is a total function of the identifier and TimeZoneInfo is immutable.
-    private const int TimeZoneCacheCapacity = 256;
+    // The successes need no bound: only a name the system or a table of Jint has gets here, and .NET keeps every
+    // zone it resolved too. An offset such as '+01:23' names no zone, so CreateTimeZone rejects it. Its readers
+    // answer it from the string.
+    private readonly ConcurrentDictionary<string, TimeZoneRules> _timeZoneCache = new(StringComparer.OrdinalIgnoreCase);
 
-    private readonly ConcurrentDictionary<string, TimeZoneInfo> _timeZoneCache = new(StringComparer.OrdinalIgnoreCase);
-
-    /// <summary>Number of cached time zones. Exists so the growth test can assert on the bound.</summary>
+    /// <summary>Number of cached time zones. Exists so that a test can assert on what is remembered.</summary>
     internal int TimeZoneCacheCount => _timeZoneCache.Count;
-
-    /// <summary>The bound <see cref="TimeZoneCacheCount"/> can never exceed for long.</summary>
-    internal static int TimeZoneCacheBound => TimeZoneCacheCapacity;
 
     // The names this provider gives the common Windows zones (BuildWindowsToIanaDict), and the zones it resolves otherwise
     // than CLDR, whose mapping resolves every zone without a row. A name here must be one Intl.Data.TimeZoneData lists: the
@@ -207,17 +199,11 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
             return (long) parsedOffset.Value.TotalMilliseconds * 1_000_000L;
         }
 
-        var tz = ResolveTimeZone(timeZoneId);
-        if (tz is null)
-        {
-            throw new ArgumentException($"Unknown time zone: {timeZoneId}", nameof(timeZoneId));
-        }
-
-        var utcDateTime = new DateTime(OffsetTicks(epochNanoseconds), DateTimeKind.Utc);
-        var offset = tz.GetUtcOffset(utcDateTime);
-
-        return (long) offset.TotalMilliseconds * 1_000_000L;
+        return GetRules(timeZoneId).GetOffsetNanoseconds(epochNanoseconds);
     }
+
+    private TimeZoneRules GetRules(string timeZoneId)
+        => ResolveTimeZone(timeZoneId) ?? throw new ArgumentException($"Unknown time zone: {timeZoneId}", nameof(timeZoneId));
 
     /// <summary>
     /// The tick the offset of an instant is read at: the one the instant falls in, or the nearest one .NET's offsets are good
@@ -237,77 +223,29 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
         int hour, int minute, int second,
         int millisecond, int microsecond, int nanosecond)
     {
+        var local = DateTimeToEpochNanoseconds(year, month, day, hour, minute, second, millisecond, microsecond, nanosecond);
         if (string.Equals(timeZoneId, "UTC", StringComparison.Ordinal) ||
             string.Equals(timeZoneId, "Etc/UTC", StringComparison.Ordinal))
         {
-            var utcInstant = DateTimeToEpochNanoseconds(
-                year, month, day, hour, minute, second, millisecond, microsecond, nanosecond, TimeSpan.Zero);
-            return [utcInstant];
+            return [local];
         }
 
         // Handle offset-based time zones (e.g., +01:00, -05:30)
         // Per spec, GetPossibleEpochNanoseconds for offset timezones returns a single instant
-        var parsedOffset = ParseOffsetString(timeZoneId);
-        if (parsedOffset.HasValue)
+        if (ParseOffsetString(timeZoneId) is { } parsedOffset)
         {
-            var offsetInstant = DateTimeToEpochNanoseconds(
-                year, month, day, hour, minute, second, millisecond, microsecond, nanosecond, parsedOffset.Value);
-            return [offsetInstant];
+            return [local - Nanoseconds(parsedOffset)];
         }
 
-        var tz = ResolveTimeZone(timeZoneId);
-        if (tz is null)
-        {
-            throw new ArgumentException($"Unknown time zone: {timeZoneId}", nameof(timeZoneId));
-        }
-
-        // Handle years outside .NET DateTime range
-        if (year < 1 || year > 9999)
-        {
-            // For extreme years, assume standard offset (no DST)
-            var standardOffset = tz.BaseUtcOffset;
-            var instant = DateTimeToEpochNanoseconds(
-                year, month, day, hour, minute, second, millisecond, microsecond, nanosecond, standardOffset);
-            return [instant];
-        }
-
-        try
-        {
-            var localDateTime = new DateTime(year, month, day, hour, minute, second, millisecond, DateTimeKind.Unspecified);
-
-            if (tz.IsInvalidTime(localDateTime))
-            {
-                // During spring forward - gap, no valid instants
-                return [];
-            }
-
-            if (tz.IsAmbiguousTime(localDateTime))
-            {
-                // During fall back - ambiguous, two valid instants
-                var offsets = tz.GetAmbiguousTimeOffsets(localDateTime);
-                var results = new BigInteger[offsets.Length];
-                for (var i = 0; i < offsets.Length; i++)
-                {
-                    results[i] = DateTimeToEpochNanoseconds(
-                        year, month, day, hour, minute, second, millisecond, microsecond, nanosecond, offsets[i]);
-                }
-
-                // Sort ascending (earliest epoch nanosecond first) per spec
-                System.Array.Sort(results);
-                return results;
-            }
-
-            // Normal case - exactly one instant
-            var offset = tz.GetUtcOffset(localDateTime);
-            var epochNs = DateTimeToEpochNanoseconds(
-                year, month, day, hour, minute, second, millisecond, microsecond, nanosecond, offset);
-            return [epochNs];
-        }
-        catch (ArgumentOutOfRangeException)
+        var rules = GetRules(timeZoneId);
+        if (month is < 1 or > 12 || day < 1 || day > IsoDate.IsoDateInMonth(year, month)
+            || hour is < 0 or > 23 || minute is < 0 or > 59 || second is < 0 or > 59 || millisecond is < 0 or > 999)
         {
             // Invalid date components
             return [];
         }
+
+        return rules.GetPossibleInstants(local);
     }
 
     /// <inheritdoc />
@@ -337,8 +275,7 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
             return null;
         }
 
-        var tz = ResolveTimeZone(timeZoneId);
-        return tz is null ? null : FindTransition(tz, epochNanoseconds, next);
+        return ResolveTimeZone(timeZoneId)?.FindTransition(epochNanoseconds, next);
     }
 
     internal static BigInteger? FindTransition(TimeZoneInfo tz, BigInteger epochNanoseconds, bool next)
@@ -624,20 +561,7 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
             return listed;
         }
 
-        // If on non-Windows, TimeZoneInfo.Id is already IANA
-        if (!IsWindowsPlatform())
-        {
-            return tz.Id;
-        }
-
-        // On Windows, try to find IANA ID by reverse lookup via cached dictionary
-        if (WindowsToIana.TryGetValue(tz.Id, out var ianaId))
-        {
-            return ianaId;
-        }
-
-        // Fall back to Windows ID if no IANA mapping found
-        return tz.Id;
+        return tz.Name;
     }
 
     /// <inheritdoc />
@@ -716,28 +640,37 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
     /// </summary>
     internal static bool TryFindTimeZone(string timeZoneId, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out TimeZoneInfo? timeZone)
     {
-        timeZone = Instance.ResolveTimeZone(timeZoneId);
+        timeZone = (Instance.ResolveTimeZone(timeZoneId) as SystemTimeZoneRules)?.Zone;
         return timeZone is not null;
     }
 
-    private TimeZoneInfo? ResolveTimeZone(string timeZoneId)
+    /// <summary>
+    /// Whether <paramref name="zone"/> is the one the system has by its Id, and not one a host gave rules of its own.
+    /// </summary>
+    internal static bool IsSystemTimeZone(TimeZoneInfo zone)
+        => TimeZoneInfo.TryFindSystemTimeZoneById(zone.Id, out var system) && system.HasSameRules(zone);
+
+    /// <summary>
+    /// The rules of the zone an identifier names, or <see langword="null"/> for one that names none. An answer is kept, so this is
+    /// asked once for an identifier.
+    /// </summary>
+    internal virtual TimeZoneRules? CreateRules(string timeZoneId)
+        => CreateTimeZone(timeZoneId) is { } zone ? new SystemTimeZoneRules(zone) : null;
+
+    /// <summary><see cref="CreateRules"/>'s answer, from the cache where it has one.</summary>
+    internal TimeZoneRules? ResolveTimeZone(string timeZoneId)
     {
         if (_timeZoneCache.TryGetValue(timeZoneId, out var cached))
         {
             return cached;
         }
 
-        var resolved = CreateTimeZone(timeZoneId);
+        var resolved = CreateRules(timeZoneId);
         if (resolved is null)
         {
             // Deliberately not remembered -- see the note on _timeZoneCache. IsValidTimeZone ends here, so a
             // negative entry would be one per rejected identifier, and a script chooses those.
             return null;
-        }
-
-        if (_timeZoneCache.Count >= TimeZoneCacheCapacity)
-        {
-            _timeZoneCache.Clear();
         }
 
         // GetOrAdd rather than the indexer: another thread may already have published an instance for this
@@ -752,28 +685,6 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
             id.Equals("Etc/UTC", StringComparison.OrdinalIgnoreCase))
         {
             return TimeZoneInfo.Utc;
-        }
-
-        // Handle offset strings (e.g., +01:00, -05:30, +01:30:00)
-        var offset = ParseOffsetString(id);
-        if (offset.HasValue)
-        {
-            // .NET TimeZoneInfo only supports whole minute offsets, but we need to allow
-            // seconds precision for Temporal. We'll create a custom TimeZoneInfo with
-            // the offset rounded to minutes, but GetOffsetNanosecondsFor will return the exact offset.
-            //
-            // IMPORTANT: TimeZoneInfo.CreateCustomTimeZone only accepts offsets within ±14 hours,
-            // but ISO 8601/Temporal allows ±23:59. We clamp to ±14 hours for the TimeZoneInfo,
-            // but GetOffsetNanosecondsFor will still return the actual parsed offset.
-            var totalMinutes = (int) offset.Value.TotalMinutes;
-            const int MaxOffsetMinutes = 14 * 60; // ±14 hours
-            if (totalMinutes > MaxOffsetMinutes)
-                totalMinutes = MaxOffsetMinutes;
-            else if (totalMinutes < -MaxOffsetMinutes)
-                totalMinutes = -MaxOffsetMinutes;
-
-            var roundedOffset = TimeSpan.FromMinutes(totalMinutes);
-            return TimeZoneInfo.CreateCustomTimeZone(id, roundedOffset, id, id);
         }
 
         // On Windows, .NET resolves non-IANA identifiers (Java abbreviations like ACT, BST, etc.)
@@ -901,8 +812,7 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
     private static BigInteger DateTimeToEpochNanoseconds(
         int year, int month, int day,
         int hour, int minute, int second,
-        int millisecond, int microsecond, int nanosecond,
-        TimeSpan offset)
+        int millisecond, int microsecond, int nanosecond)
     {
         // Calculate days since Unix epoch
         var daysSinceEpoch = DaysSinceEpoch(year, month, day);
@@ -917,11 +827,10 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
         totalNs += (BigInteger) microsecond * 1000;
         totalNs += nanosecond;
 
-        // Subtract offset to get UTC
-        totalNs -= (BigInteger) (offset.TotalMilliseconds * 1_000_000);
-
         return totalNs;
     }
+
+    private static long Nanoseconds(TimeSpan offset) => offset.Ticks * NanosecondsPerTick;
 
     private static Dictionary<string, string> BuildWindowsToIanaDict()
     {
@@ -1086,5 +995,61 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
         }
 
         return new DateTime(year, transition.Month, day);
+    }
+
+    /// <summary>A zone as .NET has it.</summary>
+    private sealed class SystemTimeZoneRules(TimeZoneInfo zone) : TimeZoneRules
+    {
+        internal TimeZoneInfo Zone { get; } = zone;
+
+        internal override string Name
+        {
+            get
+            {
+                // On Windows, try to find IANA ID by reverse lookup via cached dictionary, and fall back to the Windows ID. Elsewhere
+                // TimeZoneInfo.Id is already IANA.
+                return IsWindowsPlatform() && WindowsToIana.TryGetValue(Zone.Id, out var ianaId) ? ianaId : Zone.Id;
+            }
+        }
+
+        internal override long GetOffsetNanoseconds(BigInteger epochNanoseconds)
+            => Nanoseconds(OffsetAt(Zone, OffsetTicks(epochNanoseconds)));
+
+        internal override BigInteger[] GetPossibleInstants(BigInteger localNanoseconds)
+        {
+            var ticks = TemporalHelpers.FloorDivide(localNanoseconds, NanosecondsPerTick) + UnixEpochTicks;
+            if (ticks < DateTime.MinValue.Ticks || ticks > DateTime.MaxValue.Ticks)
+            {
+                // For years outside .NET's DateTime range, assume standard offset (no DST)
+                return [localNanoseconds - Nanoseconds(Zone.BaseUtcOffset)];
+            }
+
+            var localDateTime = new DateTime((long) ticks, DateTimeKind.Unspecified);
+            if (Zone.IsInvalidTime(localDateTime))
+            {
+                // During spring forward - gap, no valid instants
+                return [];
+            }
+
+            if (!Zone.IsAmbiguousTime(localDateTime))
+            {
+                return [localNanoseconds - Nanoseconds(Zone.GetUtcOffset(localDateTime))];
+            }
+
+            // During fall back - ambiguous, two valid instants
+            var offsets = Zone.GetAmbiguousTimeOffsets(localDateTime);
+            var results = new BigInteger[offsets.Length];
+            for (var i = 0; i < offsets.Length; i++)
+            {
+                results[i] = localNanoseconds - Nanoseconds(offsets[i]);
+            }
+
+            // Sort ascending (earliest epoch nanosecond first) per spec
+            System.Array.Sort(results);
+            return results;
+        }
+
+        internal override BigInteger? FindTransition(BigInteger epochNanoseconds, bool next)
+            => DefaultTimeZoneProvider.FindTransition(Zone, epochNanoseconds, next);
     }
 }

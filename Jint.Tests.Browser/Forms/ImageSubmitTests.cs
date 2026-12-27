@@ -555,7 +555,7 @@ public sealed class ImageSubmitTests
         // Page.ClickAsync — which is what the CDP Input domain and the Playwright adapter's
         // ILocator.ClickAsync reach — clicks the centre of the element's box, and the flat box model makes
         // that box a 16 px row the viewport wide whatever the image's own 64 × 32 says. So the coordinate
-        // is in the box model's geometry and can exceed naturalWidth; Events/AGENTS.md records it.
+        // is in the box model's geometry and can exceed naturalWidth, which Events/AGENTS.md keeps on purpose.
         await using var fixture = await LoopbackPage.CreateAsync(server => server
             .MapHtml("/form", $"<form id=f action=/echo><input name=a value=1><input id=image type=image name=go {AvailableImage}></form>")
             .Map("/echo", request => LoopbackResponse.Html("<pre>" + System.Net.WebUtility.HtmlEncode(request.Query) + "</pre>")));

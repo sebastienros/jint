@@ -8,12 +8,8 @@ namespace Jint.Browser.Observers;
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>The rectangles are real now, and they are <see cref="Layout.DomRects"/>'.</b> This file used to own a
-/// rectangle whose every instance was zeros, because there was no box model for one to report; the flat
-/// layout is that model, so an entry answers the target's own box and a page reading
-/// <c>entry.boundingClientRect.width</c> gets a number that agrees with <c>getBoundingClientRect</c> and
-/// with <c>DOM.getBoxModel</c>. What has not changed is that a rectangle is a plain object rather than a
-/// <c>DOMRectReadOnly</c> instance, and <see cref="Layout.DomRects"/> says why.
+/// The rectangles of an entry are <see cref="Layout.DomRects"/>': a <c>DOMRectReadOnly</c> over the target's flat
+/// box, which agrees with <c>getBoundingClientRect</c> and with <c>DOM.getBoxModel</c>.
 /// </para>
 /// <para>
 /// One process-shared <see cref="JsObjectLayout"/> per shape, so every box size an engine builds shares a

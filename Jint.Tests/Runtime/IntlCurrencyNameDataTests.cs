@@ -19,12 +19,13 @@ public class IntlCurrencyNameDataTests
     public void TheEmbeddedResourceIsTheOneItsGeneratedHeaderDescribes()
     {
         var slotNames = IntlLocaleSlotResource.Verify(
-            "Jint.Native.Intl.Data.CurrencyNames.bin",
+            "CurrencyNames.bin",
             "JCUR",
             CurrencyNameData.CldrVersion,
             CurrencyNameData.SlotCount,
             CurrencyNameData.LocaleCount,
-            CurrencyNameData.PayloadSha256);
+            CurrencyNameData.EnglishPayloadSha256,
+            CurrencyNameData.OtherLanguagesPayloadSha256);
 
         slotNames.Take(6).Should().Equal("unitPattern/zero", "unitPattern/one", "unitPattern/two", "unitPattern/few", "unitPattern/many", "unitPattern/other");
         slotNames.Skip(6).Should().Contain(["EUR", "JPY", "USD", "XXX"]).And.OnlyContain(static name => name.Length == 3);
@@ -42,13 +43,13 @@ public class IntlCurrencyNameDataTests
     [TestCase("ru-KZ", "KZT", "\u20b8")]
     [TestCase("en-DE", "EUR", "\u20ac")]
     public void ResolvesALocaleThroughItsParents(string locale, string code, string expected)
-        => CurrencyNameData.Shared.GetLocale(locale).GetNames(code)!.Symbol.Should().Be(expected);
+        => EveryLanguage.Data.CurrencyNames.GetLocale(locale).GetNames(code)!.Symbol.Should().Be(expected);
 
     /// <summary>Whatever CLDR has no text of its own for is null: the symbol that is the code, and the name every number has.</summary>
     [Test]
     public void ReadsWhatTheLocaleSaysOfACurrency()
     {
-        var ruble = CurrencyNameData.Shared.GetLocale("ru").GetNames("RUB")!;
+        var ruble = EveryLanguage.Data.CurrencyNames.GetLocale("ru").GetNames("RUB")!;
         ruble.One.Should().Be("российский рубль");
         ruble.Few.Should().Be("российских рубля");
         ruble.Many.Should().Be("российских рублей");
@@ -58,27 +59,27 @@ public class IntlCurrencyNameDataTests
         ruble.Two.Should().BeNull();
         ruble.Pattern.Should().BeNull();
 
-        var dollar = CurrencyNameData.Shared.GetLocale("ro").GetNames("USD")!;
+        var dollar = EveryLanguage.Data.CurrencyNames.GetLocale("ro").GetNames("USD")!;
         dollar.Symbol.Should().BeNull();
         dollar.NarrowSymbol.Should().Be("$");
         dollar.One.Should().Be("dolar american");
         dollar.DisplayName.Should().Be("dolar american");
         dollar.Few.Should().BeNull("it is the other one");
 
-        CurrencyNameData.Shared.GetLocale("en").GetNames("QQQ").Should().BeNull();
-        CurrencyNameData.Shared.GetLocale("en").GetNames("unitPattern/one").Should().BeNull();
-        CurrencyNameData.Shared.GetLocale("xx-unknown").GetNames("USD")!.Symbol.Should().Be("US$", "an unknown language is served by the root");
+        EveryLanguage.Data.CurrencyNames.GetLocale("en").GetNames("QQQ").Should().BeNull();
+        EveryLanguage.Data.CurrencyNames.GetLocale("en").GetNames("unitPattern/one").Should().BeNull();
+        EveryLanguage.Data.CurrencyNames.GetLocale("xx-unknown").GetNames("USD")!.Symbol.Should().Be("US$", "an unknown language is served by the root");
     }
 
     /// <summary>The pattern and the separators that one currency has instead of the locale's.</summary>
     [Test]
     public void ReadsTheFormatACurrencyHasOfItsOwn()
     {
-        CurrencyNameData.Shared.GetLocale("en-DE").GetNames("EUR")!.Pattern!.Unsigned.Should().Be("\u00a40");
-        CurrencyNameData.Shared.GetLocale("en-AT").GetNames("EUR")!.Pattern!.Negative.Should().Be("-\u00a4\u00a00");
-        CurrencyNameData.Shared.GetLocale("de-AT").GetNames("EUR")!.Pattern.Should().BeNull();
+        EveryLanguage.Data.CurrencyNames.GetLocale("en-DE").GetNames("EUR")!.Pattern!.Unsigned.Should().Be("\u00a40");
+        EveryLanguage.Data.CurrencyNames.GetLocale("en-AT").GetNames("EUR")!.Pattern!.Negative.Should().Be("-\u00a4\u00a00");
+        EveryLanguage.Data.CurrencyNames.GetLocale("de-AT").GetNames("EUR")!.Pattern.Should().BeNull();
 
-        var escudo = CurrencyNameData.Shared.GetLocale("pt-CV").GetNames("CVE")!;
+        var escudo = EveryLanguage.Data.CurrencyNames.GetLocale("pt-CV").GetNames("CVE")!;
         escudo.DecimalSeparator.Should().Be("$");
         escudo.GroupSeparator.Should().BeNull();
     }
@@ -90,14 +91,14 @@ public class IntlCurrencyNameDataTests
     [Test]
     public void ReadsThePatternOfANameByCategory()
     {
-        var romanian = CurrencyNameData.Shared.GetLocale("ro").NamePattern;
+        var romanian = EveryLanguage.Data.CurrencyNames.GetLocale("ro").NamePattern;
         romanian.One.Should().Be("{0} {1}");
         romanian.Few.Should().Be("{0} {1}");
         romanian.Other.Should().Be("{0} de {1}");
         romanian.Many.Should().BeNull();
 
-        CurrencyNameData.Shared.GetLocale("sw").NamePattern.Other.Should().Be("{1} {0}");
-        CurrencyNameData.Shared.GetLocale("ja").NamePattern.Other.Should().Be("{0}{1}");
+        EveryLanguage.Data.CurrencyNames.GetLocale("sw").NamePattern.Other.Should().Be("{1} {0}");
+        EveryLanguage.Data.CurrencyNames.GetLocale("ja").NamePattern.Other.Should().Be("{0}{1}");
     }
 
     /// <summary>
@@ -115,7 +116,7 @@ public class IntlCurrencyNameDataTests
     [TestCase("my", "latn", true, "\u00a4\u00a00", "-\u00a4\u00a00", "-\u00a4\u00a00")]
     public void ALocaleHasACurrencyAndAnAccountingPattern(string locale, string numberingSystem, bool accounting, string unsigned, string negative, string positive)
     {
-        var patterns = NumberSymbolData.Of(locale, numberingSystem).Patterns;
+        var patterns = EveryLanguage.Data.NumberSymbols.Of(locale, numberingSystem).Patterns;
         var pattern = accounting ? patterns.AccountingPattern : patterns.CurrencyPattern;
         pattern.Unsigned.Should().Be(unsigned);
         pattern.Negative.Should().Be(negative);

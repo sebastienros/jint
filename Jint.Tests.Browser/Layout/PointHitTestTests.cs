@@ -123,6 +123,8 @@ public sealed class PointHitTestTests
         await using var browser = new global::Jint.Browser.Browser();
         var page = await browser.NewPageAsync();
         await page.SetContentAsync(Markup + string.Concat(Enumerable.Repeat("<div>row</div>", 600)));
+        // Inside the last row, so that the traversal passes every row before it.
+        const double Y = 9000;
         await page.RunOnLoopAsync(engine =>
         {
             var runtime = PageRuntime.Find(engine)!;
@@ -130,7 +132,7 @@ public sealed class PointHitTestTests
             canceled.Cancel();
             var sizes = new FlatLayout.SizeQuery(runtime.Document, runtime.Layout.Visibility, 200, null,
                 token: canceled.Token);
-            Action read = () => sizes.ElementFromPoint(10, 10);
+            Action read = () => sizes.ElementFromPoint(10, Y);
             read.Should().Throw<OperationCanceledException>();
             var failure = new InvalidOperationException("checkpoint");
             sizes = new(runtime.Document, runtime.Layout.Visibility, 200, null, () => throw failure);

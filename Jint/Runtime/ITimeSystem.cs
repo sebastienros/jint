@@ -1,8 +1,8 @@
 namespace Jint.Runtime;
 
 /// <summary>
-/// Date related operations that can replaced with implementation that can handle also full IANA data as recommended
-/// by the JS spec. Jint comes with <see cref="DefaultTimeSystem"/> which is based on built-in data which might be incomplete.
+/// The clock, date parser and time zone behind <c>Date</c>. Jint comes with <see cref="DefaultTimeSystem"/>, which has .NET's time
+/// zones; the package <c>Jint.Localization</c> has the tz database's.
 /// </summary>
 /// <remarks>
 /// This interface intentionally uses long instead of DateTime/DateTimeOffset as DateTime/DateTimeOffset cannot handle

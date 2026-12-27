@@ -17,12 +17,13 @@ public class IntlDisplayNameDataTests
     public void TheEmbeddedResourceIsTheOneItsGeneratedHeaderDescribes()
     {
         var slotNames = IntlLocaleSlotResource.Verify(
-            "Jint.Native.Intl.Data.DisplayNames.bin",
+            "DisplayNames.bin",
             "JDSP",
             DisplayNameData.CldrVersion,
             DisplayNameData.SlotCount,
             DisplayNameData.LocaleCount,
-            DisplayNameData.PayloadSha256);
+            DisplayNameData.EnglishPayloadSha256,
+            DisplayNameData.OtherLanguagesPayloadSha256);
 
         slotNames.Should().OnlyHaveUniqueItems().And.BeInAscendingOrder(StringComparer.Ordinal);
         slotNames.Select(static name => name.Split('/')[0]).Distinct().Should()
@@ -37,13 +38,13 @@ public class IntlDisplayNameDataTests
     [TestCase("zh-Hant-HK", "德國")]
     [TestCase("sr-Cyrl-BA", "Њемачка")]
     public void ResolvesALocaleThroughItsParents(string locale, string expected)
-        => DisplayNameData.Shared.GetLocale(locale).GetRegion("DE", abbreviated: false).Should().Be(expected);
+        => EveryLanguage.Data.DisplayNames.GetLocale(locale).GetRegion("DE", abbreviated: false).Should().Be(expected);
 
     /// <summary>A form CLDR has no text of its own for is the long one, and a code it does not name is null.</summary>
     [Test]
     public void ReadsTheFormsOfAName()
     {
-        var english = DisplayNameData.Shared.GetLocale("en");
+        var english = EveryLanguage.Data.DisplayNames.GetLocale("en");
         english.GetRegion("GB", abbreviated: false).Should().Be("United Kingdom");
         english.GetRegion("GB", abbreviated: true).Should().Be("UK");
         english.GetRegion("DE", abbreviated: true).Should().Be("Germany");
@@ -64,13 +65,13 @@ public class IntlDisplayNameDataTests
     [Test]
     public void TheRootNamesAFieldAndNoLanguage()
     {
-        var root = DisplayNameData.Shared.GetLocale("und");
+        var root = EveryLanguage.Data.DisplayNames.GetLocale("und");
         root.GetLanguage("en", abbreviated: false).Should().BeNull();
         root.GetField("year", "long").Should().Be("Year");
         root.LocalePattern.Should().Be("{0} ({1})");
         root.LocaleSeparator.Should().Be("{0}, {1}");
 
-        DisplayNameData.Shared.GetLocale("ja").LocaleSeparator.Should().Be("{0}、{1}");
-        DisplayNameData.Shared.GetLocale("zh").LocalePattern.Should().Be("{0}（{1}）");
+        EveryLanguage.Data.DisplayNames.GetLocale("ja").LocaleSeparator.Should().Be("{0}、{1}");
+        EveryLanguage.Data.DisplayNames.GetLocale("zh").LocalePattern.Should().Be("{0}（{1}）");
     }
 }

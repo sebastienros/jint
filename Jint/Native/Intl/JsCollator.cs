@@ -1,4 +1,5 @@
 ﻿using System.Globalization;
+using System.Text;
 using Jint.Native.Object;
 
 namespace Jint.Native.Intl;
@@ -14,6 +15,9 @@ internal sealed class JsCollator : ObjectInstance
     /// </summary>
     internal Jint.Runtime.Interop.ClrFunction? BoundCompare;
 
+    /// <summary>Whether <see cref="CaseFirst"/> asks for another order of case than <see cref="CompareInfo"/> has.</summary>
+    private readonly bool _reordersCase;
+
     internal JsCollator(
         Engine engine,
         ObjectInstance prototype,
@@ -24,6 +28,7 @@ internal sealed class JsCollator : ObjectInstance
         string collation,
         bool numeric,
         string caseFirst,
+        bool reordersCase,
         CompareInfo compareInfo,
         CompareOptions compareOptions) : base(engine)
     {
@@ -35,6 +40,7 @@ internal sealed class JsCollator : ObjectInstance
         Collation = collation;
         Numeric = numeric;
         CaseFirst = caseFirst;
+        _reordersCase = reordersCase;
         CompareInfo = compareInfo;
         CompareOptions = compareOptions;
     }
@@ -98,11 +104,20 @@ internal sealed class JsCollator : ObjectInstance
 
         if (Numeric)
         {
-            // Use natural sort comparison for numeric strings
-            return NaturalStringCompare(x, y);
+            x = WriteNumbersInSortableForm(x);
+            y = WriteNumbersInSortableForm(y);
         }
 
         var result = CompareInfo.Compare(x, y, CompareOptions);
+
+        if (result != 0 && _reordersCase && CompareInfo.Compare(x, y, CompareOptions | CompareOptions.IgnoreCase) == 0)
+        {
+            var caseOrder = CompareCase(x, y);
+            if (caseOrder != 0)
+            {
+                result = string.Equals(CaseFirst, "upper", System.StringComparison.Ordinal) ? -caseOrder : caseOrder;
+            }
+        }
 
         // Some locales (like Thai) inherently ignore punctuation/symbols in comparison.
         // If ignorePunctuation is false and the result is 0 but strings differ, check if the
@@ -124,45 +139,128 @@ internal sealed class JsCollator : ObjectInstance
     }
 
     /// <summary>
-    /// Natural string comparison that handles embedded numbers.
-    /// For example: "a2" comes before "a10" instead of "a10" before "a2".
+    /// Puts the length of each number in front of it, and the length of that length in front of both: 7 becomes "017"
+    /// and 42 "0242". Digits compared from left to right then sort numbers by value, whatever their size, and the
+    /// strings can still be compared as a whole, as accents and letter pairs such as "ch" require.
     /// </summary>
-    private int NaturalStringCompare(string x, string y)
+    private static string WriteNumbersInSortableForm(string s)
     {
-        int xi = 0, yi = 0;
-        while (xi < x.Length && yi < y.Length)
+        var i = 0;
+        while (i < s.Length && GetDigit(s, i) < 0)
         {
-            bool xIsDigit = char.IsDigit(x[xi]);
-            bool yIsDigit = char.IsDigit(y[yi]);
+            i++;
+        }
 
-            if (xIsDigit && yIsDigit)
+        if (i == s.Length)
+        {
+            return s;
+        }
+
+        var builder = new ValueStringBuilder(stackalloc char[128]);
+        builder.Append(s.AsSpan(0, i));
+
+        while (i < s.Length)
+        {
+            var digit = GetDigit(s, i);
+            if (digit < 0)
             {
-                // Extract numeric portions
-                int xStart = xi;
-                while (xi < x.Length && char.IsDigit(x[xi])) xi++;
-                int yStart = yi;
-                while (yi < y.Length && char.IsDigit(y[yi])) yi++;
-
-                // Compare numeric values
-                var xNum = long.Parse(x.AsSpan(xStart, xi - xStart), System.Globalization.CultureInfo.InvariantCulture);
-                var yNum = long.Parse(y.AsSpan(yStart, yi - yStart), System.Globalization.CultureInfo.InvariantCulture);
-
-                int numCompare = xNum.CompareTo(yNum);
-                if (numCompare != 0) return numCompare < 0 ? -1 : 1;
+                builder.Append(s[i]);
+                i++;
+                continue;
             }
-            else
+
+            while (digit == 0)
             {
-                // Compare single characters using locale settings
-                int charCompare = CompareInfo.Compare(x, xi, 1, y, yi, 1, CompareOptions);
-                if (charCompare != 0) return charCompare < 0 ? -1 : 1;
-                xi++;
-                yi++;
+                i += DigitWidth(s, i);
+                digit = GetDigit(s, i);
+            }
+
+            var length = 0;
+            for (var j = i; GetDigit(s, j) >= 0; j += DigitWidth(s, j))
+            {
+                length++;
+            }
+
+            var lengthText = length.ToString(CultureInfo.InvariantCulture);
+            builder.Append((char) ('0' + lengthText.Length - 1));
+            builder.Append(lengthText);
+
+            for (; digit >= 0; digit = GetDigit(s, i))
+            {
+                builder.Append((char) ('0' + digit));
+                i += DigitWidth(s, i);
             }
         }
 
-        // Handle remaining characters
-        int lengthDiff = (x.Length - xi).CompareTo(y.Length - yi);
-        return lengthDiff < 0 ? -1 : lengthDiff > 0 ? 1 : 0;
+        return builder.ToString();
+    }
+
+    /// <summary>The value of the decimal digit at <paramref name="index"/> in any script, or -1.</summary>
+    private static int GetDigit(string s, int index)
+    {
+        if ((uint) index >= (uint) s.Length)
+        {
+            return -1;
+        }
+
+        var c = s[index];
+        if (c < 128)
+        {
+            return char.IsAsciiDigit(c) ? c - '0' : -1;
+        }
+
+        // The category first: .NET Framework also gives a superscript a decimal value.
+        return CharUnicodeInfo.GetUnicodeCategory(s, index) == UnicodeCategory.DecimalDigitNumber
+            ? CharUnicodeInfo.GetDecimalDigitValue(s, index)
+            : -1;
+    }
+
+    private static int DigitWidth(string s, int index) => char.IsHighSurrogate(s[index]) ? 2 : 1;
+
+    /// <summary>
+    /// Orders two strings that differ only in case by the first letter whose case differs, lowercase before titlecase
+    /// before uppercase. 0 when there is none, for example between a letter and its full-width form.
+    /// </summary>
+    private static int CompareCase(string x, string y)
+    {
+        int xi = 0, yi = 0;
+        while (xi < x.Length || yi < y.Length)
+        {
+            var order = NextLetterCase(x, ref xi) - NextLetterCase(y, ref yi);
+            if (order != 0)
+            {
+                return order < 0 ? -1 : 1;
+            }
+        }
+
+        return 0;
+    }
+
+    /// <summary>
+    /// The case of the next letter, and past the end that of a lowercase one. What is no letter is skipped, because
+    /// one of the strings can have punctuation or accents that the comparison ignores.
+    /// </summary>
+    private static int NextLetterCase(string s, ref int index)
+    {
+        while (index < s.Length)
+        {
+            var category = CharUnicodeInfo.GetUnicodeCategory(s, index);
+            index += char.IsSurrogatePair(s, index) ? 2 : 1;
+
+            switch (category)
+            {
+                case UnicodeCategory.UppercaseLetter:
+                    return 2;
+                case UnicodeCategory.TitlecaseLetter:
+                    return 1;
+                case UnicodeCategory.LowercaseLetter:
+                case UnicodeCategory.OtherLetter:
+                case UnicodeCategory.ModifierLetter:
+                    return 0;
+            }
+        }
+
+        return 0;
     }
 
     /// <summary>

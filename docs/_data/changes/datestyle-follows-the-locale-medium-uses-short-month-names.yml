@@ -6,4 +6,5 @@ v5: "medium writes Aug 27, 2026; short writes 27.08.26 in de-DE; `formatToParts`
 todo: "Use `dateStyle` long where the full month name is wanted; update expected strings."
 restore: "{ dateStyle: 'long' }"
 must: true
+also: "the next 4.x"
 refs: [3469, 3490]

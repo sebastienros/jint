@@ -3,11 +3,7 @@
 > **Read this when:** You are touching `Jint.Browser/Layout/` — the row rule, the hit test, the flex rows,
 > the cascade traversal, the virtual scroll, or the DOM members that expose any of them.
 >
-> This is the recipe half of a trap stated in
-> [`../Runtime/AGENTS.md`](../Runtime/AGENTS.md#the-flat-box-model-and-the-one-number-it-is-built-from)
-> beside the page runtime, which carries the thread rule every one of these queries runs under. Read that
-> first — nothing here is repeated there, and the repository-root [`AGENTS.md`](../../AGENTS.md) carries
-> the build and test commands and the branch to target.
+> The rules for the page runtime are in [`../Runtime/AGENTS.md`](../Runtime/AGENTS.md#geometry). Read them first.
 
 ### The row rule, and everything derived from it
 
@@ -22,9 +18,9 @@ as the tree does and never straddle. Design doc §8 is the statement of intent; 
 what was hit is told one consistent story rather than three approximations that disagree. Three consequences
 fall out of the row rule and every one of them is load-bearing:
 
-- **The hit test is a division.** The deepest box containing a point is always the owner of the row the point
-  falls in, because a descendant's rows all come after its ancestor's first one. So the centre of a leaf hits
-  the leaf, the centre of a container hits a descendant — as a browser does — and the click bubbles back up.
+- **The deepest box under a point is hit.** A descendant's rows all come after its ancestor's first one, so the
+  centre of a leaf hits the leaf, the centre of a container hits a descendant — as a browser does — and the click
+  bubbles back up.
 - **The rendered set is HTML's minus what a rendering would have needed.** `<head>` and its subtree, a
   `<script>`, `<style>`, `<template>` or `<noscript>` wherever it sits, and whatever R7's `ElementVisibility`
   calls not rendered — the `hidden` content attribute and `display: none` from the cascade. `aria-hidden`
@@ -32,6 +28,11 @@ fall out of the row rule and every one of them is load-bearing:
   `ReasonFor`. An element with no box answers zeros, no client rectangles, and `-32000` rather than a box of
   zeros over the protocol: a client reads zeros as a real box at the origin.
 - **An excluded element takes its subtree with it**, which is right for `display: none`.
+- **A `display: contents` element has no box, and its children stand in its place** in the box around it
+  ([CSS Display 3 §2.5](https://drafts.csswg.org/css-display-3/#box-generation)): they are the items of a flex row or
+  grid it is in, and are positioned and sized as that box's own children. So a box's children and the box around an
+  element are asked of `SizeQuery` (`Children`, `BoxParent`), never read from the DOM. The value computes to `none` on
+  the elements of [Appendix B](https://drafts.csswg.org/css-display-3/#unbox) (`NativeCssQuery.SupportsDisplayContents`).
 - **A closed `<details>` has no box for its content**, only for its summary (its first `<summary>` child).
   [HTML's rendering](https://html.spec.whatwg.org/multipage/rendering.html#the-details-and-summary-elements) puts
   that content in a slot with `content-visibility: hidden`: nothing in it is drawn, hit or `checkVisibility()`-visible,
@@ -42,7 +43,7 @@ fall out of the row rule and every one of them is load-bearing:
   toolbar moves nothing after it, and a hit test passes through it to the visible box beneath. A
   `visibility: visible` descendant is hit, since visibility is checked box by box. An invisible absolutely
   or fixed positioned box has no box at all: it takes no space in a browser, so showing a hover overlay moves
-  nothing either. A document with an invisible box takes the rectangle hit test, as one with a flex row does.
+  nothing either.
   A box whose `pointer-events` computes to `none` (CSS UI 4 §6.2), which its descendants inherit, keeps its
   rows and is never hit either: a press passes through a canvas grid drawn over its toolbox to the toolbox.
 
@@ -64,8 +65,7 @@ from its left edge, or, with `left: auto`, `right` from its right edge — both 
 says its padding box starts — then moved by a transform made of one translation (`translate()`, `translateX()`,
 `translate3d()`, or a `matrix()` that only translates), and its content moves with it. With both insets `auto`
 it stays where the flow puts it. A menu Popper aligns to the end of a toggle at the viewport's edge opens back
-into the viewport, as in a browser. Vertically it keeps its row. A document with a positioned box takes the
-rectangle hit test.
+into the viewport, as in a browser. Vertically it keeps its row.
 
 **A column flex container with a pixel height shares it with its growing items.** Its own `height` (resolved
 as `getComputedStyle` does, so `calc(100vh - 5rem)` is pixels) is at least that many rows, and the height its
@@ -142,8 +142,8 @@ children take cells, so a span after a label's text is in the first column. A gr
 size (`auto`, `auto-fill`, line names), or whose `grid-auto-flow` is a column, is laid out as a block: its items
 stack at its full width.
 Placement is style-only and query-owned; the container's row count is retained like any other and dropped with
-any change to it or a child. A document with a grid takes the rectangle hit test, and every question about a
-container's children reads its `display` once (`FlexRow.ArrangementOf`), so a document without one costs what it did.
+any change to it or a child. Every question about a container's children reads its `display` once
+(`FlexRow.ArrangementOf`).
 
 **Horizontal flex rows partition their containing width.** `Layout/FlexRow` reads the shared native cascade's
 computed display, direction, wrapping, basis, min and max widths, growth, shrinkage, `column-gap` and cross-axis
@@ -172,7 +172,7 @@ box's main-start edge until its insets move it, and does not widen a content-siz
 of anything else is still a row, not measured text, and a leaf's own padding is not added to it; margins, main-axis
 justification and ordering remain unmodeled. A row shares vertical space instead of stacking full-width controls, so
 a trailing button no longer owns its parent's centre. DOM rectangles, hit testing, offsets and resize measurements
-use the same boxes. Documents without these rows keep the existing ordinal hit-test path.
+use the same boxes.
 
 Mouse input uses `PageLayout.ReadPoint` over the same `SizeQuery.Place` rectangles instead of
 constructing every document box. It visits intersecting vertical branches in reverse tree order;
@@ -219,7 +219,7 @@ child geometry never borrows the principal document's boxes. This is an explicit
 not full CSS layout.
 
 **One rectangle uses the same placement as a complete layout.** `SizeQuery.Place` computes ancestor
-positions and preceding sibling extents on demand; a complete layout asks it for every rendered element.
+positions and preceding sibling extents on demand; a complete layout asks it for every element with a box.
 `PageLayout.ClientBoxOf` places the requested box first. Its bottom is a lower bound on document height,
 so a box covering the current viewport bottom proves the scroll offset remains valid. Otherwise it
 counts enough rows to establish the same scroll clamp, reusing rows measured for placement. A zero
@@ -239,7 +239,7 @@ document-space measurements without rebuilding their cascade. Parsing, native re
 host customization and unclassified internal callbacks retain query-local behavior. No layout mutation
 observer is installed. See [the invalidation contract](../../docs/design/layout-invalidation.md) for the
 coverage and fallbacks. `CssCascade.Traversal` shares the style collection and raw parent cascades: calling
-`ComputeCurrentStyle` separately for every element rematches every ancestor, which made a nested admin form
+`CssCascade.Of` separately for every element rematches every ancestor, which made a nested admin form
 expensive at every step of Playwright's actionability checks. Visibility and flex measurements filter the active rule collection to the properties they consume,
 including shorthand values and their custom-property dependencies. Native queries own selector matching,
 specificity, inheritance and text-value computation. Cached work must retain document, DOM, CSSOM,
@@ -323,7 +323,6 @@ descendant outside the viewport. `nearest` leaves a box spanning both viewport e
 `offset*` family, `document.elementFromPoint`/`elementsFromPoint`/`scrollingElement`. **Never hand-edit a
 `.g.cs`**; regenerate with `JINT_DOM_BINDINGS=update`. A rectangle is a real `DOMRect` from
 `Geometry/GeometryRealm` (an observer entry's is a `DOMRectReadOnly`, as their IDL declares), and
-`IntersectionObserver` and `ResizeObserver` entries carry real numbers through the same factory — which is what
-[`../AGENTS.md`](../AGENTS.md)'s observer section promised when they were zeros. `Range.getBoundingClientRect`
+`IntersectionObserver` and `ResizeObserver` entries carry real numbers through the same factory. `Range.getBoundingClientRect`
 stays zeros: this model gives an *element* a row, and a range is a pair of positions inside text nothing here
 measures.

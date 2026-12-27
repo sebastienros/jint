@@ -63,6 +63,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Jint\Jint.csproj" />
+    <ProjectReference Include="..\Jint.Localization\Jint.Localization.csproj" />
     <!--
       Only for JsAccessibleAccessorSelectionTests, which asserts from inside the assembly the thing
       Jint.Tests.PublicInterface cannot see: that the accessor a member of an annotated type resolves to is

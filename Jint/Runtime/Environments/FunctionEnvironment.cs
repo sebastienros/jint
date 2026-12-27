@@ -255,7 +255,7 @@ internal sealed class FunctionEnvironment : DeclarativeEnvironment
             if (property is AssignmentProperty p)
             {
                 var propertyName = p.GetKey(_engine);
-                processedProperties?.Add(propertyName.ToString());
+                processedProperties?.Add(propertyName);
                 jsValues[0] = argumentObject.Get(propertyName);
                 SetFunctionParameter(context, p.Value, jsValues, 0, initiallyEmpty);
             }

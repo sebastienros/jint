@@ -1,5 +1,5 @@
 page: intl
 kind: fix
 title: "Summer-time name follows the formatted instant"
-also: "the next 4.x"
+also: "4.19.0"
 refs: [4872]

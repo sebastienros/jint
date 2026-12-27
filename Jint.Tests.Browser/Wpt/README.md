@@ -125,7 +125,7 @@ gated on the page's own load having returned and on the navigation gate being fr
 *during* the parse, where neither is true, so every one of their fragment moves was queued as a whole
 navigation behind the gate and landed after the two turns the file allows. The move is a same-document one
 exactly when the request came from the document the page is showing, which is the question
-[`Jint.Browser/Runtime/AGENTS.md`](../../Jint.Browser/Runtime/AGENTS.md#navigation-is-a-fetch-and-a-new-engine)
+[`Jint.Browser/Runtime/AGENTS.md`](../../Jint.Browser/Runtime/AGENTS.md#navigation)
 now says it asks.
 
 The five interfaces `document.createEvent`'s alias table named that this package did not build — `DragEvent`,

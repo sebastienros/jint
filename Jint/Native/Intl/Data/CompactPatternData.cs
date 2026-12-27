@@ -26,20 +26,17 @@ internal enum CompactForm
 /// </summary>
 internal sealed partial class CompactPatternData
 {
-    private const string ResourceName = "Jint.Native.Intl.Data.CompactPatterns.bin";
-
     /// <summary>The forms, in <see cref="CompactForm"/>'s order.</summary>
     private static readonly string[] Forms = ["short", "long", "currency"];
-
-    internal static readonly CompactPatternData Shared = new(OpenEmbeddedResource, DateTimePatternData.Shared);
 
     private readonly LocaleSlotData<CompactLocale> _data;
 
     /// <param name="openResource">Opens a seekable stream over the resource; called once for the index and once per block inflated.</param>
     /// <param name="patterns">The date and time data whose locales and parents this data follows.</param>
-    internal CompactPatternData(Func<Stream> openResource, DateTimePatternData patterns)
+    /// <param name="english">The data with English and the root, for a resource that holds the other languages.</param>
+    internal CompactPatternData(Func<Stream> openResource, DateTimePatternData patterns, CompactPatternData? english = null)
     {
-        _data = new LocaleSlotData<CompactLocale>("compact pattern", nameof(CompactPatternData), "JCPT", openResource, patterns, CldrVersion, SlotCount, LocaleCount, static slotNames =>
+        _data = new LocaleSlotData<CompactLocale>("compact pattern", nameof(CompactPatternData), "JCPT", openResource, patterns, english?._data, CldrVersion, SlotCount, LocaleCount, static slotNames =>
         {
             var layout = ReadLayout(slotNames);
             return slots => new CompactLocale(slots, layout);
@@ -86,13 +83,6 @@ internal sealed partial class CompactPatternData
         }
 
         return layout;
-    }
-
-    private static Stream OpenEmbeddedResource()
-    {
-        // As DateTimePatternData's: a constant name on the declaring type's own assembly, which trimming and Native AOT keep.
-        return typeof(CompactPatternData).Assembly.GetManifestResourceStream(ResourceName)
-               ?? throw new InvalidOperationException("Could not load the embedded Intl compact pattern data.");
     }
 
     /// <summary>Where a slot's pattern goes in <see cref="CompactPatterns"/>.</summary>

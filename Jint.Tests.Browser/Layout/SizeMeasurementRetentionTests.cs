@@ -319,7 +319,7 @@ public sealed class SizeMeasurementRetentionTests
         {
             var data = layout.MeasureSizes().Measurements;
             return removed is not null && !data.Rows.ContainsKey(removed)
-                && !data.Rendered.ContainsKey(removed) && !data.Children.ContainsKey(removed);
+                && !data.Boxes.ContainsKey(removed) && !data.Children.ContainsKey(removed);
         });
         return 0;
     });

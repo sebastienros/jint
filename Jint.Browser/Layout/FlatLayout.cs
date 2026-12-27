@@ -18,9 +18,9 @@ namespace Jint.Browser.Layout;
 /// and asks what was hit gets one consistent story rather than three approximations that disagree.
 /// </para>
 /// <para>
-/// <b>The rows.</b> Every rendered element gets an ordinal <c>i</c> in tree order and owns the row
+/// <b>The rows.</b> Every element with a box gets an ordinal <c>i</c> in tree order and owns the row
 /// <c>[i·R, (i+1)·R)</c> with <c>R = <see cref="RowHeight"/></c>. Its box starts at that row and is as tall
-/// as its whole subtree — <c>R × (1 + rendered descendants)</c> — and as wide as the viewport. Boxes
+/// as its whole subtree — <c>R × (1 + descendants with a box)</c> — and as wide as the viewport. Boxes
 /// therefore nest exactly as the tree does and never straddle, and the deepest box containing a point is
 /// always the owner of the row the point is in, because a descendant's rows all come after its ancestor's
 /// first one. So the centre of a leaf hits the leaf, the centre of a container hits a descendant — which is
@@ -56,10 +56,7 @@ internal sealed class FlatLayout
     /// </remarks>
     internal const double RowHeight = 16;
 
-    private readonly List<Element> _elements = [];
-    private readonly List<int> _depths = [];
-    private readonly List<bool> _invisible = [];
-    private List<FlatBox>? _boxes;
+    private readonly List<(Element Element, FlatBox Box, bool Hittable)> _boxes = [];
 
     private FlatLayout(double viewportWidth, double viewportHeight, double scrollY, Action? checkpoint, CancellationToken token)
     {
@@ -91,11 +88,11 @@ internal sealed class FlatLayout
     /// <summary>How far the page is scrolled, which every viewport-relative answer subtracts.</summary>
     internal double ScrollY { get; }
 
-    /// <summary>How many elements are rendered, including children sharing a flex row.</summary>
-    internal int Count => _elements.Count;
+    /// <summary>How many elements have a box, including children sharing a flex row.</summary>
+    internal int Count => _boxes.Count;
 
     /// <summary>The height of the whole document, sharing vertical space inside flex rows.</summary>
-    internal double ContentHeight => _boxes is { Count: > 0 } ? _boxes[0].Height : _elements.Count * RowHeight;
+    internal double ContentHeight => _boxes.Count > 0 ? _boxes[0].Box.Height : 0;
 
     /// <summary>The largest <c>scrollY</c> the document admits, which is zero for a document that fits.</summary>
     internal double MaxScrollY => Math.Max(0, ContentHeight - ViewportHeight);
@@ -124,60 +121,13 @@ internal sealed class FlatLayout
         token.ThrowIfCancellationRequested();
         checkpoint?.Invoke();
         var layout = new FlatLayout(viewportWidth, viewportHeight, scrollY, checkpoint, token);
-        var cascade = sizes is null ? visibility.CreateTraversal(document) : sizes.Cascade;
-
-        if (document?.DocumentElement is { } root && IsRendered(root, visibility, cascade))
+        sizes ??= new SizeQuery(document, visibility, viewportWidth, visibility.CreateTraversal(document), checkpoint, token);
+        foreach (var element in sizes.Boxes())
         {
-            if (layout.Walk(root, visibility, cascade))
-            {
-                layout.Arrange(sizes ?? new SizeQuery(document, visibility, viewportWidth, cascade, checkpoint, token));
-            }
+            layout._boxes.Add((element, sizes.Place(element), !IsUnhittable(element, visibility, sizes.Cascade)));
         }
 
         return layout;
-    }
-
-    /// <summary>
-    /// Whether <paramref name="element"/> has a box of its own, ignoring its ancestors.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// The rendered set is HTML's, minus what a rendering would have needed and this has not: the metadata
-    /// content a browser never draws (<c>&lt;head&gt;</c> and everything in it, plus a
-    /// <c>&lt;script&gt;</c>, <c>&lt;style&gt;</c>, <c>&lt;template&gt;</c> or <c>&lt;noscript&gt;</c>
-    /// wherever it sits), and whatever R7's <see cref="ElementVisibility"/> calls not rendered — the
-    /// <c>hidden</c> content attribute, <c>display: none</c> and <c>visibility: hidden|collapse</c> from the
-    /// cascade. <c>aria-hidden</c> deliberately does <b>not</b> remove a box: it removes a node from the
-    /// accessibility tree and changes nothing about the rendering, which is why the question asked here is
-    /// <c>RenderingReasonFor</c> and not <c>ReasonFor</c>.
-    /// </para>
-    /// <para>
-    /// <b>One simplification, stated rather than hidden: an excluded element takes its subtree with it.</b>
-    /// That is right for <c>display: none</c> and for the metadata elements, and wrong for
-    /// <c>visibility: hidden</c>, which CSS inherits and a <c>visibility: visible</c> descendant escapes. A
-    /// model whose boxes are rows cannot give a descendant a row inside a parent that has none, so the
-    /// choice is between this and giving the descendant a box that does not nest; the nesting is what the
-    /// hit test depends on.
-    /// </para>
-    /// </remarks>
-    internal static bool IsRendered(Element element, ElementVisibility visibility, CssCascade.Traversal? cascade = null)
-    {
-        if (IsMetadata(element) || IsClosedDetailsContent(element))
-        {
-            return false;
-        }
-
-        // A visibility: hidden box is still laid out, as CSS 2 §11.2 says, so hiding an editor's caret moves
-        // nothing; it is only not hit (IsInvisible). One out of flow takes no space in a browser at all, so an
-        // overlay that hides itself keeps no box. One hidden with its parent keeps its rows, as the parent does:
-        // a caret positioned in a hidden layer appears and disappears with it without moving anything.
-        return visibility.RenderingReasonFor(element, cascade) switch
-        {
-            AxIgnoredReason.None => true,
-            AxIgnoredReason.NotVisible => !IsOutOfFlow(element, cascade)
-                || element.ParentNode is Element parent && visibility.RenderingReasonFor(parent, cascade) == AxIgnoredReason.NotVisible,
-            _ => false,
-        };
     }
 
     /// <summary>
@@ -225,56 +175,20 @@ internal sealed class FlatLayout
             && !details.HasAttribute("open")
             && !ReferenceEquals(Events.ActivationBehaviors.FirstSummaryOf(details), element);
 
-    /// <summary>The ordinal of <paramref name="element"/>, or <c>-1</c> when it is not rendered.</summary>
-    internal int OrdinalOf(Element element)
-    {
-        for (var i = 0; i < _elements.Count; i++)
-        {
-            Step();
-            if (ReferenceEquals(_elements[i], element))
-            {
-                return i;
-            }
-        }
-
-        return -1;
-    }
-
-    /// <summary>The element that owns row <paramref name="ordinal"/>, or <see langword="null"/>.</summary>
-    internal Element? At(int ordinal)
-        => (uint) ordinal < (uint) _elements.Count ? _elements[ordinal] : null;
-
-    /// <summary>How many rendered elements are inside the one at <paramref name="ordinal"/>.</summary>
-    /// <remarks>
-    /// The subtree of a pre-order walk is the run that follows it at a greater depth, so this is a scan of
-    /// that run rather than a second array built for every layout.
-    /// </remarks>
-    internal int DescendantsOf(int ordinal)
-    {
-        var depth = _depths[ordinal];
-        var count = 0;
-
-        for (var i = ordinal + 1; i < _depths.Count && _depths[i] > depth; i++)
-        {
-            count++;
-        }
-
-        return count;
-    }
-
     /// <summary>The box of <paramref name="element"/> in document coordinates, or <see langword="null"/>.</summary>
     internal FlatBox? DocumentBoxOf(Element element)
     {
-        var ordinal = OrdinalOf(element);
-        return ordinal < 0 ? null : DocumentBoxAt(ordinal);
-    }
+        foreach (var (candidate, box, _) in _boxes)
+        {
+            Step();
+            if (ReferenceEquals(candidate, element))
+            {
+                return box;
+            }
+        }
 
-    /// <summary>The box of row <paramref name="ordinal"/> in document coordinates.</summary>
-    internal FlatBox DocumentBoxAt(int ordinal) => _boxes is not null ? _boxes[ordinal] : new(
-        0,
-        ordinal * RowHeight,
-        ViewportWidth,
-        RowHeight * (1 + DescendantsOf(ordinal)));
+        return null;
+    }
 
     /// <summary>The box of <paramref name="element"/> relative to the viewport, or <see langword="null"/>.</summary>
     internal FlatBox? ClientBoxOf(Element element)
@@ -285,10 +199,8 @@ internal sealed class FlatLayout
     /// <paramref name="x"/>, <paramref name="y"/> in viewport coordinates, or <see langword="null"/>.
     /// </summary>
     /// <remarks>
-    /// Without flex rows, the deepest box containing a point is the owner of its row: one division and
-    /// one lookup. Flex rows require checking both coordinates against their assigned rectangles, in
-    /// reverse tree order so descendants win. A point outside the viewport hits nothing, which
-    /// is what CSSOM View says.
+    /// The rectangles are checked in reverse tree order, so descendants win. A point outside the viewport hits
+    /// nothing, which is what CSSOM View says.
     /// </remarks>
     internal Element? ElementFromPoint(double x, double y)
     {
@@ -297,23 +209,17 @@ internal sealed class FlatLayout
             return null;
         }
 
-        if (_boxes is not null)
+        var documentY = y + ScrollY;
+        for (var i = _boxes.Count - 1; i >= 0; i--)
         {
-            var documentY = y + ScrollY;
-            for (var i = _boxes.Count - 1; i >= 0; i--)
+            var (element, box, hittable) = _boxes[i];
+            if (hittable && x >= box.X && x < box.Right && documentY >= box.Y && documentY < box.Bottom)
             {
-                var box = _boxes[i];
-                if (!_invisible[i] && x >= box.X && x < box.Right && documentY >= box.Y && documentY < box.Bottom)
-                {
-                    return _elements[i];
-                }
+                return element;
             }
-
-            return null;
         }
 
-        var row = (y + ScrollY) / RowHeight;
-        return row >= 0 && row < _elements.Count ? _elements[(int) row] : null;
+        return null;
     }
 
     // A point read owns the same measurements as a complete layout, but only places branches
@@ -341,46 +247,6 @@ internal sealed class FlatLayout
 
         internal bool HasBox(Element element) => sizes.HasBox(element);
     }
-
-    private void Arrange(SizeQuery sizes)
-    {
-        _boxes = new List<FlatBox>(_elements.Count);
-        foreach (var element in _elements)
-        {
-            _boxes.Add(sizes.Place(element));
-        }
-    }
-
-    private static List<Element> NativeChildren(Element parent, Action? checkpoint, CancellationToken token)
-    {
-        var children = new List<Element>();
-        var work = 0;
-        for (var child = parent.FirstChild; child is not null; child = child.NextSibling)
-        {
-            if ((++work & 255) == 0) { token.ThrowIfCancellationRequested(); checkpoint?.Invoke(); }
-            if (child is Element element) children.Add(element);
-        }
-        token.ThrowIfCancellationRequested();
-        checkpoint?.Invoke();
-        return children;
-    }
-
-    /// <summary>
-    /// Whether a block-level box says how wide it is — its width, max-width or min-width — which can make it
-    /// narrower than its parent (SizeQuery.BlockWidth), so the row division cannot answer for it.
-    /// </summary>
-    private static bool HasAuthoredWidth(Element element, CssCascade.Traversal? cascade)
-        => cascade?.LayoutOf(element) is { } style
-            && CssCascade.ValueOf(style, "display") is "block" or "flow-root" or "list-item" or "flex" or "grid"
-                or "inline-block" or "inline-flex" or "inline-grid"
-            && (CssCascade.ValueOf(style, "width") is not (null or "" or "auto")
-                || CssCascade.ValueOf(style, "max-width") is not (null or "" or "none")
-                || CssCascade.ValueOf(style, "min-width") is not (null or "" or "auto" or "0" or "0px"));
-
-    /// <summary>Whether <paramref name="element"/> declares an aspect ratio, which can give it more rows than its content.</summary>
-    private static bool HasAspectRatio(Element element, CssCascade.Traversal? cascade)
-        => cascade?.LayoutOf(element) is { } style
-            && CssCascade.ValueOf(style, "aspect-ratio") is { Length: > 0 } ratio && !ratio.Trim().Equals("auto", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Whether <paramref name="element"/> is absolutely positioned, out of its parent's flow.</summary>
     private static bool IsOutOfFlow(Element element, CssCascade.Traversal? cascade)
@@ -412,37 +278,6 @@ internal sealed class FlatLayout
         return pixels is > 0 and < 1 ? 1 : Math.Floor(pixels);
     }
 
-    private bool Walk(Element root, ElementVisibility visibility, CssCascade.Traversal? cascade)
-    {
-        var hasFlexRows = false;
-        var stack = new Stack<(Element Element, int Depth)>();
-        stack.Push((root, 0));
-
-        while (stack.Count > 0)
-        {
-            Step();
-            var (element, depth) = stack.Pop();
-            _elements.Add(element);
-            _depths.Add(depth);
-            var invisible = IsUnhittable(element, visibility, cascade);
-            _invisible.Add(invisible);
-            // A positioned box can be narrower than its parent, which the row division cannot answer either.
-            // So can an invisible one, which the row division would hit, a column whose height or growth
-            // gives a box more rows than its descendants, and a grid, whose items sit side by side.
-            hasFlexRows = hasFlexRows || invisible || FlexRow.ArrangementOf(element, cascade) != FlexRow.Arrangement.Flow
-                || IsOutOfFlow(element, cascade) || HasAuthoredWidth(element, cascade) || HasAspectRatio(element, cascade);
-
-            for (var child = element.LastChild; child is not null; child = child.PreviousSibling)
-            {
-                Step();
-                if (child is Element candidate && IsRendered(candidate, visibility, cascade))
-                    stack.Push((candidate, depth + 1));
-            }
-        }
-
-        return hasFlexRows;
-    }
-
     /// <summary>
     /// A synchronous size-only query: ancestors decide visibility and width; flex siblings also determine
     /// distributed widths and stretched heights. Unrelated document branches need no rows.
@@ -462,25 +297,109 @@ internal sealed class FlatLayout
 
         private int _work;
         internal SizeMeasurements Measurements { get; } = measurements ?? new();
-        private Dictionary<Element, IReadOnlyList<Element>> _children => Measurements.Children;
         private readonly HashSet<Element>? _retainedRows = diagnostics is null || measurements is null
             ? null : new(measurements.Rows.Keys, ReferenceEqualityComparer.Instance);
-        private IReadOnlyList<Element> Children(Element element)
+
+        // The elements whose boxes are directly inside element's, found one by one as the caller goes on, so that a query
+        // which stops early reads no style of the siblings after it.
+        private ChildSequence Children(Element element) => new(this, ListOf(element));
+
+        private struct ChildSequence(SizeQuery query, BoxChildren children)
         {
-            if (!_children.TryGetValue(element, out var children))
+            private int _next;
+
+            public Element Current { get; private set; } = null!;
+
+            public readonly ChildSequence GetEnumerator() => this;
+
+            public bool MoveNext()
             {
-                children = NativeChildren(element, checkpoint, token);
-                _children.Add(element, children);
+                if (query.ChildAt(children, _next) is not { } child) return false;
+                _next++;
+                Current = child;
+                return true;
             }
+        }
+
+        private BoxChildren ListOf(Element element)
+        {
+            if (!Measurements.Children.TryGetValue(element, out var children))
+            {
+                children = new BoxChildren(element);
+                Measurements.Children.Add(element, children);
+            }
+
             return children;
         }
+
+        private Element? ChildAt(BoxChildren children, int index)
+        {
+            while (children.Count <= index)
+            {
+                if (children.Next is not { } node)
+                {
+                    return null;
+                }
+
+                Step();
+                var kind = node is Element child ? KindOf(child) : BoxKind.None;
+                children.Advance(enter: kind == BoxKind.Contents);
+                if (kind == BoxKind.Box)
+                {
+                    children.Add((Element) node);
+                }
+            }
+
+            return children[index];
+        }
+
+        /// <summary>
+        /// The element whose box holds <paramref name="element"/>'s: its parent, or, when that has no box of its own
+        /// (<see cref="BoxKind.Contents"/>), the nearest ancestor that has one.
+        /// </summary>
+        internal Element? BoxParent(Element element)
+        {
+            var parent = element.ParentNode as Element;
+            while (parent is not null && KindOf(parent) == BoxKind.Contents)
+            {
+                Step();
+                parent = parent.ParentNode as Element;
+            }
+
+            return parent;
+        }
+
+        /// <summary>Every element that has a box, in tree order.</summary>
+        internal IEnumerable<Element> Boxes()
+        {
+            if (document?.DocumentElement is not { } root || !HasBox(root))
+            {
+                yield break;
+            }
+
+            yield return root;
+            var open = new Stack<(BoxChildren Children, int Next)>();
+            open.Push((ListOf(root), 0));
+            while (open.TryPop(out var level))
+            {
+                Step();
+                if (ChildAt(level.Children, level.Next) is not { } child)
+                {
+                    continue;
+                }
+
+                yield return child;
+                open.Push((level.Children, level.Next + 1));
+                open.Push((ListOf(child), 0));
+            }
+        }
+
         private void Step()
         {
             if ((++_work & 255) == 0) { token.ThrowIfCancellationRequested(); checkpoint?.Invoke(); }
         }
         internal CssCascade.Traversal? Cascade => cascade;
 
-        private Dictionary<Element, bool> _rendered => Measurements.Rendered;
         private Dictionary<Element, int> _rows => Measurements.Rows;
         private readonly Dictionary<Element, double> _widths = new(ReferenceEqualityComparer.Instance);
         private readonly Dictionary<Element, (double Left, double Right)> _insets = new(ReferenceEqualityComparer.Instance);
@@ -522,7 +441,7 @@ internal sealed class FlatLayout
         {
             token.ThrowIfCancellationRequested();
             checkpoint?.Invoke();
-            if (document?.DocumentElement is not { } root) return null;
+            if (document?.DocumentElement is not { } root || !HasBox(root)) return null;
             var pending = _pointPending;
             var start = pending.Count;
             try
@@ -550,7 +469,6 @@ internal sealed class FlatLayout
                         }
                         continue;
                     }
-                    if (!HasBox(frame.Element)) continue;
                     var position = PositionOf(frame.Element);
                     // Overlay never shifts Y upward, and every descendant fits vertically inside its
                     // ancestor in the flat model. Prune elements below y without measuring their subtrees.
@@ -605,7 +523,7 @@ internal sealed class FlatLayout
             {
                 return false;
             }
-            if (element.ParentNode is Element parent)
+            if (BoxParent(element) is { } parent)
             {
                 // A box sized by its parent, or a grid item stretched to its area, is taller than its own rows,
                 // which are all HeightUpTo counts.
@@ -644,7 +562,7 @@ internal sealed class FlatLayout
             var start = ancestors.Count;
             try
             {
-                for (var element = target; !_positions.ContainsKey(element); element = (element.ParentNode as Element)!)
+                for (var element = target; !_positions.ContainsKey(element); element = BoxParent(element)!)
                 {
                     Step();
                     if (ReferenceEquals(element, document?.DocumentElement))
@@ -666,7 +584,7 @@ internal sealed class FlatLayout
                         continue;
                     }
 
-                    var parent = (element.ParentNode as Element)!;
+                    var parent = BoxParent(element)!;
                     var parentBox = _positions[parent];
                     var arrangement = FlexRow.ArrangementOf(parent, cascade);
                     if (arrangement == FlexRow.Arrangement.Grid && GridOf(parent) is { } grid)
@@ -683,16 +601,10 @@ internal sealed class FlatLayout
 
                     var (next, offset) = _childrenPlaced.TryGetValue(parent, out var placed) ? placed : (0, RowHeight);
                     var contentX = parentBox.X + InsetOf(parent).Left;
-                    var children = Children(parent);
-                    for (; next < children.Count; next++)
+                    var children = ListOf(parent);
+                    for (; ChildAt(children, next) is { } child; next++)
                     {
                         Step();
-                        var child = children[next];
-                        if (!HasBox(child))
-                        {
-                            continue;
-                        }
-
                         _positions[child] = new FlatBox(PlacedX(child, contentX), PlacedY(child, parentBox, parentBox.Y + offset), 0, 0);
                         if (ReferenceEquals(child, element))
                         {
@@ -783,7 +695,7 @@ internal sealed class FlatLayout
                 return staticY;
             }
 
-            var parentBottom = parentBox.Y + HeightOf((child.ParentNode as Element)!);
+            var parentBottom = parentBox.Y + HeightOf(BoxParent(child)!);
             return y >= blockBox.Y && y + height <= blockBox.Y + blockHeight && y >= parentBox.Y && y + height <= parentBottom
                 ? y
                 : staticY;
@@ -801,13 +713,12 @@ internal sealed class FlatLayout
         /// https://drafts.csswg.org/cssom-view/#dom-htmlelement-offsetparent: the nearest ancestor that is positioned —
         /// whose <c>position</c> is not <c>static</c> — below the body, or <see langword="null"/>. It is both the
         /// containing block an absolutely positioned box is placed in and the offset parent script measures from,
-        /// which Popper's placement relies on agreeing.
+        /// which Popper's placement relies on agreeing. An ancestor without a box of its own is neither.
         /// </summary>
         internal Element? PositionedAncestor(Element element)
         {
             var body = element.OwnerDocument is { } owner ? Dom.DomDocumentElements.Body(owner) : null;
-            for (var ancestor = element.ParentNode as Element; ancestor is not null && !ReferenceEquals(ancestor, body);
-                ancestor = ancestor.ParentNode as Element)
+            for (var ancestor = BoxParent(element); ancestor is not null && !ReferenceEquals(ancestor, body); ancestor = BoxParent(ancestor))
             {
                 Step();
                 if (cascade?.LayoutOf(ancestor) is { } style && CssCascade.ValueOf(style, "position") is { } position
@@ -860,7 +771,7 @@ internal sealed class FlatLayout
         {
             if (cascade?.LayoutOf(target) is not { } style
                 || CssCascade.ValueOf(style, "position") != "absolute"
-                || target.ParentNode is not Element parent
+                || BoxParent(target) is not { } parent
                 || !HasBox(parent))
             {
                 return box;
@@ -898,7 +809,7 @@ internal sealed class FlatLayout
             // Shorter than its row only without boxes inside it, which have to stay inside it.
             if (pixels < box.Height)
             {
-                return Children(target).Any(HasBox) ? box : box with { Height = pixels };
+                return ChildAt(ListOf(target), 0) is not null ? box : box with { Height = pixels };
             }
 
             var room = container.Bottom - bottom - box.Y;
@@ -924,13 +835,21 @@ internal sealed class FlatLayout
         internal double Height(Element target)
             => !HasBox(target) ? 0 : IsOutOfFlow(target, cascade) ? Place(target).Height : HeightOf(target);
 
-        internal bool HasBox(Element target)
+        internal bool HasBox(Element target) => KindOf(target) == BoxKind.Box;
+
+        /// <summary>What <paramref name="target"/> adds to the box tree, which its ancestors decide too.</summary>
+        private BoxKind KindOf(Element target)
         {
+            if (Measurements.Boxes.TryGetValue(target, out var known))
+            {
+                return known;
+            }
+
             var ancestors = _unresolvedAncestors;
             var start = ancestors.Count;
             try
             {
-                return HasBox(target, ancestors, start);
+                return KindOf(target, ancestors, start);
             }
             finally
             {
@@ -938,16 +857,16 @@ internal sealed class FlatLayout
             }
         }
 
-        // The ancestors a HasBox in flight has yet to decide, for every one in flight: deciding one can re-enter.
+        // The ancestors a KindOf in flight has yet to decide, for every one in flight: deciding one can re-enter.
         private readonly List<Element> _unresolvedAncestors = [];
 
-        private bool HasBox(Element target, List<Element> ancestors, int start)
+        private BoxKind KindOf(Element target, List<Element> ancestors, int start)
         {
-            var rendered = false;
+            var kind = BoxKind.None;
             for (Element? element = target; element is not null; element = (element.ParentNode as Element))
             {
                 Step();
-                if (_rendered.TryGetValue(element, out rendered))
+                if (Measurements.Boxes.TryGetValue(element, out kind))
                 {
                     break;
                 }
@@ -955,7 +874,7 @@ internal sealed class FlatLayout
                 ancestors.Add(element);
                 if (ReferenceEquals(element, document?.DocumentElement))
                 {
-                    rendered = true;
+                    kind = BoxKind.Box;
                     break;
                 }
             }
@@ -965,11 +884,63 @@ internal sealed class FlatLayout
                 Step();
                 var ancestor = ancestors[^1];
                 ancestors.RemoveAt(ancestors.Count - 1);
-                rendered = rendered && IsRendered(ancestor, visibility, cascade);
-                _rendered.Add(ancestor, rendered);
+                kind = kind == BoxKind.None ? kind : OwnKindOf(ancestor);
+                Measurements.Boxes.Add(ancestor, kind);
             }
 
-            return rendered;
+            return kind;
+        }
+
+        /// <summary>
+        /// What <paramref name="element"/> adds to the box tree when everything around it is rendered.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// The rendered set is HTML's, minus what a rendering would have needed and this has not: the metadata
+        /// content a browser never draws (<c>&lt;head&gt;</c> and everything in it, plus a
+        /// <c>&lt;script&gt;</c>, <c>&lt;style&gt;</c>, <c>&lt;template&gt;</c> or <c>&lt;noscript&gt;</c>
+        /// wherever it sits), and whatever R7's <see cref="ElementVisibility"/> calls not rendered — the
+        /// <c>hidden</c> content attribute, <c>display: none</c> and <c>visibility: hidden|collapse</c> from the
+        /// cascade. <c>aria-hidden</c> deliberately does <b>not</b> remove a box: it removes a node from the
+        /// accessibility tree and changes nothing about the rendering, which is why the question asked here is
+        /// <c>RenderingReasonFor</c> and not <c>ReasonFor</c>.
+        /// </para>
+        /// <para>
+        /// <b>One simplification, stated rather than hidden: an excluded element takes its subtree with it.</b>
+        /// That is right for <c>display: none</c> and for the metadata elements, and wrong for
+        /// <c>visibility: hidden</c>, which CSS inherits and a <c>visibility: visible</c> descendant escapes. A
+        /// model whose boxes are rows cannot give a descendant a row inside a parent that has none, so the
+        /// choice is between this and giving the descendant a box that does not nest; the nesting is what the
+        /// hit test depends on.
+        /// </para>
+        /// </remarks>
+        private BoxKind OwnKindOf(Element element)
+        {
+            if (IsMetadata(element) || IsClosedDetailsContent(element))
+            {
+                return BoxKind.None;
+            }
+
+            var reason = visibility.RenderingReasonFor(element, cascade);
+            if (reason is not (AxIgnoredReason.None or AxIgnoredReason.NotVisible))
+            {
+                return BoxKind.None;
+            }
+
+            // Before its position is asked, which means nothing without a box.
+            if (cascade?.LayoutOf(element) is { } style && CssCascade.ValueOf(style, "display") == "contents")
+            {
+                return BoxKind.Contents;
+            }
+
+            // A visibility: hidden box is still laid out, as CSS 2 §11.2 says, so hiding an editor's caret moves
+            // nothing; it is only not hit (IsInvisible). One out of flow takes no space in a browser at all, so an
+            // overlay that hides itself keeps no box. One hidden with its parent keeps its rows, as the parent does:
+            // a caret positioned in a hidden layer appears and disappears with it without moving anything.
+            return reason == AxIgnoredReason.None || !IsOutOfFlow(element, cascade)
+                || BoxParent(element) is { } parent && visibility.RenderingReasonFor(parent, cascade) == AxIgnoredReason.NotVisible
+                    ? BoxKind.Box
+                    : BoxKind.None;
         }
 
         private double WidthOf(Element target)
@@ -983,7 +954,7 @@ internal sealed class FlatLayout
             var start = ancestors.Count;
             try
             {
-                for (var element = target; !_widths.ContainsKey(element); element = (element.ParentNode as Element)!)
+                for (var element = target; !_widths.ContainsKey(element); element = BoxParent(element)!)
                 {
                     Step();
                     if (ReferenceEquals(element, document?.DocumentElement))
@@ -1005,7 +976,7 @@ internal sealed class FlatLayout
                         continue;
                     }
 
-                    var parent = (element.ParentNode as Element)!;
+                    var parent = BoxParent(element)!;
                     var width = ContentWidth(parent);
                     var arrangement = FlexRow.ArrangementOf(parent, cascade);
                     // A flex row's lines record every in-flow item's width at once; a child they did not record is out
@@ -1128,10 +1099,7 @@ internal sealed class FlatLayout
             foreach (var child in Children(container))
             {
                 Step();
-                if (HasBox(child))
-                {
-                    (IsOutOfFlow(child, cascade) ? outOfFlow : items).Add(child);
-                }
+                (IsOutOfFlow(child, cascade) ? outOfFlow : items).Add(child);
             }
 
             var lines = new ItemLines[items.Count];
@@ -1289,14 +1257,14 @@ internal sealed class FlatLayout
                 && (element is not { NamespaceUri: Jint.HtmlParser.Namespaces.Svg, LocalName: "svg" } || element.ParentNode is Element { NamespaceUri: Jint.HtmlParser.Namespaces.Svg })
                 && !IsOutOfFlow(element, cascade)
                 && CssCascade.ValueOf(style, "float") is null or "" or "none"
-                && (element.ParentNode is not Element parent || FlexRow.ArrangementOf(parent, cascade) == FlexRow.Arrangement.Flow);
+                && (BoxParent(element) is not { } parent || FlexRow.ArrangementOf(parent, cascade) == FlexRow.Arrangement.Flow);
 
         /// <summary>
         /// The width a percentage margin or padding of <paramref name="element"/> is of, or <see langword="null"/> without a
         /// box that has sides: one not rendered, inline, or replaced by its contents.
         /// </summary>
         internal double? ContainingWidth(Element element)
-            => HasBox(element) && !IsInline(element) && cascade?.LayoutOf(element) is { } style && CssCascade.ValueOf(style, "display") != "contents"
+            => HasBox(element) && !IsInline(element) && cascade?.LayoutOf(element) is { } style
                 ? ContainingWidth(element, style)
                 : null;
 
@@ -1316,7 +1284,7 @@ internal sealed class FlatLayout
                 return PositioningWidth(element, position);
             }
 
-            if (ReferenceEquals(element, document?.DocumentElement) || element.ParentNode is not Element parent)
+            if (ReferenceEquals(element, document?.DocumentElement) || BoxParent(element) is not { } parent)
             {
                 return viewportWidth;
             }
@@ -1374,7 +1342,7 @@ internal sealed class FlatLayout
                 Step();
 
                 // An absolutely positioned child is out of flow, and does not widen its parent.
-                if (HasBox(child) && !IsOutOfFlow(child, cascade))
+                if (!IsOutOfFlow(child, cascade))
                 {
                     widest = Math.Max(widest, PreferredWidth(child, depth + 1));
                 }
@@ -1439,7 +1407,7 @@ internal sealed class FlatLayout
             foreach (var child in Children(element))
             {
                 Step();
-                if (HasBox(child) && !IsOutOfFlow(child, cascade))
+                if (!IsOutOfFlow(child, cascade))
                 {
                     sum += FlexRow.ItemOf(child, FlexRow.Indefinite, cascade, nestedBasis, nestedMinimum).Hypothetical;
                     items++;
@@ -1484,7 +1452,7 @@ internal sealed class FlatLayout
             foreach (var child in Children(element))
             {
                 Step();
-                if (HasBox(child) && !IsOutOfFlow(child, cascade))
+                if (!IsOutOfFlow(child, cascade))
                 {
                     var item = FlexRow.ItemOf(child, FlexRow.Indefinite, cascade, nestedBasis, nestedMinimum);
                     var contribution = FlexRow.MinContribution(child, item, FlexRow.Indefinite, cascade, nestedMinimum);
@@ -1563,7 +1531,7 @@ internal sealed class FlatLayout
             foreach (var child in Children(container))
             {
                 Step();
-                if (HasBox(child) && !IsOutOfFlow(child, cascade))
+                if (!IsOutOfFlow(child, cascade))
                 {
                     items.Add(child);
                 }
@@ -1687,11 +1655,8 @@ internal sealed class FlatLayout
             foreach (var child in Children(element))
             {
                 Step();
-                if (HasBox(child))
-                {
-                    rows = Math.Max(rows, TryRows(child, out var known) ? known : CountRows(child));
-                    if (!IsOutOfFlow(child, cascade)) items++;
-                }
+                rows = Math.Max(rows, TryRows(child, out var known) ? known : CountRows(child));
+                if (!IsOutOfFlow(child, cascade)) items++;
             }
 
             // One item is one line, however wide the row is.
@@ -1728,7 +1693,7 @@ internal sealed class FlatLayout
         /// </summary>
         private SizeMeasurements.WidthBasis WidthBasis(Element element, SizeMeasurements.WidthCoupling[] couplings)
         {
-            if (element.ParentNode is Element parent && !ReferenceEquals(element, document?.DocumentElement)
+            if (BoxParent(element) is { } parent && !ReferenceEquals(element, document?.DocumentElement)
                 && !(couplings.Length > 0 && ReferenceEquals(couplings[0].Point, element))
                 && FlexRow.ArrangementOf(parent, cascade) is FlexRow.Arrangement.Flow or FlexRow.Arrangement.Column)
             {
@@ -1757,7 +1722,7 @@ internal sealed class FlatLayout
         private SizeMeasurements.WidthCoupling[] WidthCouplings(Element element)
         {
             List<SizeMeasurements.WidthCoupling>? couplings = null;
-            for (var current = element; current.ParentNode is Element parent; current = parent)
+            for (var current = element; BoxParent(current) is { } parent; current = parent)
             {
                 Step();
                 if (IsOutOfFlow(current, cascade))
@@ -1891,7 +1856,7 @@ internal sealed class FlatLayout
         private bool ItemUnchanged(Element point, SizeMeasurements.Coupling coupling, int index)
         {
             var item = coupling.Items![index];
-            if (!ReferenceEquals(item.ParentNode, point))
+            if (!ReferenceEquals(BoxParent(item), point))
             {
                 return false;
             }
@@ -1923,7 +1888,7 @@ internal sealed class FlatLayout
             foreach (var child in Children(container))
             {
                 Step();
-                if (HasBox(child) && !IsOutOfFlow(child, cascade) && FlexRow.IsHorizontal(child, cascade))
+                if (!IsOutOfFlow(child, cascade) && FlexRow.IsHorizontal(child, cascade))
                 {
                     (rows ??= []).Add(child);
                 }
@@ -1960,7 +1925,7 @@ internal sealed class FlatLayout
                 while (!_heights.ContainsKey(element))
                 {
                     Step();
-                    var parent = element.ParentNode as Element;
+                    var parent = BoxParent(element);
                     var arrangement = parent is null ? FlexRow.Arrangement.Flow : FlexRow.ArrangementOf(parent, cascade);
                     if (parent is null || !SizedByParent(element, parent, arrangement))
                     {
@@ -1983,7 +1948,7 @@ internal sealed class FlatLayout
                     element = ancestors[^1];
                     ancestors.RemoveAt(ancestors.Count - 1);
                     Step();
-                    var parent = (element.ParentNode as Element)!;
+                    var parent = BoxParent(element)!;
                     var arrangement = FlexRow.ArrangementOf(parent, cascade);
                     _heights.Add(element, arrangement is FlexRow.Arrangement.Row or FlexRow.Arrangement.Wrap
                         ? StretchedInRow(element, parent, arrangement)
@@ -2021,11 +1986,8 @@ internal sealed class FlatLayout
             foreach (var child in Children(parent))
             {
                 Step();
-                if (HasBox(child))
-                {
-                    content += CountRows(child) * RowHeight;
-                    growth += FlexRow.Grow(child, cascade);
-                }
+                content += CountRows(child) * RowHeight;
+                growth += FlexRow.Grow(child, cascade);
             }
 
             var free = parentHeight - RowHeight - content;
@@ -2131,6 +2093,11 @@ internal sealed class FlatLayout
         // Stop at that bound; partial counts must never enter the exact-size cache.
         internal double HeightUpTo(Element target, double limit)
         {
+            if (!HasBox(target))
+            {
+                return 0;
+            }
+
             var required = (int) Math.Min(int.MaxValue, Math.Ceiling(limit / RowHeight));
             var pending = _heightUpToPending;
             var start = pending.Count;
@@ -2145,10 +2112,6 @@ internal sealed class FlatLayout
                     if (TryRows(element, out var known))
                     {
                         result = Math.Min(known, bound);
-                    }
-                    else if (!HasBox(element))
-                    {
-                        result = 0;
                     }
                     else
                     {
@@ -2172,14 +2135,15 @@ internal sealed class FlatLayout
                         Step();
                         var rows = frame.Next == 0 ? frame.Rows
                             : frame.Horizontal ? Math.Max(frame.Rows, result + 1) : frame.Rows + result;
-                        var widthDependent = false;
-                        if (frame.Next == Children(frame.Element).Count)
+                        if (rows >= frame.Limit)
                         {
-                            rows = Math.Max(rows, DefiniteRows(frame.Element, out widthDependent));
+                            result = frame.Limit;
+                            continue;
                         }
 
-                        if (rows >= frame.Limit || frame.Next == Children(frame.Element).Count)
+                        if (ChildAt(ListOf(frame.Element), frame.Next) is not { } child)
                         {
+                            rows = Math.Max(rows, DefiniteRows(frame.Element, out var widthDependent));
                             result = Math.Min(rows, frame.Limit);
                             if (rows < frame.Limit && _rows.TryAdd(frame.Element, rows) && widthDependent)
                             {
@@ -2188,7 +2152,7 @@ internal sealed class FlatLayout
                             continue;
                         }
 
-                        element = Children(frame.Element)[frame.Next];
+                        element = child;
                         bound = frame.Horizontal ? frame.Limit - 1 : frame.Limit - rows;
                         pending.Add((frame.Element, frame.Next + 1, rows, frame.Limit, frame.Horizontal));
                         break;
@@ -2213,6 +2177,11 @@ internal sealed class FlatLayout
                 return cachedRows;
             }
 
+            if (!HasBox(target))
+            {
+                return 0;
+            }
+
             var pending = _rowPending;
             var start = pending.Count;
             try
@@ -2231,18 +2200,6 @@ internal sealed class FlatLayout
 
                     if (!visited)
                     {
-                        if (!_rendered.TryGetValue(element, out var rendered))
-                        {
-                            rendered = IsRendered(element, visibility, cascade);
-                            _rendered.Add(element, rendered);
-                        }
-
-                        if (!rendered)
-                        {
-                            _rows.Add(element, 0);
-                            continue;
-                        }
-
                         // A count that took a width and that an invalidation outside its subtree dropped is taken back
                         // while that width has not moved: what is inside the box and its own style have not. Tested
                         // inline first, so a page with nothing kept, one without such a count included, makes no call.

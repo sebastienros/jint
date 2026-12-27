@@ -97,10 +97,11 @@ Projects using Jint include
 ## Additional packages
 
 `Jint` is the core package used throughout this README. Add another package
-only when the application needs an optional debugging or browser surface.
+only when the application needs other languages, debugging or a browser.
 
 | Package | Purpose |
 | --- | --- |
+| [`Jint.Localization`](https://sebastienros.github.io/jint/packages/jint-localization/) | Dates, numbers and names in languages other than English, and the full history of time zones |
 | [`Jint.DevTools`](https://sebastienros.github.io/jint/packages/jint-devtools/) | Chrome DevTools Protocol server for debugging and profiling an engine |
 | [`Jint.Browser`](https://sebastienros.github.io/jint/packages/jint-browser/) | Headless HTML, DOM, navigation, networking, storage, and content extraction |
 | [`Jint.Browser.Tool`](https://sebastienros.github.io/jint/packages/jint-browser-tool/) | `jint-browser` command-line tool |

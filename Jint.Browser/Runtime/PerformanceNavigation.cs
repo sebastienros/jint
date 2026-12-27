@@ -62,7 +62,7 @@ internal sealed class PerformanceNavigation
         engine._mainRealm.Intrinsics.Performance.PrototypeObject.DefinePropertyOrThrow(
             "navigation",
             new GetSetPropertyDescriptor(
-                new ClrFunction(engine, "get navigation", (receiver, _) =>
+                ClrFunction.CreateBuiltIn(engine, "get navigation", (receiver, _) =>
                 {
                     if (receiver is JsPerformance performance && PageRuntime.Find(performance.Engine) is { } owner)
                     {
@@ -98,7 +98,7 @@ internal sealed class PerformanceNavigation
 
     private static JsObjectShape BuildShape()
     {
-        var builder = new JsObjectShape.Builder()
+        var builder = JsObjectShape.CreateBuiltInBuilder()
             .PerRealmSlot("constructor")
             .ToStringTag("PerformanceNavigation")
             .Accessor("type", static (receiver, _) => JsNumber.Create(Brand(receiver).Runtime.NavigationType))

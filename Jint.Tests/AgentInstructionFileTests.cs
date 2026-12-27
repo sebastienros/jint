@@ -7,101 +7,31 @@ using System.Text.RegularExpressions;
 namespace Jint.Tests;
 
 /// <summary>
-/// The repository's agent instruction files — the root <c>AGENTS.md</c> and the co-located ones it indexes —
-/// held to the byte budgets that file states, and to the routing map that makes them reachable at all.
+/// Checks the agent instruction files: their size, their links, and that every tool finds them.
 /// </summary>
 /// <remarks>
-/// <para>
-/// <b>Why a test and not a build target.</b> The budget is not decorative: it is OpenAI Codex's
-/// <c>project_doc_max_bytes</c> default and the Devin CLI's always-on rule-file cap, and crossing either
-/// truncates the file mid-byte at a log level neither CLI prints. So the cost of crossing is invisible on both
-/// sides — the tail of the file simply stops arriving, and the agent that never read it cannot know. It has
-/// happened twice: <see href="https://github.com/sebastienros/jint/issues/3323">#3323</see> found
-/// <c>Jint/AGENTS.md</c> over, and two pull requests after the relocation that fixed it,
-/// <c>Jint/Runtime/Interop/AGENTS.md</c> was 1,689 bytes over with nothing saying so. Relocation is therefore
-/// not a durable fix on its own; something has to fail. A test is what a developer already runs before pushing
-/// — <c>dotnet test -c Release</c> is the root file's own instruction — so the signal arrives before the
-/// branch leaves the machine rather than only in CI, and it costs one pass over fifteen small files. An
-/// MSBuild target would beat it to the news by a few seconds and pay for that by failing an ordinary compile
-/// on a documentation edit, which is the wrong error at the wrong moment; a CI step alone would be the gate
-/// this repository explicitly does not want, since by then the work is already pushed.
-/// </para>
-/// <para>
-/// <b>The budgets are not one number.</b> <see cref="AgentInstructionFiles.RootBudget"/> is 24 KiB and
-/// <see cref="AgentInstructionFiles.CoLocatedBudget"/> is 32 KiB, because Codex spends one 32 KiB allowance
-/// across the whole root-to-cwd chain rather than per file: a fat root file starves the nested one an agent
-/// needs. <see cref="TheRootFileStatesTheBudgetsThisTestEnforces"/> holds the two constants to the prose that
-/// explains them, so neither can drift into being the only place the number is written down.
-/// </para>
-/// <para>
-/// <b>Line endings are counted as CRLF, always.</b> <c>.gitattributes</c> normalizes these files with
-/// <c>text=auto</c>, so the same commit is LF on a Linux checkout and CRLF on a Windows one — a difference of
-/// one byte per line, which is 300 bytes on a file this size. Measuring what happens to be on disk would let a
-/// file pass in CI and truncate for every Windows user of the very agents the budget exists for. So
-/// <see cref="AgentInstructionFiles.MeasureAsCrlf"/> counts the largest form a checkout can take, and the
-/// verdict is the same on every operating system.
-/// </para>
-/// <para>
-/// <b>When it fails it reports every file, not the offender.</b> The question at that moment is never "which
-/// file is over" — the author knows, they just wrote it — but "where does this material belong instead", and
-/// that is answered by headroom across the whole set. The checks beside the budget are what make an answer to
-/// it safe: a relocated file is worth nothing if no route leads to it. An agent that never descends into a
-/// directory arrives through the root index, and Claude Code through the one-line <c>CLAUDE.md</c> beside each
-/// file, whose whole content is the import that pulls it in. Both are checked, and
-/// <c>docs/agent-instruction-files.md</c> says which agent takes which.
-/// </para>
+/// Some tools drop the end of a long file without a message, and a file that nothing points at is never read. Nobody
+/// notices either, so a test has to fail. <c>docs/agent-instruction-files.md</c> says which tool loads which file.
 /// </remarks>
 public class AgentInstructionFileTests
 {
-    /// <summary>
-    /// No instruction file crosses the budget the root <c>AGENTS.md</c> sets for it.
-    /// </summary>
     [Test]
-    public void EveryInstructionFileFitsTheBudgetTheRootFileStates()
+    public void EveryInstructionFileFitsTheBudget()
     {
-        var over = AgentInstructionFiles.All
-            .Where(file => file.Bytes > file.Budget)
-            .ToArray();
+        var over = AgentInstructionFiles.All.Where(file => file.Bytes > AgentInstructionFiles.Budget).Select(file => file.RelativePath).ToArray();
 
-        if (over.Length == 0)
-        {
-            return;
-        }
-
-        var offenders = string.Join(
-            Environment.NewLine,
-            over.Select(file => string.Format(
-                CultureInfo.InvariantCulture,
-                "  {0} is {1:N0} bytes, {2:N0} over its {3:N0} cap.",
-                file.RelativePath,
-                file.Bytes,
-                file.Bytes - file.Budget,
-                file.Budget)));
-
-        Assert.Fail(
+        Assert.That(
+            over.Length == 0,
             $"""
-            {over.Length} agent instruction file(s) cross the budget the root AGENTS.md states, so the tail of
-            each one is silently truncated for the agents that read it - Codex stops at project_doc_max_bytes
-            and the Devin CLI at its rule-file cap, neither with a message anybody sees.
+            {over.Length} agent instruction file(s) are longer than {AgentInstructionFiles.Budget:N0} bytes: {string.Join(", ", over)}.
 
-            {offenders}
-
-            Do not trim to fit. Relocate the material to the AGENTS.md that governs it, the way #3377 did,
-            and keep both halves of the routing map - the root index row and the one-line CLAUDE.md beside
-            the file - so the moved rules stay reachable. Here is where there is room:
+            First remove what the code or a test says, history, and what another file says. Then move a procedure into a
+            skill or a named file. Keep what to do, where it applies and a short reason. The size of every file:
 
             {AgentInstructionFiles.Report()}
             """);
     }
 
-    /// <summary>
-    /// Every relative link and heading anchor between the instruction files resolves.
-    /// </summary>
-    /// <remarks>
-    /// Relocation is the sanctioned way to fit the budget, and relocation is exactly what breaks a link: the
-    /// depth of a <c>../../..</c> changes with the destination's directory, and a moved section takes its
-    /// anchor with it. Both were checked by hand in #3377, which is not a thing to rely on twice.
-    /// </remarks>
     [Test]
     public void EveryLinkAndAnchorBetweenInstructionFilesResolves()
     {
@@ -142,62 +72,45 @@ public class AgentInstructionFileTests
         Assert.That(
             broken.Count == 0,
             $"""
-            {broken.Count} link(s) between the agent instruction files do not resolve. A broken one is worse
-            than no link: it is how a rule that was relocated rather than deleted becomes unreachable.
+            {broken.Count} link(s) in the agent instruction files lead nowhere:
 
             {string.Join(Environment.NewLine, broken)}
             """);
     }
 
     /// <summary>
-    /// Every co-located instruction file is named by the root index, which names none that does not exist, and
-    /// every instruction file has the one-line <c>CLAUDE.md</c> beside it that imports it.
+    /// Every tool finds every file: Claude Code through the <c>CLAUDE.md</c> beside it, and for code outside its folder
+    /// through <c>.claude/rules</c>; the other tools through the folder and the table of the root file.
     /// </summary>
-    /// <remarks>
-    /// <para>
-    /// These are the two halves of the routing map, and they serve different audiences. An agent that never
-    /// descends into a directory reaches a co-located file only because the index names it. Claude Code loads
-    /// the <c>CLAUDE.md</c> of a directory when it opens a file there, and because the root has one, it reads an
-    /// <c>AGENTS.md</c> only where a <c>CLAUDE.md</c> imports it. A file missing from either half is invisible
-    /// to everyone on that side of the split, which is the same outcome as truncation and just as quiet.
-    /// </para>
-    /// <para>
-    /// A <c>.claude/rules</c> file is not asked for, because one whose paths stay inside the directory repeats
-    /// that load. It is for files elsewhere that the same <c>AGENTS.md</c> governs, and only has to name one.
-    /// </para>
-    /// </remarks>
     [Test]
-    public void EveryInstructionFileIsReachableFromBothHalvesOfTheRoutingMap()
+    public void EveryInstructionFileIsFound()
     {
-        var coLocated = new HashSet<string>(
+        var nested = new HashSet<string>(
             AgentInstructionFiles.All.Where(file => !file.IsRoot).Select(file => file.RelativePath),
             StringComparer.Ordinal);
 
-        var indexed = AgentInstructionFiles.InstructionFilesNamedBy(AgentInstructionFiles.Root);
-        var notImported = AgentInstructionFiles.All.Where(file => !AgentInstructionFiles.IsImportedByClaudeFile(file));
-        var silentRules = AgentInstructionFiles.ClaudeRules.Where(rule => AgentInstructionFiles.InstructionFilesNamedBy(rule).Count == 0);
+        var inRootTable = AgentInstructionFiles.InstructionFilesNamedBy(AgentInstructionFiles.Root);
 
         var complaints = new List<string>();
-        complaints.AddRange(coLocated.Except(indexed).Select(path => $"  {path} exists but the root index does not name it."));
-        complaints.AddRange(indexed.Except(coLocated).Select(path => $"  the root index names {path}, which is not a co-located instruction file."));
-        complaints.AddRange(notImported.Select(file => $"  {file.RelativePath} exists but the CLAUDE.md beside it is missing, or is not the single line {AgentInstructionFiles.ClaudeImport}."));
-        complaints.AddRange(silentRules.Select(rule => $"  {rule.RelativePath} is a rule that names no AGENTS.md, so it routes nowhere."));
+        complaints.AddRange(inRootTable.Except(nested).Select(path => $"  The root file names {path}, which does not exist."));
+        complaints.AddRange(AgentInstructionFiles.All
+            .Where(file => !AgentInstructionFiles.IsImportedByClaudeFile(file))
+            .Select(file => $"  {file.RelativePath} needs a CLAUDE.md beside it with the single line {AgentInstructionFiles.ClaudeImport}."));
 
-        Assert.That(
-            complaints.Count == 0,
-            $"""
-            The routing map has {complaints.Count} inconsistency(ies). An instruction file is only read because
-            something points at it: the root index for the agents that never descend into a subdirectory, and
-            the one-line CLAUDE.md beside it for Claude Code, which loads that file and what it imports.
+        foreach (var rule in AgentInstructionFiles.ClaudeRules)
+        {
+            var named = AgentInstructionFiles.InstructionFilesNamedBy(rule);
+            if (named.Count == 0)
+            {
+                complaints.Add($"  {rule.RelativePath} names no AGENTS.md.");
+            }
 
-            {string.Join(Environment.NewLine, complaints)}
-            """);
+            complaints.AddRange(named.Except(inRootTable).Select(path => $"  {rule.RelativePath} names {path}, which the table of the root file does not name."));
+        }
+
+        complaints.Should().BeEmpty("an instruction file is only read when a tool finds it:" + Environment.NewLine + string.Join(Environment.NewLine, complaints));
     }
 
-    /// <summary>
-    /// A rebase can commit conflict markers into any Markdown document, including README files and design
-    /// notes. Checking only instruction files missed the WPT README conflict repaired by #3812.
-    /// </summary>
     [Test]
     public void NoMarkdownFileCarriesAConflictMarker()
     {
@@ -218,50 +131,22 @@ public class AgentInstructionFileTests
         offending.Should().BeEmpty("a committed conflict marker leaves a document unresolved:" + Environment.NewLine + string.Join(Environment.NewLine, offending));
     }
 
-    /// <summary>
-    /// The budgets this test enforces are the ones the root file states in prose.
-    /// </summary>
-    /// <remarks>
-    /// The prose is where the numbers are argued — which agent truncates at which byte, and why the root file's
-    /// allowance is the smaller one. A constant that quietly disagreed with it would enforce a rule nobody had
-    /// read, so the two are held together rather than merely written twice.
-    /// </remarks>
     [Test]
-    public void TheRootFileStatesTheBudgetsThisTestEnforces()
+    public void TheRootFileStatesTheBudget()
     {
-        var text = File.ReadAllText(AgentInstructionFiles.Root.FullPath);
-
-        foreach (var budget in new[] { AgentInstructionFiles.RootBudget, AgentInstructionFiles.CoLocatedBudget })
-        {
-            var stated = string.Format(CultureInfo.InvariantCulture, "under **{0} KiB**", budget / 1024);
-
-            Assert.That(
-                text.Contains(stated, StringComparison.Ordinal),
-                $"""
-                The root AGENTS.md no longer says "{stated}", but this test still enforces {budget:N0} bytes.
-                Whichever of the two is wrong, they have to say the same thing: the prose is where the number
-                is argued and the constant is what fails, and a rule nobody can read is not enforced.
-                """);
-        }
+        File.ReadAllText(AgentInstructionFiles.Root.FullPath).Should().Contain($"under **{AgentInstructionFiles.Budget / 1024} KiB**");
     }
 }
 
 /// <summary>
-/// The agent instruction files on disk, their budgets, and the links between them.
+/// The agent instruction files on disk, their size, and the links between them.
 /// </summary>
 internal static class AgentInstructionFiles
 {
     /// <summary>
-    /// What the root <c>AGENTS.md</c> may weigh. Smaller than the co-located allowance because Codex spends one
-    /// budget across the whole root-to-cwd chain, so the root file's size comes out of every nested file's.
+    /// The largest size of an <c>AGENTS.md</c>. Codex reads 32 KiB for all files on the way to the working folder together.
     /// </summary>
-    internal const int RootBudget = 24 * 1024;
-
-    /// <summary>
-    /// What a co-located <c>AGENTS.md</c> may weigh — Codex's <c>project_doc_max_bytes</c> default, which is
-    /// also the Devin CLI's always-on rule-file cap.
-    /// </summary>
-    internal const int CoLocatedBudget = 32 * 1024;
+    internal const int Budget = 12 * 1024;
 
     /// <summary>
     /// The whole content of the <c>CLAUDE.md</c> beside an instruction file. Anything more would be a second
@@ -288,19 +173,13 @@ internal static class AgentInstructionFiles
     internal static IReadOnlyList<InstructionFile> ClaudeRules { get; } = DiscoverClaudeRules();
 
     /// <summary>
-    /// Everything that routes an agent somewhere: the instruction files themselves and the rules that point at
-    /// them. These are the documents whose links have to resolve.
+    /// The files whose links are checked.
     /// </summary>
     internal static IReadOnlyList<InstructionFile> RoutingDocuments { get; } = All.Concat(ClaudeRules).ToList();
 
     /// <summary>
-    /// The size of a file measured with CRLF line endings, which is the largest form a checkout can take.
+    /// The size of a file with CRLF line endings, as a Windows checkout has it, so that every system gives the same verdict.
     /// </summary>
-    /// <remarks>
-    /// <c>.gitattributes</c> normalizes markdown with <c>text=auto</c>, so the bytes on disk depend on the
-    /// operating system that checked them out. Measuring those would make a file that truncates for every
-    /// Windows agent pass on a Linux runner.
-    /// </remarks>
     internal static int MeasureAsCrlf(byte[] bytes)
     {
         var bare = 0;
@@ -315,29 +194,11 @@ internal static class AgentInstructionFiles
         return bytes.Length + bare;
     }
 
-    /// <summary>
-    /// Every file's size against its budget, fullest first — the table to read when deciding where relocated
-    /// material can go.
-    /// </summary>
     internal static string Report()
     {
-        var builder = new StringBuilder();
-        builder.AppendLine(string.Format(CultureInfo.InvariantCulture, "{0,-42} {1,8} {2,8} {3,10} {4,7}", "file", "bytes", "cap", "headroom", "used"));
-
-        foreach (var file in All.OrderByDescending(file => (double) file.Bytes / file.Budget))
-        {
-            builder.AppendLine(string.Format(
-                CultureInfo.InvariantCulture,
-                "{0,-42} {1,8:N0} {2,8:N0} {3,10:N0} {4,6:F1}%{5}",
-                file.RelativePath,
-                file.Bytes,
-                file.Budget,
-                file.Budget - file.Bytes,
-                100.0 * file.Bytes / file.Budget,
-                file.Bytes > file.Budget ? "  <-- over" : ""));
-        }
-
-        return builder.ToString();
+        return string.Join(
+            Environment.NewLine,
+            All.OrderByDescending(file => file.Bytes).Select(file => string.Format(CultureInfo.InvariantCulture, "{0,8:N0}  {1}", file.Bytes, file.RelativePath)));
     }
 
     /// <summary>
@@ -469,7 +330,7 @@ internal static class AgentInstructionFiles
     {
         return MarkdownFiles()
             .Where(path => Path.GetFileName(path).Equals("AGENTS.md", StringComparison.Ordinal))
-            .Select(path => Describe(path, budget: Path.GetDirectoryName(path) == RepositoryRoot ? RootBudget : CoLocatedBudget))
+            .Select(Describe)
             .OrderBy(file => file.IsRoot ? 0 : 1)
             .ThenBy(file => file.RelativePath, StringComparer.Ordinal)
             .ToList();
@@ -490,13 +351,13 @@ internal static class AgentInstructionFiles
 
         return Directory.GetFiles(directory, "*.md")
             .OrderBy(path => path, StringComparer.Ordinal)
-            .Select(path => Describe(path, budget: CoLocatedBudget))
+            .Select(Describe)
             .ToList();
     }
 
-    private static InstructionFile Describe(string path, int budget)
+    private static InstructionFile Describe(string path)
     {
-        return new InstructionFile(Relative(path), path, MeasureAsCrlf(File.ReadAllBytes(path)), budget);
+        return new InstructionFile(Relative(path), path, MeasureAsCrlf(File.ReadAllBytes(path)));
     }
 
     internal static string Relative(string path)
@@ -525,12 +386,9 @@ internal static class AgentInstructionFiles
 }
 
 /// <summary>
-/// One instruction file: where it is, what it weighs measured as CRLF, and what it may weigh.
+/// An instruction file and its size with CRLF line endings.
 /// </summary>
-internal sealed record InstructionFile(string RelativePath, string FullPath, int Bytes, int Budget)
+internal sealed record InstructionFile(string RelativePath, string FullPath, int Bytes)
 {
-    /// <summary>
-    /// Whether this is the repository-root <c>AGENTS.md</c>, which carries the smaller budget and the index.
-    /// </summary>
     internal bool IsRoot => RelativePath.Equals("AGENTS.md", StringComparison.Ordinal);
 }

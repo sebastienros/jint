@@ -39,6 +39,7 @@ The provider returns `null` to refuse a worker, which gives the script a `Securi
 - Build the options from `WorkerRequest.CreateDefaultOptions()`. They keep the limits of the parent and the connection to
   its cancellation. Network, storage and nested workers are left out: add what the worker needs.
 - Set the module loader of the worker. Without `Jint.Browser`, only module workers are supported.
+- If you use [`Jint.Localization`](../../packages/jint-localization/index.md), call `options.UseLocalization()` again.
 - If you use a `TimeProvider`, set `options.Constraints.TimeProvider` again. A worker starts with the system clock.
 - Stop the pump when the connection ends, and dispose the engine on its own thread.
 - Make the provider thread-safe: its methods can be called from different threads.

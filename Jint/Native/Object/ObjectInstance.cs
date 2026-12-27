@@ -40,7 +40,13 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
     private readonly ObjectClass _class;
 
     internal PropertyDictionary? _properties;
+    /// <summary>
+    /// The own symbol-keyed properties, and what <see cref="SymbolDictionary"/> keeps that script does not see. So it
+    /// can be there and empty: ask <see cref="HasSymbolProperties"/> whether there is a property.
+    /// </summary>
     internal SymbolDictionary? _symbols;
+
+    internal bool HasSymbolProperties => _symbols is { Count: > 0 };
 
     // Hidden-class shape storage (a Shape + flat JsValue[] slot array) lives on JsObject, not here, so
     // the broad ObjectInstance population (JsDate, JsArray, TypedArray, wrappers, built-ins) keeps its
@@ -245,7 +251,7 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
 
     internal void SetSymbols(SymbolDictionary? symbols)
     {
-        _symbols = symbols;
+        _symbols = SymbolDictionary.Replace(_symbols, symbols);
     }
 
     /// <summary>
@@ -1073,8 +1079,8 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
     /// the second exists to avoid. That hand-over is a native frame again, so it is the one place here that
     /// probes the stack — off the ordinary path, and paid only by a chain that really does forward. The loop
     /// itself deliberately does not probe: this is the hottest generic read lane in the engine, and a second
-    /// native-stack probe on a read has already been measured as unresolvable but not free (the double-probe
-    /// NO-GO in <c>Jint/Constraints/AGENTS.md</c>).
+    /// native-stack probe on a read costs something, even if a benchmark could not resolve how much
+    /// (sebastienros/jint#4013).
     /// </para>
     /// </summary>
     private JsValue GetFromPrototypeChain(ObjectInstance? link, JsValue property, JsValue receiver)
@@ -3207,7 +3213,7 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
                         return promiseCapability.PromiseInstance;
                     };
 
-                    return new ClrFunction(_engine, string.Empty, closure);
+                    return ClrFunction.CreateBuiltIn(_engine, string.Empty, closure);
                 }
             }
 

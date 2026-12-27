@@ -28,6 +28,16 @@ public class SecurityConfigurationTests
     }
 
     [Test]
+    public void MaxExecutionStackCountIsReportedWhetherTheStackOverflowGuardIsOnOrOff()
+    {
+        var options = Change(CreateSafeOptions(), x => x.Constraints.MaxExecutionStackCount = 100);
+        options.Constraints.StackOverflowGuard = false;
+
+        options.ValidateSecurityConfiguration().Diagnostics.Select(diagnostic => diagnostic.Code).Should().Contain(
+            [SecurityDiagnosticCodes.StackOverflowGuardDisabled, SecurityDiagnosticCodes.MaxExecutionStackCountEnabled]);
+    }
+
+    [Test]
     public void EverySecurityConditionHasAStableDiagnostic()
     {
         var cases = new (string Code, Func<Options> CreateOptions)[]
@@ -44,7 +54,7 @@ public class SecurityConfigurationTests
             (SecurityDiagnosticCodes.RecursionLimitDisabled, () => Change(CreateSafeOptions(), x => x.Constraints.MaxRecursionDepth = -1)),
             (SecurityDiagnosticCodes.RecursionLimitSaturated, () => Change(CreateSafeOptions(), x => x.Constraints.MaxRecursionDepth = int.MaxValue)),
             (SecurityDiagnosticCodes.StackOverflowGuardDisabled, () => Change(CreateSafeOptions(), x => x.Constraints.StackOverflowGuard = false)),
-            (SecurityDiagnosticCodes.StackOverflowGuardShadowed, () => Change(CreateSafeOptions(), x => x.Constraints.MaxExecutionStackCount = 100)),
+            (SecurityDiagnosticCodes.MaxExecutionStackCountEnabled, () => Change(CreateSafeOptions(), x => x.Constraints.MaxExecutionStackCount = 100)),
             (SecurityDiagnosticCodes.AgentSuspensionEnabled, () => Change(CreateSafeOptions(), x => x.AgentCanSuspend = true)),
             (SecurityDiagnosticCodes.ClrAccessEnabled, CreateWithRestrictiveClr),
             (SecurityDiagnosticCodes.GetTypeEnabled, () => Change(CreateSafeOptions(), x => x.Interop.AllowGetType = true)),

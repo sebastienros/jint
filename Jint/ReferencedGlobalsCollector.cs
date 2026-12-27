@@ -39,9 +39,29 @@ internal sealed class ReferencedGlobalsCollector
         ref readonly var scope = ref ctx.Scope;
 
         HashSet<string>? names = null;
-        Collect(ref names, scope.VarVariables);
-        Collect(ref names, scope.LexicalVariables);
+        Collect(ref names, scope.VarVariables.Slice(scope.VarParamCount));
+        Collect(ref names, scope.LexicalVariables.Slice(scope.LexicalParamCount));
         Collect(ref names, scope.Functions);
+
+        Node? body = node switch
+        {
+            IFunction function => function.Body,
+            CatchClause catchClause => catchClause.Body,
+            _ => null,
+        };
+
+        if (body is not null)
+        {
+            // The parser keeps one scope for the parameters and the body, but a default value or a computed key among
+            // the parameters does not see what the body declares, so the body gets a scope of its own here:
+            // https://tc39.es/ecma262/#sec-functiondeclarationinstantiation
+            // https://tc39.es/ecma262/#sec-runtime-semantics-catchclauseevaluation
+            Record(body, names);
+
+            names = null;
+            Collect(ref names, scope.VarVariables.Slice(0, scope.VarParamCount));
+            Collect(ref names, scope.LexicalVariables.Slice(0, scope.LexicalParamCount));
+        }
 
         switch (node.Type)
         {
@@ -49,7 +69,7 @@ internal sealed class ReferencedGlobalsCollector
             case NodeType.FunctionExpression:
                 // The parser registers neither of these in the scope it hands us: `arguments` because it is an
                 // implicit binding rather than a declaration, and a function expression's self-name because it is
-                // not visible outside the function. Both are bound inside the function body, so both belong here.
+                // not visible outside the function. The parameters see both, so both belong here.
                 names ??= NewNameSet();
                 names.Add("arguments");
                 var functionId = ((IFunction) node).Id;
@@ -74,6 +94,11 @@ internal sealed class ReferencedGlobalsCollector
                 break;
         }
 
+        Record(node, names);
+    }
+
+    private void Record(Node node, HashSet<string>? names)
+    {
         if (names is not null)
         {
             // A scope declaring nothing cannot bind anything, so it is simply left out and the walk skips it.

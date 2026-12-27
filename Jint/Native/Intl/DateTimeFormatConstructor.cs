@@ -110,7 +110,7 @@ internal sealed partial class DateTimeFormatConstructor : Constructor
         var localeMatcher = GetStringOption(optionsObj, "localeMatcher", in LocaleMatcherValues, "best fit") ?? "best fit";
 
         // Resolve locale (uses pre-read localeMatcher)
-        var availableLocales = IntlUtilities.GetAvailableLocales();
+        var availableLocales = IntlUtilities.GetAvailableLocales(_engine);
         var resolved = IntlUtilities.ResolveLocale(_engine, availableLocales, requestedLocales, localeMatcher, []);
         var resolvedLocale = resolved.Locale;
 
@@ -118,14 +118,13 @@ internal sealed partial class DateTimeFormatConstructor : Constructor
         // asked about. resolvedLocale gains the extensions the formatter keeps further down.
         var dataLocale = resolvedLocale;
 
-        // Extract unicode extension values from the requested locale. One walk answers for all three
+        // Extract unicode extension values from the requested locale that matched. One walk answers for all three
         // keys, and UnicodeExtension is the only thing in the engine that knows where a value ends —
         // reading a key at a time by hand is what cost every tag carrying more than one of them.
-        var requestedLocale = requestedLocales.Count > 0 ? requestedLocales[0] : "";
         string? extCalendar = null;
         string? extHourCycle = null;
         string? extNumberingSystem = null;
-        foreach (var keyword in UnicodeExtension.EnumerateKeywords(requestedLocale))
+        foreach (var keyword in UnicodeExtension.EnumerateKeywords(resolved.Request))
         {
             if (keyword.Value.IsEmpty)
             {
@@ -704,7 +703,7 @@ internal sealed partial class DateTimeFormatConstructor : Constructor
     {
 
         var requestedLocales = IntlUtilities.CanonicalizeLocaleList(_engine, locales);
-        var availableLocales = IntlUtilities.GetAvailableLocales();
+        var availableLocales = IntlUtilities.GetAvailableLocales(_engine);
 
         // Validate localeMatcher option
         var optionsObj = IntlUtilities.CoerceOptionsToObject(_engine, options);

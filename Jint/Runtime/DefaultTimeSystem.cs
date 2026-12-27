@@ -1,9 +1,17 @@
 using System.Globalization;
+using Jint.Extensions;
 using Jint.Native;
 using Jint.Native.Date;
 
 namespace Jint.Runtime;
 
+/// <summary>
+/// The clock, date parser and time zone an engine uses unless the host replaces them. The offsets are .NET's.
+/// </summary>
+/// <remarks>
+/// .NET's offsets are right today, but on Windows they leave out much of a zone's history. The package <c>Jint.Localization</c>
+/// has the tz database's own.
+/// </remarks>
 public class DefaultTimeSystem : ITimeSystem
 {
     private static readonly string[] _defaultFormats = ["yyyy-MM-dd", "yyyy-MM", "yyyy"];
@@ -43,7 +51,7 @@ public class DefaultTimeSystem : ITimeSystem
         "THHK"
     ];
 
-    private const long MillisecondsPerDay = 86_400_000;
+    internal const long MillisecondsPerDay = 86_400_000;
 
     private readonly CultureInfo _parsingCulture;
 
@@ -69,6 +77,11 @@ public class DefaultTimeSystem : ITimeSystem
             return false;
         }
 
+        if (TryReadDateTimeStringFormat(date, out var isValid, out epochMilliseconds))
+        {
+            return isValid;
+        }
+
         // A year DateTime has no room for is taken off the front and re-applied afterwards.
         var yearFieldLength = YearFieldBeyondDateTime(date);
         if (yearFieldLength != 0)
@@ -77,6 +90,165 @@ public class DefaultTimeSystem : ITimeSystem
         }
 
         return TryParseThroughDateTime(date, out epochMilliseconds);
+    }
+
+    /// <summary>
+    /// Reads the format of https://tc39.es/ecma262/#sec-date-time-string-format, which every implementation has
+    /// to accept: a date (<c>YYYY</c>, <c>YYYY-MM</c> or <c>YYYY-MM-DD</c>) and optionally <c>THH:mm</c>,
+    /// <c>:ss</c>, a fraction and an offset. Returns false when the string has another form, which is for the
+    /// parsers below. A string of this form with a value out of bounds is not valid in any of them.
+    /// The fraction may have any number of digits, and those past the milliseconds are cut off.
+    /// </summary>
+    private bool TryReadDateTimeStringFormat(string date, out bool isValid, out long epochMilliseconds)
+    {
+        isValid = false;
+        epochMilliseconds = long.MinValue;
+
+        var position = 0;
+        var isExpandedYear = date[0] is '+' or '-';
+        if (isExpandedYear)
+        {
+            position++;
+        }
+
+        if (!TryReadDigits(date, ref position, isExpandedYear ? 6 : 4, out var year))
+        {
+            return false;
+        }
+
+        var isNegativeZero = date[0] == '-' && year == 0;
+        if (date[0] == '-')
+        {
+            year = -year;
+        }
+
+        int month = 1, day = 1;
+        if (TryReadChar(date, ref position, '-'))
+        {
+            if (!TryReadDigits(date, ref position, 2, out month))
+            {
+                return false;
+            }
+
+            if (TryReadChar(date, ref position, '-') && !TryReadDigits(date, ref position, 2, out day))
+            {
+                return false;
+            }
+        }
+
+        int hour = 0, minute = 0, second = 0, millisecond = 0;
+        int offsetSign = 0, offsetHour = 0, offsetMinute = 0;
+        var isLocal = false;
+        if (TryReadChar(date, ref position, 'T'))
+        {
+            if (!TryReadDigits(date, ref position, 2, out hour)
+                || !TryReadChar(date, ref position, ':')
+                || !TryReadDigits(date, ref position, 2, out minute))
+            {
+                return false;
+            }
+
+            if (TryReadChar(date, ref position, ':'))
+            {
+                if (!TryReadDigits(date, ref position, 2, out second))
+                {
+                    return false;
+                }
+
+                if (TryReadChar(date, ref position, '.') && !TryReadFraction(date, ref position, out millisecond))
+                {
+                    return false;
+                }
+            }
+
+            if (position == date.Length)
+            {
+                isLocal = true;
+            }
+            else if (!TryReadChar(date, ref position, 'Z'))
+            {
+                offsetSign = date[position] switch { '+' => 1, '-' => -1, _ => 0 };
+                position++;
+                if (offsetSign == 0
+                    || !TryReadDigits(date, ref position, 2, out offsetHour)
+                    || !TryReadChar(date, ref position, ':')
+                    || !TryReadDigits(date, ref position, 2, out offsetMinute))
+                {
+                    return false;
+                }
+            }
+        }
+
+        if (position != date.Length)
+        {
+            return false;
+        }
+
+        if (isNegativeZero
+            || month is < 1 or > 12
+            || day < 1
+            // A year that DateTime can hold with the same leap days
+            || day > DateTime.DaysInMonth(2000 + year % 400, month)
+            || hour > 24
+            || hour == 24 && (minute | second | millisecond) != 0
+            || minute > 59
+            || second > 59
+            || offsetHour > 23
+            || offsetMinute > 59)
+        {
+            return true;
+        }
+
+        epochMilliseconds = (long) DatePrototype.MakeDay(year, month - 1, day) * MillisecondsPerDay
+                            + (long) DatePrototype.MakeTime(hour, minute, second, millisecond)
+                            - offsetSign * (offsetHour * 60 + offsetMinute) * 60_000L;
+
+        if (isLocal)
+        {
+            epochMilliseconds -= (long) this.GetUtcOffsetOfLocalTime(epochMilliseconds).TotalMilliseconds;
+        }
+
+        isValid = true;
+        return true;
+    }
+
+    private static bool TryReadChar(string date, ref int position, char expected)
+    {
+        if (position < date.Length && date[position] == expected)
+        {
+            position++;
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool TryReadDigits(string date, ref int position, int count, out int value)
+    {
+        value = 0;
+        for (var end = position + count; position < end; position++)
+        {
+            if (position >= date.Length || date[position] is < '0' or > '9')
+            {
+                return false;
+            }
+
+            value = value * 10 + (date[position] - '0');
+        }
+
+        return true;
+    }
+
+    internal static bool TryReadFraction(string date, ref int position, out int millisecond)
+    {
+        millisecond = 0;
+        var start = position;
+        for (var unit = 100; position < date.Length && date[position] is >= '0' and <= '9'; position++, unit /= 10)
+        {
+            millisecond += (date[position] - '0') * unit;
+        }
+
+        return position > start;
     }
 
     /// <summary>
@@ -191,6 +363,70 @@ public class DefaultTimeSystem : ITimeSystem
                && (date[5] - '0') * 10 + (date[6] - '0') is < 1 or > 12;
     }
 
+    /// <summary>
+    /// Reads the offset that follows "GMT", "UTC" or a time, where V8 reads one too, and puts "+0000" in the place of the
+    /// zone. .NET knows no offset after a zone name and none of more than 14 hours, and MimeKit ignores what it does not know.
+    /// </summary>
+    private static string TakeOffset(string date, out int offsetMinutes)
+    {
+        offsetMinutes = 0;
+
+        var sign = date.LastIndexOfAny(['+', '-']);
+        var end = sign + 1;
+        if (sign < 0 || !TryReadOffset(date, ref end, out var minutes))
+        {
+            return date;
+        }
+
+        var before = date.AsSpan(0, sign).TrimEnd();
+        if (EndsWith(before, "GMT") || EndsWith(before, "UTC"))
+        {
+            before = before.Slice(0, before.Length - 3);
+        }
+        else if (!EndsWith(before, "AM") && !EndsWith(before, "PM") && !EndsWith(before.TrimEnd("0123456789.".AsSpan()), ":"))
+        {
+            return date;
+        }
+
+        offsetMinutes = date[sign] == '-' ? -minutes : minutes;
+        return $"{before.ToString()} +0000{date.Substring(end)}";
+
+        static bool EndsWith(ReadOnlySpan<char> text, string word) => text.EndsWith(word.AsSpan(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Reads <c>h</c>, <c>hh</c>, <c>hmm</c>, <c>hhmm</c>, <c>h:mm</c> or <c>hh:mm</c> up to white space or the end.
+    /// </summary>
+    private static bool TryReadOffset(string date, ref int position, out int minutes)
+    {
+        minutes = 0;
+
+        var length = 0;
+        while (position + length < date.Length && date[position + length] is >= '0' and <= '9')
+        {
+            length++;
+        }
+
+        if (length is < 1 or > 4 || !TryReadDigits(date, ref position, length, out var hour))
+        {
+            return false;
+        }
+
+        var minute = 0;
+        if (length > 2)
+        {
+            minute = hour % 100;
+            hour /= 100;
+        }
+        else if (TryReadChar(date, ref position, ':') && !TryReadDigits(date, ref position, 2, out minute))
+        {
+            return false;
+        }
+
+        minutes = hour * 60 + minute;
+        return hour < 24 && minute < 60 && (position == date.Length || date[position].IsJsWhiteSpace());
+    }
+
     private bool TryParseThroughDateTime(string date, out long epochMilliseconds)
     {
         epochMilliseconds = long.MinValue;
@@ -203,6 +439,7 @@ public class DefaultTimeSystem : ITimeSystem
         }
 
         date = date.Trim();
+        var offsetMinutes = 0;
 
         if (!DateTime.TryParseExact(date, _defaultFormats, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var result))
         {
@@ -213,12 +450,14 @@ public class DefaultTimeSystem : ITimeSystem
                     return false;
                 }
 
+                date = TakeOffset(date, out offsetMinutes);
+
                 if (!DateTime.TryParse(date, _parsingCulture, DateTimeStyles.AdjustToUniversal, out result))
                 {
                     if (!DateTime.TryParse(date, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out result))
                     {
                         // fall back to trying with MimeKit
-                        if (DateUtils.TryParse(date, out var mimeKitResult))
+                        if (DateUtils.TryParse(date, out var mimeKitResult, out var hasZone))
                         {
                             // Ticks again, and floored the way Math.Floor on the double used to be: the
                             // same lossy conversion reached this branch too, so "Sat, 15 Jun 5627
@@ -232,6 +471,10 @@ public class DefaultTimeSystem : ITimeSystem
                             {
                                 epochMilliseconds--;
                             }
+
+                            epochMilliseconds -= hasZone
+                                ? offsetMinutes * 60_000L
+                                : (long) this.GetUtcOffsetOfLocalTime(epochMilliseconds).TotalMilliseconds;
 
                             return true;
                         }
@@ -261,21 +504,22 @@ public class DefaultTimeSystem : ITimeSystem
 
         if (convertToUtcAfter)
         {
-            // datePresentation is local time encoded as epoch milliseconds.
-            // Two-pass conversion to get correct DST offset near transitions.
-            var offset = GetUtcOffset(datePresentation.Value).TotalMilliseconds;
-            var estimatedUtc = (datePresentation - offset).Value;
-            var refinedOffset = GetUtcOffset(estimatedUtc).TotalMilliseconds;
-            datePresentation -= refinedOffset;
+            datePresentation -= this.GetUtcOffsetOfLocalTime(datePresentation.Value).TotalMilliseconds;
         }
 
-        epochMilliseconds = datePresentation.Value;
+        epochMilliseconds = datePresentation.Value - offsetMinutes * 60_000L;
         return true;
     }
 
+    /// <summary>
+    /// Whether this is a time system Jint or <c>Jint.Localization</c> made, whose clock runs no code of the host and cannot throw.
+    /// </summary>
+    internal virtual bool IsShipped => GetType() == typeof(DefaultTimeSystem);
+
+    /// <inheritdoc />
     public virtual TimeSpan GetUtcOffset(long epochMilliseconds)
     {
-        // we have limited capabilities without addon like NodaTime
+        // .NET has no dates outside the years 1 to 9999
         if (epochMilliseconds is < -62135596800000L or > 253402300799999L)
         {
             return this.DefaultTimeZone.BaseUtcOffset;
@@ -283,4 +527,32 @@ public class DefaultTimeSystem : ITimeSystem
 
         return this.DefaultTimeZone.GetUtcOffset(DateTimeOffset.FromUnixTimeMilliseconds(epochMilliseconds));
     }
+}
+
+internal static class TimeSystemExtensions
+{
+    /// <summary>
+    /// The offset that https://tc39.es/ecma262/#sec-utc-t reads a local time with. For a time that a change of clocks skips or
+    /// repeats it is the one before the change.
+    /// </summary>
+    /// <param name="timeSystem">The time system whose zone the time is in.</param>
+    /// <param name="localMilliseconds">The local time, as the milliseconds since the epoch it would be in UTC.</param>
+    internal static TimeSpan GetUtcOffsetOfLocalTime(this ITimeSystem timeSystem, long localMilliseconds)
+    {
+        // An offset is less than a day, so this one is from before the local time, whichever instant that names.
+        var before = timeSystem.GetUtcOffset(localMilliseconds - DefaultTimeSystem.MillisecondsPerDay);
+        var after = OffsetAtInstantWith(before);
+
+        // The clocks have changed by the instant the old offset gives. The new offset counts, unless its own instant is before the
+        // change: then no instant has this local time.
+        return after == before || OffsetAtInstantWith(after) != after ? before : after;
+
+        TimeSpan OffsetAtInstantWith(TimeSpan offset) => timeSystem.GetUtcOffset(localMilliseconds - (long) offset.TotalMilliseconds);
+    }
+
+    /// <summary>
+    /// The local time of an instant in the engine's zone, https://tc39.es/ecma262/#sec-localtime for a <see cref="DateTime"/>.
+    /// </summary>
+    internal static DateTime ToLocalTime(this ITimeSystem timeSystem, DateTime utc)
+        => utc.Shift(timeSystem.GetUtcOffset(utc.ToEpochMilliseconds()));
 }

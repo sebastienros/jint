@@ -14,6 +14,8 @@ namespace Jint.Browser.Cookies;
 internal sealed class CookieRealm
 {
     internal static readonly string[] InterfaceNames = ["CookieStore"];
+    // A function of the host, here and in Operation, rather than a built-in: the store calls the embedder's CookieJar, whose
+    // exceptions have to stay redacted.
     private static readonly JsObjectShape _shape = new JsObjectShape.Builder()
         .PerRealmSlot("constructor")
         .ToStringTag("CookieStore")

@@ -203,7 +203,7 @@ internal static class TouchEmulation
         Func<JsValue, JsValue[], JsValue> get,
         Func<JsValue, JsValue[], JsValue> set)
         => new GetSetPropertyDescriptor(
-            new ClrFunction(engine, "get on" + type, get, length: 0),
-            new ClrFunction(engine, "set on" + type, set, length: 1),
+            ClrFunction.CreateBuiltIn(engine, "get on" + type, get, length: 0),
+            ClrFunction.CreateBuiltIn(engine, "set on" + type, set, length: 1),
             PropertyFlag.Configurable | PropertyFlag.Enumerable);
 }

@@ -520,11 +520,11 @@ public abstract partial class JsValue : IEquatable<JsValue>
     /// A <c>@@hasInstance</c> method of the target's own — a class's <c>static [Symbol.hasInstance]</c>, one given with
     /// <c>defineProperty</c> — is a way back into this operator, so a method that asks <c>instanceof</c> of its own
     /// target is a recursion script controls, one native frame per level, and the call of it is probed. The method
-    /// cannot be relied on to probe for itself: on the <see cref="Options.ConstraintOptions.MaxExecutionStackCount"/>
-    /// lane a script function does not, and <c>eval</c> as the method comes back here without entering a function at
-    /// all, on either lane. The intrinsic <c>%Function.prototype[@@hasInstance]%</c>, which every ordinary function
-    /// inherits and so nearly every <c>instanceof</c> finds, is called unprobed as it always was: its whole behaviour is
-    /// <c>OrdinaryHasInstance(target, V)</c>, and <see cref="Function.BindFunction"/>'s walk probes the calls that one makes.
+    /// cannot be relied on to probe for itself: a script function does, but a built-in or a host's
+    /// <see cref="Constructor"/> need not. The intrinsic <c>%Function.prototype[@@hasInstance]%</c>, which every
+    /// ordinary function inherits and so nearly every <c>instanceof</c> finds, is called unprobed as it always was: its
+    /// whole behaviour is <c>OrdinaryHasInstance(target, V)</c>, and <see cref="Function.BindFunction"/>'s walk probes
+    /// the calls that one makes.
     /// </remarks>
     internal bool InstanceofOperator(JsValue target)
     {

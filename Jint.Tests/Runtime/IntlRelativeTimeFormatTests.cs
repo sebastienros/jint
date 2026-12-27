@@ -45,7 +45,7 @@ public class IntlRelativeTimeFormatTests
     [TestCase("en", "long", "auto", "1", "day", "tomorrow")]
     public void WritesTheLocalesCldrPatterns(string locale, string style, string numeric, string value, string unit, string expected)
     {
-        new Engine().Evaluate($"new Intl.RelativeTimeFormat('{locale}', {{ style: '{style}', numeric: '{numeric}' }}).format({value}, '{unit}')")
+        EveryLanguage.NewEngine().Evaluate($"new Intl.RelativeTimeFormat('{locale}', {{ style: '{style}', numeric: '{numeric}' }}).format({value}, '{unit}')")
             .AsString().Should().Be(expected);
     }
 
@@ -58,14 +58,14 @@ public class IntlRelativeTimeFormatTests
     [TestCase("de", "2.5", "in 2,5 Tagen")]
     public void OnlyAnIntegerHasAPhrase(string locale, string value, string expected)
     {
-        new Engine().Evaluate($"new Intl.RelativeTimeFormat('{locale}', {{ numeric: 'auto' }}).format({value}, 'day')")
+        EveryLanguage.NewEngine().Evaluate($"new Intl.RelativeTimeFormat('{locale}', {{ numeric: 'auto' }}).format({value}, 'day')")
             .AsString().Should().Be(expected);
     }
 
     [Test]
     public void FormatsToPartsAroundThePatternsNumber()
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         engine.Evaluate("JSON.stringify(new Intl.RelativeTimeFormat('de', { numeric: 'auto' }).formatToParts(-2, 'day'))").AsString()
             .Should().Be("""[{"type":"literal","value":"vorgestern"}]""");
         engine.Evaluate("JSON.stringify(new Intl.RelativeTimeFormat('de', { numeric: 'auto' }).formatToParts(3, 'day'))").AsString()

@@ -2,21 +2,19 @@
 #
 # One line per anchor, as "<document> <anchor>", where <document> is the path segment under
 # tc39.es. A '!' line is the opposite: an anchor that is cited and that the document does not have,
-# kept with the reason it is still written that way. Those are debt, and a regeneration will not
-# add one on its own — an anchor that stops resolving fails the run instead.
+# kept with the reason it is still written that way. Those are debt, and no run adds one on its
+# own — an anchor that does not resolve fails the run instead.
 #
-# The gate is Jint.Tests/SpecCitationTests.cs. To re-verify every anchor against the living
-# documents and rewrite this file, with a network available:
+# The gate is Jint.Tests/SpecCitationTests.cs. After citing a new anchor, or removing the last
+# citation of one, rewrite this file with a network available:
 #
-#     JINT_SPEC_ANCHORS=update dotnet test -c Release Jint.Tests/Jint.Tests.csproj \
-#         -f net10.0 --filter "FullyQualifiedName~SpecCitationTests"
+#     JINT_SPEC_ANCHORS=update dotnet test --project Jint.Tests/Jint.Tests.csproj -c Release -f net10.0 --filter "FullyQualifiedName~SpecCitationTests"
 #
-# The 'verified' date is the only thing bounding anchor rot: a clause renamed upstream keeps
-# resolving here until somebody re-runs that.
+# That looks up only the new anchors. The same command with JINT_SPEC_ANCHORS=verify looks up every
+# one again. The 'verified' date is the day of the last such run, and the only thing bounding
+# anchor rot: a clause renamed upstream keeps resolving here until somebody re-runs that.
 #
-verified: 2026-12-25
-anchors: 1459
-absent: 2
+verified: 2026-12-26
 !proposal-decorators sec-autoaccessordefinitionevaluation  # tc39.es still renders the 2018 descriptor design, which has no such clause
 !proposal-decorators sec-createdecoratorcontextobject  # tc39.es still renders the 2018 descriptor design, which has no such clause
 ecma262 ASCII-word-characters
@@ -252,6 +250,7 @@ ecma262 sec-date-time-string-format
 ecma262 sec-date.parse
 ecma262 sec-date.prototype-@@toprimitive
 ecma262 sec-date.prototype.getdate
+ecma262 sec-date.prototype.gettimezoneoffset
 ecma262 sec-date.prototype.getutcmonth
 ecma262 sec-date.prototype.setdate
 ecma262 sec-date.prototype.setfullyear
@@ -385,6 +384,8 @@ ecma262 sec-getiteratorfrommethod
 ecma262 sec-getmatchindexpair
 ecma262 sec-getmethod
 ecma262 sec-getmodulenamespace
+ecma262 sec-getnamedtimezoneepochnanoseconds
+ecma262 sec-getnamedtimezoneoffsetnanoseconds
 ecma262 sec-getnewtarget
 ecma262 sec-getoptionsobject
 ecma262 sec-getownpropertykeys
@@ -729,6 +730,7 @@ ecma262 sec-runtime-semantics-arrayaccumulation
 ecma262 sec-runtime-semantics-bindingclassdeclarationevaluation
 ecma262 sec-runtime-semantics-bindinginitialization
 ecma262 sec-runtime-semantics-canonicalize-ch
+ecma262 sec-runtime-semantics-caseblockevaluation
 ecma262 sec-runtime-semantics-catchclauseevaluation
 ecma262 sec-runtime-semantics-classdefinitionevaluation
 ecma262 sec-runtime-semantics-classfielddefinitionevaluation
@@ -762,6 +764,7 @@ ecma262 sec-runtime-semantics-labelledevaluation
 ecma262 sec-runtime-semantics-methoddefinitionevaluation
 ecma262 sec-runtime-semantics-propertydefinitionevaluation
 ecma262 sec-runtime-semantics-repeatmatcher-abstract-operation
+ecma262 sec-runtime-semantics-restdestructuringassignmentevaluation
 ecma262 sec-runtime-semantics-scriptevaluation
 ecma262 sec-samevalue
 ecma262 sec-serializejsonarray
@@ -850,6 +853,7 @@ ecma262 sec-stringtobigint
 ecma262 sec-stringtonumber
 ecma262 sec-super-keyword-runtime-semantics-evaluation
 ecma262 sec-suppressederror.prototype.message
+ecma262 sec-switch-statement-runtime-semantics-evaluation
 ecma262 sec-symbol.for
 ecma262 sec-symbol.keyfor
 ecma262 sec-symbol.prototype-@@toprimitive
@@ -903,6 +907,7 @@ ecma262 sec-typeof-operator
 ecma262 sec-unary-minus-operator-runtime-semantics-evaluation
 ecma262 sec-undefined
 ecma262 sec-updateempty
+ecma262 sec-utc-t
 ecma262 sec-validateandapplypropertydescriptor
 ecma262 sec-validateatomicaccess
 ecma262 sec-validateintegertypedarray
@@ -1010,6 +1015,7 @@ ecma402 sec-datetimeformat-format-record
 ecma402 sec-datetimeformat-range-pattern-format-record
 ecma402 sec-datetimeformat-range-pattern-part-record
 ecma402 sec-datetimeformat-range-pattern-record
+ecma402 sec-defaultlocale
 ecma402 sec-defaultnumberoption
 ecma402 sec-durationsign
 ecma402 sec-formatdatetime
@@ -1083,6 +1089,7 @@ ecma402 sec-issanctionedsingleunitidentifier
 ecma402 sec-isstructurallyvalidlanguagetag
 ecma402 sec-listformatparts
 ecma402 sec-lookupmatcher
+ecma402 sec-lookupsupportedlocales
 ecma402 sec-makelocalerecord
 ecma402 sec-nextunitfractional
 ecma402 sec-numberingsystemsoflocale
@@ -1212,6 +1219,7 @@ proposal-import-text sec-create-text-module
 proposal-intl-duration-format sec-Intl.DurationFormat-internal-slots
 proposal-intl-era-monthcode sec-createdatetimeformat
 proposal-intl-era-monthcode sec-temporal-isvalidmonthcodeforcalendar
+proposal-intl-era-monthcode table-calendar-types
 proposal-iterator-chunking sec-iterator.prototype.chunks
 proposal-iterator-chunking sec-iterator.prototype.windows
 proposal-iterator-includes sec-iterator.prototype.includes

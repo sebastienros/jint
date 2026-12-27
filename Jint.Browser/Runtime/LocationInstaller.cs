@@ -67,7 +67,7 @@ internal static class LocationInstaller
         wrapper.DefineOwnPropertyUnchecked(
             "reload",
             new PropertyDescriptor(
-                new ClrFunction(engine, "reload", static (thisObject, _) =>
+                ClrFunction.CreateBuiltIn(engine, "reload", static (thisObject, _) =>
                 {
                     var runtime = PageRuntime.Of(thisObject, "reload");
 
@@ -81,7 +81,7 @@ internal static class LocationInstaller
         wrapper.DefineOwnPropertyUnchecked(
             "toString",
             new PropertyDescriptor(
-                new ClrFunction(engine, "toString", static (thisObject, _) =>
+                ClrFunction.CreateBuiltIn(engine, "toString", static (thisObject, _) =>
                     JsString.Create(PageRuntime.Of(thisObject, "toString").DocumentUrl)),
                 PropertyFlag.OnlyEnumerable));
     }
@@ -187,11 +187,11 @@ internal static class LocationInstaller
         wrapper.DefineOwnPropertyUnchecked(
             name,
             new GetSetPropertyDescriptor(
-                new ClrFunction(engine, "get " + name, (thisObject, _) =>
+                ClrFunction.CreateBuiltIn(engine, "get " + name, (thisObject, _) =>
                     JsString.Create(getter(PageRuntime.Of(thisObject, member)))),
                 setter is null
                     ? null
-                    : new ClrFunction(engine, "set " + name, (thisObject, arguments) =>
+                    : ClrFunction.CreateBuiltIn(engine, "set " + name, (thisObject, arguments) =>
                     {
                         setter(PageRuntime.Of(thisObject, member), TypeConverter.ToString(arguments.At(0)));
                         return JsValue.Undefined;
@@ -206,7 +206,7 @@ internal static class LocationInstaller
         wrapper.DefineOwnPropertyUnchecked(
             name,
             new PropertyDescriptor(
-                new ClrFunction(engine, name, (thisObject, arguments) =>
+                ClrFunction.CreateBuiltIn(engine, name, (thisObject, arguments) =>
                 {
                     body(PageRuntime.Of(thisObject, member), TypeConverter.ToString(arguments.At(0)));
                     return JsValue.Undefined;

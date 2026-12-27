@@ -512,9 +512,8 @@ internal sealed class JintUnaryExpression : JintExpression
                 return null;
             });
 
-            if (method != null)
+            if (method != null && method.TryCall(context.Engine, null, arguments, out result))
             {
-                result = method.Call(context.Engine, null, arguments);
                 context.Engine.CheckAmortizedConstraintsAtHostBoundary();
                 return true;
             }

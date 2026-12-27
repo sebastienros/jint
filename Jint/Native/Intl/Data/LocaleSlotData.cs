@@ -27,6 +27,7 @@ internal sealed class LocaleSlotData<TView> where TView : class
     private readonly string _magic;
     private readonly Func<Stream> _openResource;
     private readonly DateTimePatternData _patterns;
+    private readonly LocaleSlotData<TView>? _english;
     private readonly string _cldrVersion;
     private readonly int _slotCount;
     private readonly int _localeCount;
@@ -38,6 +39,7 @@ internal sealed class LocaleSlotData<TView> where TView : class
     /// <param name="magic">The resource's four-character signature.</param>
     /// <param name="openResource">Opens a seekable stream over the resource; called once for the index and once per block inflated.</param>
     /// <param name="patterns">The date and time data whose locales and parents the resource follows.</param>
+    /// <param name="english">The data with English and the root, for a resource that holds the other languages.</param>
     /// <param name="cldrVersion">The CLDR version the generated code was written from.</param>
     /// <param name="slotCount">How many slots the generated code says each locale has.</param>
     /// <param name="localeCount">How many locales the generated code says the resource has.</param>
@@ -50,6 +52,7 @@ internal sealed class LocaleSlotData<TView> where TView : class
         string magic,
         Func<Stream> openResource,
         DateTimePatternData patterns,
+        LocaleSlotData<TView>? english,
         string cldrVersion,
         int slotCount,
         int localeCount,
@@ -60,6 +63,7 @@ internal sealed class LocaleSlotData<TView> where TView : class
         _magic = magic;
         _openResource = openResource;
         _patterns = patterns;
+        _english = english;
         _cldrVersion = cldrVersion;
         _slotCount = slotCount;
         _localeCount = localeCount;
@@ -67,16 +71,22 @@ internal sealed class LocaleSlotData<TView> where TView : class
     }
 
     /// <summary>
-    /// The view of the CLDR locale that serves the BCP 47 tag <paramref name="locale"/> (<see cref="DateTimePatternData.ResolveLocale"/>).
+    /// The view of the CLDR locale that serves the BCP 47 tag <paramref name="locale"/> (<see cref="DateTimePatternData.ResolveDataLocale"/>).
     /// </summary>
     internal TView GetView(string locale)
     {
         var index = GetIndex();
-        return GetLevel(index, index.Ordinals[_patterns.ResolveLocale(locale)]).View;
+        return GetLevel(index, index.Ordinals[_patterns.ResolveDataLocale(locale)]).View;
     }
 
     private Level GetLevel(Index index, int ordinal)
     {
+        if (_english is not null && index.Blocks[index.LocaleBlocks[ordinal]].RawLength == 0)
+        {
+            // The resource names every locale, and leaves the block of a language that another one holds empty.
+            return _english.GetLevel(_english.GetIndex(), ordinal);
+        }
+
         ref var slot = ref index.Levels[ordinal];
         var level = Volatile.Read(ref slot);
         if (level is not null)
@@ -179,13 +189,13 @@ internal sealed class LocaleSlotData<TView> where TView : class
             {
                 if (stream.ReadByte() != _magic[i])
                 {
-                    Throw.InvalidOperationException($"The embedded {_description} data has an unknown format.");
+                    ThrowMismatch();
                 }
             }
 
             if (stream.ReadByte() != FormatVersion)
             {
-                Throw.InvalidOperationException($"The embedded {_description} data has an unknown format.");
+                ThrowMismatch();
             }
 
             rawLength = ReadVarint(stream);
@@ -224,9 +234,9 @@ internal sealed class LocaleSlotData<TView> where TView : class
             var blockCompressedLength = reader.ReadVarint();
             var blockRawLength = reader.ReadVarint();
             var localeCount = reader.ReadVarint();
-            if (first + localeCount > localeIds.Count || !string.Equals(LanguageOf(localeIds[first]), language, StringComparison.Ordinal))
+            if (first + localeCount > localeIds.Count || !string.Equals(DateTimePatternData.LanguageOf(localeIds[first]), language, StringComparison.Ordinal))
             {
-                Throw.InvalidOperationException($"The embedded {_description} data does not follow DateTimePatterns.bin's locales; regenerate both with tools/cldr-dates.");
+                ThrowMismatch();
             }
 
             blocks[block] = new BlockEntry(offset, blockCompressedLength, blockRawLength, first, localeCount);
@@ -244,12 +254,6 @@ internal sealed class LocaleSlotData<TView> where TView : class
         }
 
         return new Index(createView, blocks, localeIds, localeBlocks);
-    }
-
-    private static string LanguageOf(string locale)
-    {
-        var dash = locale.IndexOf('-');
-        return dash < 0 ? locale : locale.Substring(0, dash);
     }
 
     private byte[] Inflate(long offset, int compressedLength, int rawLength)
@@ -305,7 +309,7 @@ internal sealed class LocaleSlotData<TView> where TView : class
     private void ThrowTruncated() => Throw.InvalidOperationException($"The embedded {_description} data is truncated.");
 
     private void ThrowMismatch()
-        => Throw.InvalidOperationException($"The embedded {_description} data does not match {_owner}.Data.cs; regenerate both with tools/cldr-dates.");
+        => CldrDataSet.ThrowMismatch(_description, _owner);
 
     /// <summary>A locale's resolved slots and the view built over them.</summary>
     private sealed class Level

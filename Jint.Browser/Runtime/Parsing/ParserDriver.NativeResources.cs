@@ -6,6 +6,9 @@ using Jint.HtmlParser.Css.Values;
 
 namespace Jint.Browser.Runtime.Parsing;
 
+// Which resources a document needs, found from native mutation records. A record arrives in the middle of a tree
+// change, so the callback only queues it; a drain reads the tree, fetches and runs script once the change is over.
+// The document watch leaves out ordinary text, so that parsing costs nothing here.
 internal sealed partial class ParserDriver
 {
     private readonly ConditionalWeakTable<Node, ResourceWatch> _resourceWatches = new();

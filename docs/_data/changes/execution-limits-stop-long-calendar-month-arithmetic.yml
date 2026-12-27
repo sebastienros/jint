@@ -1,5 +1,5 @@
 page: limits
 kind: fix
 title: "Long calendar month arithmetic no longer escapes execution limits"
-also: "the next 4.x"
+also: "4.19.0"
 refs: [3511, 3515]

@@ -10,20 +10,17 @@ namespace Jint.Native.Intl.Data;
 /// </summary>
 internal sealed partial class CurrencyNameData
 {
-    private const string ResourceName = "Jint.Native.Intl.Data.CurrencyNames.bin";
-
     /// <summary>CLDR's plural categories, in the resource's order.</summary>
     private static readonly string[] Categories = ["zero", "one", "two", "few", "many", "other"];
-
-    internal static readonly CurrencyNameData Shared = new(OpenEmbeddedResource, DateTimePatternData.Shared);
 
     private readonly LocaleSlotData<CurrencyLocale> _data;
 
     /// <param name="openResource">Opens a seekable stream over the resource; called once for the index and once per block inflated.</param>
     /// <param name="patterns">The date and time data whose locales and parents this data follows.</param>
-    internal CurrencyNameData(Func<Stream> openResource, DateTimePatternData patterns)
+    /// <param name="english">The data with English and the root, for a resource that holds the other languages.</param>
+    internal CurrencyNameData(Func<Stream> openResource, DateTimePatternData patterns, CurrencyNameData? english = null)
     {
-        _data = new LocaleSlotData<CurrencyLocale>("currency name", nameof(CurrencyNameData), "JCUR", openResource, patterns, CldrVersion, SlotCount, LocaleCount, static slotNames =>
+        _data = new LocaleSlotData<CurrencyLocale>("currency name", nameof(CurrencyNameData), "JCUR", openResource, patterns, english?._data, CldrVersion, SlotCount, LocaleCount, static slotNames =>
         {
             CheckLayout(slotNames);
             return slots => new CurrencyLocale(slotNames, slots);
@@ -53,13 +50,6 @@ internal sealed partial class CurrencyNameData
         {
             Throw.InvalidOperationException("The embedded currency name data has a layout CurrencyNameData does not read; update both together.");
         }
-    }
-
-    private static Stream OpenEmbeddedResource()
-    {
-        // As DateTimePatternData's: a constant name on the declaring type's own assembly, which trimming and Native AOT keep.
-        return typeof(CurrencyNameData).Assembly.GetManifestResourceStream(ResourceName)
-               ?? throw new InvalidOperationException("Could not load the embedded Intl currency name data.");
     }
 
     /// <summary>One locale's currencies, resolved through its CLDR parents.</summary>

@@ -9,7 +9,6 @@
     <EnableNUnitRunner>true</EnableNUnitRunner>
     <NoWarn>$(NoWarn);CS8002</NoWarn>
     <GeneratedTestSuiteDir>Generated</GeneratedTestSuiteDir>
-    <ICU4NSuppressNuGetBuildTasksPackVersionWarnings>true</ICU4NSuppressNuGetBuildTasksPackVersionWarnings>
     <SettingsFile>Test262Harness.settings.json</SettingsFile>
     <SettingsHashFile>$(GeneratedTestSuiteDir)\.settings.hash</SettingsHashFile>
   </PropertyGroup>
@@ -30,14 +29,13 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Jint\Jint.csproj" />
+    <ProjectReference Include="..\Jint.Localization\Jint.Localization.csproj" />
   </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Acornima.Extras" />
     <PackageReference Include="GitHubActionsTestLogger" />
-    <PackageReference Include="ICU4N" />
     <PackageReference Include="Newtonsoft.Json" />
-    <PackageReference Include="NodaTime" />
     <PackageReference Include="NUnit" />
     <PackageReference Include="NUnit3TestAdapter" />
     <PackageReference Include="Test262Harness" />

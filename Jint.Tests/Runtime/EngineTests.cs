@@ -1889,7 +1889,7 @@ var prep = function (fn) { fn(); };
         var PDT = _pacificTimeZone;
         var FR = new CultureInfo("fr-FR");
 
-        var engine = new Engine(options => { options.TimeZone = PDT; options.Culture = FR; })
+        var engine = EveryLanguage.NewEngine(options => { options.TimeZone = PDT; options.Culture = FR; })
                 .SetValue("log", new Action<object>(Console.WriteLine))
                 .SetValue("assert", new Action<bool>(static value => value.Should().BeTrue()))
                 .SetValue("equal", new Action<object, object>(static (expected, actual) =>
@@ -1937,7 +1937,7 @@ var prep = function (fn) { fn(); };
         var PDT = _pacificTimeZone;
         var FR = new CultureInfo("fr-FR");
 
-        new Engine(options => { options.TimeZone = PDT; options.Culture = FR; })
+        EveryLanguage.NewEngine(options => { options.TimeZone = PDT; options.Culture = FR; })
             .SetValue("log", new Action<object>(Console.WriteLine))
             .SetValue("assert", new Action<bool>(static value => value.Should().BeTrue()))
             .SetValue("equal", new Action<object, object>(static (expected, actual) =>
@@ -1994,7 +1994,7 @@ var prep = function (fn) { fn(); };
         var PDT = _pacificTimeZone;
         var FR = new CultureInfo("fr-FR");
 
-        var engine = new Engine(options => { options.TimeZone = PDT; options.Culture = FR; })
+        var engine = EveryLanguage.NewEngine(options => { options.TimeZone = PDT; options.Culture = FR; })
             .SetValue("log", new Action<object>(Console.WriteLine))
             .SetValue("assert", new Action<bool>(static value => value.Should().BeTrue()))
             .SetValue("equal", new Action<object, object>(static (expected, actual) =>

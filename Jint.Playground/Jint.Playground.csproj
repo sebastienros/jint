@@ -25,6 +25,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Jint/Jint.csproj" />
+    <ProjectReference Include="../Jint.Localization/Jint.Localization.csproj" />
     <!-- The playground exposes no CLR interop, so the reflection-based interop is trimmed away, as in
          Jint.TrimmedExample; it also keeps the trim analysis clean under TreatWarningsAsErrors. -->
     <RuntimeHostConfigurationOption Include="Jint.Runtime.Interop.ReflectionEnabled" Value="false" Trim="true" />

@@ -1,4 +1,4 @@
-using System.Runtime.CompilerServices;
+using Jint.Collections;
 using Jint.Native.Object;
 using Jint.Runtime;
 
@@ -6,11 +6,10 @@ namespace Jint.Native;
 
 internal sealed class JsWeakMap : ObjectInstance
 {
-    private readonly ConditionalWeakTable<JsValue, JsValue> _table;
+    private readonly InvertedWeakTable<JsValue> _table = new();
 
     public JsWeakMap(Engine engine) : base(engine)
     {
-        _table = new ConditionalWeakTable<JsValue, JsValue>();
     }
 
     internal bool WeakMapHas(JsValue key)
@@ -30,12 +29,7 @@ internal sealed class JsWeakMap : ObjectInstance
             Throw.TypeError(_engine.Realm, "WeakMap key must be an object, got " + key);
         }
 
-#if SUPPORTS_WEAK_TABLE_ADD_OR_UPDATE
-        _table.AddOrUpdate(key, value);
-#else
-        _table.Remove(key);
-        _table.Add(key, value);
-#endif
+        _table.Set(key, value);
     }
 
     internal JsValue WeakMapGet(JsValue key)
@@ -55,7 +49,7 @@ internal sealed class JsWeakMap : ObjectInstance
             return temp;
         }
 
-        _table.Add(key, value);
+        _table.Set(key, value);
         return value;
     }
 
@@ -69,12 +63,7 @@ internal sealed class JsWeakMap : ObjectInstance
         var value = callbackfn.Call(Undefined, key);
 
         // NOTE: The Map may have been modified during execution of callback.
-        if (_table.TryGetValue(key, out _))
-        {
-            _table.Remove(key);
-        }
-
-        _table.Add(key, value);
+        _table.Set(key, value);
         return value;
     }
 }

@@ -1,4 +1,5 @@
 using Jint.Native;
+using Jint.Native.Symbol;
 using Jint.Runtime;
 using Jint.Runtime.Interop;
 using Jint.Runtime.Modules;
@@ -159,6 +160,111 @@ public class HostErrorDisclosureTests
         var exception = Invoking(() => catching.Evaluate(call)).Should().Throw<JavaScriptException>().Which;
         JintException.TryGetClrException(exception, out var original).Should().BeTrue();
         original!.Message.Should().Be(message);
+    }
+
+    private static string CaughtError(Engine engine, string call)
+        => engine.Evaluate($"try {{ {call}; 'no error' }} catch (e) {{ [e instanceof TypeError, e.name, e.message].join() }}").AsString();
+
+    // The same kind of error as above, but raised by a function of Jint itself: it quotes nothing of the host, so script reads
+    // it as it does without the option.
+    [TestCase("new Intl.NumberFormat('en').format(Symbol())", "Cannot convert a Symbol value to a number")]
+    [TestCase("new Intl.DateTimeFormat('en').format(Symbol())", "Cannot convert a Symbol value to a number")]
+    [TestCase("new Intl.Collator('en').compare('a', Symbol())", "Cannot convert a Symbol value to a string")]
+    [TestCase("RegExp.input = Symbol()", "Cannot convert a Symbol value to a string")]
+    [TestCase("importNamespace(Symbol())", "Cannot convert a Symbol value to a string")]
+    [TestCase("require(Symbol())", "Cannot convert a Symbol value to a string")]
+#if NET8_0_OR_GREATER
+    [TestCase("setTimeout(() => {}, Symbol())", "Cannot convert a Symbol value to a number")]
+    [TestCase("URL.revokeObjectURL(Symbol())", "Cannot convert a Symbol value to a string")]
+#endif
+    public void ABuiltInsOwnErrorKeepsItsMessage(string call, string message)
+    {
+        static Engine Create(Action<Options> configure) => new(options =>
+        {
+            options.AllowClr();
+            options.UseModules(new DeferredLoader());
+            options.Modules.RegisterRequire = true;
+#if NET8_0_OR_GREATER
+            options.UseWebApis();
+#endif
+            configure(options);
+        });
+
+        CaughtError(Create(_ => { }), call).Should().Be($"true,TypeError,{message}");
+        CaughtError(Create(options => options.CatchClrExceptions()), call).Should().Be($"true,TypeError,{message}");
+    }
+
+    private sealed class ConvertingFunction(Engine engine) : HostFunction(engine, "hostFunction")
+    {
+        protected override JsValue Invoke(JsValue thisObject, JsValue[] arguments) => TypeConverter.ToNumber(JsSymbol());
+    }
+
+    private sealed class ConvertingHost : List<int>, IDisposable
+    {
+        public void Dispose() => TypeConverter.ToNumber(JsSymbol());
+    }
+
+    private sealed class ConvertingLoader : IModuleLoader
+    {
+        public ResolvedSpecifier Resolve(string? referencingModuleLocation, ModuleRequest moduleRequest)
+        {
+            if (moduleRequest.Specifier == "refused")
+            {
+                TypeConverter.ToNumber(JsSymbol());
+            }
+
+            return new(moduleRequest, moduleRequest.Specifier, Uri: null, SpecifierType.Bare);
+        }
+
+        public ModuleRecord LoadModule(Engine engine, ResolvedSpecifier resolved)
+        {
+            TypeConverter.ToNumber(JsSymbol());
+            throw new InvalidOperationException("The conversion must fail first.");
+        }
+    }
+
+    private static JsValue JsSymbol() => GlobalSymbolRegistry.Iterator;
+
+    private static readonly JsObjectShape _convertingShape = new JsObjectShape.Builder()
+        .Method("shapeMethod", (_, _) => TypeConverter.ToNumber(JsSymbol()))
+        .Build();
+
+    // Every way a host gives script a function that raises such an error itself, called by the script and by a built-in.
+    [TestCase("clrFunction()")]
+    [TestCase("hostFunction()")]
+    [TestCase("shape.shapeMethod()")]
+    [TestCase("exported()")]
+    [TestCase("disposable[Symbol.dispose]()")]
+    [TestCase("new Intl.NumberFormat('en').format({ valueOf: clrFunction })")]
+    [TestCase("new Intl.NumberFormat('en').format({ valueOf: hostFunction })")]
+    [TestCase("new Intl.NumberFormat('en').format({ valueOf: delegate })")]
+    [TestCase("new Intl.Collator('en').compare({ toString: clrFunction }, 'a')")]
+    [TestCase("require('refused')")]
+    [TestCase("require('module')")]
+    public void AHostFunctionsErrorStaysHiddenInsideABuiltInToo(string call)
+    {
+        const string Message = "Cannot convert a Symbol value to a number";
+
+        static Engine Create(Action<Options> configure)
+        {
+            var engine = new Engine(options =>
+            {
+                options.UseModules(new ConvertingLoader());
+                options.Modules.RegisterRequire = true;
+                configure(options);
+            });
+            engine.SetValue("clrFunction", new ClrFunction(engine, "clrFunction", (_, _) => TypeConverter.ToNumber(JsSymbol())));
+            engine.SetValue("hostFunction", new ConvertingFunction(engine));
+            engine.SetValue("delegate", new Func<double>(() => TypeConverter.ToNumber(JsSymbol())));
+            engine.SetValue("shape", _convertingShape.Instantiate(engine));
+            engine.SetValue("disposable", new ConvertingHost());
+            engine.Modules.Add("host", builder => builder.ExportFunction("exported", () => TypeConverter.ToNumber(JsSymbol())));
+            engine.SetValue("exported", engine.Modules.Import("host").Get("exported"));
+            return engine;
+        }
+
+        CaughtError(Create(options => options.CatchClrExceptions()), call).Should().StartWith("true,TypeError,").And.NotContain(Message);
+        CaughtError(Create(options => options.CatchClrExceptions().ExposeDetailedErrors()), call).Should().Be($"true,TypeError,{Message}");
     }
 
     [Test]

@@ -601,7 +601,7 @@ file sealed class HebrewByDefault : DefaultCldrProvider
 }
 
 /// <summary>The same host, answering the calendar list too, so the two readers agree.</summary>
-file sealed class HebrewByDefaultAndFirst : DefaultCldrProvider
+file sealed class HebrewByDefaultAndFirst() : DefaultCldrProvider(new Options().UseLocalization().Intl.CldrProvider)
 {
     public override string? GetDefaultCalendar(string locale) => "hebrew";
 

@@ -164,11 +164,8 @@ internal sealed class JsBeforeUnloadEvent : JsEvent
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>The interface is constructible and nothing dispatches one.</b> HTML's drag-and-drop processing model
-/// needs a pointer that can be held down across a document, and this browser has none — <c>Events/AGENTS.md</c>
-/// names every algorithm point that fires an event, and no drag is among them. What a page can do is what the
-/// corpus tests: construct one from its dictionary and dispatch it itself, which is exactly how every drag-and-drop
-/// test suite and every library's own synthetic drag works.
+/// <c>InputDispatcher.Drag</c> dispatches one when the mouse drags a draggable element. A page can also construct
+/// one from its dictionary and dispatch it itself, which is how a library's own synthetic drag works.
 /// </para>
 /// <para>
 /// <b><c>dataTransfer</c> is a real <c>DataTransfer</c>, not a stand-in.</b> The drag data store is already

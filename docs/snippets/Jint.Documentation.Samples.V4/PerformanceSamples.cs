@@ -73,10 +73,10 @@ public static class PerformanceSamples
         #region docs:v4-culture
 
         var engine = new Engine(options => options
-            .Culture(CultureInfo.GetCultureInfo("de-DE"))
+            .Culture(CultureInfo.GetCultureInfo("en-GB"))
             .LocalTimeZone(TimeZoneInfo.Utc));
 
-        string number = engine.Evaluate("(1234.5).toLocaleString()").AsString(); // 1.234,5
+        string number = engine.Evaluate("(1234.5).toLocaleString()").AsString(); // 1,234.5
         string date = engine.Evaluate("new Date(0).toString()").AsString(); // Thu Jan 01 1970 00:00:00 GMT+0000 …
 
         #endregion

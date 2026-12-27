@@ -1,7 +1,7 @@
 page: intl
 kind: change
 title: "`ICldrProvider` gains `GetDefaultCalendar`, `GetHourCycles` and `GetCalendars`"
-v4: "This data came from .NET; an `ICldrProvider` could not supply it."
+v4: "The interface does not have them. From 4.20, `DefaultCldrProvider` does."
 v5: "All three members are required. Null means the embedded table, but gregory for `GetDefaultCalendar`."
 todo: "Derive from `DefaultCldrProvider`, which is no longer sealed, or call `DefaultCldrProvider.Instance` in the new members."
 must: true

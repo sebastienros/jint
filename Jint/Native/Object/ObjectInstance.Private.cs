@@ -8,10 +8,10 @@ namespace Jint.Native.Object;
 public partial class ObjectInstance
 {
     // [[PrivateElements]] of a plain object — every class instance — is a packed array on the JsObject itself;
-    // any other receiver (a base constructor may return an array, a function, a proxy...) keeps it off-object
-    // in Engine._privateElementStore, a weak table keyed by the object, so the reference does not cost 8 bytes
-    // on every ObjectInstance. Elements are found by PrivateName identity, which is what the specification's
-    // PrivateElementFind compares, so a short reference scan replaces a hash lookup.
+    // any other receiver (a base constructor may return an array, a function, a proxy...) keeps it in its
+    // SymbolDictionary, so the reference does not cost 8 bytes on every ObjectInstance. Elements are found by
+    // PrivateName identity, which is what the specification's PrivateElementFind compares, so a short reference
+    // scan replaces a hash lookup.
 
     /// <summary>
     /// https://tc39.es/ecma262/#sec-initializeinstanceelements
@@ -193,7 +193,7 @@ public partial class ObjectInstance
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal PrivateElement? PrivateElementFind(PrivateName property)
     {
-        var elements = this is JsObject plain ? plain._privateElements : StoredPrivateElements();
+        var elements = this is JsObject plain ? plain._privateElements : _symbols?.PrivateElements;
         if (elements is not null)
         {
             for (var i = 0; i < elements.Length; i++)
@@ -214,38 +214,25 @@ public partial class ObjectInstance
         return null;
     }
 
-    private PrivateElement[]? StoredPrivateElements()
-    {
-        var store = _engine._privateElementStore;
-        return store is not null && store.TryGetValue(this, out var holder) ? holder.Elements : null;
-    }
-
     /// <summary>Appends to [[PrivateElements]]; the caller has checked the name is not already present.</summary>
     private void AddPrivateElement(PrivateElement element)
     {
         if (this is JsObject plain)
         {
-            plain._privateElements = PrivateElementHolder.Append(plain._privateElements, element);
+            AppendPrivateElement(ref plain._privateElements, element);
             return;
         }
 
-        var store = _engine._privateElementStore ??= new();
-        var holder = store.GetOrCreateValue(this);
-        holder.Elements = PrivateElementHolder.Append(holder.Elements, element);
+        AppendPrivateElement(ref (_symbols ??= new SymbolDictionary()).PrivateElements, element);
     }
-}
-
-/// <summary>The weak table's value for a receiver that is not a <see cref="JsObject"/>.</summary>
-internal sealed class PrivateElementHolder
-{
-    public PrivateElement[]? Elements;
 
     /// <summary>Appends <paramref name="element"/> to a packed list, growing it when full.</summary>
-    internal static PrivateElement[] Append(PrivateElement[]? elements, PrivateElement element)
+    private static void AppendPrivateElement(ref PrivateElement[]? elements, PrivateElement element)
     {
         if (elements is null)
         {
-            return [element, null!, null!, null!];
+            elements = [element, null!, null!, null!];
+            return;
         }
 
         var count = 0;
@@ -260,7 +247,6 @@ internal sealed class PrivateElementHolder
         }
 
         elements[count] = element;
-        return elements;
     }
 }
 

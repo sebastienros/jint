@@ -62,7 +62,7 @@ internal sealed partial class RegExpPrototype : Prototype
         ObjectPrototype objectPrototype) : base(engine, realm)
     {
         _defaultExec = Exec;
-        _execFunction = new ClrFunction(engine, "exec", _defaultExec, 1, PropertyFlag.Configurable);
+        _execFunction = ClrFunction.CreateBuiltIn(engine, "exec", _defaultExec, 1, PropertyFlag.Configurable);
         _constructor = constructor;
         _prototype = objectPrototype;
     }
@@ -1401,7 +1401,7 @@ internal sealed partial class RegExpPrototype : Prototype
     internal bool CanSplitOnOwnMatcher(JsRegExp rx)
     {
         return rx.Properties is null
-               && rx._symbols is null
+               && !rx.HasSymbolProperties
                && ReferenceEquals(rx.Prototype, this)
                && !rx.UsesDotNetEngine
                // The splitter step 10 builds is allocated by this realm's %RegExp% itself, so its matches update

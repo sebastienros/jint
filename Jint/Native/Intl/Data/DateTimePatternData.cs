@@ -25,7 +25,7 @@ namespace Jint.Native.Intl.Data;
 /// <c>hi-Latn</c> from <c>en-IN</c>). Nothing else is read.
 /// </para>
 /// <para>
-/// One <see cref="Shared"/> instance serves every engine in the process. The index, each block's records and each
+/// One instance serves every engine that uses its <see cref="CldrDataSet"/>. The index, each block's records and each
 /// locale's <see cref="DateTimePatternLocale"/> are published with <see cref="Interlocked.CompareExchange{T}(ref T, T, T)"/>:
 /// two engines asking for the same language at once may both inflate it, and both then use whichever was published
 /// first. Everything published is immutable.
@@ -38,18 +38,18 @@ internal sealed partial class DateTimePatternData
     /// </summary>
     internal const string Root = "und";
 
-    private const string ResourceName = "Jint.Native.Intl.Data.DateTimePatterns.bin";
     private const byte FormatVersion = 2;
 
-    internal static readonly DateTimePatternData Shared = new(OpenEmbeddedResource);
-
     private readonly Func<Stream> _openResource;
+    private readonly DateTimePatternData? _english;
     private Index? _index;
 
     /// <param name="openResource">Opens a seekable stream over the resource; called once for the index and once per block inflated.</param>
-    internal DateTimePatternData(Func<Stream> openResource)
+    /// <param name="english">The data with English and the root, for a resource that holds the other languages.</param>
+    internal DateTimePatternData(Func<Stream> openResource, DateTimePatternData? english = null)
     {
         _openResource = openResource;
+        _english = english;
     }
 
     /// <summary>
@@ -58,17 +58,45 @@ internal sealed partial class DateTimePatternData
     internal IReadOnlyList<string> Locales => GetIndex().LocaleIds;
 
     /// <summary>
-    /// The data for the CLDR locale that serves <paramref name="locale"/>; see <see cref="ResolveLocale"/>.
+    /// The data for the CLDR locale that serves <paramref name="locale"/>; see <see cref="ResolveDataLocale"/>.
     /// </summary>
     internal DateTimePatternLocale GetLocale(string locale)
     {
         var index = GetIndex();
-        return GetView(index, index.Ordinals[ResolveLocale(locale)]);
+        return GetView(index, index.Ordinals[ResolveDataLocale(locale)]);
     }
 
     /// <summary>
-    /// The CLDR locale whose data serves the BCP 47 tag <paramref name="locale"/>: the tag itself if the data carries
-    /// it, and otherwise the nearest locale that stands in for it, or <see cref="Root"/>.
+    /// The CLDR locale whose values are written for the BCP 47 tag <paramref name="locale"/>: <see cref="ResolveLocale"/>'s, or
+    /// English where nothing holds the values of that. Script never sees the second case, because a formatter negotiates against
+    /// <see cref="CldrDataSet.AvailableLocales"/> first; a host that calls a provider itself does.
+    /// </summary>
+    internal string ResolveDataLocale(string locale)
+    {
+        var id = ResolveLocale(locale);
+        return HasValues(id) ? id : "en";
+    }
+
+    /// <summary>
+    /// Whether a text can be written with the values of <paramref name="locale"/>, a locale CLDR names. English alone has those of
+    /// its own locales, and with the other languages beside it there are those of every locale.
+    /// </summary>
+    internal bool HasValues(string locale)
+        => _english is not null || string.Equals(LanguageOf(locale), "en", StringComparison.Ordinal);
+
+    /// <summary>
+    /// The language subtag of <paramref name="locale"/>, a name CLDR uses.
+    /// </summary>
+    internal static string LanguageOf(string locale)
+    {
+        var dash = locale.IndexOf('-');
+        return dash < 0 ? locale : locale.Substring(0, dash);
+    }
+
+    /// <summary>
+    /// The CLDR locale that serves the BCP 47 tag <paramref name="locale"/>, whether its values are here or not
+    /// (<see cref="ResolveDataLocale"/>): the tag itself if the data names it, and otherwise the nearest locale that stands in
+    /// for it, or <see cref="Root"/>.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -169,7 +197,7 @@ internal sealed partial class DateTimePatternData
         {
             if (string.Equals(index.Blocks[block].Language, language, StringComparison.Ordinal))
             {
-                return Volatile.Read(ref index.BlockRecords[block]) is not null;
+                return Volatile.Read(ref index.BlockRecords[block]) is not null || _english?.IsLanguageInflated(language) == true;
             }
         }
 
@@ -199,6 +227,11 @@ internal sealed partial class DateTimePatternData
 
     private DateTimePatternLocale GetView(Index index, int ordinal)
     {
+        if (_english is not null && !index.Holds(ordinal))
+        {
+            return _english.GetView(_english.GetIndex(), ordinal);
+        }
+
         var view = Volatile.Read(ref index.Views[ordinal]);
         if (view is not null)
         {
@@ -326,7 +359,7 @@ internal sealed partial class DateTimePatternData
         {
             if (stream.ReadByte() != 'J' || stream.ReadByte() != 'D' || stream.ReadByte() != 'T' || stream.ReadByte() != 'P' || stream.ReadByte() != FormatVersion)
             {
-                Throw.InvalidOperationException("The embedded date/time pattern data has an unknown format.");
+                CldrDataSet.ThrowMismatch("date/time pattern", nameof(DateTimePatternData));
             }
 
             rawLength = ReadVarint(stream);
@@ -337,7 +370,7 @@ internal sealed partial class DateTimePatternData
         var reader = new ByteReader(Inflate(indexStart, compressedLength, rawLength));
         if (!string.Equals(reader.ReadString(), CldrVersion, StringComparison.Ordinal))
         {
-            Throw.InvalidOperationException("The embedded date/time pattern data does not match DateTimePatternData.Data.cs; regenerate both with tools/cldr-dates.");
+            CldrDataSet.ThrowMismatch("date/time pattern", nameof(DateTimePatternData));
         }
 
         var slotNames = new string[reader.ReadVarint()];
@@ -374,9 +407,9 @@ internal sealed partial class DateTimePatternData
             parents.Add(reader.ReadString(), reader.ReadString());
         }
 
-        if (!reader.AtEnd || localeIds.Count != LocaleCount)
+        if (!reader.AtEnd || localeIds.Count != LocaleCount || _english?.GetIndex().LocaleIds.AsSpan().SequenceEqual(localeIds.ToArray()) == false)
         {
-            Throw.InvalidOperationException("The embedded date/time pattern data does not match DateTimePatternData.Data.cs; regenerate both with tools/cldr-dates.");
+            CldrDataSet.ThrowMismatch("date/time pattern", nameof(DateTimePatternData));
         }
 
         return new Index(blocks, localeIds.ToArray(), localeBlocks.ToArray(), parents);
@@ -404,7 +437,7 @@ internal sealed partial class DateTimePatternData
             || !string.Equals(slotNames[DateTimePatternLocale.FlexibleDayPeriodsStart], "dayPeriods/format/abbreviated/noon", StringComparison.Ordinal)
             || !string.Equals(slotNames[DateTimePatternLocale.DayPeriodRulesSlot], "supplemental/dayPeriodRuleSet", StringComparison.Ordinal))
         {
-            Throw.InvalidOperationException("The embedded date/time pattern data has a slot layout DateTimePatternLocale does not read; update both together.");
+            CldrDataSet.ThrowMismatch("date/time pattern", nameof(DateTimePatternLocale));
         }
     }
 
@@ -454,14 +487,6 @@ internal sealed partial class DateTimePatternData
 
         Throw.InvalidOperationException("The embedded date/time pattern data is corrupt.");
         return 0;
-    }
-
-    private static Stream OpenEmbeddedResource()
-    {
-        // A constant name looked up on the declaring type's own assembly: nothing here depends on metadata a trimmer
-        // could remove, and trimming and Native AOT keep an assembly's manifest resources.
-        return typeof(DateTimePatternData).Assembly.GetManifestResourceStream(ResourceName)
-               ?? throw new InvalidOperationException("Could not load the embedded Intl date/time pattern data.");
     }
 
     [StructLayout(LayoutKind.Auto)]
@@ -527,6 +552,12 @@ internal sealed partial class DateTimePatternData
         /// Each locale's resolved data, published once it is built.
         /// </summary>
         internal readonly DateTimePatternLocale?[] Views;
+
+        /// <summary>
+        /// Whether the resource holds the locale's values. It names every locale, and one whose language another resource holds
+        /// is in a block of no bytes.
+        /// </summary>
+        internal bool Holds(int ordinal) => Blocks[LocaleBlocks[ordinal]].RawLength > 0;
 
         /// <summary>
         /// Looks a tag up case-insensitively and answers the locale as the data names it.

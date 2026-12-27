@@ -27,7 +27,7 @@ public class IntlNumberingSystemTests
     [Test]
     public void EveryFormatterResolvesTheLocalesOwnNumberingSystem()
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
 
         foreach (var formatter in Formatters)
         {
@@ -49,7 +49,7 @@ public class IntlNumberingSystemTests
     [Test]
     public void TheLocaleDefaultIsWrittenAndNotOnlyReported()
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
 
         // the digits, not the separators: which separator ar-EG groups with is .NET's answer and differs
         // between .NET Framework and modern .NET, while the ten digits do not
@@ -67,7 +67,7 @@ public class IntlNumberingSystemTests
     [Test]
     public void TheUnicodeExtensionWinsOverTheLocaleDefault()
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
 
         foreach (var formatter in Formatters)
         {
@@ -91,7 +91,7 @@ public class IntlNumberingSystemTests
     [Test]
     public void TheNumberingSystemOptionWinsOverTheLocaleDefault()
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
 
         foreach (var formatter in Formatters)
         {
@@ -115,7 +115,7 @@ public class IntlNumberingSystemTests
     [Test]
     public void AWellFormedButUnusableRequestFallsBackToTheLocaleDefault()
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
 
         foreach (var formatter in Formatters)
         {
@@ -133,7 +133,7 @@ public class IntlNumberingSystemTests
     [Test]
     public void TheLocaleDefaultDoesNotAppearInTheResolvedLocale()
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
 
         foreach (var formatter in Formatters)
         {
@@ -197,7 +197,7 @@ public class IntlNumberingSystemTests
     [TestCase("sat", "᱑᱙᱗᱐")]
     public void AnEngineLeftAsItIsWritesTheLocalesDigits(string locale, string expected)
     {
-        new Engine().Evaluate($"new Intl.NumberFormat('{locale}', {{ useGrouping: false }}).format(1970)").AsString().Should().Be(expected);
+        EveryLanguage.NewEngine().Evaluate($"new Intl.NumberFormat('{locale}', {{ useGrouping: false }}).format(1970)").AsString().Should().Be(expected);
     }
 
     /// <summary>
@@ -213,7 +213,7 @@ public class IntlNumberingSystemTests
     [Test]
     public void ADatePatternsPunctuationIsNotADecimalSeparator()
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         const string TwentySeventhOfAugust = "new Date(Date.UTC(2026, 7, 27))";
         // 27.08.2026 in Arabic-Indic digits, around the full stops de-DE's own pattern writes. Spelled
         // out because a bidirectional literal is unreadable in a diff and easy to reorder by accident.
@@ -249,7 +249,7 @@ public class IntlNumberingSystemTests
     [Test]
     public void TheSeparatorBeforeAFractionalSecondIsTheNumberingSystems()
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         const string Instant = "new Date(Date.UTC(2026, 7, 27, 1, 2, 3, 456))";
         // 02:03 and 456 in Arabic-Indic digits, around U+066B ARABIC DECIMAL SEPARATOR
         const string Expected = "٠٢:٠٣٫٤٥٦";
@@ -271,7 +271,7 @@ public class IntlNumberingSystemTests
 }
 
 /// <summary>A provider naming a numbering system it has no digits for.</summary>
-file sealed class NamesASystemItCannotWrite : DefaultCldrProvider
+file sealed class NamesASystemItCannotWrite() : DefaultCldrProvider(EveryLanguage.Provider)
 {
     public override string? GetDefaultNumberingSystem(string locale) => "abcdef";
 }

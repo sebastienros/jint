@@ -35,77 +35,92 @@ internal sealed class JintSwitchBlock
 
     public Completion Execute(EvaluationContext context, JsValue input)
     {
-        return Execute(context, input, startIndex: 0, hit: false, defaultCaseIndex: -1, initialValue: JsValue.Undefined);
+        return Execute(context, input, startIndex: 0, hit: false, resumed: null);
     }
 
     public Completion? ExecuteResume(EvaluationContext context, Node suspensionNode)
     {
         var temp = _jintSwitchBlock;
-        var suspendable = context.Engine.ExecutionContext.Suspendable;
-        SwitchBlockSuspendData? suspendData = null;
-        suspendable?.Data.TryGet(this, out suspendData);
         for (var i = 0; i < temp.Length; i++)
         {
             var clause = temp[i];
-            if (clause.TestRange is { } testRange && JintStatement.IsNodeInsideRange(suspensionNode, in testRange))
+            if (!JintStatement.IsNodeInsideRange(suspensionNode, in clause.Range))
             {
-                return Execute(
-                    context,
-                    suspendData?.Input ?? JsValue.Undefined,
-                    i,
-                    hit: false,
-                    defaultCaseIndex: suspendData?.DefaultCaseIndex ?? -1,
-                    initialValue: suspendData?.AccumulatedValue ?? JsValue.Undefined);
+                continue;
             }
 
-            if (JintStatement.IsNodeInsideRange(suspensionNode, in clause.Range))
-            {
-                return Execute(
-                    context,
-                    suspendData?.Input ?? JsValue.Undefined,
-                    i,
-                    hit: true,
-                    defaultCaseIndex: suspendData?.DefaultCaseIndex ?? -1,
-                    initialValue: suspendData?.AccumulatedValue ?? JsValue.Undefined);
-            }
+            // Taken, not only read: an error that leaves the block then leaves nothing for its next evaluation.
+            SwitchBlockSuspendData? resumed = null;
+            context.Engine.ExecutionContext.Suspendable?.Data.TryTake(this, out resumed);
+
+            var suspendedInTest = clause.TestRange is { } testRange && JintStatement.IsNodeInsideRange(suspensionNode, in testRange);
+            return Execute(context, resumed?.Input ?? JsValue.Undefined, i, hit: !suspendedInTest, resumed);
         }
 
         return null;
     }
 
-    private Completion Execute(EvaluationContext context, JsValue input, int startIndex, bool hit, int defaultCaseIndex, JsValue initialValue)
+    private Completion Execute(EvaluationContext context, JsValue input, int startIndex, bool hit, SwitchBlockSuspendData? resumed)
     {
-        var v = initialValue;
+        return _lexicalDeclarations.Declarations.Count == 0
+            ? EvaluateClauses(context, input, startIndex, hit, resumed, blockEnv: null, oldEnv: null)
+            : EvaluateClausesInBlockEnvironment(context, input, startIndex, hit, resumed);
+    }
+
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-switch-statement-runtime-semantics-evaluation
+    /// </summary>
+    private Completion EvaluateClausesInBlockEnvironment(
+        EvaluationContext context,
+        JsValue input,
+        int startIndex,
+        bool hit,
+        SwitchBlockSuspendData? resumed)
+    {
+        var engine = context.Engine;
+        var oldEnv = resumed?.OuterEnvironment ?? engine.ExecutionContext.LexicalEnvironment;
+        var blockEnv = resumed?.BlockEnvironment;
+        if (blockEnv is null)
+        {
+            blockEnv = JintEnvironment.NewDeclarativeEnvironment(engine, oldEnv);
+            JintStatementList.BlockDeclarationInstantiation(blockEnv, _lexicalDeclarations);
+        }
+
+        engine.UpdateLexicalEnvironment(blockEnv);
+        try
+        {
+            return EvaluateClauses(context, input, startIndex, hit, resumed, blockEnv, oldEnv);
+        }
+        finally
+        {
+            // A clause's statements hand a script error back as a completion, but its test throws.
+            engine.UpdateLexicalEnvironment(oldEnv);
+        }
+    }
+
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-runtime-semantics-caseblockevaluation
+    /// </summary>
+    private Completion EvaluateClauses(
+        EvaluationContext context,
+        JsValue input,
+        int startIndex,
+        bool hit,
+        SwitchBlockSuspendData? resumed,
+        DeclarativeEnvironment? blockEnv,
+        Environment? oldEnv)
+    {
+        var v = resumed?.AccumulatedValue ?? JsValue.Undefined;
+        var defaultCaseIndex = resumed?.DefaultCaseIndex ?? -1;
         var l = context.LastSyntaxElement;
 
         var i = startIndex;
-        Environment? oldEnv = null;
         var temp = _jintSwitchBlock;
-        var suspendable = context.Engine.ExecutionContext.Suspendable;
-        SwitchBlockSuspendData? suspendData = null;
-        suspendable?.Data.TryGet(this, out suspendData);
-
-        DeclarativeEnvironment? blockEnv = suspendData?.BlockEnvironment;
 
 start:
         for (; i < temp.Length; i++)
         {
             var clause = temp[i];
-            if (_lexicalDeclarations.Declarations.Count > 0 && oldEnv is null)
-            {
-                oldEnv = suspendData?.OuterEnvironment ?? context.Engine.ExecutionContext.LexicalEnvironment;
-                if (blockEnv is null)
-                {
-                    blockEnv = JintEnvironment.NewDeclarativeEnvironment(context.Engine, oldEnv);
-                    JintStatementList.BlockDeclarationInstantiation(blockEnv, _lexicalDeclarations);
-                }
-
-                if (!ReferenceEquals(context.Engine.ExecutionContext.LexicalEnvironment, blockEnv))
-                {
-                    context.Engine.UpdateLexicalEnvironment(blockEnv);
-                }
-            }
-
             if (!hit)
             {
                 if (clause.Test == null)
@@ -118,29 +133,16 @@ start:
                 if (context.IsSuspended())
                 {
                     SaveSuspendData(context, input, defaultCaseIndex, v, blockEnv, oldEnv);
-                    if (oldEnv is not null)
-                    {
-                        context.Engine.UpdateLexicalEnvironment(oldEnv);
-                    }
-
-                    var suspendedValue = suspendable?.SuspendedValue ?? JsValue.Undefined;
+                    var suspendedValue = context.Engine.ExecutionContext.Suspendable?.SuspendedValue ?? JsValue.Undefined;
                     return new Completion(CompletionType.Return, suspendedValue, clause.Test._expression);
                 }
 
-                if (clauseSelector == input)
+                if (clauseSelector != input)
                 {
-                    hit = true;
-                }
-
-                if (!hit)
-                {
-                    if (oldEnv is not null)
-                    {
-                        context.Engine.UpdateLexicalEnvironment(oldEnv);
-                        oldEnv = null;
-                    }
                     continue;
                 }
+
+                hit = true;
             }
 
             var r = clause.Consequent.Execute(context);
@@ -151,16 +153,6 @@ start:
 
             if (r.Type != CompletionType.Normal)
             {
-                if (oldEnv is not null)
-                {
-                    context.Engine.UpdateLexicalEnvironment(oldEnv);
-                }
-
-                if (!context.IsSuspended())
-                {
-                    suspendable?.Data.Clear(this);
-                }
-
                 return r.UpdateEmpty(v);
             }
 
@@ -177,12 +169,6 @@ start:
             goto start;
         }
 
-        if (oldEnv is not null)
-        {
-            context.Engine.UpdateLexicalEnvironment(oldEnv);
-        }
-
-        context.Engine.ExecutionContext.Suspendable?.Data.Clear(this);
         return new Completion(CompletionType.Normal, v, l);
     }
 

@@ -29,6 +29,7 @@ public sealed partial class Options
     internal static TimeZoneInfo DefaultTimeZone => _defaultTimeZone;
 
     private ITimeSystem? _timeSystem;
+    private ITimeSystem? _createdTimeSystem;
     internal List<EngineConfiguration> _configurations { get; private set; } = new();
 
     /// <summary>
@@ -234,7 +235,7 @@ public sealed partial class Options
     {
         get
         {
-            var timeSystem = _timeSystem;
+            var timeSystem = _timeSystem ?? _createdTimeSystem;
             if (timeSystem is not null)
             {
                 return timeSystem;
@@ -244,13 +245,29 @@ public sealed partial class Options
             // that reading a member of a frozen Options is not a write to it. Interlocked for the same reason
             // Materialize is - Options is documented as shareable between engines being constructed
             // concurrently, and two racing builds must see one clock rather than one each.
-            var created = new DefaultTimeSystem(TimeZone, Culture);
-            return Interlocked.CompareExchange(ref _timeSystem, created, null) ?? created;
+            var created = TimeSystemFactory?.Invoke(TimeZone, Culture) ?? new DefaultTimeSystem(TimeZone, Culture);
+            return Interlocked.CompareExchange(ref _createdTimeSystem, created, null) ?? created;
         }
         set
         {
             ThrowIfReadOnly();
             _timeSystem = value;
+        }
+    }
+
+    /// <summary>
+    /// What makes the default <see cref="TimeSystem"/> in the place of Jint's own, for <c>Jint.Localization</c>. It runs when the
+    /// default is first read, so <see cref="TimeZone"/> and <see cref="Culture"/> can be set after it, and never when the host has
+    /// set a time system.
+    /// </summary>
+    internal Func<TimeZoneInfo, CultureInfo, ITimeSystem>? TimeSystemFactory
+    {
+        get;
+        set
+        {
+            ThrowIfReadOnly();
+            field = value;
+            _createdTimeSystem = null;
         }
     }
 
@@ -610,7 +627,8 @@ public sealed partial class Options
         "Profiling",
 
         // Locale data. Reference-typed providers, not restrictions; which data a second engine gets is the
-        // host's to hand over.
+        // host's to hand over. So a worker writes English and has .NET's time zones until its provider calls
+        // UseLocalization of Jint.Localization, whatever its creator called.
         "Intl",
 
         // Time-zone and calendar data, for the reason above.
@@ -691,15 +709,13 @@ public sealed partial class Options
 
         if (Modules.RegisterRequire)
         {
-            // Node js like loading of modules
-            engine.Realm.GlobalObject.SetProperty("require", new PropertyDescriptor(new ClrFunction(
+            // Node js like loading of modules. The import runs the host's module loader, whose exceptions are redacted as
+            // those of any function of the host; only the conversion of the specifier is the built-in's own step.
+            var import = new ClrFunction(engine, "require", (_, arguments) => engine.Modules.Import(arguments[0].ToString()));
+            engine.Realm.GlobalObject.SetProperty("require", new PropertyDescriptor(ClrFunction.CreateBuiltIn(
                     engine,
                     "require",
-                    (thisObj, arguments) =>
-                    {
-                        var specifier = TypeConverter.ToString(arguments.At(0));
-                        return engine.Modules.Import(specifier);
-                    }),
+                    (_, arguments) => import.Call(JsValue.Undefined, [TypeConverter.ToJsString(arguments.At(0))])),
                 PropertyFlag.AllForbidden));
         }
     }
@@ -728,7 +744,7 @@ public sealed partial class Options
 
         engine.Realm.GlobalObject.SetProperty("System", new PropertyDescriptor(new NamespaceReference(engine, "System", typeResolutionPolicy), PropertyFlag.AllForbidden));
 
-        engine.Realm.GlobalObject.SetProperty("importNamespace", new PropertyDescriptor(new ClrFunction(
+        engine.Realm.GlobalObject.SetProperty("importNamespace", new PropertyDescriptor(ClrFunction.CreateBuiltIn(
                 engine,
                 "importNamespace",
                 (_, arguments) => new NamespaceReference(
@@ -1426,13 +1442,12 @@ public sealed partial class Options
         /// When set to a different value except -1, it can reduce slight performance/stack trace readability drawback. (after hitting the engine's own limit),
         /// When max stack size to be exceeded, Engine throws an exception <see cref="JavaScriptException" />.
         /// Read once, while the engine is being constructed.
-        /// This lane is probed at the call expression only, so a recursion that reaches a function body by
-        /// another route — <c>new</c>, an accessor, a coercion, a Proxy trap — still overflows the native
-        /// stack; <see cref="StackOverflowGuard"/> is the one that covers those, and setting this property
-        /// takes precedence over it. A direct <c>eval</c> counts as a call, as an indirect one always has.
-        /// Native code that a call reaches cannot move to another thread, so a built-in that itself recurses, such as
-        /// <c>JSON.stringify</c> of a deeply nested value, still ends in the <c>RangeError</c> of
-        /// <see cref="StackOverflowGuard"/> when the stack runs low.
+        /// Any script function continues on another thread, however it is reached: a call, <c>new</c>, an accessor, a
+        /// coercion or a Proxy trap. Each counts as a call, and so does <c>eval</c>. Native code cannot move, so a
+        /// built-in that itself recurses, such as <c>JSON.stringify</c> of a deeply nested value, still ends in the
+        /// <c>RangeError</c> of <see cref="StackOverflowGuard"/> when the stack runs low.
+        /// Leave it disabled for script you did not write. The stacks of the threads a recursion continues on count
+        /// toward no limit of the engine.
         /// </remarks>
         public int MaxExecutionStackCount { get; set { ThrowIfReadOnly(); field = value; } } = StackGuard.Disabled;
 
@@ -1463,15 +1478,13 @@ public sealed partial class Options
         /// otherwise decided by the calling thread's stack rather than by
         /// <see cref="Options.ModuleOptions.MaxModuleGraphDepth"/> — and exceeding it ends the process
         /// (sebastienros/jint#3401). With this on, a graph too deep to link raises a <c>RangeError</c> the
-        /// host can catch and leaves the engine usable. That half of the guard is <em>not</em> displaced by
-        /// <see cref="MaxExecutionStackCount"/>: that limit's own probe sits at the call expression, which no
-        /// part of the module pipeline reaches, so there would be nothing in its place.
+        /// host can catch and leaves the engine usable.
         /// </para>
         /// <para>
         /// It is a backstop, not a policy: where <see cref="MaxRecursionDepth"/> is also set that limit fires
-        /// first, and <see cref="MaxExecutionStackCount"/> takes precedence over this flag for function
-        /// entry. Set it to <see langword="false"/> to recover the probe's cost when every script is trusted
-        /// and independently bounded. Read once, while the engine is being constructed.
+        /// first, and where <see cref="MaxExecutionStackCount"/> is, a function continues on another thread before
+        /// this throws for it. Set it to <see langword="false"/> to recover the probe's cost when every script
+        /// is trusted and independently bounded. Read once, while the engine is being constructed.
         /// </para>
         /// </remarks>
         public bool StackOverflowGuard { get; set { ThrowIfReadOnly(); field = value; } } = true;
@@ -1762,14 +1775,31 @@ public sealed partial class Options
     public sealed partial class IntlOptions
     {
         /// <summary>
-        /// CLDR provider for locale data. Defaults to DefaultCldrProvider
-        /// which provides basic English (en-US, en-GB) support.
+        /// Gets or sets the locale data <c>Intl</c> and <c>toLocaleString</c> write with. Defaults to
+        /// <see cref="DefaultCldrProvider.Instance"/>, which has the texts of English alone.
         /// </summary>
         /// <remarks>
-        /// Set this to a custom ICldrProvider implementation (e.g., ICU-based provider)
-        /// to enable full locale support for the Intl API.
+        /// <c>UseLocalization</c> of the package <c>Jint.Localization</c> sets this to the data of every language CLDR has. To
+        /// change single answers, derive from <see cref="DefaultCldrProvider"/>, which can keep the texts of the provider that is
+        /// set here. A provider that does not derive from it has the texts of the one it replaces for what its members do not answer, so
+        /// set it after calling <c>UseLocalization</c>.
         /// </remarks>
-        public ICldrProvider CldrProvider { get; set { ThrowIfReadOnly(); field = value; } } = DefaultCldrProvider.Instance;
+        public ICldrProvider CldrProvider
+        {
+            get;
+            set
+            {
+                ThrowIfReadOnly();
+                field = value;
+                // A provider that does not derive from Jint's has no texts to hand over: it keeps those of the one it replaces.
+                LocaleData = (value as DefaultCldrProvider)?.LocaleData ?? LocaleData;
+            }
+        } = DefaultCldrProvider.Instance;
+
+        /// <summary>
+        /// The texts that belong to <see cref="CldrProvider"/>, kept beside it so that a formatter reads a field.
+        /// </summary>
+        internal Native.Intl.Data.CldrDataSet LocaleData { get; private set; } = DefaultCldrProvider.Instance.LocaleData;
 
         internal IntlOptions Clone() => (IntlOptions) MemberwiseClone();
     }
@@ -1780,24 +1810,22 @@ public sealed partial class Options
     public sealed partial class TemporalOptions
     {
         /// <summary>
-        /// Time zone provider for Temporal operations. Defaults to DefaultTimeZoneProvider
-        /// which uses .NET TimeZoneInfo for basic IANA time zone support.
+        /// Gets or sets the time zones of <c>Temporal</c> and <c>Intl.DateTimeFormat</c>. Defaults to
+        /// <see cref="DefaultTimeZoneProvider.Instance"/>, which reads .NET's <see cref="TimeZoneInfo"/>.
         /// </summary>
         /// <remarks>
-        /// Set this to a custom ITimeZoneProvider implementation (e.g., using TimeZoneConverter or NodaTime)
-        /// for full IANA time zone support and better Windows compatibility.
+        /// .NET's zones leave out much of their history on Windows. <c>UseLocalization</c> of the package <c>Jint.Localization</c>
+        /// sets this to the tz database's zones, and gives <c>Date</c> the same offsets.
         /// </remarks>
         public ITimeZoneProvider TimeZoneProvider { get; set { ThrowIfReadOnly(); field = value; } } = DefaultTimeZoneProvider.Instance;
 
         /// <summary>
         /// Calendar provider for non-ISO calendar arithmetic and field conversion.
-        /// Defaults to <see cref="DefaultCalendarProvider"/> which uses .NET
-        /// <see cref="System.Globalization.Calendar"/> subclasses.
+        /// Defaults to <see cref="DefaultCalendarProvider"/>, the engine's own calendars.
         /// </summary>
         /// <remarks>
-        /// Set this to a custom <see cref="ICalendarProvider"/> implementation
-        /// (e.g. backed by ICU4N or NodaTime) for richer support of islamic-umalqura,
-        /// Persian astronomical, or Chinese/Dangi calendars at extreme dates.
+        /// Set this to a custom <see cref="ICalendarProvider"/> implementation to add a calendar that the
+        /// engine does not have, or to answer for one of its calendars with other data.
         /// </remarks>
         public ICalendarProvider CalendarProvider { get; set { ThrowIfReadOnly(); field = value; } } = DefaultCalendarProvider.Instance;
 

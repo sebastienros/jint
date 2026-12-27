@@ -136,7 +136,7 @@ public class NumberTests
     [TestCase("1.234500001", "es-CL", "1,235")]
     public void ToLocaleString(string parseNumber, string culture, string result)
     {
-        var value = _engine.Evaluate($"({parseNumber}).toLocaleString('{culture}')").AsString();
+        var value = EveryLanguage.NewEngine().Evaluate($"({parseNumber}).toLocaleString('{culture}')").AsString();
         value.Should().Be(result);
     }
 

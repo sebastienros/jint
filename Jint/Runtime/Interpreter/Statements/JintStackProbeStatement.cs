@@ -11,7 +11,7 @@ namespace Jint.Runtime.Interpreter.Statements;
 /// <para>
 /// The statement counterpart of <see cref="JintStackProbeExpression"/>, for the other shape a proxy auto-config file
 /// is made of. Running an <c>else if</c> chain recurses once per arm, and the hoisting walk does not count those arms
-/// against its fixed limit, so the chain has to bound itself. It probes the way a call expression does: with
+/// against its fixed limit, so the chain has to bound itself. It probes the way a function does: with
 /// <c>MaxExecutionStackCount</c> set, a low stack moves the statement to a fresh one; otherwise the backstop throws
 /// a catchable <c>RangeError</c>.
 /// </para>

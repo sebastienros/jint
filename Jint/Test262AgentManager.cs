@@ -35,7 +35,7 @@ internal sealed class Test262AgentManager : IDisposable
         var agent = engine.Realm.Intrinsics.Object.Construct(Arguments.Empty);
 
         // start(scriptSource) - spawn a new agent running the given script
-        agent.DefineOwnPropertyUnchecked("start", new PropertyDescriptor(new ClrFunction(engine, "start",
+        agent.DefineOwnPropertyUnchecked("start", new PropertyDescriptor(ClrFunction.CreateBuiltIn(engine, "start",
             (_, args) =>
             {
                 var scriptSource = args.At(0).AsString();
@@ -44,7 +44,7 @@ internal sealed class Test262AgentManager : IDisposable
             }), true, true, true));
 
         // broadcast(sab) - share SharedArrayBuffer with all agents
-        agent.DefineOwnPropertyUnchecked("broadcast", new PropertyDescriptor(new ClrFunction(engine, "broadcast",
+        agent.DefineOwnPropertyUnchecked("broadcast", new PropertyDescriptor(ClrFunction.CreateBuiltIn(engine, "broadcast",
             (_, args) =>
             {
                 var buffer = args.At(0) switch
@@ -58,7 +58,7 @@ internal sealed class Test262AgentManager : IDisposable
             }), true, true, true));
 
         // getReport() - get a report from the queue (returns null if none)
-        agent.DefineOwnPropertyUnchecked("getReport", new PropertyDescriptor(new ClrFunction(engine, "getReport",
+        agent.DefineOwnPropertyUnchecked("getReport", new PropertyDescriptor(ClrFunction.CreateBuiltIn(engine, "getReport",
             (_, _) =>
             {
                 var report = GetReport();
@@ -66,7 +66,7 @@ internal sealed class Test262AgentManager : IDisposable
             }), true, true, true));
 
         // sleep(ms) - sleep for ms milliseconds
-        agent.DefineOwnPropertyUnchecked("sleep", new PropertyDescriptor(new ClrFunction(engine, "sleep",
+        agent.DefineOwnPropertyUnchecked("sleep", new PropertyDescriptor(ClrFunction.CreateBuiltIn(engine, "sleep",
             (_, args) =>
             {
                 var ms = (int) TypeConverter.ToNumber(args.At(0));
@@ -75,7 +75,7 @@ internal sealed class Test262AgentManager : IDisposable
             }), true, true, true));
 
         // monotonicNow() - high-resolution timestamp in milliseconds
-        agent.DefineOwnPropertyUnchecked("monotonicNow", new PropertyDescriptor(new ClrFunction(engine, "monotonicNow",
+        agent.DefineOwnPropertyUnchecked("monotonicNow", new PropertyDescriptor(ClrFunction.CreateBuiltIn(engine, "monotonicNow",
             (_, _) =>
             {
                 return MonotonicNow();
@@ -204,7 +204,7 @@ internal sealed class Test262AgentManager : IDisposable
                 var agentObj = engine.Realm.Intrinsics.Object.Construct(Arguments.Empty);
 
                 // receiveBroadcast(callback) - wait for broadcast and call callback with SAB
-                agentObj.DefineOwnPropertyUnchecked("receiveBroadcast", new PropertyDescriptor(new ClrFunction(engine, "receiveBroadcast",
+                agentObj.DefineOwnPropertyUnchecked("receiveBroadcast", new PropertyDescriptor(ClrFunction.CreateBuiltIn(engine, "receiveBroadcast",
                     (thisValue, args) =>
                     {
                         var callback = args.At(0);
@@ -213,7 +213,7 @@ internal sealed class Test262AgentManager : IDisposable
                     }), true, true, true));
 
                 // report(value) - send a report back to main thread
-                agentObj.DefineOwnPropertyUnchecked("report", new PropertyDescriptor(new ClrFunction(engine, "report",
+                agentObj.DefineOwnPropertyUnchecked("report", new PropertyDescriptor(ClrFunction.CreateBuiltIn(engine, "report",
                     (_, args) =>
                     {
                         var value = TypeConverter.ToString(args.At(0));
@@ -222,7 +222,7 @@ internal sealed class Test262AgentManager : IDisposable
                     }), true, true, true));
 
                 // sleep(ms) - sleep for ms milliseconds
-                agentObj.DefineOwnPropertyUnchecked("sleep", new PropertyDescriptor(new ClrFunction(engine, "sleep",
+                agentObj.DefineOwnPropertyUnchecked("sleep", new PropertyDescriptor(ClrFunction.CreateBuiltIn(engine, "sleep",
                     (_, args) =>
                     {
                         var ms = (int) TypeConverter.ToNumber(args.At(0));
@@ -231,7 +231,7 @@ internal sealed class Test262AgentManager : IDisposable
                     }), true, true, true));
 
                 // leaving() - signal agent is done
-                agentObj.DefineOwnPropertyUnchecked("leaving", new PropertyDescriptor(new ClrFunction(engine, "leaving",
+                agentObj.DefineOwnPropertyUnchecked("leaving", new PropertyDescriptor(ClrFunction.CreateBuiltIn(engine, "leaving",
                     (_, _) =>
                     {
                         _leaving = true;
@@ -239,7 +239,7 @@ internal sealed class Test262AgentManager : IDisposable
                     }), true, true, true));
 
                 // monotonicNow() - high-resolution timestamp in milliseconds
-                agentObj.DefineOwnPropertyUnchecked("monotonicNow", new PropertyDescriptor(new ClrFunction(engine, "monotonicNow",
+                agentObj.DefineOwnPropertyUnchecked("monotonicNow", new PropertyDescriptor(ClrFunction.CreateBuiltIn(engine, "monotonicNow",
                     (_, _) =>
                     {
                         return _manager.MonotonicNow();

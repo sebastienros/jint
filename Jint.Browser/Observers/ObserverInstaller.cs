@@ -79,7 +79,7 @@ internal static class ObserverInstaller
     /// https://dom.spec.whatwg.org/#interface-mutationobserver — <c>observe</c>, <c>disconnect</c> and
     /// <c>takeRecords</c>, and nothing else: the interface has no attributes at all.
     /// </summary>
-    private static JsObjectShape BuildMutationObserverShape() => new JsObjectShape.Builder()
+    private static JsObjectShape BuildMutationObserverShape() => JsObjectShape.CreateBuiltInBuilder()
         .PerRealmSlot("constructor")
         .ToStringTag("MutationObserver")
         .Method("observe", static (t, args) => JsMutationObserver.Brand(t, "observe").Observe(args), length: 2)
@@ -88,7 +88,7 @@ internal static class ObserverInstaller
         .Build();
 
     /// <summary>https://w3c.github.io/IntersectionObserver/#intersection-observer-interface.</summary>
-    private static JsObjectShape BuildIntersectionObserverShape() => new JsObjectShape.Builder()
+    private static JsObjectShape BuildIntersectionObserverShape() => JsObjectShape.CreateBuiltInBuilder()
         .PerRealmSlot("constructor")
         .ToStringTag("IntersectionObserver")
         .Accessor("delay", static (t, _) => JsNumber.Create(JsIntersectionObserver.Brand(t, "delay").Delay))
@@ -114,7 +114,7 @@ internal static class ObserverInstaller
         .Build();
 
     /// <summary>https://w3c.github.io/IntersectionObserver/#intersection-observer-entry.</summary>
-    private static JsObjectShape BuildIntersectionObserverEntryShape() => new JsObjectShape.Builder()
+    private static JsObjectShape BuildIntersectionObserverEntryShape() => JsObjectShape.CreateBuiltInBuilder()
         .PerRealmSlot("constructor")
         .ToStringTag("IntersectionObserverEntry")
         .Accessor("boundingClientRect", static (t, _) => JsIntersectionObserverEntry.Brand(t, "boundingClientRect").Rect())
@@ -127,7 +127,7 @@ internal static class ObserverInstaller
         .Build();
 
     /// <summary>https://w3c.github.io/csswg-drafts/resize-observer/#resizeobserver.</summary>
-    private static JsObjectShape BuildResizeObserverShape() => new JsObjectShape.Builder()
+    private static JsObjectShape BuildResizeObserverShape() => JsObjectShape.CreateBuiltInBuilder()
         .PerRealmSlot("constructor")
         .ToStringTag("ResizeObserver")
         .Method("observe", static (t, args) => JsResizeObserver.Brand(t, "observe").Observe(args), length: 1)
@@ -136,7 +136,7 @@ internal static class ObserverInstaller
         .Build();
 
     /// <summary>https://w3c.github.io/csswg-drafts/resize-observer/#resizeobserverentry.</summary>
-    private static JsObjectShape BuildResizeObserverEntryShape() => new JsObjectShape.Builder()
+    private static JsObjectShape BuildResizeObserverEntryShape() => JsObjectShape.CreateBuiltInBuilder()
         .PerRealmSlot("constructor")
         .ToStringTag("ResizeObserverEntry")
         .Accessor("borderBoxSize", static (t, _) => JsResizeObserverEntry.Brand(t, "borderBoxSize").BoxSizes())

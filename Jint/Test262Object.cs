@@ -41,7 +41,7 @@ internal static class Test262Object
         // %AbstractModuleSource% intrinsic - exposed via $262 for source-phase-imports tests
         o.DefineOwnPropertyUnchecked("AbstractModuleSource", new PropertyDescriptor(CreateAbstractModuleSource(engine, realm), true, true, true));
 
-        o.DefineOwnPropertyUnchecked("evalScript", new PropertyDescriptor(new ClrFunction(engine, realm, "evalScript",
+        o.DefineOwnPropertyUnchecked("evalScript", new PropertyDescriptor(ClrFunction.CreateBuiltIn(engine, realm, "evalScript",
             (_, args) =>
             {
                 if (args.Length > 1)
@@ -56,10 +56,10 @@ internal static class Test262Object
         // the new realm's global object, and returns the $262 property of the new realm's global object".
         // So the whole API - createRealm included, so realms can nest - goes onto the new global, and the
         // new realm's own $262 is what comes back.
-        o.DefineOwnPropertyUnchecked("createRealm", new PropertyDescriptor(new ClrFunction(engine, realm, "createRealm",
+        o.DefineOwnPropertyUnchecked("createRealm", new PropertyDescriptor(ClrFunction.CreateBuiltIn(engine, realm, "createRealm",
             (_, _) => Install(engine, engine._host.CreateRealm()), 0), true, true, true));
 
-        o.DefineOwnPropertyUnchecked("detachArrayBuffer", new PropertyDescriptor(new ClrFunction(engine, realm, "detachArrayBuffer",
+        o.DefineOwnPropertyUnchecked("detachArrayBuffer", new PropertyDescriptor(ClrFunction.CreateBuiltIn(engine, realm, "detachArrayBuffer",
             (_, args) =>
             {
                 var buffer = (JsArrayBuffer) args.At(0);
@@ -67,7 +67,7 @@ internal static class Test262Object
                 return JsValue.Undefined;
             }, 0), true, true, true));
 
-        o.DefineOwnPropertyUnchecked("gc", new PropertyDescriptor(new ClrFunction(engine, realm, "gc",
+        o.DefineOwnPropertyUnchecked("gc", new PropertyDescriptor(ClrFunction.CreateBuiltIn(engine, realm, "gc",
             (_, _) =>
             {
                 GC.Collect();
@@ -124,7 +124,7 @@ internal static class Test262Object
         var proto = ObjectInstance.OrdinaryObjectCreate(engine, realm.Intrinsics.Object.PrototypeObject);
 
         // @@toStringTag getter on prototype
-        var toStringTagGetter = new ClrFunction(engine, realm, "get [Symbol.toStringTag]", (thisObj, _) =>
+        var toStringTagGetter = ClrFunction.CreateBuiltIn(engine, realm, "get [Symbol.toStringTag]", (thisObj, _) =>
         {
             if (thisObj is not ObjectInstance)
             {
@@ -141,7 +141,7 @@ internal static class Test262Object
             PropertyFlag.Configurable));
 
         // The constructor function that always throws TypeError
-        var ctor = new ClrFunction(engine, realm, "AbstractModuleSource", (_, _) =>
+        var ctor = ClrFunction.CreateBuiltIn(engine, realm, "AbstractModuleSource", (_, _) =>
         {
             Throw.TypeError(realm, "Abstract class constructor %AbstractModuleSource% cannot be invoked");
             return JsValue.Undefined;

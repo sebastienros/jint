@@ -138,9 +138,9 @@ internal sealed class PageLoop : IDisposable
     /// </para>
     /// <para>
     /// <b>A request posted <c>bracketed: false</c> is not a turn, and neither is a drain it performs.</b>
-    /// Those are the pumps — <c>Page.WaitForIdleAsync</c> and <c>Page.WaitForNavigationAsync</c> — and each
-    /// lets the engine take the page's <see cref="PageBudget"/> over each task rather than through the loop,
-    /// so the count stands still for as long as one of them holds the thread. That is the honest reading:
+    /// That is the pump of <c>Page.WaitForIdleAsync</c>, which lets the engine take the page's
+    /// <see cref="PageBudget"/> over each task rather than through the loop, so the count stands still for as
+    /// long as it holds the thread. That is the honest reading:
     /// the loop is not turning, something else is using it.
     /// </para>
     /// <para>
@@ -261,8 +261,8 @@ internal sealed class PageLoop : IDisposable
     /// <param name="bracketed">
     /// Whether the request is one turn and takes the page's turn budget. <see langword="false"/> is for a
     /// request that <i>pumps</i> — the engine brackets each task, so bracketing the request as well would
-    /// charge a whole wait to one turn's budget and fail it. There are two of those and both are here in the
-    /// package; a member added later wants the default.
+    /// charge a whole wait to one turn's budget and fail it. <c>Page.WaitForIdleAsync</c> is
+    /// the only one; a member added later wants the default.
     /// </param>
     internal Task<T> PostAsync<T>(Func<Engine, T> work, bool bracketed = true)
     {

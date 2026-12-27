@@ -19,12 +19,13 @@ public class IntlRelativeTimePatternDataTests
     public void TheEmbeddedResourceIsTheOneItsGeneratedHeaderDescribes()
     {
         var slotNames = IntlLocaleSlotResource.Verify(
-            "Jint.Native.Intl.Data.RelativeTimePatterns.bin",
+            "RelativeTimePatterns.bin",
             "JRTP",
             RelativeTimePatternData.CldrVersion,
             RelativeTimePatternData.SlotCount,
             RelativeTimePatternData.LocaleCount,
-            RelativeTimePatternData.PayloadSha256);
+            RelativeTimePatternData.EnglishPayloadSha256,
+            RelativeTimePatternData.OtherLanguagesPayloadSha256);
 
         slotNames.Should().HaveCount(8 * 3 * 17);
         slotNames[0].Should().Be("year/future/zero");
@@ -39,7 +40,7 @@ public class IntlRelativeTimePatternDataTests
     [Test]
     public void ResolvesALocaleThroughItsParents()
     {
-        var data = RelativeTimePatternData.Shared;
+        var data = EveryLanguage.Data.RelativeTimePatterns;
         data.GetLocale("en").GetPatterns("year", "short")!.PastPatterns.Should().Equal(new Dictionary<string, string>
         {
             ["one"] = "{0} yr. ago",

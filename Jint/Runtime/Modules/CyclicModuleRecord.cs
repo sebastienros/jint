@@ -670,13 +670,13 @@ public abstract class CyclicModuleRecord : ModuleRecord
 
         // The handlers capture 'this' module - they don't receive it as an argument
         var module = this;
-        var onFullfilled = new ClrFunction(_engine, "fulfilled", (thisObj, args) =>
+        var onFullfilled = ClrFunction.CreateBuiltIn(_engine, "fulfilled", (thisObj, args) =>
         {
             AsyncModuleExecutionFulfilled(module);
             return Undefined;
         }, 0, PropertyFlag.Configurable);
 
-        var onRejected = new ClrFunction(_engine, "rejected", (thisObj, args) =>
+        var onRejected = ClrFunction.CreateBuiltIn(_engine, "rejected", (thisObj, args) =>
         {
             AsyncModuleExecutionRejected(module, args.At(0));
             return Undefined;

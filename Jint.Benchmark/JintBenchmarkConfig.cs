@@ -12,7 +12,8 @@ internal enum BenchmarkEnvironment
     /// environment stays measurable and comparable.</summary>
     Legacy,
 
-    /// <summary>The default: pinned, fixed clock, deterministic GC, machine checked before starting.</summary>
+    /// <summary>The default: pinned, deterministic GC, and a warning when the machine is busy. A fixed clock is
+    /// opt-in (<c>JINT_BENCH_FIXED_CLOCK</c>).</summary>
     Stable,
 
     /// <summary>What a gating run uses — <see cref="Stable"/> plus the launches needed to see

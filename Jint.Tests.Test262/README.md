@@ -17,12 +17,7 @@ choose the directory that holds `test262-<sha>.zip`. Set `JINT_TEST262_OFFLINE=1
 exact cached archive and disable network acquisition; a missing, partial, corrupt, or mismatched
 archive fails the run rather than falling back to another corpus.
 
-## Reusable provider examples
+## Languages and time zones
 
-`NodaTimeZoneProvider.cs` and `IcuCldrProvider.cs` in this directory are not just test
-fixtures — they are working examples of the provider extension points described in the
-[internationalization guide](../docs/_content/guide/internationalization.md#intl-and-temporal-data). The test
-suite reaches its current test262 conformance numbers by registering them on the
-`Engine.Options.Temporal.TimeZoneProvider` and `Engine.Options.Intl.CldrProvider`
-properties; end users can copy these files into their own projects (with the matching
-`NodaTime` / `ICU4N` NuGet packages) to get the same behaviour.
+The suite asks for languages other than English and for old offsets of time zones, so it calls `UseLocalization()` of
+[`Jint.Localization`](../Jint.Localization/README.md).

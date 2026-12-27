@@ -32,6 +32,10 @@ public abstract partial class Test262Test
         // 4-level byte-range loops, ~1.3M decodeURI calls per script (~1.5s alone)
         "built-ins/decodeURI/S15.1.3.1_A2.5_T1.js",
         "built-ins/decodeURIComponent/S15.1.3.2_A2.5_T1.js",
+        // 1e5 calls of a function with thirteen assertions (~1.5s alone)
+        "staging/sm/expressions/nullish-coalescing.js",
+        // ~3M getTimezoneOffset calls (~7s alone)
+        "staging/sm/Date/dst-offset-caching-1-of-8.js",
     };
 
     private static TimeSpan GetTimeoutInterval(Test262File file)
@@ -65,13 +69,11 @@ public abstract partial class Test262Test
             cfg.LimitExecutionTime(GetTimeoutInterval(file));
             // Test262 runs worker-like agents unless a test explicitly marks the agent as unable to block.
             cfg.AgentCanSuspend = !file.Flags.Contains("CanBlockIsFalse");
-            // Use ICU-based CLDR provider for better Intl support
-            cfg.Intl.CldrProvider = IcuCldrProvider.Instance;
+            // The suite asks for languages other than English, and for offsets that .NET does not have on Windows.
+            cfg.UseLocalization();
             // The locale a test gets from `[]` or no locale at all, which would otherwise be the culture of the
             // machine running the suite: en-US on CI, but a 24-hour locale fails order-dayPeriod.js (issue #4444).
             cfg.Culture = CultureInfo.GetCultureInfo("en-US");
-            // Use NodaTime for accurate IANA timezone support (sub-minute offsets, historical DST)
-            cfg.Temporal.TimeZoneProvider = NodaTimeZoneProvider.Instance;
         });
 
         if (file.Flags.Contains("raw"))

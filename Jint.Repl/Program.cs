@@ -98,6 +98,7 @@ var engine = new Engine(cfg =>
 {
     cfg.AllowClr();
     cfg.UseConsole(Console.Out);
+    cfg.UseLocalization();
 
     // The whole non-network web-API surface, so a script pasted from the web behaves. Note that the REPL
     // pumps the event loop only as part of evaluating each input, so a timer fires on the evaluation it is

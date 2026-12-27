@@ -5,4 +5,5 @@ v4: "US dollars1,234.50, USD1,234.50, and kr5.00 for SEK in en."
 v5: "1,234.50 US dollars, USD 1,234.50 with U+00A0, and SEK 5.00."
 todo: "Update recorded or parsed amounts, English included; find parts by type."
 must: true
+also: "the next 4.x"
 refs: [4977]

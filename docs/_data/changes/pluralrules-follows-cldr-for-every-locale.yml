@@ -4,5 +4,5 @@ title: "`PluralRules` follows CLDR for every locale"
 v4: "Rules for about twenty languages; the rest behaved as English; digit options were ignored."
 v5: "CLDR 48 cardinal, ordinal and range rules for every locale."
 todo: "Provide messages for all categories in `resolvedOptions()`.pluralCategories."
-also: "the next 4.x"
+also: "4.19.0"
 refs: [4896]

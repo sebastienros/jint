@@ -69,7 +69,7 @@ internal sealed class ByteLengthQueuingStrategyConstructor : Constructor
             }
 
             var realm = _realm;
-            _sizeFunction = new ClrFunction(
+            _sizeFunction = ClrFunction.CreateBuiltIn(
                 _engine,
                 realm,
                 "size",

@@ -328,56 +328,20 @@ internal sealed class JintVariableDeclaration : JintStatement<VariableDeclaratio
                         }
                     }
 
-                    if (declaration.LeftIdentifierExpression is not null)
+                    var assigned = JintAssignmentExpression.SimpleAssignmentExpression.AssignToIdentifier(
+                        context,
+                        declaration.LeftIdentifierExpression!,
+                        declaration.Init,
+                        declaration.EvalOrArguments);
+
+                    // The helper hands the suspension placeholder back without assigning it. A list that can
+                    // suspend part-way through stops here too, or the declarators after this one run while the
+                    // frame is already suspended; any other list has nothing after this declarator that it could
+                    // run too early.
+                    if (suspendable is not null && context.IsSuspended())
                     {
-                        var assigned = JintAssignmentExpression.SimpleAssignmentExpression.AssignToIdentifier(
-                            context,
-                            declaration.LeftIdentifierExpression,
-                            declaration.Init,
-                            declaration.EvalOrArguments);
-                        if (assigned is not null)
-                        {
-                            // The helper hands the suspension placeholder back without assigning it. A
-                            // list that can suspend part-way through stops here too, or the declarators
-                            // after this one run while the frame is already suspended; any other list
-                            // has nothing after this declarator that it could run too early.
-                            if (suspendable is not null && context.IsSuspended())
-                            {
-                                return Suspended(suspendable, i, (JsValue) assigned);
-                            }
-
-                            continue;
-                        }
+                        return Suspended(suspendable, i, assigned);
                     }
-
-                    // slow path
-                    var lhs = (Reference) declaration.Left!.Evaluate(context);
-                    lhs.AssertValid(engine.Realm);
-
-                    JsValue value;
-                    if (declaration.Init is JintClassExpression classExpr && declaration.Init._expression.IsAnonymousFunctionDefinition())
-                    {
-                        value = classExpr.EvaluateWithName(context, lhs.ReferencedName.ToString());
-                    }
-                    else
-                    {
-                        value = declaration.Init.GetValue(context);
-                    }
-
-                    // Check for generator suspension after evaluating initializer
-                    if (context.IsSuspended())
-                    {
-                        engine._referencePool.Return(lhs);
-                        return Suspended(suspendable, i, value);
-                    }
-
-                    if (declaration.Init._expression.IsFunctionDefinition() && declaration.Init is not JintClassExpression)
-                    {
-                        ((Function) value).SetFunctionName(lhs.ReferencedName);
-                    }
-
-                    engine.PutValue(lhs, value);
-                    engine._referencePool.Return(lhs);
                 }
             }
         }

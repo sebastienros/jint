@@ -53,7 +53,7 @@ internal static class GeometryMatrixShapes
 
     private static JsObjectShape BuildMatrixReadOnly()
     {
-        var builder = new JsObjectShape.Builder()
+        var builder = JsObjectShape.CreateBuiltInBuilder()
             .PerRealmSlot("constructor")
             .ToStringTag("DOMMatrixReadOnly");
 
@@ -136,7 +136,7 @@ internal static class GeometryMatrixShapes
 
     private static JsObjectShape BuildMatrix()
     {
-        var builder = new JsObjectShape.Builder()
+        var builder = JsObjectShape.CreateBuiltInBuilder()
             .PerRealmSlot("constructor")
             .ToStringTag("DOMMatrix");
 

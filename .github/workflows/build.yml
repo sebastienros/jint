@@ -93,6 +93,9 @@ jobs:
     - name: Pack with dotnet
       run: dotnet pack Jint/Jint.csproj --output artifacts --configuration Release -p:VersionSuffix=preview.$GITHUB_RUN_NUMBER -p:ContinuousIntegrationBuild=True
 
+    - name: Pack Jint.Localization with dotnet
+      run: dotnet pack Jint.Localization/Jint.Localization.csproj --output artifacts --configuration Release -p:VersionSuffix=preview.$GITHUB_RUN_NUMBER -p:ContinuousIntegrationBuild=True
+
     - name: Pack Jint.DevTools with dotnet
       run: dotnet pack Jint.DevTools/Jint.DevTools.csproj --output artifacts --configuration Release -p:VersionSuffix=preview.$GITHUB_RUN_NUMBER -p:ContinuousIntegrationBuild=True
 
@@ -150,12 +153,15 @@ jobs:
         dotnet-version: 10.0
 
     - name: Pack
-      run: dotnet pack Jint/Jint.csproj --configuration Release
+      shell: bash
+      run: |
+        dotnet pack Jint/Jint.csproj --configuration Release
+        dotnet pack Jint.Localization/Jint.Localization.csproj --configuration Release
 
     - name: The package carries the interop generator, and only that one
       shell: pwsh
       run: |
-        $nupkg = Get-ChildItem artifacts/package/release/Jint.*.nupkg | Select-Object -First 1
+        $nupkg = Get-ChildItem artifacts/package/release/Jint.[0-9]*.nupkg | Select-Object -First 1
         if (-not $nupkg) { throw 'dotnet pack produced no Jint package' }
         Write-Host "inspecting $($nupkg.Name)"
         Add-Type -AssemblyName System.IO.Compression.FileSystem

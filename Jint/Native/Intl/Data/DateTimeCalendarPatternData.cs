@@ -37,7 +37,6 @@ namespace Jint.Native.Intl.Data;
 /// </remarks>
 internal sealed partial class DateTimeCalendarPatternData
 {
-    private const string ResourceName = "Jint.Native.Intl.Data.DateTimeCalendarPatterns.bin";
     private const byte FormatVersion = 2;
 
     /// <summary>The calendar slots before the months: date, time and atTime formats, appendItems and the interval fallback.</summary>
@@ -51,8 +50,6 @@ internal sealed partial class DateTimeCalendarPatternData
 
     /// <summary>The numbering system the day is written in, by the width of the date style.</summary>
     private const int DayNumbersCount = 4;
-
-    internal static readonly DateTimeCalendarPatternData Shared = new(OpenEmbeddedResource, DateTimePatternData.Shared);
 
     /// <summary>
     /// The ECMA-402 calendar identifiers the data carries, by the calendar's position in the resource, in the order the
@@ -76,14 +73,17 @@ internal sealed partial class DateTimeCalendarPatternData
 
     private readonly Func<Stream> _openResource;
     private readonly DateTimePatternData _gregorian;
+    private readonly DateTimeCalendarPatternData? _english;
     private Index? _index;
 
     /// <param name="openResource">Opens a seekable stream over the resource; called once for the index and once per block inflated.</param>
     /// <param name="gregorian">The Gregorian data whose locales, parents and names this data is laid over.</param>
-    internal DateTimeCalendarPatternData(Func<Stream> openResource, DateTimePatternData gregorian)
+    /// <param name="english">The data with English and the root, for a resource that holds the other languages.</param>
+    internal DateTimeCalendarPatternData(Func<Stream> openResource, DateTimePatternData gregorian, DateTimeCalendarPatternData? english = null)
     {
         _openResource = openResource;
         _gregorian = gregorian;
+        _english = english;
     }
 
     /// <summary>
@@ -120,7 +120,7 @@ internal sealed partial class DateTimeCalendarPatternData
 
     /// <summary>
     /// The data of the calendar at <paramref name="calendar"/> (<see cref="CalendarOf"/>) for the CLDR locale that
-    /// serves the BCP 47 tag <paramref name="locale"/> (<see cref="DateTimePatternData.ResolveLocale"/>).
+    /// serves the BCP 47 tag <paramref name="locale"/> (<see cref="DateTimePatternData.ResolveDataLocale"/>).
     /// </summary>
     internal DateTimePatternLocale GetLocale(string locale, int calendar)
     {
@@ -136,6 +136,12 @@ internal sealed partial class DateTimeCalendarPatternData
 
     private Level GetLevel(Index index, int calendar, int ordinal)
     {
+        if (_english is not null && index.Blocks[index.LocaleBlocks[ordinal]].RawLength == 0)
+        {
+            // The resource names every locale, and leaves the block of a language that another one holds empty.
+            return _english.GetLevel(_english.GetIndex(), calendar, ordinal);
+        }
+
         ref var slot = ref index.Levels[calendar * index.LocaleIds.Length + ordinal];
         var level = Volatile.Read(ref slot);
         if (level is not null)
@@ -413,7 +419,7 @@ internal sealed partial class DateTimeCalendarPatternData
         {
             if (stream.ReadByte() != 'J' || stream.ReadByte() != 'D' || stream.ReadByte() != 'T' || stream.ReadByte() != 'C' || stream.ReadByte() != FormatVersion)
             {
-                Throw.InvalidOperationException("The embedded calendar pattern data has an unknown format.");
+                CldrDataSet.ThrowMismatch("calendar pattern", nameof(DateTimeCalendarPatternData));
             }
 
             rawLength = ReadVarint(stream);
@@ -425,13 +431,13 @@ internal sealed partial class DateTimeCalendarPatternData
         if (!string.Equals(reader.ReadString(), CldrVersion, StringComparison.Ordinal)
             || !string.Equals(CldrVersion, DateTimePatternData.CldrVersion, StringComparison.Ordinal))
         {
-            Throw.InvalidOperationException("The embedded calendar pattern data does not match DateTimeCalendarPatternData.Data.cs; regenerate both with tools/cldr-dates.");
+            CldrDataSet.ThrowMismatch("calendar pattern", nameof(DateTimeCalendarPatternData));
         }
 
         var calendars = new CalendarLayout[reader.ReadVarint()];
         if (calendars.Length != CalendarCount || calendars.Length != Identifiers.Length)
         {
-            Throw.InvalidOperationException("The embedded calendar pattern data does not match DateTimeCalendarPatternData.Data.cs; regenerate both with tools/cldr-dates.");
+            CldrDataSet.ThrowMismatch("calendar pattern", nameof(DateTimeCalendarPatternData));
         }
 
         for (var c = 0; c < calendars.Length; c++)
@@ -474,9 +480,9 @@ internal sealed partial class DateTimeCalendarPatternData
             var blockCompressedLength = reader.ReadVarint();
             var blockRawLength = reader.ReadVarint();
             var localeCount = reader.ReadVarint();
-            if (first + localeCount > localeIds.Count || !string.Equals(LanguageOf(localeIds[first]), language, StringComparison.Ordinal))
+            if (first + localeCount > localeIds.Count || !string.Equals(DateTimePatternData.LanguageOf(localeIds[first]), language, StringComparison.Ordinal))
             {
-                Throw.InvalidOperationException("The embedded calendar pattern data does not follow DateTimePatterns.bin's locales; regenerate both with tools/cldr-dates.");
+                CldrDataSet.ThrowMismatch("calendar pattern", nameof(DateTimeCalendarPatternData));
             }
 
             blocks[block] = new BlockEntry(offset, blockCompressedLength, blockRawLength, first, localeCount);
@@ -490,7 +496,7 @@ internal sealed partial class DateTimeCalendarPatternData
 
         if (!reader.AtEnd || first != localeIds.Count || first != LocaleCount)
         {
-            Throw.InvalidOperationException("The embedded calendar pattern data does not match DateTimeCalendarPatternData.Data.cs; regenerate both with tools/cldr-dates.");
+            CldrDataSet.ThrowMismatch("calendar pattern", nameof(DateTimeCalendarPatternData));
         }
 
         return new Index(calendars, blocks, localeIds, localeBlocks);
@@ -529,14 +535,8 @@ internal sealed partial class DateTimeCalendarPatternData
 
         if (!ok)
         {
-            Throw.InvalidOperationException("The embedded calendar pattern data has a layout DateTimeCalendarPatternData does not read; update both together.");
+            CldrDataSet.ThrowMismatch("calendar pattern", nameof(DateTimeCalendarPatternData));
         }
-    }
-
-    private static string LanguageOf(string locale)
-    {
-        var dash = locale.IndexOf('-');
-        return dash < 0 ? locale : locale.Substring(0, dash);
     }
 
     private byte[] Inflate(long offset, int compressedLength, int rawLength)
@@ -585,13 +585,6 @@ internal sealed partial class DateTimeCalendarPatternData
 
         Throw.InvalidOperationException("The embedded calendar pattern data is corrupt.");
         return 0;
-    }
-
-    private static Stream OpenEmbeddedResource()
-    {
-        // As DateTimePatternData's: a constant name on the declaring type's own assembly, which trimming and Native AOT keep.
-        return typeof(DateTimeCalendarPatternData).Assembly.GetManifestResourceStream(ResourceName)
-               ?? throw new InvalidOperationException("Could not load the embedded Intl calendar pattern data.");
     }
 
     /// <summary>One calendar's account of itself in the index.</summary>

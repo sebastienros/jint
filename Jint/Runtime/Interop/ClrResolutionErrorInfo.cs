@@ -24,10 +24,8 @@ public sealed class ClrResolutionErrorInfo
     {
         Type = type;
         MemberName = memberName;
-        // defensive element-wise copy: the incoming array can be a shared expression-cache array or
-        // rented from the engine's argument pool, both reused once the call site unwinds. The cached
-        // variant is also an Unsafe.As-reinterpreted array (see ExpressionCache.ArgumentListEvaluation)
-        // whose runtime type is not JsValue[], so Span/Array.Copy based copies would throw.
+        // defensive copy: the incoming array can be a shared expression-cache array or rented from the
+        // engine's argument pool, both reused once the call site unwinds.
         var copy = new JsValue[arguments.Length];
         for (var i = 0; i < copy.Length; i++)
         {

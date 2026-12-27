@@ -281,7 +281,7 @@ public class HostNumericRangeOverloadTests
     [Test]
     public void AnIntegerBeyondIntSelectsTheObjectConstructor()
     {
-        // Constructor resolution has no retry - TypeReference calls the first match and stops - so a
+        // Constructor resolution had no retry - TypeReference called the first match and stopped - so a
         // perfect-scored int candidate meant the conversion's failure escaped Evaluate.
         MethodEngine().Evaluate("new Boxed(3000000000).Description").AsString().Should().Be("object");
     }

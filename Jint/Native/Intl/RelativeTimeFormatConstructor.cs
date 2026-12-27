@@ -87,21 +87,14 @@ internal sealed partial class RelativeTimeFormatConstructor : Constructor
         var numeric = GetStringOption(optionsObj, "numeric", NumericValues, "always");
 
         // Resolve locale (don't re-read localeMatcher from options)
-        var availableLocales = IntlUtilities.GetAvailableLocales();
-        var resolvedLocale = ResolveRelativeTimeFormatLocale(_engine, availableLocales, requestedLocales, localeMatcher);
+        var availableLocales = IntlUtilities.GetAvailableLocales(_engine);
+        var resolved = ResolveRelativeTimeFormatLocale(_engine, availableLocales, requestedLocales, localeMatcher);
+        var resolvedLocale = resolved.Locale;
 
         // Resolve numbering system per https://tc39.es/ecma402/#sec-resolvelocale (9.2.7) step 13 for the
         // relevant extension key "nu": the option wins, then the locale's -u-nu- extension, then the
         // locale's own default.
-        string? localeNumberingSystem = null;
-        foreach (var loc in requestedLocales)
-        {
-            localeNumberingSystem = UnicodeExtension.GetKeywordValue(loc, "nu");
-            if (localeNumberingSystem != null)
-            {
-                break;
-            }
-        }
+        var localeNumberingSystem = UnicodeExtension.GetKeywordValue(resolved.Request, "nu");
 
         string resolvedNumberingSystem;
         if (numberingSystem != null && IsSupportedNumberingSystem(numberingSystem))
@@ -216,10 +209,9 @@ internal sealed partial class RelativeTimeFormatConstructor : Constructor
         return stringValue;
     }
 
-    private static string ResolveRelativeTimeFormatLocale(Engine engine, HashSet<string> availableLocales, List<string> requestedLocales, string localeMatcher)
+    private static IntlUtilities.ResolvedLocale ResolveRelativeTimeFormatLocale(Engine engine, HashSet<string> availableLocales, List<string> requestedLocales, string localeMatcher)
     {
-        var resolved = IntlUtilities.ResolveLocale(engine, availableLocales, requestedLocales, localeMatcher, []);
-        return resolved.Locale;
+        return IntlUtilities.ResolveLocale(engine, availableLocales, requestedLocales, localeMatcher, []);
     }
 
     /// <summary>
@@ -230,7 +222,7 @@ internal sealed partial class RelativeTimeFormatConstructor : Constructor
     {
 
         var requestedLocales = IntlUtilities.CanonicalizeLocaleList(_engine, locales);
-        var availableLocales = IntlUtilities.GetAvailableLocales();
+        var availableLocales = IntlUtilities.GetAvailableLocales(_engine);
 
         // Validate localeMatcher option
         var optionsObj = IntlUtilities.CoerceOptionsToObject(_engine, options);

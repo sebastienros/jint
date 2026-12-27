@@ -52,7 +52,7 @@ internal static class FrameWindows
         wrapper.DefineOwnPropertyUnchecked(
             "defaultView",
             new GetSetPropertyDescriptor(
-                new ClrFunction(runtime.Engine, dom.OwningRealm, "get defaultView", (_, _) => ForDocument(runtime, document), 0),
+                ClrFunction.CreateBuiltIn(runtime.Engine, dom.OwningRealm, "get defaultView", (_, _) => ForDocument(runtime, document), 0),
                 set: null,
                 PropertyFlag.Configurable));
     }
@@ -153,8 +153,8 @@ internal static class FrameWindows
         Own(window, "origin", JsString.Create(DomDocumentMetadata.Origin(document)));
         var location = Location(runtime, realm, document);
         window.DefineOwnPropertyUnchecked("location", new GetSetPropertyDescriptor(
-            new ClrFunction(runtime.Engine, realm, "get location", (_, _) => location, 0),
-            new ClrFunction(runtime.Engine, realm, "set location", (_, args) =>
+            ClrFunction.CreateBuiltIn(runtime.Engine, realm, "get location", (_, _) => location, 0),
+            ClrFunction.CreateBuiltIn(runtime.Engine, realm, "set location", (_, args) =>
             {
                 location.Set("href", args.At(0), throwOnError: true);
                 return JsValue.Undefined;
@@ -162,11 +162,11 @@ internal static class FrameWindows
 
         var wrapper = dom.WrapNode(document);
         wrapper.DefineOwnPropertyUnchecked("defaultView", new GetSetPropertyDescriptor(
-            new ClrFunction(runtime.Engine, realm, "get defaultView", (_, _) => window, 0), null, PropertyFlag.Configurable));
+            ClrFunction.CreateBuiltIn(runtime.Engine, realm, "get defaultView", (_, _) => window, 0), null, PropertyFlag.Configurable));
         return window;
 
         void Accessor(string name, Func<JsValue> read) => window.DefineOwnPropertyUnchecked(name,
-            new GetSetPropertyDescriptor(new ClrFunction(runtime.Engine, realm, "get " + name, (_, _) => read(), 0),
+            new GetSetPropertyDescriptor(ClrFunction.CreateBuiltIn(runtime.Engine, realm, "get " + name, (_, _) => read(), 0),
                 null, PropertyFlag.Configurable | PropertyFlag.Enumerable));
     }
 
@@ -231,14 +231,14 @@ internal static class FrameWindows
         foreach (var name in new[] { "assign", "replace" })
         {
             location.DefineOwnPropertyUnchecked(name, new PropertyDescriptor(
-                new ClrFunction(engine, realm, name, (_, args) =>
+                ClrFunction.CreateBuiltIn(engine, realm, name, (_, args) =>
                 {
                     Navigate(TypeConverter.ToString(args.At(0)));
                     return JsValue.Undefined;
                 }, 1), PropertyFlag.OnlyEnumerable));
         }
         location.DefineOwnPropertyUnchecked("reload", new PropertyDescriptor(
-            new ClrFunction(engine, realm, "reload", (_, _) =>
+            ClrFunction.CreateBuiltIn(engine, realm, "reload", (_, _) =>
             {
                 Navigate(href);
                 return JsValue.Undefined;
@@ -247,7 +247,7 @@ internal static class FrameWindows
         location.DefineOwnPropertyUnchecked(
             "toString",
             new PropertyDescriptor(
-                new ClrFunction(engine, realm, "toString", (_, _) => JsString.Create(href), 0),
+                ClrFunction.CreateBuiltIn(engine, realm, "toString", (_, _) => JsString.Create(href), 0),
                 PropertyFlag.OnlyEnumerable));
 
         return location;
@@ -281,8 +281,8 @@ internal static class FrameWindows
         location.DefineOwnPropertyUnchecked(
             name,
             new GetSetPropertyDescriptor(
-                new ClrFunction(engine, realm, "get " + name, (_, _) => component, 0),
-                new ClrFunction(engine, realm, "set " + name, (_, args) =>
+                ClrFunction.CreateBuiltIn(engine, realm, "get " + name, (_, _) => component, 0),
+                ClrFunction.CreateBuiltIn(engine, realm, "set " + name, (_, args) =>
                 {
                     if (write is not null)
                     {

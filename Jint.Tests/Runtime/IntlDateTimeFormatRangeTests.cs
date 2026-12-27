@@ -84,7 +84,7 @@ public class IntlDateTimeFormatRangeTests
     [Test]
     public void EveryGoldenRowFormatsAsTheReferenceModel()
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         var range = engine.Evaluate("""
             (function (locale, options, start, end) {
                 var f = new Intl.DateTimeFormat(locale, Object.assign({ timeZone: 'UTC', calendar: 'gregory', numberingSystem: 'latn' }, JSON.parse(options)));
@@ -165,7 +165,7 @@ public class IntlDateTimeFormatRangeTests
     [TestCase("en", "{ minute: 'numeric', second: 'numeric' }", "2022-12-24T09:02:03", "2022-12-24T10:02:13", "02:03\u2009–\u200902:13")]
     public void ARangeIsWrittenWithTheLocalesIntervalPattern(string locale, string options, string start, string end, string expected)
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         var script = $"new Intl.DateTimeFormat('{locale}', Object.assign({{ timeZone: 'UTC' }}, {options}))";
         var dates = $"new Date('{start}Z'), new Date('{end}Z')";
 
@@ -190,7 +190,7 @@ public class IntlDateTimeFormatRangeTests
     [TestCase("en", "{ month: 'long' }", "2022-12-24", "2022-12-27", "month:shared:December")]
     public void EachPartCarriesItsSource(string locale, string options, string start, string end, string expected)
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         engine.Evaluate($"new Intl.DateTimeFormat('{locale}', Object.assign({{ timeZone: 'UTC' }}, {options})).formatRangeToParts(new Date('{start}Z'), new Date('{end}Z'))"
                         + ".map(function (p) { return p.type + ':' + p.source + ':' + p.value; }).join('|')")
             .AsString().Should().Be(expected);
@@ -204,7 +204,7 @@ public class IntlDateTimeFormatRangeTests
     [Test]
     public void FractionalSecondsAreComparedAtTheDigitsTheFormatWrites()
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         string Range(int digits, int startMilliseconds, int endMilliseconds)
             => engine.Evaluate($"new Intl.DateTimeFormat('en', {{ minute: 'numeric', second: 'numeric', fractionalSecondDigits: {digits}, timeZone: 'UTC' }})"
                                + $".formatRange(Date.UTC(2022, 10, 4, 9, 5, 1, {startMilliseconds}), Date.UTC(2022, 10, 4, 9, 5, 1, {endMilliseconds}))").AsString();
@@ -224,7 +224,7 @@ public class IntlDateTimeFormatRangeTests
     [Test]
     public void ARangeKeepsCldrsThinSpacesAroundItsDash()
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         var range = engine.Evaluate("new Intl.DateTimeFormat('en', { hour: 'numeric', minute: 'numeric', timeZone: 'UTC' }).formatRange(Date.UTC(2022, 11, 24, 9), Date.UTC(2022, 11, 24, 15))").AsString();
         range.Should().Be("9:00 AM\u2009\u2013\u20093:00 PM");
         range.Should().NotContain("\u202F");
@@ -257,7 +257,7 @@ public class IntlDateTimeFormatRangeTests
     [TestCase("en", "{ dateStyle: 'medium', timeStyle: 'short' }", "2022-12-24T15:07", "2022-12-27T09:04", "Dec 24, 2022, 3:07 PM\u2009\u2013\u2009Dec 27, 2022, 9:04 AM", null)]
     public void AStyleRangeIsWrittenWithTheLocalesIntervalPattern(string locale, string options, string start, string end, string expected, string? parts)
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         var script = $"new Intl.DateTimeFormat('{locale}', Object.assign({{ timeZone: 'UTC' }}, {options}))";
         var dates = $"new Date('{start}Z'), new Date('{end}Z')";
 
@@ -276,7 +276,7 @@ public class IntlDateTimeFormatRangeTests
     [Test]
     public void ATemporalStyleRangeIsWrittenWithTheLocalesIntervalPattern()
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         engine.Evaluate("new Intl.DateTimeFormat('en', { dateStyle: 'medium' }).formatRange(Temporal.PlainDate.from('2022-12-24'), Temporal.PlainDate.from('2022-12-27'))")
             .AsString().Should().Be("Dec 24\u2009\u2013\u200927, 2022");
         engine.Evaluate("new Intl.DateTimeFormat('de', { dateStyle: 'medium' }).formatRange(Temporal.PlainDate.from('2022-12-24'), Temporal.PlainDate.from('2022-12-27'))")
@@ -290,7 +290,7 @@ public class IntlDateTimeFormatRangeTests
     [Test]
     public void ARangeAcrossErasWritesTheEras()
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         engine.Evaluate("""
             (function () {
                 var start = new Date(0);
@@ -316,7 +316,7 @@ public class IntlDateTimeFormatRangeTests
     [TestCase("new Temporal.PlainMonthDay(8, 4, 'gregory'), new Temporal.PlainMonthDay(8, 5, 'gregory')", "8/4\u2009–\u20098/5")]
     public void TemporalValuesAreWrittenWithTheirOwnRangePatterns(string values, string expected)
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         // A zone far from UTC that the Plain values must ignore, and one every target's time zone provider resolves.
         engine.Evaluate($"new Intl.DateTimeFormat('en-US', {{ timeZone: 'Pacific/Auckland' }}).formatRange({values})").AsString().Should().Be(expected);
     }
@@ -328,7 +328,7 @@ public class IntlDateTimeFormatRangeTests
     [Test]
     public void ARangeWritesTheNumberingSystemAndTheHostsNames()
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         engine.Evaluate("new Intl.DateTimeFormat('en-u-nu-arab', { month: 'short', day: 'numeric', timeZone: 'UTC' }).formatRange(Date.UTC(2022, 11, 24), Date.UTC(2022, 11, 27))")
             .AsString().Should().Be("Dec ٢٤\u2009–\u2009٢٧");
 
@@ -343,7 +343,7 @@ public class IntlDateTimeFormatRangeTests
     [Test]
     public void StylesUseTheIntervalPatterns()
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         engine.Evaluate("new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeZone: 'UTC' }).formatRange(Date.UTC(2022, 11, 24), Date.UTC(2022, 11, 27))")
             .AsString().Should().Be("Dec 24\u2009–\u200927, 2022");
         engine.Evaluate("new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeZone: 'UTC' }).formatRange(Date.UTC(2022, 10, 24), Date.UTC(2023, 11, 27))")
@@ -357,7 +357,7 @@ public class IntlDateTimeFormatRangeTests
     [Test]
     public void EveryLocaleWritesEveryKindOfRange()
     {
-        var engine = new Engine();
+        var engine = EveryLanguage.NewEngine();
         var check = engine.Evaluate("""
             (function (locale) {
                 var bags = [{ month: 'short', day: 'numeric' }, { year: 'numeric', month: 'numeric', day: 'numeric' },
@@ -387,7 +387,7 @@ public class IntlDateTimeFormatRangeTests
             """);
 
         var problems = new List<string>();
-        foreach (var locale in Jint.Native.Intl.Data.DateTimePatternData.Shared.Locales)
+        foreach (var locale in EveryLanguage.Data.DateTimePatterns.Locales)
         {
             if (engine.Invoke(check, locale).AsString() is { Length: > 0 } found)
             {
@@ -465,7 +465,7 @@ public class IntlDateTimeFormatRangeTests
         => Regex.Replace(value, @"\\u([0-9a-f]{4})", m => ((char) Convert.ToInt32(m.Groups[1].Value, 16)).ToString());
 
     /// <summary>Overrides the long month names, in upper case.</summary>
-    private sealed class ShoutedMonths : DefaultCldrProvider
+    private sealed class ShoutedMonths() : DefaultCldrProvider(EveryLanguage.Provider)
     {
         public override string[]? GetMonthNames(string locale, string style, string? calendar)
             => string.Equals(style, "long", StringComparison.Ordinal)

@@ -104,7 +104,13 @@ public static class SecurityDiagnosticCodes
     public const string RecursionLimitDisabled = "JINTSEC010";
     public const string RecursionLimitSaturated = "JINTSEC011";
     public const string StackOverflowGuardDisabled = "JINTSEC012";
-    public const string StackOverflowGuardShadowed = "JINTSEC013";
+
+    /// <summary>
+    /// <see cref="Options.ConstraintOptions.MaxExecutionStackCount"/> is set, so a script's recursion can take up
+    /// further threads.
+    /// </summary>
+    public const string MaxExecutionStackCountEnabled = "JINTSEC013";
+
     public const string AgentSuspensionEnabled = "JINTSEC014";
     public const string ClrAccessEnabled = "JINTSEC015";
     public const string GetTypeEnabled = "JINTSEC016";
@@ -591,11 +597,12 @@ public static class OptionsSecurityExtensions
                 "The native stack-overflow guard is disabled.",
                 "Set Constraints.StackOverflowGuard to true.");
         }
-        else if (maxExecutionStackCount != StackGuard.Disabled)
+
+        if (maxExecutionStackCount != StackGuard.Disabled)
         {
-            Error(diagnostics, SecurityDiagnosticCodes.StackOverflowGuardShadowed,
-                "MaxExecutionStackCount shadows the broader native stack guard.",
-                "Leave MaxExecutionStackCount disabled when using StackOverflowGuard.");
+            Error(diagnostics, SecurityDiagnosticCodes.MaxExecutionStackCountEnabled,
+                "MaxExecutionStackCount lets a recursion take up threads whose stacks count toward no limit.",
+                "Leave MaxExecutionStackCount disabled.");
         }
     }
 
