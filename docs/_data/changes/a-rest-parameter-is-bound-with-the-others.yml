@@ -1,4 +1,4 @@
 page: language
 kind: fix
-title: "A default value that reads a rest parameter throws, and a function in a block no longer replaces one"
-refs: []
+title: "A default value that reads the rest parameter throws a ReferenceError"
+refs: [5161]
