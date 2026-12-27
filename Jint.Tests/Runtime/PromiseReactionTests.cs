@@ -149,16 +149,19 @@ public class PromiseReactionTests
     }
 
     /// <summary>
-    /// A registration with a handler for one side only, or for none: the other side passes through to the derived
-    /// promise (https://tc39.es/ecma262/#sec-newpromisereactionjob step 1.e), one job after the registration's own.
+    /// A registration with a handler for one side only or for none, where a value that cannot be called counts as none:
+    /// the side without a handler passes through to the derived promise
+    /// (https://tc39.es/ecma262/#sec-newpromisereactionjob step 1.e), one job after the registration's own.
     /// </summary>
     [TestCase(false, new[]
     {
-        "then v", "finally", "after then 1", "after catch v", "after nothing v", "last v", "after finally v",
+        "then v", "finally", "after then 1", "after catch v", "after nothing v", "after not callable v", "last v",
+        "after finally v",
     })]
     [TestCase(true, new[]
     {
-        "catch v", "finally", "last v", "after then !v", "after catch 2", "after nothing !v", "after finally !v",
+        "catch v", "finally", "last v", "after then !v", "after catch 2", "after nothing !v", "after not callable !v",
+        "after finally !v",
     })]
     public void AMissingHandlerPassesTheSettlementOnToTheDerivedPromise(bool rejected, string[] expected)
     {
@@ -172,6 +175,7 @@ public class PromiseReactionTests
             after('then', gate.then(v => { log.push(`then ${v}`); return 1; }));
             after('catch', gate.catch(e => { log.push(`catch ${e}`); return 2; }));
             after('nothing', gate.then());
+            after('not callable', gate.then(5, {}));
             after('finally', gate.finally(() => { log.push('finally'); }));
             gate.then(undefined, e => { log.push(`last ${e}`); });
             gate.then().then(v => { log.push(`last ${v}`); }, () => { });
