@@ -237,6 +237,14 @@ public class IntlDateTimeFormatNamedTimeZoneTests
     }
 
     [Test]
+    public void AnOffsetIsNamedWithoutAskingTheProviderForTransitions()
+    {
+        EveryLanguage.NewEngine(options => options.Temporal.TimeZoneProvider = new HasNoTransitions())
+            .Evaluate($"new Intl.DateTimeFormat('en-US', {{ timeZone: '+00:00', {Clock}, timeZoneName: 'long' }}).format(Date.UTC(2024, 6, 15, 12))")
+            .AsString().Should().Be("12:00 Greenwich Mean Time");
+    }
+
+    [Test]
     public void AZoneTheProviderCannotResolveIsRefusedAtConstruction()
     {
         var engine = EveryLanguage.NewEngine(options => options.Temporal.TimeZoneProvider = new KnowsNoRiga());
@@ -253,6 +261,13 @@ file sealed class KnowsNoRiga : DefaultTimeZoneProvider
     public override bool IsValidTimeZone(string timeZoneId) => timeZoneId != "Europe/Riga" && base.IsValidTimeZone(timeZoneId);
 
     public override string? CanonicalizeTimeZone(string timeZoneId) => timeZoneId == "Europe/Riga" ? null : base.CanonicalizeTimeZone(timeZoneId);
+}
+
+file sealed class HasNoTransitions : DefaultTimeZoneProvider
+{
+    public override BigInteger? GetNextTransition(string timeZoneId, BigInteger epochNanoseconds) => throw new NotSupportedException();
+
+    public override BigInteger? GetPreviousTransition(string timeZoneId, BigInteger epochNanoseconds) => throw new NotSupportedException();
 }
 
 /// <summary>

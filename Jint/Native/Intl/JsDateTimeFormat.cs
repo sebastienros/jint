@@ -294,6 +294,12 @@ internal sealed class JsDateTimeFormat : ObjectInstance
     /// </summary>
     private bool IsDaylightSavingTime(string timeZoneId, DateTime instant)
     {
+        // An offset is no named zone, and a provider need not know its transitions.
+        if (TryParseOffset(timeZoneId) is not null)
+        {
+            return false;
+        }
+
         var provider = _engine.Options.Temporal.TimeZoneProvider;
         DefaultTimeZoneProvider.TryFindTimeZone(timeZoneId, out var timeZoneInfo);
         if (ReferenceEquals(provider, DefaultTimeZoneProvider.Instance))
