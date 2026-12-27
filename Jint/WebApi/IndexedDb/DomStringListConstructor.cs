@@ -37,6 +37,8 @@ internal sealed class JsDomStringList : ArrayLikeObject
         value = Undefined;
         return false;
     }
+    /// <summary>https://webidl.spec.whatwg.org/#legacy-platform-object-preventextensions</summary>
+    public override bool PreventExtensions() => false;
     internal JsValue Item(uint index) => TryGetIndex(index, out var value) ? value : Null;
     internal bool Contains(string value) => _values().Contains(value, StringComparer.Ordinal);
 }

@@ -34,6 +34,9 @@ internal sealed class JsFileList : ArrayLikeObject
 
     protected override bool HasIndex(uint index) => index < (uint) _files.Count;
 
+    /// <summary>https://webidl.spec.whatwg.org/#legacy-platform-object-preventextensions</summary>
+    public override bool PreventExtensions() => false;
+
     internal IReadOnlyList<JsFile> Files => _files;
 
     internal event Action? Changed;
@@ -320,6 +323,9 @@ internal sealed class JsDataTransferItemList : ArrayLikeObject
     }
 
     protected override bool HasIndex(uint index) => index < (uint) _items.Count;
+
+    /// <summary>https://webidl.spec.whatwg.org/#legacy-platform-object-preventextensions</summary>
+    public override bool PreventExtensions() => false;
 
     internal IReadOnlyList<JsDataTransferItem> Values => _items;
 

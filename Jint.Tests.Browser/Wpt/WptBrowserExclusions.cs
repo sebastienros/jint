@@ -1451,14 +1451,6 @@ internal static class WptBrowserExclusions
         new("html/semantics/forms/the-form-element/form-nameditem.html", "The form attribute should be taken into account for named getters (multiple elements)", WptDivergence.NeedsTriage),
     ];
 
-    // ---------------------------------------------------------------- legacy platform objects: defining a property of a dataset
-    private static readonly WptExclusion[] _legacyPlatformObjectsDefiningAPropertyOfADataset =
-    [
-        // https://webidl.spec.whatwg.org/#legacy-platform-object-defineownproperty, step 2.2.2: a define on `dataset`
-        // is an attribute write, and an accessor is refused. Here it makes an ordinary property beside the attributes.
-        new("webidl/ecmascript-binding/legacy-platform-object/DefineOwnProperty.html", "Test [[DefineOwnProperty]] with named property setter support.", WptDivergence.NeedsTriage),
-    ];
-
     /// <summary>The causes this corpus found, each one the exclusions that are it.</summary>
     /// <remarks>
     /// A cause was a comment until it became a value a run could count. Its unique name is the hidden key
@@ -1490,7 +1482,6 @@ internal static class WptBrowserExclusions
         new("the form suite: the case of an autofill field name", _theFormSuiteTheCaseOfAnAutofillFieldName),
         new("the form suite: autocomplete on select and textarea", _theFormSuiteAutocompleteOnSelectAndTextarea),
         new("the form suite: the identity of a RadioNodeList", _theFormSuiteTheIdentityOfARadioNodeList),
-        new("legacy platform objects: defining a property of a dataset", _legacyPlatformObjectsDefiningAPropertyOfADataset),
     ];
 
     /// <summary>

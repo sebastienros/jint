@@ -655,12 +655,12 @@ public abstract class ArrayLikeObject : ObjectInstance, INamedProjection
         if (ArrayInstance.IsArrayIndex(property, out var index))
         {
             // https://webidl.spec.whatwg.org/#legacy-platform-object-defineownproperty, step 1
-            if (!HasIndexSetter || !desc.IsDataDescriptor())
+            if (!HasIndexSetter || !LegacyPlatformObject.TryGetSetterValue(desc, out var value))
             {
                 return false;
             }
 
-            SetIndex(index, desc.Value ?? Undefined);
+            SetIndex(index, value);
             return true;
         }
 

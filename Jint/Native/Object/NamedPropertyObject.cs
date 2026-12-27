@@ -223,6 +223,13 @@ public abstract class NamedPropertyObject : ObjectInstance, INamedProjection
     /// </remarks>
     protected virtual bool TryDeleteName(string name) => false;
 
+    /// <summary>
+    /// Whether the object has a Web IDL named property setter. A define of a name that <see cref="IsNameWritable"/> claims
+    /// then runs <see cref="TrySetNamedValue"/>, as an assignment does. Internal, because every other projection refuses
+    /// the define, which hosts rely on.
+    /// </summary>
+    internal virtual bool HasNameSetter => false;
+
     int INamedProjection.NameCount => NameCount;
     string INamedProjection.NameAt(int index) => NameAt(index);
     bool INamedProjection.TryGetNamedValue(string name, out JsValue value) => TryGetNamedValue(name, out value);
@@ -367,13 +374,23 @@ public abstract class NamedPropertyObject : ObjectInstance, INamedProjection
     /// <summary>
     /// Refuses <c>[[DefineOwnProperty]]</c> on a projected name — the projection owns all three attributes, so
     /// a redefinition has nothing to change, and assignment rather than <c>defineProperty</c> is the write
-    /// path. Every other key defines ordinarily.
+    /// path. The one exception is <c>dataset</c> of the browser, which has a named setter: a define of a name
+    /// with a value goes to that setter. Every other key defines ordinarily.
     /// </summary>
     public sealed override bool DefineOwnProperty(JsValue property, PropertyDescriptor desc)
     {
-        if (NamedProjection.TryGetName(property, out var name) && NamedProjection.Probe(this, name))
+        if (NamedProjection.TryGetName(property, out var name))
         {
-            return false;
+            // https://webidl.spec.whatwg.org/#legacy-platform-object-defineownproperty, step 2.2.2
+            if (HasNameSetter && IsNameWritable(name))
+            {
+                return LegacyPlatformObject.TryGetSetterValue(desc, out var value) && NamedProjection.Write(this, name, value);
+            }
+
+            if (NamedProjection.Probe(this, name))
+            {
+                return false;
+            }
         }
 
         return base.DefineOwnProperty(property, desc);

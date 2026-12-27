@@ -66,11 +66,17 @@ internal sealed class DomNamedMapObject : NamedPropertyObject, IDomWrapper
     }
 
     /// <inheritdoc />
+    internal override bool HasNameSetter => _accessor.IsNameWritable;
+
+    /// <inheritdoc />
     protected override bool TryDeleteName(string name)
     {
         using var mutation = DomRealm.MutateLayout();
         return _accessor.TryDeleteNamed(DomTarget, name);
     }
+
+    /// <summary>https://webidl.spec.whatwg.org/#legacy-platform-object-preventextensions</summary>
+    public override bool PreventExtensions() => false;
 
     public override string ToString() => "[object " + Definition.Name + "]";
 }

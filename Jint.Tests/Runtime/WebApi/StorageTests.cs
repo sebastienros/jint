@@ -265,6 +265,10 @@ public class StorageTests
                 try { Object.defineProperty(localStorage, 'x', { get: () => 1 }); } catch (e) { seen.push(e.constructor.name); }
                 try { Object.defineProperty(localStorage, 'x', {}); } catch (e) { seen.push(e.constructor.name); }
 
+                // `writable` alone makes a data descriptor, and its value is undefined.
+                Object.defineProperty(localStorage, 'noValue', { writable: true });
+                seen.push(localStorage.getItem('noValue'));
+
                 // [[PreventExtensions]] returns false for a legacy platform object.
                 seen.push(Object.isExtensible(localStorage));
                 try { Object.freeze(localStorage); } catch (e) { seen.push(e.constructor.name); }
@@ -272,7 +276,7 @@ public class StorageTests
 
                 return seen.join('|');
             })()
-            """).AsString().Should().Be("42|42truetruetrue|TypeError|TypeError|true|TypeError|TypeError");
+            """).AsString().Should().Be("42|42truetruetrue|TypeError|TypeError|undefined|true|TypeError|TypeError");
     }
 
     [Test]

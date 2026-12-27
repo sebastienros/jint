@@ -140,6 +140,9 @@ internal sealed class JsTouchList : ArrayLikeObject
         return TryGetIndex(index, out var value) ? value : JsValue.Null;
     }
 
+    /// <summary>https://webidl.spec.whatwg.org/#legacy-platform-object-preventextensions</summary>
+    public override bool PreventExtensions() => false;
+
     public override string ToString() => "[object TouchList]";
 }
 

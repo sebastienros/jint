@@ -113,12 +113,12 @@ internal sealed class DomIndexedNodeObject : DomNodeObject
         // Step 1: an index takes a value through the indexed setter and nothing else, so it is never an ordinary property.
         if (TryGetIndex(property, out var index))
         {
-            if (!_accessor.HasIndexedSetter || !desc.IsDataDescriptor())
+            if (!_accessor.HasIndexedSetter || !LegacyPlatformObject.TryGetSetterValue(desc, out var value))
             {
                 return false;
             }
 
-            _accessor.SetIndexed(DomRealm, DomTarget, index, desc.Value ?? Undefined);
+            _accessor.SetIndexed(DomRealm, DomTarget, index, value);
             return true;
         }
 
