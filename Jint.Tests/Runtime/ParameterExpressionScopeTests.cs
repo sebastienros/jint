@@ -65,6 +65,7 @@ public class ParameterExpressionScopeTests
     [TestCase("var p; function f(x, { [(p = () => x, 'k')]: a }) { var x = 'body'; return p() } f('param', {})", "param")]
     [TestCase("function f(x, a = x) { var x; return x + ',' + a } f('p')", "p,p")]
     [TestCase("function f(x, a = () => x) { var x = 'body'; return a() + ',' + x } f('p')", "p,body")]
+    [TestCase("function f(a = () => r, ...r) { var r; return r.join() } f(1, 'p', 'q')", "p,q")]
     // A parameter is in its dead zone, whatever the body names a function.
     [TestCase("function f(a = x, x) { function x() {} } try { f(); 'no error' } catch (e) { e.constructor.name }", "ReferenceError")]
     // Every kind of function.
@@ -102,6 +103,35 @@ public class ParameterExpressionScopeTests
 
         var error = Invoking(() => engine.Evaluate($"{function}({missing})")).Should().ThrowExactly<JavaScriptException>().Which.Error;
         error.InstanceofOperator(engine.Intrinsics.ReferenceError).Should().BeTrue();
+    }
+
+    // https://tc39.es/ecma262/#sec-functiondeclarationinstantiation
+    // Every name of the parameter list is bound before the first default runs, the rest parameter's included.
+    [TestCase("(function (a = r, ...r) { return a })()")]
+    [TestCase("((a = r, ...r) => a)()")]
+    [TestCase("(function ({ a = r }, ...r) { return a })({})")]
+    [TestCase("(function (a = typeof r, ...r) { return a })()")]
+    [TestCase("(function (a = (r = 1), ...r) { return r })()")]
+    public void ADefaultThatReadsTheRestParameterIsInItsDeadZone(string script)
+    {
+        // The outer variable of the same name is what the default would find if the parameter did not hide it.
+        var engine = new Engine();
+        engine.Execute("var r = 'outer'");
+
+        var error = Invoking(() => engine.Evaluate(script)).Should().ThrowExactly<JavaScriptException>().Which.Error;
+        error.InstanceofOperator(engine.Intrinsics.ReferenceError).Should().BeTrue();
+        engine.Evaluate("r").AsString().Should().Be("outer");
+    }
+
+    // https://tc39.es/ecma262/#sec-evaldeclarationinstantiation
+    // A sloppy eval in the parameter list cannot declare a var named like a parameter.
+    [Test]
+    public void AnEvalInADefaultCannotRedeclareTheRestParameter()
+    {
+        var engine = new Engine();
+
+        var error = Invoking(() => engine.Evaluate("(function (a = eval('var r'), ...r) {})()")).Should().ThrowExactly<JavaScriptException>().Which.Error;
+        error.InstanceofOperator(engine.Intrinsics.SyntaxError).Should().BeTrue();
     }
 
     [TestCase("var x = 'o'; function* g(a = x) { var x = 'i'; yield a; yield x } [...g()].join()", "o,i")]
