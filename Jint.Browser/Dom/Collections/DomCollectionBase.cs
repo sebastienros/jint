@@ -1,3 +1,5 @@
+using Jint.Browser.Runtime;
+using Jint.Native;
 using Jint.Native.Object;
 
 namespace Jint.Browser.Dom.Collections;
@@ -20,7 +22,7 @@ namespace Jint.Browser.Dom.Collections;
 /// prototype and is emitted with the other prototype accessors.
 /// </para>
 /// </remarks>
-internal abstract class DomCollectionBase : ArrayLikeObject, IDomWrapper
+internal abstract class DomCollectionBase : ArrayLikeObject, IDomWrapper, INamedPropertySupport
 {
     private protected DomCollectionBase(DomRealm realm, DomInterfaceDefinition definition, object target)
         : base(realm.Engine)
@@ -55,6 +57,71 @@ internal abstract class DomCollectionBase : ArrayLikeObject, IDomWrapper
     /// an indexed setter would take for an assignment of <c>undefined</c>.
     /// </summary>
     public override bool PreventExtensions() => false;
+
+    /// <summary>
+    /// A name as a property: the named getter, behind the
+    /// <a href="https://webidl.spec.whatwg.org/#dfn-named-property-visibility">named property visibility algorithm</a>.
+    /// No interface served by this class is <c>[LegacyOverrideBuiltIns]</c>, so a member of the prototype chain hides a
+    /// name. The operations, such as <c>namedItem</c>, do not come through here.
+    /// </summary>
+    /// <remarks>
+    /// Step 1 asks whether the name is supported, which can be a walk over the tree, and every read of a member such as
+    /// <c>item</c> gets here first. So the prototypes answer before it. Only a proxy among them can tell the order, and then
+    /// it is the one of the algorithm.
+    /// </remarks>
+    protected override bool TryGetNamedValue(string name, out JsValue value)
+    {
+        if (IsHidden(name, askProxies: false, out var metProxy)
+            || metProxy && (!HasSupportedName(name) || IsHidden(name, askProxies: true, out _)))
+        {
+            value = JsValue.Undefined;
+            return false;
+        }
+
+        return TryInvokeNamedGetter(name, out value);
+    }
+
+    /// <summary>The named getter of the interface. <see langword="false"/> when it does not support the name.</summary>
+    private protected abstract bool TryInvokeNamedGetter(string name, out JsValue value);
+
+    /// <summary>Whether <paramref name="name"/> is a supported property name, visible or not.</summary>
+    private protected abstract bool HasSupportedName(string name);
+
+    bool INamedPropertySupport.HasSupportedName(string name) => HasSupportedName(name);
+
+    /// <summary>Whether a supported name is visible, for the list of the keys.</summary>
+    private protected bool IsVisible(string name) => !IsHidden(name, askProxies: true, out _);
+
+    /// <summary>Steps 2 and 5 of the visibility algorithm: an own property or one of a prototype hides the name.</summary>
+    private bool IsHidden(string name, bool askProxies, out bool metProxy)
+    {
+        metProxy = false;
+        JsValue key = name;
+
+        // Read only the ordinary property bag. GetOwnProperty would call the named projection again.
+        if (base.TryGetProperty(key, out _))
+        {
+            return true;
+        }
+
+        for (var prototype = Prototype; prototype is not null; prototype = prototype.Prototype)
+        {
+            if (!askProxies && JsProxy.TryAs(prototype, out _))
+            {
+                metProxy = true;
+                return false;
+            }
+
+            // The algorithm skips a named properties object, such as the one behind Window.prototype, but keeps walking: a
+            // property farther up the chain still hides the name. HasOwnProperty does not invoke an accessor's getter.
+            if (prototype is not WindowNamedProperties && prototype.HasOwnProperty(key))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>
     /// The <c>length</c> accessor this interface's prototype was created with, so the engine can answer a
