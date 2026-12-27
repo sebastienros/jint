@@ -2,6 +2,7 @@
 
 using Jint.Native.Iterator;
 using Jint.Runtime;
+using Jint.Runtime.Interop;
 
 namespace Jint.Tests.Runtime;
 
@@ -51,6 +52,11 @@ public class NativeIteratorStepTests
             patternRest: function (source, visit, out) {
                 const sink = { set first(x) { out.push(x); visit(x); }, set rest(x) { out.push(...x); } };
                 [sink.first, ...sink.rest] = source;
+            },
+            suspendedPattern: function (source, visit, out) {
+                const sink = { set first(x) { out.push(x); visit(x); }, set rest(x) { out.push(...x); } };
+                const run = (function* () { [(yield, sink).first, ...(yield, sink).rest] = source; })();
+                while (!run.next().done) { }
             }
         };
 
@@ -66,7 +72,7 @@ public class NativeIteratorStepTests
         }
         """;
 
-    private static readonly string[] Walkers = ["next", "forOf", "forOfInGenerator", "spread", "from", "pattern", "patternRest"];
+    private static readonly string[] Walkers = ["next", "forOf", "forOfInGenerator", "spread", "from", "pattern", "patternRest", "suspendedPattern"];
 
     /// <summary>
     /// What happens to a collection of 1, 2, 3 at its first value, and what the walk then visits. A Map holds the same
@@ -220,6 +226,52 @@ public class NativeIteratorStepTests
         engine.Evaluate($"[...{source}].map(show).join(',')").AsString().Should().Be(expected);
         engine.Evaluate($"(function () {{ const [...all] = {source}; return all.map(show).join(','); }})()").AsString().Should().Be(expected);
         engine.Evaluate($"(function ([...all]) {{ return all.map(show).join(','); }})({source})").AsString().Should().Be(expected);
+        engine.Evaluate($$"""
+            (function () {
+                const sink = {};
+                const run = (function* () { [...(yield, sink).all] = {{source}}; })();
+                while (!run.next().done) { }
+                return sink.all.map(show).join(',');
+            })()
+            """).AsString().Should().Be(expected);
+    }
+
+    /// <summary>
+    /// A function of the host can answer a C# <c>null</c> where it owes a value. The result object of a step read as
+    /// <c>undefined</c> then, and so does the value that is handed over without one. Neither a Set nor the keys of a Map
+    /// can hold it, and an element of a typed array and a character of a string are never one.
+    /// </summary>
+    [TestCase("const c = new Map(); c.set(1, hostNull());", "c.values()")]
+    [TestCase("const c = { length: 1, get 0() { return hostNull(); } };", "Array.prototype.values.call(c)")]
+    [TestCase("const c = [,]; Object.defineProperty(Array.prototype, 0, { get: hostNull });", "c.values()")]
+    public void ANullOfTheHostIsReadAsUndefined(string setup, string source)
+    {
+        var engine = new Engine();
+        engine.SetValue("hostNull", new ClrFunction(engine, "hostNull", static (_, _) => null!));
+
+        engine.Evaluate($$"""
+            (function () {
+                {{setup}}
+                let seen = '';
+                const see = function (name, x) { seen += name + ' ' + typeof x + ', '; };
+                see('next', {{source}}.next().value);
+                for (const x of {{source}}) { see('forOf', x); }
+                see('spread', [...{{source}}][0]);
+                see('from', Array.from({{source}})[0]);
+                const [a] = {{source}}; see('pattern', a);
+                const [...b] = {{source}}; see('patternRest', b[0]);
+                (function ([x]) { see('parameter', x); })({{source}});
+                const sink = { set first(x) { see('suspendedPattern', x); }, set rest(x) { see('suspendedRest', x[0]); } };
+                const run = (function* () {
+                    [(yield, sink).first] = {{source}};
+                    [...(yield, sink).rest] = {{source}};
+                })();
+                while (!run.next().done) { }
+                return seen;
+            })()
+            """).AsString().Should().Be(
+                "next undefined, forOf undefined, spread undefined, from undefined, pattern undefined, patternRest undefined, "
+                + "parameter undefined, suspendedPattern undefined, suspendedRest undefined, ");
     }
 
     private static readonly (string Setup, string Iterator, string Grow)[] Iterators =

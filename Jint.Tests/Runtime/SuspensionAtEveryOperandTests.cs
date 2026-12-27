@@ -109,6 +109,8 @@ public class SuspensionAtEveryOperandTests
     [TestCase("const q = {}; [«o('u', q)».a = «t(1)», «o('v', q)»[«key('m', 'b')»], ...«o('w', q)».c] = «list('s', [undefined, 2, 3, 4])»; r = q;")]
     [TestCase("let a, b; r = ([a = «t(1)», { b = «t(2)» }] = «t([undefined, {}], 's')»); r = [a, b];")]
     [TestCase("const q = { a: 1, b: 2 }; [q[«t('a')»], q[«t('b')»]] = [q.b, «t(q.a)»]; r = q;")]
+    [TestCase("let [a = «t(1)», , ...[b, c = «t(2)»]] = new Set([undefined, 5, «t(6)»]); r = [a, b, c];")]
+    [TestCase("const q = {}; [«o('u', q)».a, , ...«o('v', q)».b] = new Map([[1, 2], [3, 4], [5, «t(6)»], [7, 8]]).values(); r = q;")]
 
     // Declarations and jumps
     [TestCase("let a = «t(1)», b = a + «t(2)», c; var d = «t(3)», e = d + «t(4)»; r = [a, b, c, d, e];")]

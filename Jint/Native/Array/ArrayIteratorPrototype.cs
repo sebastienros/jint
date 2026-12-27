@@ -272,8 +272,8 @@ internal sealed partial class ArrayIteratorPrototype : IteratorPrototype
 
         // Steps 13-14: a key-kind step reads no element at all, and a value/entry step is a bare Get -- never a
         // HasProperty first, which on a Proxy or an array-like host object is an extra observable trap the algorithm
-        // does not perform.
+        // does not perform. A getter of the host can answer a C# null, which is undefined here.
         private JsValue GetElement(ulong index)
-            => _typedArray is not null ? _typedArray[(int) index] : _operations!.Get(index);
+            => _typedArray is not null ? _typedArray[(int) index] : _operations!.Get(index) ?? Undefined;
     }
 }

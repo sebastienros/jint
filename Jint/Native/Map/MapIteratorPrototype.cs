@@ -114,7 +114,9 @@ internal sealed partial class MapIteratorPrototype : IteratorPrototype
                 return false;
             }
 
-            value = _kind == MapIteratorKind.Key ? _data.KeyAt(slot)! : _data.ValueAt(slot);
+            // A function of the host can answer a C# null where it owes a value, and a script can store it. No key can be
+            // one: the lookup refuses it.
+            value = _kind == MapIteratorKind.Key ? _data.KeyAt(slot)! : _data.ValueAt(slot) ?? Undefined;
             return true;
         }
     }
