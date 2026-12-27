@@ -204,6 +204,20 @@ public sealed class JsRegExp : ObjectInstance
         base.SetOwnProperty(property, desc);
     }
 
+    public override void RemoveOwnProperty(JsValue property)
+    {
+        if (PropertyLastIndex.Equals(property))
+        {
+            // RegExpAlloc makes the slot non-configurable, so only one that was created on a regexp of the host,
+            // new JsRegExp(engine), can be deleted.
+            _lastIndexDescriptor = null;
+            unchecked { _propertiesVersion++; }
+            return;
+        }
+
+        base.RemoveOwnProperty(property);
+    }
+
     /// <summary>
     /// <c>Get(R, "lastIndex")</c> for a regexp a built-in already holds as a <see cref="JsRegExp"/>, answered from the
     /// own-property slot instead of through the generic <c>[[Get]]</c> - a virtual <see cref="GetOwnProperty"/> probe

@@ -41,6 +41,11 @@ public sealed class DocumentNameReadCacheTests
     [TestCase("<select id=s></select>", Select + "HTMLSelectElement.prototype[0] = 'inherited'; const target = select;", "0",
         "select.append(o);", "o", TestName = "A select gets its first option")]
 
+    // The parser gives a form in a table controls that stand outside it, and they keep it while it is moved.
+    [TestCase("<table><form id=f><tr><td><input id=i name=submit></td></tr></form></table>",
+        Form + "const target = form, parent = form.parentNode, next = form.nextSibling; form.remove();", "submit",
+        "parent.insertBefore(form, next);", "i", TestName = "A form returns to a control that the parser left outside it")]
+
     // The same objects as the prototype of another one, where nothing asks them again before the cache answers.
     [TestCase("<form id=f></form>", Form + "const target = Object.create(form);", "submit",
         "i.name = 'submit'; form.append(i);", "i", TestName = "A form in the chain gets a control named like a method")]

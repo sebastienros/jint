@@ -66,16 +66,31 @@ internal sealed class DomFormControlsCollection(DomRealm realm, Element form) : 
         work.Check();
     }
 
+    // Every read of an inherited member of the form asks for its name first, so a name that no element of the form has
+    // is answered without a walk. HtmlFormControlNames says why that cannot go stale.
+    private bool IsAbsent(string name, DomReadWork work)
+    {
+        if (name.Length == 0) return true;
+        if (HtmlFormControlNames.For(form, work.Root(form)) is not { } names) return false;
+        work.Account(name.Length);
+        return !names.MayContain(name);
+    }
+
     internal IEnumerable<Element> Matching(string name, bool images, DomReadWork work)
     {
-        if (name.Length == 0) yield break;
+        if (IsAbsent(name, work)) yield break;
+        var found = false;
         foreach (var element in Elements(images, work))
         {
             if (!work.Equal(work.Attribute(element, "id"), name) && !work.Equal(work.Attribute(element, "name"), name)) continue;
             work.Check();
+            found = true;
             yield return element;
         }
         work.Check();
+        // A form whose names are only ever found collects none.
+        if (!found && work.Root(form) is var root && HtmlFormControlNames.For(form, root) is null)
+            HtmlFormControlNames.Build(form, root, _ => work.Check(), work.Token);
     }
 
     // HTML §4.10.3's form named getter and past names, over the one native owner history.
@@ -84,7 +99,8 @@ internal sealed class DomFormControlsCollection(DomRealm realm, Element form) : 
         var work = new DomReadWork(caller.NativeReadCheckpoint, caller.CancellationToken);
         work.Check();
         PrunePast(work);
-        for (var imagePass = 0; imagePass < 2; imagePass++)
+        var absent = IsAbsent(name, work);
+        for (var imagePass = 0; !absent && imagePass < 2; imagePass++)
         {
             using var matches = Matching(name, images: imagePass == 1, work).GetEnumerator();
             if (!matches.MoveNext()) continue;

@@ -22,8 +22,8 @@ namespace Jint.Browser.Dom.Collections;
 /// <b>Every read asks the projection first.</b> A control or an option that appears moves no version of the
 /// engine, so the constructor declares <see cref="PropertyAccessSemantics.Ordinary"/>: the member caches then
 /// probe this object before they answer an inherited member, and refuse it as a link of a cached prototype
-/// chain. For a select the probe is a look at the key. For a form it looks for a control of that name, which
-/// walks the tree the form is in (<see cref="DomFormControlsCollection.FormNamedItem"/>).
+/// chain. For a select the probe is a look at the key. For a form it is a lookup in the names of its controls
+/// (<see cref="DomFormControlsCollection.Matching"/>); only a name found there walks the tree the form is in.
 /// The elements are read-only and configurable, which is what Web IDL gives a supported index with no setter,
 /// so an assignment to <c>form[0]</c> is refused by <c>[[Set]]</c> without this class overriding it.
 /// </para>
@@ -113,9 +113,10 @@ internal sealed class DomIndexedNodeObject : DomNodeObject
     }
 
     /// <summary>
-    /// The one place the projection is read, so the three overrides above can never disagree about it. An
-    /// own property the object really has wins, which is what makes an expando assigned over a supported name
-    /// behave the way it does on any other object.
+    /// The one place the projection is read, so the three overrides above can never disagree about it. A
+    /// supported index or name is answered before a property the object really has. For an index that is the order
+    /// of Web IDL. For a name it is not: there an own property comes first, so a control that is added after
+    /// <c>form.late = 1</c> would stay hidden (https://webidl.spec.whatwg.org/#dfn-named-property-visibility).
     /// </summary>
     private bool TryProject(JsValue property, out JsValue value, out bool enumerable)
     {

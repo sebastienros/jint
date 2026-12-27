@@ -137,6 +137,37 @@ public class RegExpLastIndexAccessorTests
     }
 
     /// <summary>
+    /// A slot that an assignment created is configurable, so <c>delete</c> takes it away, also for a warmed read.
+    /// https://tc39.es/ecma262/#sec-ordinarydelete
+    /// </summary>
+    [TestCase("r")]
+    [TestCase("Object.create(r)")]
+    public void ADeletedSlotIsGone(string target)
+    {
+        using var engine = new Engine();
+        engine.SetValue("r", new JsRegExp(engine));
+
+        engine.Evaluate($$"""
+            r.lastIndex = 7;
+            var target = {{target}}, seen = [];
+            for (var i = 0; i < 4; i++) {
+                if (i === 2) { seen.push(delete r.lastIndex, 'lastIndex' in r, Object.keys(r).length); }
+                seen.push(String(target.lastIndex));
+            }
+            r.lastIndex = 8;
+            seen.push(target.lastIndex);
+            seen.join(',');
+            """).Should().Be("7,7,true,false,0,undefined,undefined,8");
+    }
+
+    [Test]
+    public void TheSlotOfAnOrdinaryRegExpCannotBeDeleted()
+    {
+        using var engine = new Engine();
+        engine.Evaluate("var r = /a/g; r.lastIndex = 2; [delete r.lastIndex, r.lastIndex].join(',')").Should().Be("false,2");
+    }
+
+    /// <summary>
     /// Matching writes the value of the slot and never replaces the slot, so it does not reach the code that moves the
     /// version, and a read of a regexp in a matching loop stays cached.
     /// </summary>

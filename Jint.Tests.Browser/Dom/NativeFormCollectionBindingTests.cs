@@ -46,6 +46,36 @@ public sealed class NativeFormCollectionBindingTests
         }
     }
 
+    /// <summary>
+    /// Every read of an inherited member of a form asks for its name first. Only the first such question walks the
+    /// tree, also while the page adds controls between the reads.
+    /// </summary>
+    [Test]
+    public void AnAbsentNameCostsTheSameInAPageOfAnySize()
+    {
+        AbsenceWork(2048).Should().Be(AbsenceWork(16));
+
+        static long AbsenceWork(int count)
+        {
+            using var dom = DomTestFixture.Create(string.Concat(Enumerable.Repeat("<p></p>", count)) + "<form id=f>" + string.Concat(Enumerable.Repeat("<input name=unrelated>", count)) + "</form>");
+            var realm = DomRealm.Of(dom.Engine);
+            var form = DomDocumentReads.ById(realm, dom.Document, "f")!;
+            var source = DomFormControlsCollection.Of(realm, form);
+            source.HasFormName("elements", null, default).Should().BeFalse();
+            long work = 0;
+            for (var i = 0; i < 10; i++)
+            {
+                var control = dom.Document.CreateElement("input");
+                form.AppendChild(control);
+                control.SetAttribute("class", "late");
+                source.HasFormName("elements", units => work += units + 1, default).Should().BeFalse();
+            }
+            form.LastChild.Should().BeOfType<Element>().Which.SetAttribute("name", "elements");
+            source.HasFormName("elements", null, default).Should().BeTrue();
+            return work;
+        }
+    }
+
     [Test]
     public void FullNameEnumerationChargesLinearWorkAndPreservesOrdering()
     {

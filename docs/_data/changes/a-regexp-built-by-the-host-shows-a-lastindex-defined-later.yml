@@ -1,4 +1,0 @@
-page: host-objects
-kind: fix
-title: "A `JsRegExp` built by the host shows a `lastIndex` defined later"
-refs: [5166]
