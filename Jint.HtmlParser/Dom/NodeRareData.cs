@@ -30,6 +30,7 @@ internal sealed class ElementRareData : NodeRareData
 {
     internal object? AttributeStructureIdentity;
     internal HtmlFormAssociationState? FormAssociationState;
+    internal HtmlFormControlNames? FormControlNames;
     internal SlotElementState? SlotState;
     internal HtmlTemplatePatchState? TemplatePatchState;
     internal HtmlOptionCore? OptionCore;

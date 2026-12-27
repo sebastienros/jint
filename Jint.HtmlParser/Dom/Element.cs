@@ -35,6 +35,13 @@ public sealed class Element : Node
         set { if (value is not null || _rare is not null) ElementRare.FormAssociationState = value; }
     }
 
+    // Of a form that was asked for a name none of its controls has.
+    internal HtmlFormControlNames? FormControlNames
+    {
+        get => ExistingRare?.FormControlNames;
+        set { if (value is not null || _rare is not null) ElementRare.FormControlNames = value; }
+    }
+
     internal SlotElementState? SlotState
     {
         get => ExistingRare?.SlotState;

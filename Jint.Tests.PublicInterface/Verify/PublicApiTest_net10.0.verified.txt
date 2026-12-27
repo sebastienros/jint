@@ -1231,6 +1231,7 @@ namespace Jint.Native
         public bool UnicodeSets { get; }
         public override Jint.Runtime.Descriptors.PropertyDescriptor GetOwnProperty(Jint.Native.JsValue property) { }
         public override System.Collections.Generic.List<Jint.Native.JsValue> GetOwnPropertyKeys(Jint.Runtime.Types types = 72) { }
+        public override void RemoveOwnProperty(Jint.Native.JsValue property) { }
         protected override void SetOwnProperty(Jint.Native.JsValue property, Jint.Runtime.Descriptors.PropertyDescriptor desc) { }
     }
     public sealed class JsSet : Jint.Native.Object.ObjectInstance, System.Collections.Generic.IEnumerable<Jint.Native.JsValue>, System.Collections.IEnumerable

@@ -50,8 +50,11 @@ internal sealed class JsStorage : ObjectInstance
 
     private readonly Realm _realm;
 
+    // The constructor that derives the read semantics from the type, as for an object of a host: the stored keys are own
+    // properties that no version of the engine witnesses, so the member caches ask this object on every read and refuse
+    // it as a link of a cached prototype chain.
     internal JsStorage(Engine engine, Realm realm, StorageProvider provider, ObjectInstance prototype)
-        : base(engine, ObjectClass.Object)
+        : base(engine)
     {
         _realm = realm;
         Provider = provider;
@@ -134,8 +137,10 @@ internal sealed class JsStorage : ObjectInstance
     /// which is what <c>HasProperty</c> does.
     /// </para>
     /// <para>
-    /// The order of the tests is chosen so the common answers are cheap: a name that is not stored — every
-    /// method name, every miss — costs one lookup in the provider and never walks the prototype chain.
+    /// The prototypes are asked before the provider, although the algorithm starts with the stored names: every read of
+    /// <c>storage.getItem</c> comes through here, and a provider can be slow. No script can tell the difference,
+    /// because this only covers the leading prototypes that carry <see cref="InternalTypes.PlainObject"/>. From the
+    /// first other object on, such as a <c>Proxy</c>, the chain is asked in the order of the algorithm.
     /// </para>
     /// <para>
     /// One deviation, and only for a chain a script has rearranged itself: the walk asks each prototype for
@@ -153,6 +158,17 @@ internal sealed class JsStorage : ObjectInstance
             return false;
         }
 
+        var prototype = GetPrototypeOf();
+        while (prototype is not null && (prototype._type & InternalTypes.PlainObject) != InternalTypes.Empty)
+        {
+            if (prototype.HasOwnProperty(key))
+            {
+                return false;
+            }
+
+            prototype = prototype.GetPrototypeOf();
+        }
+
         var stored = Provider.GetItem(name.ToString());
         if (stored is null)
         {
@@ -164,7 +180,6 @@ internal sealed class JsStorage : ObjectInstance
             return false;
         }
 
-        var prototype = GetPrototypeOf();
         if (prototype is not null && prototype.HasProperty(key))
         {
             return false;

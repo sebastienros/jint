@@ -1,0 +1,4 @@
+page: host-objects
+kind: fix
+title: "A `JsRegExp` built by the host shows each change of `lastIndex`"
+refs: [5166]

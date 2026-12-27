@@ -371,6 +371,10 @@ internal Jint.HtmlParser.HtmlElementState
 internal Jint.HtmlParser.HtmlFormAssociationState
     Owner (field)
     OwnerRevision (field)
+internal Jint.HtmlParser.HtmlFormControlNames
+    Build
+    For
+    MayContain
 internal Jint.HtmlParser.HtmlFormState
     GetOwner
     IsFormAssociated

@@ -19,9 +19,11 @@ namespace Jint.Browser.Dom.Collections;
 /// the same generated <see cref="DomCollectionAccessor"/> at the same instant.
 /// </para>
 /// <para>
-/// <b>What that costs, and what it does not.</b> Overriding <c>GetOwnProperty</c> and not <c>Get</c> keeps the
-/// receiver on the engine's <em>ordinary</em> property-access lane, so an inherited member still resolves in
-/// one probe and the prototype-method inline cache still serves it; only an own read consults the projection.
+/// <b>Every read asks the projection first.</b> A control or an option that appears moves no version of the
+/// engine, so the constructor declares <see cref="PropertyAccessSemantics.Ordinary"/>: the member caches then
+/// probe this object before they answer an inherited member, and refuse it as a link of a cached prototype
+/// chain. For a select the probe is a look at the key. For a form it is a lookup in the names of its controls
+/// (<see cref="DomFormControlsCollection.Matching"/>); only a name found there walks the tree the form is in.
 /// The elements are read-only and configurable, which is what Web IDL gives a supported index with no setter,
 /// so an assignment to <c>form[0]</c> is refused by <c>[[Set]]</c> without this class overriding it.
 /// </para>
@@ -41,6 +43,9 @@ internal sealed class DomIndexedNodeObject : DomNodeObject
         : base(realm, definition, node)
     {
         _accessor = accessor;
+
+        // The base class states its flags itself, for the plain nodes, whose own properties the engine stores.
+        SetPropertyAccessSemantics(PropertyAccessSemantics.Ordinary);
     }
 
     public override PropertyDescriptor GetOwnProperty(JsValue property)
@@ -49,11 +54,10 @@ internal sealed class DomIndexedNodeObject : DomNodeObject
         {
             // https://webidl.spec.whatwg.org/#legacy-platform-object-getownproperty - a supported index or
             // name is { writable: false, configurable: true }, and the enumerability is the interface's.
-            return new PropertyDescriptor(
-                value,
-                enumerable
-                    ? PropertyFlag.NonWritable
-                    : PropertyFlag.OnlyConfigurable);
+            var flags = enumerable ? PropertyFlag.NonWritable : PropertyFlag.OnlyConfigurable;
+            return value is DomCollectionBase
+                ? new FreshListDescriptor(value, flags)
+                : new PropertyDescriptor(value, flags);
         }
 
         return base.GetOwnProperty(property);
@@ -109,9 +113,10 @@ internal sealed class DomIndexedNodeObject : DomNodeObject
     }
 
     /// <summary>
-    /// The one place the projection is read, so the three overrides above can never disagree about it. An
-    /// own property the object really has wins, which is what makes an expando assigned over a supported name
-    /// behave the way it does on any other object.
+    /// The one place the projection is read, so the three overrides above can never disagree about it. A
+    /// supported index or name is answered before a property the object really has. For an index that is the order
+    /// of Web IDL. For a name it is not: there an own property comes first, so a control that is added after
+    /// <c>form.late = 1</c> would stay hidden (https://webidl.spec.whatwg.org/#dfn-named-property-visibility).
     /// </summary>
     private bool TryProject(JsValue property, out JsValue value, out bool enumerable)
     {
@@ -172,5 +177,20 @@ internal sealed class DomIndexedNodeObject : DomNodeObject
 
         index = (uint) value;
         return true;
+    }
+
+    /// <summary>
+    /// The list of the controls that share a name. The named getter of a form answers a new one on each read
+    /// (https://html.spec.whatwg.org/multipage/forms.html#dom-form-nameditem), and
+    /// <see cref="PropertyFlag.CustomJsValue"/> tells the host-contract verifier that two reads may differ.
+    /// </summary>
+    private sealed class FreshListDescriptor(JsValue list, PropertyFlag flags)
+        : PropertyDescriptor(list, flags | PropertyFlag.CustomJsValue)
+    {
+        protected internal override JsValue? CustomValue
+        {
+            get => _value;
+            set => _value = value;
+        }
     }
 }

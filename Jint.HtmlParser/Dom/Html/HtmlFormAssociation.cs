@@ -129,6 +129,11 @@ internal static class HtmlFormAssociation
             return;
         }
 
+        if (newValue is not null && localName is ("id" or "name"))
+        {
+            HtmlFormControlNames.Include(element);
+        }
+
         if (localName == "form" && HtmlFormState.IsListed(element))
         {
             OrdinaryRoot(element).FormIndex?.ChangeReference(element, oldValue, newValue);
@@ -260,6 +265,8 @@ internal static class HtmlFormAssociation
                 {
                     ResetOwner(element);
                 }
+                // An owner that did not change can still be new to this tree.
+                HtmlFormControlNames.Include(element);
                 HtmlInputStateChanges.Inserted(element);
             }
         }
@@ -297,6 +304,7 @@ internal static class HtmlFormAssociation
         var oldOwner = state.Owner;
         state.Owner = owner;
         if (state.OwnerRevision != ulong.MaxValue) state.OwnerRevision++;
+        HtmlFormControlNames.Include(element);
         element.OwnerDocument?.CheckedWorkProbe?.OwnerStore?.Invoke(element, oldOwner, owner);
         HtmlInputStateChanges.OwnerChanged(element);
     }
