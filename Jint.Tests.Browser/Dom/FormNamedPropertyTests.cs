@@ -236,7 +236,7 @@ public sealed class FormNamedPropertyTests
 
     /// <summary>
     /// A select supports indices and no names. HTML gives it an indexed setter, which is not implemented, so nothing is
-    /// said here about an assignment to an index of its own.
+    /// said here about an assignment to an index, through the select or through an object that inherits from it.
     /// </summary>
     [Test]
     public void ASelectAnswersOnlyIndices()
@@ -245,10 +245,38 @@ public sealed class FormNamedPropertyTests
         dom.Execute("var select = document.getElementById('s'), o = Object.create(select);");
 
         dom.Text("Object.keys(select).join()").Should().Be("0");
-        dom.Text("[Reflect.set(o, 'late', 1), o.late, Reflect.set(o, '0', 1), Object.hasOwn(o, '0')].join()").Should().Be("true,1,false,false");
+        dom.Text("[Reflect.set(o, 'late', 1), o.late].join()").Should().Be("true,1");
         dom.Text("[Reflect.set(select, 'late', 5), select.late, Object.keys(select).join('+'), delete select.late, select.late].join()")
             .Should().Be("true,5,0+late,true,");
         dom.Text("[delete select[0], select[0].id].join()").Should().Be("false,o");
+    }
+
+    /// <summary>
+    /// https://webidl.spec.whatwg.org/#legacy-platform-object-preventextensions: the object stays extensible, and an attempt
+    /// to freeze or to seal it changes nothing on the way.
+    /// </summary>
+    [TestCase("f")]
+    [TestCase("s")]
+    public void TheObjectStaysExtensible(string id)
+    {
+        using var dom = DomTestFixture.Create("<form id=f><input name=late></form><select id=s><option></select>");
+        dom.Execute($$"""
+            var target = document.getElementById('{{id}}');
+            var attempt = action => { try { return String(action()); } catch (e) { return e.name; } };
+            target.own = 1;
+            var state = () => JSON.stringify(Object.getOwnPropertyNames(target).map(key => {
+                var d = Object.getOwnPropertyDescriptor(target, key);
+                return [key, d.writable, d.enumerable, d.configurable];
+            }));
+            var before = state();
+            """);
+
+        dom.Text("['freeze', 'seal', 'preventExtensions'].map(name => attempt(() => Object[name](target))).join()")
+            .Should().Be("TypeError,TypeError,TypeError");
+        dom.Text("[Reflect.preventExtensions(target), Object.isExtensible(target), Object.isSealed(target), Object.isFrozen(target)].join()")
+            .Should().Be("false,true,false,false");
+        dom.Text("state()").Should().Be(dom.Text("before"));
+        dom.Text("target.own = 2; target.more = 3; [target.own, target.more].join()").Should().Be("2,3");
     }
 
     /// <summary>
@@ -277,6 +305,27 @@ public sealed class FormNamedPropertyTests
                 return [Object.getOwnPropertyDescriptor(target, '{{name}}')?.enumerable, seen.includes('{{name}}'), Object.keys(target).includes('{{name}}')].join();
             })()
             """)).Should().Be(enumerable ? "true,true,true" : "false,false,false");
+        page.Errors.Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// The index of a frame is a name of the named properties object like any other, as
+    /// <c>webidl/ecmascript-binding/window-named-properties-object.html</c> expects.
+    /// </summary>
+    [Test]
+    public async Task TheIndexOfAFrameDoesNotEnumerateOnTheNamedPropertiesObject()
+    {
+        await using var browser = new Browser();
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync("<!doctype html><iframe name=0></iframe>");
+
+        (await page.EvaluateAsync<string>("""
+            (() => {
+                const properties = Object.getPrototypeOf(Window.prototype);
+                const d = Object.getOwnPropertyDescriptor(properties, '0');
+                return [d.value === document.querySelector('iframe').contentWindow, window[0] === d.value, d.writable, d.enumerable, d.configurable].join();
+            })()
+            """)).Should().Be("true,true,true,false,true");
         page.Errors.Should().BeEmpty();
     }
 

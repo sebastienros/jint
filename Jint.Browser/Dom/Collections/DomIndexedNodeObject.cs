@@ -138,6 +138,13 @@ internal sealed class DomIndexedNodeObject : DomNodeObject
         return base.Delete(property);
     }
 
+    /// <summary>
+    /// https://webidl.spec.whatwg.org/#legacy-platform-object-preventextensions: always refused, because a control or an
+    /// option that is added later gives the object another property. <c>Object.freeze(form)</c> throws before it changes
+    /// anything.
+    /// </summary>
+    public override bool PreventExtensions() => false;
+
     public override List<JsValue> GetOwnPropertyKeys(Types types = Types.Empty | Types.String | Types.Symbol)
     {
         var keys = base.GetOwnPropertyKeys(types);
