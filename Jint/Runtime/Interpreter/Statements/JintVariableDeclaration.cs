@@ -44,8 +44,7 @@ internal sealed class JintVariableDeclaration : JintStatement<VariableDeclaratio
     /// Monomorphic cache mapping a slotted environment's layout (by <see cref="Key"/>-array
     /// identity, stable across engines for shared prepared scripts) to the declared name's slot
     /// index, so repeated lexical initialization skips the Reference rent/return and name scan.
-    /// A single reference field keeps publication atomic on shared handler trees; Index -1
-    /// records "no slot in this layout" so misses don't rescan.
+    /// Index -1 records "no slot in this layout" so misses don't rescan.
     /// </summary>
     private sealed class SlotLane
     {

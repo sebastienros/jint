@@ -23,12 +23,10 @@ namespace Jint.Runtime.Environments;
 /// (ObjectEnvironment vs declarative) is immutable. Chain-LINK identity is required, not just
 /// the start: pooled environments are re-attached under different outers across entries, and
 /// validation follows the CURRENT <c>_outerEnv</c> pointers, so a re-attached or replaced link
-/// falls through to the walk. A memo is published as one immutable object through a single
-/// reference field so cross-engine shared handler trees observe consistent snapshots; a memo
-/// pinned by another engine always fails the start-identity check because environments are
-/// per-engine. The terminal is intentionally NOT pinned: the memo's claim is only about the
-/// probed intermediates, so it stays valid when the node re-resolves to a new slot env behind
-/// the same intermediates.
+/// falls through to the walk. A memo is immutable and a new one replaces it; only the engine that
+/// owns the handler reads or replaces it (see <see cref="SlotLocationCache"/>). The terminal is
+/// intentionally NOT pinned: the memo's claim is only about the probed intermediates, so it stays
+/// valid when the node re-resolves to a new slot env behind the same intermediates.
 /// </remarks>
 internal sealed class SlotChainMemo
 {
@@ -59,7 +57,7 @@ internal sealed class SlotChainMemo
 }
 
 /// <summary>
-/// Per-AST-node cache of a binding's slot location (environment + slot index), shared by the
+/// Per-handler cache of a binding's slot location (environment + slot index), shared by the
 /// identifier read fast path and the numeric read-modify-write discard fast paths.
 /// </summary>
 /// <remarks>
@@ -70,9 +68,10 @@ internal sealed class SlotChainMemo
 /// for re-evaluated scripts, class members and nested declarations), so a node outlives any
 /// one instance's environment: an unreachable cached env means the node moved to another
 /// instance and must re-resolve against the current chain, not decline.
-/// Slot layout is deterministic per AST node, so a node shared across engines via
-/// <c>Prepared&lt;Script&gt;</c> resolves to the same index everywhere; the engine-identity
-/// gate only avoids wasted walks against another engine's environments.
+/// The cache belongs to one engine, as the handler that holds it does: engines that run one
+/// <c>Prepared&lt;Script&gt;</c> share its syntax tree and build handlers of their own
+/// (<c>HandlerOwnershipTests</c>). So the engine-identity gate holds for every cached env. It is not
+/// what makes a hit valid: that is the identity of the cached env with one on the current chain.
 /// A cached hit is only valid when no environment between the current one and the cached
 /// one owns the name: the same node can run under different chains (an eval-cache-shared
 /// body under a shadowing block, a nested eval of the same source) and a sloppy direct
@@ -113,8 +112,8 @@ internal struct SlotLocationCache
         // Hop 0 first: the overwhelmingly common case is that the cached env IS the current
         // lexical environment, so it gets a straight-line identity check before any loop
         // machinery and needs no shadow probes — no environment sits between the reader and
-        // the binding. The engine-identity gate stays in front so a cached env from another
-        // engine (handler trees shared via Prepared<Script>) is never dereferenced for slots.
+        // the binding. The engine-identity gate holds for every cached env (see the remarks), so
+        // the decline branch below answers only for a node that has cached none.
         var cached = _cachedSlotEnv;
         if (cached is not null && ReferenceEquals(cached._engine, engine))
         {
@@ -182,8 +181,7 @@ internal struct SlotLocationCache
         // across function instances (per-engine definition reuse for re-evaluated scripts,
         // class members, nested declarations), so the same node runs under a fresh
         // environment per instance — re-resolve against the current chain exactly as a
-        // fresh node would (mirroring the cross-engine Prepared<Script> fall-through
-        // below) instead of declining forever. One bounded walk per instance switch;
+        // fresh node would instead of declining forever. One bounded walk per instance switch;
         // subsequent reads hit the re-populated cache.
 
         if (_disabled)

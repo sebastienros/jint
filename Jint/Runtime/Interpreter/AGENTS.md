@@ -13,7 +13,8 @@ Governs `Jint/Runtime/Interpreter/` and `Jint/Runtime/Coverage/`.
 
 - **Put nothing that belongs to an engine on the syntax tree or in a static cache.** `Node.UserData` may hold constants, slot layouts
   and compiled patterns, but no handler with caches, no `Engine` and no object. Two engines may write the same node at once, so either
-  value has to do. `GarbageCollectionTests` and `ParseOnlyPreparationRaceTests` cover what exists; add a case for what you add.
+  value has to do. `GarbageCollectionTests`, `HandlerOwnershipTests` and `ParseOnlyPreparationRaceTests` cover what exists; add a
+  case for what you add.
 - **The key of a shared cache holds everything its value was built from**, engine options and argument values included. If it cannot,
   cache the step before: `JintBinaryExpression._operatorCandidates` keeps the candidates and chooses each time. Test with two engines,
   in both orders.

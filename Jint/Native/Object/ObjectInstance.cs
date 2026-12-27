@@ -53,7 +53,8 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
     // size. Only JsObject (plain object literals, `new Ctor()` this, `new Object()`) can be in shape
     // mode; the base property methods reach it via `this is JsObject`. Shape mode is mutually exclusive
     // with _properties for string keys; _symbols is orthogonal. Anything a shape can't represent (delete,
-    // accessor/non-CEW define, freeze/seal, prototype change, bulk install) deopts back to _properties.
+    // accessor/non-CEW define, freeze/seal, bulk install) deopts back to _properties. A prototype change
+    // does not: a shape says nothing about the prototype (see Shape).
 
     /// <summary>
     /// Bumped whenever own-property shape changes (descriptor added/replaced/removed via SetProperty / RemoveOwnProperty).
