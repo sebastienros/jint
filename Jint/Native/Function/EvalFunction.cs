@@ -208,7 +208,7 @@ public sealed class EvalFunction : Function
             if (cacheable)
             {
                 // Promote into the cache only on the second sighting of the same source.
-                if (cacheKey.Equals(_probationKey))
+                if (cacheKey.Equals(_probationKey) && parsedScript.CanServeLaterEvaluations(source))
                 {
                     if (!analyzer._containsLoop)
                     {
