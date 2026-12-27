@@ -280,7 +280,7 @@ internal sealed class AsyncGeneratorInstance : ObjectInstance, ISuspendable
         _engine.EnterExecutionContext(in _asyncGeneratorContext);
         try
         {
-            promise = (JsPromise) _engine.Realm.Intrinsics.Promise.PromiseResolve(value);
+            promise = PromiseConstructor.ResolveForAwaitToPromise(_engine, value);
         }
         catch (Exception e) when (ThrowCompletion.Is(e))
         {
@@ -365,6 +365,7 @@ internal sealed class AsyncGeneratorInstance : ObjectInstance, ISuspendable
             }
             DisposeResourcesHelper.DisposeAndThen(
                 _engine,
+                _asyncGeneratorContext.Realm,
                 env,
                 new Completion(CompletionType.Throw, ex.Error, null!),
                 final => SettleResumeRejection(final.Value, promiseCapability));
@@ -410,7 +411,7 @@ internal sealed class AsyncGeneratorInstance : ObjectInstance, ISuspendable
             SettleResumeCompletion(result, promiseCapability);
             return;
         }
-        DisposeResourcesHelper.DisposeAndThen(_engine, lexEnv, result,
+        DisposeResourcesHelper.DisposeAndThen(_engine, _asyncGeneratorContext.Realm, lexEnv, result,
             final => SettleResumeCompletion(final, promiseCapability));
     }
 
@@ -489,7 +490,7 @@ internal sealed class AsyncGeneratorInstance : ObjectInstance, ISuspendable
         JsPromise promise;
         try
         {
-            promise = (JsPromise) _engine.Realm.Intrinsics.Promise.PromiseResolve(value);
+            promise = PromiseConstructor.ResolveForAwaitToPromise(_engine, value);
         }
         catch (Exception e) when (ThrowCompletion.Is(e))
         {
@@ -580,6 +581,14 @@ internal sealed class AsyncGeneratorInstance : ObjectInstance, ISuspendable
     /// the reason the await rejected with thrown at the yield.
     /// </summary>
     internal JsValue AsyncGeneratorYield(JsValue value)
+        => AsyncGeneratorYield(value, PromiseConstructor.ResolveForAwaitToPromise(_engine, value));
+
+    /// <summary>
+    /// <see cref="AsyncGeneratorYield(JsValue)"/> once the Await of <paramref name="value"/> has performed its
+    /// PromiseResolve, which is <paramref name="promise"/>: that step may throw, and its throw is the yield's own, so it
+    /// is taken before the generator is marked suspended.
+    /// </summary>
+    internal JsValue AsyncGeneratorYield(JsValue value, JsPromise promise)
     {
         // Clear stale await cache - after yield, the next resume starts from this point,
         // so any previously cached await values are irrelevant
@@ -598,10 +607,9 @@ internal sealed class AsyncGeneratorInstance : ObjectInstance, ISuspendable
         _asyncGeneratorState = AsyncGeneratorState.SuspendedYield;
         _suspendedValue = value;
 
-        // https://tc39.es/ecma262/#sec-yield step 2: AsyncGeneratorYield(? Await(value)). Await's
-        // PromiseResolve(%Promise%, value) returns the value as-is if it's already a %Promise% (no extra
-        // thenable job tick for Promise values); what is left is to await it, here.
-        var promise = (JsPromise) _engine.Realm.Intrinsics.Promise.PromiseResolve(value);
+        // https://tc39.es/ecma262/#sec-yield step 2: AsyncGeneratorYield(? Await(value)). The caller has performed
+        // Await's PromiseResolve(%Promise%, value), which returns the value as-is if it's already a %Promise% (no
+        // extra thenable job tick for Promise values); what is left is to await it, here.
 
         // Create fulfillment handler
         var onFulfilled = new ClrFunction(_engine, "", (thisObj, args) =>

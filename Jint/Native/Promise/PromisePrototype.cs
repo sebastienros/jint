@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Jint.Native.Object;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
@@ -13,6 +14,19 @@ internal sealed partial class PromisePrototype : Prototype
 
     [JsSymbol("ToStringTag", Flags = PropertyFlag.Configurable)] private static readonly JsString PromiseToStringTag = new("Promise");
 
+    // Stands in for an own `constructor` that is not a data property; its value is never a constructor.
+    private static readonly PropertyDescriptor NotADataProperty = new(Undefined, PropertyFlag.None);
+
+    // The own `constructor` data descriptor as it stood at _constructorDescriptorVersion (NotADataProperty if it was not
+    // one), or null while it has not been read. Replacing, deleting or redefining the property as an accessor goes
+    // through SetOwnProperty, SetProperty or RemoveOwnProperty and moves _propertiesVersion; an assignment, or a
+    // redefinition that keeps it a data property, changes this descriptor's value in place, which is re-read every time.
+    private PropertyDescriptor? _constructorDescriptor;
+    private uint _constructorDescriptorVersion;
+
+    // _propertiesVersion when TryRememberUntouched last succeeded.
+    private uint _untouchedVersion;
+
     internal PromisePrototype(
         Engine engine,
         Realm realm,
@@ -27,6 +41,96 @@ internal sealed partial class PromisePrototype : Prototype
     {
         CreateProperties_Generated();
         CreateSymbols_Generated();
+
+        // An assignment to `constructor` changes its value in place. Through [[Set]] that ends in DefineOwnProperty below,
+        // but the member-write cache would store into the descriptor directly; this keeps it on [[Set]].
+        GetOwnProperty(CommonProperties.Constructor)._flags |= PropertyDescriptor.WritesThroughDefineOwnProperty;
+    }
+
+    /// <summary>
+    /// A definition that finds the property there changes its descriptor in place, which does not move
+    /// <see cref="ObjectInstance._propertiesVersion"/>. Here it does, because <see cref="IsAsLastFoundUntouched"/> compares
+    /// nothing else. An assignment ends here too
+    /// (https://tc39.es/ecma262/#sec-ordinarysetwithowndescriptor step 2.d.iv).
+    /// </summary>
+    public override bool DefineOwnProperty(JsValue property, PropertyDescriptor desc)
+    {
+        var defined = base.DefineOwnProperty(property, desc);
+
+        // After the write: the value of a host's lazy descriptor is read before it, by code that may await.
+        unchecked { _propertiesVersion++; }
+        return defined;
+    }
+
+    /// <summary>
+    /// Whether nothing has changed an own property of this prototype since <see cref="TryRememberUntouched"/> last
+    /// succeeded, so that its <c>constructor</c> is still its realm's <c>%Promise%</c>: one comparison, for the await of
+    /// an untouched promise. A host that writes to the <see cref="PropertyDescriptor.Value"/> of the descriptor it fetched
+    /// bypasses it, as it does <see cref="Engine._arrayIteratorNextMayBeReplaced"/>.
+    /// </summary>
+    internal bool IsAsLastFoundUntouched
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _propertiesVersion == _untouchedVersion;
+    }
+
+    /// <summary>
+    /// Has <see cref="IsAsLastFoundUntouched"/> answer <see langword="true"/> until an own property changes, and answers
+    /// whether it could: <see cref="HasIntrinsicConstructor"/> holds, and every script write to that <c>constructor</c>
+    /// moves <see cref="ObjectInstance._propertiesVersion"/>. That needs the descriptor <see cref="Initialize"/> marked, and
+    /// the built-in shape, without which <c>ObjectInstance.Set</c> stores into a descriptor directly. A script that
+    /// deletes or replaces the <c>constructor</c>, or gives this prototype an integer key, ends one of the two for good.
+    /// </summary>
+    internal bool TryRememberUntouched()
+    {
+        if (!HasIntrinsicConstructor
+            || (_constructorDescriptor!._flags & PropertyDescriptor.WritesThroughDefineOwnProperty) == PropertyFlag.None
+            || (_type & InternalTypes.BuiltinShapeMode) == InternalTypes.Empty)
+        {
+            return false;
+        }
+
+        _untouchedVersion = _propertiesVersion;
+        return true;
+    }
+
+    /// <summary>
+    /// Whether this prototype's own <c>constructor</c> is a data property holding its realm's <c>%Promise%</c>, so that
+    /// reading <c>constructor</c> off a promise that inherits it answers <c>%Promise%</c> and runs no code.
+    /// </summary>
+    /// <remarks>
+    /// <see href="https://tc39.es/ecma262/#sec-promise-resolve">PromiseResolve</see> performs that read for every
+    /// promise it is handed, which is every <c>await</c> of one; this is what lets it skip the read when the answer
+    /// is known. The descriptor is looked up again only after this prototype's own property set has changed.
+    /// </remarks>
+    internal bool HasIntrinsicConstructor
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get
+        {
+            var descriptor = _constructorDescriptor;
+            if (descriptor is null || _propertiesVersion != _constructorDescriptorVersion)
+            {
+                descriptor = ReadConstructorDescriptor();
+            }
+
+            return ReferenceEquals(descriptor.Value, _constructor);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private PropertyDescriptor ReadConstructorDescriptor()
+    {
+        // GetOwnProperty first: it initializes the prototype on first use, and the version is the one after that.
+        var descriptor = GetOwnProperty(CommonProperties.Constructor);
+        if (!descriptor.IsDataDescriptor())
+        {
+            descriptor = NotADataProperty;
+        }
+
+        _constructorDescriptorVersion = _propertiesVersion;
+        _constructorDescriptor = descriptor;
+        return descriptor;
     }
 
     // https://tc39.es/ecma262/#sec-promise.prototype.then

@@ -882,6 +882,20 @@ public sealed partial class Engine : IDisposable
     /// </summary>
     internal Realm _mainRealm = null!;
 
+    /// <summary>
+    /// Set, and never cleared, once the intrinsics of a second realm have been created. Until then every execution context
+    /// runs in <see cref="_mainRealm"/>, so a lane may answer for the running realm without looking it up.
+    /// </summary>
+    internal bool _hasSecondRealm;
+
+    /// <summary>
+    /// The <c>Promise.prototype</c> an await last found untouched, or <see langword="null"/>: a promise that inherits
+    /// from it, and has no own property, is awaited as it is while <see cref="PromisePrototype.IsAsLastFoundUntouched"/>
+    /// holds (<c>PromiseConstructor.ResolveForAwait</c>). The answer depends on the running realm, so it stays
+    /// <see langword="null"/> from the second realm on (<see cref="_hasSecondRealm"/>).
+    /// </summary>
+    internal PromisePrototype? _untouchedPromisePrototype;
+
     internal Realm Realm => _realmInConstruction ?? ExecutionContext.Realm;
 
     /// <summary>
