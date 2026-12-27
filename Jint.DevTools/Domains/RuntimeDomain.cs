@@ -663,11 +663,8 @@ internal sealed partial class RuntimeDomain : RuntimeDomainBase, IBindingListene
 
         // From here the answer depends on a reaction this engine runs, which is what lifts the command
         // timeout off it and what has the mailbox answer it when the engine is replaced (#4590) -- or when an
-        // execution limit stops the turn the reaction was queued in (#4619).
+        // execution limit stops the turn the reaction was queued in (#4619), or the engine drops its pending work.
         context.MarkAwaitingScript(stop => completion.TrySetResult(Stopped(stop, build)));
-        _target.EndWithPendingWork(
-            completion,
-            (wait, exception) => wait.TrySetResult(Stopped(_target.DescribeExecutionStop(exception) ?? exception.Message, build)));
 
         // A client that has gone away reads no answer. Its wait ends with it, because the target may stay for long and
         // keeps every command that waits.

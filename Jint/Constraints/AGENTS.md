@@ -17,7 +17,8 @@ a host sets limits is in [the guide](../../docs/_content/guide/constraints.md).
   `Engine.GetWaitTimestamp`.
 - **A wait for a promise or a load ends with its cycle**, because `LimitMemory` and a restored snapshot drop what is pending. Read
   `EventLoop.Generation` before the wait claims the engine, and call `EventLoop.ThrowIfCycleEnded` in its loop. A wait on another
-  thread registers with `EventLoop.EndWithCycle`, and is completed also when its caller gives up.
+  thread registers with `EventLoop.EndWithCycle`, and is completed also when its caller gives up. Code that sees only the public API
+  subscribes to `Engine.Tasks.EvaluationCycleEnded`.
 - **What an operation registers after it exceeded `LimitMemory` ends with it.** A host function can swallow the exception of a
   callback, so script runs on. New deferred work has to capture `Engine.CaptureMemoryLimitState` (`CaptureEventLoopRegistration`
   does), which makes `MemoryLimitConstraint` end the cycle again when the operation leaves.

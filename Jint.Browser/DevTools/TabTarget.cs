@@ -61,10 +61,6 @@ internal sealed class TabTarget : DevToolsTarget
     /// <inheritdoc/>
     internal override long CurrentTurn => _page.CurrentTurn;
 
-    /// <inheritdoc/>
-    internal override void EndWithPendingWork<T>(TaskCompletionSource<T> wait, Action<TaskCompletionSource<T>, Exception> end)
-        => _page.EndWithPendingWork(wait, end);
-
     /// <summary>Keeps what a client is told about the tab in step with the page inside it.</summary>
     internal void Follow() => UpdateInfo(_page.Title, _page.Url);
 }

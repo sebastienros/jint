@@ -2887,11 +2887,16 @@ public sealed partial class Engine : IDisposable
         {
             cleanupFailure = exception;
         }
-        finally
+
+        try
         {
-            EventLoop.NextGeneration(new CycleEndReason(
+            EndEvaluationCycle(new CycleEndReason(
                 message + ". This ended all pending work of the engine",
                 static message => new MemoryLimitExceededException(message)));
+        }
+        catch (Exception exception)
+        {
+            cleanupFailure ??= exception;
         }
 
         return cleanupFailure;
@@ -3374,6 +3379,24 @@ public sealed partial class Engine : IDisposable
             : $"{operation} was abandoned: {_eventLoop.LastCycleEnd!.Description}. {onCycleEnd}";
     }
 
+    /// <summary>
+    /// Whether the cycle that work began in has ended. For work that is not a job of its own when something of the next
+    /// cycle completes it, so that the event loop cannot drop it: a stream request, an abort algorithm, a module.
+    /// </summary>
+    /// <param name="generation">The <see cref="EventLoopGeneration"/> the work began in.</param>
+    internal bool HasCycleEnded(int generation) => _eventLoop.Generation != generation;
+
+    /// <summary>
+    /// Ends the current evaluation cycle, then tells the host. Call it last: what a handler of the host registers
+    /// belongs to the next cycle.
+    /// </summary>
+    /// <param name="reason">Told to whoever still waits for something of the ended cycle.</param>
+    internal void EndEvaluationCycle(CycleEndReason reason)
+    {
+        _eventLoop.NextGeneration(reason);
+        _tasks?.RaiseEvaluationCycleEnded(reason);
+    }
+
     internal EventLoopRegistration CaptureEventLoopRegistration()
         => new(_eventLoop.Generation, CaptureMemoryLimitState());
 
@@ -3437,11 +3460,17 @@ public sealed partial class Engine : IDisposable
         }
         finally
         {
-            _eventLoop.NextGeneration(new CycleEndReason(
-                "The engine has been retired",
-                static message => new InvalidOperationException(message),
-                ByHost: true));
-            _eventLoop.Signal();
+            try
+            {
+                EndEvaluationCycle(new CycleEndReason(
+                    "The engine has been retired",
+                    static message => new InvalidOperationException(message),
+                    ByHost: true));
+            }
+            finally
+            {
+                _eventLoop.Signal();
+            }
         }
     }
 

@@ -132,6 +132,7 @@ namespace Jint
         public sealed class TaskOperations
         {
             public System.TimeSpan? TimeUntilNextScheduledWork { get; }
+            public event System.EventHandler<Jint.EvaluationCycleEndedEventArgs>? EvaluationCycleEnded;
             public event System.EventHandler<Jint.PromiseRejectionTrackerEventArgs>? PromiseRejectionTracker;
             public void Post(System.Action action) { }
             public void ProcessTasks() { }
@@ -149,6 +150,10 @@ namespace Jint
     {
         Lazy = 0,
         Snapshot = 1,
+    }
+    public sealed class EvaluationCycleEndedEventArgs : System.EventArgs
+    {
+        public System.Exception Reason { get; }
     }
     [System.Flags]
     public enum ExperimentalFeature

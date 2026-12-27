@@ -50,6 +50,32 @@ runs.
 Jobs, timers and loads that a cancelled call leaves behind run at the next call or pump. Before you reuse the
 engine, discard them with `engine.Advanced.RestoreGlobalSnapshot(snapshot)`, or use a new engine.
 
+## When the engine drops its pending work
+
+`RestoreGlobalSnapshot`, `Retire` and a script that exceeds `LimitMemory` end everything the engine has pending: timers,
+loads, and every `then` and `await` that has not run yet. A call of the engine that waits, such as `EvaluateAsync`, fails
+then. When your own code waits on another thread, `engine.Tasks.EvaluationCycleEnded` tells it to stop:
+
+```csharp
+var answer = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+void Stop(object? sender, EvaluationCycleEndedEventArgs e) => answer.TrySetException(e.Reason);
+
+engine.SetValue("done", new Action<string>(value => answer.TrySetResult(value)));
+engine.Tasks.EvaluationCycleEnded += Stop;
+try
+{
+    engine.Execute("load().then(done);");
+    return await answer.Task;
+}
+finally
+{
+    engine.Tasks.EvaluationCycleEnded -= Stop;
+}
+```
+
+The event comes on the thread that ended the work. A handler must not run script; it can queue some with
+`engine.Tasks.Post`, unless the engine was retired.
+
 ## Let a script wait for your code
 
 ```mermaid title="A script waits for your code"

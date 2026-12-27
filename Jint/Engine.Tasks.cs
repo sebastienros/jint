@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using Jint.Native;
 using Jint.Native.Promise;
 using Jint.Runtime;
@@ -221,7 +222,72 @@ public partial class Engine
         {
             PromiseRejectionTracker?.Invoke(_engine, new PromiseRejectionTrackerEventArgs(promise, operation));
         }
+
+        /// <summary>
+        /// Occurs when the engine drops its pending work: a snapshot was restored, a memory limit was exceeded or the
+        /// engine was retired.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// A promise reaction, a timer or an import from before the event never runs. Subscribe to fail what waits for
+        /// one on another thread, and unsubscribe when the wait ends.
+        /// </para>
+        /// <para>
+        /// Handlers run on the thread that caused the event, and must not run script or wait for another thread. What a
+        /// handler passes to <see cref="Post"/> is kept, unless the engine is retired. An exception from a handler
+        /// reaches the caller after the other handlers have run.
+        /// </para>
+        /// <para>
+        /// <see cref="Dispose"/> does not raise it. Use <see cref="Disposed"/> for that.
+        /// </para>
+        /// </remarks>
+        public event EventHandler<EvaluationCycleEndedEventArgs>? EvaluationCycleEnded;
+
+        internal void RaiseEvaluationCycleEnded(CycleEndReason reason)
+        {
+            if (EvaluationCycleEnded is not { } handlers)
+            {
+                return;
+            }
+
+            var arguments = new EvaluationCycleEndedEventArgs(reason.EndedWait());
+            ExceptionDispatchInfo? failure = null;
+            foreach (var handler in handlers.GetInvocationList())
+            {
+                try
+                {
+                    ((EventHandler<EvaluationCycleEndedEventArgs>) handler)(_engine, arguments);
+                }
+                catch (Exception exception)
+                {
+                    // One waiting party must not leave the others waiting.
+                    failure ??= ExceptionDispatchInfo.Capture(exception);
+                }
+            }
+
+            failure?.Throw();
+        }
     }
+}
+
+/// <summary>
+/// Event arguments for the <see cref="Engine.TaskOperations.EvaluationCycleEnded"/> event.
+/// </summary>
+public sealed class EvaluationCycleEndedEventArgs : EventArgs
+{
+    internal EvaluationCycleEndedEventArgs(Exception reason)
+    {
+        Reason = reason;
+    }
+
+    /// <summary>
+    /// Gets why the pending work was dropped, as the exception to fail a wait with.
+    /// </summary>
+    /// <remarks>
+    /// A <see cref="MemoryLimitExceededException"/> for a memory limit, otherwise an
+    /// <see cref="InvalidOperationException"/>.
+    /// </remarks>
+    public Exception Reason { get; }
 }
 
 /// <summary>

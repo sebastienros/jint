@@ -14,7 +14,7 @@ Governs `Session/`, `Transport/` and the targets (`DevToolsTarget`, `EngineTarge
 - **One drain answers one item.** A page's time budget would otherwise be spent by the commands that wait behind it.
 - **A command that times out is answered, not cancelled.** It stays queued and still runs.
 - **`CommandTimeout` does not end a command that waits for a promise of its engine.** Replacing the engine does
-  (`TargetRuntimeTests`).
+  (`TargetRuntimeTests`), and so does `Engine.Tasks.EvaluationCycleEnded` (`RuntimeExecutionStopTests`).
 - **Do not call `MarkAwaitingScript` for a wait on host work.** `Page.navigate` waits for the new engine, and replacing the
   engine would end it.
 - **Report an execution limit as that limit**, not as a timeout (`RuntimeExecutionStopTests`). Playwright reads a timeout as a

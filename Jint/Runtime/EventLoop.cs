@@ -350,7 +350,7 @@ internal sealed record EventLoop
     /// Ends the current cycle: work registered before this call no longer belongs to the engine's timeline
     /// and is dropped at dequeue. Stamping happens at registration and the check happens at dequeue, and
     /// both run on the engine thread, so there is no window in which a settle enqueued by a background
-    /// thread can be mistaken for current work.
+    /// thread can be mistaken for current work. Call <see cref="Engine.EndEvaluationCycle"/>, which also tells the host.
     /// </summary>
     /// <param name="reason">Told to a host that still waits for something of the ended cycle.</param>
     internal void NextGeneration(CycleEndReason reason)

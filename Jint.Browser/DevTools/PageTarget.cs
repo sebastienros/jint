@@ -271,10 +271,6 @@ internal sealed partial class PageTarget : DevToolsTarget, IPageObserver
     /// <inheritdoc/>
     internal override long CurrentTurn => PageRuntime.Find(Runtime.Engine)?.Budget.Turn ?? 0;
 
-    /// <inheritdoc/>
-    internal override void EndWithPendingWork<T>(TaskCompletionSource<T> wait, Action<TaskCompletionSource<T>, Exception> end)
-        => Runtime.Engine.EventLoop.EndWithCycle(wait, end);
-
     /// <summary>Answers every command that awaited a promise of the turn the budget just stopped.</summary>
     /// <remarks>
     /// Without it, <c>Runtime.evaluate</c> of <c>Promise.resolve().then(work)</c> whose <c>work</c> ran out of
