@@ -100,28 +100,11 @@ internal abstract class JintBinaryExpression : JintExpression
             right = _constant;
 
             var identifier = _identifier;
-            if (identifier is null || context.OperatorOverloadingAllowed)
+            if (identifier is null
+                || !SlotOperand.TryEnter(context, out var engine, out var env)
+                || !SlotOperand.TryReadNumber(identifier, ref _slotCache, engine, env, out left))
             {
                 return false;
-            }
-
-            var engine = context.Engine;
-            if (engine.ExecutionContext.Suspendable is not null)
-            {
-                return false;
-            }
-
-            var env = engine.ExecutionContext.LexicalEnvironment;
-            if (!_slotCache.TryResolve(engine, env, identifier.Identifier, out var environment, out var slotIndex)
-                || !environment.TryGetNumberSlotForRead(slotIndex, out left))
-            {
-                // top-level vars are global-object properties, never slots: fall back to the
-                // validated global-descriptor cache (the stopwatch-shape loop test). The null
-                // pre-check keeps the cost for plain slot misses to a single field test.
-                if (identifier._cachedGlobalEnv is null || !TryReadGlobalNumber(identifier, engine, env, out left))
-                {
-                    return false;
-                }
             }
 
             var rightIdentifier = _rightIdentifier;
@@ -135,13 +118,7 @@ internal abstract class JintBinaryExpression : JintExpression
                 return TryReadLengthBound(rightIdentifier, ref _rightSlotCache, engine, env, out right);
             }
 
-            if (_rightSlotCache.TryResolve(engine, env, rightIdentifier.Identifier, out var rightEnvironment, out var rightSlotIndex)
-                && rightEnvironment.TryGetNumberSlotForRead(rightSlotIndex, out right))
-            {
-                return true;
-            }
-
-            return rightIdentifier._cachedGlobalEnv is not null && TryReadGlobalNumber(rightIdentifier, engine, env, out right);
+            return SlotOperand.TryReadNumber(rightIdentifier, ref _rightSlotCache, engine, env, out right);
         }
 
         /// <summary>
@@ -159,8 +136,7 @@ internal abstract class JintBinaryExpression : JintExpression
         private static bool TryReadLengthBound(JintIdentifierExpression baseIdentifier, ref SlotLocationCache cache, Engine engine, Environments.Environment env, out double value)
         {
             value = 0;
-            if (!cache.TryResolve(engine, env, baseIdentifier.Identifier, out var baseEnv, out var slot)
-                || !baseEnv.TryGetSlotValueForRead(slot, out var baseValue))
+            if (!SlotOperand.TryReadSlotValue(baseIdentifier, ref cache, engine, env, out var baseValue))
             {
                 return false;
             }
@@ -188,23 +164,109 @@ internal abstract class JintBinaryExpression : JintExpression
     }
 
     /// <summary>
-    /// Global-binding arm of the lane operand reads: validated-cache probe plus a field read,
-    /// both pure — so a decline (or a left read followed by a right-side decline) has no
-    /// observable effect. The value type is re-checked on every read because in-place value
-    /// mutations bump no version. Out of line so lane misses don't grow the inlined probes.
-    /// Callers pre-check <see cref="JintIdentifierExpression._cachedGlobalEnv"/> for null.
+    /// How a fused numeric lane reads its identifier operands: the gate it passes once per evaluation, and the reads
+    /// that take an operand from its environment slot, or from its cached global binding, without boxing it. Every
+    /// read is pure, so a lane may decline after a partial read and let the generic path start over.
     /// </summary>
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private protected static bool TryReadGlobalNumber(JintIdentifierExpression identifier, Engine engine, Environments.Environment env, out double value)
+    /// <remarks>
+    /// The <see cref="SlotLocationCache"/> of an operand stays a field of the lane and is passed by reference, so the
+    /// helper has no say in the layout of a handler. All of it inlines into the lane except the global arm.
+    /// </remarks>
+    private static class SlotOperand
     {
-        if (identifier.TryGetValidatedGlobalDescriptor(engine, env) is { _value: JsNumber number })
+        /// <summary>
+        /// Where a resolved slot is. One struct rather than two locals: the JIT clears the object-typed locals of
+        /// an inlined method where its body ends, and that would add a store and a second test to every read.
+        /// </summary>
+        [StructLayout(LayoutKind.Auto)]
+        private struct SlotLocation
         {
-            value = number._value;
-            return true;
+            public DeclarativeEnvironment Environment;
+            public int Index;
         }
 
-        value = 0;
-        return false;
+        /// <summary>
+        /// Whether a lane may read its operands in the current frame, and the environment to read them from. A
+        /// generator or async function declines: its resume replays a saved left operand through the suspend
+        /// protocol, and a live slot read could see another value. Ask only once the lane knows that it is armed,
+        /// because the context that folds constants has no engine.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool TryEnter(EvaluationContext context, out Engine engine, out Environments.Environment env)
+        {
+            // read in front of the gate, so that both share one load of the execution context
+            engine = context.Engine;
+            env = engine.ExecutionContext.LexicalEnvironment;
+            return context.CanEvaluateUnboxed;
+        }
+
+        /// <summary>
+        /// Reads a number from the identifier's slot, or else from its cached global binding: top-level vars are
+        /// properties of the global object and never have a slot. The null test in front of the global arm keeps
+        /// the cost of a plain slot miss to one field test.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool TryReadNumber(JintIdentifierExpression identifier, ref SlotLocationCache cache, Engine engine, Environments.Environment env, out double value)
+        {
+            if (TryReadSlotNumber(identifier, ref cache, engine, env, out value))
+            {
+                return true;
+            }
+
+            return identifier._cachedGlobalEnv is not null && TryReadGlobalNumber(identifier, engine, env, out value);
+        }
+
+        /// <summary>
+        /// The slot arm of <see cref="TryReadNumber"/> alone, for an operand that has no global arm.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool TryReadSlotNumber(JintIdentifierExpression identifier, ref SlotLocationCache cache, Engine engine, Environments.Environment env, out double value)
+        {
+            SlotLocation slot;
+            if (cache.TryResolve(engine, env, identifier.Identifier, out slot.Environment, out slot.Index))
+            {
+                return slot.Environment.TryGetNumberSlotForRead(slot.Index, out value);
+            }
+
+            value = 0;
+            return false;
+        }
+
+        /// <summary>
+        /// Reads the value of any type in the identifier's slot, for the base of a member read. The slot may still
+        /// own a string it returns (<see cref="DeclarativeEnvironment.TryGetSlotValueForRead"/>), so the caller
+        /// must not hand the value on.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool TryReadSlotValue(JintIdentifierExpression identifier, ref SlotLocationCache cache, Engine engine, Environments.Environment env, [NotNullWhen(true)] out JsValue? value)
+        {
+            SlotLocation slot;
+            if (cache.TryResolve(engine, env, identifier.Identifier, out slot.Environment, out slot.Index))
+            {
+                return slot.Environment.TryGetSlotValueForRead(slot.Index, out value);
+            }
+
+            value = null;
+            return false;
+        }
+
+        /// <summary>
+        /// The global arm of <see cref="TryReadNumber"/>: a validated-cache probe plus a field read. The value type
+        /// is checked on every read because in-place value mutations bump no version. Out of line so lane misses
+        /// don't grow the inlined probes.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool TryReadGlobalNumber(JintIdentifierExpression identifier, Engine engine, Environments.Environment env, out double value)
+        {
+            if (identifier.TryGetValidatedGlobalDescriptor(engine, env) is { _value: JsNumber number })
+            {
+                value = number._value;
+                return true;
+            }
+
+            value = 0;
+            return false;
+        }
     }
 
     /// <summary>
@@ -252,26 +314,11 @@ internal abstract class JintBinaryExpression : JintExpression
             right = 0;
 
             var identifier = _identifier;
-            if (identifier is null || context.OperatorOverloadingAllowed)
+            if (identifier is null
+                || !SlotOperand.TryEnter(context, out var engine, out var env)
+                || !SlotOperand.TryReadNumber(identifier, ref _slotCache, engine, env, out var leftValue))
             {
                 return false;
-            }
-
-            var engine = context.Engine;
-            if (engine.ExecutionContext.Suspendable is not null)
-            {
-                return false;
-            }
-
-            double leftValue;
-            var env = engine.ExecutionContext.LexicalEnvironment;
-            if (!_slotCache.TryResolve(engine, env, identifier.Identifier, out var environment, out var slotIndex)
-                || !environment.TryGetNumberSlotForRead(slotIndex, out leftValue))
-            {
-                if (identifier._cachedGlobalEnv is null || !TryReadGlobalNumber(identifier, engine, env, out leftValue))
-                {
-                    return false;
-                }
             }
 
             double rightValue;
@@ -280,13 +327,9 @@ internal abstract class JintBinaryExpression : JintExpression
             {
                 rightValue = _constant;
             }
-            else if (!(_rightSlotCache.TryResolve(engine, env, rightIdentifier.Identifier, out var rightEnvironment, out var rightSlotIndex)
-                       && rightEnvironment.TryGetNumberSlotForRead(rightSlotIndex, out rightValue)))
+            else if (!SlotOperand.TryReadNumber(rightIdentifier, ref _rightSlotCache, engine, env, out rightValue))
             {
-                if (rightIdentifier._cachedGlobalEnv is null || !TryReadGlobalNumber(rightIdentifier, engine, env, out rightValue))
-                {
-                    return false;
-                }
+                return false;
             }
 
             // int32-representable check: NaN/±Infinity/fractional values fail the round-trip
@@ -370,44 +413,19 @@ internal abstract class JintBinaryExpression : JintExpression
             left = _leftConstant;
             right = _rightConstant;
 
-            if (!_armed || context.OperatorOverloadingAllowed)
+            if (!_armed || !SlotOperand.TryEnter(context, out var engine, out var env))
             {
                 return false;
             }
-
-            var engine = context.Engine;
-            if (engine.ExecutionContext.Suspendable is not null)
-            {
-                // generator/async resume replays a saved left operand through the suspend
-                // protocol; live slot re-reads could observe a different value
-                return false;
-            }
-
-            var env = engine.ExecutionContext.LexicalEnvironment;
 
             var leftIdentifier = _leftIdentifier;
-            if (leftIdentifier is not null
-                && (!_leftSlotCache.TryResolve(engine, env, leftIdentifier.Identifier, out var leftEnvironment, out var leftSlotIndex)
-                    || !leftEnvironment.TryGetNumberSlotForRead(leftSlotIndex, out left)))
+            if (leftIdentifier is not null && !SlotOperand.TryReadNumber(leftIdentifier, ref _leftSlotCache, engine, env, out left))
             {
-                if (leftIdentifier._cachedGlobalEnv is null || !TryReadGlobalNumber(leftIdentifier, engine, env, out left))
-                {
-                    return false;
-                }
+                return false;
             }
 
             var rightIdentifier = _rightIdentifier;
-            if (rightIdentifier is not null
-                && (!_rightSlotCache.TryResolve(engine, env, rightIdentifier.Identifier, out var rightEnvironment, out var rightSlotIndex)
-                    || !rightEnvironment.TryGetNumberSlotForRead(rightSlotIndex, out right)))
-            {
-                if (rightIdentifier._cachedGlobalEnv is null || !TryReadGlobalNumber(rightIdentifier, engine, env, out right))
-                {
-                    return false;
-                }
-            }
-
-            return true;
+            return rightIdentifier is null || SlotOperand.TryReadNumber(rightIdentifier, ref _rightSlotCache, engine, env, out right);
         }
     }
 
@@ -565,13 +583,11 @@ internal abstract class JintBinaryExpression : JintExpression
         {
             result = 0;
 
-            var engine = context.Engine;
-            if (context.OperatorOverloadingAllowed || engine.ExecutionContext.Suspendable is not null)
+            if (!SlotOperand.TryEnter(context, out var engine, out var env))
             {
                 return false;
             }
 
-            var env = engine.ExecutionContext.LexicalEnvironment;
             var leaves = _leaves;
             var negated = _negated;
 
@@ -612,19 +628,11 @@ internal abstract class JintBinaryExpression : JintExpression
                     return true;
 
                 case 1:
-                    if (leaf.Cache.TryResolve(engine, env, leaf.Identifier!.Identifier, out var identifierEnv, out var slotIndex)
-                        && identifierEnv.TryGetNumberSlotForRead(slotIndex, out value))
-                    {
-                        return true;
-                    }
-
-                    value = 0;
-                    return leaf.Identifier._cachedGlobalEnv is not null && TryReadGlobalNumber(leaf.Identifier, engine, env, out value);
+                    return SlotOperand.TryReadNumber(leaf.Identifier!, ref leaf.Cache, engine, env, out value);
 
                 default:
                     value = 0;
-                    if (!leaf.Cache.TryResolve(engine, env, leaf.Identifier!.Identifier, out var baseEnv, out var baseSlot)
-                        || !baseEnv.TryGetSlotValueForRead(baseSlot, out var baseValue)
+                    if (!SlotOperand.TryReadSlotValue(leaf.Identifier!, ref leaf.Cache, engine, env, out var baseValue)
                         || baseValue is not JsArray array
                         || !array.CanUseFastAccess)
                     {
@@ -667,8 +675,7 @@ internal abstract class JintBinaryExpression : JintExpression
             }
 
             index = 0;
-            if (!cache.TryResolve(engine, env, indexIdentifier.Identifier, out var indexEnv, out var indexSlot)
-                || !indexEnv.TryGetNumberSlotForRead(indexSlot, out var indexNumber))
+            if (!SlotOperand.TryReadSlotNumber(indexIdentifier, ref cache, engine, env, out var indexNumber))
             {
                 return false;
             }
@@ -711,25 +718,11 @@ internal abstract class JintBinaryExpression : JintExpression
             equal = false;
 
             var identifier = _identifier;
-            if (identifier is null || context.OperatorOverloadingAllowed)
+            if (identifier is null
+                || !SlotOperand.TryEnter(context, out var engine, out var env)
+                || !SlotOperand.TryReadNumber(identifier, ref _slotCache, engine, env, out var value))
             {
                 return false;
-            }
-
-            var engine = context.Engine;
-            if (engine.ExecutionContext.Suspendable is not null)
-            {
-                return false;
-            }
-
-            var env = engine.ExecutionContext.LexicalEnvironment;
-            if (!_slotCache.TryResolve(engine, env, identifier.Identifier, out var environment, out var slotIndex)
-                || !environment.TryGetNumberSlotForRead(slotIndex, out var value))
-            {
-                if (identifier._cachedGlobalEnv is null || !TryReadGlobalNumber(identifier, engine, env, out value))
-                {
-                    return false;
-                }
             }
 
             equal = RemainderUnboxed(value, _divisor) == _expected;
