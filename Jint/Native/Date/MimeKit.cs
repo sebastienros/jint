@@ -33,6 +33,7 @@ using System;
 using System.Text;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using Jint.Runtime;
 
 [Flags]
 internal enum DateTokenFlags : byte
@@ -108,12 +109,13 @@ internal readonly struct DateToken
 /// </remarks>
 internal static class DateUtils
 {
+    private const int FirstYearOfMail = 1969;
     private const string MonthCharacters = "JanuaryFebruaryMarchAprilMayJuneJulyAugustSeptemberOctoberNovemberDecember";
     private const string WeekdayCharacters = "SundayMondayTuesdayWednesdayThursdayFridaySaturday";
     private const string AlphaZoneCharacters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
     private const string NumericZoneCharacters = "+-0123456789";
     private const string NumericCharacters = "0123456789";
-    private const string TimeCharacters = "0123456789:";
+    private const string TimeCharacters = "0123456789:.AMPamp";
 
     private static readonly string[] Months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -281,36 +283,80 @@ internal static class DateUtils
         if (year < 100)
             year += (year < 70) ? 2000 : 1900;
 
-        return year >= 1969;
+        return year >= FirstYearOfMail;
     }
 
-    private static bool TryGetTimeOfDay(in DateToken token, byte[] text, out int hour, out int minute, out int second)
+    /// <remarks>Changed for Jint: mail has no fraction, AM or PM, and a time with one was dropped.</remarks>
+    private static bool TryGetTimeOfDay(in DateToken token, byte[] text, out TimeSpan time)
     {
         int endIndex = token.Start + token.Length;
         int index = token.Start;
+        int second = 0, millisecond = 0;
 
-        hour = minute = second = 0;
+        time = TimeSpan.Zero;
 
         if (!token.IsTimeOfDay)
             return false;
 
-        if (!ParseUtils.TryParseInt32(text, ref index, endIndex, out hour) || hour > 23)
+        if (!ParseUtils.TryParseInt32(text, ref index, endIndex, out int hour) || hour > 23)
             return false;
 
         if (index >= endIndex || text[index++] != (byte) ':')
             return false;
 
-        if (!ParseUtils.TryParseInt32(text, ref index, endIndex, out minute) || minute > 59)
+        if (!ParseUtils.TryParseInt32(text, ref index, endIndex, out int minute) || minute > 59)
             return false;
+
+        var rest = Encoding.ASCII.GetString(text, index, endIndex - index);
+        int position = 0;
 
         // Allow just hh:mm (i.e. w/o the :ss?)
-        if (index >= endIndex || text[index++] != (byte) ':')
-            return true;
+        if (rest.StartsWith(':'))
+        {
+            index++;
+            if (!ParseUtils.TryParseInt32(text, ref index, endIndex, out second) || second > 59)
+                return false;
 
-        if (!ParseUtils.TryParseInt32(text, ref index, endIndex, out second) || second > 59)
-            return false;
+            rest = Encoding.ASCII.GetString(text, index, endIndex - index);
+            if (rest.StartsWith('.'))
+            {
+                position++;
+                if (!DefaultTimeSystem.TryReadFraction(rest, ref position, out millisecond))
+                    return false;
+            }
+        }
 
-        return index == endIndex;
+        switch (rest.Substring(position).Trim().ToUpperInvariant())
+        {
+            case "":
+                break;
+            case "AM":
+                hour = hour == 12 ? 0 : hour;
+                break;
+            case "PM":
+                hour = hour < 12 ? hour + 12 : hour;
+                break;
+            default:
+                return false;
+        }
+
+        time = new TimeSpan(0, hour, minute, second, millisecond);
+        return true;
+    }
+
+    /// <summary>
+    /// The end of "AM" or "PM" when it is the next word, otherwise <paramref name="index"/>.
+    /// </summary>
+    private static int SkipMeridiem(byte[] text, int index, int endIndex)
+    {
+        int start = index;
+        ParseUtils.SkipWhiteSpace(text, ref start, endIndex);
+
+        int end = start + 2;
+        if (end > endIndex || (end < endIndex && !IsTokenDelimeter(text[end])))
+            return index;
+
+        return text[start] is (byte) 'A' or (byte) 'a' or (byte) 'P' or (byte) 'p' && text[start + 1] is (byte) 'M' or (byte) 'm' ? end : index;
     }
 
     private static bool TryGetTimeZone(in DateToken token, byte[] text, out int tzone)
@@ -391,6 +437,9 @@ internal static class DateUtils
                 while (index < endIndex && !IsTokenDelimeter(text[index]))
                     mask |= datetok[text[index++]];
 
+                if (new DateToken(mask, start, index - start).IsTimeOfDay)
+                    index = SkipMeridiem(text, index, endIndex);
+
                 yield return new DateToken(mask, start, index - start);
             }
 
@@ -431,7 +480,7 @@ internal static class DateUtils
         if (!TryGetYear(tokens[n++], text, out int year))
             return false;
 
-        if (!TryGetTimeOfDay(tokens[n++], text, out int hour, out int minute, out int second))
+        if (!TryGetTimeOfDay(tokens[n++], text, out TimeSpan time))
             return false;
 
         if (!TryGetTimeZone(tokens[n], text, out int tzone))
@@ -444,7 +493,7 @@ internal static class DateUtils
 
         try
         {
-            date = new DateTimeOffset(year, month, day, hour, minute, second, offset);
+            date = new DateTimeOffset(new DateTime(year, month, day) + time, offset);
         }
         catch (ArgumentOutOfRangeException)
         {
@@ -459,7 +508,7 @@ internal static class DateUtils
 #pragma warning restore CA1859
     {
         int? day = null, month = null, year = null, tzone = null;
-        int hour = 0, minute = 0, second = 0;
+        TimeSpan time = TimeSpan.Zero;
         bool numericMonth = false;
         bool haveWeekday = false;
         bool haveTime = false;
@@ -487,7 +536,7 @@ internal static class DateUtils
                 continue;
             }
 
-            if (!haveTime && TryGetTimeOfDay(tokens[i], text, out hour, out minute, out second))
+            if (!haveTime && TryGetTimeOfDay(tokens[i], text, out time))
             {
                 haveTime = true;
                 continue;
@@ -506,8 +555,9 @@ internal static class DateUtils
                 {
                     if (year == null)
                     {
-                        if (TryGetYear(tokens[i], text, out value))
-                            year = value;
+                        // Changed for Jint: four digits are a year before 1969 too.
+                        _ = TryGetYear(tokens[i], text, out value);
+                        year = value;
                     }
                     else if (tzone == null)
                     {
@@ -553,14 +603,12 @@ internal static class DateUtils
             // WTF is this??
         }
 
-        if (year == null || month == null || day == null)
+        // Without a zone the code below takes UTC, but Date.parse means local time. So a year before 1969 needs a zone.
+        if (year == null || month == null || day == null || (tzone == null && year < FirstYearOfMail))
         {
             date = new DateTimeOffset();
             return false;
         }
-
-        if (!haveTime)
-            hour = minute = second = 0;
 
         if (tzone != null)
         {
@@ -576,7 +624,7 @@ internal static class DateUtils
 
         try
         {
-            date = new DateTimeOffset(year.Value, month.Value, day.Value, hour, minute, second, offset);
+            date = new DateTimeOffset(new DateTime(year.Value, month.Value, day.Value) + time, offset);
         }
         catch (ArgumentOutOfRangeException)
         {
