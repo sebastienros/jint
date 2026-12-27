@@ -1351,11 +1351,13 @@ public sealed partial class Engine : IDisposable
 
     /// <summary>
     /// Enqueues a promise reaction job without allocating a closure: the (reaction, argument)
-    /// pair is the job's state. See <see cref="EventLoopJob"/>.
+    /// pair is the job's state. See <see cref="EventLoopJob"/>. The job belongs to the cycle that registered the
+    /// reaction rather than to the one settling the promise, so a reaction left over from an ended cycle is dropped
+    /// where every other stale job is.
     /// </summary>
     internal void AddToEventLoop(PromiseReaction reaction, JsValue value)
     {
-        _eventLoop.Enqueue(new EventLoopJob(reaction, value, _eventLoop.Generation));
+        _eventLoop.Enqueue(new EventLoopJob(reaction, value, reaction.Generation));
     }
 
     /// <summary>

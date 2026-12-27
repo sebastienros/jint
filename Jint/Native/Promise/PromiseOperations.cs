@@ -205,20 +205,21 @@ internal static class PromiseOperations
         }
 
         var wasAlreadyHandled = promise.PromiseIsHandled;
+        var generation = engine.EventLoopGeneration;
 
         switch (promise.State)
         {
             case PromiseState.Pending:
-                (promise.PromiseFulfillReactions ??= new List<PromiseReaction>()).Add(new PromiseReaction(ReactionType.Fulfill, resultCapability, onFulfilled));
-                (promise.PromiseRejectReactions ??= new List<PromiseReaction>()).Add(new PromiseReaction(ReactionType.Reject, resultCapability, onRejected));
+                (promise.PromiseFulfillReactions ??= new List<PromiseReaction>()).Add(new PromiseReaction(ReactionType.Fulfill, generation, resultCapability, onFulfilled));
+                (promise.PromiseRejectReactions ??= new List<PromiseReaction>()).Add(new PromiseReaction(ReactionType.Reject, generation, resultCapability, onRejected));
                 break;
 
             case PromiseState.Fulfilled:
-                engine.AddToEventLoop(new PromiseReaction(ReactionType.Fulfill, resultCapability, onFulfilled), promise.Value);
+                engine.AddToEventLoop(new PromiseReaction(ReactionType.Fulfill, generation, resultCapability, onFulfilled), promise.Value);
 
                 break;
             case PromiseState.Rejected:
-                engine.AddToEventLoop(new PromiseReaction(ReactionType.Reject, resultCapability, onRejected), promise.Value);
+                engine.AddToEventLoop(new PromiseReaction(ReactionType.Reject, generation, resultCapability, onRejected), promise.Value);
 
                 break;
             default:
@@ -269,20 +270,21 @@ internal static class PromiseOperations
     private static void PerformPromiseThenWithJobCallback(Engine engine, JsPromise promise, IPromiseContinuation continuation)
     {
         var wasAlreadyHandled = promise.PromiseIsHandled;
+        var generation = engine.EventLoopGeneration;
 
         switch (promise.State)
         {
             case PromiseState.Pending:
-                (promise.PromiseFulfillReactions ??= new List<PromiseReaction>()).Add(new PromiseReaction(ReactionType.Fulfill, Capability: null, Handler: null, continuation));
-                (promise.PromiseRejectReactions ??= new List<PromiseReaction>()).Add(new PromiseReaction(ReactionType.Reject, Capability: null, Handler: null, continuation));
+                (promise.PromiseFulfillReactions ??= new List<PromiseReaction>()).Add(new PromiseReaction(ReactionType.Fulfill, generation, Capability: null, Handler: null, continuation));
+                (promise.PromiseRejectReactions ??= new List<PromiseReaction>()).Add(new PromiseReaction(ReactionType.Reject, generation, Capability: null, Handler: null, continuation));
                 break;
 
             case PromiseState.Fulfilled:
-                engine.AddToEventLoop(new PromiseReaction(ReactionType.Fulfill, Capability: null, Handler: null, continuation), promise.Value);
+                engine.AddToEventLoop(new PromiseReaction(ReactionType.Fulfill, generation, Capability: null, Handler: null, continuation), promise.Value);
                 break;
 
             case PromiseState.Rejected:
-                engine.AddToEventLoop(new PromiseReaction(ReactionType.Reject, Capability: null, Handler: null, continuation), promise.Value);
+                engine.AddToEventLoop(new PromiseReaction(ReactionType.Reject, generation, Capability: null, Handler: null, continuation), promise.Value);
                 break;
 
             default:
