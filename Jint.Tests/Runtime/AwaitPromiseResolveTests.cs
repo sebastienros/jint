@@ -2,6 +2,7 @@
 
 using AwesomeAssertions.Execution;
 using Jint.Runtime;
+using Jint.Runtime.Descriptors;
 
 namespace Jint.Tests.Runtime;
 
@@ -394,6 +395,44 @@ public class AwaitPromiseResolveTests
         engine.Evaluate("Promise.prototype").AsObject().FastSetDataProperty("constructor", engine.Evaluate("(function Other() {})"));
 
         engine.Evaluate(AwaitOrder("Promise.resolve(1)")).UnwrapIfPromise().AsString().Should().Be("other");
+    }
+
+    /// <summary>
+    /// A definition reads the value before it writes it, and a host's lazy value is read by code that may await. What that
+    /// await finds untouched no longer is once the definition has written.
+    /// </summary>
+    [Fact(Timeout = 10000)]
+    public void AConstructorWhoseLazyValueAwaitsIsSeenByTheNextAwait()
+    {
+        var engine = new Engine(options => options.CancellationToken(TestContext.Current.CancellationToken));
+        engine.Evaluate(AwaitOrder("Promise.resolve(1)")).UnwrapIfPromise().AsString().Should().Be("same");
+
+        var lazy = PropertyDescriptor.CreateLazy(engine, static e =>
+        {
+            e.Evaluate("(async () => { await Promise.resolve(0); })();");
+            return e.Evaluate("(function Other() {})");
+        }, PropertyFlag.NonEnumerable);
+        engine.Evaluate("Promise.prototype").AsObject().DefineOwnProperty("constructor", lazy).Should().BeTrue();
+
+        engine.Evaluate(AwaitOrder("Promise.resolve(1)")).UnwrapIfPromise().AsString().Should().Be("other");
+    }
+
+    /// <summary>
+    /// The lane answers what the full check does, so every other test passes without it. This one fails when an await no
+    /// longer remembers an untouched <c>Promise.prototype</c>, which turns the lane off.
+    /// </summary>
+    [Fact(Timeout = 10000)]
+    public void AnAwaitRemembersAnUntouchedPromisePrototype()
+    {
+        var engine = new Engine(options => options.CancellationToken(TestContext.Current.CancellationToken));
+        engine.Evaluate("(async () => { await Promise.resolve(0); })();").UnwrapIfPromise();
+
+        var remembered = engine._untouchedPromisePrototype;
+        remembered.Should().BeSameAs(engine.Realm.Intrinsics.Promise.PrototypeObject);
+        remembered!.IsAsLastFoundUntouched.Should().BeTrue();
+
+        engine.Evaluate("Promise.prototype.constructor = Promise;");
+        remembered.IsAsLastFoundUntouched.Should().BeFalse();
     }
 
     /// <summary>

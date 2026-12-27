@@ -55,8 +55,11 @@ internal sealed partial class PromisePrototype : Prototype
     /// </summary>
     public override bool DefineOwnProperty(JsValue property, PropertyDescriptor desc)
     {
+        var defined = base.DefineOwnProperty(property, desc);
+
+        // After the write: the value of a host's lazy descriptor is read before it, by code that may await.
         unchecked { _propertiesVersion++; }
-        return base.DefineOwnProperty(property, desc);
+        return defined;
     }
 
     /// <summary>
@@ -81,7 +84,7 @@ internal sealed partial class PromisePrototype : Prototype
     internal bool TryRememberUntouched()
     {
         if (!HasIntrinsicConstructor
-            || (_constructorDescriptor!._flags & (PropertyDescriptor.WritesThroughDefineOwnProperty | PropertyFlag.CustomJsValue)) != PropertyDescriptor.WritesThroughDefineOwnProperty
+            || (_constructorDescriptor!._flags & PropertyDescriptor.WritesThroughDefineOwnProperty) == PropertyFlag.None
             || (_type & InternalTypes.BuiltinShapeMode) == InternalTypes.Empty)
         {
             return false;
