@@ -283,6 +283,39 @@ public class HostNativeStepConstraintTests
         }
     }
 
+    // The statement limit would end the scan first if the array size were checked only when it is over.
+    [Theory]
+    [InlineData("/a/g", "g")]
+    [InlineData("/a/gy", "g")]
+    [InlineData("host", "g")]
+    [InlineData("host", "gy")]
+    [InlineData("host", "gu")]
+    public void GlobalMatchChecksTheArraySizeWhileItScans(string regexp, string hostFlags)
+    {
+        var engine = new Engine(cfg => cfg.MaxStatements(2).Constraints.MaxArraySize = 4);
+        engine.SetValue("host", engine.Intrinsics.RegExp.Construct(new Regex("a"), "a", hostFlags));
+
+        engine.SetValue("input", "aaaa");
+        engine.Evaluate($"input.match({regexp}).length").Should().Be(4);
+
+        engine.SetValue("input", new string('a', 40_000));
+        Invoking(() => engine.Evaluate($"input.match({regexp})")).Should().ThrowExactly<MemoryLimitExceededException>();
+    }
+
+    /// <summary>A custom <c>exec</c> may never answer null, so only the array size ends this match.</summary>
+    [Fact]
+    public void GlobalMatchChecksTheArraySizeWithACustomExec()
+    {
+        var engine = new Engine(cfg =>
+        {
+            cfg.MaxStatements(10);
+            cfg.Constraints.MaxArraySize = 4;
+        });
+
+        Invoking(() => engine.Evaluate("var re = /a/g; re.exec = Array.of.bind(null, 'a'); 'a'.match(re)"))
+            .Should().ThrowExactly<MemoryLimitExceededException>();
+    }
+
     /// <summary>
     /// Installs three native callbacks sharing one count: <c>step</c>, whose answer keeps a search going,
     /// <c>pass</c>, whose answer keeps <c>every</c> going, and <c>echo</c>, which answers with the value a JSON
