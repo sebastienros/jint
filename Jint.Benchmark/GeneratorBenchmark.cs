@@ -1,4 +1,5 @@
 using BenchmarkDotNet.Attributes;
+using Jint.Native;
 
 namespace Jint.Benchmark;
 
@@ -8,6 +9,9 @@ namespace Jint.Benchmark;
 /// instance), so creating many short-lived generators from the same declaration must
 /// not pay a per-instantiation handler tree rebuild. The large-body case is the worst
 /// case for such rebuilds; the interleaved case pins cross-instance state isolation.
+/// <see cref="GeneratorCpuLoop"/> is about the body instead: the numeric loop of
+/// <see cref="AsyncAwaitBenchmark.PlainCpuLoop"/> in a generator that rarely yields. It runs on one warm
+/// engine, as that row does, so that the two can be compared.
 /// </summary>
 [MemoryDiagnoser]
 public class GeneratorBenchmark
@@ -15,6 +19,7 @@ public class GeneratorBenchmark
     private Prepared<Script> _smallGenerators;
     private Prepared<Script> _largeBodyGenerators;
     private Prepared<Script> _interleavedGenerators;
+    private IsolatedScript _generatorCpuLoop;
 
     [GlobalSetup]
     public void Setup()
@@ -76,6 +81,25 @@ public class GeneratorBenchmark
             }
             sum;
             """);
+
+        // 20 yields, one per 1,000 iterations. The yield stands outside the inner loop, so that the loop body
+        // is the one of PlainCpuLoop to the letter.
+        _generatorCpuLoop = IsolatedScript.Warm($$"""
+            function* g() {
+                {{AsyncAwaitBenchmark.CpuLoopLocals}}
+                for (var n = 1000; n <= 20000; n += 1000) {
+                    for (; i < n; i++) { {{AsyncAwaitBenchmark.CpuLoopBody}} }
+                    yield s;
+                }
+                {{AsyncAwaitBenchmark.CpuLoopCheck}}
+            }
+            (function () {
+                var yields = 0;
+                for (const v of g()) { yields++; }
+                if (yields !== 20) { throw new Error('wrong number of yields: ' + yields); }
+                return yields;
+            })();
+            """);
     }
 
     [Benchmark]
@@ -86,4 +110,7 @@ public class GeneratorBenchmark
 
     [Benchmark]
     public void InterleavedGenerators_500() => new Engine().Execute(_interleavedGenerators);
+
+    [Benchmark]
+    public JsValue GeneratorCpuLoop() => _generatorCpuLoop.Run();
 }

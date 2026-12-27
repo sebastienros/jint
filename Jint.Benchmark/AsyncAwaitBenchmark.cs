@@ -11,6 +11,11 @@ namespace Jint.Benchmark;
 /// <see cref="SyncCallLoop"/> is the baseline: the same call count without suspension, so
 /// per-await overhead = (AwaitResolvedLoop − SyncCallLoop) / 1000.
 ///
+/// <para><see cref="PlainCpuLoop"/> and <see cref="AsyncCpuLoop"/> are a pair of their own: the same numeric
+/// loop in a plain function and in an async function that awaits once before it, so the gap is what the loop
+/// pays for running in a function that can suspend. <see cref="GeneratorBenchmark.GeneratorCpuLoop"/> runs the
+/// same loop body in a generator.</para>
+///
 /// <para><b>Engine isolation.</b> Every row gets its own default engine, warmed with its own script and
 /// nothing else (see <see cref="IsolatedScript"/>). It used to be one engine warmed with all six row
 /// scripts, which is worse here than almost anywhere else: the rows share global names (<c>f</c>, <c>i</c>,
@@ -30,6 +35,26 @@ public class AsyncAwaitBenchmark
     private IsolatedScript _promiseAll100;
     private IsolatedScript _thenChain1000;
     private IsolatedScript _microtaskFanout;
+    private IsolatedScript _plainCpuLoop;
+    private IsolatedScript _asyncCpuLoop;
+    private IsolatedScript _returnPromiseFromAsync;
+
+    /// <summary>The locals of the numeric loop. The loop runs <c>i</c> from 0 to 20,000.</summary>
+    internal const string CpuLoopLocals = """
+        var a = [];
+        for (var k = 0; k < 64; k++) { a[k] = k; }
+        var x = 1, s = 0, i = 0;
+        """;
+
+    /// <summary>One iteration of the numeric loop: arithmetic on locals, an array read and a modulo test.</summary>
+    internal const string CpuLoopBody = """
+        x = (x * 31 + i) & 1023;
+        s = (s + a[x & 63]) & 0xffff;
+        if (i % 3 === 0) { s = s ^ x; }
+        """;
+
+    /// <summary>Throws unless <c>s</c> holds the result of all 20,000 iterations.</summary>
+    internal const string CpuLoopCheck = "if (s !== 10616) { throw new Error('wrong result: ' + s); }";
 
     internal const string AwaitResolvedLoopSource = """
         async function f() {
@@ -60,6 +85,17 @@ public class AsyncAwaitBenchmark
             return last;
         })();
         """;
+
+    /// <summary>
+    /// Warms a row whose script returns a promise, and throws when that promise is rejected: the evaluation
+    /// itself does not report an error that the script throws inside an async function.
+    /// </summary>
+    private static IsolatedScript WarmAsync(string source)
+    {
+        var row = IsolatedScript.Warm(source);
+        row.Run().UnwrapIfPromise();
+        return row;
+    }
 
     [GlobalSetup]
     public void Setup()
@@ -101,6 +137,40 @@ public class AsyncAwaitBenchmark
                 return last;
             })();
             """));
+
+        _plainCpuLoop = IsolatedScript.Warm($$"""
+            function f() {
+                {{CpuLoopLocals}}
+                for (; i < 20000; i++) { {{CpuLoopBody}} }
+                {{CpuLoopCheck}}
+                return s;
+            }
+            f();
+            """);
+
+        _asyncCpuLoop = WarmAsync($$"""
+            async function f() {
+                {{CpuLoopLocals}}
+                await null;
+                for (; i < 20000; i++) { {{CpuLoopBody}} }
+                {{CpuLoopCheck}}
+                return s;
+            }
+            f();
+            """);
+
+        // the promise an async function returns is itself resolved with a promise, 1,000 times
+        _returnPromiseFromAsync = WarmAsync("""
+            async function g() { return 1; }
+            async function f() { return g(); }
+            async function run() {
+                var s = 0;
+                for (var i = 0; i < 1000; i++) { s += await f(); }
+                if (s !== 1000) { throw new Error('wrong result: ' + s); }
+                return s;
+            }
+            run();
+            """);
     }
 
     [Benchmark(Baseline = true)]
@@ -120,4 +190,13 @@ public class AsyncAwaitBenchmark
 
     [Benchmark]
     public JsValue MicrotaskFanout() => _microtaskFanout.Run();
+
+    [Benchmark]
+    public JsValue PlainCpuLoop() => _plainCpuLoop.Run();
+
+    [Benchmark]
+    public JsValue AsyncCpuLoop() => _asyncCpuLoop.Run();
+
+    [Benchmark]
+    public JsValue ReturnPromiseFromAsync() => _returnPromiseFromAsync.Run();
 }

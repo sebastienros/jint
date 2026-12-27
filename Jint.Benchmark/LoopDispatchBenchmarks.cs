@@ -8,6 +8,8 @@ namespace Jint.Benchmark;
 /// (fixed slots, pooled env, slot caches, unboxed counters): the empty loop isolates the
 /// for-statement machinery (test, update, statement dispatch), and each body row adds exactly
 /// one statement on top so the delta attributes cost to that construct. 100k iterations per op.
+/// <see cref="GuardContinueLoop"/> and <see cref="GuardIfElseLoop"/> are a pair: the same work, once with a
+/// guard that ends in <c>continue</c> and once with the inverted test around the rest of the body.
 ///
 /// <para><b>Engine isolation.</b> Every row gets its own engine, warmed with its own script and
 /// nothing else (see <see cref="IsolatedScript"/>). It used to be one engine warmed with all
@@ -38,6 +40,23 @@ public class LoopDispatchBenchmarks
     private IsolatedScript _xorAssignLoop;
     private IsolatedScript _arrayLengthBound;
     private IsolatedScript _stringLengthBound;
+    private IsolatedScript _guardContinueLoop;
+    private IsolatedScript _guardIfElseLoop;
+
+    /// <summary>
+    /// The base64 decoder shape: a table of 128 numbers in which every fourth entry is -1 and is skipped.
+    /// </summary>
+    private static IsolatedScript WarmGuardLoop(string body) => IsolatedScript.Warm(Engine.PrepareScript($$"""
+        function f() {
+            var t = [];
+            for (var k = 0; k < 128; k++) { t[k] = k % 4 === 0 ? -1 : k & 63; }
+            var acc = 0;
+            for (var i = 0; i < 100000; i++) { {{body}} }
+            if (acc !== 2399616) { throw new Error('wrong result: ' + acc); }
+            return acc;
+        }
+        f();
+        """));
 
     [GlobalSetup]
     public void Setup()
@@ -140,6 +159,9 @@ public class LoopDispatchBenchmarks
             function f() { var s = 'x'.repeat(20000); var n = 0; for (var r = 0; r < 5; r++) { for (var i = 0; i < s.length; i++) { n++; } } return n; }
             f();
             """));
+
+        _guardContinueLoop = WarmGuardLoop("const c = t[i & 127]; if (c == -1) continue; acc += c;");
+        _guardIfElseLoop = WarmGuardLoop("const c = t[i & 127]; if (c != -1) { acc += c; }");
     }
 
     [Benchmark(Baseline = true)]
@@ -183,4 +205,10 @@ public class LoopDispatchBenchmarks
 
     [Benchmark]
     public JsValue StringLengthBound() => _stringLengthBound.Run();
+
+    [Benchmark]
+    public JsValue GuardContinueLoop() => _guardContinueLoop.Run();
+
+    [Benchmark]
+    public JsValue GuardIfElseLoop() => _guardIfElseLoop.Run();
 }

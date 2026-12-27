@@ -17,6 +17,14 @@ namespace Jint.Benchmark;
 /// rows still measure warm access, and engine construction and warm-up stay in <c>[GlobalSetup]</c>,
 /// outside the measurement. <b>Numbers from this class are not comparable to any published before the
 /// harness changed.</b></para>
+///
+/// <para><b>The rows for script-level <c>let</c> and <c>const</c> build their engine inside the operation.</b>
+/// A script that declares a top-level <c>let</c> cannot run twice in one engine, so
+/// <see cref="GlobalLetLoop"/>, <see cref="GlobalLetWriteLoop"/>, <see cref="GlobalConstReadInFunction"/> and
+/// <see cref="TopLevelConstArrowCall"/> each evaluate a script that was prepared once on a new engine, as
+/// <see cref="DromaeoBenchmark"/> does. <see cref="GlobalVarLoopFreshEngine"/> is <see cref="GlobalLetLoop"/>
+/// with <c>var</c> for <c>let</c> and the same set-up: compare those two with each other, not with
+/// <see cref="GlobalVarLoop"/>. It is also the control row for a change to lexical bindings.</para>
 /// </summary>
 [MemoryDiagnoser]
 [HideColumns("Error", "Gen0", "Gen1", "Gen2")]
@@ -29,6 +37,12 @@ public class GlobalAccessBenchmarks
     private IsolatedScript _nestedGlobalWriteLoop;
     private IsolatedScript _inheritedGlobalReadLoop;
     private IsolatedScript _inheritedGlobalDestructureLoop;
+
+    private Prepared<Script> _globalVarLoopFreshEngine;
+    private Prepared<Script> _globalLetLoop;
+    private Prepared<Script> _globalLetWriteLoop;
+    private Prepared<Script> _globalConstReadInFunction;
+    private Prepared<Script> _topLevelConstArrowCall;
 
     /// <summary>Builds a fresh engine carrying the fixture every row needs, and nothing else.</summary>
     private static Engine CreateEngine()
@@ -51,6 +65,27 @@ public class GlobalAccessBenchmarks
         engine.Execute("Object.setPrototypeOf(globalThis, { ipg: 1, set ist(v) { }, get ist() { return 1; } });");
         return engine;
     }
+
+    /// <summary>
+    /// The engine of one operation of a fresh-engine row. It has no fixture: the <c>var gx</c> of
+    /// <see cref="CreateEngine"/> would make a script that declares <c>let gx</c> a SyntaxError.
+    /// </summary>
+    private static Engine CreateFreshEngine() => new(static options => options.Strict = true);
+
+    /// <summary>
+    /// The loop of <see cref="GlobalVarLoop"/>, with its variables declared by the script itself. The counter
+    /// is declared with the others, so that no loop scope comes between the loop and the bindings.
+    /// </summary>
+    private static Prepared<Script> PrepareDeclaredGlobalLoop(string declarationKeyword) => Engine.PrepareScript($$"""
+        {{declarationKeyword}} gx = 0, gy = 0, gz = 0, gi = 0;
+        for (gi = 0; gi < 200000; gi++) {
+            gz = gx ^ gy;
+            gx = (gx + 1) & 1023;
+            gy = (gy + (gz & 3)) & 2047;
+        }
+        if (gz !== 1671) { throw new Error('wrong result: ' + gz); }
+        gz;
+        """, strict: true);
 
     [GlobalSetup]
     public void Setup()
@@ -146,6 +181,52 @@ public class GlobalAccessBenchmarks
                 for (var i = 0; i < 50000; i++) { [ist] = isrc; }
             })();
             """, strict: true), CreateEngineWithGlobalPrototype);
+
+        _globalVarLoopFreshEngine = PrepareDeclaredGlobalLoop("var");
+        _globalLetLoop = PrepareDeclaredGlobalLoop("let");
+
+        // One write of a top-level let and two reads of top-level const per iteration, from inside the
+        // scope of the loop's own let: the bindings are one hop away, where GlobalLetLoop has them at none.
+        _globalLetWriteLoop = Engine.PrepareScript("""
+            const step = 7;
+            const mask = 1023;
+            let acc = 0;
+            for (let i = 0; i < 200000; i++) {
+                acc = (acc + step) & mask;
+            }
+            if (acc !== 192) { throw new Error('wrong result: ' + acc); }
+            acc;
+            """, strict: true);
+
+        // The toBase64Table[...] shape of dromaeo-string-base64-modern: a function that indexes a top-level
+        // const string. The loop runs in a function with a local counter, so that the bindings under test
+        // are read and written by encode alone.
+        _globalConstReadInFunction = Engine.PrepareScript("""
+            const table = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+            const mask = 63;
+            let last = '';
+            function encode(n) { last = table[n & mask]; }
+            (function () {
+                for (var i = 0; i < 100000; i++) { encode(i); }
+            })();
+            if (last !== 'f') { throw new Error('wrong result: ' + last); }
+            last;
+            """, strict: true);
+
+        // The callee is a top-level const: 50,000 calls from top level, then 50,000 from inside a function.
+        _topLevelConstArrowCall = Engine.PrepareScript("""
+            const f = (a, b) => a + b;
+            let total = 0;
+            for (let i = 0; i < 50000; i++) { total = f(total, 1) & 1023; }
+            function run() {
+                let sum = 0;
+                for (let i = 0; i < 50000; i++) { sum = f(sum, 1) & 1023; }
+                return sum;
+            }
+            const inner = run();
+            if (total !== 848 || inner !== 848) { throw new Error('wrong result: ' + total + ', ' + inner); }
+            total;
+            """, strict: true);
     }
 
     [Benchmark]
@@ -168,4 +249,19 @@ public class GlobalAccessBenchmarks
 
     [Benchmark]
     public JsValue InheritedGlobalDestructureLoop() => _inheritedGlobalDestructureLoop.Run();
+
+    [Benchmark]
+    public JsValue GlobalVarLoopFreshEngine() => CreateFreshEngine().Evaluate(_globalVarLoopFreshEngine);
+
+    [Benchmark]
+    public JsValue GlobalLetLoop() => CreateFreshEngine().Evaluate(_globalLetLoop);
+
+    [Benchmark]
+    public JsValue GlobalLetWriteLoop() => CreateFreshEngine().Evaluate(_globalLetWriteLoop);
+
+    [Benchmark]
+    public JsValue GlobalConstReadInFunction() => CreateFreshEngine().Evaluate(_globalConstReadInFunction);
+
+    [Benchmark]
+    public JsValue TopLevelConstArrowCall() => CreateFreshEngine().Evaluate(_topLevelConstArrowCall);
 }
