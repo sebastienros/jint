@@ -1018,10 +1018,11 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
         internal override BigInteger[] GetPossibleInstants(BigInteger localNanoseconds)
         {
             var ticks = TemporalHelpers.FloorDivide(localNanoseconds, NanosecondsPerTick) + UnixEpochTicks;
-            if (ticks < DateTime.MinValue.Ticks || ticks > DateTime.MaxValue.Ticks)
+            if (ticks < FirstOffsetTicks || ticks > LastOffsetTicks)
             {
-                // For years outside .NET's DateTime range, assume standard offset (no DST)
-                return [localNanoseconds - Nanoseconds(Zone.BaseUtcOffset)];
+                // The offset GetOffsetNanoseconds gives such an instant. The zone's standard offset can be another one, and the
+                // instant would then have a different wall-clock time.
+                return [localNanoseconds - Nanoseconds(OffsetAt(Zone, ticks < FirstOffsetTicks ? FirstOffsetTicks : LastOffsetTicks))];
             }
 
             var localDateTime = new DateTime((long) ticks, DateTimeKind.Unspecified);

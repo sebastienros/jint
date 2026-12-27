@@ -229,6 +229,23 @@ public class TemporalTimeZoneTransitionTests
         DefaultTimeZoneProvider.FindTransition(zone, EpochNanoseconds(last) - 1, next: true).Should().Be(EpochNanoseconds(last));
     }
 
+    // .NET has no offsets outside the years 1 to 9999. An instant out there has the offset of the nearest one inside, which in
+    // Kolkata and Dublin was not the standard one in the year 1, nor is it in Sydney's summer of 9999. Reading a wall-clock time
+    // has to take the same offset, or the ZonedDateTime made from it has another wall-clock time.
+    [TestCase("-000100-07-01T00:00:00", "Asia/Kolkata")]
+    [TestCase("-000100-07-01T00:00:00", "Europe/Dublin")]
+    [TestCase("0000-12-31T23:59:59", "Europe/Dublin")]
+    [TestCase("0001-01-01T00:00:00", "Europe/Dublin")]
+    [TestCase("9999-12-31T23:59:59", "Australia/Sydney")]
+    [TestCase("+010000-01-01T00:00:00", "Australia/Sydney")]
+    [TestCase("+020000-07-01T00:00:00", "Australia/Sydney")]
+    [TestCase("+020000-07-01T00:00:00", "America/New_York")]
+    public void AWallClockTimeOutsideTheYearsOfDotNetIsKept(string dateTime, string timeZone)
+    {
+        new Engine().Evaluate($"Temporal.PlainDateTime.from('{dateTime}').toZonedDateTime('{timeZone}').toPlainDateTime().toString()")
+            .AsString().Should().Be(dateTime);
+    }
+
     private static BigInteger EpochNanoseconds(string utc) => EpochNanoseconds(DateTime.ParseExact(utc, "s", CultureInfo.InvariantCulture));
 
     private static BigInteger EpochNanoseconds(DateTime utc) => ((BigInteger) utc.Ticks - new DateTime(1970, 1, 1).Ticks) * 100;
