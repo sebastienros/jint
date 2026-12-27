@@ -76,6 +76,11 @@ public class DefaultTimeSystem : ITimeSystem
             return false;
         }
 
+        if (TryReadDateTimeStringFormat(date, out var isValid, out epochMilliseconds))
+        {
+            return isValid;
+        }
+
         // A year DateTime has no room for is taken off the front and re-applied afterwards.
         var yearFieldLength = YearFieldBeyondDateTime(date);
         if (yearFieldLength != 0)
@@ -84,6 +89,165 @@ public class DefaultTimeSystem : ITimeSystem
         }
 
         return TryParseThroughDateTime(date, out epochMilliseconds);
+    }
+
+    /// <summary>
+    /// Reads the format of https://tc39.es/ecma262/#sec-date-time-string-format, which every implementation has
+    /// to accept: a date (<c>YYYY</c>, <c>YYYY-MM</c> or <c>YYYY-MM-DD</c>) and optionally <c>THH:mm</c>,
+    /// <c>:ss</c>, a fraction and an offset. Returns false when the string has another form, which is for the
+    /// parsers below. A string of this form with a value out of bounds is not valid in any of them.
+    /// The fraction may have any number of digits, and those past the milliseconds are cut off.
+    /// </summary>
+    private bool TryReadDateTimeStringFormat(string date, out bool isValid, out long epochMilliseconds)
+    {
+        isValid = false;
+        epochMilliseconds = long.MinValue;
+
+        var position = 0;
+        var isExpandedYear = date[0] is '+' or '-';
+        if (isExpandedYear)
+        {
+            position++;
+        }
+
+        if (!TryReadDigits(date, ref position, isExpandedYear ? 6 : 4, out var year))
+        {
+            return false;
+        }
+
+        var isNegativeZero = date[0] == '-' && year == 0;
+        if (date[0] == '-')
+        {
+            year = -year;
+        }
+
+        int month = 1, day = 1;
+        if (TryReadChar(date, ref position, '-'))
+        {
+            if (!TryReadDigits(date, ref position, 2, out month))
+            {
+                return false;
+            }
+
+            if (TryReadChar(date, ref position, '-') && !TryReadDigits(date, ref position, 2, out day))
+            {
+                return false;
+            }
+        }
+
+        int hour = 0, minute = 0, second = 0, millisecond = 0;
+        int offsetSign = 0, offsetHour = 0, offsetMinute = 0;
+        var isLocal = false;
+        if (TryReadChar(date, ref position, 'T'))
+        {
+            if (!TryReadDigits(date, ref position, 2, out hour)
+                || !TryReadChar(date, ref position, ':')
+                || !TryReadDigits(date, ref position, 2, out minute))
+            {
+                return false;
+            }
+
+            if (TryReadChar(date, ref position, ':'))
+            {
+                if (!TryReadDigits(date, ref position, 2, out second))
+                {
+                    return false;
+                }
+
+                if (TryReadChar(date, ref position, '.') && !TryReadFraction(date, ref position, out millisecond))
+                {
+                    return false;
+                }
+            }
+
+            if (position == date.Length)
+            {
+                isLocal = true;
+            }
+            else if (!TryReadChar(date, ref position, 'Z'))
+            {
+                offsetSign = date[position] switch { '+' => 1, '-' => -1, _ => 0 };
+                position++;
+                if (offsetSign == 0
+                    || !TryReadDigits(date, ref position, 2, out offsetHour)
+                    || !TryReadChar(date, ref position, ':')
+                    || !TryReadDigits(date, ref position, 2, out offsetMinute))
+                {
+                    return false;
+                }
+            }
+        }
+
+        if (position != date.Length)
+        {
+            return false;
+        }
+
+        if (isNegativeZero
+            || month is < 1 or > 12
+            || day < 1
+            // A year that DateTime can hold with the same leap days
+            || day > DateTime.DaysInMonth(2000 + year % 400, month)
+            || hour > 24
+            || hour == 24 && (minute | second | millisecond) != 0
+            || minute > 59
+            || second > 59
+            || offsetHour > 23
+            || offsetMinute > 59)
+        {
+            return true;
+        }
+
+        epochMilliseconds = (long) DatePrototype.MakeDay(year, month - 1, day) * MillisecondsPerDay
+                            + (long) DatePrototype.MakeTime(hour, minute, second, millisecond)
+                            - offsetSign * (offsetHour * 60 + offsetMinute) * 60_000L;
+
+        if (isLocal)
+        {
+            epochMilliseconds -= (long) this.GetUtcOffsetOfLocalTime(epochMilliseconds).TotalMilliseconds;
+        }
+
+        isValid = true;
+        return true;
+    }
+
+    private static bool TryReadChar(string date, ref int position, char expected)
+    {
+        if (position < date.Length && date[position] == expected)
+        {
+            position++;
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool TryReadDigits(string date, ref int position, int count, out int value)
+    {
+        value = 0;
+        for (var end = position + count; position < end; position++)
+        {
+            if (position >= date.Length || date[position] is < '0' or > '9')
+            {
+                return false;
+            }
+
+            value = value * 10 + (date[position] - '0');
+        }
+
+        return true;
+    }
+
+    private static bool TryReadFraction(string date, ref int position, out int millisecond)
+    {
+        millisecond = 0;
+        var start = position;
+        for (var unit = 100; position < date.Length && date[position] is >= '0' and <= '9'; position++, unit /= 10)
+        {
+            millisecond += (date[position] - '0') * unit;
+        }
+
+        return position > start;
     }
 
     /// <summary>

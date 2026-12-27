@@ -163,19 +163,25 @@ public class DateTests
         engine.Evaluate("new Date(2022,1,1)").ToString().Should().Be(expected);
     }
 
-    [Test]
-    public void ToStringUsesDaylightNameWhenInDst()
+    /// <summary>
+    /// New York's zone. .NET Framework knows it only under the name that Windows gives it.
+    /// </summary>
+    private static TimeZoneInfo EasternTimeZone()
     {
-        TimeZoneInfo timeZoneInfo;
         try
         {
-            timeZoneInfo = TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time");
+            return TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time");
         }
         catch (TimeZoneNotFoundException)
         {
-            timeZoneInfo = TimeZoneInfo.FindSystemTimeZoneById("America/New_York");
+            return TimeZoneInfo.FindSystemTimeZoneById("America/New_York");
         }
+    }
 
+    [Test]
+    public void ToStringUsesDaylightNameWhenInDst()
+    {
+        var timeZoneInfo = EasternTimeZone();
         var engine = new Engine(options => options.TimeZone = timeZoneInfo);
 
         // The zone's own names, which Windows gives in the OS display language ("Eastern Summer Time" on an
@@ -193,16 +199,7 @@ public class DateTests
     [Test]
     public void ToLocaleStringUsesShortTimeZoneAbbreviation()
     {
-        TimeZoneInfo timeZoneInfo;
-        try
-        {
-            timeZoneInfo = TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time");
-        }
-        catch (TimeZoneNotFoundException)
-        {
-            timeZoneInfo = TimeZoneInfo.FindSystemTimeZoneById("America/New_York");
-        }
-
+        var timeZoneInfo = EasternTimeZone();
         var engine = new Engine(options => options.TimeZone = timeZoneInfo);
 
         const string script = """
@@ -619,6 +616,58 @@ public class DateTests
     public void ParseReadsADayBeforeAMonthName(string input, long expected)
     {
         _engine.Evaluate($"Date.parse('{input}')").AsNumber().Should().Be(expected);
+    }
+
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-date-time-string-format: a time may follow a year or a year and month as
+    /// well as a full date, "24:00" is the end of a day, and an offset has any hour from 00 to 23. The time
+    /// value has whole milliseconds, and further digits don't round it up.
+    /// </summary>
+    [TestCase("2020T10:00Z", 1577872800000)]
+    [TestCase("2020-02T12:30Z", 1580560200000)]
+    [TestCase("+002020-02T12:30:15.250+02:00", 1580553015250)]
+    [TestCase("2020-01-01T24:00Z", 1577923200000)]
+    [TestCase("2020-12-31T24:00:00.000Z", 1609459200000)]
+    [TestCase("+012020-12-31T24:00:00Z", 317178979200000)]
+    [TestCase("1970-01-01T00:00+23:59", -86340000)]
+    [TestCase("1970-01-01T00:00-15:30", 55800000)]
+    [TestCase("1970-01-01T00:00:00.5Z", 500)]
+    [TestCase("1970-01-01T00:00:00.999999999Z", 999)]
+    public void ParseReadsTheWholeDateTimeStringFormat(string input, long expected)
+    {
+        _engine.Evaluate($"Date.parse('{input}')").AsNumber().Should().Be(expected);
+    }
+
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-date-time-string-format: an absent offset means local time when there is
+    /// a time, also after a year or a year and month.
+    /// </summary>
+    [TestCase("2020T10:00", "2020, 0, 1, 10")]
+    [TestCase("2020-07T10:00", "2020, 6, 1, 10")]
+    [TestCase("2020-07-31T24:00", "2020, 7, 1")]
+    [TestCase("+012020-07-01T10:00:00", "12020, 6, 1, 10")]
+    public void ParseReadsATimeWithoutAnOffsetAsLocalTime(string input, string components)
+    {
+        var engine = new Engine(options => options.TimeZone = EasternTimeZone());
+        engine.Evaluate($"Date.parse('{input}') === new Date({components}).getTime()").AsBoolean().Should().BeTrue();
+    }
+
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-date.parse: a value out of bounds makes the whole string invalid.
+    /// </summary>
+    [TestCase("2020-02-30T10:00Z")]
+    [TestCase("2019-02-29")]
+    [TestCase("2020-00-01")]
+    [TestCase("2020-01-01T24:00:00.001Z")]
+    [TestCase("2020-01-01T24:01Z")]
+    [TestCase("2020-01-01T25:00Z")]
+    [TestCase("2020-01-01T10:60Z")]
+    [TestCase("2020-01-01T10:00:60Z")]
+    [TestCase("2020-01-01T10:00+24:00")]
+    [TestCase("2020-01-01T10:00+10:60")]
+    public void ParseRejectsAValueOutOfBounds(string input)
+    {
+        double.IsNaN(_engine.Evaluate($"Date.parse('{input}')").AsNumber()).Should().BeTrue();
     }
 
     /// <summary>
