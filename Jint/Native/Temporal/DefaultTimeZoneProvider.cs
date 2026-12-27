@@ -67,21 +67,13 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
     // cannot name a zone from the string alone, which makes recomputing a rejection cheaper than the
     // dictionary write that would remember it.
     //
-    // The successes need a bound of their own, because an offset identifier resolves to a zone this provider
-    // manufactures rather than to one the system has: getTimeZoneTransition on a ZonedDateTime built with
-    // '+HH:MM' reaches here, and there are 1440 of those. Once the cache holds Capacity entries it is cleared
-    // and refilled -- the rule RegExpParseCache uses: cheap, thread-safe, nothing on the hit path and
-    // self-healing when the working set shifts. A dropped entry costs one re-resolution and never a different
-    // answer, since the value is a total function of the identifier and TimeZoneInfo is immutable.
-    private const int TimeZoneCacheCapacity = 256;
-
+    // The successes need no bound: only a name the system or a table of Jint has gets here, and .NET keeps every
+    // zone it resolved too. An offset such as '+01:23' names no zone, so CreateTimeZone rejects it. Its readers
+    // answer it from the string.
     private readonly ConcurrentDictionary<string, TimeZoneRules> _timeZoneCache = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Number of cached time zones. Exists so the growth test can assert on the bound.</summary>
+    /// <summary>Number of cached time zones. Exists so that a test can assert on what is remembered.</summary>
     internal int TimeZoneCacheCount => _timeZoneCache.Count;
-
-    /// <summary>The bound <see cref="TimeZoneCacheCount"/> can never exceed for long.</summary>
-    internal static int TimeZoneCacheBound => TimeZoneCacheCapacity;
 
     // The names this provider gives the common Windows zones (BuildWindowsToIanaDict), and the zones it resolves otherwise
     // than CLDR, whose mapping resolves every zone without a row. A name here must be one Intl.Data.TimeZoneData lists: the
@@ -681,11 +673,6 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
             return null;
         }
 
-        if (_timeZoneCache.Count >= TimeZoneCacheCapacity)
-        {
-            _timeZoneCache.Clear();
-        }
-
         // GetOrAdd rather than the indexer: another thread may already have published an instance for this
         // identifier, and a caller holding that one has to keep matching what the next lookup returns.
         return _timeZoneCache.GetOrAdd(timeZoneId, resolved);
@@ -698,28 +685,6 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
             id.Equals("Etc/UTC", StringComparison.OrdinalIgnoreCase))
         {
             return TimeZoneInfo.Utc;
-        }
-
-        // Handle offset strings (e.g., +01:00, -05:30, +01:30:00)
-        var offset = ParseOffsetString(id);
-        if (offset.HasValue)
-        {
-            // .NET TimeZoneInfo only supports whole minute offsets, but we need to allow
-            // seconds precision for Temporal. We'll create a custom TimeZoneInfo with
-            // the offset rounded to minutes, but GetOffsetNanosecondsFor will return the exact offset.
-            //
-            // IMPORTANT: TimeZoneInfo.CreateCustomTimeZone only accepts offsets within ±14 hours,
-            // but ISO 8601/Temporal allows ±23:59. We clamp to ±14 hours for the TimeZoneInfo,
-            // but GetOffsetNanosecondsFor will still return the actual parsed offset.
-            var totalMinutes = (int) offset.Value.TotalMinutes;
-            const int MaxOffsetMinutes = 14 * 60; // ±14 hours
-            if (totalMinutes > MaxOffsetMinutes)
-                totalMinutes = MaxOffsetMinutes;
-            else if (totalMinutes < -MaxOffsetMinutes)
-                totalMinutes = -MaxOffsetMinutes;
-
-            var roundedOffset = TimeSpan.FromMinutes(totalMinutes);
-            return TimeZoneInfo.CreateCustomTimeZone(id, roundedOffset, id, id);
         }
 
         // On Windows, .NET resolves non-IANA identifiers (Java abbreviations like ACT, BST, etc.)
