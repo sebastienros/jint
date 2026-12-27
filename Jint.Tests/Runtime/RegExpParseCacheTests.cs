@@ -2,6 +2,7 @@
 
 using System.Text.RegularExpressions;
 using Jint.Native;
+using Jint.Native.RegExp;
 using Jint.Runtime.RegExp;
 
 namespace Jint.Tests.Runtime;
@@ -14,7 +15,8 @@ namespace Jint.Tests.Runtime;
 /// </summary>
 /// <remarks>
 /// The cache is process state, so these tests use patterns no other fixture can be compiling and run in the
-/// single-worker shift: the bound they exercise is a count of admitted entries, which a parallel fixture would move.
+/// single-worker shift: what they exercise is bounded by the number of admitted entries and by the number of patterns
+/// first seen between two compiles of one, and a parallel fixture would move both.
 /// </remarks>
 [NonParallelizable]
 public class RegExpParseCacheTests
@@ -80,6 +82,35 @@ public class RegExpParseCacheTests
 
         ignoreCase.Should().NotBeSameAs(plain);
         MatcherOf(new Engine().Evaluate($"new RegExp('{pattern}')")).Should().BeSameAs(plain);
+    }
+
+    /// <remarks>
+    /// The patterns fill their set, so there is no slack: one other pattern first seen in that set between the first two
+    /// passes pushes a sighting out, and the test fails. Only <c>[NonParallelizable]</c> on the fixture prevents that.
+    /// </remarks>
+    [Test]
+    public void PatternsCompiledInTurnAreAdmittedEvenWhenTheirSightingsShareASet()
+    {
+        // As many patterns as one set of the sightings table remembers. There are as many candidates as the table has
+        // slots, so at least one set gets that many of them.
+        var prefix = UniquePattern();
+        var patterns = Enumerable.Range(0, RegExpParseCache.SeenSlots)
+            .Select(i => prefix + i)
+            .GroupBy(pattern => RegExpParseCache.SightingSet(pattern, ""))
+            .First(set => set.Count() >= RegExpParseCache.SightingsPerSet)
+            .Take(RegExpParseCache.SightingsPerSet)
+            .ToList();
+
+        List<JintRegExpEngine> CompileInTurn() => patterns.ConvertAll(pattern => MatcherOf(new Engine().Evaluate($"new RegExp('{pattern}')")));
+
+        CompileInTurn();
+        var admitted = CompileInTurn();
+        var served = CompileInTurn();
+
+        for (var i = 0; i < patterns.Count; i++)
+        {
+            served[i].Should().BeSameAs(admitted[i]);
+        }
     }
 
     [Test]
@@ -154,7 +185,7 @@ public class RegExpParseCacheTests
         // rather than recompiled.
         var churn = new Engine();
         var prefix = "churn" + Guid.NewGuid().ToString("N");
-        churn.Evaluate($"for (var i = 0; i < {Jint.Native.RegExp.RegExpParseCache.Capacity}; i++) {{ new RegExp('{prefix}' + i); new RegExp('{prefix}' + i); }}");
+        churn.Evaluate($"for (var i = 0; i < {RegExpParseCache.Capacity}; i++) {{ new RegExp('{prefix}' + i); new RegExp('{prefix}' + i); }}");
         MatcherOf(new Engine().Evaluate($"new RegExp('{hot}')")).Should().BeSameAs(admitted);
     }
 }

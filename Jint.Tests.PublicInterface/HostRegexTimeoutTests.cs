@@ -139,8 +139,8 @@ public class HostRegexTimeoutTests
     /// <remarks>
     /// That the tight engine is served the matcher once roomier ones have cached it is pinned by
     /// <c>RegExpParseCacheTests</c> in <c>Jint.Tests</c>, which runs beside no other fixture. It cannot be asked
-    /// here: the process-wide cache admits a pattern on its second compile only while no other pattern has taken
-    /// its slot in between, and the fixtures running beside this one compile patterns of their own.
+    /// here: the process-wide cache remembers a bounded number of patterns seen once, and the fixtures running
+    /// beside this one compile patterns of their own, which can push this one out before its second compile.
     /// </remarks>
     [Test]
     public void ACompileRefusedUnderATightBudgetIsNotRefusedUnderARoomierOne()
