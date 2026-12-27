@@ -12,8 +12,14 @@ namespace Jint.Native.Function;
 /// Cache key for repeated new Function(...) compilations; the function kind is embedded in
 /// the source prefix so it does not need to be part of the key. Parse-affecting
 /// <see cref="ParserOptions"/> are validated on hit via <see cref="DynamicFunctionCacheEntry"/>.
+/// The key keeps its hash, because the lookup, the sighting and the insert each need it.
 /// </summary>
-internal readonly record struct DynamicFunctionCacheKey(string FunctionExpression, bool Strict);
+internal readonly record struct DynamicFunctionCacheKey(string FunctionExpression, bool Strict)
+{
+    private readonly int _hash = EvalFunction.ComputeSourceHash(FunctionExpression, Strict);
+
+    public override int GetHashCode() => _hash;
+}
 
 internal sealed class DynamicFunctionCacheEntry
 {
@@ -154,7 +160,7 @@ public partial class Function
             // function definition is shared (like closures sharing one definition); the resulting
             // Function object below is always a fresh instance. Parse failures are never cached.
             var cacheable = functionExpression.Length <= DynamicFunctionCacheMaxSourceLength;
-            var cacheKey = new DynamicFunctionCacheKey(functionExpression, _engine._isStrict);
+            var cacheKey = cacheable ? new DynamicFunctionCacheKey(functionExpression, _engine._isStrict) : default;
             var cache = _realm._dynamicFunctionCache;
             if (cacheable
                 && cache is not null

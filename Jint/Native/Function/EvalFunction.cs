@@ -76,7 +76,7 @@ public sealed class EvalFunction : Function
         public override int GetHashCode() => Hash;
     }
 
-    private static int ComputeSourceHash(string source, bool strictParse)
+    internal static int ComputeSourceHash(string source, bool strictParse)
     {
         var hash = StringComparer.Ordinal.GetHashCode(source);
         if (strictParse)
