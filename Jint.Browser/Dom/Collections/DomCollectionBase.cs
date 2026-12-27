@@ -44,6 +44,12 @@ internal abstract class DomCollectionBase : ArrayLikeObject, IDomWrapper
     protected override bool OwnsLength => false;
 
     /// <summary>
+    /// https://webidl.spec.whatwg.org/#legacy-platform-object-set, step 2: an assignment does not see the names. An object
+    /// that inherits from a collection can have a property of its own called like one of them.
+    /// </summary>
+    protected override bool IgnoreNamedPropertiesInSet => true;
+
+    /// <summary>
     /// The <c>length</c> accessor this interface's prototype was created with, so the engine can answer a
     /// <c>length</c> read from the collection's own count while nothing has redefined it.
     /// </summary>

@@ -75,9 +75,6 @@ internal sealed class DomHtmlCollectionObject<T> : DomCollectionBase where T : N
     }
 
     /// <inheritdoc />
-    protected override bool IgnoreNamedPropertiesInSet => true;
-
-    /// <inheritdoc />
     public override bool TryGetIndex(uint index, out JsValue value)
     {
         var element = ElementAt(index);

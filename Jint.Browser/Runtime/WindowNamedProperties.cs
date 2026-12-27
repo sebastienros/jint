@@ -123,6 +123,17 @@ internal sealed class WindowNamedProperties : NamedPropertyObject
         return false;
     }
 
+    /// <summary>
+    /// <c>Window</c> is <c>[LegacyUnenumerableNamedProperties]</c>, so <c>for..in</c> over the window does not visit the
+    /// elements it names (https://webidl.spec.whatwg.org/#named-properties-object-getownproperty, step 4.7).
+    /// </summary>
+    /// <remarks>
+    /// The index of a frame is no exception. It is enumerable on a <c>WindowProxy</c>, but this is the named properties
+    /// object, and the web-platform test <c>window-named-properties-object.html</c> asks it for the descriptor of
+    /// <c>0</c>.
+    /// </remarks>
+    protected override bool IsNameEnumerable(string name) => false;
+
     /// <inheritdoc />
     /// <remarks>
     /// <b>Writable, and the write is still refused</b> — which is WebIDL's named properties object exactly.

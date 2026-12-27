@@ -54,9 +54,6 @@ internal sealed class DomHtmlAllCollectionObject : DomCollectionBase, ICallable
     /// <inheritdoc />
     public override uint Length => (uint) _collection.GetLength(DomRealm);
 
-    /// <inheritdoc />
-    protected override bool IgnoreNamedPropertiesInSet => true;
-
     /// <summary>
     /// https://html.spec.whatwg.org/multipage/common-dom-interfaces.html#concept-get-all-indexed — the
     /// <c>index</c>th element, or nothing at all when there is no such element.

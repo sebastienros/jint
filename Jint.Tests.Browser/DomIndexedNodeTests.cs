@@ -75,9 +75,9 @@ public sealed class DomIndexedNodeTests
         fixture.Execute("document.getElementById('f')[0] = 5;");
         fixture.Text("document.getElementById('f')[0].name").Should().Be("username");
 
-        // An expando is still an ordinary own property, and it enumerates after the projection.
+        // An expando is still an ordinary own property, and it enumerates after the indices. The names do not.
         fixture.Execute("document.getElementById('f').expando = 1;");
-        fixture.Text("Object.keys(document.getElementById('f')).join(',')").Should().Be("0,1,u,username,password,expando");
+        fixture.Text("Object.keys(document.getElementById('f')).join(',')").Should().Be("0,1,expando");
     }
 
     [Test]

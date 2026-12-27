@@ -189,6 +189,7 @@ internal sealed class DomAccessorHTMLFormElement : DomCollectionAccessor
         => Controls(realm, target).FormNames(realm);
     internal override bool HasSupportedName(DomRealm realm, object target, string name)
         => Controls(realm, target).HasFormName(realm, name);
+    internal override bool AreNamesEnumerable => false;
     internal override bool TryGetNamed(DomRealm realm, object target, string name, out global::Jint.Native.JsValue value)
     {
         var result = Controls(realm, target).FormNamedItem(realm, name);
