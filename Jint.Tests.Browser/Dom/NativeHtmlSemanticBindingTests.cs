@@ -79,6 +79,36 @@ public sealed class NativeHtmlSemanticBindingTests
         dom.Bool("images.length===1 && images[0]===a").Should().BeTrue();
     }
 
+    /// <summary>
+    /// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#autofill-processing-model: one model for the
+    /// three controls. The attribute keeps what script wrote, and only the getter answers the value of the model.
+    /// </summary>
+    [TestCase("input", "on", "on")]
+    [TestCase("select", "on", "on")]
+    [TestCase("textarea", "on", "on")]
+    [TestCase("select", " \t", "")]
+    [TestCase("select", "nonsense", "")]
+    [TestCase("select", "foo billing name", "")]
+    [TestCase("select", "off name", "")]
+    [TestCase("select", "  SECTION-Home  billing\n country ", "section-home billing country")]
+    [TestCase("textarea", "nonsense", "")]
+    [TestCase("textarea", "home  tel", "home tel")]
+    [TestCase("textarea", "HOME street-address", "")]
+    [TestCase("textarea", "username\twebauthn", "username webauthn")]
+    public void TheAutofillModelCoversEveryControlThatHasIt(string control, string written, string expected)
+    {
+        using var dom = DomTestFixture.Create("");
+        dom.Engine.SetValue("written", written);
+        dom.Execute($"var control = document.createElement('{control}');");
+        dom.Text("control.autocomplete").Should().BeEmpty();
+
+        // A type attribute has no meaning on a select or a textarea, so `hidden` changes nothing there.
+        dom.Execute($"if ('{control}' !== 'input') control.setAttribute('type', 'hidden'); control.autocomplete = written;");
+
+        dom.Text("control.autocomplete").Should().Be(expected);
+        dom.Text("control.getAttribute('autocomplete')").Should().Be(written);
+    }
+
     [Test]
     public void EditingAndInheritedAttributesUseActualNativeAncestors()
     {

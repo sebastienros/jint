@@ -12504,7 +12504,7 @@
         {
           "DomName": "autocomplete",
           "Kind": 1,
-          "Body": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLSelectElement.autocomplete\");\nreturn global::Jint.Browser.Dom.DomReflected.HTMLSelectElementAutocomplete.Get(self.Realm, self.Target);",
+          "Body": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLSelectElement.autocomplete\");\nreturn global::Jint.Browser.Dom.DomConvert.Text(global::Jint.Browser.Dom.BrowserAutocomplete.Get(self.Realm, self.Target));",
           "SetterBody": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLSelectElement.autocomplete\");\nreturn global::Jint.Browser.Dom.DomReflected.HTMLSelectElementAutocomplete.Set(self.Realm, self.Target, args);",
           "Length": 0,
           "Origin": "reflected attribute"
@@ -13543,7 +13543,7 @@
         {
           "DomName": "autocomplete",
           "Kind": 1,
-          "Body": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLTextAreaElement.autocomplete\");\nreturn global::Jint.Browser.Dom.DomReflected.HTMLTextAreaElementAutocomplete.Get(self.Realm, self.Target);",
+          "Body": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLTextAreaElement.autocomplete\");\nreturn global::Jint.Browser.Dom.DomConvert.Text(global::Jint.Browser.Dom.BrowserAutocomplete.Get(self.Realm, self.Target));",
           "SetterBody": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLTextAreaElement.autocomplete\");\nreturn global::Jint.Browser.Dom.DomReflected.HTMLTextAreaElementAutocomplete.Set(self.Realm, self.Target, args);",
           "Length": 0,
           "Origin": "reflected attribute"

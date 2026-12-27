@@ -4858,7 +4858,7 @@ internal static partial class DomInterfaces
                 global::Jint.Browser.Dom.DomFailures.Guard("HTMLSelectElement.autocomplete", static (thisObj, args) =>
                 {
                     var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, "HTMLSelectElement.autocomplete");
-                    return global::Jint.Browser.Dom.DomReflected.HTMLSelectElementAutocomplete.Get(self.Realm, self.Target);
+                    return global::Jint.Browser.Dom.DomConvert.Text(global::Jint.Browser.Dom.BrowserAutocomplete.Get(self.Realm, self.Target));
                 }),
                 global::Jint.Browser.Dom.DomFailures.GuardMutation("HTMLSelectElement.autocomplete", static (thisObj, args) =>
                 {
@@ -5873,7 +5873,7 @@ internal static partial class DomInterfaces
                 global::Jint.Browser.Dom.DomFailures.Guard("HTMLTextAreaElement.autocomplete", static (thisObj, args) =>
                 {
                     var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, "HTMLTextAreaElement.autocomplete");
-                    return global::Jint.Browser.Dom.DomReflected.HTMLTextAreaElementAutocomplete.Get(self.Realm, self.Target);
+                    return global::Jint.Browser.Dom.DomConvert.Text(global::Jint.Browser.Dom.BrowserAutocomplete.Get(self.Realm, self.Target));
                 }),
                 global::Jint.Browser.Dom.DomFailures.GuardMutation("HTMLTextAreaElement.autocomplete", static (thisObj, args) =>
                 {
