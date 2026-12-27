@@ -27,6 +27,11 @@ internal sealed class FunctionEnvironment : DeclarativeEnvironment
     // on the ScriptFunction instance, so it is always re-bound to the same function).
     internal Function _functionObject;
 
+    // Set when a function instance reuses the environment its own earlier call parked, so from that instance's second
+    // call on: the cleared slot array then stays attached while the environment is parked. See
+    // ScriptFunction.ReturnEnvironment for where the array of a first call goes instead.
+    internal bool _keepsSlots;
+
     public FunctionEnvironment(
         Engine engine,
         Function functionObject,

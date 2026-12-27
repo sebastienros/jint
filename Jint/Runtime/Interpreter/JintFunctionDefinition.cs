@@ -734,6 +734,8 @@ internal sealed class JintFunctionDefinition
 
         // Cleared fixed-slot Binding[] reused by the next call to any function instance sharing this State
         // (also across engines — e.g. freshly created instances when a prepared script is re-evaluated).
+        // Fed by the first call of each instance; from its second call on an instance keeps an array of its
+        // own (FunctionEnvironment._keepsSlots) and leaves this field alone.
         // Interlocked is required: parallel test fixtures share cached States (see PR #2418 fallout).
         public Binding[]? _cachedSlots;
 

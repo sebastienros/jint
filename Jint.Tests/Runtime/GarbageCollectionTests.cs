@@ -109,6 +109,46 @@ public class GarbageCollectionTests
         return observed;
     }
 
+    /// <summary>
+    /// A function that has returned keeps its environment and slot array for its next call. The array is cleared before
+    /// it is parked, so what the arguments and variables of the call held is collectable while the function lives on:
+    /// after its first call, whose array goes to the shared state, and after later ones, whose array stays with it.
+    /// </summary>
+    [TestCase(1)]
+    [TestCase(2)]
+    [TestCase(5)]
+    public void AFunctionThatReturnedDoesNotRetainWhatItsBindingsHeld(int calls)
+    {
+        var engine = new Engine();
+        engine.Execute("function use(o) { var held = o; let again = held; const last = again; return typeof last; }");
+
+        var argument = CallAndForget(engine, calls);
+
+        Collect();
+
+        argument.IsAlive.Should().BeFalse("only the slots of the finished call could still reach the argument");
+        GC.KeepAlive(engine);
+
+        // NoInlining so the argument cannot stay rooted in this frame across the collection.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static WeakReference CallAndForget(Engine engine, int calls)
+        {
+            WeakReference observed = null;
+            engine.SetValue("observe", new Action<JsValue>(value => observed = new WeakReference(value)));
+            engine.Execute($$"""
+                for (var i = 0; i < {{calls}}; i++) {
+                    var o = { n: i };
+                    observe(o);
+                    use(o);
+                }
+                o = undefined;
+                observe = undefined;
+                Math.max(1, 2);
+                """);
+            return observed;
+        }
+    }
+
     private static void Collect()
     {
         GC.Collect(2, GCCollectionMode.Forced, blocking: true);

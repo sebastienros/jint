@@ -41,8 +41,9 @@ public sealed class ScriptFunction : Function, IConstructor
     // Interpreted via State.IsDirectRecursive: a FunctionEnvironment (the next call reuses it directly)
     // for ordinary functions, or a RecursiveEnvPool for direct-recursive ones. Held per function instance
     // (thus per engine) rather than on the shared JintFunctionDefinition.State so a prepared script reused
-    // across engines never pins an engine via a cached environment (issue #2560). Cleared slot arrays hold
-    // no engine references and stay shared on State._cachedSlots.
+    // across engines never pins an engine via a cached environment (issue #2560). The environment keeps its
+    // cleared slot array from the instance's second call on; the array of the first call goes to
+    // State._cachedSlots (see ReturnEnvironment).
     internal object? _envReuse;
 
     // [[PrivateMethods]] and [[Fields]] of a class constructor, both lists even when empty; an ordinary function has
@@ -403,6 +404,14 @@ public sealed class ScriptFunction : Function, IConstructor
     /// </summary>
     private void ReturnEnvironment(FunctionEnvironment funcEnv, JintFunctionDefinition.State state)
     {
+        // Wherever the fixed-slot array is parked, it is parked empty: it keeps nothing of this call alive, and the
+        // next call sees nothing of it.
+        var slots = funcEnv._slots;
+        if (slots is not null)
+        {
+            System.Array.Clear(slots, 0, slots.Length);
+        }
+
         // Cache on this function instance (per-engine by construction, so a prepared script's
         // shared State can't pin engines — see _envReuse). Single-threaded like the engine, so
         // no Interlocked is needed on the instance side.
@@ -410,10 +419,6 @@ public sealed class ScriptFunction : Function, IConstructor
         {
             // Return the env (with its fixed-slot array still attached) to the bounded
             // recursive pool so another simultaneously live frame can reuse env + slots.
-            if (funcEnv._slots is { } recursiveSlots)
-            {
-                System.Array.Clear(recursiveSlots, 0, recursiveSlots.Length);
-            }
             var pool = _envReuse as RecursiveEnvPool;
             if (pool is null)
             {
@@ -423,11 +428,12 @@ public sealed class ScriptFunction : Function, IConstructor
         }
         else
         {
-            // Cache the slot array on the shared State: cleared, it holds no engine references,
-            // so any instance sharing this State (also in another engine) can reuse it.
-            if (funcEnv._slots is { } slots)
+            // The first return of an instance caches the slot array on the shared State: cleared, it holds no
+            // engine references, so any instance sharing this State (also in another engine) can reuse it, and
+            // closures that are created and called once pass one array on instead of allocating one each. From
+            // its second call on, the instance keeps the array on its environment and touches nothing shared.
+            if (slots is not null && !funcEnv._keepsSlots)
             {
-                System.Array.Clear(slots, 0, slots.Length);
                 Interlocked.Exchange(ref state._cachedSlots, slots);
                 funcEnv._slots = null;
             }

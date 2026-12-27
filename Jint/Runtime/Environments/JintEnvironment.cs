@@ -196,6 +196,17 @@ internal static class JintEnvironment
                 scriptFunction._envReuse = null;
                 env = (FunctionEnvironment) envReuse;
                 env.Reset(f, newTarget, f._environment);
+
+                if (env._slots is not null)
+                {
+                    // Parked by the second or a later call of this instance, with its cleared slot array still
+                    // attached. Same function, so the slot names and the length already match.
+                    return env;
+                }
+
+                // The second call: it takes an array below and keeps it. Not in debug mode, where the debugger lists
+                // the environments a paused closure can reach and would show a parked one's names without values.
+                env._keepsSlots = !engine._isDebugMode;
             }
             else if (f._functionDefinition!.IsDynamic
                 && Interlocked.Exchange(ref state._dynamicCachedEnv, null) is { } dynamicEnv
@@ -225,9 +236,10 @@ internal static class JintEnvironment
         if (state is { UseFixedSlots: true })
         {
             env._slotNames = state.SlotNames;
-            // Try to reuse cached slots from the previous call to any instance sharing this State
+            // Try to reuse the slots that the first call of an instance sharing this State returned
             // (cleared arrays hold no engine references, so cross-engine sharing is safe; thread-safe).
-            // Direct-recursive functions never reach here (handled by NewRecursiveFunctionEnvironment).
+            // Direct-recursive functions never reach here (handled by NewRecursiveFunctionEnvironment), and
+            // neither does an instance that already keeps an array of its own.
             var cached = Interlocked.Exchange(ref state._cachedSlots, null);
             env._slots = cached ?? new Binding[state.SlotNames!.Length];
         }
