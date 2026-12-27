@@ -198,6 +198,20 @@ public class DefaultTimeSystem : ITimeSystem
                && (date[5] - '0') * 10 + (date[6] - '0') is < 1 or > 12;
     }
 
+    private static string RemoveZoneNameBeforeOffset(string date)
+    {
+        var sign = date.LastIndexOfAny(['+', '-']);
+        if (sign < 3 || sign + 1 >= date.Length || !char.IsDigit(date[sign + 1]))
+        {
+            return date;
+        }
+
+        var name = date.AsSpan(sign - 3, 3);
+        return name.Equals("GMT".AsSpan(), StringComparison.OrdinalIgnoreCase) || name.Equals("UTC".AsSpan(), StringComparison.OrdinalIgnoreCase)
+            ? date.Remove(sign - 3, 3)
+            : date;
+    }
+
     private bool TryParseThroughDateTime(string date, out long epochMilliseconds)
     {
         epochMilliseconds = long.MinValue;
@@ -219,6 +233,9 @@ public class DefaultTimeSystem : ITimeSystem
                 {
                     return false;
                 }
+
+                // "GMT+0530" means "+0530". Left in place, neither DateTime nor MimeKit reads the offset.
+                date = RemoveZoneNameBeforeOffset(date);
 
                 if (!DateTime.TryParse(date, _parsingCulture, DateTimeStyles.AdjustToUniversal, out result))
                 {
