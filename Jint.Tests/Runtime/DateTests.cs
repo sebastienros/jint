@@ -867,8 +867,59 @@ public class DateTests
     [TestCase("Jan 12, 2024 UTC+05:30", "2024-01-11T18:30:00.000Z")]
     [TestCase("Fri, 12 Jan 2024 00:00:00 GMT+0530", "2024-01-11T18:30:00.000Z")]
     [TestCase("2024-01-12 gmt+0530", "2024-01-11T18:30:00.000Z")]
+    [TestCase("12 Jan 2024 GMT +0530", "2024-01-11T18:30:00.000Z")]
+    [TestCase("12 Jan 2024 10:00 UTC -8", "2024-01-12T18:00:00.000Z")]
+    [TestCase("Fri Jan 12 10:00:00 UTC +05:30 2024", "2024-01-12T04:30:00.000Z")]
     public void ParsesAnOffsetThatFollowsGmtOrUtc(string date, string expected)
     {
         _engine.Evaluate($"new Date('{date}').toISOString()").AsString().Should().Be(expected);
+    }
+
+    /// <summary>
+    /// .NET reads no offset of more than 14 hours, so these were read as if there was none.
+    /// </summary>
+    [TestCase("12 Jan 2024 10:00 GMT+1530", "2024-01-11T18:30:00.000Z")]
+    [TestCase("12 Jan 2024 10:00:00.5 -23:59", "2024-01-13T09:59:00.500Z")]
+    [TestCase("12 Jan 2024 10:00 PM +1530", "2024-01-12T06:30:00.000Z")]
+    [TestCase("2024-1-12 10:00+15:30", "2024-01-11T18:30:00.000Z")]
+    public void ParsesAnOffsetOfMoreThan14Hours(string date, string expected)
+    {
+        _engine.Evaluate($"new Date('{date}').toISOString()").AsString().Should().Be(expected);
+    }
+
+    /// <summary>
+    /// .NET does not read these zones, and the MimeKit fallback, which does, had no year before 1969.
+    /// </summary>
+    [TestCase("26 May 1952 UTC", "1952-05-26T00:00:00.000Z")]
+    [TestCase("09/21/1951 UTC", "1951-09-21T00:00:00.000Z")]
+    [TestCase("Mon May 26 10:00:00 UTC 1952", "1952-05-26T10:00:00.000Z")]
+    [TestCase("26 May 1952 10:00 PST", "1952-05-26T18:00:00.000Z")]
+    public void ParsesADateBefore1969WithAZoneName(string date, string expected)
+    {
+        _engine.Evaluate($"new Date('{date}').toISOString()").AsString().Should().Be(expected);
+    }
+
+    /// <summary>
+    /// The MimeKit fallback dropped a time with a fraction, and AM and PM.
+    /// </summary>
+    [TestCase("26 May 2024 02:37:30.123 UTC", "2024-05-26T02:37:30.123Z")]
+    [TestCase("26 May 2024 02:37:30.1239 EST", "2024-05-26T07:37:30.123Z")]
+    [TestCase("26 May 2024 02:37 PM UTC", "2024-05-26T14:37:00.000Z")]
+    [TestCase("26 May 2024 12:37am UTC", "2024-05-26T00:37:00.000Z")]
+    [TestCase("26 May 1952 12:37 PM EST", "1952-05-26T17:37:00.000Z")]
+    [TestCase("Sun May 26 02:37:30 PM UTC 2024", "2024-05-26T14:37:30.000Z")]
+    public void ParsesTheWholeTimeBeforeAZoneName(string date, string expected)
+    {
+        _engine.Evaluate($"new Date('{date}').toISOString()").AsString().Should().Be(expected);
+    }
+
+    /// <summary>
+    /// A host whose culture has the day first gets the same date as before: with UTC, the month is first in every culture.
+    /// </summary>
+    [Test]
+    public void TheCultureOfTheHostDoesNotTurnADateWithUtcAround()
+    {
+        var engine = new Engine(options => options.Culture = System.Globalization.CultureInfo.GetCultureInfo("en-GB"));
+        engine.Evaluate("new Date('09/02/2024 UTC').toISOString()").AsString().Should().Be("2024-09-02T00:00:00.000Z");
     }
 }
