@@ -1081,9 +1081,9 @@ internal sealed class JintFunctionDefinition
 
         // Empty-FDI: instantiation is a complete no-op. Common for tiny closure methods like
         // `this.start = function () { ... }` that only touch captured or global state.
-        // IsSimpleParameterList is required because rest/pattern parameters bind via
-        // AddFunctionParameters from the AST and may not appear in ParameterNames
-        // (e.g. the synthesized default derived constructor `constructor(...args)`).
+        // IsSimpleParameterList is required because a pattern can bind no name (`function ({}) {}`):
+        // ParameterNames is empty then, but AddFunctionParameters still has to run the pattern, which
+        // throws for undefined and can evaluate a default or a computed key.
         state.CanUseEmptyFDI = state.IsSimpleParameterList
             && state.ParameterNames.Length == 0
             && !state.NeedsEvalContext
@@ -1488,7 +1488,9 @@ Start:
             if (parameter.Type == NodeType.RestElement)
             {
                 parameter = ((RestElement) parameter).Argument;
-                continue;
+
+                // need to goto Start so Identifier case is handled
+                goto Start;
             }
 
             if (parameter.Type == NodeType.ArrayPattern)
