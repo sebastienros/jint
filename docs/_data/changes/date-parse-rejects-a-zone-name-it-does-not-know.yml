@@ -1,0 +1,7 @@
+page: language
+kind: change
+title: "`Date.parse` rejects a zone name it does not know"
+v4: "`Thu, 30 Jan 2020 08:00:00 JST` was read as UTC."
+v5: "`Date.parse` returns `NaN`; `toISOString()` on the invalid date throws a `RangeError`."
+todo: "Replace the name with its offset, such as `+0900`, before parsing."
+refs: [5149]

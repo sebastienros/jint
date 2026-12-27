@@ -457,7 +457,7 @@ public class DefaultTimeSystem : ITimeSystem
                     if (!DateTime.TryParse(date, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out result))
                     {
                         // fall back to trying with MimeKit
-                        if (DateUtils.TryParse(date, out var mimeKitResult))
+                        if (DateUtils.TryParse(date, out var mimeKitResult, out var hasZone))
                         {
                             // Ticks again, and floored the way Math.Floor on the double used to be: the
                             // same lossy conversion reached this branch too, so "Sat, 15 Jun 5627
@@ -472,7 +472,10 @@ public class DefaultTimeSystem : ITimeSystem
                                 epochMilliseconds--;
                             }
 
-                            epochMilliseconds -= offsetMinutes * 60_000L;
+                            epochMilliseconds -= hasZone
+                                ? offsetMinutes * 60_000L
+                                : (long) this.GetUtcOffsetOfLocalTime(epochMilliseconds).TotalMilliseconds;
+
                             return true;
                         }
 
