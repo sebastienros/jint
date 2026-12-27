@@ -304,12 +304,21 @@ public abstract partial class JsValue
     /// </summary>
     /// <returns>The fulfilment value, or this value.</returns>
     /// <exception cref="PromiseRejectedException">The promise rejected, or the bound elapsed.</exception>
+    /// <exception cref="MemoryLimitExceededException">
+    /// Script exceeded <c>LimitMemory</c>, which ends all pending work of the engine and this wait with it.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// The engine is in use or has been retired, or <c>Engine.Advanced.RestoreGlobalSnapshot</c> ended its pending
+    /// work during the wait.
+    /// </exception>
     /// <remarks>
     /// A pending promise is driven to settlement on the calling thread, bounded by the engine's own
     /// <c>Options.Constraints.PromiseTimeout</c>, which defaults to ten seconds. Use
     /// <see cref="UnwrapIfPromise(TimeSpan)"/> for a different bound, or
     /// <see cref="UnwrapIfPromiseAsync"/> not to block at all. A host callback that is running on another thread
-    /// is waited for within that bound; any other use of the engine there fails the call at once.
+    /// is waited for within that bound; any other use of the engine there fails the call at once. A wait that a memory
+    /// limit or a restored snapshot has ended leaves the promise pending, and a host that settles it later can unwrap
+    /// it then.
     /// </remarks>
     public JsValue UnwrapIfPromise() => UnwrapIfPromiseCore(timeout: null, CancellationToken.None);
 
@@ -320,6 +329,13 @@ public abstract partial class JsValue
     /// <param name="timeout">How long to drive the event loop before giving up.</param>
     /// <returns>The fulfilment value, or this value.</returns>
     /// <exception cref="PromiseRejectedException">The promise rejected, or the bound elapsed.</exception>
+    /// <exception cref="MemoryLimitExceededException">
+    /// Script exceeded <c>LimitMemory</c>, which ends all pending work of the engine and this wait with it.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// The engine is in use or has been retired, or <c>Engine.Advanced.RestoreGlobalSnapshot</c> ended its pending
+    /// work during the wait.
+    /// </exception>
     public JsValue UnwrapIfPromise(TimeSpan timeout) => UnwrapIfPromiseCore(timeout, CancellationToken.None);
 
     /// <summary>
@@ -329,6 +345,13 @@ public abstract partial class JsValue
     /// <param name="cancellationToken">The token to observe while waiting.</param>
     /// <returns>The fulfilment value, or this value.</returns>
     /// <exception cref="PromiseRejectedException">The promise rejected.</exception>
+    /// <exception cref="MemoryLimitExceededException">
+    /// Script exceeded <c>LimitMemory</c>, which ends all pending work of the engine and this wait with it.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// The engine is in use or has been retired, or <c>Engine.Advanced.RestoreGlobalSnapshot</c> ended its pending
+    /// work during the wait.
+    /// </exception>
     public JsValue UnwrapIfPromise(CancellationToken cancellationToken)
         => UnwrapIfPromiseCore(Timeout.InfiniteTimeSpan, cancellationToken);
 
@@ -338,6 +361,14 @@ public abstract partial class JsValue
     /// </summary>
     /// <param name="cancellationToken">The token that cancels the wait and the continuations it runs.</param>
     /// <returns>A task carrying the fulfilment value, or this value.</returns>
+    /// <exception cref="PromiseRejectedException">The promise rejected, or the bound elapsed.</exception>
+    /// <exception cref="MemoryLimitExceededException">
+    /// Script exceeded <c>LimitMemory</c>, which ends all pending work of the engine and this wait with it.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// The engine is in use or has been retired, or <c>Engine.Advanced.RestoreGlobalSnapshot</c> ended its pending
+    /// work during the wait.
+    /// </exception>
     /// <remarks>
     /// <para>
     /// The calling thread is not blocked, and everything the operation itself does — a rejection included —

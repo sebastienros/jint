@@ -314,13 +314,23 @@ public partial class Engine
     /// a call allocates nothing for it.
     /// </para>
     /// </remarks>
+    /// <param name="owner">The reservation.</param>
+    /// <param name="state">Passed to <paramref name="run"/>.</param>
+    /// <param name="run">Runs the script, or answers what to wait for.</param>
+    /// <param name="cancellationToken">The entry's token.</param>
+    /// <param name="waited">How much of <c>PromiseTimeout</c> the entry has spent already.</param>
+    /// <param name="generation">
+    /// The <see cref="EventLoopGeneration"/> the entry was called in, for one that has waited already.
+    /// </param>
     internal async Task<JsValue> RunOnReservationAsync<TState>(
         object owner,
         TState state,
         Func<Engine, TState, JsValue> run,
         CancellationToken cancellationToken,
-        TimeSpan waited = default)
+        TimeSpan waited = default,
+        int? generation = null)
     {
+        var calledIn = generation ?? EventLoopGeneration;
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -328,7 +338,7 @@ public partial class Engine
             Task<JsValue> task;
             using (EnterHostCall(owner))
             {
-                task = UnwrapResultAsync(run(this, state), owner, cancellationToken, waited);
+                task = UnwrapResultAsync(run(this, state), owner, calledIn, waited, cancellationToken);
             }
 
             return await task.ConfigureAwait(false);
@@ -347,13 +357,15 @@ public partial class Engine
 
     /// <param name="result">What to unwrap.</param>
     /// <param name="owner">The reservation the wait runs on.</param>
-    /// <param name="cancellationToken">The entry's token.</param>
+    /// <param name="generation">The <see cref="EventLoopGeneration"/> the entry was called in.</param>
     /// <param name="waited">How much of <c>PromiseTimeout</c> the entry has spent already.</param>
-    internal Task<JsValue> UnwrapResultAsync(
+    /// <param name="cancellationToken">The entry's token.</param>
+    private Task<JsValue> UnwrapResultAsync(
         JsValue result,
         object owner,
-        CancellationToken cancellationToken,
-        TimeSpan waited = default)
+        int generation,
+        TimeSpan waited,
+        CancellationToken cancellationToken)
     {
         if (result is not JsPromise promise)
         {
@@ -376,7 +388,7 @@ public partial class Engine
         // Slow path: promise is pending, use truly async waiting.
         // No thread is consumed during the wait — the event loop wake signal
         // will resume execution when new work arrives (e.g., from Task.ContinueWith).
-        return AwaitPromiseSettlementAsync(promise, owner, waited, cancellationToken);
+        return AwaitPromiseSettlementAsync(promise, owner, generation, waited, cancellationToken);
     }
 
     /// <summary>
@@ -389,6 +401,7 @@ public partial class Engine
     private async Task<JsValue> AwaitPromiseSettlementAsync(
         JsPromise promise,
         object owner,
+        int generation,
         TimeSpan waited,
         CancellationToken cancellationToken)
     {
@@ -424,7 +437,6 @@ public partial class Engine
         // and all of it runs synchronously up to the first await, so the count is already raised by the time
         // the caller holds the Task.
         Interlocked.Increment(ref _pendingAsyncOperations);
-        var generation = eventLoop.Generation;
         try
         {
             while (promise.State == PromiseState.Pending)

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Jint.Browser;
 using Jint.Browser.Runtime;
+using Jint.Tests.Browser.Runtime;
 
 namespace Jint.Tests.Browser.DevTools;
 
@@ -102,6 +103,34 @@ public class TaskBudgetProtocolTests
         static void AssertNamesTheMemoryLimit(JsonElement result)
             => result.GetProperty("exceptionDetails").GetProperty("exception").GetProperty("description").GetString()
                 .Should().Contain("BrowserOptions.MemoryLimit");
+    }
+
+    /// <summary>
+    /// The page goes on after the client is gone, so a command that waited for a promise then must not stay registered
+    /// with it. The one command that still waits shows that the count sees a registration.
+    /// </summary>
+    [Test]
+    public async Task ACommandOfAClientThatHasGoneAwayIsNoLongerRegisteredWithThePage()
+    {
+        const string Waiting = """{"expression":"new Promise(() => {})","awaitPromise":true}""";
+        await using var session = await PageSession.CreateAsync();
+        var page = await session.NewPageAsync();
+        var attachment = await session.AttachAsync(await session.TargetForAsync(page));
+        for (var i = 0; i < 5; i++)
+        {
+            using var client = new CancellationTokenSource();
+            var abandoned = session.SendAsync("Runtime.evaluate", Waiting, attachment, client.Token);
+            await session.EvaluateAsync("0", attachment);
+            await client.CancelAsync();
+            (await Caught.ExceptionAsync(() => abandoned.WaitAsync(TestBudgets.WedgeCeiling)))
+                .Should().BeAssignableTo<OperationCanceledException>();
+        }
+
+        var answered = session.ResultAsync("Runtime.evaluate", Waiting, attachment);
+        await session.EvaluateAsync("0", attachment);
+
+        (await page.EndCycleAndCountWaitsAsync()).Should().Be(1);
+        (await answered.WaitAsync(TestBudgets.WedgeCeiling)).TryGetProperty("exceptionDetails", out _).Should().BeTrue();
     }
 
     /// <summary>

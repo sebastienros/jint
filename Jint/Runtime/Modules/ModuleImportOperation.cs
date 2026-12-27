@@ -49,9 +49,8 @@ public sealed class ModuleImportOperation
     /// Useful for handing the import to script; a host tracking it from .NET wants <see cref="IsCompleted"/>.
     /// </summary>
     /// <remarks>
-    /// An import abandoned by <c>Engine.Advanced.RestoreGlobalSnapshot</c> (see <see cref="IsCompleted"/>)
-    /// fails the operation but leaves this promise pending forever: settling it would run the ended cycle's
-    /// reactions against the restored globals, which is the very thing the restore fenced off.
+    /// An import the engine abandoned (see <see cref="IsCompleted"/>) fails the operation but leaves this promise
+    /// pending: the load that would settle it was dropped.
     /// </remarks>
     public JsValue Promise { get; }
 
@@ -60,10 +59,10 @@ public sealed class ModuleImportOperation
     /// it is only ever worth re-reading after the engine has been given one.
     /// </summary>
     /// <remarks>
-    /// There is one way for an import to end without a turn: <c>Engine.Advanced.RestoreGlobalSnapshot</c> ends
-    /// the evaluation cycle the import was started in, and a load fenced off that way can never settle into
-    /// the engine again. Such an import is reported here as completed and <see cref="IsFaulted"/>, so a host
-    /// polling this cannot poll forever. Starting the import again on the restored engine works and refetches.
+    /// An import can also end without a turn: <c>Engine.Advanced.RestoreGlobalSnapshot</c>, and script that exceeds
+    /// <c>LimitMemory</c>, end the evaluation cycle the import was started in, and a load dropped that way can never
+    /// settle into the engine again. Such an import is reported here as completed and <see cref="IsFaulted"/>, so a
+    /// host polling this cannot poll forever. Starting the import again works and refetches.
     /// </remarks>
     public bool IsCompleted
     {
@@ -133,24 +132,18 @@ public sealed class ModuleImportOperation
     }
 
     /// <summary>
-    /// Fails an import the engine has fenced off. <c>Engine.Advanced.RestoreGlobalSnapshot</c> ends the
-    /// evaluation cycle, and every completion registered in it is discarded at dequeue rather than run — so
-    /// the reactions that would settle this operation are exactly the ones that can no longer fire. Nothing
-    /// pushes that news: the operation is not a promise the engine tracks, and the documented contract is
-    /// that the host polls. Deriving it from the engine's generation on read is what keeps that poll from
-    /// being a poll forever, and it cannot miss an operation the way a registry of live ones could.
+    /// Fails an import whose evaluation cycle has ended, see <see cref="Engine.DescribeAbandonment"/>.
     /// </summary>
     private void ObserveAbandonment()
     {
-        if (_completed || (!_engine.IsRetired && _engine.EventLoopGeneration == _generation))
+        if (!_completed && _engine.DescribeAbandonment(
+                _generation,
+                "The module import",
+                onRetirement: "Start the import on another engine.",
+                onCycleEnd: "Start the import again.") is { } message)
         {
-            return;
+            Fail(_engine.Realm.Intrinsics.Error.Construct(message));
         }
-
-        var message = _engine.IsRetired
-            ? "The module import was abandoned because the engine was retired. Start the import on another engine."
-            : "The module import was abandoned: Engine.Advanced.RestoreGlobalSnapshot ended the evaluation cycle it was started in, so nothing it is waiting for can settle into this engine any more. Start the import again on the restored engine.";
-        Fail(_engine.Realm.Intrinsics.Error.Construct(message));
     }
 
     internal void Fulfil(JsValue value)

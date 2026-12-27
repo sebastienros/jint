@@ -291,7 +291,7 @@ public sealed class PageTaskBudgetTests
 
         var failure = await Caught.ExceptionAsync(() => wait.WaitAsync(TestBudgets.WedgeCeiling));
         failure.Should().BeOfType<MemoryLimitExceededException>()
-            .Which.Message.Should().EndWith("This ended all pending work of the engine, including what this call waits for.");
+            .Which.Message.Should().EndWith("This ended all pending work of the engine, so this call stopped waiting.");
         (await page.EvaluateAndAwaitAsync<int>("Promise.resolve(42)")).Should().Be(42);
     }
 
@@ -315,6 +315,32 @@ public sealed class PageTaskBudgetTests
         failure.Should().BeOfType<InvalidOperationException>()
             .Which.Message.Should().StartWith("Engine.Advanced.RestoreGlobalSnapshot ended the evaluation cycle");
         (await page.EvaluateAndAwaitAsync<int>("Promise.resolve(42)")).Should().Be(42);
+    }
+
+    /// <summary>
+    /// A page can stay on one document for as long as its host runs, so a call that was cancelled must not stay
+    /// registered with it. The one call that still waits shows that the count sees a registration.
+    /// </summary>
+    [Test]
+    public async Task ACancelledEvaluationIsNoLongerRegisteredWithThePage()
+    {
+        await using var browser = new global::Jint.Browser.Browser();
+        var page = await browser.NewPageAsync();
+        for (var i = 0; i < 5; i++)
+        {
+            using var cancellation = new CancellationTokenSource();
+            var cancelled = page.EvaluateAndAwaitAsync<string>("new Promise(() => {})", cancellation.Token);
+            await page.EvaluateAsync("0");
+            await cancellation.CancelAsync();
+            (await Caught.ExceptionAsync(() => cancelled.WaitAsync(TestBudgets.WedgeCeiling)))
+                .Should().BeAssignableTo<OperationCanceledException>();
+        }
+
+        var waiting = page.EvaluateAndAwaitAsync<string>("new Promise(() => {})");
+
+        (await page.EndCycleAndCountWaitsAsync()).Should().Be(1);
+        (await Caught.ExceptionAsync(() => waiting.WaitAsync(TestBudgets.WedgeCeiling)))
+            .Should().BeOfType<InvalidOperationException>();
     }
 
     [Test]

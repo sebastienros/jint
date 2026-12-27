@@ -36,6 +36,11 @@ of the type means no limit.
 A script cannot catch these exceptions. One case is different: with `CatchClrExceptions`, it can catch the timeout of a
 promise that a host function waits for.
 
+Exceeding `LimitMemory` ends more than the call: the engine drops everything it has pending, also from earlier calls that
+succeeded. Its timers, workers and module loads, and every `then` and `await` that has not run yet, are gone. A call that
+waits for a promise at that moment, such as `EvaluateAsync`, fails with `MemoryLimitExceededException` too. Globals and
+functions stay, so the engine can take new calls, but a long-lived engine has to start its pending work again.
+
 The guard against stack overflow is on by default. It gives the script a `RangeError`, which it can catch.
 Keep it on when you set `MaxRecursionDepth`: that limit does not see a recursion through `eval` or through functions
 that are created again at each level.

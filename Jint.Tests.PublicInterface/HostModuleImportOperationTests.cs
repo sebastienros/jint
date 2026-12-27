@@ -57,7 +57,11 @@ public class HostModuleImportOperationTests
         }
     }
 
-    private static Engine CreateEngine(HandOffModuleLoader loader) => new(options => options.UseModules(loader));
+    private static Engine CreateEngine(HandOffModuleLoader loader, Action<Options>? configure = null) => new(options =>
+    {
+        options.UseModules(loader);
+        configure?.Invoke(options);
+    });
 
     private static HandOffModuleLoader Loader() => new(new Dictionary<string, string> { ["m"] = "export const v = 1;" });
 
@@ -74,8 +78,35 @@ public class HostModuleImportOperationTests
 
         operation.IsCompleted.Should().BeTrue("the restore fenced the load off, so no turn of the event loop can ever complete it");
         operation.IsFaulted.Should().BeTrue();
-        operation.Error.Should().NotBeNull();
+        operation.Error!.Get("message").AsString().Should().Be(
+            "The module import was abandoned: Engine.Advanced.RestoreGlobalSnapshot ended the evaluation cycle and its pending work. Start the import again.");
         Invoking(() => operation.GetResult()).Should().Throw<PromiseRejectedException>();
+    }
+
+    /// <summary>
+    /// The memory limit drops pending loads as a restore does, and the operation names what did it.
+    /// </summary>
+    [Test]
+    public void AnImportStillInFlightWhenTheMemoryLimitIsExceededFaultsItsOperationWithTheLimit()
+    {
+        var loader = Loader();
+        var engine = CreateEngine(loader, options => options.LimitMemory(3_500_000));
+        engine.SetValue("allocate", new Action(() => GC.KeepAlive(new byte[2_000_000])));
+
+        var operation = engine.Modules.StartImport("m");
+        operation.IsCompleted.Should().BeFalse();
+
+        var exceeded = Caught.Exception(() => engine.Execute("allocate(); allocate();"));
+
+        exceeded.Should().BeOfType<MemoryLimitExceededException>();
+        operation.IsFaulted.Should().BeTrue();
+        operation.Error!.Get("message").AsString().Should().Be(
+            $"The module import was abandoned: {exceeded!.Message}. This ended all pending work of the engine. Start the import again.");
+
+        var retried = engine.Modules.StartImport("m");
+        loader.Deliver("m");
+        engine.Tasks.ProcessTasks();
+        retried.GetResult().Get("v").AsNumber().Should().Be(1);
     }
 
     [Test]

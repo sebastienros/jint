@@ -378,13 +378,14 @@ public partial class Engine
         ThrowIfRetired();
         var timeout = Options.Constraints.PromiseTimeout;
         return StartDrainAsync(
-            result,
-            static (engine, reservation, result, waited, cancellationToken) =>
+            // The cycle of this call and not of the drain: a callback turn it waits for may be what ends the cycle.
+            (result, generation: EventLoopGeneration),
+            static (engine, reservation, state, waited, cancellationToken) =>
             {
                 engine.InstallAsyncEntryToken(cancellationToken);
                 return engine.RunOnReservationAsync(
                     reservation,
-                    result,
+                    state.result,
                     static (e, value) =>
                     {
                         // Again, for an engine retired by the time a callback turn was over.
@@ -392,7 +393,8 @@ public partial class Engine
                         return value;
                     },
                     cancellationToken,
-                    waited);
+                    waited,
+                    state.generation);
             },
             timeout > TimeSpan.Zero ? timeout : Timeout.InfiniteTimeSpan,
             static timeout =>

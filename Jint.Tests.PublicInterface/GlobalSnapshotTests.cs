@@ -658,7 +658,7 @@ public class GlobalSnapshotTests
         engine.Tasks.Post(() => engine.Advanced.RestoreGlobalSnapshot(snapshot));
 
         Invoking(() => pending.UnwrapIfPromise()).Should().Throw<InvalidOperationException>()
-            .WithMessage("Engine.Advanced.RestoreGlobalSnapshot ended the evaluation cycle this call was made in*");
+            .WithMessage("Engine.Advanced.RestoreGlobalSnapshot ended the evaluation cycle and its pending work, so this call stopped waiting.");
     }
 
     /// <summary>

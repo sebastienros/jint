@@ -30,7 +30,11 @@ namespace Jint.Tests.PublicInterface;
 /// </remarks>
 public class HostStreamBridgeTests
 {
-    private static Engine StreamEngine() => new(options => options.UseWebApis(WebApiFeatures.Streams));
+    private static Engine StreamEngine(Action<Options> configure = null) => new(options =>
+    {
+        options.UseWebApis(WebApiFeatures.Streams);
+        configure?.Invoke(options);
+    });
 
     /// <summary>
     /// The same engine for the two tests whose I/O completes on another thread, with the promise budget the
@@ -726,6 +730,30 @@ public class HostStreamBridgeTests
         copy.Error!.Get("name").AsString().Should().Be("AbortError");
         destination.Disposed.Should().BeTrue();
         engine.Evaluate("source.locked").AsBoolean().Should().BeFalse();
+    }
+
+    /// <summary>
+    /// The limit releases the host's streams, and both the copy and a later write from script name it as the reason.
+    /// </summary>
+    [Test]
+    public async Task ACopyAndAWriteAfterTheMemoryLimitNameTheLimit()
+    {
+        var engine = StreamEngine(options => options.LimitMemory(3_500_000));
+        engine.SetValue("allocate", new Action(() => GC.KeepAlive(new byte[2_000_000])));
+        engine.SetValue("sink", engine.WebApi.CreateWritableStream(new RecordingStream()));
+        var destination = new RecordingStream();
+        var copy = engine.WebApi.StartReadableStreamCopy(engine.Evaluate("new ReadableStream({ pull(c) { } })"), destination);
+        copy.IsCompleted.Should().BeFalse();
+
+        Invoking(() => engine.Execute("allocate(); allocate();")).Should().ThrowExactly<MemoryLimitExceededException>();
+
+        copy.IsFaulted.Should().BeTrue();
+        copy.Error!.Get("message").AsString().Should()
+            .EndWith("This ended all pending work of the engine. The destination stream has been released. Start the copy again.");
+        destination.Disposed.Should().BeTrue();
+
+        var written = await engine.EvaluateAsync("sink.getWriter().write('late').then(() => 'written', error => error.message)");
+        written.AsString().Should().EndWith("This ended all pending work of the engine.");
     }
 
     [Test]

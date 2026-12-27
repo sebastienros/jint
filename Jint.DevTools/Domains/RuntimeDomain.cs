@@ -668,6 +668,18 @@ internal sealed partial class RuntimeDomain : RuntimeDomainBase, IBindingListene
         _target.EndWithPendingWork(
             completion,
             (wait, exception) => wait.TrySetResult(Stopped(_target.DescribeExecutionStop(exception) ?? exception.Message, build)));
+
+        // A client that has gone away reads no answer. Its wait ends with it, because the target may stay for long and
+        // keeps every command that waits.
+        var clientGone = context.CancellationToken.Register(
+            static wait => ((TaskCompletionSource<TResponse>) wait!).TrySetCanceled(CancellationToken.None),
+            completion);
+        _ = completion.Task.ContinueWith(
+            static (_, registration) => ((CancellationTokenRegistration) registration!).Dispose(),
+            clientGone,
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
         return new ValueTask<TResponse>(completion.Task);
     }
 

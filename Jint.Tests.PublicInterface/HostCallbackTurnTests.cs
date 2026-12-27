@@ -79,6 +79,13 @@ public class HostCallbackTurnTests
 
         internal void LetGo() => _letGo.Set();
 
+        /// <summary>Lets the turn go, to do something before it leaves the engine.</summary>
+        internal void LetGoAndRun(Action inside)
+        {
+            _inside = inside;
+            LetGo();
+        }
+
         /// <summary>
         /// Lets the turn go once <paramref name="waiter"/> is blocked, or has already come back.
         /// </summary>
@@ -87,12 +94,11 @@ public class HostCallbackTurnTests
         /// <param name="inside">What the turn does then, before it leaves the engine.</param>
         internal void LetGoOnceBlocked(Thread waiter, Func<bool> cameBack, Action? inside = null)
         {
-            _inside = () =>
+            LetGoAndRun(() =>
             {
                 WaitUntilBlocked(waiter, cameBack);
                 inside?.Invoke();
-            };
-            LetGo();
+            });
         }
 
         internal void Join() => HostCallbackTurnTests.Join(_thread);
@@ -200,6 +206,46 @@ public class HostCallbackTurnTests
         turn.Join();
         turn.Failure.Should().BeNull();
         turn.Engine.Evaluate("1 + 1").AsNumber().Should().Be(2);
+    }
+
+    /// <summary>
+    /// The turn exceeds the memory limit after the wait began and before the wait has the engine. That ends what the
+    /// wait is for, and only the turn's own thread gets the exception, so the wait has to fail with it as well instead
+    /// of running into its timeout.
+    /// </summary>
+    [TestCase(false, TestName = "UnwrapIfPromiseFailsWithTheLimitThatTheTurnItWaitsForExceeds")]
+    [TestCase(true, TestName = "UnwrapIfPromiseAsyncFailsWithTheLimitThatTheTurnItWaitsForExceeds")]
+    public async Task UnwrappingFailsWithTheLimitThatTheTurnExceeds(bool asynchronous)
+    {
+        using var turn = new HeldTurn(configure: options =>
+        {
+            options.Constraints.PromiseTimeout = TimeSpan.FromSeconds(20);
+            options.LimitMemory(1_000_000);
+        });
+
+        Exception? failure;
+        if (asynchronous)
+        {
+            var pending = turn.Promise.UnwrapIfPromiseAsync();
+            turn.LetGoAndRun(Overrun);
+            failure = await Caught.ExceptionAsync(() => pending);
+            turn.Join();
+        }
+        else
+        {
+            (_, failure) = WaitWhileHeld(turn, () => turn.Promise.UnwrapIfPromise(), Overrun);
+        }
+
+        turn.Failure.Should().BeOfType<MemoryLimitExceededException>();
+        failure.Should().BeOfType<MemoryLimitExceededException>()
+            .Which.Message.Should().EndWith("This ended all pending work of the engine, so this call stopped waiting.");
+        turn.Engine.Evaluate("1 + 1").AsNumber().Should().Be(2);
+
+        void Overrun()
+        {
+            GC.KeepAlive(new byte[2_000_000]);
+            turn.Engine.Constraints.Check();
+        }
     }
 
     /// <summary>

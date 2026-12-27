@@ -77,11 +77,11 @@ internal sealed class HostWritableStreamSink : HostStreamBridge
 
         if (!TryBeginOperation(out var registration))
         {
-            // Only reachable for a bridge a restore has abandoned — the standard's own machinery stops a
-            // write to a closed, closing or errored stream long before it reaches the sink.
+            // Only reachable for a bridge abandoned with its evaluation cycle — the standard's own machinery stops
+            // a write to a closed, closing or errored stream long before it reaches the sink.
             capability.Reject(Realm.Intrinsics.TypeError.Construct(Engine.IsRetired
                 ? "The host stream was released because the engine was retired."
-                : "The host stream was released: Engine.Advanced.RestoreGlobalSnapshot ended the evaluation cycle it was created in."));
+                : $"The host stream was released: {Engine.EventLoop.LastCycleEnd?.Description}."));
             return promise;
         }
 

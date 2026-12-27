@@ -428,7 +428,16 @@ public sealed partial class Page : IAsyncDisposable
             cancellationToken,
             _loop.Closing,
             documentClosing);
-        return await completion.Task.WaitAsync(linked.Token).ConfigureAwait(false);
+        try
+        {
+            return await completion.Task.WaitAsync(linked.Token).ConfigureAwait(false);
+        }
+        finally
+        {
+            // Changes nothing about a wait that ended with an answer. After a cancelled one it is what takes the wait
+            // off the event loop, where it would stay for as long as the page goes on.
+            completion.TrySetCanceled(CancellationToken.None);
+        }
     }
 
     /// <summary>The one line a rejected value renders as, read without running any of the page's script.</summary>

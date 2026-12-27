@@ -2887,8 +2887,9 @@ public sealed partial class Engine : IDisposable
         }
         finally
         {
-            EventLoop.NextGeneration(() => new MemoryLimitExceededException(
-                message + ". This ended all pending work of the engine, including what this call waits for."));
+            EventLoop.NextGeneration(new CycleEndReason(
+                message + ". This ended all pending work of the engine",
+                static message => new MemoryLimitExceededException(message)));
         }
 
         return cleanupFailure;
@@ -3323,6 +3324,30 @@ public sealed partial class Engine : IDisposable
     /// </summary>
     internal int EventLoopGeneration => _eventLoop.Generation;
 
+    /// <summary>
+    /// Says why a host operation started in cycle <paramref name="generation"/> can no longer complete, or
+    /// <see langword="null"/> while it can.
+    /// </summary>
+    /// <remarks>
+    /// The jobs that would complete it were dropped with its cycle, and nothing tells the operation so. It asks
+    /// whenever the host does, because a host that polls would otherwise poll for ever.
+    /// </remarks>
+    /// <param name="generation">The <see cref="EventLoopGeneration"/> the operation was started in.</param>
+    /// <param name="operation">The operation, as the beginning of the sentence.</param>
+    /// <param name="onRetirement">What the host has to know or do when the engine was retired.</param>
+    /// <param name="onCycleEnd">The same when the engine goes on.</param>
+    internal string? DescribeAbandonment(int generation, string operation, string onRetirement, string onCycleEnd)
+    {
+        if (IsRetired)
+        {
+            return $"{operation} was abandoned because the engine was retired. {onRetirement}";
+        }
+
+        return EventLoopGeneration == generation
+            ? null
+            : $"{operation} was abandoned: {_eventLoop.LastCycleEnd!.Description}. {onCycleEnd}";
+    }
+
     internal EventLoopRegistration CaptureEventLoopRegistration()
         => new(_eventLoop.Generation, CaptureMemoryLimitState());
 
@@ -3386,19 +3411,19 @@ public sealed partial class Engine : IDisposable
         }
         finally
         {
-            _eventLoop.NextGeneration(static () => new InvalidOperationException(RetiredMessage));
+            _eventLoop.NextGeneration(new CycleEndReason(
+                "The engine has been retired",
+                static message => new InvalidOperationException(message)));
             _eventLoop.Signal();
         }
     }
-
-    private const string RetiredMessage = "The engine has been retired and cannot run more work.";
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void ThrowIfRetired()
     {
         if (IsRetired)
         {
-            Throw.InvalidOperationException(RetiredMessage);
+            Throw.InvalidOperationException("The engine has been retired and cannot run more work.");
         }
     }
 
@@ -3825,6 +3850,9 @@ public sealed partial class Engine : IDisposable
         // ten-second default (sebastienros/jint#3406).
         long? deadline = timeout > TimeSpan.Zero ? GetWaitTimestampAfter(timeout) : null;
 
+        // Before the engine is claimed: a callback that has it may be what ends the cycle.
+        var generation = _eventLoop.Generation;
+
         // Holds the callback-admission window for the whole drain, not only for the blocking wait
         // below. A drain is exactly the frame the thread-safety contract lets an authorized
         // cross-thread callback wait in, and dropping the reservation across RunAvailableContinuations
@@ -3861,7 +3889,6 @@ public sealed partial class Engine : IDisposable
         // for a caller that passed a token and no bound. A wait with nothing cancellable allocates nothing.
         var cancellation = CaptureCancellation();
         var waitToken = cancellation.Link(cancellationToken, out var linkedTokenSource);
-        var generation = _eventLoop.Generation;
 
         try
         {

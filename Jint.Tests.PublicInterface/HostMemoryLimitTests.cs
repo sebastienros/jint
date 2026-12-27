@@ -874,6 +874,10 @@ public class HostMemoryLimitTests
     /// the call waits for was dropped with everything else that was pending, so without a failure of its own it would
     /// run into <c>PromiseTimeout</c>, which names the wrong cause.
     /// </summary>
+    /// <remarks>
+    /// The callback uses the budget of the call that handed it out. An <c>*Async</c> call can therefore find its own
+    /// budget used up before it finds that its cycle ended, depending on which thread is faster. Both name the limit.
+    /// </remarks>
     [Test]
     public async Task ACallThatWaitsFailsWithTheLimitThatEndedWhatItWaitsFor(
         [Values("EvaluateAsync", "InvokeAsync", "UnwrapIfPromise")] string entry)
@@ -909,7 +913,7 @@ public class HostMemoryLimitTests
 
         swallowed.Should().BeOfType<MemoryLimitExceededException>();
         failure.Should().BeOfType<MemoryLimitExceededException>()
-            .Which.Message.Should().EndWith("This ended all pending work of the engine, including what this call waits for.");
+            .Which.Message.Should().Contain($"but is limited to {SingleAllocationBudget}");
         engine.Evaluate("1 + 1").AsNumber().Should().Be(2);
     }
 
