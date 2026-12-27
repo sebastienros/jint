@@ -100,11 +100,28 @@ internal abstract class JintBinaryExpression : JintExpression
             right = _constant;
 
             var identifier = _identifier;
-            if (identifier is null
-                || !SlotOperand.TryEnter(context, out var engine, out var env)
-                || !SlotOperand.TryReadNumber(identifier, ref _slotCache, engine, env, out left))
+            if (identifier is null || context.OperatorOverloadingAllowed)
             {
                 return false;
+            }
+
+            var engine = context.Engine;
+            if (engine.ExecutionContext.Suspendable is not null)
+            {
+                return false;
+            }
+
+            var env = engine.ExecutionContext.LexicalEnvironment;
+            if (!_slotCache.TryResolve(engine, env, identifier.Identifier, out var environment, out var slotIndex)
+                || !environment.TryGetNumberSlotForRead(slotIndex, out left))
+            {
+                // top-level vars are global-object properties, never slots: fall back to the
+                // validated global-descriptor cache (the stopwatch-shape loop test). The null
+                // pre-check keeps the cost for plain slot misses to a single field test.
+                if (identifier._cachedGlobalEnv is null || !TryReadGlobalNumber(identifier, engine, env, out left))
+                {
+                    return false;
+                }
             }
 
             var rightIdentifier = _rightIdentifier;
@@ -118,7 +135,13 @@ internal abstract class JintBinaryExpression : JintExpression
                 return TryReadLengthBound(rightIdentifier, ref _rightSlotCache, engine, env, out right);
             }
 
-            return SlotOperand.TryReadNumber(rightIdentifier, ref _rightSlotCache, engine, env, out right);
+            if (_rightSlotCache.TryResolve(engine, env, rightIdentifier.Identifier, out var rightEnvironment, out var rightSlotIndex)
+                && rightEnvironment.TryGetNumberSlotForRead(rightSlotIndex, out right))
+            {
+                return true;
+            }
+
+            return rightIdentifier._cachedGlobalEnv is not null && TryReadGlobalNumber(rightIdentifier, engine, env, out right);
         }
 
         /// <summary>
@@ -136,7 +159,8 @@ internal abstract class JintBinaryExpression : JintExpression
         private static bool TryReadLengthBound(JintIdentifierExpression baseIdentifier, ref SlotLocationCache cache, Engine engine, Environments.Environment env, out double value)
         {
             value = 0;
-            if (!SlotOperand.TryReadSlotValue(baseIdentifier, ref cache, engine, env, out var baseValue))
+            if (!cache.TryResolve(engine, env, baseIdentifier.Identifier, out var baseEnv, out var slot)
+                || !baseEnv.TryGetSlotValueForRead(slot, out var baseValue))
             {
                 return false;
             }
@@ -164,6 +188,26 @@ internal abstract class JintBinaryExpression : JintExpression
     }
 
     /// <summary>
+    /// Global-binding arm of the lane operand reads: validated-cache probe plus a field read,
+    /// both pure — so a decline (or a left read followed by a right-side decline) has no
+    /// observable effect. The value type is re-checked on every read because in-place value
+    /// mutations bump no version. Out of line so lane misses don't grow the inlined probes.
+    /// Callers pre-check <see cref="JintIdentifierExpression._cachedGlobalEnv"/> for null.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private protected static bool TryReadGlobalNumber(JintIdentifierExpression identifier, Engine engine, Environments.Environment env, out double value)
+    {
+        if (identifier.TryGetValidatedGlobalDescriptor(engine, env) is { _value: JsNumber number })
+        {
+            value = number._value;
+            return true;
+        }
+
+        value = 0;
+        return false;
+    }
+
+    /// <summary>
     /// How a fused numeric lane reads its identifier operands: the gate it passes once per evaluation, and the reads
     /// that take an operand from its environment slot, or from its cached global binding, without boxing it. Every
     /// read is pure, so a lane may decline after a partial read and let the generic path start over.
@@ -171,6 +215,12 @@ internal abstract class JintBinaryExpression : JintExpression
     /// <remarks>
     /// The <see cref="SlotLocationCache"/> of an operand stays a field of the lane and is passed by reference, so the
     /// helper has no say in the layout of a handler. All of it inlines into the lane except the global arm.
+    /// <para>
+    /// <see cref="NumericConstantComparisonLane"/> and <see cref="ModuloEqualityLane"/> spell the same sequence out, so
+    /// a change to it goes there too. The <c>for</c> and <c>if</c> handlers absorb those two lanes, and a loop that
+    /// tests <c>i % 2 == 0</c> measured 2% slower with the helper in them
+    /// (<see href="https://github.com/sebastienros/jint/pull/5157">#5157</see>).
+    /// </para>
     /// </remarks>
     private static class SlotOperand
     {
@@ -247,24 +297,6 @@ internal abstract class JintBinaryExpression : JintExpression
             }
 
             value = null;
-            return false;
-        }
-
-        /// <summary>
-        /// The global arm of <see cref="TryReadNumber"/>: a validated-cache probe plus a field read. The value type
-        /// is checked on every read because in-place value mutations bump no version. Out of line so lane misses
-        /// don't grow the inlined probes.
-        /// </summary>
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static bool TryReadGlobalNumber(JintIdentifierExpression identifier, Engine engine, Environments.Environment env, out double value)
-        {
-            if (identifier.TryGetValidatedGlobalDescriptor(engine, env) is { _value: JsNumber number })
-            {
-                value = number._value;
-                return true;
-            }
-
-            value = 0;
             return false;
         }
     }
@@ -718,11 +750,25 @@ internal abstract class JintBinaryExpression : JintExpression
             equal = false;
 
             var identifier = _identifier;
-            if (identifier is null
-                || !SlotOperand.TryEnter(context, out var engine, out var env)
-                || !SlotOperand.TryReadNumber(identifier, ref _slotCache, engine, env, out var value))
+            if (identifier is null || context.OperatorOverloadingAllowed)
             {
                 return false;
+            }
+
+            var engine = context.Engine;
+            if (engine.ExecutionContext.Suspendable is not null)
+            {
+                return false;
+            }
+
+            var env = engine.ExecutionContext.LexicalEnvironment;
+            if (!_slotCache.TryResolve(engine, env, identifier.Identifier, out var environment, out var slotIndex)
+                || !environment.TryGetNumberSlotForRead(slotIndex, out var value))
+            {
+                if (identifier._cachedGlobalEnv is null || !TryReadGlobalNumber(identifier, engine, env, out value))
+                {
+                    return false;
+                }
             }
 
             equal = RemainderUnboxed(value, _divisor) == _expected;
