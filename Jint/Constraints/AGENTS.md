@@ -15,6 +15,12 @@ a host sets limits is in [the guide](../../docs/_content/guide/constraints.md).
   `Engine.EnterExecutionContext` start the clock. A new way in has to pass one of them.
 - **A new wait goes through `Engine.WaitForWork`**, which stops the clock while it waits, and takes its deadline from
   `Engine.GetWaitTimestamp`.
+- **A wait for a promise or a load ends with its cycle**, because `LimitMemory` and a restored snapshot drop what is pending. Read
+  `EventLoop.Generation` before the wait claims the engine, and call `EventLoop.ThrowIfCycleEnded` in its loop. A wait on another
+  thread registers with `EventLoop.EndWithCycle`, and is completed also when its caller gives up.
+- **What an operation registers after it exceeded `LimitMemory` ends with it.** A host function can swallow the exception of a
+  callback, so script runs on. New deferred work has to capture `Engine.CaptureMemoryLimitState` (`CaptureEventLoopRegistration`
+  does), which makes `MemoryLimitConstraint` end the cycle again when the operation leaves.
 
 ### Bounding a host-driven sequence
 

@@ -145,7 +145,8 @@ internal sealed class EngineDispatcher : ICommandGateway, IDisposable
     /// two <c>await</c>s — lost the reaction it waits on when the limit discarded the checkpoint, so it would
     /// otherwise wait for ever: there is no command timeout on a promise wait (#4590). A command evaluated in
     /// an earlier turn may well be waiting on something else entirely — a poll a client keeps running on
-    /// every frame — and nothing can tell which task would have settled it, so it keeps waiting.
+    /// every frame — and nothing can tell which task would have settled it, so it keeps waiting. An allocation
+    /// limit also ends what earlier turns left pending: <see cref="DevToolsTarget.EndWithPendingWork"/>.
     /// </para>
     /// <para>Called on the engine thread, which is the only one that may run the command's answer.</para>
     /// </remarks>

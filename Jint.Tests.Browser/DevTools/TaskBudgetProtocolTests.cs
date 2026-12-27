@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Jint.Browser;
 using Jint.Browser.Runtime;
+using Jint.Tests.Browser.Runtime;
 
 namespace Jint.Tests.Browser.DevTools;
 
@@ -72,6 +73,64 @@ public class TaskBudgetProtocolTests
         completed.Should().BeSameAs(reply, "a command whose own turn was stopped must still be answered");
 
         AssertNamesTheBudget((await reply).GetProperty("result"));
+    }
+
+    /// <summary>
+    /// The memory limit ends what earlier turns left pending too, so a command that waits since then is answered with
+    /// the limit rather than left waiting. A client puts no timeout of its own on it.
+    /// </summary>
+    [Test]
+    public async Task APromiseFromAnEarlierTurnIsAnsweredWhenTheMemoryLimitEndsIt()
+    {
+        await using var session = await PageSession.CreateAsync(options: new BrowserOptions { MemoryLimit = 4_000_000 });
+        var attachment = await session.OpenPageAsync();
+        var reply = session.SendAsync(
+            "Runtime.evaluate",
+            """{"expression":"new Promise(resolve => { globalThis.settle = resolve; })","returnByValue":true,"awaitPromise":true}""",
+            attachment);
+
+        var overrun = await session.ResultAsync(
+            "Runtime.evaluate",
+            """{"expression":"var kept = []; for (var i = 0; i < 100000; i++) { kept.push(new Array(4096).fill(i)); }"}""",
+            attachment);
+        AssertNamesTheMemoryLimit(overrun);
+        await session.EvaluateAsync("settle('done')", attachment);
+
+        var completed = await Task.WhenAny(reply, Task.Delay(TestBudgets.WedgeCeiling));
+        completed.Should().BeSameAs(reply, "the reaction the command waits on is gone");
+        AssertNamesTheMemoryLimit((await reply).GetProperty("result"));
+
+        static void AssertNamesTheMemoryLimit(JsonElement result)
+            => result.GetProperty("exceptionDetails").GetProperty("exception").GetProperty("description").GetString()
+                .Should().Contain("BrowserOptions.MemoryLimit");
+    }
+
+    /// <summary>
+    /// The page goes on after the client is gone, so a command that waited for a promise then must not stay registered
+    /// with it. The one command that still waits shows that the count sees a registration.
+    /// </summary>
+    [Test]
+    public async Task ACommandOfAClientThatHasGoneAwayIsNoLongerRegisteredWithThePage()
+    {
+        const string Waiting = """{"expression":"new Promise(() => {})","awaitPromise":true}""";
+        await using var session = await PageSession.CreateAsync();
+        var page = await session.NewPageAsync();
+        var attachment = await session.AttachAsync(await session.TargetForAsync(page));
+        for (var i = 0; i < 5; i++)
+        {
+            using var client = new CancellationTokenSource();
+            var abandoned = session.SendAsync("Runtime.evaluate", Waiting, attachment, client.Token);
+            await session.EvaluateAsync("0", attachment);
+            await client.CancelAsync();
+            (await Caught.ExceptionAsync(() => abandoned.WaitAsync(TestBudgets.WedgeCeiling)))
+                .Should().BeAssignableTo<OperationCanceledException>();
+        }
+
+        var answered = session.ResultAsync("Runtime.evaluate", Waiting, attachment);
+        await session.EvaluateAsync("0", attachment);
+
+        (await page.EndCycleAndCountWaitsAsync()).Should().Be(1);
+        (await answered.WaitAsync(TestBudgets.WedgeCeiling)).TryGetProperty("exceptionDetails", out _).Should().BeTrue();
     }
 
     /// <summary>

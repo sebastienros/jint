@@ -74,10 +74,10 @@ public sealed class FetchHandlerOperation
     /// given one.
     /// </summary>
     /// <remarks>
-    /// There is one way for an invocation to end without a turn:
-    /// <c>Engine.Advanced.RestoreGlobalSnapshot</c> ends the evaluation cycle it was started in, and a promise
-    /// fenced off that way can never settle into the engine again. Such an operation is reported here as
-    /// completed and <see cref="IsFaulted"/>, so a host polling this cannot poll forever.
+    /// An invocation can also end without a turn: <c>Engine.Advanced.RestoreGlobalSnapshot</c>, and script that
+    /// exceeds <c>LimitMemory</c>, end the evaluation cycle it was started in, and with it everything that would
+    /// complete it. Such an operation is reported here as completed and <see cref="IsFaulted"/>, so a host polling
+    /// this cannot poll forever.
     /// </remarks>
     public bool IsCompleted
     {
@@ -278,23 +278,18 @@ public sealed class FetchHandlerOperation
     }
 
     /// <summary>
-    /// Fails an invocation the engine has fenced off. <c>Engine.Advanced.RestoreGlobalSnapshot</c> ends the
-    /// evaluation cycle, and every job registered in it is discarded at dequeue rather than run — so the
-    /// reaction that would complete this operation is exactly the one that can no longer fire. Nothing pushes
-    /// that news: the documented contract is that the host polls, and deriving the abandonment from the
-    /// engine's generation on read is what keeps that poll from being a poll forever.
+    /// Fails an invocation whose evaluation cycle has ended, see <see cref="Engine.DescribeAbandonment"/>.
     /// </summary>
     private void ObserveAbandonment()
     {
-        if (_completed || (!_engine.IsRetired && _engine.EventLoopGeneration == _generation))
+        if (!_completed && _engine.DescribeAbandonment(
+                _generation,
+                "The fetch handler invocation",
+                onRetirement: "Invoke the handler on another engine.",
+                onCycleEnd: "Invoke the handler again.") is { } message)
         {
-            return;
+            Fail(new InvalidOperationException(message));
         }
-
-        var message = _engine.IsRetired
-            ? "The fetch handler invocation was abandoned because the engine was retired. Invoke the handler on another engine."
-            : "The fetch handler invocation was abandoned: Engine.Advanced.RestoreGlobalSnapshot ended the evaluation cycle it was started in, so nothing it is waiting for can settle into this engine any more. Invoke the handler again on the restored engine.";
-        Fail(new InvalidOperationException(message));
     }
 }
 #endif

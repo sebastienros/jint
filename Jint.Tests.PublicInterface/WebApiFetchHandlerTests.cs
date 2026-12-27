@@ -1175,6 +1175,24 @@ public class WebApiFetchHandlerTests
     }
 
     [Test]
+    public void AnInvocationTheMemoryLimitEndsNamesTheLimit()
+    {
+        var engine = Listener(
+            "addEventListener('fetch', event => event.respondWith(new Promise(() => { })));",
+            options => options.LimitMemory(3_500_000));
+        engine.SetValue("allocate", new Action(() => GC.KeepAlive(new byte[2_000_000])));
+
+        var operation = engine.WebApi.InvokeFetchHandler(Get());
+        operation.IsCompleted.Should().BeFalse();
+
+        Invoking(() => engine.Execute("allocate(); allocate();")).Should().ThrowExactly<MemoryLimitExceededException>();
+
+        operation.IsFaulted.Should().BeTrue();
+        operation.Error.Should().BeOfType<InvalidOperationException>()
+            .Which.Message.Should().EndWith("This ended all pending work of the engine. Invoke the handler again.");
+    }
+
+    [Test]
     public void AListenerInvocationTheEngineFencedOffCompletesAsFaulted()
     {
         var engine = Listener("addEventListener('fetch', event => event.respondWith(new Promise(() => { })));");

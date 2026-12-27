@@ -445,6 +445,223 @@ public class GlobalSnapshotTests
     }
 
     /// <summary>
+    /// A promise that outlives a restore, the way one does in a pooled engine: on an object that was there when the
+    /// snapshot was taken, whose contents a restore leaves alone. <c>observe</c> registers on it in one of the ways
+    /// that reach a different lane, and each writes a global of the cycle it runs in as well as the surviving log.
+    /// </summary>
+    private static (Engine Engine, GlobalSnapshot Snapshot) ArrangeSurvivingPromise(Action<Options>? configure = null)
+    {
+        var engine = new Engine(options => configure?.Invoke(options));
+        engine.Execute("""
+            var kept = { log: [] };
+            kept.promise = new Promise((resolve, reject) => { kept.resolve = resolve; kept.reject = reject; });
+            function observe(kind, name, promise) {
+                const ran = outcome => { globalThis.leaked = name; kept.log.push(name + ' ' + outcome); };
+                switch (kind) {
+                    case 'then':
+                        promise.then(v => ran('fulfilled ' + v), e => ran('rejected ' + e));
+                        break;
+                    case 'finally':
+                        promise.finally(() => ran('settled')).catch(() => {});
+                        break;
+                    case 'await':
+                        (async () => { try { ran('fulfilled ' + await promise); } catch (e) { ran('rejected ' + e); } })();
+                        break;
+                    case 'generator':
+                        (async function* () { try { ran('fulfilled ' + await promise); } catch (e) { ran('rejected ' + e); } })().next();
+                        break;
+                    case 'nothing':
+                        break;
+                }
+            }
+            """);
+        return (engine, engine.Advanced.CaptureGlobalSnapshot());
+    }
+
+    private static string KeptLog(Engine engine) => engine.Evaluate("kept.log.join()").AsString();
+
+    /// <summary>
+    /// The same leak without a host promise: a reaction is stored on the promise it waits for, so when that promise
+    /// survives the restore, script of the next cycle can settle it. "nothing" is the control that the settlement
+    /// itself writes nothing, and the runs without a restore are the control that the fence only acts on one.
+    /// </summary>
+    [Test]
+    public void AReactionRegisteredBeforeARestoreDoesNotRunWhenScriptSettlesThePromiseAfterwards(
+        [Values("then", "finally", "await", "generator", "nothing")] string kind,
+        [Values] bool rejected,
+        [Values] bool restore)
+    {
+        var (engine, snapshot) = ArrangeSurvivingPromise();
+        engine.Execute($"observe('{kind}', 'tenantA', kept.promise)");
+
+        if (restore)
+        {
+            engine.Advanced.RestoreGlobalSnapshot(snapshot);
+        }
+
+        engine.Execute(rejected ? "kept.promise.catch(() => {}); kept.reject('v')" : "kept.resolve('v')");
+
+        var runs = !restore && kind != "nothing";
+        engine.Evaluate("typeof leaked").AsString().Should().Be(runs ? "string" : "undefined");
+        KeptLog(engine).Should().Be((runs, kind, rejected) switch
+        {
+            (false, _, _) => "",
+            (true, "finally", _) => "tenantA settled",
+            (true, _, true) => "tenantA rejected v",
+            (true, _, false) => "tenantA fulfilled v",
+        });
+    }
+
+    [Test]
+    public void AReactionRegisteredAfterARestoreRunsOnAPromiseFromBeforeIt(
+        [Values("then", "await", "generator")] string kind,
+        [Values] bool rejected,
+        [Values] bool settledBeforeRegistration)
+    {
+        var (engine, snapshot) = ArrangeSurvivingPromise();
+        engine.Execute($"observe('{kind}', 'tenantA', kept.promise)");
+        engine.Advanced.RestoreGlobalSnapshot(snapshot);
+
+        var settle = $"kept.promise.catch(() => {{}}); kept.{(rejected ? "reject" : "resolve")}('v');";
+        var register = $"observe('{kind}', 'tenantB', kept.promise);";
+        engine.Execute(settledBeforeRegistration ? settle + register : register + settle);
+
+        KeptLog(engine).Should().Be(rejected ? "tenantB rejected v" : "tenantB fulfilled v");
+        engine.Evaluate("leaked").AsString().Should().Be("tenantB");
+    }
+
+    [Test]
+    public void EveryRestoreEndsTheRegistrationsMadeSinceTheOneBefore()
+    {
+        var (engine, snapshot) = ArrangeSurvivingPromise();
+        foreach (var tenant in new[] { "tenantA", "tenantB", "tenantC" })
+        {
+            engine.Advanced.RestoreGlobalSnapshot(snapshot);
+            engine.Execute($"observe('then', '{tenant}', kept.promise); observe('await', '{tenant}', kept.promise);");
+        }
+
+        engine.Execute("kept.resolve('v')");
+
+        KeptLog(engine).Should().Be("tenantC fulfilled v,tenantC fulfilled v");
+    }
+
+    /// <summary>
+    /// What a dropped reaction would have settled stays pending, as it does for a host promise: running the rest of
+    /// the chain would hand the next cycle the outcome of a callback that never ran.
+    /// </summary>
+    [Test]
+    public void APromiseDerivedBeforeARestoreStaysPendingAfterwards([Values] bool rejected)
+    {
+        var (engine, snapshot) = ArrangeSurvivingPromise();
+        engine.Execute("""
+            kept.derived = kept.promise.then(() => { kept.log.push('first link'); });
+            kept.returned = (async () => { try { await kept.promise; } finally { kept.log.push('finally'); } })();
+            """);
+        engine.Advanced.RestoreGlobalSnapshot(snapshot);
+
+        engine.Execute($"""
+            observe('then', 'on derived', kept.derived);
+            observe('then', 'on returned', kept.returned);
+            observe('then', 'on promise', kept.promise);
+            kept.{(rejected ? "reject" : "resolve")}('v');
+            """);
+
+        KeptLog(engine).Should().Be(rejected ? "on promise rejected v" : "on promise fulfilled v");
+    }
+
+    [Test]
+    public void ACombinatorSettlesOnlyInTheCycleThatCalledIt(
+        [Values("all", "allSettled", "any", "race")] string combinator,
+        [Values] bool calledBeforeTheRestore)
+    {
+        var (engine, snapshot) = ArrangeSurvivingPromise();
+        var combine = $"kept.combined = Promise.{combinator}([kept.promise]);";
+        if (calledBeforeTheRestore)
+        {
+            engine.Execute(combine);
+        }
+
+        engine.Advanced.RestoreGlobalSnapshot(snapshot);
+
+        engine.Execute((calledBeforeTheRestore ? "" : combine) + """
+            kept.combined.then(() => { kept.log.push('combined'); });
+            kept.resolve('v');
+            """);
+
+        KeptLog(engine).Should().Be(calledBeforeTheRestore ? "" : "combined");
+    }
+
+    /// <summary>
+    /// The promise counts as handled, because it was: the handler belonged to the cycle that ended, and so does the
+    /// news that it never ran. A rejection nobody ever handled is still reported.
+    /// </summary>
+    [Test]
+    public void ARejectionWhoseOnlyHandlerWasDroppedIsNotReportedAsUnhandled([Values] bool handledBeforeTheRestore)
+    {
+        var (engine, snapshot) = ArrangeSurvivingPromise();
+        var reports = new List<PromiseRejectionOperation>();
+        engine.Tasks.PromiseRejectionTracker += (_, args) => reports.Add(args.Operation);
+        if (handledBeforeTheRestore)
+        {
+            engine.Execute("kept.promise.then(() => {});");
+        }
+
+        engine.Advanced.RestoreGlobalSnapshot(snapshot);
+        engine.Execute("kept.reject('v')");
+
+        if (handledBeforeTheRestore)
+        {
+            reports.Should().BeEmpty();
+        }
+        else
+        {
+            reports.Should().Equal(PromiseRejectionOperation.Reject);
+        }
+    }
+
+    /// <summary>
+    /// A <c>RegisterPromise</c> handle belongs to the cycle it was made in as a whole: its settlement is dropped, so
+    /// a reaction registered after the restore waits for ever too. One made after the restore settles.
+    /// </summary>
+    [Test]
+    public void AHostHandleSettlesOnlyInTheCycleThatRegisteredIt([Values] bool rejected, [Values] bool registeredBeforeTheRestore)
+    {
+        var (engine, snapshot) = ArrangeSurvivingPromise();
+        var handle = engine.Tasks.RegisterPromise();
+        engine.Evaluate("kept").AsObject().Set("host", handle.Promise);
+        engine.Execute("observe('then', 'tenantA', kept.host)");
+        engine.Advanced.RestoreGlobalSnapshot(snapshot);
+
+        if (!registeredBeforeTheRestore)
+        {
+            handle = engine.Tasks.RegisterPromise();
+            engine.Evaluate("kept").AsObject().Set("host", handle.Promise);
+        }
+
+        engine.Execute("observe('then', 'tenantB', kept.host)");
+        (rejected ? handle.Reject : handle.Resolve)("v");
+        engine.Tasks.ProcessTasks();
+
+        var outcome = rejected ? "tenantB rejected v" : "tenantB fulfilled v";
+        KeptLog(engine).Should().Be(registeredBeforeTheRestore ? "" : outcome);
+    }
+
+    /// <summary>
+    /// A blocking wait is not an evaluation, so work the host posted may restore during it. The wait then says so
+    /// instead of running into its timeout. An asynchronous call refuses the restore, see below.
+    /// </summary>
+    [Test]
+    public void ABlockingWaitFailsWhenARestoreEndsWhatItWaitsFor()
+    {
+        var (engine, snapshot) = ArrangeSurvivingPromise(options => options.Constraints.PromiseTimeout = TestBudgets.WedgeCeiling);
+        var pending = engine.Evaluate("kept.promise.then(() => 1)");
+        engine.Tasks.Post(() => engine.Advanced.RestoreGlobalSnapshot(snapshot));
+
+        Invoking(() => pending.UnwrapIfPromise()).Should().Throw<InvalidOperationException>()
+            .WithMessage("Engine.Advanced.RestoreGlobalSnapshot ended the evaluation cycle and its pending work, so this call stopped waiting.");
+    }
+
+    /// <summary>
     /// The same fence seen from the host side of the guard: while an <c>EvaluateAsync</c> is suspended on a
     /// host task the engine looks idle — the synchronous phase has finished, the stack is back at base depth —
     /// so only the pending-operation count can tell restore that an evaluation the host still holds is in

@@ -662,7 +662,10 @@ public sealed class GlobalSnapshot
             // forward, so a job stamped by an earlier cycle can never be mistaken for current work. Here
             // rather than beside EventLoop.Clear so that a partial restore still ends the cycle — half a
             // restored global surface must not be visible to the previous cycle's continuations either.
-            engine.EventLoop.NextGeneration();
+            engine.EventLoop.NextGeneration(new CycleEndReason(
+                "Engine.Advanced.RestoreGlobalSnapshot ended the evaluation cycle and its pending work",
+                static message => new InvalidOperationException(message),
+                ByHost: true));
         }
     }
 

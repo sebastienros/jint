@@ -30,7 +30,7 @@ var options = new BrowserOptions
 
 A turn is one posted page call, one task with its microtasks (such as a timer callback), or one inline script. Parsing XML counts too, in a navigation, `DOMParser` or `innerHTML`.
 
-A call of yours over its budget throws `TimeoutException` or `MemoryLimitExceededException`. A script or callback of the page becomes a `PageErrorKind.BudgetExceeded` in `Page.Errors`. The page stays usable in both cases.
+A call of yours over its budget throws `TimeoutException` or `MemoryLimitExceededException`. A script or callback of the page becomes a `PageErrorKind.BudgetExceeded` in `Page.Errors`. The page stays usable in both cases. A turn over `MemoryLimit` also ends everything the page has pending: its timers and every `then` and `await` that has not run yet. Reload the page if it depends on them.
 
 The engine limits that `ForUntrustedContent` or `ConfigureEngine` set, `LimitStatements` and `LimitExecutionTime`, start again for each turn and for each call into the engine.
 

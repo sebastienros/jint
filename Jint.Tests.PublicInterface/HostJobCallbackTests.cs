@@ -23,6 +23,8 @@ public class HostJobCallbackTests
 
         internal readonly List<Engine> CapturingEngines = new();
 
+        internal readonly List<string> Entered = new();
+
         protected override object? Capture(Engine engine)
         {
             CapturingEngines.Add(engine);
@@ -31,6 +33,7 @@ public class HostJobCallbackTests
 
         protected override object? Enter(Engine engine, object hostDefined)
         {
+            Entered.Add((string) hostDefined);
             var previous = Flow.Value;
             Flow.Value = (string) hostDefined;
             return previous;
@@ -105,6 +108,37 @@ public class HostJobCallbackTests
         second.Execute("Promise.resolve().then(() => {})");
 
         hooks.CapturingEngines.Should().Equal(first, second);
+    }
+
+    [Test]
+    public void ACallbackRegisteredBeforeARestoreIsNeitherEnteredNorRunAfterwards(
+        [Values("kept.promise.then(() => hostOperation(1));", "(async () => { await kept.promise; hostOperation(1); })();")] string register,
+        [Values] bool restore)
+    {
+        var hooks = new FlowHooks();
+        var log = new List<string>();
+        var engine = CreateEngine(hooks, log);
+        engine.Execute("var kept = {}; kept.promise = new Promise(resolve => { kept.resolve = resolve; });");
+        var snapshot = engine.Advanced.CaptureGlobalSnapshot();
+
+        engine.Execute($"scope('first', () => {{ {register} }})");
+        if (restore)
+        {
+            engine.Advanced.RestoreGlobalSnapshot(snapshot);
+        }
+
+        engine.Execute("scope('second', () => { kept.promise.then(() => hostOperation(2)); }); kept.resolve();");
+
+        if (restore)
+        {
+            log.Should().Equal("2 in second");
+            hooks.Entered.Should().Equal("second");
+        }
+        else
+        {
+            log.Should().Equal("1 in first", "2 in second");
+            hooks.Entered.Should().Equal("first", "second");
+        }
     }
 
     [Test]

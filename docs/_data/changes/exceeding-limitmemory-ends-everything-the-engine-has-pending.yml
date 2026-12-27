@@ -1,0 +1,7 @@
+page: limits
+kind: change
+title: "Exceeding `LimitMemory` ends everything the engine has pending"
+v4: "Only that call failed. A `then` or `await` that an earlier call left pending still ran."
+v5: "Timers, module loads and every pending `then` and `await` end too. A waiting call fails with `MemoryLimitExceededException`."
+todo: "After this exception, start the pending work again, or continue with a new engine."
+refs: [5167]

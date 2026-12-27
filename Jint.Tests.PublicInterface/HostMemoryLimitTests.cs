@@ -845,6 +845,30 @@ public class HostMemoryLimitTests
         engine.Evaluate("survived").AsNumber().Should().Be(1);
     }
 
+    /// <summary>
+    /// A reaction on a promise that is still pending is in no queue the teardown empties. Left behind, it runs when a
+    /// later operation settles the promise, and that operation fails for what the aborted one had allocated.
+    /// </summary>
+    [Test]
+    public void AReactionOfAnAbortedOperationDoesNotRunWhenALaterOperationSettlesThePromise(
+        [Values("gate.then(() => mark());", "(async () => { await gate; mark(); })();")] string register,
+        [Values] bool aborted)
+    {
+        var allocations = new List<byte[]>();
+        var ran = false;
+        var engine = CreateEngine(allocations);
+        engine.SetValue("mark", new Action(() => ran = true));
+        engine.Execute("var settle; var gate = new Promise(resolve => { settle = resolve; });");
+
+        var failure = Caught.Exception(() => engine.Execute(register + (aborted ? "allocate(); allocate();" : "allocate();")));
+        (failure is MemoryLimitExceededException).Should().Be(aborted);
+
+        Invoking(() => engine.Execute("settle();")).Should().NotThrow();
+        ran.Should().Be(!aborted);
+        engine.Evaluate("var later = 0; gate.then(() => { later = 1; }); later").AsNumber().Should().Be(0);
+        engine.Evaluate("later").AsNumber().Should().Be(1);
+    }
+
 #if NET8_0_OR_GREATER
     [Test]
     public void AnAllocationFailureDiscardsTheTimersTheFailedOperationScheduled()

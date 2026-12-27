@@ -665,6 +665,21 @@ internal sealed partial class RuntimeDomain : RuntimeDomainBase, IBindingListene
         // timeout off it and what has the mailbox answer it when the engine is replaced (#4590) -- or when an
         // execution limit stops the turn the reaction was queued in (#4619).
         context.MarkAwaitingScript(stop => completion.TrySetResult(Stopped(stop, build)));
+        _target.EndWithPendingWork(
+            completion,
+            (wait, exception) => wait.TrySetResult(Stopped(_target.DescribeExecutionStop(exception) ?? exception.Message, build)));
+
+        // A client that has gone away reads no answer. Its wait ends with it, because the target may stay for long and
+        // keeps every command that waits.
+        var clientGone = context.CancellationToken.Register(
+            static wait => ((TaskCompletionSource<TResponse>) wait!).TrySetCanceled(CancellationToken.None),
+            completion);
+        _ = completion.Task.ContinueWith(
+            static (_, registration) => ((CancellationTokenRegistration) registration!).Dispose(),
+            clientGone,
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
         return new ValueTask<TResponse>(completion.Task);
     }
 

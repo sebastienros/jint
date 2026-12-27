@@ -67,9 +67,8 @@ public sealed class HostStreamCopyOperation
     /// <remarks>
     /// The promise is marked as handled when the copy starts, because this operation — not the promise — is
     /// the channel a host reads the outcome from, and a copy nobody attached a handler to must not read as an
-    /// unhandled rejection. A copy abandoned by <c>Engine.Advanced.RestoreGlobalSnapshot</c> leaves it
-    /// pending forever: settling it would run the ended cycle's reactions against the restored globals, which
-    /// is the very thing the restore fenced off.
+    /// unhandled rejection. A copy the engine abandoned (see <see cref="IsCompleted"/>) leaves it pending: the reads
+    /// and writes that would settle it were dropped.
     /// </remarks>
     public JsValue Promise { get; }
 
@@ -78,10 +77,10 @@ public sealed class HostStreamCopyOperation
     /// it is only worth re-reading after the engine has been given one.
     /// </summary>
     /// <remarks>
-    /// There is one way for a copy to end without a turn: <c>Engine.Advanced.RestoreGlobalSnapshot</c> ends
-    /// the evaluation cycle the copy was started in, and nothing fenced off that way can settle into the
-    /// engine again. Such a copy is reported here as completed and <see cref="IsFaulted"/>, so a host polling
-    /// this cannot poll forever. Its destination has already been released.
+    /// A copy can also end without a turn: <c>Engine.Advanced.RestoreGlobalSnapshot</c>, and script that exceeds
+    /// <c>LimitMemory</c>, end the evaluation cycle the copy was started in, and nothing dropped that way can settle
+    /// into the engine again. Such a copy is reported here as completed and <see cref="IsFaulted"/>, so a host
+    /// polling this cannot poll forever. Its destination has already been released.
     /// </remarks>
     public bool IsCompleted
     {
@@ -151,26 +150,18 @@ public sealed class HostStreamCopyOperation
     }
 
     /// <summary>
-    /// Fails a copy the engine has fenced off, deriving the fact from the engine's generation on read.
+    /// Fails a copy whose evaluation cycle has ended, see <see cref="Engine.DescribeAbandonment"/>.
     /// </summary>
-    /// <remarks>
-    /// <c>Engine.Advanced.RestoreGlobalSnapshot</c> ends the evaluation cycle, and every job registered in it
-    /// is discarded at dequeue rather than run — so the reads and writes that would finish this copy are
-    /// exactly the ones that can no longer happen. Nothing pushes that news: the documented contract is that
-    /// the host polls, and deriving it on read is what keeps that poll from being a poll forever. It is the
-    /// same reasoning, and the same shape, as <c>ModuleImportOperation</c>'s.
-    /// </remarks>
     private void ObserveAbandonment()
     {
-        if (_completed || (!_engine.IsRetired && _engine.EventLoopGeneration == _generation))
+        if (!_completed && _engine.DescribeAbandonment(
+                _generation,
+                "The stream copy",
+                onRetirement: "The destination stream is released when the current entry ends.",
+                onCycleEnd: "The destination stream has been released. Start the copy again.") is { } message)
         {
-            return;
+            Fail(_engine.Realm.Intrinsics.Error.Construct(message));
         }
-
-        var message = _engine.IsRetired
-            ? "The stream copy was abandoned because the engine was retired. The destination stream is released when the current entry ends."
-            : "The stream copy was abandoned: Engine.Advanced.RestoreGlobalSnapshot ended the evaluation cycle it was started in, so nothing it is waiting for can reach this engine any more. The destination stream has been released. Start the copy again on the restored engine.";
-        Fail(_engine.Realm.Intrinsics.Error.Construct(message));
     }
 
     internal void Fulfil()

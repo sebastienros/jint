@@ -337,6 +337,8 @@ public sealed partial class Page : IAsyncDisposable
     /// The synchronous part runs as one page turn. A pending promise then leaves the page loop free to run
     /// its timers, microtasks and network completions; its settlement reaction converts the result on that
     /// same loop, so no engine-owned value crosses the page-thread boundary.
+    /// A task that exceeds <see cref="BrowserOptions.MemoryLimit"/> ends everything the page has pending, so a
+    /// call that waits then fails with the <see cref="Jint.Runtime.MemoryLimitExceededException"/> too.
     /// </remarks>
     /// <exception cref="ObjectDisposedException">The page has been closed.</exception>
     public Task<object?> EvaluateAndAwaitAsync(string script, CancellationToken cancellationToken = default)
@@ -416,13 +418,26 @@ public sealed partial class Page : IAsyncDisposable
                 onFulfilled,
                 onRejected,
                 resultCapability: null);
+
+            // The reaction is dropped with its cycle, when another task of the page exceeds the memory limit or the
+            // host restores a snapshot. The caller gets that as the failure instead of waiting for ever.
+            engine.EventLoop.EndWithCycle(completion, static (wait, exception) => wait.TrySetException(exception));
         }).ConfigureAwait(false);
 
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken,
             _loop.Closing,
             documentClosing);
-        return await completion.Task.WaitAsync(linked.Token).ConfigureAwait(false);
+        try
+        {
+            return await completion.Task.WaitAsync(linked.Token).ConfigureAwait(false);
+        }
+        finally
+        {
+            // Changes nothing about a wait that ended with an answer. After a cancelled one it is what takes the wait
+            // off the event loop, where it would stay for as long as the page goes on.
+            completion.TrySetCanceled(CancellationToken.None);
+        }
     }
 
     /// <summary>The one line a rejected value renders as, read without running any of the page's script.</summary>

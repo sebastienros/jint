@@ -128,13 +128,21 @@ internal sealed class PageSession : IAsyncDisposable
     }
 
     /// <summary>Sends one command, addressed to an attachment or to the conversation itself.</summary>
-    internal Task<JsonElement> SendAsync(string method, string? parameters = null, string? sessionId = null)
+    /// <param name="method">The method.</param>
+    /// <param name="parameters">Its parameters, as JSON.</param>
+    /// <param name="sessionId">The attachment, or <see langword="null"/> for the conversation itself.</param>
+    /// <param name="clientGone">Cancelled when the client goes away before it has its answer.</param>
+    internal Task<JsonElement> SendAsync(
+        string method,
+        string? parameters = null,
+        string? sessionId = null,
+        CancellationToken clientGone = default)
     {
         var identifier = Interlocked.Increment(ref _nextId);
         var payload = parameters is null ? "" : ",\"params\":" + parameters;
         var session = sessionId is null ? "" : ",\"sessionId\":\"" + sessionId + "\"";
 
-        return RoundTripAsync($$"""{"id":{{identifier}},"method":"{{method}}"{{payload}}{{session}}}""");
+        return RoundTripAsync($$"""{"id":{{identifier}},"method":"{{method}}"{{payload}}{{session}}}""", clientGone);
     }
 
     /// <summary>Sends one command and hands back its <c>result</c>, asserting that it succeeded.</summary>
@@ -168,10 +176,10 @@ internal sealed class PageSession : IAsyncDisposable
     }
 
     /// <summary>Sends one message and hands back the reply, parsed.</summary>
-    internal async Task<JsonElement> RoundTripAsync(string message)
+    internal async Task<JsonElement> RoundTripAsync(string message, CancellationToken clientGone = default)
     {
         var before = _connection.Sent.Count;
-        await _connection.PostAsync(message).ConfigureAwait(false);
+        await _connection.PostAsync(message, clientGone).ConfigureAwait(false);
 
         var sent = _connection.Sent;
         sent.Count.Should().BeGreaterThan(before, "a session answers every message with exactly one reply, or the client hangs");

@@ -2,6 +2,7 @@
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using Jint.Collections;
 using Jint.Constraints;
@@ -573,7 +574,7 @@ public sealed partial class Engine : IDisposable
         {
             if (_hasMemorySegment)
             {
-                _engine._memoryLimitConstraint!.EndSegment(in _memorySegment);
+                _engine._memoryLimitConstraint!.EndSegment(in _memorySegment, endsCall: false);
             }
         }
     }
@@ -1214,7 +1215,7 @@ public sealed partial class Engine : IDisposable
         {
             if (_hasMemorySegment)
             {
-                _engine._memoryLimitConstraint!.EndSegment(in _memorySegment);
+                _engine._memoryLimitConstraint!.EndSegment(in _memorySegment, endsCall: false);
             }
 
             try
@@ -2862,7 +2863,8 @@ public sealed partial class Engine : IDisposable
     /// and its host-stream bridges would otherwise go on running, on an engine whose budget the very next
     /// check fails again, with an open file handle each. Discarding them here is what makes the limit end
     /// the work rather than merely report on it, and the generation bump is the fence for the completions
-    /// that are still in flight on other threads.
+    /// that are still in flight on other threads and for the reactions waiting on promises that are still pending.
+    /// The operation can still register work before it fails; <see cref="MemoryLimitConstraint"/> then calls this again.
     /// </para>
     /// <para>
     /// The teardown is best-effort: it runs host code (a worker host learning its connection ended, a host
@@ -2872,8 +2874,9 @@ public sealed partial class Engine : IDisposable
     /// reason: half a teardown must not leave the previous cycle's completions looking current.
     /// </para>
     /// </remarks>
+    /// <param name="message">The failure of the operation, for a host that waits for something else of the cycle.</param>
     /// <returns>Whatever the teardown threw, or <see langword="null"/>.</returns>
-    internal Exception? AbortMemoryLimitedOperation()
+    internal Exception? AbortMemoryLimitedOperation(string message)
     {
         Exception? cleanupFailure = null;
         try
@@ -2886,7 +2889,9 @@ public sealed partial class Engine : IDisposable
         }
         finally
         {
-            EventLoop.NextGeneration();
+            EventLoop.NextGeneration(new CycleEndReason(
+                message + ". This ended all pending work of the engine",
+                static message => new MemoryLimitExceededException(message)));
         }
 
         return cleanupFailure;
@@ -3303,13 +3308,39 @@ public sealed partial class Engine : IDisposable
     }
 
     /// <summary>
+    /// Throws the constraint failure of a host <c>Task</c> into the wait or pump that comes to it, if the host has not
+    /// been told yet that the work around the task has ended. The failure may have ended the cycle of the task itself,
+    /// so it goes into the current one: it is all that a later wait for the task's promise is told.
+    /// </summary>
+    /// <remarks>
+    /// The host knows when the call that got the task failed with the limit, when a wait of its ended with the cycle,
+    /// and when it made a restore. The failure would only hit an unrelated call then. That is asked when the job runs
+    /// and not here, because a wait can still end in between.
+    /// </remarks>
+    /// <param name="failure">The failure.</param>
+    /// <param name="registration">What was captured when script got the promise of the task.</param>
+    internal void AddTaskFailureToEventLoop(ExceptionDispatchInfo failure, EventLoopRegistration registration)
+        => AddToEventLoop(
+            () =>
+            {
+                if (registration.MemoryState is not { FailedItsCall: true } && !_eventLoop.IsEndKnown(registration.Generation))
+                {
+                    failure.Throw();
+                }
+            },
+            EventLoopGeneration,
+            EventLoopJobKind.Task);
+
+    /// <summary>
     /// Enqueues a promise reaction job without allocating a closure: the (reaction, argument)
-    /// pair is the job's state. See <see cref="EventLoopJob"/>.
+    /// pair is the job's state. See <see cref="EventLoopJob"/>. The job belongs to the cycle that registered the
+    /// reaction rather than to the one settling the promise, so a reaction left over from an ended cycle is dropped
+    /// where every other stale job is.
     /// </summary>
     internal void AddToEventLoop(PromiseReaction reaction, JsValue value)
     {
         if (IsRetired) return;
-        _eventLoop.Enqueue(new EventLoopJob(reaction, value, _eventLoop.Generation, reaction.MemoryState));
+        _eventLoop.Enqueue(new EventLoopJob(reaction, value, reaction.Generation, reaction.MemoryState));
     }
 
     /// <summary>
@@ -3318,6 +3349,30 @@ public sealed partial class Engine : IDisposable
     /// rather than applied — see <see cref="EventLoop.Generation"/>.
     /// </summary>
     internal int EventLoopGeneration => _eventLoop.Generation;
+
+    /// <summary>
+    /// Says why a host operation started in cycle <paramref name="generation"/> can no longer complete, or
+    /// <see langword="null"/> while it can.
+    /// </summary>
+    /// <remarks>
+    /// The jobs that would complete it were dropped with its cycle, and nothing tells the operation so. It asks
+    /// whenever the host does, because a host that polls would otherwise poll for ever.
+    /// </remarks>
+    /// <param name="generation">The <see cref="EventLoopGeneration"/> the operation was started in.</param>
+    /// <param name="operation">The operation, as the beginning of the sentence.</param>
+    /// <param name="onRetirement">What the host has to know or do when the engine was retired.</param>
+    /// <param name="onCycleEnd">The same when the engine goes on.</param>
+    internal string? DescribeAbandonment(int generation, string operation, string onRetirement, string onCycleEnd)
+    {
+        if (IsRetired)
+        {
+            return $"{operation} was abandoned because the engine was retired. {onRetirement}";
+        }
+
+        return EventLoopGeneration == generation
+            ? null
+            : $"{operation} was abandoned: {_eventLoop.LastCycleEnd!.Description}. {onCycleEnd}";
+    }
 
     internal EventLoopRegistration CaptureEventLoopRegistration()
         => new(_eventLoop.Generation, CaptureMemoryLimitState());
@@ -3382,7 +3437,10 @@ public sealed partial class Engine : IDisposable
         }
         finally
         {
-            _eventLoop.NextGeneration();
+            _eventLoop.NextGeneration(new CycleEndReason(
+                "The engine has been retired",
+                static message => new InvalidOperationException(message),
+                ByHost: true));
             _eventLoop.Signal();
         }
     }
@@ -3819,6 +3877,9 @@ public sealed partial class Engine : IDisposable
         // ten-second default (sebastienros/jint#3406).
         long? deadline = timeout > TimeSpan.Zero ? GetWaitTimestampAfter(timeout) : null;
 
+        // Before the engine is claimed: a callback that has it may be what ends the cycle.
+        var generation = _eventLoop.Generation;
+
         // Holds the callback-admission window for the whole drain, not only for the blocking wait
         // below. A drain is exactly the frame the thread-safety contract lets an authorized
         // cross-thread callback wait in, and dropping the reservation across RunAvailableContinuations
@@ -3861,6 +3922,7 @@ public sealed partial class Engine : IDisposable
             while (!isSettled(state))
             {
                 ThrowIfRetired();
+                _eventLoop.ThrowIfCycleEnded(generation);
                 // The caller's token is checked before any work is run, so an already-cancelled token
                 // fails the wait rather than being masked by a drain that happens to settle the
                 // condition on its first turn. So is the entry's: the drain is part of that call, and a

@@ -271,6 +271,78 @@ public sealed class PageTaskBudgetTests
         (await page.EvaluateAsync<bool>("typeof escaped === 'undefined'")).Should().BeTrue();
     }
 
+    /// <summary>
+    /// The limit ends everything the page had pending, also the reaction an earlier call waits on. That call fails
+    /// with the limit instead of waiting until it is cancelled.
+    /// </summary>
+    [TestCase("new Promise(resolve => { window.settle = resolve; })")]
+    [TestCase("new Promise(resolve => { window.settle = () => {}; setTimeout(() => resolve('done'), 600000); })")]
+    public async Task AnAwaitedEvaluationFailsWhenAnotherTaskExceedsTheMemoryLimit(string script)
+    {
+        await using var browser = new global::Jint.Browser.Browser(new BrowserOptions { MemoryLimit = 4_000_000 });
+        var page = await browser.NewPageAsync();
+        await page.EvaluateAsync("0");
+        var wait = page.EvaluateAndAwaitAsync<string>(script);
+
+        var overrun = await Caught.ExceptionAsync(() => page.EvaluateAsync(
+            "var kept = []; for (var i = 0; i < 100000; i++) { kept.push(new Array(4096).fill(i)); }"));
+        overrun.Should().BeOfType<MemoryLimitExceededException>();
+        await page.EvaluateAsync("settle('done')");
+
+        var failure = await Caught.ExceptionAsync(() => wait.WaitAsync(TestBudgets.WedgeCeiling));
+        failure.Should().BeOfType<MemoryLimitExceededException>()
+            .Which.Message.Should().EndWith("This ended all pending work of the engine, so this call stopped waiting.");
+        (await page.EvaluateAndAwaitAsync<int>("Promise.resolve(42)")).Should().Be(42);
+    }
+
+    [Test]
+    public async Task AnAwaitedEvaluationFailsWhenTheHostRestoresASnapshot()
+    {
+        await using var browser = new global::Jint.Browser.Browser();
+        var page = await browser.NewPageAsync();
+        await page.EvaluateAsync("window.kept = {}");
+        var snapshot = await page.RunOnLoopAsync(engine => engine.Advanced.CaptureGlobalSnapshot());
+        var wait = page.EvaluateAndAwaitAsync<string>("new Promise(resolve => { kept.settle = resolve; })");
+
+        await page.RunOnLoopAsync(engine =>
+        {
+            engine.Advanced.RestoreGlobalSnapshot(snapshot);
+            return true;
+        });
+        await page.EvaluateAsync("kept.settle('done')");
+
+        var failure = await Caught.ExceptionAsync(() => wait.WaitAsync(TestBudgets.WedgeCeiling));
+        failure.Should().BeOfType<InvalidOperationException>()
+            .Which.Message.Should().StartWith("Engine.Advanced.RestoreGlobalSnapshot ended the evaluation cycle");
+        (await page.EvaluateAndAwaitAsync<int>("Promise.resolve(42)")).Should().Be(42);
+    }
+
+    /// <summary>
+    /// A page can stay on one document for as long as its host runs, so a call that was cancelled must not stay
+    /// registered with it. The one call that still waits shows that the count sees a registration.
+    /// </summary>
+    [Test]
+    public async Task ACancelledEvaluationIsNoLongerRegisteredWithThePage()
+    {
+        await using var browser = new global::Jint.Browser.Browser();
+        var page = await browser.NewPageAsync();
+        for (var i = 0; i < 5; i++)
+        {
+            using var cancellation = new CancellationTokenSource();
+            var cancelled = page.EvaluateAndAwaitAsync<string>("new Promise(() => {})", cancellation.Token);
+            await page.EvaluateAsync("0");
+            await cancellation.CancelAsync();
+            (await Caught.ExceptionAsync(() => cancelled.WaitAsync(TestBudgets.WedgeCeiling)))
+                .Should().BeAssignableTo<OperationCanceledException>();
+        }
+
+        var waiting = page.EvaluateAndAwaitAsync<string>("new Promise(() => {})");
+
+        (await page.EndCycleAndCountWaitsAsync()).Should().Be(1);
+        (await Caught.ExceptionAsync(() => waiting.WaitAsync(TestBudgets.WedgeCeiling)))
+            .Should().BeOfType<InvalidOperationException>();
+    }
+
     [Test]
     public async Task ATasksMicrotasksRunBeforeTheNextQueuedTask()
     {

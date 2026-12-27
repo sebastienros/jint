@@ -274,6 +274,7 @@ public abstract partial class JsValue : IEquatable<JsValue>
         // The settle functions convert on the engine's thread, not on the background thread that completes
         // the Task. drainInline: false because this continuation runs ExecuteSynchronously and so can fire
         // on the engine's own thread mid-script; the waiting host or the next pump owns the drain.
+        var registration = engine.CaptureEventLoopRegistration();
         var (promise, resolveClr, rejectClr) = engine.RegisterPromise(drainInline: false);
         task = task.ContinueWith(continuationAction =>
             {
@@ -281,11 +282,7 @@ public abstract partial class JsValue : IEquatable<JsValue>
                 {
                     if (FindConstraintFailure(failure) is { } constraintFailure)
                     {
-                        var dispatch = ExceptionDispatchInfo.Capture(constraintFailure);
-                        // A constraint failure ends its originating generation before this Task continuation
-                        // observes it. Deliver the failure itself in the new generation; using the captured
-                        // registration would fence off the only notification the awaiting host can receive.
-                        engine.AddToEventLoop(dispatch.Throw, engine.EventLoopGeneration, EventLoopJobKind.Task);
+                        engine.AddTaskFailureToEventLoop(ExceptionDispatchInfo.Capture(constraintFailure), registration);
                     }
                     else
                     {
