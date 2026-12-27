@@ -1524,16 +1524,28 @@ internal sealed partial class StringPrototype : StringInstance
 
         var functionalReplace = replaceValue is ICallable;
 
+        // The replacement when it is the same for every match.
+        string? literal = null;
         if (!functionalReplace)
         {
             replaceValue = TypeConverter.ToJsString(replaceValue);
 
             // check fast case
             var newValue = replaceValue.ToString();
-            if (!newValue.Contains('$') && searchString.Length > 0)
+            if (!newValue.Contains('$'))
             {
-                // just plain old string replace
-                return thisString.Replace(searchString, newValue);
+                literal = newValue;
+            }
+
+            if (literal is not null && searchString.Length > 0)
+            {
+                // string.Replace neither checks a constraint nor bounds its result, so it takes only what needs neither.
+                var maxMatches = thisString.Length / searchString.Length;
+                if ((maxMatches < ConstraintCheckInterval || (_engine._constraints.Length == 0 && !_engine.ObservesNativeSteps))
+                    && thisString.Length + (long) maxMatches * System.Math.Max(0, newValue.Length - searchString.Length) <= JsString.MaxLength)
+                {
+                    return thisString.Replace(searchString, newValue);
+                }
             }
         }
 
@@ -1554,10 +1566,14 @@ internal sealed partial class StringPrototype : StringInstance
         var advanceBy = System.Math.Max(1, searchLength);
 
         var endOfLastMatch = 0;
-        using var result = new ValueStringBuilder();
-
         var matchCount = 0;
         var position = StringIndexOf(thisString, searchString, 0);
+        if (position == -1)
+        {
+            return thisString;
+        }
+
+        using var result = new ValueStringBuilder(thisString.Length);
         while (position != -1)
         {
             if (++matchCount % ConstraintCheckInterval == 0)
@@ -1566,12 +1582,15 @@ internal sealed partial class StringPrototype : StringInstance
             }
 
             string replacement;
-            var preserved = thisString.Substring(endOfLastMatch, position - endOfLastMatch);
+            var preserved = thisString.AsSpan(endOfLastMatch, position - endOfLastMatch);
             if (functionalReplace)
             {
                 var replValue = ((ICallable) replaceValue).Call(Undefined, searchString, position, thisString);
-                _engine.CheckAmortizedConstraintsAfterNativeStep();
                 replacement = TypeConverter.ToString(replValue);
+            }
+            else if (literal is not null)
+            {
+                replacement = literal;
             }
             else
             {
@@ -1579,6 +1598,8 @@ internal sealed partial class StringPrototype : StringInstance
                 replacement = RegExpPrototype.GetSubstitution(_realm, searchString, thisString, position, captures, Undefined, TypeConverter.ToString(replaceValue));
             }
 
+            // The script chooses the length of the replacement, so a few matches can already be a lot of memory.
+            _engine.CheckAmortizedConstraintsAfterNativeStep();
             JsString.ThrowIfLengthExceeded(_realm, (long) result.Length + preserved.Length + replacement.Length);
             result.Append(preserved);
             result.Append(replacement);
