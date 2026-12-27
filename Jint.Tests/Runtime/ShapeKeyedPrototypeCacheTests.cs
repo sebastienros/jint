@@ -2,6 +2,7 @@
 
 using Jint.Native;
 using Jint.Native.Object;
+using Jint.Runtime;
 using Jint.Runtime.Descriptors;
 
 namespace Jint.Tests.Runtime;
@@ -283,7 +284,8 @@ public class ShapeKeyedPrototypeCacheTests
     }
 
     /// <summary>
-    /// Classes of different depth at one site, with the name on some of them, in both orders of discovery.
+    /// Classes of different depth at one site, with the name on some of them, in both orders of discovery. Each object
+    /// is read twice in a row, so that an entry is used before the next class replaces it.
     /// </summary>
     [TestCase("0, 1, 2, 3")]
     [TestCase("3, 2, 1, 0")]
@@ -298,10 +300,10 @@ public class ShapeKeyedPrototypeCacheTests
             var classes = [A, C, E, B], out = [];
             for (var w = 0; w < 40; w++) classes.forEach(c => new c());
             var items = classes.map(c => new c());
-            for (var i = 0; i < 12; i++) { var at = [{{order}}][i % 4]; out[at] = (out[at] ?? '') + (items[at].kind ?? '-'); }
+            for (var i = 0; i < 24; i++) { var at = [{{order}}][(i >> 1) % 4]; out[at] = (out[at] ?? '') + (items[at].kind ?? '-'); }
             out.join();
             """;
-        new Engine().Evaluate(script).AsString().Should().Be("---,B1B1B1,---,B1B1B1");
+        new Engine().Evaluate(script).AsString().Should().Be("------,B1B1B1B1B1B1,------,B1B1B1B1B1B1");
     }
 
     /// <summary>
@@ -371,7 +373,8 @@ public class ShapeKeyedPrototypeCacheTests
     }
 
     /// <summary>
-    /// A host object answers from storage of its own, so nothing in the engine changes when it gets a member.
+    /// A host object answers from storage of its own, so nothing in the engine changes when it gets a member. One object
+    /// has sites of its own, because an entry of the receiver would not outlive another object.
     /// </summary>
     [TestCase("host")]
     [TestCase("Object.create(host)")]
@@ -384,19 +387,23 @@ public class ShapeKeyedPrototypeCacheTests
             var P = {{prototype}};
             function make() { var o = { a: 1 }; Object.setPrototypeOf(o, P); return o; }
             function read(o) { return String(o.late); }
-            function inherited(o) { return typeof o.hasOwnProperty; }
+            function inherited(o) { return o.hasOwnProperty; }
+            var one = make();
+            function readOne(o) { return String(o.late); }
+            function inheritedOne(o) { return o.hasOwnProperty; }
+            function all() { return [read(make()), typeof inherited(make()), readOne(one), typeof inheritedOne(one)].join(); }
             """);
         for (var i = 0; i < 3; i++)
         {
-            engine.Evaluate("read(make()) + inherited(make())").AsString().Should().Be("undefinedfunction");
+            engine.Evaluate("all()").AsString().Should().Be("undefined,function,undefined,function");
         }
 
         host.Members["late"] = "x";
         host.Members["hasOwnProperty"] = "y";
-        engine.Evaluate("read(make()) + inherited(make())").AsString().Should().Be("xstring");
+        engine.Evaluate("all()").AsString().Should().Be("x,string,x,string");
 
         host.Members.Clear();
-        engine.Evaluate("read(make()) + inherited(make())").AsString().Should().Be("undefinedfunction");
+        engine.Evaluate("all()").AsString().Should().Be("undefined,function,undefined,function");
     }
 
     private sealed class HostLink : ObjectInstance
@@ -417,29 +424,73 @@ public class ShapeKeyedPrototypeCacheTests
     }
 
     /// <summary>
-    /// The global object can get a property from a <c>var</c> or from an assignment, also after a deleted built-in has
-    /// taken its shared layout away.
+    /// A script that declares a name gives the global object a property. An object that inherits from the global has to
+    /// see it, whether nobody had the name before (<c>late</c>) or an object behind the global (<c>valueOf</c>). The
+    /// site that reads one object and the site that reads a new object each time are two sites, because an entry of the
+    /// receiver would not outlive another object.
     /// </summary>
-    [TestCase("var late = 'x';", "")]
-    [TestCase("var late = 'x';", "delete globalThis.escape;")]
-    [TestCase("late = 'x';", "delete globalThis.escape;")]
-    [TestCase("function late() { }", "delete globalThis.escape;")]
-    public void AnAbsentNameIsFoundWhenItBecomesAGlobal(string change, string setup)
+    [Test]
+    public void ANameThatAScriptDeclaresIsFoundThroughTheGlobal(
+        [Values("built-in", "built-in without its shared layout", "host", "host with a layout", "empty host")] string global,
+        [Values("var {0} = 1;", "var {0};", "{0} = 1;", "function {0}() {{ }}")] string declaration,
+        [Values("late", "valueOf")] string name)
     {
-        var engine = new Engine();
-        engine.Execute(setup);
-        engine.Execute("""
-            function make() { var o = { a: 1 }; Object.setPrototypeOf(o, globalThis); return o; }
-            function read(o) { return typeof o.late; }
-            """);
-        for (var i = 0; i < 3; i++)
+        var engine = global.StartsWith("built-in")
+            ? new Engine()
+            : new Engine(options => options.UseHostFactory(_ => new GlobalReplacingHost(global)));
+        if (global == "built-in without its shared layout")
         {
-            engine.Evaluate("read(make())").AsString().Should().Be("undefined");
+            engine.Execute("delete globalThis.escape;");
         }
 
-        engine.Execute(change);
+        var layout = JsObjectLayout.CreateBuilder().Add("a").Build();
+        JsObject Make()
+        {
+            var o = JsObject.Create(engine, layout, [JsNumber.Create(1)]);
+            o.Prototype = engine.Realm.GlobalObject;
+            return o;
+        }
 
-        engine.Evaluate("read(make())").AsString().Should().NotBe("undefined");
+        var one = Make();
+        var readOne = engine.Evaluate($"(function (o) {{ return o.{name}; }})");
+        var readNew = engine.Evaluate($"(function (o) {{ return o.{name}; }})");
+        var before = one.Get(name);
+        for (var i = 0; i < 3; i++)
+        {
+            engine.Invoke(readOne, one).Should().BeSameAs(before);
+            engine.Invoke(readNew, Make()).Should().BeSameAs(before);
+        }
+
+        engine.Execute(string.Format(System.Globalization.CultureInfo.InvariantCulture, declaration, name));
+
+        engine.Realm.GlobalObject.HasOwnProperty(name).Should().BeTrue();
+        var after = one.Get(name);
+        for (var i = 0; i < 3; i++)
+        {
+            engine.Invoke(readOne, one).Should().BeSameAs(after);
+            engine.Invoke(readNew, Make()).Should().BeSameAs(after);
+        }
+    }
+
+    /// <summary>
+    /// A host whose global is an ordinary object. The empty one has no property at all before the script declares one.
+    /// </summary>
+    private sealed class GlobalReplacingHost(string kind) : Jint.Runtime.Host
+    {
+        protected override ObjectInstance CreateGlobalObject(Realm realm)
+        {
+            var layout = JsObjectLayout.CreateBuilder().Add("first").Build();
+            var global = kind == "host with a layout"
+                ? JsObject.Create(Engine, layout, [JsNumber.Create(1)])
+                : new JsObject(Engine);
+            if (kind == "host")
+            {
+                global.DefineOwnDataPropertyUnchecked("first", JsNumber.Create(1));
+            }
+
+            global.Prototype = realm.Intrinsics.Object.PrototypeObject;
+            return global;
+        }
     }
 
 #if NET8_0_OR_GREATER

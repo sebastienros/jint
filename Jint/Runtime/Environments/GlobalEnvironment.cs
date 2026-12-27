@@ -521,8 +521,15 @@ internal sealed class GlobalEnvironment : Environment
             _global.EnsureDictionaryProperties();
         }
 
-        _global._properties ??= new PropertyDictionary();
-        _global._properties.TryAdd(name, new PropertyDescriptor(Undefined, canBeDeleted
+        if (_global._properties?.ContainsKey(name) == true
+            || ((_global._type & InternalTypes.ShapeMode) != InternalTypes.Empty && HasShapedGlobalOwnProperty(name)))
+        {
+            return;
+        }
+
+        // Not a store into the property bag: SetProperty moves the version, by which a cached read through the
+        // global learns that the name is there now. A host's global can also be in shape mode, which it leaves.
+        _global.SetProperty(name, new PropertyDescriptor(Undefined, canBeDeleted
             ? PropertyFlag.ConfigurableEnumerableWritable | PropertyFlag.MutableBinding
             : PropertyFlag.NonConfigurable | PropertyFlag.MutableBinding));
     }
