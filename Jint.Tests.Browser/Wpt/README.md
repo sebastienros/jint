@@ -346,12 +346,9 @@ lets the IDL value "have the same value as *field*", which is the token as the p
 `Dom/BrowserAutocomplete` follows that text. Which of the two this browser should do is not decided, so the rows are
 open.
 
-**Three documents of the form suite report nothing, and one of them is a defect.** `form-requestsubmit.html`
-submits from inside a `submit` listener. HTML's
-[submit algorithm](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#form-submission-algorithm)
-returns early there through the form's *firing submission events* flag; this browser has no such flag, so the page
-submits again and loads itself until the driver's deadline. The two `form-action-submission*.html` documents submit
-a form inside a frame, which moves the whole page here.
+**Three documents of the form suite report nothing.** Each submits a form in or into a child frame, which moves the
+whole page here: the two `form-action-submission*.html` documents, and one test of `form-requestsubmit.html`. What the
+others of that document ask, `Events/FormSubmissionReentrancyTests` asks too.
 
 ## What the DOM corpus says about this browser
 
@@ -620,8 +617,7 @@ which is what a fixture sitting beside the cases that load it needs — see belo
 | a member reached at file scope | 30 | `createCDATASection` (31 documents, 24 of them `dom/ranges/`, through `dom/common.js`), `createDocument` (5) and `setAttributeNode` (1) |
 | one DOM file each | 3 | a `SyntaxError` no `error` event carries to the harness, and two `MutationObserver` documents waiting for a record that never comes |
 | a crash test of the form suite | 1 | a glob over four documents, none of which loads `testharness.js` |
-| a form submitted inside a frame | 2 | `form-action-submission*.html` and the frames they load; child-frame navigation is unsupported, so the submission moves the page |
-| a form that submits itself again | 1 | `form-requestsubmit.html`: a defect, described with the form suite above |
+| a form submitted in or into a frame | 3 | `form-action-submission*.html` with the frames they load, and `form-requestsubmit.html`; child-frame navigation is unsupported, so the submission moves the page |
 | the pseudo-classes suite's four non-cases | 4 | a helper root this corpus does not hold, a `.window.js` glob, and a reftest with its reference |
 | too slow to be a case | 2 | the six `NodeList-static-length-getter-tampered*` documents and their helper: a static `NodeList` re-reads its tampered `length` getter, so each spends between 5.9 s and 18.8 s and one of them crossed the driver's 30 s deadline on a loaded machine |
 

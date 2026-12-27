@@ -416,8 +416,7 @@ internal static class WptBrowserExclusions
         ("html/semantics/forms/the-form-element/*-crash.html", "a crash test: it loads no harness and asserts nothing"),
         ("html/semantics/forms/the-form-element/form-action-submission*.html", "each test submits a form inside a child frame and waits for the frame's next document to call its parent; child-frame navigation is unsupported (Jint.Browser/Dom/divergences.md), so the submission moves the whole page and the file reports nothing"),
         ("html/semantics/forms/the-form-element/resources/*", "the frames of the two submission documents above"),
-        // A finding, and no document that reports asks about it, so the reason names the defect.
-        ("html/semantics/forms/the-form-element/form-requestsubmit.html", "a `submit` listener that calls requestSubmit() submits the form again, because HTML's \"firing submission events\" flag is missing, so the page loads itself without end; its frame-targeted test would move the page as well"),
+        ("html/semantics/forms/the-form-element/form-requestsubmit.html", "one test submits a form into a child frame and waits for its load; child-frame navigation is unsupported (Jint.Browser/Dom/divergences.md), so the submission moves the whole page and the file reports nothing. Events/FormSubmissionReentrancyTests has its reentrancy tests"),
     ];
 
     /// <summary>
