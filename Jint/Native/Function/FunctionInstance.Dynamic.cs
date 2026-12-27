@@ -185,7 +185,7 @@ public partial class Function
                     // Promote into the cache only on the second sighting of the same source, which up to
                     // DynamicFunctionSightings sources compiled in turn all reach.
                     var sightings = _realm._dynamicFunctionSightings ??= new SightingTable(DynamicFunctionSightings);
-                    if (sightings.SeenBefore(cacheKey.GetHashCode()))
+                    if (sightings.SeenBefore(cacheKey.GetHashCode()) && script.CanServeLaterEvaluations(functionExpression))
                     {
                         cache = _realm._dynamicFunctionCache ??= new Dictionary<DynamicFunctionCacheKey, DynamicFunctionCacheEntry>();
                         if (cache.Count >= DynamicFunctionCacheCapacity)

@@ -468,8 +468,9 @@ public sealed class EvalFunction : Function
                     // engine's own sightings or among those all engines share), reusing the hash computed
                     // above.
                     var sightings = _sightings ??= new SightingTable(SightingsPerRealm);
-                    var promote = sightings.SeenBefore(sourceHash)
-                        || (sharedEligible && SharedEvalCache.Sightings.SeenBefore(sharedHash));
+                    var promote = (sightings.SeenBefore(sourceHash)
+                                   || (sharedEligible && SharedEvalCache.Sightings.SeenBefore(sharedHash)))
+                        && parsedScript.CanServeLaterEvaluations(source);
                     if (promote)
                     {
                         if (!analyzer._containsLoop)

@@ -507,6 +507,33 @@ export const count = globals.counter;
             s => s.Should().Be("myModuleConst"));
     }
 
+    [TestCase("eval(source)")]
+    [TestCase("(0, eval)(source)")]
+    [TestCase("new Function('return ' + source)()")]
+    public void AnImportInACachedSourceResolvesAgainstTheScriptThatEvaluatesIt(string evaluation)
+    {
+        var moduleLoader = new EnforceRelativeModuleLoader(new Dictionary<string, string>()
+        {
+            ["file:///a/my-module.js"] = "export const value = 'a'",
+            ["file:///b/my-module.js"] = "export const value = 'b'"
+        });
+        var engine = new Engine(options => options.UseModules(moduleLoader));
+        List<string> values = [];
+        engine.SetValue("log", values.Add);
+        engine.SetValue("source", "import('./my-module.js').then(m => log(m.value))");
+
+        // eval and new Function parse their source once per call, and may serve the parse from a cache.
+        for (var i = 0; i < 4; i++)
+        {
+            engine.Execute(evaluation, source: "file:///a/main.js");
+            engine.Tasks.ProcessTasks();
+            engine.Execute(evaluation, source: "file:///b/main.js");
+            engine.Tasks.ProcessTasks();
+        }
+
+        values.Should().Equal("a", "b", "a", "b", "a", "b", "a", "b");
+    }
+
     [Test]
     public void EngineExecuteUsesScriptSourceForSource()
     {
