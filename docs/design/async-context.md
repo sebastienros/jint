@@ -234,7 +234,7 @@ This is the exhaustive list. Each row names the spec clause, the Jint site, and 
 
 | # | Spec clause | Capture / restore | Jint site |
 | --- | --- | --- | --- |
-| 1 | [`PerformPromiseThen`](https://tc39.es/proposal-async-context/#sec-performpromisethen) step *"Let mapping be AsyncContextSnapshot()"* | capture, onto both reaction records | `PromiseOperations.PerformPromiseThen` — **both** overloads, `Jint/Native/Promise/PromiseOperations.cs:136` and `:195` |
+| 1 | [`PerformPromiseThen`](https://tc39.es/proposal-async-context/#sec-performpromisethen) step *"Let mapping be AsyncContextSnapshot()"* | capture, onto the one reaction record that serves both handlers | `PromiseOperations.PerformPromiseThen` — **both** overloads, `Jint/Native/Promise/PromiseOperations.cs:136` and `:195` |
 | 2 | [`NewPromiseReactionJob`](https://tc39.es/proposal-async-context/#sec-newpromisereactionjob) step *"Let previousContextMapping be AsyncContextSwap(reaction.[[PromiseAsyncContextMapping]])"* | restore | `PromiseOperations.RunReactionJob`, `Jint/Native/Promise/PromiseOperations.cs:33` |
 | 3 | [`NewPromiseResolveThenableJob`](https://tc39.es/proposal-async-context/#sec-newpromiseresolvethenablejob) | capture at job creation, restore inside the job | `PromiseOperations.NewPromiseResolveThenableJob`, `Jint/Native/Promise/PromiseOperations.cs:99` — the returned `Action` closes over the mapping |
 | 4 | [`GeneratorStart`](https://tc39.es/proposal-async-context/#sec-generatorstart) | capture onto the generator | `GeneratorInstance.GeneratorStart`, `Jint/Native/Generator/GeneratorInstance.cs:128` |
@@ -690,7 +690,7 @@ benchmark unless they modify a shared file.
 ### 7.2 The eight bytes on `PromiseReaction`
 
 `PromiseReaction` (`Jint/Native/Promise/PromiseTypes.cs`) is an `internal sealed record` with six fields.
-Adding `AsyncContextMapping? Mapping` costs 8 bytes on every reaction — two per `.then()`, two per `await`,
+Adding `AsyncContextMapping? Mapping` costs 8 bytes on every reaction — one per `.then()`, one per `await`,
 allocated on Jint's hottest asynchronous path, paid by every embedder whether or not AsyncContext is used.
 
 The design's default is to **add the field and measure**, because it is by far the clearer code. If the gate
@@ -703,7 +703,7 @@ internal sealed record PromiseReactionWithAsyncContext(..., AsyncContextMapping 
 
 allocated only when the ambient mapping is non-null, read with `reaction is PromiseReactionWithAsyncContext c`.
 That is zero bytes and one type test when unused, on a path that already performs two type tests
-(`reaction.Continuation is { }`, `reaction.Handler is ICallable`). The cost is unsealing the record, which
+(`reaction.Continuation is { }`, the handler `is ICallable`). The cost is unsealing the record, which
 forfeits nothing measurable here — no virtual member of `PromiseReaction` is called on the hot path — but does
 make the type extensible inside the assembly, so it needs a comment saying why.
 

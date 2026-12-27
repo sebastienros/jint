@@ -71,7 +71,7 @@ internal enum EventLoopJobKind : byte
 
 /// <summary>
 /// A single queued event-loop entry: either an opaque <see cref="Action"/> continuation or a
-/// promise reaction job carried as its (reaction, argument) pair so that enqueueing a reaction
+/// promise reaction job carried as its (reaction, type, argument) triple so that enqueueing a reaction
 /// does not allocate a closure per job.
 /// </summary>
 internal readonly struct EventLoopJob
@@ -80,6 +80,7 @@ internal readonly struct EventLoopJob
     private readonly JsValue? _argument;
     private readonly MemoryLimitConstraint.OperationState? _memoryState;
     private readonly EventLoopJobKind _kind;
+    private readonly ReactionType _reactionType;
 
     /// <summary>
     /// The <see cref="EventLoop.Generation"/> this job belongs to. A job whose generation is no longer the
@@ -104,11 +105,13 @@ internal readonly struct EventLoopJob
 
     public EventLoopJob(
         PromiseReaction reaction,
+        ReactionType reactionType,
         JsValue argument,
         int generation,
         MemoryLimitConstraint.OperationState? memoryState)
     {
         _state = reaction;
+        _reactionType = reactionType;
         _argument = argument;
         _generation = generation;
         _memoryState = memoryState;
@@ -133,7 +136,7 @@ internal readonly struct EventLoopJob
     {
         if (_state is PromiseReaction reaction)
         {
-            PromiseOperations.RunReactionJob(engine, reaction, _argument!);
+            PromiseOperations.RunReactionJob(engine, reaction, _reactionType, _argument!);
         }
         else
         {

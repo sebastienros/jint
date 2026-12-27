@@ -152,13 +152,10 @@ internal sealed class JintAwaitExpression : JintExpression
             // Awaited a non-thenable primitive: the wrapper promise would fulfill immediately
             // and PerformPromiseThen would enqueue exactly this one reaction job — including its
             // HostMakeJobCallback, which skipping PerformPromiseThen must not skip.
-            engine.AddToEventLoop(new PromiseReaction(
+            engine.AddToEventLoop(
+                new PromiseReaction(PromiseOperations.MakeJobCallback(engine, continuation), engine.CaptureEventLoopRegistration()),
                 ReactionType.Fulfill,
-                engine.EventLoopGeneration,
-                Capability: null,
-                Handler: null,
-                PromiseOperations.MakeJobCallback(engine, continuation),
-                engine.CaptureMemoryLimitState()), value);
+                value);
         }
         else
         {
@@ -204,13 +201,10 @@ internal sealed class JintAwaitExpression : JintExpression
             // Awaited a non-thenable primitive: the wrapper promise would fulfill immediately
             // and PerformPromiseThen would enqueue exactly this one reaction job — including its
             // HostMakeJobCallback, which skipping PerformPromiseThen must not skip.
-            engine.AddToEventLoop(new PromiseReaction(
+            engine.AddToEventLoop(
+                new PromiseReaction(PromiseOperations.MakeJobCallback(engine, asyncInstance), engine.CaptureEventLoopRegistration()),
                 ReactionType.Fulfill,
-                engine.EventLoopGeneration,
-                Capability: null,
-                Handler: null,
-                PromiseOperations.MakeJobCallback(engine, asyncInstance),
-                engine.CaptureMemoryLimitState()), value);
+                value);
         }
         else
         {

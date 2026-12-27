@@ -29,9 +29,9 @@ internal static class PromiseOperations
     //          i. Let status be Call(promiseCapability.[[Resolve]], undefined, « handlerResult.[[Value]] »).
     //      k. Return Completion(status).
     //
-    // The job's state is carried by the queued (reaction, argument) pair itself instead of a
+    // The job's state is carried by the queued (reaction, type, argument) triple itself instead of a
     // captured closure — see EventLoopJob.
-    internal static void RunReactionJob(Engine engine, PromiseReaction reaction, JsValue value)
+    internal static void RunReactionJob(Engine engine, PromiseReaction reaction, ReactionType type, JsValue value)
     {
         var promiseCapability = reaction.Capability;
 
@@ -43,13 +43,13 @@ internal static class PromiseOperations
             // target and is dropped.
             try
             {
-                continuation.Invoke(engine, value, reaction.Type);
+                continuation.Invoke(engine, value, type);
             }
             catch (Exception e) when (ThrowCompletion.Is(e))
             {
             }
         }
-        else if (reaction.Handler is ICallable handler)
+        else if ((type == ReactionType.Fulfill ? reaction.OnFulfilled : reaction.OnRejected) is ICallable handler)
         {
             using var realm = EnterJobRealm(engine, handler);
             try
@@ -68,7 +68,7 @@ internal static class PromiseOperations
         else
         {
             // If no handler, capability must be defined per spec
-            switch (reaction.Type)
+            switch (type)
             {
                 case ReactionType.Fulfill:
                     promiseCapability?.Resolve(value);
@@ -79,7 +79,7 @@ internal static class PromiseOperations
                     break;
 
                 default:
-                    throw new ArgumentOutOfRangeException(nameof(reaction), "Unknown reaction type");
+                    throw new ArgumentOutOfRangeException(nameof(type), "Unknown reaction type");
             }
         }
     }
@@ -169,13 +169,25 @@ internal static class PromiseOperations
     // a. Let job be NewPromiseReactionJob(reaction, argument).
     // b. Perform HostEnqueuePromiseJob(job.[[Job]], job.[[Realm]]).
     // 2. Return undefined.
-    internal static JsValue TriggerPromiseReactions(Engine engine, List<PromiseReaction>? reactions, JsValue result)
+    //
+    // The reactions are the promise's first registration and the list of the ones after it, in that order.
+    internal static JsValue TriggerPromiseReactions(
+        Engine engine,
+        PromiseReaction? first,
+        List<PromiseReaction>? later,
+        ReactionType type,
+        JsValue argument)
     {
-        if (reactions is not null)
+        if (first is not null)
         {
-            foreach (var reaction in reactions)
+            engine.AddToEventLoop(first, type, argument);
+        }
+
+        if (later is not null)
+        {
+            foreach (var reaction in later)
             {
-                engine.AddToEventLoop(reaction, result);
+                engine.AddToEventLoop(reaction, type, argument);
             }
         }
 
@@ -192,51 +204,16 @@ internal static class PromiseOperations
     {
         // 3-6. Let onFulfilledJobCallback / onRejectedJobCallback be HostMakeJobCallback(onFulfilled / onRejected)
         // for whichever of the two is callable. With no hooks installed — or nothing captured — the job callback
-        // is the handler itself and the reactions below carry it unchanged; otherwise both reactions carry one
+        // is the handler itself and the reaction below carries it unchanged; otherwise the reaction carries a
         // HostDefinedReactionHandlers, which runs NewPromiseReactionJob's HostCallJobCallback around the handler.
-        if (engine._jobCallbacks is not null)
-        {
-            var hosted = MakeJobCallbacks(engine, onFulfilled, onRejected, resultCapability);
-            if (hosted is not null)
-            {
-                PerformPromiseThenWithJobCallback(engine, promise, hosted);
-                return resultCapability is null ? JsValue.Undefined : resultCapability.PromiseInstance;
-            }
-        }
+        var hosted = engine._jobCallbacks is null
+            ? null
+            : MakeJobCallbacks(engine, onFulfilled, onRejected, resultCapability);
 
-        var wasAlreadyHandled = promise.PromiseIsHandled;
         var registration = engine.CaptureEventLoopRegistration();
-
-        switch (promise.State)
-        {
-            case PromiseState.Pending:
-                (promise.PromiseFulfillReactions ??= new List<PromiseReaction>()).Add(new PromiseReaction(ReactionType.Fulfill, registration.Generation, resultCapability, onFulfilled, MemoryState: registration.MemoryState));
-                (promise.PromiseRejectReactions ??= new List<PromiseReaction>()).Add(new PromiseReaction(ReactionType.Reject, registration.Generation, resultCapability, onRejected, MemoryState: registration.MemoryState));
-                break;
-
-            case PromiseState.Fulfilled:
-                engine.AddToEventLoop(new PromiseReaction(ReactionType.Fulfill, registration.Generation, resultCapability, onFulfilled, MemoryState: registration.MemoryState), promise.Value);
-
-                break;
-            case PromiseState.Rejected:
-                engine.AddToEventLoop(new PromiseReaction(ReactionType.Reject, registration.Generation, resultCapability, onRejected, MemoryState: registration.MemoryState), promise.Value);
-
-                break;
-            default:
-                Throw.ArgumentOutOfRangeException();
-                break;
-        }
-
-        // https://tc39.es/ecma262/#sec-performpromisethen
-        // 12. Set promise.[[PromiseIsHandled]] to true.
-        promise.PromiseIsHandled = true;
-
-        // If this promise was previously rejected without a handler, notify the host
-        // that it's now been handled (HostPromiseRejectionTracker "handle" operation).
-        if (promise.State == PromiseState.Rejected && !wasAlreadyHandled)
-        {
-            engine._host.HostPromiseRejectionTracker(promise, PromiseRejectionOperation.Handle);
-        }
+        PerformPromiseThen(engine, promise, hosted is null
+            ? new PromiseReaction(registration.Generation, resultCapability, onFulfilled, onRejected, Continuation: null, registration.MemoryState)
+            : new PromiseReaction(hosted, registration));
 
         //13. If resultCapability is undefined, then
         //      a. Return undefined
@@ -252,7 +229,7 @@ internal static class PromiseOperations
 
     /// <summary>
     /// PerformPromiseThen for engine-internal continuations (the Await abstract operation's
-    /// steps 3-10): both reactions carry <paramref name="continuation"/> in place of the spec's
+    /// steps 3-10): the reaction carries <paramref name="continuation"/> in place of the spec's
     /// onFulfilled/onRejected closures — those closures are unobservable from user code, so no
     /// JS function objects are materialized — and there is no result capability.
     /// https://tc39.es/ecma262/#await
@@ -260,31 +237,30 @@ internal static class PromiseOperations
     internal static void PerformPromiseThen(Engine engine, JsPromise promise, IPromiseContinuation continuation)
     {
         // Steps 3-6's HostMakeJobCallback, for the spec's unobservable Await closures and their kin.
-        PerformPromiseThenWithJobCallback(engine, promise, MakeJobCallback(engine, continuation));
+        var jobCallback = MakeJobCallback(engine, continuation);
+        PerformPromiseThen(engine, promise, new PromiseReaction(jobCallback, engine.CaptureEventLoopRegistration()));
     }
 
     /// <summary>
-    /// The rest of <see cref="PerformPromiseThen(Engine, JsPromise, IPromiseContinuation)"/> once HostMakeJobCallback
-    /// has run: <paramref name="continuation"/> is the job callback both reactions carry, unchanged.
+    /// Steps 9-12 of https://tc39.es/ecma262/#sec-performpromisethen, for a reaction whose handlers are already the job
+    /// callbacks that HostMakeJobCallback made.
     /// </summary>
-    private static void PerformPromiseThenWithJobCallback(Engine engine, JsPromise promise, IPromiseContinuation continuation)
+    private static void PerformPromiseThen(Engine engine, JsPromise promise, PromiseReaction reaction)
     {
         var wasAlreadyHandled = promise.PromiseIsHandled;
-        var registration = engine.CaptureEventLoopRegistration();
 
         switch (promise.State)
         {
             case PromiseState.Pending:
-                (promise.PromiseFulfillReactions ??= new List<PromiseReaction>()).Add(new PromiseReaction(ReactionType.Fulfill, registration.Generation, Capability: null, Handler: null, continuation, registration.MemoryState));
-                (promise.PromiseRejectReactions ??= new List<PromiseReaction>()).Add(new PromiseReaction(ReactionType.Reject, registration.Generation, Capability: null, Handler: null, continuation, registration.MemoryState));
+                promise.AddReaction(reaction);
                 break;
 
             case PromiseState.Fulfilled:
-                engine.AddToEventLoop(new PromiseReaction(ReactionType.Fulfill, registration.Generation, Capability: null, Handler: null, continuation, registration.MemoryState), promise.Value);
+                engine.AddToEventLoop(reaction, ReactionType.Fulfill, promise.Value);
                 break;
 
             case PromiseState.Rejected:
-                engine.AddToEventLoop(new PromiseReaction(ReactionType.Reject, registration.Generation, Capability: null, Handler: null, continuation, registration.MemoryState), promise.Value);
+                engine.AddToEventLoop(reaction, ReactionType.Reject, promise.Value);
                 break;
 
             default:
@@ -295,6 +271,8 @@ internal static class PromiseOperations
         // 12. Set promise.[[PromiseIsHandled]] to true.
         promise.PromiseIsHandled = true;
 
+        // If this promise was previously rejected without a handler, notify the host
+        // that it's now been handled (HostPromiseRejectionTracker "handle" operation).
         if (promise.State == PromiseState.Rejected && !wasAlreadyHandled)
         {
             engine._host.HostPromiseRejectionTracker(promise, PromiseRejectionOperation.Handle);
@@ -332,7 +310,7 @@ internal static class PromiseOperations
     /// <summary>
     /// HostMakeJobCallback for a <c>then</c>'s two handlers, once for the pair: <see langword="null"/> when
     /// neither is callable — the spec makes no job callback for an empty handler — or when the hooks capture
-    /// nothing, in which case the reactions carry the handlers directly.
+    /// nothing, in which case the reaction carries the handlers directly.
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static HostDefinedReactionHandlers? MakeJobCallbacks(

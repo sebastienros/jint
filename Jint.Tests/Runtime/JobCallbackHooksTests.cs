@@ -189,6 +189,42 @@ public class JobCallbackHooksTests
     }
 
     [Test]
+    public void EveryRegistrationOnOnePendingPromiseRunsUnderItsOwnFlowInTheOrderTheyWereMade([Values] bool rejected)
+    {
+        // One registration from outside every flow among them: it captures nothing, so it keeps its handlers bare.
+        var host = new Harness();
+        host.Run("""
+            const gate = hostOperation();
+            const observe = name => { gate.then(() => log(`${name} then: ${flow()}`), () => log(`${name} then: ${flow()}`)); };
+            const wait = async name => { try { await gate; } catch { } log(`${name} await: ${flow()}`); };
+            scope('A', () => observe(1));
+            scope('B', () => wait(2));
+            observe(3);
+            scope('C', () => observe(4));
+            wait(5);
+            scope('A', () => wait(6));
+            """);
+
+        // HostMakeJobCallback once for each registration, whether or not it captured anything.
+        host.Hooks.Captures.Should().Be(6);
+        host.Hooks.Enters.Should().Be(0);
+
+        if (rejected)
+        {
+            host.Pending[0].Reject("boom");
+            host.Engine.Tasks.ProcessTasks();
+        }
+        else
+        {
+            host.Complete(0);
+        }
+
+        host.Log.Should().Equal("1 then: A", "2 await: B", "3 then: none", "4 then: C", "5 await: none", "6 await: A");
+        host.Hooks.Enters.Should().Be(4);
+        host.AssertBalanced();
+    }
+
+    [Test]
     public void AReactionOnAnAlreadySettledPromiseRunsUnderTheRegisteringFlow()
     {
         var host = new Harness();

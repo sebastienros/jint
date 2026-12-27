@@ -261,6 +261,40 @@ public class HostMemoryLimitTests
             .Should().ThrowExactly<MemoryLimitExceededException>();
     }
 
+    /// <summary>
+    /// Each registration on one pending promise is charged to the operation that made it, whichever place it has
+    /// among them: the second allocation is over the limit only for the operation that already made one.
+    /// </summary>
+    [TestCase("gate.then(() => allocate());")]
+    [TestCase("(async () => { await gate; allocate(); })();")]
+    public void EachReactionOnOnePendingPromiseRetainsTheBudgetOfItsOwnRegistration(string register)
+    {
+        foreach (var spentBy in new[] { 0, 1, 2 })
+        {
+            foreach (var allocatedBy in new[] { 0, 1, 2 })
+            {
+                var allocations = new List<byte[]>();
+                var engine = CreateEngine(allocations);
+                engine.Execute("let resolve; const gate = new Promise(r => resolve = r);");
+                for (var i = 0; i < 3; i++)
+                {
+                    engine.Execute((i == spentBy ? "allocate();" : "") + (i == allocatedBy ? register : "gate.then(() => { });"));
+                }
+
+                var thrown = Caught.Exception(() => engine.Execute("resolve()"));
+
+                if (spentBy == allocatedBy)
+                {
+                    thrown.Should().BeOfType<MemoryLimitExceededException>($"registration {allocatedBy} spent its budget");
+                }
+                else
+                {
+                    thrown.Should().BeNull($"registration {spentBy} spent its budget, not {allocatedBy}");
+                }
+            }
+        }
+    }
+
 #if NET8_0_OR_GREATER
     [Test]
     public void TimerCallbackRetainsItsRegistrationBudget()

@@ -1,4 +1,5 @@
 using Jint.Constraints;
+using Jint.Runtime;
 
 namespace Jint.Native.Promise;
 
@@ -9,30 +10,43 @@ internal enum PromiseState
     Rejected
 }
 
-internal enum ReactionType
+/// <summary>
+/// The [[Type]] of a PromiseReaction Record: which side of a registration a job runs. A byte, so that it fits beside
+/// the other small fields of <see cref="EventLoopJob"/>.
+/// </summary>
+internal enum ReactionType : byte
 {
     Fulfill,
     Reject
 }
 
 /// <summary>
-/// What <c>then</c> or <c>await</c> leaves on a promise, and the state of the job its settlement makes.
-/// https://tc39.es/ecma262/#sec-performpromisethen
+/// One registration on a promise: the fulfill and the reject PromiseReaction Record that
+/// https://tc39.es/ecma262/#sec-performpromisethen makes as a pair, and the state of the job its settlement makes. They
+/// differ only in type and handler, and only one of them can ever run, so they share one record, and the job says with
+/// its <see cref="ReactionType"/> which it is.
 /// </summary>
 /// <remarks>
 /// <c>Generation</c> is the evaluation cycle of the registration (<see cref="Engine.EventLoopGeneration"/>), and the
 /// job is stamped with it. A promise can outlive its cycle and be settled by script of the next one, and stamped with
-/// that one's number the job would pass the fence. It is a field of its own rather than an
-/// <see cref="Runtime.EventLoopRegistration"/>, whose padding would make every reaction eight bytes larger.
+/// that one's number the job would pass the fence.
 /// </remarks>
 internal sealed record PromiseReaction(
-    ReactionType Type,
     int Generation,
     PromiseCapability? Capability,
-    JsValue? Handler,
-    IPromiseContinuation? Continuation = null,
-    MemoryLimitConstraint.OperationState? MemoryState = null
-);
+    JsValue? OnFulfilled,
+    JsValue? OnRejected,
+    IPromiseContinuation? Continuation,
+    MemoryLimitConstraint.OperationState? MemoryState)
+{
+    /// <summary>
+    /// A registration whose two handlers are both <paramref name="continuation"/>.
+    /// </summary>
+    internal PromiseReaction(IPromiseContinuation continuation, EventLoopRegistration registration)
+        : this(registration.Generation, Capability: null, OnFulfilled: null, OnRejected: null, continuation, registration.MemoryState)
+    {
+    }
+}
 
 /// <summary>
 /// An engine-internal reaction target invoked directly by the promise reaction job in place of
