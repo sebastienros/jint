@@ -6,7 +6,8 @@ namespace Jint.Tests.Runtime;
 
 /// <summary>
 /// <c>DefaultTimeZoneProvider.Instance</c> is the provider every unconfigured engine gets, so its resolution
-/// cache is process-wide in practice. These tests pin that a script cannot grow it without bound.
+/// cache is process-wide in practice. These tests pin that a script cannot grow it without bound, and that the named
+/// zones stay in it.
 /// </summary>
 /// <remarks>
 /// Non-parallelizable because the assertions are about a static shared by the whole test run: a fixture
@@ -23,6 +24,8 @@ public class TemporalTimeZoneCacheTests
     public void RejectedTimeZoneIdentifiersDoNotGrowTheProcessWideCache()
     {
         var engine = new Engine();
+        var before = DefaultTimeZoneProvider.Instance.TimeZoneCacheCount;
+
         engine.Execute("""
             for (var i = 0; i < 500; i++) {
                 try { Temporal.ZonedDateTime.from({ year: 2020, month: 1, day: 1, timeZone: 'A/' + i }); }
@@ -30,57 +33,60 @@ public class TemporalTimeZoneCacheTests
             }
             """);
 
-        DefaultTimeZoneProvider.Instance.TimeZoneCacheCount
-            .Should().BeLessThanOrEqualTo(DefaultTimeZoneProvider.TimeZoneCacheBound);
+        DefaultTimeZoneProvider.Instance.TimeZoneCacheCount.Should().Be(before);
     }
 
     /// <summary>
-    /// The identifiers that <i>do</i> resolve are a large key space too, because an offset identifier
-    /// resolves to a zone the provider manufactures from the string.
+    /// The offsets are a large key space too, and none of them is a zone: they have no transitions to look up.
     /// </summary>
     [Test]
-    public void OffsetTimeZoneIdentifiersDoNotGrowTheProcessWideCache()
+    public void OffsetTimeZoneIdentifiersAreNotCached()
     {
         var engine = new Engine();
-        engine.Execute("""
+        var before = DefaultTimeZoneProvider.Instance.TimeZoneCacheCount;
+
+        engine.Evaluate("""
             function pad(n) { return (n < 10 ? '0' : '') + n; }
+            var instant = Temporal.Instant.from('2020-01-01T00:00Z');
+            var wrong = [];
             for (var h = 0; h < 24; h++) {
                 for (var m = 0; m < 60; m++) {
-                    Temporal.ZonedDateTime
-                        .from({ year: 2020, month: 1, day: 1, timeZone: '+' + pad(h) + ':' + pad(m) })
-                        .getTimeZoneTransition('next');
+                    for (var sign of '+-') {
+                        var id = sign + pad(h) + ':' + pad(m);
+                        var zoned = instant.toZonedDateTimeISO(id);
+                        if (zoned.offsetNanoseconds !== (sign === '-' ? -1 : 1) * (h * 60 + m) * 6e10
+                            || zoned.getTimeZoneTransition('next') !== null
+                            || zoned.getTimeZoneTransition('previous') !== null) {
+                            wrong.push(id);
+                        }
+                    }
                 }
             }
-            """);
+            wrong.join();
+            """).AsString().Should().BeEmpty();
 
-        DefaultTimeZoneProvider.Instance.TimeZoneCacheCount
-            .Should().BeLessThanOrEqualTo(DefaultTimeZoneProvider.TimeZoneCacheBound);
+        DefaultTimeZoneProvider.Instance.TimeZoneCacheCount.Should().Be(before);
     }
 
     /// <summary>
-    /// The bound is not allowed to become a correctness problem: a zone resolved after the cache overflowed
-    /// answers exactly as it did before, because the value is a total function of the identifier.
+    /// A script can go through all zones, as test262 does for each pair of them. When they did not fit, the cache was
+    /// emptied again and again, and each lookup went back to the system, under a lock of the whole process.
     /// </summary>
     [Test]
-    public void AnEvictedZoneAnswersExactlyAsItDidBefore()
+    public void EveryNamedTimeZoneStaysInTheCache()
     {
-        var engine = new Engine();
-        const string Script = "Temporal.ZonedDateTime.from({ year: 2020, month: 6, day: 1, timeZone: 'Europe/Helsinki' }).offsetNanoseconds";
-
-        var before = engine.Evaluate(Script).AsNumber();
-
-        engine.Execute("""
-            function pad(n) { return (n < 10 ? '0' : '') + n; }
-            for (var h = 0; h < 24; h++) {
-                for (var m = 0; m < 60; m++) {
-                    Temporal.ZonedDateTime
-                        .from({ year: 2020, month: 1, day: 1, timeZone: '+' + pad(h) + ':' + pad(m) })
-                        .getTimeZoneTransition('next');
-                }
+        var provider = DefaultTimeZoneProvider.Instance;
+        var zones = new Dictionary<string, TimeZoneRules>(StringComparer.OrdinalIgnoreCase);
+        foreach (var id in Jint.Native.Intl.Data.TimeZoneData.GetAllTimeZones().Concat(provider.GetAvailableTimeZones()))
+        {
+            if (provider.ResolveTimeZone(id) is { } zone)
+            {
+                zones[id] = zone;
             }
-            """);
+        }
 
-        engine.Evaluate(Script).AsNumber().Should().Be(before);
+        zones.Count.Should().BeGreaterThan(400);
+        zones.Where(pair => !ReferenceEquals(provider.ResolveTimeZone(pair.Key), pair.Value)).Select(pair => pair.Key).Should().BeEmpty();
     }
 
     /// <summary>
