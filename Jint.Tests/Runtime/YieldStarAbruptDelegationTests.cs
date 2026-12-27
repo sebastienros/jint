@@ -39,6 +39,8 @@ public class YieldStarAbruptDelegationTests
             noThrow: [function () { return { next: yieldsX }; }, 'throw'],
             noThrowReturnThrows: [function () { return { next: yieldsX, return() { throw 'RT'; } }; }, 'throw'],
             noThrowReturnReadThrows: [function () { return { next: yieldsX, get return() { throw 'RTG'; } }; }, 'throw'],
+            noThrowReturnRejects: [function () { return { next: yieldsX, return() { const p = Promise.reject('RR'); p.catch(function () {}); return p; } }; }, 'throw'],
+            noThrowReturnObject: [function () { return { next: yieldsX, return() { return {}; } }; }, 'throw'],
             returnThrows: [function () { return { next: yieldsX, return() { throw 'R'; } }; }, 'return'],
             returnNonObject: [function () { return { next: yieldsX, return() { return 1; } }; }, 'return'],
             returnReadThrows: [function () { return { next: yieldsX, get return() { throw 'RG'; } }; }, 'return'],
@@ -114,9 +116,11 @@ public class YieldStarAbruptDelegationTests
     /// next iteration's <c>yield*</c> delegates to <c>[1, 2]</c>. The rows whose ending already forgot the delegation are
     /// controls: an answer that is done (whose <c>value</c> getter then throws), a delegate with no <c>throw</c>, and,
     /// in an async generator, every way that fails once an answer has settled (a non-object, a throwing getter), a
-    /// forwarded <c>return()</c>, and every <c>asyncOverSync</c> row. The async <c>noThrowReturnThrows</c> row
-    /// is not here: AsyncIteratorClose (https://tc39.es/ecma262/#sec-asynciteratorclose, step 6) swallows what the
-    /// <c>return</c> threw on 4.x, and that is not part of this backport.
+    /// forwarded <c>return()</c>, and every <c>asyncOverSync</c> row. The async <c>noThrowReturnThrows</c> row failed
+    /// for a reason of its own: AsyncIteratorClose (https://tc39.es/ecma262/#sec-asynciteratorclose, step 6) swallowed
+    /// what the <c>return</c> threw, and the <c>yield*</c> threw its <c>TypeError</c> instead. That close awaits what the
+    /// <c>return</c> answered (step 4.d, sebastienros/jint#4498), so the async <c>noThrowReturnRejects</c> row catches the
+    /// rejection, and both <c>noThrowReturn*</c> rows end the delegation through the resumption after the await.
     /// </summary>
     [Theory]
     [InlineData("sync", "nextThrows", "caught:N:false 1:false 2:false end:true")]
@@ -144,9 +148,15 @@ public class YieldStarAbruptDelegationTests
     [InlineData("sync", "noThrow", "x:false caught:TypeError:false 1:false 2:false end:true")]
     [InlineData("async", "noThrow", "x:false caught:TypeError:false 1:false 2:false end:true")]
     [InlineData("sync", "noThrowReturnThrows", "x:false caught:RT:false 1:false 2:false end:true")]
+    [InlineData("async", "noThrowReturnThrows", "x:false caught:RT:false 1:false 2:false end:true")]
     [InlineData("asyncOverSync", "noThrowReturnThrows", "x:false caught:RT:false 1:false 2:false end:true")]
     [InlineData("sync", "noThrowReturnReadThrows", "x:false caught:RTG:false 1:false 2:false end:true")]
     [InlineData("async", "noThrowReturnReadThrows", "x:false caught:RTG:false 1:false 2:false end:true")]
+    [InlineData("sync", "noThrowReturnRejects", "x:false caught:TypeError:false 1:false 2:false end:true")]
+    [InlineData("async", "noThrowReturnRejects", "x:false caught:RR:false 1:false 2:false end:true")]
+    [InlineData("asyncOverSync", "noThrowReturnRejects", "x:false caught:TypeError:false 1:false 2:false end:true")]
+    [InlineData("sync", "noThrowReturnObject", "x:false caught:TypeError:false 1:false 2:false end:true")]
+    [InlineData("async", "noThrowReturnObject", "x:false caught:TypeError:false 1:false 2:false end:true")]
     [InlineData("sync", "returnThrows", "x:false caught:R:false 1:false 2:false end:true")]
     [InlineData("async", "returnThrows", "x:false caught:R:false 1:false 2:false end:true")]
     [InlineData("asyncOverSync", "returnThrows", "x:false caught:R:false 1:false 2:false end:true")]
@@ -175,6 +185,8 @@ public class YieldStarAbruptDelegationTests
     [InlineData("async", "throwThrows")]
     [InlineData("sync", "noThrowReturnThrows")]
     [InlineData("async", "noThrowReturnReadThrows")]
+    [InlineData("async", "noThrowReturnRejects")]
+    [InlineData("async", "noThrowReturnObject")]
     [InlineData("sync", "returnThrows")]
     [InlineData("async", "returnReadThrows")]
     public void ADelegationEndedByACaughtThrowLeavesNothingParkedOnTheGenerator(string kind, string way)
@@ -202,7 +214,9 @@ public class YieldStarAbruptDelegationTests
     /// The delegate's <c>next</c>, <c>throw</c> or <c>return</c> fails with an exception no script can catch: the
     /// statement limit trips inside it, or a host function it calls throws. That exception is what leaves
     /// <c>Evaluate</c>, and the delegation it ended leaves nothing parked on the generator. The async generator's
-    /// <c>return</c> rows are the controls: a forwarded <c>return()</c> that threw already forgot the delegation.
+    /// <c>return</c> rows are the controls: a forwarded <c>return()</c> that threw already forgot the delegation. In the
+    /// <c>close</c> rows the delegate has no <c>throw</c>, and it is the <c>return</c> its close calls that fails: the
+    /// async generator's close swallowed that exception, the statement limit's included, and threw its <c>TypeError</c>.
     /// </summary>
     [Theory]
     [InlineData("sync", "next", "statementLimit")]
@@ -211,12 +225,16 @@ public class YieldStarAbruptDelegationTests
     [InlineData("sync", "throw", "host")]
     [InlineData("sync", "return", "statementLimit")]
     [InlineData("sync", "return", "host")]
+    [InlineData("sync", "close", "statementLimit")]
+    [InlineData("sync", "close", "host")]
     [InlineData("async", "next", "statementLimit")]
     [InlineData("async", "next", "host")]
     [InlineData("async", "throw", "statementLimit")]
     [InlineData("async", "throw", "host")]
     [InlineData("async", "return", "statementLimit")]
     [InlineData("async", "return", "host")]
+    [InlineData("async", "close", "statementLimit")]
+    [InlineData("async", "close", "host")]
     public void AnUncatchableExceptionThatEndsADelegationLeavesNothingParkedOnTheGenerator(string kind, string method, string failure)
     {
         var engine = new Engine(options => options.MaxStatements(100_000));
@@ -228,7 +246,7 @@ public class YieldStarAbruptDelegationTests
             let steps = 0;
             const it = {
                 next() { if ('{{method}}' === 'next' && steps++ > 0) { fail(); } return { value: 'x', done: false }; },
-                throw() { fail(); },
+                throw: '{{method}}' === 'close' ? undefined : function () { fail(); },
                 return() { fail(); }
             };
             const operand = '{{kind}}' === 'sync' ? { [Symbol.iterator]() { return it; } } : { [Symbol.asyncIterator]() { return it; } };
@@ -236,7 +254,12 @@ public class YieldStarAbruptDelegationTests
             gen.next();
             """);
 
-        var resumption = method == "next" ? "gen.next()" : $"gen.{method}('X')";
+        var resumption = method switch
+        {
+            "next" => "gen.next()",
+            "close" => "gen.throw('X')",
+            _ => $"gen.{method}('X')",
+        };
         Exception? thrown = null;
         try
         {

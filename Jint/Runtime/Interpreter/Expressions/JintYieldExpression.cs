@@ -473,15 +473,9 @@ internal sealed class JintYieldExpression : JintExpression
                     else
                     {
                         // NOTE: If iterator does not have a throw method, this throw is going to terminate the yield* loop.
-                        // But first we need to give iterator a chance to clean up.
-                        if (generatorKind == GeneratorKind.Async)
-                        {
-                            AsyncIteratorClose(iterator, CompletionType.Normal);
-                        }
-                        else
-                        {
-                            iterator.Close(CompletionType.Normal);
-                        }
+                        // But first we need to give iterator a chance to clean up. Only a generator runs this loop; an async
+                        // generator closes its delegate in CloseDelegateWithoutThrow.
+                        iterator.Close(CompletionType.Normal);
 
                         generator._delegatingIterator = null;
                         generator._delegatingYieldNode = null;
@@ -660,13 +654,9 @@ internal sealed class JintYieldExpression : JintExpression
                         var innerPromise = EnsurePromise(engine, innerResult);
                         return AwaitAndYieldDelegation(context, asyncGenerator, iterator, innerPromise);
                     }
-                    else
-                    {
-                        AsyncIteratorClose(iterator, CompletionType.Normal);
-                        asyncGenerator._delegatingIterator = null;
-                        asyncGenerator._delegatingYieldNode = null;
-                        Throw.TypeError(engine.Realm, "Iterator does not have throw method");
-                    }
+
+                    // Step 7.b.iii: AsyncIteratorClose(iteratorRecord, NormalCompletion(empty)), and then the TypeError.
+                    return CloseDelegateWithoutThrow(context, asyncGenerator, iterator);
                 }
                 else // Return
                 {
@@ -922,43 +912,120 @@ internal sealed class JintYieldExpression : JintExpression
     }
 
     /// <summary>
-    /// The AsyncIteratorClose (https://tc39.es/ecma262/#sec-asynciteratorclose) yield* performs on a delegate that has
-    /// no <c>throw</c>, before it throws its <c>TypeError</c>.
+    /// Step 7.b.iii of https://tc39.es/ecma262/#sec-generator-function-definitions-runtime-semantics-evaluation in an
+    /// async generator, whose delegate has no <c>throw</c>: <c>? AsyncIteratorClose(iteratorRecord,
+    /// NormalCompletion(empty))</c> (https://tc39.es/ecma262/#sec-asynciteratorclose), and then the <c>TypeError</c>.
+    /// Steps 3 to 4.c of the close run here, and step 4.d's Await of what <c>return</c> answered suspends the generator
+    /// in the yield*; <see cref="DelegateCloseContinuation"/> takes steps 6 and 7 once it settles. The close's completion
+    /// is a normal one, so whatever is abrupt in it is what the yield* throws: reading or calling <c>return</c>, the
+    /// Await's PromiseResolve and a rejection (step 6), and an answer that is not an object (step 7). Only a close that
+    /// completes leaves the <c>TypeError</c> for the missing <c>throw</c>. Without a <c>return</c> nothing is awaited,
+    /// and that <c>TypeError</c> is thrown at once (step 4.b). The close used to call <c>return</c>, swallow what it threw
+    /// and throw the <c>TypeError</c> without awaiting anything (sebastienros/jint#4498).
+    /// <para>
+    /// A CLR collection's iterator the delegate is disposes its host enumerator in its native close: in place of a
+    /// missing <c>return</c>, at once when reading, calling or awaiting it throws, and otherwise once what it answered has
+    /// settled, as the other AsyncIteratorCloses release it (<see cref="IteratorInstance.CloseNativeStateAfterReturn"/>).
+    /// A throw leaves the yield* whichever way the close ends, so the release is told one, and a host's
+    /// <c>Dispose</c> does not replace it. Out of line: only a throw() into a delegate with no <c>throw</c> reaches it.
+    /// </para>
     /// </summary>
-    private static void AsyncIteratorClose(IteratorInstance iteratorRecord, CompletionType closeCompletion)
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static JsValue CloseDelegateWithoutThrow(
+        EvaluationContext context,
+        AsyncGeneratorInstance asyncGenerator,
+        IteratorInstance iteratorRecord)
     {
+        var engine = context.Engine;
         var iterator = iteratorRecord.Instance;
+
+        JsPromise? promise = null;
         try
         {
+            // Step 3: Let innerResult be Completion(GetMethod(iterator, "return")).
             var returnMethod = iterator.GetMethod(CommonProperties.Return);
-            if (returnMethod is null)
+            if (returnMethod is not null)
             {
-                return;
-            }
-
-            try
-            {
+                // Step 4.c, and step 4.d's Await: its PromiseResolve(%Promise%, value) reads a promise's constructor,
+                // which may throw, and that is an abrupt innerResult step 6 propagates as it is.
                 var innerResult = returnMethod.Call(iterator, Arguments.Empty);
-                // TODO: Should await innerResult for async iterators
-                // For now, just call the return method
-            }
-            catch
-            {
-                // If closeCompletion is throw, rethrow
-                if (closeCompletion == CompletionType.Throw)
-                {
-                    throw;
-                }
-                // Otherwise ignore the exception
+                promise = EnsurePromise(engine, innerResult);
             }
         }
-        finally
+        catch
         {
-            // A CLR collection's iterator the delegate is - itself, or behind the CreateAsyncFromSyncIterator wrapper -
-            // disposes its host enumerator in its native close: in place of a missing `return` (step 4.b), and after one,
-            // since nothing here awaits what it answered (sebastienros/jint#4406). The yield* throws next, so a throw is
-            // what leaves, and a host's Dispose does not replace it.
+            // Step 6: the close is over, and RunAsyncYieldDelegateLoop forgets the delegation.
             iteratorRecord.CloseNativeStateAfterReturn(CompletionType.Throw);
+            throw;
+        }
+
+        if (promise is null)
+        {
+            // Step 4.b: If return is undefined, return ? completion, which is normal; then step 7.b.iii.6 of yield*.
+            iteratorRecord.CloseNativeStateAfterReturn(CompletionType.Throw);
+            Throw.TypeError(engine.Realm, "Iterator does not have throw method");
+        }
+
+        // Step 4.d awaits. Clear the iterator but keep _delegatingYieldNode, so the resume re-enters at the yield* and
+        // throws there what the close decided. The request stays the current one, so a request made meanwhile queues.
+        asyncGenerator.ClearDelegationIterator();
+        asyncGenerator._asyncGeneratorState = AsyncGeneratorState.SuspendedYield;
+
+        PromiseOperations.PerformPromiseThen(
+            engine,
+            promise,
+            new DelegateCloseContinuation(asyncGenerator, iteratorRecord, engine.Realm, asyncGenerator._currentPromiseCapability));
+
+        return JsValue.Undefined;
+    }
+
+    /// <summary>
+    /// The reaction to the Await of <see cref="CloseDelegateWithoutThrow"/>: steps 6 to 8 of
+    /// https://tc39.es/ecma262/#sec-asynciteratorclose, and then step 7.b.iii.6 of yield*. A rejection is what the
+    /// yield* throws (step 6), an answer that is not an object is a <c>TypeError</c> (step 7), and otherwise the close
+    /// completes normally and the <c>TypeError</c> for the missing <c>throw</c> follows. Each is thrown at the yield*,
+    /// where a <c>catch</c> around it sees it (<see cref="AsyncGeneratorInstance.ThrowAfterDelegation"/>), and is created
+    /// in the realm the generator was running in when it suspended.
+    /// </summary>
+    private sealed class DelegateCloseContinuation : IPromiseContinuation
+    {
+        private readonly AsyncGeneratorInstance _asyncGenerator;
+        private readonly IteratorInstance _iteratorRecord;
+        private readonly Realm _realm;
+        private readonly PromiseCapability? _capability;
+
+        public DelegateCloseContinuation(
+            AsyncGeneratorInstance asyncGenerator,
+            IteratorInstance iteratorRecord,
+            Realm realm,
+            PromiseCapability? capability)
+        {
+            _asyncGenerator = asyncGenerator;
+            _iteratorRecord = iteratorRecord;
+            _realm = realm;
+            _capability = capability;
+        }
+
+        public void Invoke(Engine engine, JsValue value, ReactionType type)
+        {
+            // The return has settled, so the native state goes now; a throw leaves the yield* whatever it settled to.
+            _iteratorRecord.CloseNativeStateAfterReturn(CompletionType.Throw);
+
+            JsValue error;
+            if (type == ReactionType.Reject)
+            {
+                error = value;
+            }
+            else if (!value.IsObject())
+            {
+                error = _realm.Intrinsics.TypeError.Construct("Iterator returned non-object");
+            }
+            else
+            {
+                error = _realm.Intrinsics.TypeError.Construct("Iterator does not have throw method");
+            }
+
+            _asyncGenerator.ThrowAfterDelegation(error, _capability);
         }
     }
 

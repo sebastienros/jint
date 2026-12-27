@@ -192,6 +192,10 @@ public class ClrEnumeratorDisposalTests
     [InlineData("fromAsyncMapperThrows", "prototype", "ok", "threw:M", 1)]
     [InlineData("fromAsyncMapperThrows", "null", "ok", "threw:M", 0)]
     [InlineData("asyncYieldStarThrow", "own", "ok", "threw:TypeError", 1)]
+    [InlineData("asyncYieldStarThrow", "own", "throws", "threw:R", 1)]
+    [InlineData("asyncYieldStarThrow", "own", "nonObject", "threw:TypeError", 1)]
+    [InlineData("asyncYieldStarThrow", "prototype", "ok", "threw:TypeError", 1)]
+    [InlineData("asyncYieldStarThrow", "null", "ok", "threw:TypeError", 0)]
     [InlineData("helperTakeAtLimit", "own", "ok", "done", 1)]
     [InlineData("helperTakeAtLimit", "own", "throws", "threw:R", 1)]
     [InlineData("helperTakeAtLimit", "own", "nonObject", "threw:TypeError", 1)]
@@ -252,6 +256,9 @@ public class ClrEnumeratorDisposalTests
     [InlineData("asyncIteratorBreak", "throws", "threw:R")]
     [InlineData("asyncIteratorBreak", "nonObject", "threw:TypeError")]
     [InlineData("asyncIteratorThrow", "ok", "caught:E")]
+    [InlineData("asyncYieldStarThrow", "ok", "threw:TypeError")]
+    [InlineData("asyncYieldStarThrow", "throws", "threw:R")]
+    [InlineData("asyncYieldStarThrow", "nonObject", "threw:TypeError")]
     [InlineData("helperTakeAtLimit", "ok", "done")]
     [InlineData("helperTakeAtLimit", "missing", "done")]
     [InlineData("helperTakeAtLimit", "throws", "threw:R")]
@@ -349,6 +356,51 @@ public class ClrEnumeratorDisposalTests
             })()
             """).UnwrapIfPromise().AsString().Should().Be("TypeError");
         items.Disposals.Should().Be(1);
+    }
+
+    /// <summary>
+    /// An asynchronous close disposes the enumerator once what the script's <c>return</c> answered has settled
+    /// (<a href="https://tc39.es/ecma262/#sec-asynciteratorclose">AsyncIteratorClose</a> step 4.d), so a <c>return</c>
+    /// still using the iterator until its promise settles finds it whole. A <c>for await</c> left by <c>break</c> is the
+    /// control. <c>yield*</c> handed a <c>throw()</c> its delegate has no <c>throw</c> for awaited nothing and disposed at
+    /// the call (sebastienros/jint#4498).
+    /// </summary>
+    [Theory]
+    [InlineData("forAwaitBreak", "pending 0 done settled 1")]
+    [InlineData("asyncYieldStarThrow", "pending 0 TypeError settled 1")]
+    public void AnAsynchronousCloseDisposesTheEnumeratorOnceTheReturnHasSettled(string way, string expected)
+    {
+        var items = new CountingEnumerable();
+        var engine = new Engine();
+        engine.SetValue("items", items);
+        engine.SetValue("disposals", new Func<int>(() => items.Disposals));
+
+        engine.Evaluate($$"""
+            (async function () {
+                const it = items[Symbol.iterator]();
+                let settle;
+                it.return = function () { return new Promise(function (resolve) { settle = resolve; }); };
+                const operand = { [Symbol.asyncIterator]() { return it; } };
+                const leave = {
+                    forAwaitBreak: async function () { for await (const x of operand) { break; } return 'done'; },
+                    asyncYieldStarThrow: async function () {
+                        const g = (async function* () { yield* operand; })();
+                        await g.next();
+                        await g.throw('T');
+                        return 'no throw';
+                    }
+                };
+                const p = leave.{{way}}().catch(function (e) { return e.constructor.name; });
+                for (let i = 0; i < 10; i++) { await null; }
+                const out = [settle ? 'pending ' + disposals() : 'return not called'];
+                settle({});
+                out.push(await p);
+                out.push('settled ' + disposals());
+                return out.join(' ');
+            })()
+            """).UnwrapIfPromise().AsString().Should().Be(expected);
+        items.Disposals.Should().Be(1);
+        items.StepsAfterDisposal.Should().Be(0);
     }
 
     private const string YieldStarReturnHarness = """
