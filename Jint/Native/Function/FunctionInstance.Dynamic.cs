@@ -1,3 +1,4 @@
+using Jint.Collections;
 using Jint.Native.Object;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
@@ -29,6 +30,7 @@ public partial class Function
 
     private const int DynamicFunctionCacheCapacity = 32;
     private const int DynamicFunctionCacheMaxSourceLength = 32 * 1024;
+    private const int DynamicFunctionSightings = 8;
 
     /// <summary>
     /// https://tc39.es/ecma262/#sec-createdynamicfunction
@@ -180,8 +182,10 @@ public partial class Function
 
                 if (cacheable)
                 {
-                    // Promote into the cache only on the second sighting of the same source.
-                    if (cacheKey.Equals(_realm._dynamicFunctionProbationKey))
+                    // Promote into the cache only on the second sighting of the same source, which up to
+                    // DynamicFunctionSightings sources compiled in turn all reach.
+                    var sightings = _realm._dynamicFunctionSightings ??= new SightingTable(DynamicFunctionSightings);
+                    if (sightings.SeenBefore(cacheKey.GetHashCode()))
                     {
                         cache = _realm._dynamicFunctionCache ??= new Dictionary<DynamicFunctionCacheKey, DynamicFunctionCacheEntry>();
                         if (cache.Count >= DynamicFunctionCacheCapacity)
@@ -194,10 +198,6 @@ public partial class Function
                             ParsingConstraints = parsingConstraints,
                             Definition = definition
                         };
-                    }
-                    else
-                    {
-                        _realm._dynamicFunctionProbationKey = cacheKey;
                     }
                 }
             }

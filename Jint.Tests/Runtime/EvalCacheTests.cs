@@ -13,7 +13,7 @@ public sealed class EvalCacheTests
             .Select(i => $"\"use strict\"; var acc = 0; for (let k = 0; k < {i + 2}; k++) acc += k + {i}; acc;")
             .ToArray();
 
-        // Interleave more than 1 distinct source (exercising the 8-slot local probation ring)
+        // Interleave more than 1 distinct source (exercising the engine's own eight sightings)
         // across multiple rounds so every source promotes and reuses its cached entry/environment.
         for (var round = 0; round < 4; round++)
         {
@@ -172,7 +172,7 @@ public sealed class EvalCacheTests
                 engine.Evaluate("eval(s)").AsNumber().Should().Be(idx * 2 + 1);
                 engine.Evaluate("eval(s)").AsNumber().Should().Be(idx * 2 + 1);
 
-                // Also mix in unique one-shot sources hitting lock-free probation.
+                // Also mix in unique one-shot sources hitting the shared sightings.
                 var unique = $"/* unique_{runTag}_{worker}_{iter} */ {worker + iter};";
                 engine.SetValue("u", unique);
                 engine.Evaluate("eval(u)").AsNumber().Should().Be(worker + iter);
@@ -190,18 +190,11 @@ public sealed class EvalCacheTests
 
         var evalCacheField = typeof(Jint.Native.Function.EvalFunction)
             .GetField("_evalCache", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
-        var sharedCacheType = typeof(Jint.Native.Function.EvalFunction)
-            .GetNestedType("SharedEvalCache", System.Reflection.BindingFlags.NonPublic)!;
-        var sharedEntriesField = sharedCacheType
-            .GetField("_entries", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
-        var sharedKeySourceField = typeof(Jint.Native.Function.EvalFunction)
-            .GetNestedType("SharedKey", System.Reflection.BindingFlags.NonPublic)!
-            .GetField("Source", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public)!;
 
         using var engine = new Engine();
         engine.SetValue("src", source);
 
-        // First sighting enters local probation only.
+        // The first sighting admits nothing.
         engine.Evaluate("eval(src)").AsNumber().Should().Be(42);
         evalCacheField.GetValue(engine.Realm.Intrinsics.Eval).Should().BeNull();
 
@@ -219,17 +212,6 @@ public sealed class EvalCacheTests
         second.Evaluate("eval(src)").AsNumber().Should().Be(42);
         second.Evaluate("eval(src)").AsNumber().Should().Be(42);
 
-        var sharedEntries = (System.Collections.IEnumerable) sharedEntriesField.GetValue(null)!;
-        var containsLargeSource = false;
-        foreach (var kv in sharedEntries)
-        {
-            var key = kv.GetType().GetProperty("Key")!.GetValue(kv)!;
-            if (string.Equals((string) sharedKeySourceField.GetValue(key)!, source, StringComparison.Ordinal))
-            {
-                containsLargeSource = true;
-                break;
-            }
-        }
-        containsLargeSource.Should().BeFalse("sources above SharedCacheMaxSourceLength should stay local-only");
+        SharedEvalCacheContents.Holds(source).Should().BeFalse("sources above SharedCacheMaxSourceLength should stay local-only");
     }
 }

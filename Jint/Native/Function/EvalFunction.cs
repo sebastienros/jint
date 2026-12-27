@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Threading;
+using Jint.Collections;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
 using Jint.Runtime.Environments;
@@ -20,7 +21,7 @@ public sealed class EvalFunction : Function
     private const int CacheCapacity = 64;
     private const int CacheMaxSourceLength = 32 * 1024;
     private const int SharedCacheMaxSourceLength = 8 * 1024;
-    private const int ProbationCapacity = 8;
+    private const int SightingsPerRealm = 8;
 
     // Strict-eval environments with at most this many bindings are backed by fixed slots
     // (same storage the function/block environments use) instead of a dictionary, enabling
@@ -37,11 +38,9 @@ public sealed class EvalFunction : Function
     private ParserOptions? _lastAdjustedParserOptions;
     private ParserOptions? _lastAdjustedParserOptionsInDerivedConstructor;
 
-    // Two-touch promotion with an 8-entry int hash ring (32 bytes) so nested eval(A) -> eval(B) -> eval(C)
-    // patterns promote on their second sighting while one-shot misses avoid string comparisons and never pin
-    // transient source strings.
-    private int[]? _probationHashes;
-    private int _probationIndex;
+    // Two-touch promotion: one set of eight sightings, so nested eval(A) -> eval(B) -> eval(C) patterns promote on
+    // their second sighting while one-shot misses avoid string comparisons and never pin transient source strings.
+    private SightingTable? _sightings;
 
     private readonly struct CacheKey(string source, int hash, bool strictParse) : IEquatable<CacheKey>
     {
@@ -84,18 +83,18 @@ public sealed class EvalFunction : Function
         {
             hash = (hash * 397) ^ 1;
         }
-        return hash == 0 ? 1 : hash;
+        return hash;
     }
 
     private static int MixRetainsSourceText(int sourceHash, bool retainsSourceText)
-    {
-        if (!retainsSourceText)
-        {
-            return sourceHash;
-        }
-        var hash = (sourceHash * 397) ^ 2;
-        return hash == 0 ? 1 : hash;
-    }
+        => retainsSourceText ? (sourceHash * 397) ^ 2 : sourceHash;
+
+    /// <summary>
+    /// The set that the sightings of this source go into in the table all engines share, for a test that needs sources
+    /// sharing one.
+    /// </summary>
+    internal static int SharedSightingSet(string source, bool strictParse, bool retainsSourceText)
+        => SharedEvalCache.Sightings.SetOf(MixRetainsSourceText(ComputeSourceHash(source, strictParse), retainsSourceText));
 
     /// <summary>
     /// Engine-neutral, immutable parse and static-analysis artifact shared across engines
@@ -119,14 +118,16 @@ public sealed class EvalFunction : Function
     {
         private const int MaxEntries = 128;
         private const long MaxCachedCharacters = 512 * 1024;
-        private const int GlobalProbationCapacity = 64;
         private const int BloomWords = 8; // 512-bit (1 cache line) 2-hash Bloom filter
+
+        // Lock-free and fed with the precomputed hash, so distinct one-shot eval sources never rehash, never contend
+        // on a global lock, and never pin transient strings.
+        public static readonly SightingTable Sightings = new(setSize: 4, sets: 16);
 
         private static readonly Lock _gate = new();
         private static readonly ConcurrentDictionary<SharedKey, SharedEntry> _entries = new();
         private static readonly Queue<SharedKey> _evictionQueue = new();
         private static readonly ulong[] _presentBits = new ulong[BloomWords];
-        private static readonly int[] _probationHashes = new int[GlobalProbationCapacity];
         private static long _characters;
 
         private sealed class SharedEntry(SharedParsedEval value)
@@ -171,20 +172,6 @@ public sealed class EvalFunction : Function
             }
 
             parsed = null;
-            return false;
-        }
-
-        public static bool ObserveProbation(int hash)
-        {
-            // Lock-free direct-mapped hash table reusing the precomputed hash so distinct one-shot
-            // eval sources never rehash, never contend on a global lock, and never pin transient strings.
-            var slot = hash & (GlobalProbationCapacity - 1);
-            if (Volatile.Read(ref _probationHashes[slot]) == hash)
-            {
-                return true;
-            }
-
-            Volatile.Write(ref _probationHashes[slot], hash);
             return false;
         }
 
@@ -477,11 +464,12 @@ public sealed class EvalFunction : Function
 
                 if (cacheable)
                 {
-                    // Promote into the cache on the second sighting of the same source (either within
-                    // this engine's hash ring or across engines in the shared probation table), reusing
-                    // the hash computed above.
-                    var promote = ObserveLocalProbation(sourceHash)
-                        || (sharedEligible && SharedEvalCache.ObserveProbation(sharedHash));
+                    // Promote into the cache on the second sighting of the same source (either among this
+                    // engine's own sightings or among those all engines share), reusing the hash computed
+                    // above.
+                    var sightings = _sightings ??= new SightingTable(SightingsPerRealm);
+                    var promote = sightings.SeenBefore(sourceHash)
+                        || (sharedEligible && SharedEvalCache.Sightings.SeenBefore(sharedHash));
                     if (promote)
                     {
                         if (!analyzer._containsLoop)
@@ -809,29 +797,6 @@ public sealed class EvalFunction : Function
     private static void ResetSlots(Binding[] slots, Binding[] templates)
     {
         templates.AsSpan().CopyTo(slots);
-    }
-
-    private bool ObserveLocalProbation(int hash)
-    {
-        var hashes = _probationHashes;
-        if (hashes is not null)
-        {
-            for (var i = 0; i < hashes.Length; i++)
-            {
-                if (hashes[i] == hash)
-                {
-                    return true;
-                }
-            }
-        }
-        else
-        {
-            hashes = _probationHashes = new int[ProbationCapacity];
-        }
-
-        hashes[_probationIndex] = hash;
-        _probationIndex = (_probationIndex + 1) & (ProbationCapacity - 1);
-        return false;
     }
 
     /// <summary>
