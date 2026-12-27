@@ -168,7 +168,7 @@ public sealed class MemoryLimitConstraint : Constraint
         var usage = GetUsage(state);
         if (state.Exceeded || usage > _memoryLimit)
         {
-            var message = $"Script has allocated {usage} but is limited to {_memoryLimit}";
+            var message = DescribeExcess(usage);
             if (state.Exceeded)
             {
                 // A later check on an operation already over budget: the cycle was torn down the first
@@ -180,6 +180,8 @@ public sealed class MemoryLimitConstraint : Constraint
             Throw.MemoryLimitExceededException(message, Abort(message));
         }
     }
+
+    private string DescribeExcess(long usage) => $"Script has allocated {usage} but is limited to {_memoryLimit}";
 
     /// <summary>
     /// Tears down the evaluation cycle's transient asynchronous work, once. The teardown runs host code —
@@ -241,6 +243,13 @@ public sealed class MemoryLimitConstraint : Constraint
         }
 
         state.Captured = true;
+
+        // What the teardown itself registers still belongs to the cycle that is about to end.
+        if (state.Exceeded && !_aborting)
+        {
+            state.RegisteredAfterLimit = true;
+        }
+
         return state;
     }
 
@@ -380,7 +389,12 @@ public sealed class MemoryLimitConstraint : Constraint
         return new SegmentToken(Switched: true, previousState, previousDepth);
     }
 
-    internal void EndSegment(in SegmentToken token)
+    /// <param name="token">What <see cref="BeginSegment"/> returned.</param>
+    /// <param name="endsCall">
+    /// Whether a call or a pump of the host ends here, which fails when the operation is over the limit. False for a
+    /// part of one that ran on another thread: the failure of a callback goes to whoever called that.
+    /// </param>
+    internal void EndSegment(in SegmentToken token, bool endsCall = true)
     {
         if (!token.Switched)
         {
@@ -391,6 +405,16 @@ public sealed class MemoryLimitConstraint : Constraint
             return;
         }
 
+        if (_activeState is { RegisteredAfterLimit: true } exceeded)
+        {
+            EndCycleAgain(exceeded);
+        }
+
+        if (endsCall && _activeState is { Exceeded: true } failed)
+        {
+            failed.FailedItsCall = true;
+        }
+
         AccumulateActiveSegment();
         _activeState = token.PreviousState;
         _segmentDepth = token.PreviousDepth;
@@ -398,6 +422,26 @@ public sealed class MemoryLimitConstraint : Constraint
         {
             StartSegment();
         }
+    }
+
+    /// <summary>
+    /// Ends the cycle a second time, for an operation that registered work after the limit had ended the first one.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The limit is an exception, and an operation runs on for a moment when a host function that called back into
+    /// script keeps that exception to itself. What it registers then, such as the <c>Task</c> that this function
+    /// returns, joins the new cycle with a budget that is used up already. It would fail whichever later call its
+    /// completion meets.
+    /// </para>
+    /// <para>
+    /// The failure goes to the host with the next check, so what this teardown throws has nobody to go to.
+    /// </para>
+    /// </remarks>
+    private void EndCycleAgain(OperationState exceeded)
+    {
+        exceeded.RegisteredAfterLimit = false;
+        Abort(DescribeExcess(GetUsage(exceeded)));
     }
 
     private OperationState RentState()
@@ -412,6 +456,8 @@ public sealed class MemoryLimitConstraint : Constraint
         {
             state.AllocatedBytes = 0;
             state.Exceeded = false;
+            state.RegisteredAfterLimit = false;
+            state.FailedItsCall = false;
             state.Enabled = true;
         }
 
@@ -485,6 +531,12 @@ public sealed class MemoryLimitConstraint : Constraint
         internal bool Captured;
         internal volatile bool Enabled = true;
         internal bool Exceeded;
+
+        /// <summary>Whether it registered work that <see cref="EndSegment"/> has to end with it.</summary>
+        internal bool RegisteredAfterLimit;
+
+        /// <summary>Whether a call of the host has failed because the operation is over the limit.</summary>
+        internal bool FailedItsCall;
     }
 
     [StructLayout(LayoutKind.Auto)]

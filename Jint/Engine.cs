@@ -2,6 +2,7 @@
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using Jint.Collections;
 using Jint.Constraints;
@@ -573,7 +574,7 @@ public sealed partial class Engine : IDisposable
         {
             if (_hasMemorySegment)
             {
-                _engine._memoryLimitConstraint!.EndSegment(in _memorySegment);
+                _engine._memoryLimitConstraint!.EndSegment(in _memorySegment, endsCall: false);
             }
         }
     }
@@ -1214,7 +1215,7 @@ public sealed partial class Engine : IDisposable
         {
             if (_hasMemorySegment)
             {
-                _engine._memoryLimitConstraint!.EndSegment(in _memorySegment);
+                _engine._memoryLimitConstraint!.EndSegment(in _memorySegment, endsCall: false);
             }
 
             try
@@ -2863,6 +2864,7 @@ public sealed partial class Engine : IDisposable
     /// check fails again, with an open file handle each. Discarding them here is what makes the limit end
     /// the work rather than merely report on it, and the generation bump is the fence for the completions
     /// that are still in flight on other threads and for the reactions waiting on promises that are still pending.
+    /// The operation can still register work before it fails; <see cref="MemoryLimitConstraint"/> then calls this again.
     /// </para>
     /// <para>
     /// The teardown is best-effort: it runs host code (a worker host learning its connection ended, a host
@@ -3306,6 +3308,30 @@ public sealed partial class Engine : IDisposable
     }
 
     /// <summary>
+    /// Throws the constraint failure of a host <c>Task</c> into the wait or pump that comes to it, if the host has not
+    /// been told yet that the work around the task has ended. The failure may have ended the cycle of the task itself,
+    /// so it goes into the current one: it is all that a later wait for the task's promise is told.
+    /// </summary>
+    /// <remarks>
+    /// The host knows when the call that got the task failed with the limit, when a wait of its ended with the cycle,
+    /// and when it made a restore. The failure would only hit an unrelated call then. That is asked when the job runs
+    /// and not here, because a wait can still end in between.
+    /// </remarks>
+    /// <param name="failure">The failure.</param>
+    /// <param name="registration">What was captured when script got the promise of the task.</param>
+    internal void AddTaskFailureToEventLoop(ExceptionDispatchInfo failure, EventLoopRegistration registration)
+        => AddToEventLoop(
+            () =>
+            {
+                if (registration.MemoryState is not { FailedItsCall: true } && !_eventLoop.IsEndKnown(registration.Generation))
+                {
+                    failure.Throw();
+                }
+            },
+            EventLoopGeneration,
+            EventLoopJobKind.Task);
+
+    /// <summary>
     /// Enqueues a promise reaction job without allocating a closure: the (reaction, argument)
     /// pair is the job's state. See <see cref="EventLoopJob"/>. The job belongs to the cycle that registered the
     /// reaction rather than to the one settling the promise, so a reaction left over from an ended cycle is dropped
@@ -3413,7 +3439,8 @@ public sealed partial class Engine : IDisposable
         {
             _eventLoop.NextGeneration(new CycleEndReason(
                 "The engine has been retired",
-                static message => new InvalidOperationException(message)));
+                static message => new InvalidOperationException(message),
+                ByHost: true));
             _eventLoop.Signal();
         }
     }

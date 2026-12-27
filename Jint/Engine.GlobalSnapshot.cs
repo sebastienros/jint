@@ -664,7 +664,8 @@ public sealed class GlobalSnapshot
             // restored global surface must not be visible to the previous cycle's continuations either.
             engine.EventLoop.NextGeneration(new CycleEndReason(
                 "Engine.Advanced.RestoreGlobalSnapshot ended the evaluation cycle and its pending work",
-                static message => new InvalidOperationException(message)));
+                static message => new InvalidOperationException(message),
+                ByHost: true));
         }
     }
 

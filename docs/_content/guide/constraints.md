@@ -41,6 +41,9 @@ succeeded. Its timers, workers and module loads, and every `then` and `await` th
 waits for a promise at that moment, such as `EvaluateAsync`, fails with `MemoryLimitExceededException` too. Globals and
 functions stay, so the engine can take new calls, but a long-lived engine has to start its pending work again.
 
+The failed call leaves nothing behind either. When a `Task` that your function returned to it completes later, or you settle
+a promise from `RegisterPromise`, nothing happens, and no later call fails for it.
+
 The guard against stack overflow is on by default. It gives the script a `RangeError`, which it can catch.
 Keep it on when you set `MaxRecursionDepth`: that limit does not see a recursion through `eval` or through functions
 that are created again at each level.

@@ -113,7 +113,8 @@ public partial class Engine
         /// </para>
         /// <para>
         /// The job belongs to the evaluation cycle current when it was posted, so an
-        /// <see cref="AdvancedOperations.RestoreGlobalSnapshot"/> in between drops it; post again afterwards.
+        /// <see cref="AdvancedOperations.RestoreGlobalSnapshot"/> in between drops it, and so does a call that exceeds
+        /// <c>LimitMemory</c>; post again afterwards.
         /// Retirement also drops queued posts and refuses new ones permanently.
         /// <b><see cref="Engine.Dispose"/> is a barrier</b> — a post to a disposed engine is refused with
         /// <see cref="ObjectDisposedException"/>, so subscribe to <see cref="Engine.Disposed"/> or check
@@ -184,7 +185,9 @@ public partial class Engine
         /// <para>
         /// A promise registered before an <see cref="AdvancedOperations.RestoreGlobalSnapshot"/> is dropped
         /// when it settles rather than resuming into the restored globals; register one that must outlive a
-        /// restore after it. Retirement drops pending settlements and refuses new registrations permanently.
+        /// restore after it. The same goes for one from before a call exceeded <c>LimitMemory</c>, or from that call:
+        /// settling it does nothing, and the promise stays pending. Retirement drops pending settlements and refuses
+        /// new registrations permanently.
         /// </para>
         /// <para>
         /// This is a low-level primitive — the supported way for host code to hand script a promise it

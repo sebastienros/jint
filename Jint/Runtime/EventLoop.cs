@@ -25,7 +25,8 @@ internal readonly record struct EventLoopRegistration(
 /// </summary>
 /// <param name="Description">What ended it, as a sentence without its full stop.</param>
 /// <param name="CreateException">Makes the exception of the kind a host gets for that, with a given message.</param>
-internal sealed record CycleEndReason(string Description, Func<string, Exception> CreateException)
+/// <param name="ByHost">Whether the host asked for it, with a restore or by retiring the engine.</param>
+internal sealed record CycleEndReason(string Description, Func<string, Exception> CreateException, bool ByHost = false)
 {
     /// <summary>What a host call fails with that was waiting when the cycle ended.</summary>
     internal Exception EndedWait() => CreateException(Description + ", so this call stopped waiting.");
@@ -334,6 +335,9 @@ internal sealed record EventLoop
     private int _generation;
     private int _retired;
 
+    /// <summary>The generation up to which the host knows that the cycles before it have ended.</summary>
+    private int _endsKnownUpTo;
+
     /// <summary>What tells the waits of the current cycle that it ended. Made by the first of them.</summary>
     private CancellationTokenSource? _cycleEnd;
 
@@ -354,8 +358,19 @@ internal sealed record EventLoop
         // First, so that whoever sees the new generation sees why.
         LastCycleEnd = reason;
         Interlocked.Increment(ref _generation);
+        if (reason.ByHost)
+        {
+            _endsKnownUpTo = Generation;
+        }
+
         Interlocked.Exchange(ref _cycleEnd, null)?.Cancel();
     }
+
+    /// <summary>
+    /// Whether the host knows that the cycle <paramref name="generation"/> has ended: it ended it itself, or a wait of
+    /// its failed for that.
+    /// </summary>
+    internal bool IsEndKnown(int generation) => _endsKnownUpTo > generation;
 
     /// <summary>
     /// Fails a wait for a promise or a load once the cycle it began in has ended: the reactions, jobs and loads that
@@ -369,8 +384,14 @@ internal sealed record EventLoop
     {
         if (Generation != generation)
         {
-            throw LastCycleEnd!.EndedWait();
+            throw FailWait();
         }
+    }
+
+    private Exception FailWait()
+    {
+        _endsKnownUpTo = Generation;
+        return LastCycleEnd!.EndedWait();
     }
 
     /// <summary>
@@ -391,7 +412,7 @@ internal sealed record EventLoop
         {
             try
             {
-                end(wait, LastCycleEnd!.EndedWait());
+                end(wait, FailWait());
             }
             catch (Exception exception)
             {
