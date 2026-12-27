@@ -1,4 +1,5 @@
 using System.Globalization;
+using Jint.Extensions;
 using Jint.Native;
 using Jint.Native.Date;
 
@@ -238,7 +239,7 @@ public class DefaultTimeSystem : ITimeSystem
         return true;
     }
 
-    private static bool TryReadFraction(string date, ref int position, out int millisecond)
+    internal static bool TryReadFraction(string date, ref int position, out int millisecond)
     {
         millisecond = 0;
         var start = position;
@@ -362,18 +363,68 @@ public class DefaultTimeSystem : ITimeSystem
                && (date[5] - '0') * 10 + (date[6] - '0') is < 1 or > 12;
     }
 
-    private static string RemoveZoneNameBeforeOffset(string date)
+    /// <summary>
+    /// Reads the offset that follows "GMT", "UTC" or a time, where V8 reads one too, and puts "+0000" in the place of the
+    /// zone. .NET knows no offset after a zone name and none of more than 14 hours, and MimeKit ignores what it does not know.
+    /// </summary>
+    private static string TakeOffset(string date, out int offsetMinutes)
     {
+        offsetMinutes = 0;
+
         var sign = date.LastIndexOfAny(['+', '-']);
-        if (sign < 3 || sign + 1 >= date.Length || !char.IsDigit(date[sign + 1]))
+        var end = sign + 1;
+        if (sign < 0 || !TryReadOffset(date, ref end, out var minutes))
         {
             return date;
         }
 
-        var name = date.AsSpan(sign - 3, 3);
-        return name.Equals("GMT".AsSpan(), StringComparison.OrdinalIgnoreCase) || name.Equals("UTC".AsSpan(), StringComparison.OrdinalIgnoreCase)
-            ? date.Remove(sign - 3, 3)
-            : date;
+        var before = date.AsSpan(0, sign).TrimEnd();
+        if (EndsWith(before, "GMT") || EndsWith(before, "UTC"))
+        {
+            before = before.Slice(0, before.Length - 3);
+        }
+        else if (!EndsWith(before, "AM") && !EndsWith(before, "PM") && !EndsWith(before.TrimEnd("0123456789.".AsSpan()), ":"))
+        {
+            return date;
+        }
+
+        offsetMinutes = date[sign] == '-' ? -minutes : minutes;
+        return $"{before.ToString()} +0000{date.Substring(end)}";
+
+        static bool EndsWith(ReadOnlySpan<char> text, string word) => text.EndsWith(word.AsSpan(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Reads <c>h</c>, <c>hh</c>, <c>hmm</c>, <c>hhmm</c>, <c>h:mm</c> or <c>hh:mm</c> up to white space or the end.
+    /// </summary>
+    private static bool TryReadOffset(string date, ref int position, out int minutes)
+    {
+        minutes = 0;
+
+        var length = 0;
+        while (position + length < date.Length && date[position + length] is >= '0' and <= '9')
+        {
+            length++;
+        }
+
+        if (length is < 1 or > 4 || !TryReadDigits(date, ref position, length, out var hour))
+        {
+            return false;
+        }
+
+        var minute = 0;
+        if (length > 2)
+        {
+            minute = hour % 100;
+            hour /= 100;
+        }
+        else if (TryReadChar(date, ref position, ':') && !TryReadDigits(date, ref position, 2, out minute))
+        {
+            return false;
+        }
+
+        minutes = hour * 60 + minute;
+        return hour < 24 && minute < 60 && (position == date.Length || date[position].IsJsWhiteSpace());
     }
 
     private bool TryParseThroughDateTime(string date, out long epochMilliseconds)
@@ -388,6 +439,7 @@ public class DefaultTimeSystem : ITimeSystem
         }
 
         date = date.Trim();
+        var offsetMinutes = 0;
 
         if (!DateTime.TryParseExact(date, _defaultFormats, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var result))
         {
@@ -398,8 +450,7 @@ public class DefaultTimeSystem : ITimeSystem
                     return false;
                 }
 
-                // "GMT+0530" means "+0530". Left in place, neither DateTime nor MimeKit reads the offset.
-                date = RemoveZoneNameBeforeOffset(date);
+                date = TakeOffset(date, out offsetMinutes);
 
                 if (!DateTime.TryParse(date, _parsingCulture, DateTimeStyles.AdjustToUniversal, out result))
                 {
@@ -421,6 +472,7 @@ public class DefaultTimeSystem : ITimeSystem
                                 epochMilliseconds--;
                             }
 
+                            epochMilliseconds -= offsetMinutes * 60_000L;
                             return true;
                         }
 
@@ -452,7 +504,7 @@ public class DefaultTimeSystem : ITimeSystem
             datePresentation -= this.GetUtcOffsetOfLocalTime(datePresentation.Value).TotalMilliseconds;
         }
 
-        epochMilliseconds = datePresentation.Value;
+        epochMilliseconds = datePresentation.Value - offsetMinutes * 60_000L;
         return true;
     }
 
