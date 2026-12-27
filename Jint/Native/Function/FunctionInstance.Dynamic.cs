@@ -155,7 +155,7 @@ public partial class Function
                 if (cacheable)
                 {
                     // Promote into the cache only on the second sighting of the same source.
-                    if (cacheKey.Equals(_realm._dynamicFunctionProbationKey))
+                    if (cacheKey.Equals(_realm._dynamicFunctionProbationKey) && script.CanServeLaterEvaluations(functionExpression))
                     {
                         cache = _realm._dynamicFunctionCache ??= new Dictionary<DynamicFunctionCacheKey, DynamicFunctionCacheEntry>();
                         if (cache.Count >= DynamicFunctionCacheCapacity)

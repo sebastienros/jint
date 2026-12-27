@@ -654,6 +654,40 @@ public static class AstExtensions
         validator.Visit(script);
     }
 
+    /// <summary>
+    /// Whether later evaluations of <paramref name="source"/> may run the tree this one was parsed into, for
+    /// <c>eval</c> and <c>new Function</c>, which the specification has parse on every call. A tagged template forbids
+    /// it: its template object belongs to its Parse Node (https://tc39.es/ecma262/#sec-gettemplateobject), so with one
+    /// tree script would get one object from evaluations that each have their own.
+    /// </summary>
+    internal static bool CanServeLaterEvaluations(this Program program, string source)
+    {
+        // No template without a backtick, which spares most sources the walk.
+        if (!source.Contains('`'))
+        {
+            return true;
+        }
+
+        // A stack of its own, so that a deeply nested source cannot fail here.
+        var pending = new Stack<Node>();
+        pending.Push(program);
+        while (pending.Count > 0)
+        {
+            var node = pending.Pop();
+            if (node.Type == NodeType.TaggedTemplateExpression)
+            {
+                return false;
+            }
+
+            foreach (var child in node.ChildNodes)
+            {
+                pending.Push(child);
+            }
+        }
+
+        return true;
+    }
+
     internal static DisposeHint GetDisposeHint(this VariableDeclarationKind statement)
     {
         return statement switch
