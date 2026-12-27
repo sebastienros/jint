@@ -48,6 +48,17 @@ namespace Jint.Benchmark;
 /// (<c>GetCalleeForCall</c>) and reads a data property rather than invoking an accessor. Both lanes share the
 /// cache fields, so the pair is what proves the second one was not left behind.
 /// </description></item>
+/// <item><description>
+/// <see cref="ManyInstanceMethodCall"/> / <see cref="ManyInstanceGetterRead"/> / <see cref="ManyInstanceAbsentRead"/>
+/// — the direct-prototype and absent-name reads again, over 1,000 instances of <c>Leaf</c> in an array, so the
+/// receiver changes on every iteration while its class and its layout stay the same. <b>Their comparison is the
+/// <c>SingleInstance…Indexed</c> twin of each</b>, which runs the identical script over an array that holds one
+/// instance 1,000 times: the only difference is whether the receiver changes.
+/// </description></item>
+/// <item><description>
+/// <see cref="BuiltinReceiverMethodCall"/> — the changing receiver without a class of the script's own:
+/// <c>Map.prototype.get</c> called on 100 maps in turn.
+/// </description></item>
 /// </list>
 ///
 /// <para>
@@ -99,12 +110,46 @@ public class PrototypeChainReadBenchmark
         var leaf = new Leaf();
         """;
 
+    private const int InstanceCount = 1000;
+
+    /// <summary>
+    /// Fills <c>items</c> with <see cref="InstanceCount"/> receivers. The instances built first are thrown away:
+    /// a constructor gives its first few objects a property dictionary and only later ones a shared layout, and
+    /// these rows need every receiver to have the same layout.
+    /// </summary>
+    private const string InstanceWarmup = "for (var w = 0; w < 32; w++) new Leaf();";
+
+    private static readonly string ManyInstances = $$"""
+        {{InstanceWarmup}}
+        var items = [];
+        for (var n = 0; n < {{InstanceCount}}; n++) items.push(new Leaf());
+        """;
+
+    private static readonly string OneInstance = $$"""
+        {{InstanceWarmup}}
+        var items = [];
+        var single = new Leaf();
+        for (var n = 0; n < {{InstanceCount}}; n++) items.push(single);
+        """;
+
+    private const string Maps = """
+        var maps = [];
+        for (var n = 0; n < 100; n++) maps.push(new Map([['key', 1]]));
+        """;
+
     private IsolatedScript _ownRead;
     private IsolatedScript _directGetterRead;
     private IsolatedScript _rootGetterRead;
     private IsolatedScript _absentRead;
     private IsolatedScript _directMethodCall;
     private IsolatedScript _rootMethodCall;
+    private IsolatedScript _manyMethodCall;
+    private IsolatedScript _manyGetterRead;
+    private IsolatedScript _manyAbsentRead;
+    private IsolatedScript _singleMethodCallIndexed;
+    private IsolatedScript _singleGetterReadIndexed;
+    private IsolatedScript _singleAbsentReadIndexed;
+    private IsolatedScript _builtinMethodCall;
 
     [GlobalSetup]
     public void GlobalSetup()
@@ -115,7 +160,55 @@ public class PrototypeChainReadBenchmark
         _absentRead = Loop("obj.absentAttribute");
         _directMethodCall = Loop("obj.leafOperation()");
         _rootMethodCall = Loop("obj.rootOperation()");
+
+        _manyMethodCall = IndexedLoop(ManyInstances, "items[i].leafOperation()", "total !== iterations");
+        _manyGetterRead = IndexedLoop(ManyInstances, "items[i].leafAttribute", "total !== iterations");
+        _manyAbsentRead = IndexedLoop(ManyInstances, "items[i].absentAttribute", "total === total");
+        _singleMethodCallIndexed = IndexedLoop(OneInstance, "items[i].leafOperation()", "total !== iterations");
+        _singleGetterReadIndexed = IndexedLoop(OneInstance, "items[i].leafAttribute", "total !== iterations");
+        _singleAbsentReadIndexed = IndexedLoop(OneInstance, "items[i].absentAttribute", "total === total");
+
+        _builtinMethodCall = IsolatedScript.Warm(
+            $$"""
+            (function (maps, key) {
+              var total = 0;
+              for (var i = 0; i < {{LoopIterations}}; i++) {
+                total += maps[i % 100].get(key);
+              }
+              if (total !== {{LoopIterations}}) throw new Error('unexpected total ' + total);
+              return total;
+            })(maps, 'key')
+            """,
+            static () => CreateEngine(Maps));
     }
+
+    private static Engine CreateEngine(string fixture)
+    {
+        var engine = new Engine();
+        engine.Execute(fixture);
+        return engine;
+    }
+
+    /// <summary>
+    /// <see cref="Loop"/> for a receiver that comes out of the array <c>items</c>: the same number of reads, in
+    /// passes over the array, and a check of the total. <paramref name="wrong"/> is the condition of a wrong
+    /// total; an absent name accumulates <c>NaN</c>, the one value that differs from itself.
+    /// </summary>
+    private static IsolatedScript IndexedLoop(string instances, string read, string wrong) => IsolatedScript.Warm(
+        $$"""
+        (function (items) {
+          var iterations = {{LoopIterations}};
+          var total = 0;
+          for (var pass = 0; pass < {{LoopIterations / InstanceCount}}; pass++) {
+            for (var i = 0; i < {{InstanceCount}}; i++) {
+              total += {{read}};
+            }
+          }
+          if ({{wrong}}) throw new Error('unexpected total ' + total);
+          return total;
+        })(items)
+        """,
+        () => CreateEngine(Hierarchy + "\n" + instances));
 
     /// <summary>
     /// One row's script and its private engine: the shared hierarchy, then a loop whose body is nothing but
@@ -133,12 +226,7 @@ public class PrototypeChainReadBenchmark
               return total;
             })(leaf)
             """),
-        static () =>
-        {
-            var engine = new Engine();
-            engine.Execute(Hierarchy);
-            return engine;
-        });
+        static () => CreateEngine(Hierarchy));
 
     /// <summary>
     /// Each row owns an <see cref="Engine"/>, and an engine is <see cref="IDisposable"/>. BenchmarkDotNet runs
@@ -154,6 +242,13 @@ public class PrototypeChainReadBenchmark
         _absentRead.Engine.Dispose();
         _directMethodCall.Engine.Dispose();
         _rootMethodCall.Engine.Dispose();
+        _manyMethodCall.Engine.Dispose();
+        _manyGetterRead.Engine.Dispose();
+        _manyAbsentRead.Engine.Dispose();
+        _singleMethodCallIndexed.Engine.Dispose();
+        _singleGetterReadIndexed.Engine.Dispose();
+        _singleAbsentReadIndexed.Engine.Dispose();
+        _builtinMethodCall.Engine.Dispose();
     }
 
     /// <summary>The floor: an own-property read, resolved in the receiver's own shape slot.</summary>
@@ -179,4 +274,32 @@ public class PrototypeChainReadBenchmark
     /// <summary>The subject for the call lane: the same method, four links up.</summary>
     [Benchmark]
     public JsValue RootPrototypeMethodCall() => _rootMethodCall.Run();
+
+    /// <summary>The subject: a method one link up, on a different instance each time.</summary>
+    [Benchmark]
+    public JsValue ManyInstanceMethodCall() => _manyMethodCall.Run();
+
+    /// <summary>The subject: a getter one link up, on a different instance each time.</summary>
+    [Benchmark]
+    public JsValue ManyInstanceGetterRead() => _manyGetterRead.Run();
+
+    /// <summary>The subject: a name nowhere on the chain, on a different instance each time.</summary>
+    [Benchmark]
+    public JsValue ManyInstanceAbsentRead() => _manyAbsentRead.Run();
+
+    /// <summary>The comparison for <see cref="ManyInstanceMethodCall"/>: the same script, one instance.</summary>
+    [Benchmark]
+    public JsValue SingleInstanceMethodCallIndexed() => _singleMethodCallIndexed.Run();
+
+    /// <summary>The comparison for <see cref="ManyInstanceGetterRead"/>: the same script, one instance.</summary>
+    [Benchmark]
+    public JsValue SingleInstanceGetterReadIndexed() => _singleGetterReadIndexed.Run();
+
+    /// <summary>The comparison for <see cref="ManyInstanceAbsentRead"/>: the same script, one instance.</summary>
+    [Benchmark]
+    public JsValue SingleInstanceAbsentReadIndexed() => _singleAbsentReadIndexed.Run();
+
+    /// <summary>The changing receiver with a built-in prototype: <c>get</c> on 100 maps in turn.</summary>
+    [Benchmark]
+    public JsValue BuiltinReceiverMethodCall() => _builtinMethodCall.Run();
 }

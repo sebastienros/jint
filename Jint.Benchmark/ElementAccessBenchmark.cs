@@ -19,6 +19,9 @@ namespace Jint.Benchmark;
 /// per-call-site state. The rows still measure warm indexed access, and engine construction and warm-up
 /// stay in <c>[GlobalSetup]</c>, outside the measurement. <b>Numbers from this class are not comparable to
 /// any published before the harness changed.</b></para>
+///
+/// <para><see cref="StringIndexRead"/> and <see cref="CharAtRead"/> read the characters of a string instead, by
+/// index and by method. They run the same loop, so they are to be compared with each other.</para>
 /// </summary>
 [MemoryDiagnoser]
 [HideColumns("Error", "Gen0", "Gen1", "Gen2")]
@@ -29,6 +32,8 @@ public class ElementAccessBenchmark
     private IsolatedScript _readModifyWrite;
     private IsolatedScript _chainedRead;
     private IsolatedScript _appendWrite;
+    private IsolatedScript _stringIndexRead;
+    private IsolatedScript _charAtRead;
 
     private static Engine CreateEngine() => new(static options => options.Strict = true);
 
@@ -73,7 +78,22 @@ public class ElementAccessBenchmark
             }
             sink;
             """, strict: true), CreateEngine);
+
+        _stringIndexRead = CountCharacters("s[i]");
+        _charAtRead = CountCharacters("s.charAt(i)");
     }
+
+    /// <summary>Counts one letter in a string of 1,000 characters, 20 times over.</summary>
+    private static IsolatedScript CountCharacters(string read) => IsolatedScript.Warm(Engine.PrepareScript($$"""
+        (function (s) {
+            var n = 0;
+            for (var pass = 0; pass < 20; pass++) {
+                for (var i = 0; i < 1000; i++) { if ({{read}} === 'a') n++; }
+            }
+            if (n !== 2000) throw new Error('unexpected count ' + n);
+            return n;
+        })('abcdefghij'.repeat(100));
+        """, strict: true), CreateEngine);
 
     [Benchmark]
     public JsValue Read() => _read.Run();
@@ -89,4 +109,10 @@ public class ElementAccessBenchmark
 
     [Benchmark]
     public JsValue AppendWrite() => _appendWrite.Run();
+
+    [Benchmark]
+    public JsValue StringIndexRead() => _stringIndexRead.Run();
+
+    [Benchmark]
+    public JsValue CharAtRead() => _charAtRead.Run();
 }

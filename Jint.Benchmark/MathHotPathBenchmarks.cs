@@ -32,6 +32,7 @@ public class MathHotPathBenchmarks
     private IsolatedScript _max2;
     private IsolatedScript _absInLoop;
     private IsolatedScript _maxInLoop;
+    private IsolatedScript _sqrtOfSum;
 
     [GlobalSetup]
     public void GlobalSetup()
@@ -44,6 +45,21 @@ public class MathHotPathBenchmarks
         // Tight-loop variants: amortises script-eval cost, isolates dispatch + body.
         _absInLoop = IsolatedScript.Warm("var s = 0; for (var i = 0; i < 1000; i++) s += Math.abs(i - 500); s");
         _maxInLoop = IsolatedScript.Warm("var s = 0; for (var i = 0; i < 1000; i++) s += Math.max(i, 500); s");
+
+        // The distance formula on locals that are never whole numbers. dx : dy is 3 : 4, so every root is
+        // exactly 1.25 * dy and the sum can be compared without a tolerance.
+        _sqrtOfSum = IsolatedScript.Warm("""
+            (function () {
+                var s = 0;
+                for (var i = 0; i < 1000; i++) {
+                    var dy = i + 0.5;
+                    var dx = dy * 0.75;
+                    s += Math.sqrt(dx * dx + dy * dy);
+                }
+                if (s !== 625000) throw new Error('unexpected sum ' + s);
+                return s;
+            })();
+            """);
     }
 
     [Benchmark] public JsValue Warm_Abs() => _abs.Run();
@@ -56,4 +72,7 @@ public class MathHotPathBenchmarks
 
     [Benchmark(OperationsPerInvoke = OperationsPerInvoke)]
     public JsValue Warm_MaxTightLoop() => _maxInLoop.Run();
+
+    [Benchmark(OperationsPerInvoke = OperationsPerInvoke)]
+    public JsValue SqrtOfSum() => _sqrtOfSum.Run();
 }
