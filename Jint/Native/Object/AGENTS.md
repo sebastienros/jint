@@ -54,6 +54,9 @@ disagreement. The remarks on that class say how a host switches it on.
   both.
 - **Every object in a cached prototype chain has to show changes of its own properties in its version.** Ask
   `VersionWitnessesOwnProperty` for the holder and for each object between.
+- **A type inside Jint that overrides `GetOwnProperty` says how the caches learn of its names.** The internal constructor sets no
+  flag, and then the version counts as proof. For names that live elsewhere, use the `protected` constructor or
+  `SetPropertyAccessSemantics`; for names in a field, move the version in `SetOwnProperty`. `OwnPropertyOverrideTests` has the list.
 - **A shape does not say what the prototype is.** `setPrototypeOf` keeps the shape and moves no version, so a cache that compares
   shapes also compares the prototype when its answer depends on it. `PrototypeChangeShapeTests` covers what exists.
 - **Walk a prototype chain in a loop.** Script decides its length. Hand over to the first object with an algorithm of its own, and

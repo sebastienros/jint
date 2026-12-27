@@ -1,0 +1,171 @@
+#nullable enable
+
+using System.Reflection;
+using Jint.Native;
+using Jint.Native.Object;
+
+namespace Jint.Tests.Browser.Dom;
+
+using Browser = global::Jint.Browser.Browser;
+
+/// <summary>
+/// Reads of names that the document supplies: the controls of a form, the options of a select, the attributes of an
+/// element, the elements a window names. A change of the document adds or removes such a name without a write that the
+/// engine sees, so a site that has read an inherited member of that name has to notice by itself.
+/// https://webidl.spec.whatwg.org/#legacy-platform-object-getownproperty
+/// </summary>
+public sealed class DocumentNameReadCacheTests
+{
+    private const string Form = "const form = document.getElementById('f'); const i = document.getElementById('i') ?? document.createElement('input');";
+    private const string Select = "const select = document.getElementById('s'); const o = document.createElement('option');";
+    private const string Div = "const div = document.getElementById('d');";
+
+    // A form is [LegacyOverrideBuiltIns]: its names hide the members of its prototypes.
+    [TestCase("<form id=f></form>", Form + "const target = form;", "submit",
+        "i.name = 'submit'; form.append(i);", "i", TestName = "A control named like a method is appended")]
+    [TestCase("<form id=f><input id=i name=other></form>", Form + "const target = form;", "reset",
+        "i.name = 'reset';", "i", TestName = "A control is renamed to a method")]
+    [TestCase("<form id=f><input id=i name=other></form>", Form + "const target = form;", "elements",
+        "i.id = 'elements';", "i", TestName = "A control gets the id of an attribute of the form")]
+    [TestCase("<form id=f></form><input id=i name=submit>", Form + "const target = form;", "submit",
+        "i.setAttribute('form', 'f');", "i", TestName = "A control outside the form is associated with it")]
+    [TestCase("<form id=f><img id=i></form>", Form + "const target = form;", "submit",
+        "i.name = 'submit';", "i", TestName = "An image gets the name of a method")]
+    [TestCase("<form id=f><x-late name=submit></x-late></form>", Form + "const target = form;", "submit",
+        "customElements.define('x-late', class extends HTMLElement { static formAssociated = true; });", "form.firstElementChild",
+        TestName = "A custom element becomes a control without a change of the tree")]
+    [TestCase("<form id=f></form>", Form + "HTMLFormElement.prototype[0] = 'inherited'; const target = form;", "0",
+        "form.append(i);", "i", TestName = "A form gets its first control")]
+    [TestCase("<form id=f><input id=i name=submit></form>", Form + "const target = form;", "submit",
+        "i.remove();", "HTMLFormElement.prototype.submit", TestName = "A control named like a method is removed")]
+    [TestCase("<select id=s></select>", Select + "HTMLSelectElement.prototype[0] = 'inherited'; const target = select;", "0",
+        "select.append(o);", "o", TestName = "A select gets its first option")]
+
+    // The same objects as the prototype of another one, where nothing asks them again before the cache answers.
+    [TestCase("<form id=f></form>", Form + "const target = Object.create(form);", "submit",
+        "i.name = 'submit'; form.append(i);", "i", TestName = "A form in the chain gets a control named like a method")]
+    [TestCase("<form id=f><input id=i name=late></form>", Form + "const target = Object.create(form);", "late",
+        "i.remove();", "undefined", TestName = "A form in the chain loses a control")]
+    [TestCase("<form id=f><input id=i name=late><input id=j></form>", Form + "const target = Object.create(form);", "late",
+        "i.name = 'other'; document.getElementById('j').name = 'late';", "document.getElementById('j')",
+        TestName = "A form in the chain answers another control")]
+    [TestCase("<select id=s><option>a</select>", Select + "const target = Object.create(select);", "0",
+        "select.prepend(o);", "o", TestName = "A select in the chain gets another first option")]
+
+    // Collections, maps and the window derive from a shape that the engine asks on every read.
+    [TestCase("<div id=d></div>", Div + "const target = div.dataset;", "toString",
+        "div.setAttribute('data-to-string', 'late');", "'late'", TestName = "A dataset gets the name of a method")]
+    [TestCase("<div id=d data-late=one></div>", Div + "const target = Object.create(div.dataset);", "late",
+        "div.setAttribute('data-late', 'two');", "'two'", TestName = "A dataset in the chain changes")]
+    [TestCase("<div id=d late=one></div>", Div + "const target = Object.create(div.attributes);", "late",
+        "div.removeAttribute('late');", "undefined", TestName = "An attribute map in the chain loses a name")]
+    [TestCase("<div id=d></div>", Div + "const target = Object.create(document.getElementsByTagName('p'));", "late",
+        "const p = document.createElement('p'); p.id = 'late'; div.append(p);", "p", TestName = "A collection in the chain gets a name")]
+    [TestCase("<div id=d class='one'></div>", Div + "const target = Object.create(div.classList);", "0",
+        "div.className = 'two';", "'two'", TestName = "A token list in the chain changes")]
+    [TestCase("<div id=d style='color: red'></div>", Div + "const target = Object.create(div.style);", "0",
+        "div.style.cssText = 'width: 1px';", "'width'", TestName = "A style declaration in the chain changes")]
+    [TestCase("<div id=d></div>", Div + "const target = Object.create(window);", "late",
+        "div.id = 'late';", "div", TestName = "A window in the chain names an element")]
+    [TestCase("<div id=late></div>", "const div = document.getElementById('late'); const target = Object.create(window);", "late",
+        "div.remove();", "undefined", TestName = "A window in the chain names an element no longer")]
+    public async Task AWarmedReadSeesTheChange(string html, string setup, string name, string change, string expected)
+    {
+        await using var browser = new Browser();
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync("<!doctype html><body>" + html);
+
+        // Each cache belongs to one place in the source, so the reads before and after the change share a function.
+        var problems = await page.EvaluateAsync<string>($$"""
+            (() => {
+                {{setup}}
+                const read = () => target['{{name}}'];
+                let warm;
+                for (let n = 0; n < 4; n++) warm = read();
+                {{change}}
+                const after = read();
+                const expected = {{expected}};
+                const problems = [];
+                if (warm === expected) problems.push('the change changes nothing');
+                if (after !== expected) problems.push('the warmed read answers ' + (after === warm ? 'what it answered before' : typeof after));
+                if (Reflect.get(target, '{{name}}') !== expected) problems.push('an uncached read differs');
+                return problems.join(', ');
+            })()
+            """);
+
+        problems.Should().BeEmpty();
+        page.Errors.Should().BeEmpty();
+    }
+
+    [Test]
+    public async Task AWarmedCallOfAFormMethodSeesTheControlThatHidesIt()
+    {
+        await using var browser = new Browser();
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync("<!doctype html><form id=f></form>");
+
+        (await page.EvaluateAsync<string>("""
+            (() => {
+                const form = document.getElementById('f');
+                const call = () => { try { return String(form.checkValidity()); } catch (e) { return e.name; } };
+                const seen = [call(), call(), call()];
+                const input = document.createElement('input');
+                input.name = 'checkValidity';
+                form.append(input);
+                seen.push(call());
+                input.remove();
+                seen.push(call());
+                return seen.join(',');
+            })()
+            """)).Should().Be("true,true,true,TypeError,true");
+    }
+
+    /// <summary>
+    /// The form answers a new list for each read of a name that several controls share, so two reads of it are never the
+    /// same object. https://html.spec.whatwg.org/multipage/forms.html#dom-form-nameditem
+    /// </summary>
+    [Test]
+    public async Task ANameThatSeveralControlsShareIsAnsweredOnEveryRead()
+    {
+        await using var browser = new Browser();
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync("<!doctype html><form id=f><input type=radio name=g id=a><input type=radio name=g id=b></form>");
+
+        (await page.EvaluateAsync<string>("""
+            (() => {
+                const form = document.getElementById('f');
+                const read = () => form.g;
+                const seen = [];
+                for (let n = 0; n < 3; n++) seen.push(read() instanceof RadioNodeList && read().length);
+                document.getElementById('a').remove();
+                seen.push(read() === document.getElementById('b'));
+                return seen.join(',');
+            })()
+            """)).Should().Be("2,2,2,true");
+    }
+
+    /// <summary>
+    /// A wrapper that answers names of its own has to tell the member caches, which otherwise take its version as proof
+    /// that no name has appeared. A new override fails here until somebody has decided how it tells them.
+    /// </summary>
+    [Test]
+    public void EveryWrapperThatAnswersNamesOfItsOwnIsClassified()
+    {
+        var overriders = typeof(Browser).Assembly.GetTypes()
+            .Where(t => typeof(ObjectInstance).IsAssignableFrom(t))
+            .Where(t => t.GetMethod(
+                nameof(ObjectInstance.GetOwnProperty),
+                BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly,
+                binder: null,
+                [typeof(JsValue)],
+                modifiers: null) is not null)
+            .Select(t => t.FullName!)
+            .Order(StringComparer.Ordinal);
+
+        overriders.Should().Equal(
+            // Declares PropertyAccessSemantics.Ordinary, so it is asked on every read.
+            "Jint.Browser.Dom.Collections.DomIndexedNodeObject",
+            // Overrides Get, so the engine derives Exotic and caches nothing.
+            "Jint.Browser.Runtime.CrossPageObject");
+    }
+}

@@ -193,7 +193,11 @@ public sealed class JsRegExp : ObjectInstance
     {
         if (PropertyLastIndex.Equals(property))
         {
+            // The slot is own-property storage that the base store's version bump never sees, as in
+            // Function.SetOwnProperty. It is created once per regexp and then written in place (SetLastIndex, and
+            // [[Set]] of a writable property), so matching does not come here.
             _lastIndexDescriptor = desc;
+            unchecked { _propertiesVersion++; }
             return;
         }
 

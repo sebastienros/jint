@@ -50,8 +50,11 @@ internal sealed class JsStorage : ObjectInstance
 
     private readonly Realm _realm;
 
+    // The constructor that derives the read semantics from the type, as for an object of a host: the stored keys are own
+    // properties that no version of the engine witnesses, so the member caches ask this object on every read and refuse
+    // it as a link of a cached prototype chain.
     internal JsStorage(Engine engine, Realm realm, StorageProvider provider, ObjectInstance prototype)
-        : base(engine, ObjectClass.Object)
+        : base(engine)
     {
         _realm = realm;
         Provider = provider;

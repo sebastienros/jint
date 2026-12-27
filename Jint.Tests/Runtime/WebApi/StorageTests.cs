@@ -577,6 +577,80 @@ public class StorageTests
         exception.Message.Should().Be("the database is on fire");
     }
 
+    /// <summary>
+    /// The stored keys are own properties that the engine does not store, so an object that inherits from a storage
+    /// object has to ask it again on every read.
+    /// </summary>
+    [TestCase("localStorage")]
+    [TestCase("sessionStorage")]
+    public void AWarmedReadThroughAnInheritingObjectSeesWhatIsStoredNow(string storage)
+    {
+        StorageEngine().Evaluate($$"""
+            (() => {
+                const inheriting = Object.create({{storage}});
+                const read = () => String(inheriting.late);
+                const seen = [read(), read()];
+                {{storage}}.setItem('late', 'one');
+                seen.push(read(), read());
+                {{storage}}.late = 'two';
+                seen.push(read(), read());
+                {{storage}}.removeItem('late');
+                seen.push(read(), read());
+                {{storage}}.setItem('late', 'three');
+                seen.push(read());
+                {{storage}}.clear();
+                seen.push(read());
+                return seen.join(',');
+            })()
+            """).AsString().Should().Be("undefined,undefined,one,one,two,two,undefined,undefined,three,undefined");
+    }
+
+    [Test]
+    public void AWarmedReadThroughAnInheritingObjectSeesWhatTheHostStored()
+    {
+        var provider = new InMemoryStorageProvider();
+        provider.SetItem("late", "one");
+        var engine = StorageEngine(provider);
+        engine.SetValue("store", new Action<string>(value => provider.SetItem("late", value)));
+
+        engine.Evaluate("""
+            (() => {
+                const inheriting = Object.create(localStorage);
+                const read = () => inheriting.late;
+                const seen = [read(), read()];
+                store('two');
+                seen.push(read(), read());
+                return seen.join(',');
+            })()
+            """).AsString().Should().Be("one,one,two,two");
+    }
+
+    /// <summary>
+    /// The storage object itself: a name that a prototype has hides the stored key, and a stored key shows once the
+    /// prototype has lost the name. https://webidl.spec.whatwg.org/#dfn-named-property-visibility
+    /// </summary>
+    [TestCase("localStorage")]
+    [TestCase("sessionStorage")]
+    public void AWarmedReadOfTheStorageObjectFollowsTheVisibilityOfTheKey(string storage)
+    {
+        StorageEngine().Evaluate($$"""
+            (() => {
+                Object.prototype.late = 'inherited';
+                const read = () => String({{storage}}.late);
+                const seen = [read(), read()];
+                {{storage}}.setItem('late', 'one');
+                seen.push(read(), read());
+                delete Object.prototype.late;
+                seen.push(read(), read());
+                {{storage}}.setItem('late', 'two');
+                seen.push(read(), read());
+                {{storage}}.removeItem('late');
+                seen.push(read(), read());
+                return seen.join(',');
+            })()
+            """).AsString().Should().Be("inherited,inherited,inherited,inherited,one,one,two,two,undefined,undefined");
+    }
+
     private sealed class RecordingStorageProvider : StorageProvider
     {
         private readonly InMemoryStorageProvider _inner = new();
