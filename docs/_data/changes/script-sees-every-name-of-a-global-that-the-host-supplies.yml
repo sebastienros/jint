@@ -1,0 +1,4 @@
+page: host-objects
+kind: fix
+title: "Script sees every name of a global that the host supplies"
+refs: [5160]

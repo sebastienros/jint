@@ -134,7 +134,7 @@ internal sealed class GlobalEnvironment : Environment
         value = default;
 
         // normal case is to find: script-created globals live in the (hybrid) dictionary,
-        // shape slots serve the built-ins until something deopts the global
+        // shape slots serve the built-ins until something deopts the global, and a host's global can be in shape mode
         if (_global._properties is not null
             && _global._properties.TryGetValue(name.Key, out var property)
             && property is not null
@@ -144,7 +144,7 @@ internal sealed class GlobalEnvironment : Environment
             return true;
         }
 
-        if ((_global._type & InternalTypes.BuiltinShapeMode) != InternalTypes.Empty)
+        if ((_global._type & (InternalTypes.BuiltinShapeMode | InternalTypes.ShapeMode)) != InternalTypes.Empty)
         {
             var shaped = _global.GetOwnProperty(name.Value);
             if (shaped != PropertyDescriptor.Undefined)

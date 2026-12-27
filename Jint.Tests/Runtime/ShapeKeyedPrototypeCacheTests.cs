@@ -473,6 +473,30 @@ public class ShapeKeyedPrototypeCacheTests
     }
 
     /// <summary>
+    /// <c>first</c> is a property of the host's global before a script runs. Its name reads it, whether the property is
+    /// in a dictionary or in a layout, and a <c>var</c> of that name leaves its value alone.
+    /// </summary>
+    [TestCase("first", "1")]
+    [TestCase("typeof first", "number")]
+    [TestCase("(function () { return first; })()", "1")]
+    [TestCase("var first; first", "1")]
+    [TestCase("var first; var first; first", "1")]
+    [TestCase("var late; first", "1")]
+    [TestCase("var first = 2; first", "2")]
+    [TestCase("first = 2; first", "2")]
+    [TestCase("first++; first", "2")]
+    [TestCase("function first() { } typeof first", "function")]
+    public void AScriptReadsAndDeclaresANameThatTheGlobalOfTheHostHas(string script, string expected)
+    {
+        foreach (var global in new[] { "host", "host with a layout" })
+        {
+            var engine = new Engine(options => options.UseHostFactory(_ => new GlobalReplacingHost(global)));
+
+            engine.Evaluate(script).ToString().Should().Be(expected, $"the global is of the kind {global}");
+        }
+    }
+
+    /// <summary>
     /// A host whose global is an ordinary object. The empty one has no property at all before the script declares one.
     /// </summary>
     private sealed class GlobalReplacingHost(string kind) : Jint.Runtime.Host
