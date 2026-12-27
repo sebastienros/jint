@@ -14,11 +14,15 @@ namespace Jint.Benchmark;
 /// <b>What each row is.</b> <see cref="FormNodeType"/> and <see cref="FormElements"/> read an inherited accessor of a
 /// form that has no control of that name. <see cref="FormAppend"/> calls an inherited method whose effect is a new
 /// control, so that each read follows a change of the tree; an answer that is remembered only until the next mutation
-/// is of no use to it. <see cref="SelectValue"/> does the same as the first two for a select. <see cref="DivNodeType"/>
+/// is of no use to it. <see cref="FormAppendNamed"/> gives each of those controls a name that the page has not seen, also
+/// not in an earlier run of the row, so that whatever the form remembers about its names has to grow with every append.
+/// <see cref="SelectValue"/> does the same as the first two for a select. <see cref="DivNodeType"/>
 /// is the control: the same accessor on an element without such properties, in the same document.
 /// </para>
 /// <para>
 /// <b>The size of the page is a parameter</b> because it must not matter: the rows should read the same for both values.
+/// <see cref="FormAppendNamed"/> may differ a little: the names of controls that left pile up, and the form collects its
+/// names from the whole tree again once or twice in a run.
 /// </para>
 /// <para>
 /// <b>Pass counts.</b> A <c>Page.EvaluateAsync</c> round trip costs about 60-70 µs, so every row repeats its work inside
@@ -46,23 +50,14 @@ public class BrowserFormReadBenchmark
     private static readonly string SelectValueScript = Read("select.value.length");
     private static readonly string DivNodeTypeScript = Read("div.nodeType");
 
-    private static readonly string FormAppendScript = $$"""
-        (function () {
-            for (var i = 0; i < {{AppendPasses}}; i++) {
-                form.appendChild(document.createElement('input'));
-            }
-            var total = form.children.length;
-            for (var i = 0; i < {{AppendPasses}}; i++) {
-                form.removeChild(form.lastChild);
-            }
-            return total;
-        })()
-        """;
+    private static readonly string FormAppendScript = Append("");
+    private static readonly string FormAppendNamedScript = Append("input.name = 'added' + added++;");
 
     private Browser.Browser _browser = null!;
     private Page _formNodeType = null!;
     private Page _formElements = null!;
     private Page _formAppend = null!;
+    private Page _formAppendNamed = null!;
     private Page _selectValue = null!;
     private Page _divNodeType = null!;
 
@@ -74,6 +69,7 @@ public class BrowserFormReadBenchmark
         _formNodeType = await CreatePageAsync(FormNodeTypeScript);
         _formElements = await CreatePageAsync(FormElementsScript);
         _formAppend = await CreatePageAsync(FormAppendScript);
+        _formAppendNamed = await CreatePageAsync(FormAppendNamedScript);
         _selectValue = await CreatePageAsync(SelectValueScript);
         _divNodeType = await CreatePageAsync(DivNodeTypeScript);
     }
@@ -83,7 +79,7 @@ public class BrowserFormReadBenchmark
         var page = await _browser.NewPageAsync();
         await page.SetContentAsync(Document(Elements));
         await page.EvaluateAsync<double>(
-            "var form = document.getElementById('form'), select = document.getElementById('select'), div = document.getElementById('div'); 0;");
+            "var form = document.getElementById('form'), select = document.getElementById('select'), div = document.getElementById('div'), added = 0; 0;");
         await page.EvaluateAsync<double>(script);
         return page;
     }
@@ -118,6 +114,21 @@ public class BrowserFormReadBenchmark
         })()
         """;
 
+    private static string Append(string prepare) => $$"""
+        (function () {
+            for (var i = 0; i < {{AppendPasses}}; i++) {
+                var input = document.createElement('input');
+                {{prepare}}
+                form.appendChild(input);
+            }
+            var total = form.children.length;
+            for (var i = 0; i < {{AppendPasses}}; i++) {
+                form.removeChild(form.lastChild);
+            }
+            return total;
+        })()
+        """;
+
     [Benchmark]
     public Task<double> FormNodeType() => _formNodeType.EvaluateAsync<double>(FormNodeTypeScript);
 
@@ -126,6 +137,9 @@ public class BrowserFormReadBenchmark
 
     [Benchmark]
     public Task<double> FormAppend() => _formAppend.EvaluateAsync<double>(FormAppendScript);
+
+    [Benchmark]
+    public Task<double> FormAppendNamed() => _formAppendNamed.EvaluateAsync<double>(FormAppendNamedScript);
 
     [Benchmark]
     public Task<double> SelectValue() => _selectValue.EvaluateAsync<double>(SelectValueScript);
