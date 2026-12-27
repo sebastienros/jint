@@ -21,7 +21,8 @@ a host sets limits is in [the guide](../../docs/_content/guide/constraints.md).
   subscribes to `Engine.Tasks.EvaluationCycleEnded`.
 - **What an operation registers after it exceeded `LimitMemory` ends with it.** A host function can swallow the exception of a
   callback, so script runs on. New deferred work has to capture `Engine.CaptureMemoryLimitState` (`CaptureEventLoopRegistration`
-  does), which makes `MemoryLimitConstraint` end the cycle again when the operation leaves.
+  does), which makes `MemoryLimitConstraint` end the cycle again when the operation leaves. What captures only the
+  generation, such as a `BroadcastChannel` or a `WebSocket`, does not, and stays when nothing else was registered.
 
 ### Bounding a host-driven sequence
 

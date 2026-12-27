@@ -3315,12 +3315,13 @@ public sealed partial class Engine : IDisposable
     /// <summary>
     /// Throws the constraint failure of a host <c>Task</c> into the wait or pump that comes to it, if the host has not
     /// been told yet that the work around the task has ended. The failure may have ended the cycle of the task itself,
-    /// so it goes into the current one: it is all that a later wait for the task's promise is told.
+    /// so it goes into the current one.
     /// </summary>
     /// <remarks>
     /// The host knows when the call that got the task failed with the limit, when a wait of its ended with the cycle,
     /// and when it made a restore. The failure would only hit an unrelated call then. That is asked when the job runs
-    /// and not here, because a wait can still end in between.
+    /// and not here, because a wait can still end in between. It is asked per engine and not per wait: once any wait has
+    /// ended with the cycle, a later wait for the promise of this task is not told, and ends with <c>PromiseTimeout</c>.
     /// </remarks>
     /// <param name="failure">The failure.</param>
     /// <param name="registration">What was captured when script got the promise of the task.</param>
@@ -5044,13 +5045,16 @@ public sealed partial class Engine : IDisposable
             }
 
             // The checkpoint the constraint-only path above argues for, inside this entry's memory segment
-            // so that what a listener allocates is charged to the entry that reported to it.
+            // so that what a listener allocates is charged to the entry that reported to it. Checked again,
+            // because a listener can keep the failure of a callback to itself: the entry would succeed although
+            // the limit has ended all pending work.
             try
             {
                 if (completed && !isNested)
                 {
                     NotifyAboutRejectedPromises();
                     _eventLoop?.FinishHostTask(this);
+                    memoryLimit.Check();
                 }
             }
             finally

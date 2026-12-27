@@ -115,7 +115,7 @@ public partial class Engine
         /// <para>
         /// The job belongs to the evaluation cycle current when it was posted, so an
         /// <see cref="AdvancedOperations.RestoreGlobalSnapshot"/> in between drops it, and so does a call that exceeds
-        /// <c>LimitMemory</c>; post again afterwards.
+        /// <c>LimitMemory</c>. Post again after the restore, or after the call has failed and its callbacks have returned.
         /// Retirement also drops queued posts and refuses new ones permanently.
         /// <b><see cref="Engine.Dispose"/> is a barrier</b> — a post to a disposed engine is refused with
         /// <see cref="ObjectDisposedException"/>, so subscribe to <see cref="Engine.Disposed"/> or check
@@ -233,9 +233,12 @@ public partial class Engine
         /// one on another thread, and unsubscribe when the wait ends.
         /// </para>
         /// <para>
-        /// Handlers run on the thread that caused the event, and must not run script or wait for another thread. What a
-        /// handler passes to <see cref="Post"/> is kept, unless the engine is retired. An exception from a handler
-        /// reaches the caller after the other handlers have run.
+        /// Handlers run on the thread that caused the event. They must not throw, run script or wait for another thread.
+        /// </para>
+        /// <para>
+        /// To start work again, call <see cref="Post"/> in the handler, unless the engine is retired. Do it each time: a
+        /// call that exceeds <c>LimitMemory</c> can raise the event more than once, and each one drops what was posted
+        /// before.
         /// </para>
         /// <para>
         /// <see cref="Dispose"/> does not raise it. Use <see cref="Disposed"/> for that.
@@ -250,6 +253,8 @@ public partial class Engine
                 return;
             }
 
+            // This does not count as telling the host, see EventLoop.IsEndKnown: a debugger subscribes too, and a wait
+            // of the host still has to hear why it ends.
             var arguments = new EvaluationCycleEndedEventArgs(reason.EndedWait());
             ExceptionDispatchInfo? failure = null;
             foreach (var handler in handlers.GetInvocationList())

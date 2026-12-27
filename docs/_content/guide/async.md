@@ -73,8 +73,9 @@ finally
 }
 ```
 
-The event comes on the thread that ended the work. A handler must not run script; it can queue some with
-`engine.Tasks.Post`, unless the engine was retired.
+The event comes on the thread that ended the work. A handler must not throw or run script. To start work again, it calls
+`engine.Tasks.Post`, unless the engine was retired. It does so each time: one call that exceeds `LimitMemory` can raise the
+event more than once, and each one drops what was posted before.
 
 ## Let a script wait for your code
 

@@ -9,8 +9,8 @@ using Jint.Runtime.Modules;
 namespace Jint.Tests.PublicInterface;
 
 /// <summary>
-/// A call that exceeded <c>LimitMemory</c> leaves nothing behind for the calls after it, whatever it still does between
-/// the moment the limit ends the pending work and the moment the call itself fails.
+/// A call that exceeded <c>LimitMemory</c> does not make the calls after it fail, whatever it still does between the
+/// moment the limit ends the pending work and the moment the call itself fails.
 /// </summary>
 /// <remarks>
 /// That gap is real because a host function can keep the exception of a callback to itself. The script runs on until
@@ -92,6 +92,67 @@ public class HostMemoryLimitAftermathTests
 
         task.SetException(exceeded!);
 
+        engine.Evaluate("1 + 1").AsNumber().Should().Be(2);
+    }
+
+    /// <summary>
+    /// A rejection that nothing handled is reported at the end of the call that made it. A function of the host that
+    /// hears of it can exceed the limit there, and keep that to itself.
+    /// </summary>
+    [Test]
+    public void ACallFailsWhenTheReportOfItsRejectionExceedsTheLimit(
+        [Values(
+            "PromiseRejectionTracker"
+#if NET8_0_OR_GREATER
+            , "unhandledrejection"
+#endif
+            )]
+        string channel,
+        [Values("Execute", "Invoke")] string entry,
+        [Values] bool exceeds)
+    {
+        var reports = 0;
+#if NET8_0_OR_GREATER
+        var engine = CreateEngine(options => options.UseWebApis());
+#else
+        var engine = CreateEngine();
+#endif
+        engine.Execute($"const callback = {(exceeds ? Overrun : WithinTheLimit)}; function reject() {{ Promise.reject(1); }}");
+        var callback = engine.Evaluate("callback");
+        void Hear()
+        {
+            reports++;
+            Caught.Exception(() => engine.Invoke(callback));
+        }
+
+        if (channel == "PromiseRejectionTracker")
+        {
+            engine.Tasks.PromiseRejectionTracker += (_, _) => Hear();
+        }
+        else
+        {
+            engine.SetValue("hear", new ClrFunction(engine, "hear", (_, _) =>
+            {
+                Hear();
+                return JsValue.Undefined;
+            }));
+            engine.Execute("addEventListener('unhandledrejection', hear);");
+        }
+
+        var failure = Caught.Exception(() =>
+        {
+            if (entry == "Invoke")
+            {
+                engine.Invoke("reject");
+            }
+            else
+            {
+                engine.Execute("reject();");
+            }
+        });
+
+        reports.Should().Be(1);
+        (failure is MemoryLimitExceededException).Should().Be(exceeds);
         engine.Evaluate("1 + 1").AsNumber().Should().Be(2);
     }
 

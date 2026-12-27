@@ -5,7 +5,9 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Jint.Native;
+using Jint.Native.Promise;
 using Jint.Runtime;
+using Jint.Runtime.Interop;
 
 namespace Jint.Tests.PublicInterface;
 
@@ -123,6 +125,43 @@ public class HostEvaluationCycleTests
         engine.Tasks.ProcessTasks();
 
         engine.Evaluate("typeof stale + ',' + typeof posted").AsString().Should().Be("undefined,boolean");
+    }
+
+    /// <summary>
+    /// A host function that keeps the failure of a callback to itself lets the script run on. When that registers more
+    /// work, the engine drops it at the end of the call, and with it what a handler has started again until then.
+    /// </summary>
+    [Test]
+    public void WhatAHandlerStartsAgainAfterAMemoryLimitWorks([Values] bool scriptRunsOn)
+    {
+        var engine = CreateEngine();
+        var reasons = Record(engine);
+        ManualPromise? work = null;
+        engine.Tasks.EvaluationCycleEnded += (_, _) =>
+        {
+            var started = engine.Tasks.RegisterPromise();
+            work = started;
+            engine.Tasks.Post(() =>
+            {
+                engine.SetValue("work", started.Promise);
+                engine.Execute("work.then(value => { results.push(value); });");
+            });
+        };
+        engine.SetValue("attempt", new ClrFunction(engine, "attempt", (_, arguments) =>
+        {
+            Caught.Exception(() => engine.Invoke(arguments[0]));
+            return JsValue.Undefined;
+        }));
+        engine.Execute($"var results = []; function overrun() {{ {Overrun} }}");
+
+        Invoking(() => engine.Execute(scriptRunsOn ? "attempt(overrun), Promise.resolve().then(() => {});" : "overrun();"))
+            .Should().ThrowExactly<MemoryLimitExceededException>();
+        engine.Tasks.ProcessTasks();
+        work!.Resolve(7);
+        engine.Tasks.ProcessTasks();
+
+        reasons.Should().HaveCount(scriptRunsOn ? 2 : 1).And.AllBeOfType<MemoryLimitExceededException>();
+        engine.Evaluate("results.join()").AsString().Should().Be("7");
     }
 
     [Test]
