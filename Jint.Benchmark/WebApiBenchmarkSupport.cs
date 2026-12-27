@@ -168,6 +168,7 @@ internal static class WebApiBenchmarkSupport
             new WebApiFetchObjectModelBenchmark(),
             new WebApiStreamsBenchmark(),
             new WebApiTimerBenchmark(),
+            new WebApiStorageBenchmark(),
             new WebApiCryptoBenchmark(),
             new WebApiSubtleCryptoBenchmark(),
         ];
