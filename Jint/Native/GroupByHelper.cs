@@ -14,7 +14,7 @@ internal static class GroupByHelper
         bool mapMode)
     {
         var callable = callbackfn.GetCallable(realm);
-        var groups = new Dictionary<JsValue, JsArray>();
+        var groups = new Dictionary<JsValue, JsArray>(SameValueZeroComparer.Instance);
         var iteratorRecord = items.GetIterator(realm);
         new GroupByProtocol(engine, groups, iteratorRecord, callable, mapMode).Execute();
         return groups;
