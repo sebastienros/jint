@@ -80,6 +80,9 @@ public class WptBrowserTestRunner
     [TestCaseSource(nameof(ImgElementCases))]
     public Task RunsTheImgElementSuite(string path) => RunCaseAsync(path);
 
+    [TestCaseSource(nameof(FormElementCases))]
+    public Task RunsTheFormElementSuite(string path) => RunCaseAsync(path);
+
     [TestCaseSource(nameof(PseudoClassSelectorCases))]
     public Task RunsThePseudoClassSelectorSuite(string path) => RunCaseAsync(path);
 
@@ -107,6 +110,9 @@ public class WptBrowserTestRunner
     [TestCaseSource(nameof(CssGeometryCases))]
     public Task RunsTheCssGeometrySuite(string path) => RunCaseAsync(path);
 
+    [TestCaseSource(nameof(LegacyPlatformObjectCases))]
+    public Task RunsTheLegacyPlatformObjectSuite(string path) => RunCaseAsync(path);
+
     public static IEnumerable<object[]> DomEventsCases() => Cases("dom/events");
 
     public static IEnumerable<object[]> DomNodesCases() => Cases("dom/nodes");
@@ -131,6 +137,8 @@ public class WptBrowserTestRunner
 
     public static IEnumerable<object[]> ImgElementCases() => Cases("html/semantics/embedded-content/the-img-element");
 
+    public static IEnumerable<object[]> FormElementCases() => Cases("html/semantics/forms/the-form-element");
+
     public static IEnumerable<object[]> PseudoClassSelectorCases() => Cases("html/semantics/selectors/pseudo-classes");
 
     public static IEnumerable<object[]> CustomElementsCases() => Cases("custom-elements");
@@ -148,6 +156,8 @@ public class WptBrowserTestRunner
     public static IEnumerable<object[]> DomParsingCases() => Cases("domparsing");
 
     public static IEnumerable<object[]> CssGeometryCases() => Cases("css/geometry");
+
+    public static IEnumerable<object[]> LegacyPlatformObjectCases() => Cases("webidl/ecmascript-binding/legacy-platform-object");
 
     private static IEnumerable<object[]> Cases(string suite)
     {

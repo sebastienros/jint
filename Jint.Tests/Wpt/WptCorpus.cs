@@ -96,6 +96,7 @@ internal static class WptCorpus
         "html/webappapis/scripting/events",
         "html/webappapis/scripting/processing-model-2",
         "html/semantics/embedded-content/the-img-element",
+        "html/semantics/forms/the-form-element",
         "html/semantics/selectors/pseudo-classes",
         "custom-elements",
         "custom-elements/parser",
@@ -105,6 +106,7 @@ internal static class WptCorpus
         "domxpath",
         "domparsing",
         "css/geometry",
+        "webidl/ecmascript-binding/legacy-platform-object",
     ];
 
     /// <summary>

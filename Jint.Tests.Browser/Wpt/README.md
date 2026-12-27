@@ -37,6 +37,7 @@ vendored here yet. Its plugin is [`tools/wpt-scoreboard/`](../../tools/wpt-score
 | `html/webappapis/scripting/events/` | 12 | 0 | 51 | 0 |
 | `html/webappapis/scripting/processing-model-2/` | 25 | 0 | 44 | 0 |
 | `html/semantics/embedded-content/the-img-element/` | 4 | 0 | 99 | 0 |
+| `html/semantics/forms/the-form-element/` | 15 | 0 | 108 | 61 |
 | `html/semantics/selectors/pseudo-classes/` | 27 | 0 | 122 | 1 |
 | `custom-elements/` | 16 | 0 | 513 | 7 |
 | `custom-elements/parser/` | 8 | 0 | 20 | 6 |
@@ -46,7 +47,8 @@ vendored here yet. Its plugin is [`tools/wpt-scoreboard/`](../../tools/wpt-score
 | `domxpath/` | 25 | 0 | 100 | 28 |
 | `domparsing/` | 27 | 0 | 405 | 244 |
 | `css/geometry/` | 26 | 0 | 827 | 35 |
-| **total** | **474** | **15** | **68,289** | **385** |
+| `webidl/ecmascript-binding/legacy-platform-object/` | 4 | 0 | 23 | 3 |
+| **total** | **493** | **15** | **68,420** | **449** |
 
 *Measured on Windows.* **Documents** are `.html` files in this repository; **Synthesized** are the
 `<name>.any.html` wrappers `WptServerWrappers` manufactures for a suite's `.any.js` files, which are bytes
@@ -329,6 +331,36 @@ glob every suite here has. `checked-001-manual.html` is covered by the lane's ow
 `focus-iframe.html` *is* vendored, as a frame body: `focus.html` loads it to assert that `:focus` does not
 match a focused element inside a frame.
 
+## What the form element suite and the legacy platform objects say
+
+`html/semantics/forms/the-form-element/` and `webidl/ecmascript-binding/legacy-platform-object/` arrived
+together, because they ask about one thing from two sides: HTML gives a form and a `select` indexed and named
+properties, and Web IDL says what
+[such an object](https://webidl.spec.whatwg.org/#js-legacy-platform-objects) does with a read, a write, a define
+and a list of its keys. What does not pass is five `NeedsTriage` causes, each a group of the exclusion table:
+
+- **The case of an autofill field name.** `form-autocomplete.html` writes 55 field names in upper case on an
+  `<input>` and expects each back in lower case. HTML's
+  [autofill processing model](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#autofill-processing-model)
+  lets the IDL value "have the same value as *field*", which is the token as the page wrote it, and
+  `Dom/BrowserAutocomplete` follows that text. Which of the two this browser should do is not decided, so the rows
+  are open.
+- **`autocomplete` on `select` and `textarea`.** The same model covers all three controls, and these two reflect the
+  raw attribute: white space, an unknown field and too many tokens come back as written. Five tests.
+- **The identity of a `RadioNodeList`.** `form.d` is a new list on each read when two controls share the name, and
+  one test compares two reads.
+- **The indexed setter of `select`.** An index of an interface with an indexed setter is `writable` and refuses an
+  accessor. HTML gives `HTMLSelectElement` that setter; this browser does not have it. Two tests.
+- **A define on `dataset`.** `Object.defineProperty(element.dataset, …)` makes an ordinary property beside the
+  attributes, where Web IDL invokes the named setter and refuses an accessor. One test.
+
+**Three documents of the form suite report nothing, and one of them is a defect.** `form-requestsubmit.html`
+submits from inside a `submit` listener. HTML's
+[submit algorithm](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#form-submission-algorithm)
+returns early there through the form's *firing submission events* flag; this browser has no such flag, so the page
+submits again and loads itself until the driver's deadline. The two `form-action-submission*.html` documents submit
+a form inside a frame, which moves the whole page here.
+
 ## What the DOM corpus says about this browser
 
 All **43 assertions in the eight `dom/collections/` documents pass**, with no exclusions.
@@ -560,9 +592,9 @@ different from the engine lane's. **Almost every row is a document that cannot p
 — a harness `ERROR` or `TIMEOUT` — which is what puts it there rather than in the exclusion table: a harness
 error covers the whole file and no per-test exclusion can name it. The rest are the globs upstream's own
 markers and this lane's directory rule earn, and the helper files of documents nothing here runs. They fall
-into twenty-nine groups; the counts are rows rather than files, since several are globs. Ninety of
+into thirty-two groups; the counts are rows rather than files, since several are globs. Ninety of
 the rows belong to the six DOM suites, which is what a corpus about every member of every node interface
-costs: half of them are one member reached at file scope. **A twenty-ninth answer is not in this table at
+costs: half of them are one member reached at file scope. **One more answer is not in this table at
 all**: `WptBrowserExclusions.FrameBodies` names the documents that are vendored and served and never run,
 which is what a fixture sitting beside the cases that load it needs — see below.
 
@@ -595,6 +627,9 @@ which is what a fixture sitting beside the cases that load it needs — see belo
 | a DOM frame that runs script | 14 | sourced frames now have documents, realms and classic scripts ([#3771](https://github.com/sebastienros/jint/issues/3771)); each row still needs re-examination against empty-frame initialization and remaining child services. Three have had it: the selector documents are cases |
 | a member reached at file scope | 30 | `createCDATASection` (31 documents, 24 of them `dom/ranges/`, through `dom/common.js`), `createDocument` (5) and `setAttributeNode` (1) |
 | one DOM file each | 3 | a `SyntaxError` no `error` event carries to the harness, and two `MutationObserver` documents waiting for a record that never comes |
+| a crash test of the form suite | 1 | a glob over four documents, none of which loads `testharness.js` |
+| a form submitted inside a frame | 2 | `form-action-submission*.html` and the frames they load; child-frame navigation is unsupported, so the submission moves the page |
+| a form that submits itself again | 1 | `form-requestsubmit.html`: a defect, described with the form suite above |
 | the pseudo-classes suite's four non-cases | 4 | a helper root this corpus does not hold, a `.window.js` glob, and a reftest with its reference |
 | too slow to be a case | 2 | the six `NodeList-static-length-getter-tampered*` documents and their helper: a static `NodeList` re-reads its tampered `length` getter, so each spends between 5.9 s and 18.8 s and one of them crossed the driver's 30 s deadline on a loaded machine |
 

@@ -411,6 +411,13 @@ internal static class WptBrowserExclusions
         ("domparsing/*.sub.html", "wptserve substitution into a *second* origin, which this server does not have"),
         ("domparsing/DOMParser-parseFromString-encoding.html", "asserts inside setup() that <meta charset=\"windows-1252\"> changes document.characterSet, throwing a whole-file harness ERROR before any test runs"),
         ("css/geometry/*.worker.js", "a classic worker's top-level script: importScripts at file scope"),
+
+        // ============================================================ html/semantics/forms/the-form-element
+        ("html/semantics/forms/the-form-element/*-crash.html", "a crash test: it loads no harness and asserts nothing"),
+        ("html/semantics/forms/the-form-element/form-action-submission*.html", "each test submits a form inside a child frame and waits for the frame's next document to call its parent; child-frame navigation is unsupported (Jint.Browser/Dom/divergences.md), so the submission moves the whole page and the file reports nothing"),
+        ("html/semantics/forms/the-form-element/resources/*", "the frames of the two submission documents above"),
+        // A finding, and no document that reports asks about it, so the reason names the defect.
+        ("html/semantics/forms/the-form-element/form-requestsubmit.html", "a `submit` listener that calls requestSubmit() submits the form again, because HTML's \"firing submission events\" flag is missing, so the page loads itself without end; its frame-targeted test would move the page as well"),
     ];
 
     /// <summary>
@@ -877,6 +884,21 @@ internal static class WptBrowserExclusions
         ["html/webappapis/scripting/processing-model-2/window-onerror-with-cross-frame-event-listeners-3.html"] = 1,
         ["html/webappapis/scripting/processing-model-2/window-onerror-with-cross-frame-event-listeners-4.html"] = 1,
         ["html/webappapis/scripting/processing-model-2/window-onerror-with-cross-frame-event-listeners-5.html"] = 1,
+        ["html/semantics/forms/the-form-element/form-action-reflection-with-base-url.html"] = 3,
+        ["html/semantics/forms/the-form-element/form-action-reflection.html"] = 3,
+        ["html/semantics/forms/the-form-element/form-action.html"] = 1,
+        ["html/semantics/forms/the-form-element/form-autocomplete.html"] = 67,
+        ["html/semantics/forms/the-form-element/form-checkvalidity.html"] = 1,
+        ["html/semantics/forms/the-form-element/form-elements-filter.html"] = 2,
+        ["html/semantics/forms/the-form-element/form-elements-interfaces-01.html"] = 3,
+        ["html/semantics/forms/the-form-element/form-elements-matches.html"] = 2,
+        ["html/semantics/forms/the-form-element/form-elements-nameditem-01.html"] = 3,
+        ["html/semantics/forms/the-form-element/form-elements-nameditem-02.html"] = 1,
+        ["html/semantics/forms/the-form-element/form-elements-sameobject.html"] = 1,
+        ["html/semantics/forms/the-form-element/form-indexed-element-shadow.html"] = 1,
+        ["html/semantics/forms/the-form-element/form-indexed-element.html"] = 2,
+        ["html/semantics/forms/the-form-element/form-length.html"] = 1,
+        ["html/semantics/forms/the-form-element/form-nameditem.html"] = 17,
         ["html/semantics/selectors/pseudo-classes/active-disabled.html"] = 5,
         ["html/semantics/selectors/pseudo-classes/checked.html"] = 3,
         ["html/semantics/selectors/pseudo-classes/checked-type-change.html"] = 1,
@@ -992,6 +1014,10 @@ internal static class WptBrowserExclusions
         ["domxpath/text-html-elements.html"] = 11,
         ["domxpath/xpath-shadow-dom.html"] = 2,
         ["domxpath/xpathevaluatorbase-creatensresolver.html"] = 4,
+        ["webidl/ecmascript-binding/legacy-platform-object/DefineOwnProperty.html"] = 4,
+        ["webidl/ecmascript-binding/legacy-platform-object/GetOwnProperty.html"] = 3,
+        ["webidl/ecmascript-binding/legacy-platform-object/OwnPropertyKeys.html"] = 5,
+        ["webidl/ecmascript-binding/legacy-platform-object/Set.html"] = 11,
     };
 
     // ---------------------------------------------------------------- 7. a bubbling `submit` the file counts as an activation
@@ -1382,6 +1408,67 @@ internal static class WptBrowserExclusions
         new("css/geometry/structured-serialization.html", "* clone:*", WptDivergence.NeedsTriage),
     ];
 
+    // ---------------------------------------------------------------- the form suite: the case of an autofill field name
+    private static readonly WptExclusion[] _theFormSuiteTheCaseOfAnAutofillFieldName =
+    [
+        // The file writes each field name in upper case on an <input> and expects it back in lower case. HTML's
+        // autofill processing model lets the IDL value "have the same value as field", which is the token as the page
+        // wrote it, and BrowserAutocomplete does that on purpose. Nobody has decided which of the two to follow, so
+        // these rows are open rather than settled: "on" and "off" pass, because their steps name the literal.
+        new("html/semantics/forms/the-form-element/form-autocomplete.html", "*-* is an allowed autocomplete field name", WptDivergence.NeedsTriage),
+        new("html/semantics/forms/the-form-element/form-autocomplete.html", "name is an allowed autocomplete field name", WptDivergence.NeedsTriage),
+        new("html/semantics/forms/the-form-element/form-autocomplete.html", "nickname is an allowed autocomplete field name", WptDivergence.NeedsTriage),
+        new("html/semantics/forms/the-form-element/form-autocomplete.html", "username is an allowed autocomplete field name", WptDivergence.NeedsTriage),
+        new("html/semantics/forms/the-form-element/form-autocomplete.html", "organization is an allowed autocomplete field name", WptDivergence.NeedsTriage),
+        new("html/semantics/forms/the-form-element/form-autocomplete.html", "country is an allowed autocomplete field name", WptDivergence.NeedsTriage),
+        new("html/semantics/forms/the-form-element/form-autocomplete.html", "language is an allowed autocomplete field name", WptDivergence.NeedsTriage),
+        new("html/semantics/forms/the-form-element/form-autocomplete.html", "bday is an allowed autocomplete field name", WptDivergence.NeedsTriage),
+        new("html/semantics/forms/the-form-element/form-autocomplete.html", "sex is an allowed autocomplete field name", WptDivergence.NeedsTriage),
+        new("html/semantics/forms/the-form-element/form-autocomplete.html", "url is an allowed autocomplete field name", WptDivergence.NeedsTriage),
+        new("html/semantics/forms/the-form-element/form-autocomplete.html", "photo is an allowed autocomplete field name", WptDivergence.NeedsTriage),
+        new("html/semantics/forms/the-form-element/form-autocomplete.html", "tel is an allowed autocomplete field name", WptDivergence.NeedsTriage),
+        new("html/semantics/forms/the-form-element/form-autocomplete.html", "email is an allowed autocomplete field name", WptDivergence.NeedsTriage),
+        new("html/semantics/forms/the-form-element/form-autocomplete.html", "impp is an allowed autocomplete field name", WptDivergence.NeedsTriage),
+        new("html/semantics/forms/the-form-element/form-autocomplete.html", "webauthn is an allowed autocomplete field name", WptDivergence.NeedsTriage),
+    ];
+
+    // ---------------------------------------------------------------- the form suite: autocomplete on select and textarea
+    private static readonly WptExclusion[] _theFormSuiteAutocompleteOnSelectAndTextarea =
+    [
+        // https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#autofill-processing-model covers
+        // all three controls; <select> and <textarea> reflect the raw attribute here.
+        new("html/semantics/forms/the-form-element/form-autocomplete.html", "Test whitespace-only attribute value", WptDivergence.NeedsTriage),
+        new("html/semantics/forms/the-form-element/form-autocomplete.html", "Test maximum number of tokens", WptDivergence.NeedsTriage),
+        new("html/semantics/forms/the-form-element/form-autocomplete.html", "Unknown field", WptDivergence.NeedsTriage),
+        new("html/semantics/forms/the-form-element/form-autocomplete.html", "Serialize combinations of section, mode, contact, and field", WptDivergence.NeedsTriage),
+        new("html/semantics/forms/the-form-element/form-autocomplete.html", "Serialize combinations of section, mode, contact, field, and credential", WptDivergence.NeedsTriage),
+    ];
+
+    // ---------------------------------------------------------------- the form suite: the identity of a RadioNodeList
+    private static readonly WptExclusion[] _theFormSuiteTheIdentityOfARadioNodeList =
+    [
+        // `form.d` twice, for a name two controls share: the file expects one object and gets two.
+        new("html/semantics/forms/the-form-element/form-nameditem.html", "The form attribute should be taken into account for named getters (multiple elements)", WptDivergence.NeedsTriage),
+    ];
+
+    // ---------------------------------------------------------------- legacy platform objects: the indexed setter of select
+    private static readonly WptExclusion[] _legacyPlatformObjectsTheIndexedSetterOfSelect =
+    [
+        // https://webidl.spec.whatwg.org/#legacy-platform-object-defineownproperty and -getownproperty: an interface
+        // with an indexed setter has writable indices and refuses an accessor for one. <select> has the setter
+        // in HTML and not here.
+        new("webidl/ecmascript-binding/legacy-platform-object/DefineOwnProperty.html", "Test [[DefineOwnProperty]] with indexed property setter support.", WptDivergence.NeedsTriage),
+        new("webidl/ecmascript-binding/legacy-platform-object/GetOwnProperty.html", "[[GetOwnProperty]] with indexed property getters and setters", WptDivergence.NeedsTriage),
+    ];
+
+    // ---------------------------------------------------------------- legacy platform objects: defining a property of a dataset
+    private static readonly WptExclusion[] _legacyPlatformObjectsDefiningAPropertyOfADataset =
+    [
+        // The same algorithm with a named setter: a define on `dataset` is an attribute write, and an accessor is
+        // refused. Here it makes an ordinary property beside the attributes.
+        new("webidl/ecmascript-binding/legacy-platform-object/DefineOwnProperty.html", "Test [[DefineOwnProperty]] with named property setter support.", WptDivergence.NeedsTriage),
+    ];
+
     /// <summary>The causes this corpus found, each one the exclusions that are it.</summary>
     /// <remarks>
     /// A cause was a comment until it became a value a run could count. Its unique name is the hidden key
@@ -1410,6 +1497,11 @@ internal static class WptBrowserExclusions
         new("domparsing: parsererror is not the document element", _domParsingParserErrorIsNotTheDocumentElement),
         new("domparsing: DOMParser, XMLSerializer and fragment parsing", _domParsingDomParserXmlSerializerAndFragmentParsing),
         new("css/geometry: calc() transforms, DOMRectList and structured clone", _cssGeometryCalcTransformsDomRectListAndStructuredClone),
+        new("the form suite: the case of an autofill field name", _theFormSuiteTheCaseOfAnAutofillFieldName),
+        new("the form suite: autocomplete on select and textarea", _theFormSuiteAutocompleteOnSelectAndTextarea),
+        new("the form suite: the identity of a RadioNodeList", _theFormSuiteTheIdentityOfARadioNodeList),
+        new("legacy platform objects: the indexed setter of select", _legacyPlatformObjectsTheIndexedSetterOfSelect),
+        new("legacy platform objects: defining a property of a dataset", _legacyPlatformObjectsDefiningAPropertyOfADataset),
     ];
 
     /// <summary>
