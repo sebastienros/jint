@@ -41,8 +41,9 @@ internal static class RegExpParseCache
     // pattern is admitted on its second compile unless SightingsPerSet others of the same set were first seen in
     // between. With one slot per hash instead, two patterns that share it and are compiled in turn - the same
     // pattern with two flags, or two literals of a script that is run again and again - take it from each other
-    // every time, and neither is ever cached. Two patterns with one hash are benign: the second is cached although
-    // it was seen once. So is a race between two engines, which loses a sighting and costs one more compile.
+    // every time, and neither is ever cached. What the table gets wrong is benign. A pattern is cached although it
+    // was seen once when another has the same hash, or when its hash is zero and its set still has an empty slot. A
+    // race between two engines loses a sighting or stores one twice, which costs at most further compiles.
     internal const int SeenSlots = 4096;
     internal const int SightingsPerSet = 4;
     private static readonly int[] _seen = new int[SeenSlots];

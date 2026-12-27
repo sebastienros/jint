@@ -84,6 +84,10 @@ public class RegExpParseCacheTests
         MatcherOf(new Engine().Evaluate($"new RegExp('{pattern}')")).Should().BeSameAs(plain);
     }
 
+    /// <remarks>
+    /// The patterns fill their set, so there is no slack: one other pattern first seen in that set between the first two
+    /// passes pushes a sighting out, and the test fails. Only <c>[NonParallelizable]</c> on the fixture prevents that.
+    /// </remarks>
     [Test]
     public void PatternsCompiledInTurnAreAdmittedEvenWhenTheirSightingsShareASet()
     {
