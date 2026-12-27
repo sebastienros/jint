@@ -15,6 +15,12 @@ internal sealed class DomFormControlsCollection(DomRealm realm, Element form) : 
     private List<PastName>? _pastNames;
     private sealed record PastName(string Name, Element Element, ulong Revision);
 
+    // The lists of the names that several controls, or several images, share. form.d, form.elements.d and
+    // form.elements.namedItem('d') give the one list of the controls. Allocated by the first such read.
+    private Dictionary<(string Name, bool Images), DomRadioNodeList>? _sharedLists;
+    private const int FirstSharedListCheck = 8;
+    private int _nextSharedListCheck = FirstSharedListCheck;
+
     internal static DomFormControlsCollection Of(DomRealm realm, Element form)
     {
         var views = _views.GetValue(realm, static _ => new());
@@ -100,14 +106,18 @@ internal sealed class DomFormControlsCollection(DomRealm realm, Element form) : 
         work.Check();
         PrunePast(work);
         var absent = IsAbsent(name, work);
+        if (absent && _sharedLists is not null)
+        {
+            _sharedLists.Remove((name, false));
+            _sharedLists.Remove((name, true));
+        }
         for (var imagePass = 0; !absent && imagePass < 2; imagePass++)
         {
-            using var matches = Matching(name, images: imagePass == 1, work).GetEnumerator();
-            if (!matches.MoveNext()) continue;
-            var first = matches.Current;
-            if (matches.MoveNext()) return caller.Wrap(new DomRadioNodeList(this, name, images: imagePass == 1), DomManualInterfaces.RadioNodeList);
-            Remember(name, first, work);
-            return caller.WrapNode(first);
+            var (single, list) = Lookup(name, images: imagePass == 1, work);
+            if (list is not null) return caller.Wrap(list, DomManualInterfaces.RadioNodeList);
+            if (single is null) continue;
+            Remember(name, single, work);
+            return caller.WrapNode(single);
         }
         if (_pastNames is not null)
         {
@@ -268,15 +278,70 @@ internal sealed class DomFormControlsCollection(DomRealm realm, Element form) : 
         (_pastNames ??= []).Add(new(name, element, state.OwnerRevision));
     }
 
-    // HTML §2.7.2.2: duplicate namedItem calls create new live RadioNodeList objects.
+    // https://html.spec.whatwg.org/multipage/common-dom-interfaces.html#dom-htmlformcontrolscollection-nameditem, except
+    // that a shared name gives the list the form keeps for it and not a new one: Dom/divergences.md.
     internal JsValue NamedItem(DomRealm caller, string name)
     {
         var work = new DomReadWork(caller.NativeReadCheckpoint, caller.CancellationToken);
         work.Check();
-        using var matches = Matching(name, images: false, work).GetEnumerator();
-        if (!matches.MoveNext()) return JsValue.Null;
-        var first = matches.Current;
-        if (!matches.MoveNext()) return caller.WrapNode(first);
-        return caller.Wrap(new DomRadioNodeList(this, name, images: false), DomManualInterfaces.RadioNodeList);
+        var (single, list) = Lookup(name, images: false, work);
+        if (list is not null) return caller.Wrap(list, DomManualInterfaces.RadioNodeList);
+        return single is null ? JsValue.Null : caller.WrapNode(single);
     }
+
+    /// <summary>The one element that has the name, or the list of those that share it, or neither.</summary>
+    private (Element? Single, DomRadioNodeList? List) Lookup(string name, bool images, DomReadWork work)
+    {
+        using var matches = Matching(name, images, work).GetEnumerator();
+        var single = matches.MoveNext() ? matches.Current : null;
+        if (single is not null && matches.MoveNext()) return (null, SharedList(name, images, work));
+        // The name is not shared (any more). A list that script still has stays live, and the next one is a new one.
+        _sharedLists?.Remove((name, images));
+        return (single, null);
+    }
+
+    private DomRadioNodeList SharedList(string name, bool images, DomReadWork work)
+    {
+        work.Account(name.Length);
+        _sharedLists ??= [];
+        if (_sharedLists.TryGetValue((name, images), out var list)) return list;
+        if (_sharedLists.Count >= _nextSharedListCheck) DropUnsharedLists(_sharedLists, work);
+        list = new DomRadioNodeList(this, name, images);
+        _sharedLists.Add((name, images), list);
+        return list;
+    }
+
+    /// <summary>
+    /// Lets go of the lists whose name stopped being shared and was not read again, so that a page that renames its
+    /// controls does not collect them. The next look is at twice the number that is left, so its walks stay in proportion
+    /// to the lists that were made.
+    /// </summary>
+    private void DropUnsharedLists(Dictionary<(string Name, bool Images), DomRadioNodeList> lists, DomReadWork work)
+    {
+        var counts = new Dictionary<(string Name, bool Images), int>(lists.Count);
+        for (var imagePass = 0; imagePass < 2; imagePass++)
+        {
+            foreach (var element in Elements(images: imagePass == 1, work))
+            {
+                var id = work.Attribute(element, "id");
+                var name = work.Attribute(element, "name");
+                Count(id, imagePass == 1);
+                if (!string.Equals(name, id, StringComparison.Ordinal)) Count(name, imagePass == 1);
+            }
+        }
+        work.Check();
+        foreach (var key in lists.Keys)
+            if (counts.GetValueOrDefault(key) < 2) lists.Remove(key);
+        _nextSharedListCheck = Math.Max(FirstSharedListCheck, lists.Count * 2);
+
+        void Count(string? name, bool images)
+        {
+            if (name is null) return;
+            work.Account(name.Length);
+            if (lists.ContainsKey((name, images))) counts[(name, images)] = counts.GetValueOrDefault((name, images)) + 1;
+        }
+    }
+
+    /// <summary>How many lists of shared names the form keeps.</summary>
+    internal int SharedListCount => _sharedLists?.Count ?? 0;
 }
