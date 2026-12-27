@@ -425,6 +425,107 @@ public class HostNativeStepConstraintTests
         }
     }
 
+    /// <summary>A regexp on a .NET <see cref="Regex"/> the host built, which no script pattern reaches.</summary>
+    private static void SetHostRegex(Engine engine, string pattern, string flags)
+        => engine.SetValue("host", engine.Intrinsics.RegExp.Construct(new Regex(pattern), pattern, flags));
+
+    [TestCase("input.replaceAll('a', 'b')")]
+    [TestCase("input.replace(host, 'b')")]
+    [TestCase("input.replaceAll(host, 'b')")]
+    [TestCase("input.replace(host, Boolean)")]
+    public void NativeReplacementChargesTheStatementLimit(string script)
+    {
+        var engine = new Engine(cfg => cfg.LimitStatements(2));
+        SetHostRegex(engine, "a", "g");
+        engine.SetValue("input", new string('a', 40_000));
+
+        Invoking(() => engine.Evaluate(script)).Should().ThrowExactly<StatementsCountOverflowException>();
+    }
+
+    [TestCase("input.replaceAll('a', 'b')")]
+    [TestCase("input.replace(host, 'b')")]
+    [TestCase("input.replace(host, Boolean)")]
+    public void NativeReplacementBelowTheCheckIntervalChargesNothing(string script)
+    {
+        var engine = new Engine(cfg => cfg.LimitStatements(2));
+        SetHostRegex(engine, "a", "g");
+        engine.SetValue("input", new string('a', 9_999));
+
+        Invoking(() => engine.Evaluate(script)).Should().NotThrow();
+    }
+
+    // The statement limit would end the scan first if the array size were checked only when it is over.
+    [TestCase("/a/g", "g")]
+    [TestCase("/a/gy", "g")]
+    [TestCase("host", "g")]
+    [TestCase("host", "gy")]
+    [TestCase("host", "gu")]
+    public void GlobalMatchChecksTheArraySizeWhileItScans(string regexp, string hostFlags)
+    {
+        var engine = new Engine(cfg => cfg.LimitStatements(2).Constraints.MaxArraySize = 4);
+        SetHostRegex(engine, "a", hostFlags);
+
+        engine.SetValue("input", "aaaa");
+        engine.Evaluate($"input.match({regexp}).length").Should().Be(4);
+
+        engine.SetValue("input", new string('a', 40_000));
+        Invoking(() => engine.Evaluate($"input.match({regexp})")).Should().ThrowExactly<MemoryLimitExceededException>();
+    }
+
+    /// <summary>A custom <c>exec</c> may never answer null, so only the array size ends this match.</summary>
+    [Test]
+    public void GlobalMatchChecksTheArraySizeWithACustomExec()
+    {
+        var engine = new Engine(cfg =>
+        {
+            cfg.LimitStatements(10);
+            cfg.Constraints.MaxArraySize = 4;
+        });
+
+        Invoking(() => engine.Evaluate("var re = /a/g; re.exec = Array.of.bind(null, 'a'); 'a'.match(re)"))
+            .Should().ThrowExactly<MemoryLimitExceededException>();
+    }
+
+    [TestCase("a", "b")]
+    [TestCase("a", "")]
+    [TestCase("ab", "longer than the match")]
+    [TestCase("ab", "[$&]")]
+    [TestCase("", "-")]
+    [TestCase("x", "b")]
+    public void ReplaceAllWithALimitAnswersAsWithoutOne(string search, string replacement)
+    {
+        var input = string.Concat(Enumerable.Repeat("abc", 12_000));
+        var expected = Answer(new Engine());
+
+        Answer(new Engine(options => options.LimitExecutionTime(TimeSpan.FromMinutes(5)))).Should().Be(expected);
+        if (search.Length > 0 && replacement != "[$&]")
+        {
+            expected.Should().Be(input.Replace(search, replacement));
+        }
+
+        string Answer(Engine engine)
+            => engine.SetValue("input", input).SetValue("search", search).SetValue("replacement", replacement)
+                .Evaluate("input.replaceAll(search, replacement)").AsString();
+    }
+
+#if NET8_0_OR_GREATER
+    /// <summary>
+    /// The replacement is long, so the memory limit has to be seen well before ten thousand matches.
+    /// </summary>
+    [Test]
+    public void AMemoryLimitStopsReplaceAllWithALongReplacement()
+    {
+        var engine = new Engine(options => options.LimitMemory(10_000_000));
+        engine.SetValue("input", new string('a', 20_000));
+        engine.SetValue("replacement", new string('b', 10_000));
+        var before = GC.GetAllocatedBytesForCurrentThread();
+
+        Invoking(() => engine.Evaluate("input.replaceAll('a', replacement)")).Should().ThrowExactly<MemoryLimitExceededException>();
+
+        (GC.GetAllocatedBytesForCurrentThread() - before).Should().BeLessThan(200_000_000);
+    }
+#endif
+
     /// <summary>
     /// Installs three native callbacks sharing one count: <c>step</c>, whose answer keeps a search going,
     /// <c>pass</c>, whose answer keeps <c>every</c> going, and <c>echo</c>, which answers with the value a JSON

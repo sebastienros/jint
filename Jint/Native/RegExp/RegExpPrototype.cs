@@ -934,7 +934,7 @@ internal sealed partial class RegExpPrototype : Prototype
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void ThrowIfMatchesFillTheArray(int count)
     {
-        if ((uint) count >= _engine.Options.Constraints.MaxArraySize)
+        if (_engine._hasMaxArraySize && (uint) count >= _engine.Options.Constraints.MaxArraySize)
         {
             ArrayInstance.ThrowMaximumArraySizeReachedException(_engine, (uint) count + 1);
         }
@@ -2176,6 +2176,7 @@ internal sealed partial class RegExpPrototype : Prototype
                 }
 
                 var matchStr = TypeConverter.ToString(result.Get(JsString.NumberZeroString));
+                ThrowIfMatchesFillTheArray(builder.Length);
                 builder.Add(matchStr);
                 if (matchStr == "")
                 {
