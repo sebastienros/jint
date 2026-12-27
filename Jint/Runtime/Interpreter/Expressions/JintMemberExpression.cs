@@ -70,23 +70,35 @@ internal sealed class JintMemberExpression : JintExpression
     // read off an element three interfaces below it). The own-property caches above only handle own
     // properties, so without this every such read/call re-walks the chain and probes each level's dictionary.
     //
-    // Validity: same receiver (so a per-site monomorphic hit), receiver own-shape unchanged (no own property
-    // added that would shadow), the chain from receiver to holder still linked exactly as recorded (nothing
-    // re-pointed by [[SetPrototypeOf]], nothing inserted or removed), no intermediate link having gained an
-    // own property of this name, and the holder's own-property shape unchanged (member not redefined or
-    // removed). Exotic receivers and links (Proxy/TypedArray/IteratorResult) are excluded via
+    // Validity: the receiver has no own property of the name, the chain from receiver to holder is still linked
+    // exactly as recorded (nothing re-pointed by [[SetPrototypeOf]], nothing inserted or removed), no intermediate
+    // link has gained an own property of this name, and the holder's own-property shape is unchanged (member not
+    // redefined or removed). Exotic receivers and links (Proxy/TypedArray/IteratorResult) are excluded via
     // InternalTypes.ExoticGet, and every object whose _propertiesVersion cannot witness this property name is
     // excluded by CanCacheAgainstReceiverVersion and ObjectInstance.VersionWitnessesOwnProperty.
-    private ObjectInstance? _cachedProtoReceiver;
+    //
+    // What proves the first of these is the key, and there are two kinds of it:
+    // - a Shape, for a receiver in shape mode. A shape is immutable and says which own names there are, so the entry
+    //   serves every object of the layout, needs no version of the receiver, and does not keep the receiver alive. A
+    //   shape does not say what the prototype is ([[SetPrototypeOf]] keeps it and moves no version), so the compare of
+    //   the receiver's _prototype with the first recorded object is what makes such an entry sound.
+    // - the receiver itself together with its _propertiesVersion, for every other receiver, and for one in shape mode
+    //   whose chain has an object that is not known to keep all of its own properties in the engine
+    //   (KeepsOwnPropertiesInEngine).
+    // A key is only ever set together with a holder.
+    private object? _cachedProtoKey;
     private uint _cachedProtoReceiverVersion;
     private ObjectInstance? _cachedProtoHolder;
     private uint _cachedProtoHolderVersion;
+
+    // Null in an entry for a name that no object of the chain has, which only a shape can be the key of. The holder is
+    // then the last object of the chain.
     private PropertyDescriptor? _cachedProtoDescriptor;
 
     // The links STRICTLY BETWEEN the receiver and the holder, nearest-first, each paired with the
-    // _propertiesVersion it carried when the entry was created. Null when the holder is the receiver's direct
-    // prototype — the shape every entry had before deep chains were cacheable, and the one the validity check
-    // still serves without touching this field beyond a single null test.
+    // _propertiesVersion it carried when the entry was created. Null until the site records an entry whose holder is
+    // not the receiver's direct prototype, so the validity check of the common entry is a single null test. After that
+    // the array stays and is written again; the first element without a link ends the recorded chain.
     private PrototypeChainLink[]? _cachedProtoChain;
 
     // String-receiver method cache for member calls (str.slice(...)): a primitive string receiver has no
@@ -869,13 +881,21 @@ internal sealed class JintMemberExpression : JintExpression
     }
 
     /// <summary>
-    /// The rest of a read whose receiver is in shape mode with another shape than the cached one: resolves the slot for
-    /// this shape and caches it. The checked slot read serves both arms of <see cref="ReadMember"/>.
+    /// The rest of a read whose receiver is in shape mode and has not the shape of the cached slot: the member is
+    /// inherited, absent, or in a slot of a shape that this site has not cached. The inherited entry comes first,
+    /// because its check is a few compares and the slot lookup hashes the name. The checked slot read serves both arms
+    /// of <see cref="ReadMember"/>.
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private JsValue ReadShapedMember(JsObject receiver, JsString property)
     {
         var shape = receiver.ShapeOf;
+        if (ReferenceEquals(shape, _cachedProtoKey)
+            && TryReadFromPrototypeCache(receiver, receiver._prototype, out var value))
+        {
+            return value;
+        }
+
         if (shape.TryGetSlot(property.ToString(), out var slot))
         {
             _cachedShape = shape;
@@ -884,7 +904,7 @@ internal sealed class JintMemberExpression : JintExpression
         }
 
         // Slot miss ⇒ no own string property (any non-shapeable property would have deopted).
-        return ReadAfterOwnMiss(receiver, property, ownMissConfirmed: true);
+        return ReadAfterOwnMiss(receiver, property, ownMissConfirmed: true, shape);
     }
 
     /// <summary>
@@ -1041,57 +1061,64 @@ internal sealed class JintMemberExpression : JintExpression
     }
 
     /// <summary>
-    /// Resolves a member read from <paramref name="baseObject"/> after the own-property fast paths have
-    /// missed: tries the prototype-member inline cache, then walks the prototype chain
+    /// Resolves a member read from <paramref name="baseObject"/> after the own-property fast paths have missed: tries
+    /// the prototype-member inline cache for an entry of this very receiver, then walks the prototype chain
     /// (<see cref="ReadAfterOwnMissUncached"/>), which serves the read and records an entry for it when it can.
     /// <paramref name="ownMissConfirmed"/> is <c>true</c> when the caller already proved the receiver has no
-    /// own property of this name (a shape slot miss or a <c>GetOwnProperty</c> that returned undefined), so
-    /// the walk can skip re-probing it.
+    /// own property of this name (a <c>GetOwnProperty</c> that returned undefined), so the walk can skip
+    /// re-probing it. <paramref name="shape"/> is the shape that proved it for a receiver in shape mode, whose
+    /// entry of the shape <see cref="ReadShapedMember"/> has tried before.
     /// </summary>
-    private JsValue ReadAfterOwnMiss(ObjectInstance baseObject, JsString property, bool ownMissConfirmed)
+    private JsValue ReadAfterOwnMiss(ObjectInstance baseObject, JsString property, bool ownMissConfirmed, Shape? shape = null)
     {
-        var holder = _cachedProtoHolder;
-        if (holder is not null && TryReadFromPrototypeCache(baseObject, holder, out var value))
+        // GetPrototypeOf(), not the _prototype field: a subclass may shadow the field and override
+        // [[GetPrototypeOf]] (e.g. interop instances), and base Get walks via the same accessor. The
+        // receiver is pinned by identity, so this is a pure field read for ordinary objects and never
+        // the proxy trap (proxies carry ExoticGet and are never cached as the receiver).
+        if (ReferenceEquals(baseObject, _cachedProtoKey)
+            && baseObject._propertiesVersion == _cachedProtoReceiverVersion
+            && TryReadFromPrototypeCache(baseObject, baseObject.GetPrototypeOf(), out var value))
         {
             return value;
         }
 
-        return ReadAfterOwnMissUncached(baseObject, property, ownMissConfirmed);
+        return ReadAfterOwnMissUncached(baseObject, property, ownMissConfirmed, shape);
     }
 
     /// <summary>
-    /// The prototype-member inline cache's validity check, split out so the ordinary-semantics lane can consult
-    /// it after probing the receiver. <paramref name="holder"/> is the already-loaded <c>_cachedProtoHolder</c>,
-    /// non-null. Every version comparison is only meaningful because
-    /// <see cref="CanCacheAgainstReceiverVersion"/> and <see cref="ObjectInstance.VersionWitnessesOwnProperty"/>
-    /// between them refused to create an entry any of whose versions cannot witness the name.
+    /// The prototype-member inline cache's validity check from the receiver's <paramref name="prototype"/> on. The
+    /// caller has matched the key of the entry, which proves that <paramref name="baseObject"/> has no own property of
+    /// the name and that there is a holder. Every version comparison is only meaningful because
+    /// <see cref="CanCacheAgainstReceiverVersion"/>, <see cref="ObjectInstance.VersionWitnessesOwnProperty"/> and
+    /// <see cref="KeepsOwnPropertiesInEngine"/> between them refused to create an entry any of whose versions cannot
+    /// witness the name.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private bool TryReadFromPrototypeCache(ObjectInstance baseObject, ObjectInstance holder, out JsValue value)
+    private bool TryReadFromPrototypeCache(ObjectInstance baseObject, ObjectInstance? prototype, out JsValue value)
     {
-        if (ReferenceEquals(baseObject, _cachedProtoReceiver)
-            && baseObject._propertiesVersion == _cachedProtoReceiverVersion)
+        // Null at a site that has only seen direct-prototype entries, so the common entry costs one
+        // predictable field test and the call below is never made.
+        var chain = _cachedProtoChain;
+        if (chain is not null)
         {
-            // GetPrototypeOf(), not the _prototype field: a subclass may shadow the field and override
-            // [[GetPrototypeOf]] (e.g. interop instances), and base Get walks via the same accessor. The
-            // receiver is pinned by identity, so this is a pure field read for ordinary objects and never
-            // the proxy trap (proxies carry ExoticGet and are never cached as the receiver).
-            var reached = baseObject.GetPrototypeOf();
+            prototype = RevalidateChain(prototype, chain);
+        }
 
-            // Null for a direct-prototype entry, so the common shape costs one predictable field test and
-            // the call below is never made.
-            var chain = _cachedProtoChain;
-            if (chain is not null)
+        var holder = _cachedProtoHolder!;
+        if (ReferenceEquals(prototype, holder)
+            && holder._propertiesVersion == _cachedProtoHolderVersion)
+        {
+            var descriptor = _cachedProtoDescriptor;
+            if (descriptor is not null)
             {
-                reached = RevalidateChain(reached, chain);
-            }
-
-            if (ReferenceEquals(reached, holder)
-                && holder._propertiesVersion == _cachedProtoHolderVersion)
-            {
-                value = ObjectInstance.UnwrapJsValue(_cachedProtoDescriptor!, baseObject);
+                value = ObjectInstance.UnwrapJsValue(descriptor, baseObject);
                 return true;
             }
+
+            // Nothing on the chain had the name. That still holds if the chain still ends here: giving the last
+            // object a prototype moves no version.
+            value = JsValue.Undefined;
+            return holder.GetPrototypeOf() is null;
         }
 
         value = JsValue.Undefined;
@@ -1112,6 +1139,11 @@ internal sealed class JintMemberExpression : JintExpression
         foreach (var recorded in chain)
         {
             var link = recorded.Link;
+            if (link is null)
+            {
+                break;
+            }
+
             if (!ReferenceEquals(reached, link) || link._propertiesVersion != recorded.Version)
             {
                 return null;
@@ -1136,9 +1168,15 @@ internal sealed class JintMemberExpression : JintExpression
     /// by calling that link's <c>Get</c> with the original receiver, which is exactly the continuation an
     /// ordinary <c>[[Get]]</c> makes at that point.
     /// </para>
+    /// <para>
+    /// <paramref name="shape"/> is the shape that proved the own miss of a receiver in shape mode, and the key of the
+    /// entry when every link allows it (<see cref="KeepsOwnPropertiesInEngine"/>). It is passed in rather than read
+    /// again, because the walk can run a host's lazy value, and that can change the receiver. For any other receiver it
+    /// is <see langword="null"/>.
+    /// </para>
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private JsValue ReadAfterOwnMissUncached(ObjectInstance baseObject, JsString property, bool ownMissConfirmed)
+    private JsValue ReadAfterOwnMissUncached(ObjectInstance baseObject, JsString property, bool ownMissConfirmed, Shape? shape)
     {
         // Only ordinary receivers: a Proxy / TypedArray / IteratorResult / interop wrapper has a custom
         // [[Get]] / [[GetOwnProperty]] this lane must not bypass. And no own property on the receiver (which
@@ -1161,6 +1199,10 @@ internal sealed class JintMemberExpression : JintExpression
         // being recorded; the walk itself stays correct and still serves the read.
         var cacheable = CanCacheAgainstReceiverVersion(baseObject, property);
 
+        // The same for the shape as the key. An entry of the shape serves objects that this walk has not seen, so it
+        // asks more of the links. Without it the entry is the receiver's own.
+        var shapeCacheable = shape is not null;
+
         var intermediates = 0;
         while (true)
         {
@@ -1179,7 +1221,8 @@ internal sealed class JintMemberExpression : JintExpression
             {
                 if (cacheable && ObjectInstance.VersionWitnessesOwnProperty(link, property))
                 {
-                    PopulatePrototypeCache(baseObject, link, descriptor, intermediates);
+                    shapeCacheable = shapeCacheable && KeepsOwnPropertiesInEngine(link, property);
+                    PopulatePrototypeCache(baseObject, shapeCacheable ? shape : null, link, descriptor, intermediates);
                 }
 
                 return ObjectInstance.UnwrapJsValue(descriptor, baseObject);
@@ -1188,11 +1231,17 @@ internal sealed class JintMemberExpression : JintExpression
             // Only now does this link become an intermediate — one whose *absence* of the name the entry
             // would have to keep proving, which is what its version has to witness.
             cacheable = cacheable && ObjectInstance.VersionWitnessesOwnProperty(link, property);
+            shapeCacheable = shapeCacheable && KeepsOwnPropertiesInEngine(link, property);
 
             var next = link.GetPrototypeOf();
             if (next is null)
             {
                 // The whole chain was walked with ordinary semantics and nothing owns the name.
+                if (shapeCacheable)
+                {
+                    PopulatePrototypeCache(baseObject, shape, link, descriptor: null, intermediates);
+                }
+
                 return JsValue.Undefined;
             }
 
@@ -1208,15 +1257,15 @@ internal sealed class JintMemberExpression : JintExpression
     }
 
     /// <summary>
-    /// Records an entry for a resolved (receiver, chain, holder) triple. The intermediate links are re-walked
-    /// rather than accumulated during the search, so the search allocates nothing on the paths that do not end
-    /// in an entry — a name absent from the whole chain, or a chain carrying a link no version can witness.
+    /// Records an entry for a resolved (receiver, chain, holder) triple, or, without a <paramref name="descriptor"/>,
+    /// for a name that is absent from a chain that ends at <paramref name="holder"/>. The intermediate links are
+    /// re-walked rather than accumulated during the search, so the search allocates nothing on the paths that do not
+    /// end in an entry — a chain carrying a link no version can witness.
     /// <para>
-    /// <b>The array is reused whenever the previous entry recorded a chain of the same length</b>, which is
-    /// what keeps this affordable on a site that is *polymorphic* over instances of one class. Such a site
-    /// re-caches on every receiver change, and allocating per read would be a new cost the direct-prototype
-    /// form never had — whereas instances of one hierarchy all sit at the same depth, so after the first read
-    /// the same array is overwritten. Every slot is written below before the entry is published.
+    /// <b>The array is reused unless this chain is longer than any before it</b>, which is what keeps this
+    /// affordable on a site that is <em>polymorphic</em> over several classes. Such a site re-caches on every change
+    /// of class, and the classes can sit at different depths. Every slot is written or cleared below before the entry
+    /// is published.
     /// </para>
     /// <para>
     /// The re-walk must land on <paramref name="holder"/>, and the entry is dropped rather than recorded if it
@@ -1226,13 +1275,12 @@ internal sealed class JintMemberExpression : JintExpression
     /// chain was written down from a chain that had already moved is the one failure this cache must not have.
     /// </para>
     /// </summary>
-    private void PopulatePrototypeCache(ObjectInstance baseObject, ObjectInstance holder, PropertyDescriptor descriptor, int intermediates)
+    private void PopulatePrototypeCache(ObjectInstance baseObject, Shape? shape, ObjectInstance holder, PropertyDescriptor? descriptor, int intermediates)
     {
-        PrototypeChainLink[]? chain = null;
+        var chain = _cachedProtoChain;
         if (intermediates > 0)
         {
-            chain = _cachedProtoChain;
-            if (chain is null || chain.Length != intermediates)
+            if (chain is null || chain.Length < intermediates)
             {
                 chain = new PrototypeChainLink[intermediates];
             }
@@ -1257,7 +1305,13 @@ internal sealed class JintMemberExpression : JintExpression
             }
         }
 
-        _cachedProtoReceiver = baseObject;
+        if (chain is not null)
+        {
+            // Ends the chain, and lets go of what a longer one recorded.
+            System.Array.Clear(chain, intermediates, chain.Length - intermediates);
+        }
+
+        _cachedProtoKey = (object?) shape ?? baseObject;
         _cachedProtoReceiverVersion = baseObject._propertiesVersion;
         _cachedProtoChain = chain;
         _cachedProtoHolder = holder;
@@ -1266,13 +1320,12 @@ internal sealed class JintMemberExpression : JintExpression
     }
 
     /// <summary>
-    /// Disarms the entry. <see cref="ReadAfterOwnMiss"/> consults the cache only for a non-null holder, so
-    /// clearing that field is what stops it being read; the rest is cleared so nothing is retained by a site
-    /// that is no longer serving from it.
+    /// Disarms the entry. Both lanes consult the cache only when its key matches, so clearing that field is what stops
+    /// it being read; the rest is cleared so nothing is retained by a site that is no longer serving from it.
     /// </summary>
     private void DropPrototypeCacheEntry()
     {
-        _cachedProtoReceiver = null;
+        _cachedProtoKey = null;
         _cachedProtoHolder = null;
         _cachedProtoChain = null;
         _cachedProtoDescriptor = null;
@@ -1280,11 +1333,12 @@ internal sealed class JintMemberExpression : JintExpression
 
     /// <summary>
     /// One recorded link of a cached prototype chain: the object that occupied the position, and the
-    /// <c>_propertiesVersion</c> it carried when the entry was created.
+    /// <c>_propertiesVersion</c> it carried when the entry was created. An element without a link is behind the end
+    /// of the recorded chain.
     /// </summary>
     private readonly struct PrototypeChainLink
     {
-        internal readonly ObjectInstance Link;
+        internal readonly ObjectInstance? Link;
         internal readonly uint Version;
 
         internal PrototypeChainLink(ObjectInstance link, uint version)
@@ -1818,9 +1872,19 @@ internal sealed class JintMemberExpression : JintExpression
 
     private static bool CanCacheShapeAddPrototypeLink(ObjectInstance link, JsString property)
     {
-        return (link is JsObject or Prototype || Function.IsDefaultPrototypeObject(link))
-               && (link._type & (InternalTypes.ExoticGet | InternalTypes.OwnValueHook)) == InternalTypes.Empty
-               && ObjectInstance.VersionWitnessesOwnProperty(link, property)
+        return KeepsOwnPropertiesInEngine(link, property)
                && ReferenceEquals(link.GetOwnProperty(property), PropertyDescriptor.Undefined);
     }
+
+    /// <summary>
+    /// Whether <paramref name="link"/> is of a type that is known to keep every own property in the engine, so that its
+    /// version moves when one of this name comes or goes. It is asked before an entry is recorded that other objects
+    /// than the present receiver will use. It is stricter than <see cref="ObjectInstance.VersionWitnessesOwnProperty"/>,
+    /// which refuses an object by its flags: a storage object answers stored keys and a form element the names of its
+    /// controls, and neither has a flag that says so.
+    /// </summary>
+    private static bool KeepsOwnPropertiesInEngine(ObjectInstance link, JsString property)
+        => (link is JsObject or Prototype || Function.IsDefaultPrototypeObject(link))
+           && (link._type & (InternalTypes.ExoticGet | InternalTypes.OwnValueHook)) == InternalTypes.Empty
+           && ObjectInstance.VersionWitnessesOwnProperty(link, property);
 }
