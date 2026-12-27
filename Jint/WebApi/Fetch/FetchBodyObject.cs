@@ -447,7 +447,8 @@ internal static class FetchBody
     /// Hands over a body's bytes for a consumer outside the <c>Body</c> mixin — the Cache API's "read all
     /// bytes from reader". A null body answers <see langword="null"/> synchronously; a buffered body is
     /// disturbed and answered synchronously; a stream body is fully read, disturbing it, and answers on the
-    /// engine's thread when the read settles.
+    /// engine's thread when the read settles. The callbacks are not promise reactions, which the event loop would drop, so
+    /// neither is called once the cycle of this call has ended: the chunks of the stream then come from the next one.
     /// </summary>
     internal static void ReadBodyBytes(
         Engine engine,
@@ -469,7 +470,25 @@ internal static class FetchBody
             return;
         }
 
-        FullyRead(engine, realm, body.Stream!, bytes => onBytes(bytes.WrittenSpan.ToArray()), onError);
+        var generation = engine.EventLoopGeneration;
+        FullyRead(
+            engine,
+            realm,
+            body.Stream!,
+            bytes =>
+            {
+                if (!engine.HasCycleEnded(generation))
+                {
+                    onBytes(bytes.WrittenSpan.ToArray());
+                }
+            },
+            error =>
+            {
+                if (!engine.HasCycleEnded(generation))
+                {
+                    onError(error);
+                }
+            });
     }
 
     private static void Settle(

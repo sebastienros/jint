@@ -165,6 +165,8 @@ internal sealed class ReadableStreamTee
 
         internal override void ChunkSteps(JsValue chunk)
         {
+            // The current cycle, not the one the tee began in: a tee runs no script, and dropping the chunk would leave
+            // branches that outlived the cycle waiting for it.
             _tee._engine.AddToEventLoop(() =>
             {
                 _tee._readAgain = false;

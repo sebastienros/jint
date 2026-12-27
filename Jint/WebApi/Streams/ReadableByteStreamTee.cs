@@ -265,6 +265,7 @@ internal sealed class ReadableByteStreamTee
 
         internal override void ChunkSteps(JsValue chunk)
         {
+            // The current cycle, for the reason ReadableStreamTee gives at the same place.
             _tee._engine.AddToEventLoop(() =>
             {
                 _tee._readAgainForBranch1 = false;

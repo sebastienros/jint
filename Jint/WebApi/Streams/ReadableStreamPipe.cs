@@ -33,6 +33,10 @@ namespace Jint.WebApi.Streams;
 /// observed through the same internal abort-algorithm seam the rest of the web APIs use, so aborting the
 /// pipe does not depend on the <c>abort</c> event reaching any script.
 /// </para>
+/// <para>
+/// A pipe belongs to the evaluation cycle it started in. The streams and the signal can outlive that cycle, and a
+/// chunk or an abort of a later one still arrives here, but it must not reach the old destination.
+/// </para>
 /// </remarks>
 internal sealed class ReadableStreamPipe
 {
@@ -47,6 +51,7 @@ internal sealed class ReadableStreamPipe
     private readonly JsReadableStreamDefaultReader _reader;
     private readonly JsWritableStreamDefaultWriter _writer;
     private readonly PromiseCapability _capability;
+    private readonly int _generation;
 
     private bool _shuttingDown;
     private JsPromise _currentWrite;
@@ -62,6 +67,7 @@ internal sealed class ReadableStreamPipe
     {
         _engine = source.Engine;
         _realm = source.Realm;
+        _generation = _engine.EventLoopGeneration;
         _source = source;
         _destination = destination;
         _preventClose = preventClose;
@@ -253,6 +259,11 @@ internal sealed class ReadableStreamPipe
     /// </summary>
     private void Abort()
     {
+        if (_engine.HasCycleEnded(_generation))
+        {
+            return;
+        }
+
         var error = _signal!.Reason;
         var actions = new List<Func<JsPromise>>(2);
 
@@ -518,6 +529,9 @@ internal sealed class ReadableStreamPipe
         {
             var pipe = _pipe;
 
+            // The cycle is the pipe's, and the budget is that of whoever produced the chunk.
+            var registration = new EventLoopRegistration(pipe._generation, pipe._engine.CaptureMemoryLimitState());
+
             pipe._engine.AddToEventLoop(() =>
             {
                 if (pipe._writer.Stream is null)
@@ -542,7 +556,7 @@ internal sealed class ReadableStreamPipe
                     onRejected: static _ => JsValue.Undefined);
 
                 _readCapability.Resolve(JsBoolean.False);
-            }, EventLoopJobKind.Task);
+            }, registration, EventLoopJobKind.Task);
         }
 
         internal override void CloseSteps() => _readCapability.Resolve(JsBoolean.True);
