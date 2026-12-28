@@ -295,6 +295,69 @@ public sealed class FileTransferTests
             + "|0|true|false||0|true|false|1");
     }
 
+    /// <summary>https://webidl.spec.whatwg.org/#js-attributes: an attribute is an accessor on the interface prototype.</summary>
+    [TestCase("FileList", "files")]
+    [TestCase("DataTransferItemList", "items")]
+    public async Task TheLengthOfAListIsAnAccessorOnThePrototype(string interfaceName, string member)
+    {
+        await using var browser = new Browser();
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync("<p>files</p>");
+
+        (await page.EvaluateAsync<string>($$"""
+            (() => {
+              const transfer = new DataTransfer();
+              const list = transfer.{{member}}, before = list.length;
+              transfer.items.add(new File(['a'], 'a.txt'));
+              transfer.items.add(new File(['b'], 'b.txt'));
+              const { get, set, enumerable, configurable } = Object.getOwnPropertyDescriptor({{interfaceName}}.prototype, 'length');
+              let foreign;
+              try { get.call({}); } catch (error) { foreign = error.name; }
+              return [
+                Object.getPrototypeOf(list) === {{interfaceName}}.prototype,
+                before, list.length, get.call(list), get.name, set, enumerable, configurable, foreign,
+                Object.hasOwn(list, 'length'), Object.getOwnPropertyNames(list), Object.keys(list)
+              ].join('|');
+            })()
+            """)).Should().Be("true|0|2|2|get length||true|true|TypeError|false|0,1|0,1");
+        page.Errors.Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// Every reader asks the accessor, so one that a page puts in its place decides, whether a list was read before or is
+    /// made afterwards.
+    /// </summary>
+    [TestCase("FileList", "files", true)]
+    [TestCase("FileList", "files", false)]
+    [TestCase("DataTransferItemList", "items", true)]
+    [TestCase("DataTransferItemList", "items", false)]
+    public async Task APageCanReplaceTheLengthOfAList(string interfaceName, string member, bool readBefore)
+    {
+        await using var browser = new Browser();
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync("<p>files</p>");
+
+        (await page.EvaluateAsync<string>($$"""
+            (() => {
+              const create = () => {
+                const transfer = new DataTransfer();
+                transfer.items.add(new File(['a'], 'a.txt'));
+                transfer.items.add(new File(['b'], 'b.txt'));
+                return transfer.{{member}};
+              };
+              const lengths = list => [list.length, [...list].length, Array.prototype.slice.call(list).length].join();
+              const warm = {{(readBefore ? "true" : "false")}} ? create() : null;
+              const before = warm && lengths(warm);
+              Object.defineProperty({{interfaceName}}.prototype, 'length', { configurable: true, get() { return 1; } });
+              const list = warm ?? create();
+              const replaced = lengths(list);
+              Object.defineProperty(list, 'length', { value: 0 });
+              return [before, replaced, lengths(list)].join('|');
+            })()
+            """)).Should().Be((readBefore ? "2,2,2" : "") + "|1,1,1|0,0,0");
+        page.Errors.Should().BeEmpty();
+    }
+
     [Test]
     public async Task TransferInterfacesAndInputFilesHaveTheirWebIdlShape()
     {
