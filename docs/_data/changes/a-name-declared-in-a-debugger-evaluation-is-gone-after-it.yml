@@ -1,0 +1,4 @@
+page: errors
+kind: fix
+title: "`Debugger.Evaluate` keeps the names it declares out of the script"
+refs: [5228]

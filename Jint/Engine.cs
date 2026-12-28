@@ -5897,26 +5897,7 @@ public sealed partial class Engine : IDisposable
                 }
             }
 
-            var lexicalDeclarations = hoistingScope._lexicalDeclarations;
-            var lexicalDeclarationsCount = lexicalDeclarations?.Count;
-            for (var i = 0; i < lexicalDeclarationsCount; i++)
-            {
-                boundNames.Clear();
-                var d = lexicalDeclarations![i];
-                d.GetBoundNames(boundNames);
-                for (var j = 0; j < boundNames.Count; j++)
-                {
-                    Key dn = boundNames[j];
-                    if (d.IsConstantDeclaration())
-                    {
-                        lexEnvRec.CreateImmutableBinding(dn, strict: true);
-                    }
-                    else
-                    {
-                        lexEnvRec.CreateMutableBinding(dn, canBeDeleted: false);
-                    }
-                }
-            }
+            InstantiateLexicalDeclarations(hoistingScope, lexEnvRec);
         }
 
         if (functionsToInitialize != null)
@@ -5996,6 +5977,38 @@ public sealed partial class Engine : IDisposable
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// The step of <see href="https://tc39.es/ecma262/#sec-evaldeclarationinstantiation"/> for the names that the code
+    /// declares at its top level with <c>let</c>, <c>const</c> or <c>class</c>: creates their bindings, which stay
+    /// uninitialized until the declaration runs.
+    /// </summary>
+    internal static void InstantiateLexicalDeclarations(HoistingScope hoistingScope, DeclarativeEnvironment env)
+    {
+        if (hoistingScope._lexicalDeclarations is not { } declarations)
+        {
+            return;
+        }
+
+        var boundNames = new List<Key>();
+        for (var i = 0; i < declarations.Count; i++)
+        {
+            boundNames.Clear();
+            var declaration = declarations[i];
+            declaration.GetBoundNames(boundNames);
+            for (var j = 0; j < boundNames.Count; j++)
+            {
+                if (declaration.IsConstantDeclaration())
+                {
+                    env.CreateImmutableBinding(boundNames[j], strict: true);
+                }
+                else
+                {
+                    env.CreateMutableBinding(boundNames[j], canBeDeleted: false);
                 }
             }
         }
