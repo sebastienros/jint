@@ -30,31 +30,21 @@ internal static class PromiseOperations
     //      k. Return Completion(status).
     //
     // The job's state is carried by the queued (reaction, type, argument) triple itself instead of a
-    // captured closure — see EventLoopJob.
-    internal static void RunReactionJob(Engine engine, PromiseReaction reaction, ReactionType type, JsValue value)
+    // captured closure — see EventLoopJob. The reaction takes its capability and the handler of the type out of
+    // its fields; a ContinuationReaction, which has neither, runs without coming here.
+    internal static void RunReactionJob(
+        Engine engine,
+        PromiseCapability? promiseCapability,
+        JsValue handler,
+        ReactionType type,
+        JsValue value)
     {
-        var promiseCapability = reaction.Capability;
-
-        if (reaction.Continuation is { } continuation)
+        if (handler is ICallable callable)
         {
-            // Engine-internal handler (e.g. an await continuation): invoked directly, no JS
-            // function object involved. These reactions never carry a capability, so mirror
-            // the JS-handler path below: a throw completion that escapes has no reject
-            // target and is dropped.
+            using var realm = EnterJobRealm(engine, callable);
             try
             {
-                continuation.Invoke(engine, value, type);
-            }
-            catch (Exception e) when (ThrowCompletion.Is(e))
-            {
-            }
-        }
-        else if ((type == ReactionType.Fulfill ? reaction.OnFulfilled : reaction.OnRejected) is ICallable handler)
-        {
-            using var realm = EnterJobRealm(engine, handler);
-            try
-            {
-                var result = handler.Call(JsValue.Undefined, value);
+                var result = callable.Call(JsValue.Undefined, value);
                 // If promiseCapability is undefined, just return (spec step g)
                 promiseCapability?.Resolve(result);
             }
@@ -62,7 +52,7 @@ internal static class PromiseOperations
             {
                 // If promiseCapability is undefined, this is an assertion failure per spec
                 // but we need to handle it gracefully
-                promiseCapability?.Reject(ThrowCompletion.ValueOf(e, ((ObjectInstance) handler).CreationRealm));
+                promiseCapability?.Reject(ThrowCompletion.ValueOf(e, ((ObjectInstance) callable).CreationRealm));
             }
         }
         else
@@ -211,9 +201,22 @@ internal static class PromiseOperations
             : MakeJobCallbacks(engine, onFulfilled, onRejected, resultCapability);
 
         var registration = engine.CaptureEventLoopRegistration();
-        PerformPromiseThen(engine, promise, hosted is null
-            ? new PromiseReaction(registration.Generation, resultCapability, onFulfilled, onRejected, Continuation: null, registration.MemoryState)
-            : new PromiseReaction(hosted, registration));
+        PromiseReaction reaction;
+        if (hosted is not null)
+        {
+            reaction = new ContinuationReaction(hosted, registration);
+        }
+        else if (promise.State == PromiseState.Pending)
+        {
+            reaction = new PendingThenReaction(resultCapability, onFulfilled, onRejected, registration);
+        }
+        else
+        {
+            var handler = promise.State == PromiseState.Fulfilled ? onFulfilled : onRejected;
+            reaction = new SettledThenReaction(resultCapability, handler, registration);
+        }
+
+        PerformPromiseThen(engine, promise, reaction);
 
         //13. If resultCapability is undefined, then
         //      a. Return undefined
@@ -238,7 +241,7 @@ internal static class PromiseOperations
     {
         // Steps 3-6's HostMakeJobCallback, for the spec's unobservable Await closures and their kin.
         var jobCallback = MakeJobCallback(engine, continuation);
-        PerformPromiseThen(engine, promise, new PromiseReaction(jobCallback, engine.CaptureEventLoopRegistration()));
+        PerformPromiseThen(engine, promise, new ContinuationReaction(jobCallback, engine.CaptureEventLoopRegistration()));
     }
 
     /// <summary>

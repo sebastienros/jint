@@ -3340,7 +3340,7 @@ public sealed partial class Engine : IDisposable
     internal void AddToEventLoop(PromiseReaction reaction, ReactionType type, JsValue value)
     {
         if (IsRetired) return;
-        _eventLoop.Enqueue(new EventLoopJob(reaction, type, value, reaction.Generation, reaction.MemoryState));
+        _eventLoop.Enqueue(new EventLoopJob(reaction, type, value));
     }
 
     /// <summary>

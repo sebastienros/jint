@@ -1,4 +1,3 @@
-using Jint.Constraints;
 using Jint.Runtime;
 
 namespace Jint.Native.Promise;
@@ -21,30 +20,81 @@ internal enum ReactionType : byte
 }
 
 /// <summary>
-/// One registration on a promise: the fulfill and the reject PromiseReaction Record that
-/// https://tc39.es/ecma262/#sec-performpromisethen makes as a pair, and the state of the job its settlement makes. They
-/// differ only in type and handler, and only one of them can ever run, so they share one record, and the job says with
-/// its <see cref="ReactionType"/> which it is.
+/// One registration on a promise, and the state of the job its settlement makes. It stands for both PromiseReaction
+/// Records that https://tc39.es/ecma262/#sec-performpromisethen makes: they differ only in type and handler, and only one
+/// of them can ever run, so they share one object, and the job says with its <see cref="ReactionType"/> which it is.
 /// </summary>
 /// <remarks>
-/// <c>Generation</c> is the evaluation cycle of the registration (<see cref="Engine.EventLoopGeneration"/>), and the
-/// job is stamped with it. A promise can outlive its cycle and be settled by script of the next one, and stamped with
-/// that one's number the job would pass the fence.
+/// Script makes one of these per <c>then</c> and per <c>await</c>, so each kind of registration has a class of its own
+/// that holds no more than its job needs.
 /// </remarks>
-internal sealed record PromiseReaction(
-    int Generation,
-    PromiseCapability? Capability,
-    JsValue? OnFulfilled,
-    JsValue? OnRejected,
-    IPromiseContinuation? Continuation,
-    MemoryLimitConstraint.OperationState? MemoryState)
+internal abstract class PromiseReaction(EventLoopRegistration registration)
 {
     /// <summary>
-    /// A registration whose two handlers are both <paramref name="continuation"/>.
+    /// The cycle and the memory budget the job is stamped with. They are those of the registration: a promise can outlive
+    /// its cycle and be settled by script of the next one, and stamped with that one's number the job would pass the fence.
     /// </summary>
-    internal PromiseReaction(IPromiseContinuation continuation, EventLoopRegistration registration)
-        : this(registration.Generation, Capability: null, OnFulfilled: null, OnRejected: null, continuation, registration.MemoryState)
+    internal readonly EventLoopRegistration Registration = registration;
+
+    /// <summary>
+    /// The job of https://tc39.es/ecma262/#sec-newpromisereactionjob, for the record of the given <paramref name="type"/>.
+    /// </summary>
+    internal abstract void Run(Engine engine, ReactionType type, JsValue value);
+}
+
+/// <summary>
+/// A <c>then</c> on a pending promise, which can still go either way.
+/// </summary>
+internal sealed class PendingThenReaction(
+    PromiseCapability? capability,
+    JsValue onFulfilled,
+    JsValue onRejected,
+    EventLoopRegistration registration) : PromiseReaction(registration)
+{
+    private readonly PromiseCapability? _capability = capability;
+    private readonly JsValue _onFulfilled = onFulfilled;
+    private readonly JsValue _onRejected = onRejected;
+
+    internal override void Run(Engine engine, ReactionType type, JsValue value)
+        => PromiseOperations.RunReactionJob(engine, _capability, type == ReactionType.Fulfill ? _onFulfilled : _onRejected, type, value);
+}
+
+/// <summary>
+/// A <c>then</c> on a promise that is settled already, with the one handler that its state selects.
+/// </summary>
+internal sealed class SettledThenReaction(
+    PromiseCapability? capability,
+    JsValue handler,
+    EventLoopRegistration registration) : PromiseReaction(registration)
+{
+    private readonly PromiseCapability? _capability = capability;
+    private readonly JsValue _handler = handler;
+
+    internal override void Run(Engine engine, ReactionType type, JsValue value)
+        => PromiseOperations.RunReactionJob(engine, _capability, _handler, type, value);
+}
+
+/// <summary>
+/// A registration of the engine itself, whose two handlers are both <paramref name="continuation"/>. It has no result
+/// capability.
+/// </summary>
+internal sealed class ContinuationReaction(
+    IPromiseContinuation continuation,
+    EventLoopRegistration registration) : PromiseReaction(registration)
+{
+    private readonly IPromiseContinuation _continuation = continuation;
+
+    internal override void Run(Engine engine, ReactionType type, JsValue value)
     {
+        // Invoked directly, no JS function object involved. As for a handler without a capability, a throw completion
+        // that escapes has no reject target and is dropped.
+        try
+        {
+            _continuation.Invoke(engine, value, type);
+        }
+        catch (Exception e) when (ThrowCompletion.Is(e))
+        {
+        }
     }
 }
 

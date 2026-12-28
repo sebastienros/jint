@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 using Jint.Constraints;
@@ -106,15 +107,13 @@ internal readonly struct EventLoopJob
     public EventLoopJob(
         PromiseReaction reaction,
         ReactionType reactionType,
-        JsValue argument,
-        int generation,
-        MemoryLimitConstraint.OperationState? memoryState)
+        JsValue argument)
     {
         _state = reaction;
         _reactionType = reactionType;
         _argument = argument;
-        _generation = generation;
-        _memoryState = memoryState;
+        _generation = reaction.Registration.Generation;
+        _memoryState = reaction.Registration.MemoryState;
 
         // A promise reaction is a microtask in every specification that has both, so this one is not asked.
         _kind = EventLoopJobKind.Microtask;
@@ -134,13 +133,15 @@ internal readonly struct EventLoopJob
 
     public void Run(Engine engine)
     {
-        if (_state is PromiseReaction reaction)
+        // Tested for the delegate because that type is sealed, which makes the test one comparison. The constructors
+        // allow nothing but the two.
+        if (_state is Action continuation)
         {
-            PromiseOperations.RunReactionJob(engine, reaction, _reactionType, _argument!);
+            continuation();
         }
         else
         {
-            ((Action) _state)();
+            Unsafe.As<PromiseReaction>(_state).Run(engine, _reactionType, _argument!);
         }
     }
 }

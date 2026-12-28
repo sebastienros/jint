@@ -153,7 +153,7 @@ internal sealed class JintAwaitExpression : JintExpression
             // and PerformPromiseThen would enqueue exactly this one reaction job — including its
             // HostMakeJobCallback, which skipping PerformPromiseThen must not skip.
             engine.AddToEventLoop(
-                new PromiseReaction(PromiseOperations.MakeJobCallback(engine, continuation), engine.CaptureEventLoopRegistration()),
+                new ContinuationReaction(PromiseOperations.MakeJobCallback(engine, continuation), engine.CaptureEventLoopRegistration()),
                 ReactionType.Fulfill,
                 value);
         }
@@ -202,7 +202,7 @@ internal sealed class JintAwaitExpression : JintExpression
             // and PerformPromiseThen would enqueue exactly this one reaction job — including its
             // HostMakeJobCallback, which skipping PerformPromiseThen must not skip.
             engine.AddToEventLoop(
-                new PromiseReaction(PromiseOperations.MakeJobCallback(engine, asyncInstance), engine.CaptureEventLoopRegistration()),
+                new ContinuationReaction(PromiseOperations.MakeJobCallback(engine, asyncInstance), engine.CaptureEventLoopRegistration()),
                 ReactionType.Fulfill,
                 value);
         }

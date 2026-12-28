@@ -260,7 +260,7 @@ finalization registry.
 **Row 1 is the whole `await` story.** Jint implements `await` through the engine-internal
 `PerformPromiseThen(Engine, JsPromise, IPromiseContinuation)` overload
 (`Jint/Native/Promise/PromiseOperations.cs:195`), which is the spec's `Await` steps 3-10 with the observable
-handler closures elided. Because the mapping rides on the `PromiseReaction` record and `RunReactionJob` swaps it
+handler closures elided. Because the mapping rides on the `PromiseReaction` and its job swaps it
 in around `continuation.Invoke(...)`, the async function resumes under the mapping that was current at its
 `await` — with no change at all to `JintAwaitExpression`, `AsyncFunctionInstance` or `AsyncFunctionResume`. That
 also composes for a function with several awaits: the reaction job installs the mapping, `AsyncFunctionResume`
@@ -689,23 +689,20 @@ benchmark unless they modify a shared file.
 
 ### 7.2 The eight bytes on `PromiseReaction`
 
-`PromiseReaction` (`Jint/Native/Promise/PromiseTypes.cs`) is an `internal sealed record` with six fields.
-Adding `AsyncContextMapping? Mapping` costs 8 bytes on every reaction — one per `.then()`, one per `await`,
+`PromiseReaction` (`Jint/Native/Promise/PromiseTypes.cs`) is an `internal abstract class` that holds the cycle and the
+memory budget of a registration, with one sealed subclass per kind of registration for the rest. Adding
+`AsyncContextMapping? Mapping` costs 8 bytes on every reaction — one per `.then()`, one per `await`,
 allocated on Jint's hottest asynchronous path, paid by every embedder whether or not AsyncContext is used.
 
 The design's default is to **add the field and measure**, because it is by far the clearer code. If the gate
-refuses it, the fallback is a subclass:
+refuses it, the fallback is one more subclass, which wraps the reaction it belongs to:
 
 ```csharp
-internal record PromiseReaction(...);                                   // unsealed
-internal sealed record PromiseReactionWithAsyncContext(..., AsyncContextMapping Mapping) : PromiseReaction(...);
+internal sealed class AsyncContextReaction(PromiseReaction inner, AsyncContextMapping mapping) : PromiseReaction(inner.Registration);
 ```
 
-allocated only when the ambient mapping is non-null, read with `reaction is PromiseReactionWithAsyncContext c`.
-That is zero bytes and one type test when unused, on a path that already performs two type tests
-(`reaction.Continuation is { }`, the handler `is ICallable`). The cost is unsealing the record, which
-forfeits nothing measurable here — no virtual member of `PromiseReaction` is called on the hot path — but does
-make the type extensible inside the assembly, so it needs a comment saying why.
+allocated only when the ambient mapping is non-null. Its `Run` swaps the mapping in, runs `inner` and swaps back. The job
+calls `PromiseReaction.Run` virtually already, so that is zero bytes and no further test when unused.
 
 Decide with the paired benchmark, not by argument.
 

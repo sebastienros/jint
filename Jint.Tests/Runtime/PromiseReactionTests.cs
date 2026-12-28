@@ -278,11 +278,18 @@ public class PromiseReactionTests
     }
 
     /// <summary>
-    /// Only one of the two handlers can ever run, so the one registration most promises see costs one record that
-    /// holds both: an object header, the cycle and five references, which is 64 bytes on a 64-bit runtime, and no list.
+    /// Only one of the two handlers can ever run, so the one registration most promises see costs one object and no list.
+    /// Each has an object header, the cycle and the memory budget, which is four words. An <c>await</c> adds its
+    /// continuation, and a <c>then</c> its capability with both handlers on a pending promise, or with the one that will
+    /// run on a settled one.
     /// </summary>
-    [Test]
-    public void TheFirstRegistrationOnAPendingPromiseAllocatesOneRecord([Values] bool awaited)
+    [TestCase(true, false, 5)]
+    [TestCase(false, false, 7)]
+#if !NETFRAMEWORK // whose queue allocates for the jobs of settled promises each time
+    [TestCase(true, true, 5)]
+    [TestCase(false, true, 6)]
+#endif
+    public void TheFirstRegistrationOnAPromiseAllocatesOneObject(bool awaited, bool settled, int words)
     {
         const int Count = 1000;
 
@@ -293,8 +300,15 @@ public class PromiseReactionTests
         for (var i = 0; i < promises.Length; i++)
         {
             promises[i] = new JsPromise(engine, engine.Realm);
+            if (settled)
+            {
+                // The first round makes the job queue large enough for the one that is measured.
+                promises[i].Resolve(JsNumber.Create(1));
+                Register(engine, promises[i]);
+            }
         }
 
+        engine.RunAvailableContinuations();
         Register(engine, promises[0]);
         var before = GC.GetAllocatedBytesForCurrentThread();
         for (var i = 1; i < promises.Length; i++)
@@ -303,7 +317,7 @@ public class PromiseReactionTests
         }
 
         var perRegistration = (GC.GetAllocatedBytesForCurrentThread() - before) / (promises.Length - 1);
-        perRegistration.Should().BeInRange(1, 8 * IntPtr.Size);
+        perRegistration.Should().BeInRange(1, words * IntPtr.Size);
 
         void Register(Engine e, JsPromise promise)
         {
