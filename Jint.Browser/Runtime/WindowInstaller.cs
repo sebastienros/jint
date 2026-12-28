@@ -125,7 +125,7 @@ internal static class WindowInstaller
         var global = realm.GlobalObject;
 
         InstallCookieStore(runtime.Dom);
-        FormDataConstruction.Install(runtime);
+        FormDataConstruction.Install(runtime, realm);
 
         // https://html.spec.whatwg.org/multipage/nav-history-apis.html#named-access-on-the-window-object —
         // WebIDL's named properties object sits between the interface prototype object and its parent, which
@@ -246,6 +246,7 @@ internal static class WindowInstaller
         Navigation.NavigationRealm.Install(dom);
         var engine = runtime.Engine;
         var realm = dom.OwningRealm;
+        FormDataConstruction.Install(runtime, realm);
         var target = engine._webApi!.GlobalEventTargetFor(realm);
         dom.WindowTarget = target;
         target.IsWindow = true;

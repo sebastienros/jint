@@ -13,15 +13,15 @@ namespace Jint.Browser.Runtime;
 /// </summary>
 internal static class FormDataConstruction
 {
-    internal static void Install(PageRuntime runtime)
+    /// <summary>Gives the constructor of one window, the page's or a frame's, the form argument.</summary>
+    internal static void Install(PageRuntime runtime, Realm realm)
     {
-        runtime.Engine._mainRealm.Intrinsics.FormData.ConstructFromForm =
-            (form, submitter, newTarget) => Construct(runtime, form, submitter, newTarget);
+        realm.Intrinsics.FormData.ConstructFromForm =
+            (form, submitter, newTarget) => Construct(runtime, realm, form, submitter, newTarget);
     }
 
-    private static JsFormData Construct(PageRuntime runtime, JsValue formValue, JsValue submitterValue, JsValue newTarget)
+    private static JsFormData Construct(PageRuntime runtime, Realm realm, JsValue formValue, JsValue submitterValue, JsValue newTarget)
     {
-        var realm = runtime.Engine._mainRealm;
         Element? form = null;
         if (!formValue.IsUndefined())
         {
