@@ -8,6 +8,7 @@ internal class NodeRareData
     internal NativeIdIndex? IdIndex;
     internal HtmlFormIndex? FormIndex;
     internal HtmlRadioGroupIndex? RadioIndex;
+    internal HtmlSupportedNames? SupportedNames;
     internal HtmlFormWorkProbe? FormWorkProbe;
     internal Element? StoredAssignedSlot;
     internal WeakReference<Element>? ManualSlot;
@@ -30,7 +31,6 @@ internal sealed class ElementRareData : NodeRareData
 {
     internal object? AttributeStructureIdentity;
     internal HtmlFormAssociationState? FormAssociationState;
-    internal HtmlFormControlNames? FormControlNames;
     internal SlotElementState? SlotState;
     internal HtmlTemplatePatchState? TemplatePatchState;
     internal HtmlOptionCore? OptionCore;

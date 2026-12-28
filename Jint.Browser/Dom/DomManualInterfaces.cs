@@ -138,7 +138,8 @@ internal static class DomManualInterfaces
         DomInterfaces.Document,
         rootsAtEventTarget: true,
         hasInterfaceObject: true,
-        DomWrapperKind.Node);
+        DomWrapperKind.IndexedNode,
+        DomInterfaces.Document.CollectionAccessor);
 
     /// <summary>https://dom.spec.whatwg.org/#interface-cdatasection</summary>
     internal static readonly DomInterfaceDefinition CDATASection = new(

@@ -91,6 +91,7 @@ internal static class WptCorpus
         "dom/traversal",
         "dom/ranges",
         "html/dom",
+        "html/dom/documents/dom-tree-accessors",
         "html/infrastructure/common-dom-interfaces/collections",
         "html/obsolete/requirements-for-implementations/other-elements-attributes-and-apis",
         "html/webappapis/scripting/events",

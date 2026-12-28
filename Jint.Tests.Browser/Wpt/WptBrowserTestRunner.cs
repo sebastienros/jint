@@ -80,6 +80,9 @@ public class WptBrowserTestRunner
     [TestCaseSource(nameof(ImgElementCases))]
     public Task RunsTheImgElementSuite(string path) => RunCaseAsync(path);
 
+    [TestCaseSource(nameof(DomTreeAccessorCases))]
+    public Task RunsTheDomTreeAccessorSuite(string path) => RunCaseAsync(path);
+
     [TestCaseSource(nameof(FormElementCases))]
     public Task RunsTheFormElementSuite(string path) => RunCaseAsync(path);
 
@@ -136,6 +139,8 @@ public class WptBrowserTestRunner
     public static IEnumerable<object[]> ScriptingProcessingModelCases() => Cases("html/webappapis/scripting/processing-model-2");
 
     public static IEnumerable<object[]> ImgElementCases() => Cases("html/semantics/embedded-content/the-img-element");
+
+    public static IEnumerable<object[]> DomTreeAccessorCases() => Cases("html/dom/documents/dom-tree-accessors");
 
     public static IEnumerable<object[]> FormElementCases() => Cases("html/semantics/forms/the-form-element");
 

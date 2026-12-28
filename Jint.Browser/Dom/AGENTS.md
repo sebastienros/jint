@@ -65,7 +65,7 @@ Styles are in [Styling](../Styling/AGENTS.md).
   engine stored.
 - Prototypes belong to a realm. Read `DomRealm.OwningRealm`, not the realm that is running. Adoption makes no second wrapper.
 - Associate a document with its realm before its nodes leave it. The adoption hook cannot find the realm later.
-- `DomNodeObject` is an event target. `DomIndexedNodeObject` (forms, selects) has to stay one, so it cannot be an
+- `DomNodeObject` is an event target. `DomIndexedNodeObject` (documents, forms, selects) has to stay one, so it cannot be an
   `ArrayLikeObject`.
 - Serve a new collection from `DomCollectionObject`. A second wrapper class slows every place that reads collections by
   index.

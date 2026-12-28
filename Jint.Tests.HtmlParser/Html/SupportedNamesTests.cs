@@ -4,10 +4,10 @@ using Jint.HtmlParser;
 namespace Jint.Tests.HtmlParser.Html;
 
 /// <summary>
-/// <see cref="HtmlFormControlNames"/> answers that no element of a form has a name without looking at the tree, so each
-/// change that can give the form a name has to reach it.
+/// <see cref="HtmlSupportedNames"/> answers that no element gives a form or a document a name without looking at the tree,
+/// so each change that can give it one has to reach it.
 /// </summary>
-public class FormControlNamesTests
+public class SupportedNamesTests
 {
     private static readonly string[] Values = ["a", "b", "c", "target", "other"];
 
@@ -25,11 +25,11 @@ public class FormControlNamesTests
             foreach (var form in world.Forms)
             {
                 var root = HtmlFormAssociation.OrdinaryRoot(form);
-                var names = HtmlFormControlNames.For(form, root);
+                var names = HtmlSupportedNames.For(form, root);
                 if (names is null)
                 {
                     // Not at once, so that changes also meet a form without values and one built for another tree.
-                    if (world.Chance(2)) HtmlFormControlNames.Build(form, root, null, default);
+                    if (world.Chance(2)) HtmlSupportedNames.Build(form, root, null, default);
                     continue;
                 }
 
@@ -44,6 +44,95 @@ public class FormControlNamesTests
         }
 
         absent.Should().BeGreaterThan(100, "a set that contains everything would pass too");
+    }
+
+    /// <summary>
+    /// The same for the documents. Their names come from other elements, and an <c>id</c> counts only for some. A host also
+    /// keeps the answer that a name is absent, until the document signals.
+    /// </summary>
+    [Test]
+    public void NoSequenceOfChangesHidesANameOfADocument([Range(0, 39)] int seed)
+    {
+        var world = new World(new Random(seed));
+        var absent = 0;
+        var kept = world.Documents.ToDictionary(document => document, _ => new HashSet<string>());
+        foreach (var (document, answers) in kept) document.NameSignal = answers.Clear;
+        for (var step = 0; step < 600; step++)
+        {
+            var change = world.Change();
+            foreach (var document in world.Documents)
+            {
+                foreach (var value in kept[document])
+                {
+                    NodeTraversal.DescendantElements(document, default).Any(e => GivesDocument(e, value))
+                        .Should().BeFalse($"seed {seed}, step {step}: '{value}' came without a signal after: {change}");
+                }
+
+                var names = HtmlSupportedNames.For(document);
+                if (names is null)
+                {
+                    if (world.Chance(2)) HtmlSupportedNames.Build(document, null, default);
+                    continue;
+                }
+
+                foreach (var value in Values)
+                {
+                    var given = NodeTraversal.DescendantElements(document, default).Any(e => GivesDocument(e, value));
+                    // A value that stayed when its element left is absent as well.
+                    if (!given) kept[document].Add(value);
+                    if (names.MayContain(value)) continue;
+                    absent++;
+                    given.Should().BeFalse($"seed {seed}, step {step}: '{value}' was called absent after: {change}");
+                }
+            }
+        }
+
+        absent.Should().BeGreaterThan(100, "a set that contains everything would pass too");
+    }
+
+    // https://html.spec.whatwg.org/multipage/dom.html#dom-document-nameditem-filter, in other words than the implementation.
+    private static bool GivesDocument(Element element, string value)
+        => element.NamespaceUri == Namespaces.Html && element.LocalName switch
+        {
+            "embed" or "form" or "iframe" => element.GetAttribute("name") == value,
+            "img" => element.GetAttribute("name") == value || element.GetAttribute("id") == value && element.GetAttribute("name") is { Length: > 0 },
+            "object" => element.GetAttribute("name") == value || element.GetAttribute("id") == value,
+            _ => false,
+        };
+
+    /// <summary>The set of a document says more than that a value may be there: it leaves out what never gives a name.</summary>
+    [TestCase("form", null, "x", "x")]
+    [TestCase("form", "i", null, "")]
+    [TestCase("form", "i", "x", "x")]
+    [TestCase("embed", "i", "x", "x")]
+    [TestCase("iframe", "i", "x", "x")]
+    [TestCase("img", "i", null, "")]
+    [TestCase("img", "i", "", "")]
+    [TestCase("img", "i", "x", "i,x")]
+    [TestCase("object", "i", null, "i")]
+    [TestCase("object", "i", "x", "i,x")]
+    [TestCase("object", "", "", "")]
+    [TestCase("input", "i", "x", "")]
+    [TestCase("div", "i", "x", "")]
+    public void ADocumentKnowsTheNamesThatAnElementGivesIt(string kind, string? id, string? name, string expected)
+    {
+        // Built before the attributes, before the element enters the tree, and after that.
+        for (var built = 0; built < 3; built++)
+        {
+            var document = Document.CreateHtml();
+            var main = document.CreateElement("main");
+            document.AppendChild(main);
+            var element = document.CreateElement(kind);
+            if (built == 0) HtmlSupportedNames.Build(document, null, default);
+            if (id is not null) element.SetAttribute("id", id);
+            if (name is not null) element.SetAttribute("name", name);
+            if (built == 1) HtmlSupportedNames.Build(document, null, default);
+            main.AppendParsedChild(element);
+            if (built == 2) HtmlSupportedNames.Build(document, null, default);
+
+            var names = HtmlSupportedNames.For(document)!;
+            string.Join(",", new[] { "", "i", "x" }.Where(names.MayContain)).Should().Be(expected);
+        }
     }
 
     /// <summary>
@@ -66,20 +155,20 @@ public class FormControlNamesTests
 
         main.AppendChild(form);
         HtmlFormState.GetOwner(input).Should().BeSameAs(form);
-        HtmlFormControlNames.Build(form, document, null, default);
-        HtmlFormControlNames.For(form, document)!.MayContain("late").Should().BeFalse();
+        HtmlSupportedNames.Build(form, document, null, default);
+        HtmlSupportedNames.For(form, document)!.MayContain("late").Should().BeFalse();
 
         main.AppendChild(aside);
         HtmlFormState.GetOwner(input).Should().BeSameAs(form);
-        HtmlFormControlNames.For(form, document)!.MayContain("late").Should().BeTrue();
+        HtmlSupportedNames.For(form, document)!.MayContain("late").Should().BeTrue();
 
         // The form can leave them too, be asked while it is alone, and return.
         main.RemoveChild(form);
-        HtmlFormControlNames.Build(form, form, null, default);
-        HtmlFormControlNames.For(form, form)!.MayContain("late").Should().BeFalse();
+        HtmlSupportedNames.Build(form, form, null, default);
+        HtmlSupportedNames.For(form, form)!.MayContain("late").Should().BeFalse();
         main.AppendChild(form);
         HtmlFormState.GetOwner(input).Should().BeSameAs(form);
-        HtmlFormControlNames.For(form, document).Should().BeNull();
+        HtmlSupportedNames.For(form, document).Should().BeNull();
     }
 
     [Test]
@@ -90,8 +179,8 @@ public class FormControlNamesTests
         document.AppendChild(main);
         var form = document.CreateElement("form");
         main.AppendChild(form);
-        HtmlFormControlNames.Build(form, document, null, default);
-        var names = HtmlFormControlNames.For(form, document);
+        HtmlSupportedNames.Build(form, document, null, default);
+        var names = HtmlSupportedNames.For(form, document);
         names.Should().NotBeNull();
 
         for (var i = 0; i < 20; i++)
@@ -101,10 +190,10 @@ public class FormControlNamesTests
             input.SetAttribute("class", "x");
             main.AppendChild(document.CreateElement("p"));
         }
-        HtmlFormControlNames.For(form, document).Should().BeSameAs(names);
+        HtmlSupportedNames.For(form, document).Should().BeSameAs(names);
 
         main.RemoveChild(form);
-        HtmlFormControlNames.For(form, form).Should().BeNull();
+        HtmlSupportedNames.For(form, form).Should().BeNull();
     }
 
     [Test]
@@ -119,8 +208,8 @@ public class FormControlNamesTests
         for (var i = 0; i < 10_000; i++)
         {
             input.SetAttribute("name", "n" + i);
-            if (HtmlFormControlNames.For(form, document) is not null) continue;
-            HtmlFormControlNames.Build(form, document, null, default);
+            if (HtmlSupportedNames.For(form, document) is not null) continue;
+            HtmlSupportedNames.Build(form, document, null, default);
             builds++;
         }
 
@@ -136,18 +225,50 @@ public class FormControlNamesTests
         for (var i = 0; i < 600; i++) form.AppendChild(document.CreateElement("input"));
 
         var added = false;
-        HtmlFormControlNames.Build(form, document, _ =>
+        HtmlSupportedNames.Build(form, document, _ =>
         {
             if (added) return;
             added = true;
             form.InsertBefore(document.CreateElement("input"), form.FirstChild);
         }, default);
         added.Should().BeTrue();
-        HtmlFormControlNames.For(form, document).Should().BeNull();
+        HtmlSupportedNames.For(form, document).Should().BeNull();
 
         Assert.Throws<InvalidOperationException>(() =>
-            HtmlFormControlNames.Build(form, document, _ => throw new InvalidOperationException(), default));
-        form.FormControlNames.Should().BeNull();
+            HtmlSupportedNames.Build(form, document, _ => throw new InvalidOperationException(), default));
+        form.SupportedNames.Should().BeNull();
+    }
+
+    /// <summary>An answer that a host kept from a disturbed walk ends like any other, and so does one from before a walk that failed.</summary>
+    [Test]
+    public void AWalkThatIsDisturbedOrEndsEarlyStillLeadsToASignal()
+    {
+        var document = Document.CreateHtml();
+        var main = document.CreateElement("main");
+        document.AppendChild(main);
+        for (var i = 0; i < 600; i++) main.AppendChild(document.CreateElement("p"));
+        var form = document.CreateElement("form");
+        form.SetAttribute("name", "late");
+        var signals = 0;
+        document.NameSignal = () => signals++;
+
+        var added = false;
+        HtmlSupportedNames.Build(document, _ =>
+        {
+            if (added) return;
+            added = true;
+            main.AppendChild(document.CreateElement("p"));
+        }, default);
+        added.Should().BeTrue();
+        HtmlSupportedNames.For(document).Should().BeNull();
+        signals.Should().Be(0);
+        main.AppendChild(form);
+        signals.Should().Be(1);
+
+        Assert.Throws<InvalidOperationException>(() =>
+            HtmlSupportedNames.Build(document, _ => throw new InvalidOperationException(), default));
+        document.SupportedNames.Should().BeNull();
+        signals.Should().Be(2);
     }
 
     private static IEnumerable<Element> Owned(Element form, Node root)
@@ -161,17 +282,19 @@ public class FormControlNamesTests
         private readonly List<Element> _nodes = [];
         private readonly List<Node> _containers = [];
         internal List<Element> Forms { get; } = [];
+        internal List<Document> Documents { get; } = [];
 
         internal World(Random random)
         {
             _random = random;
             foreach (var document in new[] { Document.CreateHtml(), Document.CreateHtml() })
             {
+                Documents.Add(document);
                 var main = document.CreateElement("main");
                 document.AppendChild(main);
                 _containers.Add(main);
                 _containers.Add(document.CreateDocumentFragment());
-                foreach (var name in new[] { "div", "div", "form", "form", "fieldset", "input", "input", "img", "x-field" })
+                foreach (var name in new[] { "div", "div", "form", "form", "fieldset", "input", "input", "img", "x-field", "object", "embed", "iframe" })
                 {
                     Track(document.CreateElement(name));
                 }
@@ -247,7 +370,7 @@ public class FormControlNamesTests
         {
             _nodes.Add(element);
             if (element.LocalName == "form") Forms.Add(element);
-            if (element.LocalName is "form" or "div" or "fieldset") _containers.Add(element);
+            if (element.LocalName is "form" or "div" or "fieldset" or "object") _containers.Add(element);
         }
 
         private T Pick<T>(IReadOnlyList<T> items) => items[_random.Next(items.Count)];

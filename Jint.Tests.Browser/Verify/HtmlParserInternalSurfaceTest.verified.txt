@@ -1,4 +1,4 @@
-internal Jint.HtmlParser.ChildNodeCursor
+﻿internal Jint.HtmlParser.ChildNodeCursor
     Of
     ReadItem
 internal Jint.HtmlParser.Css.Conditions.CssSupports
@@ -371,10 +371,6 @@ internal Jint.HtmlParser.HtmlElementState
 internal Jint.HtmlParser.HtmlFormAssociationState
     Owner (field)
     OwnerRevision (field)
-internal Jint.HtmlParser.HtmlFormControlNames
-    Build
-    For
-    MayContain
 internal Jint.HtmlParser.HtmlFormState
     GetOwner
     IsFormAssociated
@@ -511,6 +507,12 @@ internal Jint.HtmlParser.HtmlSelectState
 internal Jint.HtmlParser.HtmlSelectWorkContext
     Create
 internal Jint.HtmlParser.HtmlSelectionDirection
+internal Jint.HtmlParser.HtmlSupportedNames
+    Build
+    CanNameDocument
+    For
+    GetDocumentNames
+    MayContain
 internal Jint.HtmlParser.HtmlTextAreaState
     ApplyUserValue
     GetDefaultValue
@@ -700,9 +702,11 @@ public Jint.HtmlParser.Document
     get_Mode
     get_MutationSignal
     get_MutationStamp
+    get_NameSignal
     get_PendingRangeChanges
     set_AdoptionObserver
     set_MutationSignal
+    set_NameSignal
     set_PendingRangeChanges
     set_TreeMutationSignal
 public Jint.HtmlParser.DomException
