@@ -206,13 +206,10 @@ internal static class FormSubmission
         foreach (var element in HtmlFormOwner.ControlsOf(form, realm.NativeReadCheckpoint, token: realm.CancellationToken,
             customElements: CustomElementRegistry.Of(realm.Engine)))
         {
-            if (!BrowserControlValidation.WillValidate(realm, element)
-                || BrowserControlValidation.Read(realm, element).IsValid)
+            if (!BrowserControlValidation.SatisfiesConstraints(realm, element))
             {
-                continue;
+                (invalid ??= []).Add(element);
             }
-
-            (invalid ??= []).Add(element);
         }
 
         if (invalid is null)
@@ -222,11 +219,7 @@ internal static class FormSubmission
 
         foreach (var control in invalid)
         {
-            var ev = realm.OwningRealm.Intrinsics.Event.CreateTrustedEvent(
-                JsString.Create("invalid"),
-                new EventInit(Bubbles: false, Cancelable: true, Composed: false));
-
-            realm.WrapNode(control).DispatchEvent(ev);
+            BrowserControlValidation.FireInvalid(realm, control);
         }
 
         return false;
