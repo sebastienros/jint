@@ -682,6 +682,48 @@ public class GlobalSnapshotTests
         engine.Advanced.RestoreGlobalSnapshot(snapshot);
     }
 
+    /// <summary>
+    /// The resources of an async function are disposed once its body has ended, so neither a disposal that is still
+    /// awaited nor one that an exception ended counts as an evaluation in progress.
+    /// </summary>
+    [Theory]
+    [InlineData("", "")]
+    [InlineData("", " throw new Error('of script');")]
+    [InlineData("await null; ", "")]
+    [InlineData("await null; ", " throw new Error('of script');")]
+    public void ARestoreIsPossibleWhileTheResourcesOfAnAsyncFunctionAreDisposed(
+        string wait,
+        string end)
+    {
+        var engine = new Engine();
+        var snapshot = engine.Advanced.CaptureGlobalSnapshot();
+
+        engine.Execute($"(async () => {{ {wait}await using r = {{ [Symbol.asyncDispose]() {{ return new Promise(() => {{ }}); }} }};{end} }})()");
+
+        engine.Advanced.RestoreGlobalSnapshot(snapshot);
+        engine.Evaluate("typeof r").AsString().Should().Be("undefined");
+    }
+
+    public static MatrixTheoryData<string, string, string> ARestoreIsPossibleAfterAnExceptionEndedTheDisposalOfAnAsyncFunctionCases => new(["", "await null; "], [
+            "using r = { [Symbol.dispose]() { fail(); } };",
+            "await using r = { [Symbol.asyncDispose]() { return Object.defineProperty(Promise.resolve(), 'constructor', { get() { fail(); } }); } };"
+        ], ["", " throw new Error('of script');"]);
+
+    [Theory]
+    [MemberData(nameof(ARestoreIsPossibleAfterAnExceptionEndedTheDisposalOfAnAsyncFunctionCases))]
+    public void ARestoreIsPossibleAfterAnExceptionEndedTheDisposalOfAnAsyncFunction(string wait, string resource, string end)
+    {
+        var engine = new Engine();
+        engine.SetValue("fail", new Action(() => throw new NotSupportedException("of the host")));
+        var snapshot = engine.Advanced.CaptureGlobalSnapshot();
+
+        Invoking(() => engine.Execute($"(async () => {{ {wait}{resource}{end} }})()"))
+            .Should().Throw<NotSupportedException>();
+
+        engine.Advanced.RestoreGlobalSnapshot(snapshot);
+        engine.Evaluate("1 + 1").AsNumber().Should().Be(2);
+    }
+
     [Fact]
     public void RestoreClearsTheRegExpLegacyStatics()
     {

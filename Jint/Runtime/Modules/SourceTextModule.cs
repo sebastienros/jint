@@ -418,8 +418,14 @@ internal class SourceTextModule : CyclicModule
             }
             finally
             {
-                result = _environment.DisposeResources(result);
-                _engine.LeaveExecutionContext();
+                try
+                {
+                    result = _environment.DisposeResources(result);
+                }
+                finally
+                {
+                    _engine.LeaveExecutionContext();
+                }
             }
 
             return result;
@@ -485,7 +491,8 @@ internal class SourceTextModule : CyclicModule
                         _realm,
                         env,
                         new Completion(CompletionType.Throw, e.Error, null!),
-                        final => cap.Reject(final.Value));
+                        final => cap.Reject(final.Value),
+                        EndInterruptedEvaluation);
                 }
                 return new Completion(CompletionType.Normal, JsValue.Undefined, null!);
             }
@@ -523,13 +530,23 @@ internal class SourceTextModule : CyclicModule
                 else
                 {
                     DisposeResourcesHelper.DisposeAndThen(_engine, _realm, env, result,
-                        final => SettleTla(cap, final));
+                        final => SettleTla(cap, final),
+                        EndInterruptedEvaluation);
                 }
             }
 
             return new Completion(CompletionType.Normal, JsValue.Undefined, null!);
         }
     }
+
+    /// <summary>
+    /// What has to hear of an exception that is no throw completion and ends the body that <paramref name="instance"/>
+    /// runs: the module, when it is a module's body. The promise of an async function stays pending then.
+    /// </summary>
+    internal static Action<Exception>? InterruptionHandlerOf(AsyncFunctionInstance instance)
+        => instance._savedContext.ScriptOrModule is SourceTextModule module && ReferenceEquals(module._tlaAsyncInstance, instance)
+            ? module.EndInterruptedEvaluation
+            : null;
 
     private static void SettleTla(PromiseCapability capability, Completion final)
     {
