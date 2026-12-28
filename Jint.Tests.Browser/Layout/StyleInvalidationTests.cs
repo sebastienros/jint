@@ -152,6 +152,8 @@ public sealed class StyleInvalidationTests
             "read(); t.value = ''; read(); document.getElementById('f').reset()", $"{One}|{One}|{Two}|{One}"),
         new("required and :invalid", Page("<input id='t' required>", "#t:invalid { color: rgb(2, 2, 2) }"), "t.value = 'x'", $"{Two}|{One}"),
         new("required property", Page("<input id='t'>", "#t:required { color: rgb(2, 2, 2) }"), "t.required = true", $"{One}|{Two}"),
+        new("a submission and :user-invalid", Page("<form id='f' onsubmit='return false'><input id='t' required></form>", "#t:user-invalid { color: rgb(2, 2, 2) }"),
+            "document.getElementById('f').requestSubmit()", $"{One}|{Two}"),
         new("setCustomValidity", Page("<input id='t'>", "#t:invalid { color: rgb(2, 2, 2) }"), "t.setCustomValidity('no')", $"{One}|{Two}"),
         new("clearing custom validity", Page("<input id='t'>", "#t:invalid { color: rgb(2, 2, 2) }"),
             "read(); t.setCustomValidity('no'); read(); t.setCustomValidity('')", $"{One}|{One}|{Two}|{One}"),
@@ -275,8 +277,6 @@ public sealed class StyleInvalidationTests
     [TestCase(":state(x)")]
     [TestCase(":modal")]
     [TestCase(":fullscreen")]
-    [TestCase(":user-invalid")]
-    [TestCase(":user-valid")]
     [TestCase(":local-link")]
     [TestCase(":target-within")]
     [TestCase(":picture-in-picture")]

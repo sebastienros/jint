@@ -115,6 +115,10 @@ internal sealed class WptBrowserHarness : IDisposable
             // The driver's own per-file deadline is what bounds a file; see the class remarks.
             MaxTaskDuration = Timeout.InfiniteTimeSpan,
 
+            // A file whose every test makes frames of its own needs more than the 16 of the default:
+            // webidl/ecmascript-binding/window-named-properties-object.html makes 22.
+            MaxFrameDocuments = 32,
+
             // Errors are read back after the run: a BudgetExceeded is the one thing upstream's harness cannot
             // see for itself, and the console is what a failing file's message often is.
             RecordErrors = true,

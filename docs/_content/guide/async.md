@@ -35,6 +35,31 @@ Put the `try` around the `await`: script errors, parsing errors, limits and reje
 the task. A rejected promise gives a `PromiseRejectedException`. Only wrong use throws at the call itself, such as
 an `InvalidOperationException` because the engine is in use.
 
+A [limit](constraints.md) or an exception of your own function, which the script cannot catch, ends the call. A promise
+that the interrupted code had to settle, such as that of an `async` function, is rejected:
+
+| Who waits for it | Fails with |
+| --- | --- |
+| The interrupted call | The exception itself |
+| Your code in a later call | `PromiseRejectedException`. `JintException.TryGetClrException` returns the exception |
+| Script | An `Error`, in the next call. Script that catches it goes on there, with new limits |
+
+Script gets the error already in the same call, and goes on with the limits of that call, when your own function:
+
+- catches the exception, so that the call goes on. The error comes when the script has ended that called your function.
+  Until then the engine keeps about 4 KB for each exception, which adds up in a function that catches many in a loop
+- waits for a promise while the exception is on its way, for example in a `finally`
+
+`engine.Tasks.PromiseRejectionTracker` does not report a promise that waited for the interrupted code when the exception
+came, directly or through other promises. Any other promise that fails because of it is reported, such as:
+
+- one that starts to wait only later
+- one that a function of the script settles, or a web stream
+
+A promise that waited is not reported either when the call does not fail with that exception. Your own function can catch it,
+or another exception can take its place. And when an error of the script closes an iterator, the engine drops an exception
+of your function that comes out of `return()`, but never a limit.
+
 ## Cancel a call
 
 A cancelled call fails with an `OperationCanceledException`. If the token is cancelled before the call, no script

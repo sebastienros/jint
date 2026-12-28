@@ -40,19 +40,12 @@ public sealed class NativeStyleSheetFetchIdentityTests
     [Test]
     public async Task ALinkChangedDuringItsFetchDiscardsTheOldSheetAndCanLoadAgain()
     {
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var hold = new ResponseHold();
         var requests = 0;
-        var delayed = new LoopbackResponse
-        {
-            Body = "p { color: red; }",
-            WriteBodyAsync = async (stream, token) =>
-            {
-                await release.Task.WaitAsync(token);
-                await stream.WriteAsync(System.Text.Encoding.UTF8.GetBytes("p { color: red; }"), token);
-            },
-        }.With("Content-Type", "text/css");
         await using var fixture = await LoopbackPage.CreateAsync(server => server
-            .Map("/sheet", _ => Interlocked.Increment(ref requests) == 1 ? delayed : LoopbackResponse.Css("p { color: blue; }"))
+            .Map("/sheet", _ => Interlocked.Increment(ref requests) == 1
+                ? LoopbackResponse.Css("p { color: red; }").HeldBy(hold)
+                : LoopbackResponse.Css("p { color: blue; }"))
             .MapHtml("/", """
                 <script>
                 window.loads=0;
@@ -63,7 +56,7 @@ public sealed class NativeStyleSheetFetchIdentityTests
                 </script>
                 <link id=sheet rel=stylesheet href=/sheet onload='loads++'>
                 """));
-        fixture.Page.Observe(new ReleaseObserver(release));
+        fixture.Page.Observe(new ReleaseObserver(hold.Release));
         try
         {
             await fixture.Page.NavigateAsync(fixture.Url("/")).WaitAsync(Jint.Tests.TestBudgets.WedgeCeiling);
@@ -77,7 +70,7 @@ public sealed class NativeStyleSheetFetchIdentityTests
         }
         finally
         {
-            release.TrySetResult();
+            hold.Release();
         }
     }
 
@@ -158,7 +151,7 @@ public sealed class NativeStyleSheetFetchIdentityTests
         await using var browser = new global::Jint.Browser.Browser();
         await using var context = await browser.NewContextAsync(new BrowserContextOptions { HttpClient = client });
         var page = await context.NewPageAsync();
-        page.Observe(new ReleaseObserver(handler.Release));
+        page.Observe(new ReleaseObserver(() => handler.Release.TrySetResult()));
         try
         {
             await page.SetContentAsync("""
@@ -231,9 +224,9 @@ public sealed class NativeStyleSheetFetchIdentityTests
         }
     }
 
-    private sealed class ReleaseObserver(TaskCompletionSource release) : IPageObserver
+    private sealed class ReleaseObserver(Action release) : IPageObserver
     {
         public void DocumentCreated(PageRuntime runtime, string loaderId)
-            => runtime.Engine.SetValue("releaseSheetBody", (Action) (() => release.TrySetResult()));
+            => runtime.Engine.SetValue("releaseSheetBody", release);
     }
 }

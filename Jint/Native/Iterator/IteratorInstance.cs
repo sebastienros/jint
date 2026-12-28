@@ -375,16 +375,27 @@ internal abstract partial class IteratorInstance : ObjectInstance
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static bool TryStartAsyncClose(ObjectInstance iterator, out JsValue innerResult)
     {
-        // Step 3: Let innerResult be Completion(GetMethod(iterator, "return")).
         ICallable? callable;
+        var started = false;
         try
         {
+            // Step 3: Let innerResult be Completion(GetMethod(iterator, "return")).
             callable = iterator.GetMethod(CommonProperties.Return);
+
+            // Step 4.c: Set innerResult to Completion(Call(return, iterator)). The caller awaits it, and releases the
+            // native state once it has settled (CloseNativeStateAfterReturn).
+            innerResult = callable is null ? Undefined : callable.Call(iterator, Arguments.Empty);
+            started = true;
         }
-        catch
+        finally
         {
-            ReleaseOnAbruptStart(iterator);
-            throw;
+            if (!started)
+            {
+                // Reading or calling `return` threw, so the close has nothing to await and that throw is what leaves it:
+                // the native state is released at once, told a throw completion, so that a host's Dispose cannot
+                // replace it.
+                CloseNatively(iterator, CompletionType.Throw);
+            }
         }
 
         if (callable is null)
@@ -392,30 +403,11 @@ internal abstract partial class IteratorInstance : ObjectInstance
             // Step 4.b: If return is undefined, return ? completion. A built-in iterator still releases its native
             // state, as a sync close does at the same step.
             CloseNatively(iterator, CompletionType.Normal);
-            innerResult = Undefined;
             return false;
-        }
-
-        // Step 4.c: Set innerResult to Completion(Call(return, iterator)). The caller awaits it, and releases the native
-        // state once it has settled (CloseNativeStateAfterReturn).
-        try
-        {
-            innerResult = callable.Call(iterator, Arguments.Empty);
-        }
-        catch
-        {
-            ReleaseOnAbruptStart(iterator);
-            throw;
         }
 
         return true;
     }
-
-    /// <summary>
-    /// Reading or calling <c>return</c> threw, so the close has nothing to await and that throw is what leaves it: the
-    /// native state is released at once, told a throw completion, so that a host's <c>Dispose</c> cannot replace it.
-    /// </summary>
-    private static void ReleaseOnAbruptStart(ObjectInstance iterator) => CloseNatively(iterator, CompletionType.Throw);
 
     /// <summary>
     /// Gets the underlying iterator object instance.

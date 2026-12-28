@@ -230,10 +230,9 @@ internal sealed partial class WebSocketConstructor : Constructor
                 result.Add(TypeConverter.ToString(value));
             }
         }
-        catch
+        finally
         {
             iterator.CloseIfNotDone(CompletionType.Throw);
-            throw;
         }
 
         return result;

@@ -1,5 +1,6 @@
 #if NET8_0_OR_GREATER
 using Jint.Native;
+using Jint.Native.Global;
 using Jint.Native.Object;
 using Jint.Native.Symbol;
 using Jint.Runtime;
@@ -128,7 +129,7 @@ internal sealed class WorkerGlobalScope
             : shared.PrototypeObject;
         if (ReferenceEquals(global._prototype, realm.Intrinsics.Object.PrototypeObject))
         {
-            global._prototype = workerPrototype;
+            GlobalObject.InstallPrototype(global, workerPrototype);
         }
 
         // [Exposed=Worker] and [Exposed=DedicatedWorker]: these two names exist on a worker's global and on no

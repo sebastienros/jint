@@ -59,6 +59,13 @@ public class HostObjectArgumentTests
         public Failing() => throw new InvalidOperationException("constructor");
     }
 
+    public struct FailingStruct
+    {
+        public FailingStruct() => throw new InvalidOperationException("constructor");
+
+        public int Value { get; set; }
+    }
+
     public sealed class Holder
     {
         public Holder(Settings settings) => Text = settings.ToString();
@@ -84,6 +91,8 @@ public class HostObjectArgumentTests
         public string TakeAll(Settings[] settings) => string.Join("; ", settings.Select(x => x.ToString()));
 
         public string TakeFailing(Failing failing) => "called";
+
+        public string TakeFailingStruct(FailingStruct failing) => "called";
 
         public string Choose(Settings settings) => "settings";
 
@@ -176,6 +185,7 @@ public class HostObjectArgumentTests
     [TestCase("new Holder({ guarded: 7 })", "guarded 7")]
     [TestCase("take({ guarded: 7 })", "guarded 7")]
     [TestCase("host.TakeFailing({})", "constructor")]
+    [TestCase("host.TakeFailingStruct({})", "constructor")]
     public void AnExceptionOfTheHostsOwnCodeIsTheHostsUnlessItHandsItToScript(string script, string message)
     {
         var caught = $"try {{ {script}; 'done' }} catch (e) {{ e.name }}";

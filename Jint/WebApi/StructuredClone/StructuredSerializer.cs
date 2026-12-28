@@ -84,6 +84,7 @@ internal sealed class StructuredSerializer
         // transferred buffer or port reached from `value` resolves to that same record.
         var transfers = PrepareTransfers(transferList);
 
+        var completed = false;
         try
         {
             var root = SerializeValue(value);
@@ -92,16 +93,19 @@ internal sealed class StructuredSerializer
             // Step 5: only now is anything detached.
             CompleteTransfers(transfers);
 
+            completed = true;
             return new SerializationRecord(root, _transferredPorts);
         }
-        catch
+        finally
         {
             // A throw anywhere from the walk onwards discards the half-built record, and step 5 detaches in
             // list order, so a port earlier in the list may already have handed its side over with nothing
             // left that can ever bind it. Ending those is the same answer step 6's doomed case gets, for the
             // same reason: a side nobody can pick up must not leave its peer posting into a queue forever.
-            StrandTransferredPorts(_transferredPorts);
-            throw;
+            if (!completed)
+            {
+                StrandTransferredPorts(_transferredPorts);
+            }
         }
     }
 

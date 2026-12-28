@@ -904,6 +904,7 @@ public partial class Engine
         private ObjectInstance ImportCore(ModuleRequest request, string? referencingModuleLocation)
         {
             _engine.ThrowIfRetired();
+            var interruptionsOnEntry = _engine._interruptionCount;
             var budget = new ModuleLoadBudget(_engine.Options.Modules);
             var module = LoadRootModule(request, referencingModuleLocation, budget);
 
@@ -967,7 +968,7 @@ public partial class Engine
             // cannot wait for without deadlocking against itself. The namespace is handed back as it stands,
             // which is what a circular import observes anyway.
 
-            _engine.RunAvailableContinuations();
+            _engine.RunAvailableContinuationsSince(interruptionsOnEntry);
 
             return ModuleRecord.GetModuleNamespace(module);
         }

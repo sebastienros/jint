@@ -459,7 +459,7 @@ internal enum PendingActivationKind
     /// <summary>A form was submitted.</summary>
     FormSubmission,
 
-    /// <summary>A file chooser was opened by clicking an <c>&lt;input type=file&gt;</c>.</summary>
+    /// <summary>An <c>&lt;input type=file&gt;</c> asked for its file chooser, with a click or with <c>showPicker()</c>.</summary>
     FileChooser,
 }
 

@@ -22,40 +22,27 @@ internal abstract class IteratorProtocol
         _argCount = argCount;
     }
 
-    internal bool Execute()
+    internal void Execute()
     {
         var args = _engine._jsValueArrayPool.RentArray(_argCount);
-        var done = false;
         try
         {
-            while (ShouldContinue)
+            while (_iterator.TryIteratorStepValue(out var currentValue))
             {
-                if (!_iterator.TryIteratorStepValue(out var currentValue))
-                {
-                    done = true;
-                    break;
-                }
-
                 ProcessItem(args, currentValue);
             }
-        }
-        catch
-        {
-            // Only ProcessItem is the caller's own abrupt completion; a failure inside the step has
-            // set the record's [[Done]] and must propagate unclosed (IteratorStepValue).
-            _iterator.CloseIfNotDone(CompletionType.Throw);
-            throw;
         }
         finally
         {
             _engine._jsValueArrayPool.ReturnArray(args);
+
+            // Only ProcessItem is the caller's own abrupt completion; a failure inside the step has
+            // set the record's [[Done]] and must propagate unclosed (IteratorStepValue).
+            _iterator.CloseIfNotDone(CompletionType.Throw);
         }
 
         IterationEnd();
-        return done;
     }
-
-    protected virtual bool ShouldContinue => true;
 
     protected virtual void IterationEnd()
     {
@@ -78,13 +65,8 @@ internal abstract class IteratorProtocol
 
         try
         {
-            do
+            while (iterable.TryIteratorStepValue(out var temp))
             {
-                if (!iterable.TryIteratorStepValue(out var temp))
-                {
-                    return;
-                }
-
                 var oi = temp as ObjectInstance;
                 if (oi is null)
                 {
@@ -95,18 +77,15 @@ internal abstract class IteratorProtocol
                 var v = oi.Get(JsString.NumberOneString);
 
                 invoker.Call(target, k, v);
-            } while (true);
-        }
-        catch
-        {
-            // Steps 2.c/2.e/2.g/2.i close; step 2.a's own abrupt completion does not, and [[Done]] is
-            // what tells the two apart on every iteration, not just the first.
-            iterable.CloseIfNotDone(CompletionType.Throw);
-            throw;
+            }
         }
         finally
         {
             invoker.Return();
+
+            // Steps 2.c/2.e/2.g/2.i close; step 2.a's own abrupt completion does not, and [[Done]] is
+            // what tells the two apart on every iteration, not just the first.
+            iterable.CloseIfNotDone(CompletionType.Throw);
         }
     }
 }

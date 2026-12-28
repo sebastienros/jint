@@ -1,6 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
-using System.Runtime.ExceptionServices;
 using Jint.Native.Array;
 using Jint.Native.Function;
 using Jint.Native.Object;
@@ -1229,9 +1228,9 @@ internal class JsProxy : ObjectInstance
         {
             return clrHandler.Get(target, property, receiver);
         }
-        catch (Exception e) when (e is not JavaScriptException && !_bubbleExceptions)
+        catch (Exception e) when (AsksHandler(e))
         {
-            RethrowClrTrapException(e);
+            Throw.FromHost(_engine, e);
             return null;
         }
     }
@@ -1242,9 +1241,9 @@ internal class JsProxy : ObjectInstance
         {
             return clrHandler.Set(target, property, value, receiver);
         }
-        catch (Exception e) when (e is not JavaScriptException && !_bubbleExceptions)
+        catch (Exception e) when (AsksHandler(e))
         {
-            RethrowClrTrapException(e);
+            Throw.FromHost(_engine, e);
             return null;
         }
     }
@@ -1255,9 +1254,9 @@ internal class JsProxy : ObjectInstance
         {
             return clrHandler.Has(target, property);
         }
-        catch (Exception e) when (e is not JavaScriptException && !_bubbleExceptions)
+        catch (Exception e) when (AsksHandler(e))
         {
-            RethrowClrTrapException(e);
+            Throw.FromHost(_engine, e);
             return null;
         }
     }
@@ -1268,9 +1267,9 @@ internal class JsProxy : ObjectInstance
         {
             return clrHandler.DeleteProperty(target, property);
         }
-        catch (Exception e) when (e is not JavaScriptException && !_bubbleExceptions)
+        catch (Exception e) when (AsksHandler(e))
         {
-            RethrowClrTrapException(e);
+            Throw.FromHost(_engine, e);
             return null;
         }
     }
@@ -1281,9 +1280,9 @@ internal class JsProxy : ObjectInstance
         {
             return clrHandler.GetOwnPropertyDescriptor(target, property);
         }
-        catch (Exception e) when (e is not JavaScriptException && !_bubbleExceptions)
+        catch (Exception e) when (AsksHandler(e))
         {
-            RethrowClrTrapException(e);
+            Throw.FromHost(_engine, e);
             return null;
         }
     }
@@ -1294,9 +1293,9 @@ internal class JsProxy : ObjectInstance
         {
             return clrHandler.DefineProperty(target, property, descriptor);
         }
-        catch (Exception e) when (e is not JavaScriptException && !_bubbleExceptions)
+        catch (Exception e) when (AsksHandler(e))
         {
-            RethrowClrTrapException(e);
+            Throw.FromHost(_engine, e);
             return null;
         }
     }
@@ -1307,9 +1306,9 @@ internal class JsProxy : ObjectInstance
         {
             return clrHandler.OwnKeys(target);
         }
-        catch (Exception e) when (e is not JavaScriptException && !_bubbleExceptions)
+        catch (Exception e) when (AsksHandler(e))
         {
-            RethrowClrTrapException(e);
+            Throw.FromHost(_engine, e);
             return null;
         }
     }
@@ -1320,9 +1319,9 @@ internal class JsProxy : ObjectInstance
         {
             return clrHandler.Apply(target, thisObject, arguments);
         }
-        catch (Exception e) when (e is not JavaScriptException && !_bubbleExceptions)
+        catch (Exception e) when (AsksHandler(e))
         {
-            RethrowClrTrapException(e);
+            Throw.FromHost(_engine, e);
             return null;
         }
     }
@@ -1333,9 +1332,9 @@ internal class JsProxy : ObjectInstance
         {
             return clrHandler.Construct(target, arguments, newTarget);
         }
-        catch (Exception e) when (e is not JavaScriptException && !_bubbleExceptions)
+        catch (Exception e) when (AsksHandler(e))
         {
-            RethrowClrTrapException(e);
+            Throw.FromHost(_engine, e);
             return null;
         }
     }
@@ -1346,9 +1345,9 @@ internal class JsProxy : ObjectInstance
         {
             return clrHandler.GetPrototypeOf(target);
         }
-        catch (Exception e) when (e is not JavaScriptException && !_bubbleExceptions)
+        catch (Exception e) when (AsksHandler(e))
         {
-            RethrowClrTrapException(e);
+            Throw.FromHost(_engine, e);
             return null;
         }
     }
@@ -1359,9 +1358,9 @@ internal class JsProxy : ObjectInstance
         {
             return clrHandler.SetPrototypeOf(target, prototype);
         }
-        catch (Exception e) when (e is not JavaScriptException && !_bubbleExceptions)
+        catch (Exception e) when (AsksHandler(e))
         {
-            RethrowClrTrapException(e);
+            Throw.FromHost(_engine, e);
             return null;
         }
     }
@@ -1372,9 +1371,9 @@ internal class JsProxy : ObjectInstance
         {
             return clrHandler.IsExtensible(target);
         }
-        catch (Exception e) when (e is not JavaScriptException && !_bubbleExceptions)
+        catch (Exception e) when (AsksHandler(e))
         {
-            RethrowClrTrapException(e);
+            Throw.FromHost(_engine, e);
             return null;
         }
     }
@@ -1385,30 +1384,15 @@ internal class JsProxy : ObjectInstance
         {
             return clrHandler.PreventExtensions(target);
         }
-        catch (Exception e) when (e is not JavaScriptException && !_bubbleExceptions)
+        catch (Exception e) when (AsksHandler(e))
         {
-            RethrowClrTrapException(e);
+            Throw.FromHost(_engine, e);
             return null;
         }
     }
 
-    [DoesNotReturn]
-    private void RethrowClrTrapException(Exception exception)
-    {
-        if (Throw.MustPropagateHostException(exception))
-        {
-            ExceptionDispatchInfo.Capture(exception).Throw();
-        }
-
-        if (_engine.Options.Interop.ExceptionHandler(exception))
-        {
-            Throw.FromClrException(_engine, exception);
-        }
-
-        ExceptionDispatchInfo.Capture(exception).Throw();
-#pragma warning disable CS8763
-    }
-#pragma warning restore CS8763
+    private bool AsksHandler(Exception e)
+        => !_bubbleExceptions && e is not JavaScriptException && HostException.MayReachScript(_engine, e);
 
     public sealed override string ToString() => HasCall ? "function () { [native code] }" : base.ToString();
 }

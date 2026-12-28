@@ -295,6 +295,7 @@ internal sealed class DisposeCapability
             // Step 4.e.iii.1.c-e: a newly created SuppressedError object, given error and suppressed and nothing
             // else, so it has no own message (https://tc39.es/ecma262/#sec-disposeresources).
             var suppressed = _disposeRealm.Intrinsics.SuppressedError.CreateForDisposal(error, _disposeCompletion.Value);
+            suppressed.StandForAllOf(error, _disposeCompletion.Value);
             _disposeCompletion = new Completion(CompletionType.Throw, suppressed, _disposeCompletion._source);
         }
         else

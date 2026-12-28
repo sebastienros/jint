@@ -36,17 +36,18 @@ and `Response.formData()`, one algorithm reached three ways; and the `headers/` 
 about those three interfaces and nothing else, which is what let that half of the corpus be vendored years
 before there was anything for the other half to talk to).
 
-Seventeen standards are vendored: `url/`, `encoding/`, `compression/`, `urlpattern/`, `hr-time/`,
-`user-timing/`, `performance-timeline/`, `xhr/`, `web-locks/` and `console/` as one suite each, `FileAPI/` as **five** (its
+Eighteen standards are vendored: `url/`, `encoding/`, `compression/`, `urlpattern/`, `hr-time/`,
+`user-timing/`, `performance-timeline/`, `xhr/`, `web-locks/`, `console/` and `webidl/ecmascript-binding/` as one suite each, `FileAPI/` as **five** (its
 root, `blob/`, `file/`, `reading-data-section/` and `url/`), `workers/` as **four**, `html/webappapis/` as
 **three** (timers, microtask-queuing, structured-clone), `dom/` as **two** (events, abort), `fetch/api/` as
 **seven** (abort, basic, body, headers, redirect, request, response), `WebCryptoAPI/` as **eight** and
-`streams/` as **seven** — their root files plus one suite per sub-directory, because `WptCorpus.TestFiles` lists a directory's own files and never descends. That is 404
-theory cases over 41,700 assertions, of which 2,926 do not pass and every one is named in the driver's
+`streams/` as **seven** — their root files plus one suite per sub-directory, because `WptCorpus.TestFiles` lists a directory's own files and never descends. That is 405
+theory cases over 41,702 assertions, of which 2,927 do not pass and every one is named in the driver's
 table; the whole driver runs in about two minutes.
 
 Those three figures are a census taken at the pin rather than a running tally, so they are restated whenever a
-change moves them; the counts before the `console/` suite arrived were 398 / 41,677 / 2,926, before
+change moves them; the counts before the `webidl/` file arrived were 404 / 41,700 / 2,926, before the `console/`
+suite arrived 398 / 41,677 / 2,926, before
 [#4282](https://github.com/sebastienros/jint/issues/4282) gave
 `XMLHttpRequest`'s text response its BOM sniff were 398 / 41,677 / 2,930, before the four files the `data:` arm of
 scheme fetch let run ([#4270](https://github.com/sebastienros/jint/issues/4270)) were 394 / 41,651 / 2,926, before the `web-locks/` suite arrived 382 / 41,581 / 2,932, before the
@@ -391,16 +392,18 @@ corpus.
 | `dom/traversal/` | 13 `.html` | `NodeIterator` and `TreeWalker`; four of them are the walks that used to run forever ([#3765](https://github.com/sebastienros/jint/issues/3765)) |
 | `dom/traversal/support/` | 1 `.html`, 1 `.js` | An empty document a filter's realm comes from, and the node assertions |
 | `dom/ranges/` | 17 `.html` | The `Range` and `StaticRange` documents that do not load `dom/common.js`; the twenty-four that do are not-vendored rows |
+| `html/browsers/the-window-object/named-access-on-the-window-object/` | 16 `.html` | Named access on `Window`: which elements and frames `window.x` answers. Two of the files are what another one loads into a frame |
 | `html/dom/` | 15 `.html`, 13 `.js` | ARIA reflection, `accessKeyLabel`, HTML's historical members, and **all ten** of HTML's reflection documents with the helpers they load — 56,660 assertions over every content attribute of every HTML element, which is the largest single body of conformance data this package runs |
 | `html/dom/documents/dom-tree-accessors/` | 14 `.html` | The named getter of `Document`: `document.login` for a form, frame, image, embed or object of that name |
 | `html/semantics/forms/the-form-element/` | 15 `.html` | The form element: `action`, `autocomplete`, `elements`, `length`, and its controls as indexed and named properties |
+| `webidl/ecmascript-binding/` | 1 `.html`, 1 `.any.js` | The named properties object of `Window`, one internal method per test, and the prototype chain of the global, no object of which accepts another prototype |
 | `webidl/ecmascript-binding/legacy-platform-object/` | 4 `.html`, 1 `.js` | Web IDL's own algorithms for an object with indexed or named properties: read, write, define and list the keys. The `.js` is the descriptor assertion two of them load |
 | `dom/constants.js` | 1 | The `Node` and `NodeFilter` constant tables, shared by `dom/nodes/` and `dom/traversal/` |
 | `dom/common.js` is *not* here | — | It calls `document.createCDATASection` at file scope, which the bindings do not have, so every document that loads it reports nothing at all |
 
-**Nine more cases exist that are not files here.** wptserve manufactures a `<name>.any.html` document for each
-`.any.js`, and `WptServerWrappers` is the port of that handler — so `dom/events/`'s nine `.any.js` files run a
-second time in the browser lane, in a real `Window` realm, without being vendored twice. Only the *window*
+**Sixteen more cases exist that are not files here.** wptserve manufactures a `<name>.any.html` document for each
+`.any.js`, and `WptServerWrappers` is the port of that handler — so the nine `.any.js` files of `dom/events/`, the six
+of `console/` and the one of `webidl/ecmascript-binding/` run a second time in the browser lane, in a real `Window` realm, without being vendored twice. Only the *window*
 wrapper is generated: upstream's dedicated-worker one builds a classic worker whose body opens with
 `importScripts`, which is the same reason `workers/*.worker.js` is a row below.
 
@@ -1571,7 +1574,8 @@ their exclusions without revisiting this table.
 | XMLHttpRequest | `xhr/` | 44 | 289 | 8 |
 | Web Locks | `web-locks/` | 12 | 70 | 2 |
 | Console | `console/` | 6 | 23 | 0 |
-| **total** | **46** | **404** | **41,700** | **2,926** |
+| Web IDL | `webidl/` | 1 | 2 | 1 |
+| **total** | **47** | **405** | **41,702** | **2,927** |
 
 ### .NET 11 inventory
 
@@ -1598,7 +1602,8 @@ excluded.
 | XMLHttpRequest | `xhr/` | 44 | 289 | 8 |
 | Web Locks | `web-locks/` | 12 | 70 | 2 |
 | Console | `console/` | 6 | 23 | 0 |
-| **total** | **46** | **404** | **41,700** | **2,920** |
+| Web IDL | `webidl/` | 1 | 2 | 1 |
+| **total** | **47** | **405** | **41,702** | **2,921** |
 
 ### Inventory history and platform differences
 
@@ -1732,7 +1737,7 @@ SHA=$(grep -oE '\b[0-9a-f]{40}\b' README.md | head -1)
 # every extension the corpus vendors, so a bump that brings a new one in is walked rather than skipped
 TYPES='-name *.asis -o -name *.headers -o -name *.htm -o -name *.html -o -name *.js -o -name *.json -o -name *.txt -o -name *.xhtml -o -name *.xml'
 
-# one call per directory that holds a vendored file (95 at this pin)
+# one call per directory that holds a vendored file (97 at this pin)
 for d in $(find . -type f \( $TYPES \) -printf '%h\n' | sort -u | sed 's|^\./||'); do
   gh api "repos/web-platform-tests/wpt/contents/$d?ref=$SHA" \
      --jq '.[] | select(.type=="file") | "\(.sha) \(.path)"'
@@ -1746,8 +1751,8 @@ find . -type f \( $TYPES \) | sort | while read -r f; do
 done
 ```
 
-Silence is a clean corpus, and at this pin there are 1,090 files in 95 directories to be silent
-about — 522 of them the documents the browser lane navigates to, the rest the scripts, payloads and
+Silence is a clean corpus, and at this pin there are 1,108 files in 97 directories to be silent
+about — 539 of them the documents the browser lane navigates to, the rest the scripts, payloads and
 sidecars every lane reads.
 
 <!-- end generated -->
@@ -1782,7 +1787,9 @@ re-run of the whole-tree comparison would have to be silent about.
 
 **`html/semantics/forms/the-form-element/` and `webidl/ecmascript-binding/legacy-platform-object/` were compared
 the same way as they were vendored**: 20 files, and every blob id upstream reports at the pin matches
-`git hash-object` of what is here. So do those of the 14 files of `html/dom/documents/dom-tree-accessors/`.
+`git hash-object` of what is here. So do those of the 14 files of `html/dom/documents/dom-tree-accessors/`, of the two
+files directly in `webidl/ecmascript-binding/` and of the 16 files of
+`html/browsers/the-window-object/named-access-on-the-window-object/`.
 
 The figures above are what say which corpus that run was a run *of*: they were four vendored suites out of
 date when [#3647](https://github.com/sebastienros/jint/issues/3647) was filed, and the recipe was walking five

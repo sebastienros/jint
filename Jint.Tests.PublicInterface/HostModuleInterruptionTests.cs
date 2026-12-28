@@ -18,15 +18,6 @@ public class HostModuleInterruptionTests
 {
     private const string InterruptedMessage = "The evaluation of the module was interrupted.";
 
-    public enum Interruption
-    {
-        HostException,
-        StatementLimit,
-#if NET8_0_OR_GREATER
-        TimeLimit,
-#endif
-    }
-
     /// <summary>
     /// An engine with modules whose body ends in <c>stop()</c>. <c>log</c> records each start of a body, and
     /// <c>state.passes</c> lets a body run to its end.
@@ -37,34 +28,9 @@ public class HostModuleInterruptionTests
 
         internal Host(Interruption interruption = Interruption.HostException, bool afterAwait = false, Action<Options>? configure = null)
         {
-            var interrupt = new Action(static () => { });
-            Engine = new Engine(options =>
-            {
-                switch (interruption)
-                {
-                    case Interruption.HostException:
-                        interrupt = static () => throw new InvalidOperationException("secret of the host");
-                        break;
-                    case Interruption.StatementLimit:
-                        options.LimitStatements(1_000);
-                        break;
-#if NET8_0_OR_GREATER
-                    case Interruption.TimeLimit:
-                        var clock = new ShiftedClock();
-                        options.Constraints.TimeProvider = clock;
-                        options.LimitExecutionTime(TimeSpan.FromHours(1));
-                        interrupt = () => clock.Shift(TimeSpan.FromHours(2));
-                        break;
-#endif
-                }
-
-                configure?.Invoke(options);
-            });
-
+            Engine = InterruptibleEngine.Create(interruption, configure);
             Engine.SetValue("log", new Action<string>(_log.Add));
-            Engine.SetValue("interrupt", interrupt);
             Engine.SetValue("attempt", new Action<string[]>(specifiers => Attempts.AddRange(specifiers.Select(Import))));
-            Engine.Execute("var state = { passes: false }; function stop() { if (!state.passes) { interrupt(); for (;;) { } } }");
 
             var wait = afterAwait ? "await null; " : "";
             Engine.Modules.Add("m", $"log('m'); {wait}stop(); export const v = 1;");
@@ -87,34 +53,6 @@ public class HostModuleInterruptionTests
         internal Exception? Pump() => Caught.Exception(() => Engine.Tasks.ProcessTasks());
     }
 
-#if NET8_0_OR_GREATER
-    /// <summary>The real clock, so that <c>PromiseTimeout</c> works, which a test can put forward.</summary>
-    private sealed class ShiftedClock : TimeProvider
-    {
-        private long _shift;
-
-        public override long GetTimestamp() => base.GetTimestamp() + _shift;
-
-        internal void Shift(TimeSpan time) => _shift += (long) (time.TotalSeconds * TimestampFrequency);
-    }
-#endif
-
-    private static void ShouldBeTheInterruption(Exception? failure, Interruption interruption)
-    {
-        switch (interruption)
-        {
-            case Interruption.HostException:
-                failure.Should().BeOfType<InvalidOperationException>().Which.Message.Should().Be("secret of the host");
-                break;
-            case Interruption.StatementLimit:
-                failure.Should().BeOfType<StatementsCountOverflowException>();
-                break;
-            default:
-                failure.Should().BeOfType<TimeoutException>();
-                break;
-        }
-    }
-
     /// <summary>The error that a module keeps, which stands for <paramref name="original"/>.</summary>
     private static void ShouldBeKeptErrorOf(Exception? failure, Exception? original)
     {
@@ -133,7 +71,7 @@ public class HostModuleInterruptionTests
         var host = new Host(interruption, afterAwait);
 
         var failure = host.Import(first);
-        ShouldBeTheInterruption(failure, interruption);
+        failure.ShouldBeTheInterruption(interruption);
 
         if (second == "defers")
         {
@@ -166,7 +104,7 @@ public class HostModuleInterruptionTests
         Caught.Exception(() => host.Engine.Execute($"attempt(['{first}', '{second}']);"));
 
         host.Attempts.Should().HaveCount(2);
-        ShouldBeTheInterruption(host.Attempts[0], interruption);
+        host.Attempts[0].ShouldBeTheInterruption(interruption);
         if (host.Attempts[1] is JavaScriptException)
         {
             ShouldBeKeptErrorOf(host.Attempts[1], host.Attempts[0]);
@@ -174,7 +112,7 @@ public class HostModuleInterruptionTests
         else
         {
             interruption.Should().NotBe(Interruption.HostException);
-            ShouldBeTheInterruption(host.Attempts[1], interruption);
+            host.Attempts[1].ShouldBeTheInterruption(interruption);
         }
 
         ShouldBeKeptErrorOf(host.Import(second), host.Attempts[0]);
@@ -191,7 +129,7 @@ public class HostModuleInterruptionTests
         var host = new Host(interruption, afterAwait);
 
         var failure = host.Import(first);
-        ShouldBeTheInterruption(failure, interruption);
+        failure.ShouldBeTheInterruption(interruption);
         var log = host.Log;
 
         ShouldBeKeptErrorOf(host.Import(second), failure);
@@ -209,7 +147,7 @@ public class HostModuleInterruptionTests
         var import = host.Engine.Modules.StartImport(specifier);
 
         var failure = host.Pump();
-        ShouldBeTheInterruption(failure, interruption);
+        failure.ShouldBeTheInterruption(interruption);
         host.Pump().Should().BeNull();
 
         import.IsFaulted.Should().BeTrue();
@@ -225,7 +163,7 @@ public class HostModuleInterruptionTests
         var host = new Host(interruption, afterAwait);
 
         var failure = await Caught.ExceptionAsync(() => host.Engine.Modules.ImportAsync("main"));
-        ShouldBeTheInterruption(failure, interruption);
+        failure.ShouldBeTheInterruption(interruption);
 
         var later = await Caught.ExceptionAsync(() => host.Engine.Modules.ImportAsync("main"));
         later.Should().BeOfType<PromiseRejectedException>();
@@ -247,9 +185,8 @@ public class HostModuleInterruptionTests
         var host = new Host(afterAwait: afterAwait, configure: options => options.Interop.ExposeDetailedExceptionMessages = exposeDetails);
         host.Engine.Modules.Add("stopsThenAwaits", "stop(); await null;");
 
-        ShouldBeTheInterruption(
-            Caught.Exception(() => host.Engine.Execute($"{import}.then(ns => ns.v).catch(e => {{ state.first = e; }});")),
-            Interruption.HostException);
+        Caught.Exception(() => host.Engine.Execute($"{import}.then(ns => ns.v).catch(e => {{ state.first = e; }});"))
+            .ShouldBeTheInterruption(Interruption.HostException);
         host.Engine.Execute($"{import}.then(ns => ns.v).catch(e => {{ state.second = e; }});");
 
         host.Engine.Evaluate("state.first.message").AsString().Should().Be(exposeDetails ? $"{InterruptedMessage} secret of the host" : InterruptedMessage);
@@ -272,7 +209,7 @@ public class HostModuleInterruptionTests
         var reports = new List<string>();
         host.Engine.Tasks.PromiseRejectionTracker += (_, args) => reports.Add(args.Value?.ToString() ?? "");
 
-        ShouldBeTheInterruption(Caught.Exception(() => host.Engine.Execute(import)), Interruption.HostException);
+        Caught.Exception(() => host.Engine.Execute(import)).ShouldBeTheInterruption(Interruption.HostException);
         host.Pump().Should().BeNull();
         host.Engine.Execute("0");
         reports.Should().BeEmpty("the host has got the exception");
@@ -297,7 +234,8 @@ public class HostModuleInterruptionTests
         var reports = new List<string>();
         host.Engine.Tasks.PromiseRejectionTracker += (_, args) => reports.Add(args.Value?.ToString() ?? "");
 
-        ShouldBeTheInterruption(Caught.Exception(() => host.Engine.Execute("import('root').catch(() => {}); import('member');")), Interruption.HostException);
+        Caught.Exception(() => host.Engine.Execute("import('root').catch(() => {}); import('member');"))
+            .ShouldBeTheInterruption(Interruption.HostException);
         host.Pump().Should().BeNull();
 
         string[] expected = rootIsInterrupted ? [] : ["Error: of dependency"];
@@ -312,7 +250,7 @@ public class HostModuleInterruptionTests
         var reports = new List<string>();
         host.Engine.Tasks.PromiseRejectionTracker += (_, args) => reports.Add(args.Value?.ToString() ?? "");
 
-        ShouldBeTheInterruption(host.Import("main"), Interruption.HostException);
+        host.Import("main").ShouldBeTheInterruption(Interruption.HostException);
         host.Pump().Should().BeNull();
 
         reports.Should().BeEmpty();
@@ -330,7 +268,7 @@ public class HostModuleInterruptionTests
     {
         var host = new Host(interruption, afterAwait);
         var snapshot = host.Engine.Advanced.CaptureGlobalSnapshot();
-        ShouldBeTheInterruption(host.Import("main"), interruption);
+        host.Import("main").ShouldBeTheInterruption(interruption);
         host.Import("other").Should().BeOfType<JavaScriptException>();
 
         host.Engine.Advanced.RestoreGlobalSnapshot(snapshot);
@@ -358,12 +296,12 @@ public class HostModuleInterruptionTests
         var snapshot = host.Engine.Advanced.CaptureGlobalSnapshot();
         if (failedBefore)
         {
-            ShouldBeTheInterruption(host.Import("m"), Interruption.HostException);
+            host.Import("m").ShouldBeTheInterruption(Interruption.HostException);
             host.Import("asks").Should().BeOfType<JavaScriptException>();
         }
         else
         {
-            ShouldBeTheInterruption(host.Import("asks"), Interruption.HostException);
+            host.Import("asks").ShouldBeTheInterruption(Interruption.HostException);
             host.Pump().Should().BeNull();
         }
 
@@ -385,7 +323,7 @@ public class HostModuleInterruptionTests
     {
         var host = new Host(afterAwait: afterAwait);
         var snapshot = host.Engine.Advanced.CaptureGlobalSnapshot();
-        ShouldBeTheInterruption(host.Import(first), Interruption.HostException);
+        host.Import(first).ShouldBeTheInterruption(Interruption.HostException);
 
         host.Engine.Advanced.RestoreGlobalSnapshot(snapshot);
         host.Engine.Execute("state.passes = true;");
@@ -416,7 +354,7 @@ public class HostModuleInterruptionTests
         host.Pump().Should().BeNull();
         host.Log.Should().BeEmpty();
 
-        ShouldBeTheInterruption(Caught.Exception(() => host.Engine.Execute("state.open();")), interruption);
+        Caught.Exception(() => host.Engine.Execute("state.open();")).ShouldBeTheInterruption(interruption);
         host.Pump().Should().BeNull();
 
         host.Log.Should().Be("stops,runs");
@@ -465,18 +403,12 @@ public class HostModuleInterruptionTests
         [Values("", " throw new Error('of script');")] string end)
     {
         var host = new Host();
-        // An await reads the constructor of a promise, which runs code of the script outside of any dispose method.
-        host.Engine.Execute("""
-            function stopsWhenAwaited() {
-                return Object.defineProperty(Promise.resolve(), 'constructor', { get() { stop(); return Promise; } });
-            }
-            """);
         host.Engine.Modules.Add("disposes", $"log('disposes'); {wait}{resources}{end}");
         host.Engine.Modules.Add("needsIt", "import 'disposes'; log('needsIt');");
         var snapshot = host.Engine.Advanced.CaptureGlobalSnapshot();
 
         var failure = host.Import("needsIt");
-        ShouldBeTheInterruption(failure, Interruption.HostException);
+        failure.ShouldBeTheInterruption(Interruption.HostException);
 
         ShouldBeKeptErrorOf(host.Import("disposes"), failure);
         ShouldBeKeptErrorOf(host.Import("needsIt"), failure);
@@ -493,7 +425,7 @@ public class HostModuleInterruptionTests
     {
         var host = new Host(interruption, afterAwait);
         host.Engine.Modules.Add("fine", "log('fine'); await null; export const v = 7;");
-        ShouldBeTheInterruption(host.Import("main"), interruption);
+        host.Import("main").ShouldBeTheInterruption(interruption);
 
         host.Engine.Modules.Import("fine").Get("v").AsNumber().Should().Be(7);
         host.Engine.Evaluate("1 + 1").AsNumber().Should().Be(2);

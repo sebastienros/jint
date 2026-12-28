@@ -556,7 +556,7 @@ internal sealed class TypeDescriptor
             o = null;
             return false;
         }
-        catch (Exception exception) when (exception is not TargetInvocationException)
+        catch (Exception exception) when (HostException.NeedsWrapper(exception))
         {
             // reflection wraps whatever the dictionary throws, the compiled delegate rethrows it as-is:
             // normalize so the callers' TargetInvocationException handling stays identical
@@ -571,7 +571,7 @@ internal sealed class TypeDescriptor
         try
         {
             object?[] parameters = [key, _valueType!.IsValueType ? Activator.CreateInstance(_valueType) : null];
-            var result = _tryGetValueMethod!.Invoke(target, parameters) is true;
+            var result = HostException.InvokeEntryMember(_tryGetValueMethod!, target, parameters) is true;
             o = parameters[1];
             return result;
         }
@@ -603,7 +603,7 @@ internal sealed class TypeDescriptor
             return InvokeKeyPredicateCompiled(containsKey, target, key);
         }
 
-        return _genericContainsKeyMethod.Invoke(target, [key]) is true;
+        return HostException.InvokeEntryMember(_genericContainsKeyMethod, target, key) is true;
     }
 
     /// <summary>
@@ -633,7 +633,8 @@ internal sealed class TypeDescriptor
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private bool EntriesAreReadOnly(object target) => _entriesIsReadOnlyProperty!.GetValue(target) is true;
+    private bool EntriesAreReadOnly(object target)
+        => HostException.InvokeEntryMember(_entriesIsReadOnlyProperty!.GetMethod!, target) is true;
 
     public bool TrySetDictionaryValue(object target, object key, object? value)
     {
@@ -661,7 +662,7 @@ internal sealed class TypeDescriptor
             }
             else
             {
-                _genericIndexerSetMethod.Invoke(target, [key, value]);
+                HostException.InvokeEntryMember(_genericIndexerSetMethod, target, key, value);
             }
 
             return true;
@@ -705,7 +706,7 @@ internal sealed class TypeDescriptor
             }
             else
             {
-                _genericRemoveMethod.Invoke(target, [key]);
+                HostException.InvokeEntryMember(_genericRemoveMethod, target, key);
             }
 
             return true;
@@ -753,7 +754,7 @@ internal sealed class TypeDescriptor
         {
             return predicate(target, key);
         }
-        catch (Exception exception) when (exception is not TargetInvocationException)
+        catch (Exception exception) when (HostException.NeedsWrapper(exception))
         {
             // reflection wraps whatever the dictionary throws, the compiled delegate rethrows it as-is:
             // normalize so the callers' TargetInvocationException handling stays identical
@@ -771,7 +772,7 @@ internal sealed class TypeDescriptor
         {
             setter(target, key, value);
         }
-        catch (Exception exception) when (exception is not TargetInvocationException)
+        catch (Exception exception) when (HostException.NeedsWrapper(exception))
         {
             throw new TargetInvocationException(exception);
         }

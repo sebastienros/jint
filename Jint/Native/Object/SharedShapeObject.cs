@@ -100,6 +100,9 @@ internal sealed class SharedShapeObject : ObjectInstance, IBuiltinShaped
         }
     }
 
+    internal override bool SetPrototypeOf(JsValue value)
+        => _shape.HasFixedPrototype ? SetImmutablePrototype(value) : base.SetPrototypeOf(value);
+
     BuiltinShape IBuiltinShaped.BuiltinShape => _shape.Layout;
 
     PropertyDescriptor?[]? IBuiltinShaped.BuiltinDescriptors

@@ -643,6 +643,32 @@ public class HostStreamCycleEndTests(HostStreamCycleEndTests.CycleEnd end)
         reported.Should().Be(0);
     }
 
+    /// <summary>
+    /// Only a timer of the ended cycle holds the stream, and the garbage is collected while the cycle ends. The promise is kept,
+    /// and it does not lead to the stream.
+    /// </summary>
+    [Test]
+    public void ACollectionWhileTheCycleEndsLosesNoStream()
+    {
+        var collection = new CollectionAtCycleEnd();
+        var engine = CreateEngine(options =>
+        {
+            options.UseWebApis(WebApiFeatures.Timers);
+            collection.Install(options);
+        });
+
+        EndCycleAfter(engine, """
+            (() => {
+              const reader = new ReadableStream({ pull: kept.never }).getReader();
+              kept.read = reader.read();
+              setTimeout(() => reader.releaseLock(), 1e6);
+            })();
+            """ + CollectionAtCycleEnd.Begin, collection);
+
+        collection.HasRun.Should().BeTrue();
+        Use(engine, "kept.tell('read', kept.read);").Should().Equal($"read: {Abandoned}");
+    }
+
     private static Engine CreateEngine(Action<Options>? configure = null)
     {
         var engine = new Engine(options =>
@@ -658,7 +684,7 @@ public class HostStreamCycleEndTests(HostStreamCycleEndTests.CycleEnd end)
         return engine;
     }
 
-    private void EndCycleAfter(Engine engine, string begin)
+    private void EndCycleAfter(Engine engine, string begin, CollectionAtCycleEnd? collection = null)
     {
         var snapshot = engine.Advanced.CaptureGlobalSnapshot();
         try
@@ -669,6 +695,10 @@ public class HostStreamCycleEndTests(HostStreamCycleEndTests.CycleEnd end)
         {
         }
 
+        // They can keep an object alive that nothing else of the cycle holds.
+        engine.Advanced.DiscardInterpreterCaches();
+
+        collection?.ExpectNow();
         if (end == CycleEnd.Restore)
         {
             engine.Advanced.RestoreGlobalSnapshot(snapshot);

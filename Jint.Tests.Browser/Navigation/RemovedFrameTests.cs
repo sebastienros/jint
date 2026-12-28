@@ -144,12 +144,17 @@ public sealed class RemovedFrameTests
         heard.Should().Be(",InvalidStateError");
     }
 
-    /// <summary>Loads a page and runs a script in a timer, in the middle of the parse, as soon as <paramref name="ready"/>.</summary>
+    /// <summary>
+    /// Loads a page and runs a script in a timer, in the middle of the parse, as soon as <paramref name="ready"/>. What the
+    /// parse waits for is released first, because the script can ask for it again and wait for it too. The page takes
+    /// the answer only when the script has ended, or waits.
+    /// </summary>
     private static async Task<string?> LoadAsync(string script, string markup, string ready = "true")
     {
+        var hold = new ResponseHold();
         await using var fixture = await LoopbackPage.CreateAsync(server => server
-            .Map("/slow", static _ => Slow("text/html"))
-            .Map("/slow.css", static _ => Slow("text/css"))
+            .Map("/slow", _ => LoopbackResponse.Html("slow").HeldBy(hold))
+            .Map("/slow.css", _ => LoopbackResponse.Css("slow").HeldBy(hold))
             .MapHtml("/page", $$"""
                 <body><script>
                     const heard = [];
@@ -157,26 +162,19 @@ public sealed class RemovedFrameTests
                     navigation.addEventListener('navigate', event => { heard.push('navigate'); event.preventDefault(); });
                     setTimeout(function look() {
                         if (!({{ready}})) return setTimeout(look, 0);
+                        release();
                         {{script}}
                     }, 0);
                 </script>
                 {{markup}}
-                """));
+                """),
+            configureBrowser: options => options.ConfigureEngine(engineOptions =>
+                engineOptions.Configure(engine => engine.SetValue("release", hold.Release))));
         await fixture.Page.NavigateAsync(fixture.Url("/page"));
         fixture.Page.Errors.Should().BeEmpty();
         return await fixture.Page.EvaluateAsync<string>(
             "(nested && heard.push(nested.contentDocument.body.textContent, nested.contentDocument.defaultView === nested.contentWindow), heard.join())");
     }
-
-    private static LoopbackResponse Slow(string contentType) => new LoopbackResponse
-    {
-        Body = "slow",
-        WriteBodyAsync = static async (stream, token) =>
-        {
-            await Task.Delay(200, token);
-            await stream.WriteAsync("slow"u8.ToArray(), token);
-        },
-    }.With("Content-Type", contentType);
 
     private static async Task<string?> RunAsync(string script)
     {

@@ -1,0 +1,84 @@
+namespace Jint.Tests.Browser.Navigation;
+
+/// <summary>
+/// The events that a load, a move in the history and an unload fire at a window are objects of
+/// <a href="https://html.spec.whatwg.org/multipage/nav-history-apis.html#nav-traversal-apis">interfaces of their own</a>, with
+/// their members on the prototype, as the ones that a page constructs.
+/// </summary>
+public sealed class WindowEventInterfaceTests
+{
+    // Kept in the session storage, because the document that hears `pagehide` is gone afterwards.
+    private const string Listen = """
+        <script>
+            const hear = (type, name, ...members) => addEventListener(type, e => {
+                const heard = [type, e instanceof window[name], e.constructor === window[name], e.isTrusted, e.bubbles, e.cancelable,
+                    ...members.map(member => !Object.hasOwn(e, member) && member in window[name].prototype && JSON.stringify(e[member]))];
+                top.sessionStorage.setItem('heard', (top.sessionStorage.getItem('heard') ?? '') + heard.join() + ' ');
+            });
+            hear('popstate', 'PopStateEvent', 'state', 'hasUAVisualTransition');
+            hear('hashchange', 'HashChangeEvent', 'oldURL', 'newURL');
+            hear('pageshow', 'PageTransitionEvent', 'persisted');
+            hear('pagehide', 'PageTransitionEvent', 'persisted');
+            hear('beforeunload', 'BeforeUnloadEvent', 'returnValue');
+        </script>
+        """;
+
+    [Test]
+    public async Task AMoveInTheHistoryFiresPopStateAndHashChange()
+    {
+        await using var fixture = await CreateAsync(Listen);
+        await fixture.Page.EvaluateAsync("history.replaceState({ n: 1 }, ''); sessionStorage.removeItem('heard'); location.hash = 'x'");
+        (await fixture.Page.WaitForAsync("(sessionStorage.getItem('heard') ?? '').includes('hashchange')", Jint.Tests.TestBudgets.WedgeCeiling)).Should().BeTrue();
+        var url = fixture.Url("/");
+        (await HeardAsync(fixture)).Should().Contain($"hashchange,true,true,true,false,false,\"{url}\",\"{url}#x\"");
+
+        await fixture.Page.EvaluateAsync("sessionStorage.removeItem('heard'); history.back()");
+        (await fixture.Page.WaitForAsync("(sessionStorage.getItem('heard') ?? '').includes('hashchange')", Jint.Tests.TestBudgets.WedgeCeiling)).Should().BeTrue();
+        (await HeardAsync(fixture)).Should().Be(
+            $"popstate,true,true,true,false,false,{{\"n\":1}},false hashchange,true,true,true,false,false,\"{url}#x\",\"{url}\"");
+        fixture.Page.Errors.Should().BeEmpty();
+    }
+
+    // `bubbles` and `cancelable` are true for a page transition, and HTML says that it is for historical reasons only.
+    [Test]
+    public async Task ALoadAndAnUnloadFirePageTransitionsAndBeforeUnload()
+    {
+        await using var fixture = await CreateAsync(Listen);
+        (await HeardAsync(fixture)).Should().Be("pageshow,true,true,true,true,true,false");
+
+        await fixture.Page.NavigateAsync(fixture.Url("/next"));
+        (await HeardAsync(fixture)).Should().Be(
+            "pageshow,true,true,true,true,true,false beforeunload,true,true,true,false,true,\"\" pagehide,true,true,true,true,true,false");
+    }
+
+    [Test]
+    public async Task TheWindowOfAFrameHearsAnEventOfItsOwn()
+    {
+        await using var fixture = await CreateAsync($"<iframe srcdoc=\"{Listen.Replace("\"", "&quot;", StringComparison.Ordinal)}\"></iframe>");
+        (await HeardAsync(fixture)).Should().Be("pageshow,true,true,true,true,true,false");
+    }
+
+    // A value that is no string becomes one, so each of these asks to stay on the page.
+    [TestCase("e.returnValue = 'stay'", false)]
+    [TestCase("e.returnValue = true", false)]
+    [TestCase("e.returnValue = ''", true)]
+    public async Task TheReturnValueOfBeforeUnloadKeepsThePage(string listener, bool leaves)
+    {
+        await using var fixture = await CreateAsync($"<script>addEventListener('beforeunload', e => {{ {listener}; }});</script>");
+
+        var navigate = () => fixture.Page.NavigateAsync(
+            fixture.Url("/next"), new global::Jint.Browser.NavigationOptions { AllowCancel = true });
+        if (leaves) await navigate();
+        else (await navigate.Should().ThrowAsync<global::Jint.Browser.NavigationFailedException>()).WithMessage("*beforeunload*");
+    }
+
+    private static async Task<LoopbackPage> CreateAsync(string markup)
+    {
+        var fixture = await LoopbackPage.CreateAsync(server => server.MapHtml("/", markup).MapHtml("/next", "<p>next"));
+        await fixture.Page.NavigateAsync(fixture.Url("/"));
+        return fixture;
+    }
+
+    private static async Task<string?> HeardAsync(LoopbackPage fixture)
+        => await fixture.Page.EvaluateAsync<string>("(sessionStorage.getItem('heard') ?? '').trim()");
+}

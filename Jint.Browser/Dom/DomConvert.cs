@@ -98,7 +98,7 @@ internal static class DomConvert
     /// to construct 'TouchEvent'</c>); a dictionary member also names <paramref name="member"/> and
     /// <paramref name="dictionary"/>. The caller converts each element as it steps with
     /// <see cref="Native.Iterator.IteratorRecord.TryIteratorStepValue"/>, and closes with
-    /// <see cref="Native.Iterator.IteratorRecord.CloseIfNotDone"/> in a <c>catch</c> around the loop, so that only an
+    /// <see cref="Native.Iterator.IteratorRecord.CloseIfNotDone"/> in a <c>finally</c> around the loop, so that only an
     /// element that fails to convert closes the iterator (sebastienros/jint#4431; the rule is in
     /// <c>Jint/WebApi/AGENTS.md</c>, "When a sequence conversion closes its iterator").
     /// </remarks>

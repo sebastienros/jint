@@ -1058,11 +1058,8 @@ internal sealed partial class ParserDriver : IDisposable
                 _runtime.Engine._webApi.PerformanceObservers.QueuePerformanceEntry(end);
             }
 
-            // https://html.spec.whatwg.org/multipage/browsing-the-web.html#history-traversal: pageshow follows
-            // load, and its persisted flag is false because nothing here restores a document from a cache.
-            var pageShow = PageEvents.Create(_runtime, "pageshow");
-            PageEvents.Member(pageShow, "persisted", JsBoolean.False);
-            PageEvents.Dispatch(_runtime, window, pageShow);
+            // https://html.spec.whatwg.org/multipage/browsing-the-web.html#history-traversal: pageshow follows load.
+            PageEvents.FirePageTransition(_runtime, window, "pageshow");
         }
 
         onPhase?.Invoke(NavigationPhase.Loaded);
@@ -1122,9 +1119,7 @@ internal sealed partial class ParserDriver : IDisposable
             dom.LoadCompleted = true;
             SetFrameReadyState(dom, "complete");
             PageEvents.Fire(_runtime, dom.WindowTarget!, "load");
-            var shown = dom.OwningRealm.Intrinsics.Event.CreateTrustedEvent(JsString.Create("pageshow"), default);
-            PageEvents.Member(shown, "persisted", JsBoolean.False);
-            PageEvents.Dispatch(_runtime, dom.WindowTarget!, shown);
+            PageEvents.FirePageTransition(_runtime, dom.WindowTarget!, "pageshow");
         }
         else
         {

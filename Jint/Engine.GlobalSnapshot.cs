@@ -316,7 +316,8 @@ public partial class Engine
 
     /// <summary>
     /// Clears the ambient per-evaluation state that is not part of any global binding but would otherwise
-    /// be observed by the next evaluation. Called from <see cref="GlobalSnapshot"/> restore or retirement.
+    /// be observed by the next evaluation. Every caller ends the cycle after it, so on .NET 8 and later each of them takes a
+    /// <c>HoldForCycleEnd</c> around both.
     /// </summary>
     internal void ResetTransientEvaluationState(bool retiring = false)
     {
@@ -620,6 +621,10 @@ public sealed class GlobalSnapshot
         {
             Throw.InvalidOperationException("The engine's realm no longer has the global object this snapshot was captured from.");
         }
+
+#if NET8_0_OR_GREATER
+        using var held = engine.HoldForCycleEnd();
+#endif
 
         try
         {

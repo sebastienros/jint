@@ -390,6 +390,25 @@ public sealed class MemoryLimitConstraint : Constraint
         return new SegmentToken(Switched: true, previousState, previousDepth);
     }
 
+    /// <summary>
+    /// <see cref="EndSegment"/> of a call that has checked itself, unless it failed before it could
+    /// (<see cref="ConstraintFailure.Note"/>).
+    /// </summary>
+    internal void CheckAndEndSegment(in SegmentToken token, bool owesCheck)
+    {
+        try
+        {
+            if (owesCheck)
+            {
+                Check();
+            }
+        }
+        finally
+        {
+            EndSegment(in token);
+        }
+    }
+
     /// <param name="token">What <see cref="BeginSegment"/> returned.</param>
     /// <param name="endsCall">
     /// Whether a call or a pump of the host ends here, which fails when the operation is over the limit. False for a

@@ -421,10 +421,9 @@ internal static class EventInitReader
                 touches.Add(touch);
             }
         }
-        catch
+        finally
         {
             iterator.CloseIfNotDone(CompletionType.Throw);
-            throw;
         }
 
         return realm.NewTouchList([.. touches]);

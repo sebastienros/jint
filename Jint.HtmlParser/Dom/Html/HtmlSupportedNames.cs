@@ -7,21 +7,29 @@ namespace Jint.HtmlParser;
 /// <remarks>
 /// A host asks this before it walks the tree for the named getter of a form
 /// (https://html.spec.whatwg.org/multipage/forms.html#dom-form-nameditem) or of a document
-/// (https://html.spec.whatwg.org/multipage/dom.html#dom-document-nameditem). It is built on demand by one walk of the
-/// tree. After that a value can join in three ways, and <see cref="HtmlFormAssociation"/> reports each to
-/// <see cref="Include"/>: an element enters a tree, which for a form is also a control that the parser placed outside a
-/// misnested form; an element gets another <c>id</c> or <c>name</c>; and an element gets the form as its owner, which
-/// also covers a custom element that becomes a control without any write to the tree. No other mutation matters, so the
-/// values survive a page that adds its elements one by one.
+/// (https://html.spec.whatwg.org/multipage/dom.html#dom-document-nameditem). Those of a document serve its window too, so
+/// the <c>name</c> of a <c>frame</c> is among them. It is built on demand by one walk of the tree. After that a value can
+/// join in three ways, and <see cref="HtmlFormAssociation"/> reports each to <see cref="Include"/>: an element enters a
+/// tree, which for a form is also a control that the parser placed outside a misnested form; an element gets another
+/// <c>id</c> or <c>name</c>; and an element gets the form as its owner, which also covers a custom element that becomes a
+/// control without any write to the tree. No other mutation matters, so the values survive a page that adds its elements
+/// one by one.
 /// <para>
 /// Each value that joins those of a document raises <see cref="Document.NameSignal"/>, also one that was there before,
 /// because its element can have been away. So does letting go of the values. A host that has asked for a name and found no
 /// element can therefore keep that answer until the signal.
 /// </para>
+/// <para>
+/// A document also knows the one element that gives a value, as long as no second one was in it with the same value. Every
+/// element that starts to give one is reported, so the last one reported is the only one that can, unless the one before it
+/// still did.
+/// </para>
 /// </remarks>
 internal sealed class HtmlSupportedNames
 {
-    private readonly HashSet<string> _values = new(StringComparer.Ordinal);
+    // With the element that gives the value to a document, or null when several can. Null for a form, where nobody asks.
+    // Weak, so that an element that left can be collected.
+    private readonly Dictionary<string, WeakReference<Element>?> _values = new(StringComparer.Ordinal);
     // Weak, so that a form taken out of a document does not keep the document alive. Null for a document, which never
     // gets into another tree.
     private readonly WeakReference<Node>? _root;
@@ -31,7 +39,20 @@ internal sealed class HtmlSupportedNames
 
     private HtmlSupportedNames(WeakReference<Node>? root) => _root = root;
 
-    internal bool MayContain(string value) => _values.Contains(value);
+    internal bool MayContain(string value) => _values.ContainsKey(value);
+
+    /// <summary>
+    /// Whether at most one element gives <paramref name="document"/> or its window the name <paramref name="value"/>: that
+    /// one, or null. Where several can, only a walk tells.
+    /// </summary>
+    internal bool TryFindOnly(Document document, string value, out Element? element)
+    {
+        element = null;
+        if (!_values.TryGetValue(value, out var only)) return true;
+        if (only is null) return false;
+        element = Giver(only, value, document);
+        return true;
+    }
 
     /// <summary>The names of <paramref name="document"/>, or null when they were not built.</summary>
     internal static HtmlSupportedNames? For(Document document)
@@ -86,8 +107,8 @@ internal sealed class HtmlSupportedNames
     {
         GetNames(element, owner, out var id, out var name);
         if (id is null && name is null) return;
-        if (id is not null) _values.Add(id);
-        if (name is not null) _values.Add(name);
+        Add(id, element, owner);
+        Add(name, element, owner);
         // Values of elements that left are never taken out, so the next miss starts again from the tree.
         if (_limit != 0 && _values.Count > _limit) Drop(owner);
         else Signal(owner);
@@ -108,15 +129,45 @@ internal sealed class HtmlSupportedNames
         GetNames(element, owner, out var id, out var name);
         var units = element.AttributeCount + (id?.Length ?? 0) + (name?.Length ?? 0);
         for (var i = 0; i < units; i++) work.Step();
-        if (id is not null) _values.Add(id);
-        if (name is not null) _values.Add(name);
+        Add(id, element, owner);
+        Add(name, element, owner);
     }
+
+    private void Add(string? value, Element element, Node owner)
+    {
+        if (value is null) return;
+        if (!_values.TryGetValue(value, out var only))
+        {
+            _values.Add(value, owner is Document ? new WeakReference<Element>(element) : null);
+            return;
+        }
+
+        // Most reports are of the element that is known already: it has moved, or its value was written again.
+        if (only is null || only.TryGetTarget(out var known) && ReferenceEquals(known, element)) return;
+        var document = (Document) owner;
+        if (Giver(only, value, document) is null) only.SetTarget(element);
+        // An element outside the document gives nothing yet. It is reported again when it enters.
+        else if (IsIn(element, document)) _values[value] = null;
+    }
+
+    // The element, when it is still in the document and has the value.
+    private static Element? Giver(WeakReference<Element> only, string value, Document document)
+    {
+        if (!only.TryGetTarget(out var element)) return null;
+        GetNames(element, document, out var id, out var name);
+        return (id == value || name == value) && IsIn(element, document) ? element : null;
+    }
+
+    private static bool IsIn(Element element, Document document)
+        => ReferenceEquals(HtmlFormAssociation.OrdinaryRoot(element), document);
 
     private static void GetNames(Element element, Node owner, out string? id, out string? name)
     {
         if (owner is Document)
         {
             GetDocumentNames(element, out id, out name);
+            // Only a window takes this one.
+            if (IsFrame(element)) name = NonEmpty(element, "name");
             return;
         }
 
@@ -140,6 +191,11 @@ internal sealed class HtmlSupportedNames
 
     internal static bool CanNameDocument(Element element)
         => element.NamespaceUri == Namespaces.Html && element.LocalName is "embed" or "form" or "iframe" or "img" or "object";
+
+    /// <summary>Whether an element can add to the names of a document that has them.</summary>
+    internal static bool CanGiveDocument(Element element) => CanNameDocument(element) || IsFrame(element);
+
+    private static bool IsFrame(Element element) => element.LocalName == "frame" && element.NamespaceUri == Namespaces.Html;
 
     private static string? NonEmpty(Element element, string attribute)
         => element.GetAttributeNodeNS(null, attribute)?.Value is { Length: > 0 } value ? value : null;

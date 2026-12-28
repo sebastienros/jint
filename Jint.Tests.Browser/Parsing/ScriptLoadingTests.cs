@@ -97,15 +97,9 @@ public class ScriptLoadingTests
     [TestCase("async")]
     public async Task DeferredResourceWaitDoesNotConsumeTheNativeParseCpuTurn(string attribute)
     {
-        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var hold = new ResponseHold();
         await using var loopback = await LoopbackPage.CreateAsync(server => server
-            .Map("/delayed.js", _ =>
-            {
-                entered.TrySetResult();
-                release.Task.GetAwaiter().GetResult();
-                return LoopbackResponse.Script("window.delayedRan = true;");
-            })
+            .Map("/delayed.js", _ => LoopbackResponse.Script("window.delayedRan = true;").HeldBy(hold, headers: true))
             .MapHtml("/", "<script " + attribute + " src=/delayed.js></script>"),
             configureBrowser: options =>
             {
@@ -115,11 +109,11 @@ public class ScriptLoadingTests
         var navigation = loopback.Page.NavigateAsync(loopback.Url("/"));
         try
         {
-            await entered.Task.WaitAsync(TestBudgets.WedgeCeiling);
+            await hold.Reached.WaitAsync(TestBudgets.WedgeCeiling);
             // This delay is the stimulus: resource waiting exceeds the declared CPU budget.
             await Task.Delay(TimeSpan.FromMilliseconds(600));
         }
-        finally { release.TrySetResult(); }
+        finally { hold.Release(); }
         await navigation;
         (await loopback.Page.EvaluateAsync<bool>("delayedRan")).Should().BeTrue();
         loopback.Page.Errors.Should().BeEmpty();

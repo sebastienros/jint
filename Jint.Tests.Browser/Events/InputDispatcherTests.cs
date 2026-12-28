@@ -49,7 +49,7 @@ public sealed class InputDispatcherTests
     [TestCase("<details id=d><summary id=target>S</summary>x</details>", "Enter", "d.open", true, "keydown,click,keyup")]
     [TestCase("<details id=d><summary id=target>S</summary>x</details>", " ", "d.open", true, "keydown,keypress,keyup,click")]
     [TestCase("<details id=d open><summary id=target>S</summary>x</details>", "Enter", "d.open", false, "keydown,click,keyup")]
-    [TestCase("<details id=d><summary>S</summary><summary id=target>T</summary>x</details>", "Enter", "d.open", false, "keydown,keyup")]
+    [TestCase("<details id=d open><summary>S</summary><summary id=target>T</summary>x</details>", "Enter", "d.open", true, "keydown,keyup")]
     [TestCase("<summary id=target>S</summary>", "Enter", "true", true, "keydown,keyup")]
     public async Task FocusedCheckablesAndSummariesActivateFromTheKeyboard(string markup, string key, string state, bool expected, string order)
     {
@@ -514,6 +514,61 @@ public sealed class InputDispatcherTests
     }
 
     [Test]
+    public async Task AClosedDetailsKeepsItsContentOutOfTheTabOrderAndFromAClient()
+    {
+        await using var browser = new Browser();
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync("<details id=d><summary id=s>s</summary><p><input id=inside></details><button id=after>x</button>");
+
+        (await OrderAsync()).Should().Be("s,after,body");
+        (await page.FillAsync("#inside", "x")).Should().BeFalse();
+        (await page.TypeAsync("#inside", "x")).Should().BeFalse();
+
+        await page.EvaluateAsync("d.open = true");
+        (await OrderAsync()).Should().Be("s,inside,after,body");
+        (await page.FillAsync("#inside", "x")).Should().BeTrue();
+        (await page.EvaluateAsync<string>("inside.value")).Should().Be("x");
+
+        async Task<string> OrderAsync()
+        {
+            var order = new List<string>();
+            do
+            {
+                await page.PressAsync("Tab");
+                order.Add(await page.EvaluateAsync<string>("document.activeElement.id || document.activeElement.localName") ?? "");
+            } while (order[^1] != "body" && order.Count < 5);
+
+            return string.Join(",", order);
+        }
+    }
+
+    // Focus rests on an element that Tab does not reach, so its place in the tree decides and not one in the order (the "DOM"
+    // selection mechanism of https://html.spec.whatwg.org/multipage/interaction.html#sequential-focus-navigation).
+    [TestCase("<details open id=d><summary id=s>s</summary><input id=at></details>", "at.focus(); d.open = false", "s", "after")]
+    [TestCase("<button id=s>s</button><button id=at>x</button>", "at.focus(); at.style.display = 'none'", "s", "after")]
+    [TestCase("<div id=at tabindex=-1><button id=inside>x</button></div>", "at.focus()", "first", "inside")]
+    [TestCase("<div id=at tabindex=-1><button id=inside>x</button></div>", "at.focus(); inside.disabled = true", "first", "after")]
+    [TestCase("<button id=at>x</button><button id=late tabindex=5>x</button>", "at.focus(); at.hidden = true", "first", "late")]
+    [TestCase("<iframe srcdoc='<button>x</button>'></iframe>", "frames[0].document.querySelector('button').focus()", "first", "after")]
+    [TestCase("<iframe tabindex=-1 srcdoc='<button>x</button>'></iframe>", "frames[0].document.querySelector('button').focus()", "first", "after")]
+    [TestCase("<div><template shadowrootmode=open><button id=at>x</button></template></div>",
+        "document.querySelector('div').shadowRoot.getElementById('at').focus()", "first", "after")]
+    [TestCase("<div id=host tabindex=0><template shadowrootmode=open><button id=at>x</button></template></div>",
+        "host.shadowRoot.getElementById('at').focus()", "host", "after")]
+    public async Task TabGoesOnFromThePlaceOfAFocusedElementThatIsNotInTheOrder(string markup, string focus, string before, string after)
+    {
+        await using var browser = new Browser();
+        var page = await browser.NewPageAsync();
+        foreach (var (modifiers, expected) in new[] { (global::Jint.Browser.KeyModifiers.None, after), (global::Jint.Browser.KeyModifiers.Shift, before) })
+        {
+            await page.SetContentAsync($"<button id=first>x</button>{markup}<button id=after>x</button><button id=last>x</button>");
+            await page.EvaluateAsync($"(() => {{ {focus} }})()");
+            await page.PressAsync("Tab", modifiers);
+            (await page.EvaluateAsync<string>("document.activeElement.id")).Should().Be(expected, modifiers.ToString());
+        }
+    }
+
+    [Test]
     public async Task ShiftTabSkipsControlsThatAreNotRendered()
     {
         await using var browser = new Browser();
@@ -569,6 +624,12 @@ public sealed class InputDispatcherTests
     [TestCase("<div class=vh><a id=target href=#>x</a></div>")]
     [TestCase("<button id=target style='display:none'>x</button>")]
     [TestCase("<div style='display:none'><div id=target tabindex=0>x</div></div>")]
+    // What a closed details holds beside its summary is hidden with content-visibility, and that takes no focus:
+    // https://html.spec.whatwg.org/multipage/rendering.html#the-details-and-summary-elements.
+    [TestCase("<details><button id=target>x</button></details>")]
+    [TestCase("<details><summary>s</summary><div><input id=target></div></details>")]
+    [TestCase("<details><summary>s</summary><summary id=target tabindex=0>not the summary</summary></details>")]
+    [TestCase("<details open><details><a id=target href=#>x</a></details></details>")]
     public async Task FocusDoesNothingOnAnElementThatIsNotRendered(string markup)
     {
         await using var browser = new Browser();
@@ -597,6 +658,8 @@ public sealed class InputDispatcherTests
         "host.attachShadow({mode:'open'}).innerHTML = '<span>no slot</span>'")]
     [TestCase("<input id=target style='display: contents'>", "")]
     [TestCase("<div hidden=until-found><button id=target>x</button></div>", "")]
+    [TestCase("<details><div id=host><button id=target>x</button></div></details>",
+        "host.attachShadow({mode:'open'}).innerHTML = '<slot></slot>'")]
     public async Task FocusFollowsTheFlatTreeAndTheDisplayRules(string markup, string setup)
     {
         await using var browser = new Browser();
@@ -611,6 +674,8 @@ public sealed class InputDispatcherTests
         "host.attachShadow({mode:'open'}).innerHTML = '<div><slot></slot></div>'")]
     [TestCase("<style>[hidden] { display: block }</style><div hidden><button id=target>x</button></div>", "")]
     [TestCase("<button id=target style='display: contents'>x</button>", "")]
+    [TestCase("<details><summary><button id=target>x</button></summary></details>", "")]
+    [TestCase("<details id=d><button id=target>x</button></details>", "d.open = true")]
     public async Task FocusReachesRenderedControlsTheDomTreeAloneWouldMisjudge(string markup, string setup)
     {
         await using var browser = new Browser();

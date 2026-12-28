@@ -3,6 +3,7 @@ using Jint.Browser.Dom;
 using Jint.Browser.Events;
 using Jint.Native;
 using Jint.Native.Function;
+using Jint.Native.Global;
 using Jint.Native.Object;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
@@ -125,13 +126,13 @@ internal static class WindowInstaller
         var global = realm.GlobalObject;
 
         InstallCookieStore(runtime.Dom);
-        FormDataConstruction.Install(runtime);
+        FormDataConstruction.Install(runtime, realm);
 
         // https://html.spec.whatwg.org/multipage/nav-history-apis.html#named-access-on-the-window-object —
         // WebIDL's named properties object sits between the interface prototype object and its parent, which
         // is what makes named access a *miss* path: `document`, `alert` and every other name the global owns
         // or `Window.prototype` declares is found before it is asked. See WindowNamedProperties.
-        var namedProperties = new WindowNamedProperties(runtime, realm);
+        var namedProperties = new WindowNamedProperties(runtime, runtime.Dom);
 
         var windowPrototype = _windowShape.Instantiate(engine, namedProperties);
         var windowInterface = new WindowInterfaceObject(engine, realm, windowPrototype);
@@ -145,7 +146,7 @@ internal static class WindowInstaller
         runtime.WindowPrototype = windowPrototype;
 
         // Before anything reads a property off the global, so no cached lookup predates the new chain.
-        global.Prototype = windowPrototype;
+        GlobalObject.InstallPrototype(global, windowPrototype);
 
         // The window is the engine's global event target, and a document's event path ends at it. Publishing
         // it here rather than in the binding is what keeps the binding free of any notion of a window.
@@ -246,14 +247,15 @@ internal static class WindowInstaller
         Navigation.NavigationRealm.Install(dom);
         var engine = runtime.Engine;
         var realm = dom.OwningRealm;
+        FormDataConstruction.Install(runtime, realm);
         var target = engine._webApi!.GlobalEventTargetFor(realm);
         dom.WindowTarget = target;
         target.IsWindow = true;
-        var named = new WindowNamedProperties(runtime, realm, document);
+        var named = new WindowNamedProperties(runtime, dom, document);
         var prototype = _frameWindowShape.Instantiate(engine, named);
         var constructor = new WindowInterfaceObject(engine, realm, prototype);
         prototype.DefineOwnPropertyUnchecked("constructor", new PropertyDescriptor(constructor, PropertyFlag.NonEnumerable));
-        realm.GlobalObject.Prototype = prototype;
+        GlobalObject.InstallPrototype(realm.GlobalObject, prototype);
         realm.GlobalObject.SetProperty("Window", new PropertyDescriptor(constructor, PropertyFlag.NonEnumerable));
         realm.GlobalObject.SetProperty("event", new GetSetPropertyDescriptor(
             ClrFunction.CreateBuiltIn(engine, realm, "get event", (_, _) => target.CurrentEvent, 0), null,
@@ -277,7 +279,7 @@ internal static class WindowInstaller
 
     private static JsObjectShape BuildFrameWindowShape()
     {
-        var builder = JsObjectShape.CreateBuiltInBuilder().PerRealmSlot("constructor").ToStringTag("Window")
+        var builder = JsObjectShape.CreateBuiltInBuilder().FixPrototype().PerRealmSlot("constructor").ToStringTag("Window")
             .PerRealmSlot("getComputedStyle", static prototype =>
             {
                 var engine = prototype.Engine;
@@ -381,6 +383,7 @@ internal static class WindowInstaller
     private static JsObjectShape BuildWindowShape()
     {
         var builder = JsObjectShape.CreateBuiltInBuilder()
+            .FixPrototype()
             .PerRealmSlot("constructor")
             .ToStringTag("Window")
             .Accessor("innerWidth", static (t, _) => JsNumber.Create(PageRuntime.Of(t, "innerWidth").Viewport.Width))

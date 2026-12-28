@@ -535,7 +535,7 @@ public class ChildFrameTests
     [TestCase(true)]
     public async Task ANavigationOvertakenByANewerOneIsNotShown(bool answers)
     {
-        using var released = new ManualResetEventSlim();
+        var older = new ResponseHold();
         await using var loopback = await LoopbackPage.CreateAsync(server => server
             .MapHtml("/", """
                 <!doctype html>
@@ -550,18 +550,18 @@ public class ChildFrameTests
                 <iframe id=f src=/older></iframe>
                 """)
             .MapHtml("/newer", "<!doctype html><title>newer</title>")
-            .Map("/release", _ => { released.Set(); return LoopbackResponse.Text("released"); })
-            .Map("/older", _ =>
+            .Map("/release", _ =>
             {
-                released.Wait(TestBudgets.WedgeCeiling);
-                return answers ? LoopbackResponse.Html("<!doctype html><title>older</title>")
-                    : throw new InvalidOperationException("The connection closes without an answer.");
-            }));
+                if (answers) older.Release();
+                else older.Drop();
+                return LoopbackResponse.Text("released");
+            })
+            .Map("/older", _ => LoopbackResponse.Html("<!doctype html><title>older</title>").HeldBy(older, headers: true)));
 
         await loopback.Page.NavigateAsync(loopback.Url("/"), new NavigationOptions { Timeout = TestBudgets.WedgeCeiling });
         (await loopback.Page.WaitForIdleAsync(TestBudgets.WedgeCeiling)).Should().BeTrue();
 
-        released.IsSet.Should().BeTrue();
+        loopback.Server.Received.Should().Contain(request => request.Path == "/release");
         (await loopback.Page.EvaluateAsync<string>("f.contentDocument.title")).Should().Be("newer");
         (await loopback.Page.EvaluateAsync<int>("loads")).Should().Be(1);
     }

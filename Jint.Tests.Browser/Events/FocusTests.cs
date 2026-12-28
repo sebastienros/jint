@@ -479,6 +479,7 @@ public sealed class FocusTests
         await page.SetContentAsync(
             """
             <div id='before' autofocus>not focusable</div>
+            <details><input id='closed' autofocus></details>
             <input id='first' autofocus>
             <input id='second' autofocus>
             <script>

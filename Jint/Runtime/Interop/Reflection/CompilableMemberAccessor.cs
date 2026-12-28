@@ -57,10 +57,10 @@ internal abstract class CompilableMemberAccessor : ReflectionAccessor
     }
 
     /// <summary>Reads the member through reflection (the fallback when no lane applies).</summary>
-    protected abstract object? ReflectionGetValue(object target);
+    protected abstract object? ReflectionGetValue(Engine engine, object target);
 
     /// <summary>Writes the member through reflection (the fallback when no lane applies).</summary>
-    protected abstract void ReflectionSetValue(object target, object? value);
+    protected abstract void ReflectionSetValue(Engine engine, object target, object? value);
 
     public sealed override bool TryGetJsValue(Engine engine, object target, [NotNullWhen(true)] out JsValue? value)
     {
@@ -100,9 +100,9 @@ internal abstract class CompilableMemberAccessor : ReflectionAccessor
         {
             value = getter(target);
         }
-        catch (Exception exception)
+        catch (Exception exception) when (HostException.MayReachScript(engine, exception))
         {
-            ThrowMeaningful(engine, exception);
+            HostException.EndCall(engine, exception);
         }
 
         return true;
@@ -138,14 +138,14 @@ internal abstract class CompilableMemberAccessor : ReflectionAccessor
         {
             return setter(target, value);
         }
-        catch (Exception exception)
+        catch (Exception exception) when (HostException.MayReachScript(engine, exception))
         {
-            ThrowMeaningful(engine, exception);
-            return false; // unreachable, ThrowMeaningful does not return
+            HostException.EndCall(engine, exception);
+            return false; // unreachable, EndCall does not return
         }
     }
 
-    protected sealed override object? DoGetValue(object target, string memberName)
+    protected sealed override object? DoGetValue(Engine engine, object target, string memberName)
     {
         if (!_rawGetterResolved)
         {
@@ -156,14 +156,14 @@ internal abstract class CompilableMemberAccessor : ReflectionAccessor
         var getter = _rawGetter;
         if (getter is null)
         {
-            return ReflectionGetValue(target);
+            return ReflectionGetValue(engine, target);
         }
 
         try
         {
             return getter(target);
         }
-        catch (Exception exception) when (exception is not TargetInvocationException)
+        catch (Exception exception) when (HostException.NeedsWrapper(engine, exception))
         {
             // reflection wraps whatever the member throws, the compiled delegate rethrows it as-is:
             // normalize so the callers' TargetInvocationException handling stays identical
@@ -171,7 +171,7 @@ internal abstract class CompilableMemberAccessor : ReflectionAccessor
         }
     }
 
-    protected sealed override void DoSetValue(object target, string memberName, object? value)
+    protected sealed override void DoSetValue(Engine engine, object target, string memberName, object? value)
     {
         if (!_rawSetterResolved)
         {
@@ -188,7 +188,7 @@ internal abstract class CompilableMemberAccessor : ReflectionAccessor
         var setter = _rawSetter;
         if (setter is null || value is null || value.GetType() != MemberType)
         {
-            ReflectionSetValue(target, value);
+            ReflectionSetValue(engine, target, value);
             return;
         }
 
@@ -196,7 +196,7 @@ internal abstract class CompilableMemberAccessor : ReflectionAccessor
         {
             setter(target, value);
         }
-        catch (Exception exception) when (exception is not TargetInvocationException)
+        catch (Exception exception) when (HostException.NeedsWrapper(engine, exception))
         {
             throw new TargetInvocationException(exception);
         }
@@ -254,16 +254,5 @@ internal abstract class CompilableMemberAccessor : ReflectionAccessor
 
         _unclaimedAsTargetBy = filter;
         return false;
-    }
-
-    [DoesNotReturn]
-    private static void ThrowMeaningful(Engine engine, Exception exception)
-    {
-        // mirrors GetValue/SetValue: the boundary check runs before the throw so a constraint
-        // violation is reported the same way it is on the reflection path
-        engine.CheckAmortizedConstraintsAtHostBoundary();
-        var normalized = exception as TargetInvocationException ?? new TargetInvocationException(exception);
-        Throw.MeaningfulException(engine, normalized);
-        throw normalized; // unreachable, MeaningfulException does not return
     }
 }

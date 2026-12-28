@@ -307,6 +307,8 @@
       "read-only": "PredicateKind.ReadOnly",
       "read-write": "PredicateKind.ReadWrite",
       "placeholder-shown": "PredicateKind.PlaceholderShown",
+      "user-valid": "PredicateKind.UserValid",
+      "user-invalid": "PredicateKind.UserInvalid",
       "open": "PredicateKind.Open",
       "closed": "PredicateKind.Closed",
       "popover-open": "PredicateKind.PopoverOpen",
