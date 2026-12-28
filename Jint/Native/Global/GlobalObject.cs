@@ -849,6 +849,10 @@ uriError:
             {
                 Throw.ReferenceNameError(_realm, property.Name);
             }
+            if (!Extensible)
+            {
+                return false;
+            }
             var fresh = new PropertyDescriptor(value, PropertyFlag.ConfigurableEnumerableWritable | PropertyFlag.MutableBinding);
             // binding names are identifiers, so a still-shaped global takes the hybrid side dictionary
             if ((_type & InternalTypes.BuiltinShapeMode) != InternalTypes.Empty && TryHybridAddToShapedHost(property, fresh))

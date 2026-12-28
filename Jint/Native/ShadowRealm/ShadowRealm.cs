@@ -311,6 +311,7 @@ public sealed class ShadowRealm : ObjectInstance
             strict: strictEval);
         _engine.EnterExecutionContext(in evalContext);
 
+        var outerAnnexBFunctions = _engine._annexBFunctionDeclarations;
         Completion result;
         try
         {
@@ -330,6 +331,7 @@ public sealed class ShadowRealm : ObjectInstance
         }
         finally
         {
+            _engine._annexBFunctionDeclarations = outerAnnexBFunctions;
             _engine.LeaveExecutionContext();
         }
 

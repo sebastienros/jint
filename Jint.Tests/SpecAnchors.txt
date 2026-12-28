@@ -933,7 +933,6 @@ ecma262 sec-weakset-iterable
 ecma262 sec-weakset-objects
 ecma262 sec-weakset.prototype.has
 ecma262 sec-web-compat-functiondeclarationinstantiation
-ecma262 sec-web-compat-globaldeclarationinstantiation
 ecma262 sec-week-day
 ecma262 sec-white-space
 ecma262 sec-yield
