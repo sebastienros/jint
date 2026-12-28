@@ -6,7 +6,8 @@ namespace Jint.Benchmark;
 /// <summary>
 /// Exercises the native iterator step (for-of, spread, destructuring, Map/Set/string iteration). A step hands
 /// its value to the consumer directly (IteratorInstance.TryStepValue), so it builds no IteratorResult. An entry
-/// step of a Map builds its pair.
+/// step of a Map builds its pair. Only a call of <c>next</c> builds the IteratorResult that it answers, which
+/// <see cref="MapEntriesNext"/> measures.
 ///
 /// <para>The rows over 1,000 elements measure the iteration alone: each has one warm engine, and the
 /// collection is built with it. <see cref="MapIteration"/> also measures a new engine and the filling of its
@@ -27,6 +28,7 @@ public class IterationBenchmark
     private IsolatedScript _stringIteration;
     private IsolatedScript _mapEntriesDestructure;
     private IsolatedScript _mapValuesIteration;
+    private IsolatedScript _mapEntriesNext;
     private IsolatedScript _typedArrayIteration;
     private IsolatedScript _setDestructure;
 
@@ -77,6 +79,9 @@ public class IterationBenchmark
 
         _mapEntriesDestructure = WarmLoop(MapFixture, "const [k, v] of map", "s += v;", expected: 499500);
         _mapValuesIteration = WarmLoop(MapFixture, "const v of map.values()", "s += v;", expected: 499500);
+        _mapEntriesNext = WarmLoop(
+            MapFixture,
+            "let it = map.entries(), step = it.next(); !step.done; step = it.next()", "s += step.value[1];", expected: 499500);
 
         _typedArrayIteration = WarmLoop(
             "var typed = new Int32Array(1000); for (var i = 0; i < 1000; i++) { typed[i] = i; }",
@@ -106,6 +111,9 @@ public class IterationBenchmark
 
     [Benchmark]
     public JsValue MapValuesIteration() => _mapValuesIteration.Run();
+
+    [Benchmark]
+    public JsValue MapEntriesNext() => _mapEntriesNext.Run();
 
     [Benchmark]
     public JsValue TypedArrayIteration() => _typedArrayIteration.Run();

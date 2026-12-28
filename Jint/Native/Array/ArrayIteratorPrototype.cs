@@ -1,4 +1,5 @@
-﻿using Jint.Native.ArrayBuffer;
+﻿using System.Runtime.CompilerServices;
+using Jint.Native.ArrayBuffer;
 using Jint.Native.Iterator;
 using Jint.Native.Object;
 using Jint.Native.TypedArray;
@@ -186,16 +187,32 @@ internal sealed partial class ArrayIteratorPrototype : IteratorPrototype
 
         public override bool TryIteratorStep(out ObjectInstance nextItem)
         {
-            var stepped = TryStepValue(out var value);
-            nextItem = IteratorResult.CreateValueIteratorPosition(_engine, value, JsBoolean.Create(!stepped));
-            return stepped;
+            var value = Step();
+            if (value is null)
+            {
+                nextItem = IteratorResult.CreateKeyValueIteratorPosition(_engine);
+                return false;
+            }
+
+            nextItem = IteratorResult.CreateValueIteratorPosition(_engine, value);
+            return true;
         }
 
         /// <summary>
-        /// %ArrayIteratorPrototype%.next (https://tc39.es/ecma262/#sec-%arrayiteratorprototype%.next), without the result
-        /// object that only a caller of <c>next</c> sees.
+        /// The same step without the result object, which only a caller of <c>next</c> sees.
         /// </summary>
         internal override bool TryStepValue([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out JsValue? value)
+        {
+            value = Step();
+            return value is not null;
+        }
+
+        /// <summary>
+        /// One step of %ArrayIteratorPrototype%.next (https://tc39.es/ecma262/#sec-%arrayiteratorprototype%.next): what it
+        /// yields, or <see langword="null"/> once the iterator is finished.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private JsValue? Step()
         {
             // step 5: once a step has run off the end, [[IteratedArrayLike]] is undefined and a further `next` answers
             // { value: undefined, done: true } first. Nothing here may observe the array after that: no
@@ -203,8 +220,7 @@ internal sealed partial class ArrayIteratorPrototype : IteratorPrototype
             // read on an array-like.
             if (_closed)
             {
-                value = null;
-                return false;
+                return null;
             }
 
             // step 6: the index is read before the length, whose getter on an array-like can call next on this
@@ -213,19 +229,17 @@ internal sealed partial class ArrayIteratorPrototype : IteratorPrototype
             if (index >= GetLength())
             {
                 _closed = true;
-                value = null;
-                return false;
+                return null;
             }
 
             // step 11: stored before the element is read, so a getter that calls next takes the following index
             _position = index + 1;
-            value = _kind switch
+            return _kind switch
             {
                 ArrayIteratorType.Key => JsNumber.Create(index),
                 ArrayIteratorType.Value => GetElement(index),
                 _ => new JsArray(_engine, [JsNumber.Create(index), GetElement(index)])
             };
-            return true;
         }
 
         private ulong GetLength()

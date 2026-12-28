@@ -689,16 +689,32 @@ internal abstract partial class IteratorInstance : ObjectInstance
 
         public override bool TryIteratorStep(out ObjectInstance nextItem)
         {
-            var stepped = TryStepValue(out var value);
-            nextItem = IteratorResult.CreateValueIteratorPosition(_engine, value, JsBoolean.Create(!stepped));
-            return stepped;
+            var value = Step();
+            if (value is null)
+            {
+                nextItem = IteratorResult.CreateKeyValueIteratorPosition(_engine);
+                return false;
+            }
+
+            nextItem = IteratorResult.CreateValueIteratorPosition(_engine, value);
+            return true;
         }
 
         /// <summary>
-        /// %StringIteratorPrototype%.next (https://tc39.es/ecma262/#sec-%stringiteratorprototype%.next), without the
-        /// result object that only a caller of <c>next</c> sees.
+        /// The same step without the result object, which only a caller of <c>next</c> sees.
         /// </summary>
         internal override bool TryStepValue([NotNullWhen(true)] out JsValue? value)
+        {
+            value = Step();
+            return value is not null;
+        }
+
+        /// <summary>
+        /// One step of %StringIteratorPrototype%.next (https://tc39.es/ecma262/#sec-%stringiteratorprototype%.next): the next
+        /// code point, or <see langword="null"/> once the iterator is finished.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private JsString? Step()
         {
             var s = _string;
             var position = _position;
@@ -706,13 +722,11 @@ internal abstract partial class IteratorInstance : ObjectInstance
             {
                 var codeUnitCount = StringPrototype.CodePointAt(s, position).CodeUnitCount;
                 _position = position + codeUnitCount;
-                value = codeUnitCount == 1 ? JsString.Create(s[position]) : JsString.Create(s.Substring(position, 2));
-                return true;
+                return codeUnitCount == 1 ? JsString.Create(s[position]) : JsString.Create(s.Substring(position, 2));
             }
 
             // A finished iterator stays finished: the position only grows, so a later step lands here again.
-            value = null;
-            return false;
+            return null;
         }
     }
 

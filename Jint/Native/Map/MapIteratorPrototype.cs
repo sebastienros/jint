@@ -1,4 +1,3 @@
-using System.Diagnostics.CodeAnalysis;
 using Jint.Native.Iterator;
 using Jint.Native.Object;
 using Jint.Runtime;
@@ -30,83 +29,12 @@ internal sealed partial class MapIteratorPrototype : IteratorPrototype
     [JsFunction(Name = "next", CaptureField = nameof(_originalNextFunction))]
     private JsValue NextHandler(JsValue thisObject) => Next(thisObject, IteratorBrand.Map);
 
-    internal IteratorInstance ConstructEntryIterator(JsMap map)
-    {
-        var instance = new MapIterator(Engine, map, MapIteratorKind.KeyAndValue)
-        {
-            _prototype = this
-        };
+    internal IteratorInstance ConstructEntryIterator(JsMap map) => Construct(map, KeyedCollectionIteratorKind.KeyAndValue);
 
-        return instance;
-    }
+    internal IteratorInstance ConstructKeyIterator(JsMap map) => Construct(map, KeyedCollectionIteratorKind.Key);
 
-    internal IteratorInstance ConstructKeyIterator(JsMap map)
-    {
-        var instance = new MapIterator(Engine, map, MapIteratorKind.Key)
-        {
-            _prototype = this
-        };
+    internal IteratorInstance ConstructValueIterator(JsMap map) => Construct(map, KeyedCollectionIteratorKind.Value);
 
-        return instance;
-    }
-
-    internal IteratorInstance ConstructValueIterator(JsMap map)
-    {
-        var instance = new MapIterator(Engine, map, MapIteratorKind.Value)
-        {
-            _prototype = this
-        };
-
-        return instance;
-    }
-
-    private enum MapIteratorKind
-    {
-        Key,
-        Value,
-        KeyAndValue,
-    }
-
-    /// <summary>
-    /// The iterator of https://tc39.es/ecma262/#sec-createmapiterator, over a Map's keys, its values or its entries.
-    /// </summary>
-    private sealed class MapIterator : KeyedCollectionIterator
-    {
-        private readonly MapIteratorKind _kind;
-
-        public MapIterator(Engine engine, JsMap map, MapIteratorKind kind) : base(engine, map._data, IteratorBrand.Map)
-        {
-            _kind = kind;
-        }
-
-        public override bool TryIteratorStep(out ObjectInstance nextItem)
-        {
-            var stepped = TryStepValue(out var value);
-            nextItem = IteratorResult.CreateValueIteratorPosition(_engine, value, JsBoolean.Create(!stepped));
-            return stepped;
-        }
-
-        /// <summary>
-        /// %MapIteratorPrototype%.next (https://tc39.es/ecma262/#sec-%mapiteratorprototype%.next), without the result
-        /// object that only a caller of <c>next</c> sees.
-        /// </summary>
-        internal override bool TryStepValue([NotNullWhen(true)] out JsValue? value)
-        {
-            if (!TryAdvance(out var slot))
-            {
-                value = null;
-                return false;
-            }
-
-            // A function of the host can answer a C# null where it owes a value, and a script can store it. No key can be
-            // one: the lookup refuses it.
-            value = _kind switch
-            {
-                MapIteratorKind.Key => _data.KeyAt(slot)!,
-                MapIteratorKind.Value => _data.ValueAt(slot) ?? Undefined,
-                _ => new JsArray(_engine, [_data.KeyAt(slot)!, _data.ValueAt(slot) ?? Undefined]),
-            };
-            return true;
-        }
-    }
+    private KeyedCollectionIterator Construct(JsMap map, KeyedCollectionIteratorKind kind)
+        => new(_engine, map._data, kind, prototype: this, IteratorBrand.Map);
 }
