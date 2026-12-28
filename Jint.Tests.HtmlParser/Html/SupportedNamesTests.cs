@@ -116,17 +116,19 @@ public class SupportedNamesTests
     [TestCase("div", "i", "x", "")]
     public void ADocumentKnowsTheNamesThatAnElementGivesIt(string kind, string? id, string? name, string expected)
     {
-        foreach (var built in new[] { false, true })
+        // Built before the attributes, before the element enters the tree, and after that.
+        for (var built = 0; built < 3; built++)
         {
             var document = Document.CreateHtml();
             var main = document.CreateElement("main");
             document.AppendChild(main);
-            if (built) HtmlSupportedNames.Build(document, null, default);
             var element = document.CreateElement(kind);
+            if (built == 0) HtmlSupportedNames.Build(document, null, default);
             if (id is not null) element.SetAttribute("id", id);
             if (name is not null) element.SetAttribute("name", name);
+            if (built == 1) HtmlSupportedNames.Build(document, null, default);
             main.AppendParsedChild(element);
-            if (!built) HtmlSupportedNames.Build(document, null, default);
+            if (built == 2) HtmlSupportedNames.Build(document, null, default);
 
             var names = HtmlSupportedNames.For(document)!;
             string.Join(",", new[] { "", "i", "x" }.Where(names.MayContain)).Should().Be(expected);

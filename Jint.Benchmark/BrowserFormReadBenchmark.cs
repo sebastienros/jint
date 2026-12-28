@@ -8,8 +8,8 @@ namespace Jint.Benchmark;
 /// Reads of members that a document, a form or a select inherits, in a loop. These objects have own properties that the
 /// tree decides, <c>document.login</c>, <c>form.username</c> and <c>select[0]</c>, so the engine asks them for the name
 /// before it answers from the prototype. For a form that question is about every control it owns
-/// (sebastienros/jint#5166), for a document about every form, frame, image and object in it. A document is asked once,
-/// and on every read only after a script has read one of its names.
+/// (sebastienros/jint#5166), for a document about every form, frame, image and object in it. A document is asked again
+/// only after an element has given it a name.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -28,7 +28,6 @@ namespace Jint.Benchmark;
 /// </para>
 /// <para>
 /// <b>The size of the page is a parameter</b> because it must not matter: the rows should read the same for both values.
-/// <see cref="DocumentNamedForm"/> is the exception, because a name that is there is looked up in the tree.
 /// <see cref="FormAppendNamed"/> may differ a little: the names of controls that left pile up, and the form collects its
 /// names from the whole tree again once or twice in a run.
 /// </para>
@@ -36,8 +35,7 @@ namespace Jint.Benchmark;
 /// <b>Pass counts.</b> A <c>Page.EvaluateAsync</c> round trip costs about 60-70 µs, so every row repeats its work inside
 /// the script. The reads cost between about 0.05 and one microsecond, which makes 20,000 of them one or more
 /// milliseconds. An append costs several times as much, and <see cref="AppendPasses"/> also bounds how far the
-/// document grows before the row takes its controls out again. The walk of <see cref="DocumentNamedForm"/> gets
-/// <see cref="NamedPasses"/>.
+/// document grows before the row takes its controls out again.
 /// </para>
 /// <para>
 /// <b>Engine isolation.</b> One <see cref="Page"/> per row, built in <c>[GlobalSetup]</c> and warmed only with that row's
@@ -49,7 +47,6 @@ public class BrowserFormReadBenchmark
 {
     private const int ReadPasses = 20_000;
     private const int AppendPasses = 500;
-    private const int NamedPasses = 200;
 
     /// <summary>The number of elements in the page beside the form.</summary>
     [Params(200, 2_000)]
@@ -60,7 +57,7 @@ public class BrowserFormReadBenchmark
     private static readonly string SelectValueScript = Read("select.value.length");
     private static readonly string DocumentNodeTypeScript = Read("document.nodeType");
     private static readonly string DocumentCreateElementScript = Read("(document.createElement ? 1 : 0)");
-    private static readonly string DocumentNamedFormScript = Read("document.login.nodeType", NamedPasses);
+    private static readonly string DocumentNamedFormScript = Read("document.login.nodeType");
     private static readonly string DivNodeTypeScript = Read("div.nodeType");
 
     private static readonly string FormAppendScript = Append("input");
@@ -128,10 +125,10 @@ public class BrowserFormReadBenchmark
         return html.Append("</form></body></html>").ToString();
     }
 
-    private static string Read(string expression, int passes = ReadPasses) => $$"""
+    private static string Read(string expression) => $$"""
         (function () {
             var total = 0;
-            for (var i = 0; i < {{passes}}; i++) {
+            for (var i = 0; i < {{ReadPasses}}; i++) {
                 total += {{expression}};
             }
             return total;

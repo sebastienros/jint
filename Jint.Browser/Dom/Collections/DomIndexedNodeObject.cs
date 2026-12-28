@@ -34,10 +34,11 @@ namespace Jint.Browser.Dom.Collections;
 /// elements gave it (<see cref="HtmlSupportedNames"/>); only a name found there walks the tree.
 /// </para>
 /// <para>
-/// <b>A document is asked once, until it gets a name.</b> Scripts read its members all the time and most pages use none of
-/// its names, so <see cref="Document.NameSignal"/> moves the version of its wrapper and the caches keep the answer that a
-/// name is absent. They must not keep a name that is found, because nothing signals that it is gone. With the first
-/// of those the document becomes an object that is asked on every read, as a form is.
+/// <b>A read of a document asks only for what the caches do not know.</b> Scripts read its members all the time, so
+/// <see cref="Document.NameSignal"/> moves the version of its wrapper when an element may give it a name, and until then
+/// the caches keep the answer that a name is absent. A name that is there is asked for on every read, because nothing
+/// signals that it is gone. When the document is the prototype of another object the same follows from
+/// <see cref="InternalTypes.OwnValueHook"/>, which keeps an object out of every cached chain.
 /// </para>
 /// <para>
 /// An index of a form is read-only and configurable, which is what Web IDL gives a supported index with no setter, so
@@ -62,6 +63,7 @@ internal sealed class DomIndexedNodeObject : DomNodeObject
         _accessor = accessor;
 
         // The base class states its flags itself, for the plain nodes, whose own properties the engine stores.
+        _type |= InternalTypes.OwnValueHook;
         if (node is not Document document || !TryFollowNames(document))
         {
             SetPropertyAccessSemantics(PropertyAccessSemantics.Ordinary);
@@ -101,6 +103,22 @@ internal sealed class DomIndexedNodeObject : DomNodeObject
         }
 
         return own;
+    }
+
+    protected internal override bool TryGetOwnPropertyValue(JsValue property, JsValue receiver, out JsValue value)
+    {
+        if (TryProject(property, out value, out _, out var own))
+        {
+            return true;
+        }
+
+        if (ReferenceEquals(own, PropertyDescriptor.Undefined))
+        {
+            return false;
+        }
+
+        value = UnwrapJsValue(own, receiver);
+        return true;
     }
 
     protected internal override OwnPropertyProbe ProbeOwnProperty(JsValue property)
@@ -246,14 +264,7 @@ internal sealed class DomIndexedNodeObject : DomNodeObject
         if (ReferenceEquals(own, PropertyDescriptor.Undefined) && TryGetName(property, out var name))
         {
             enumerable = _accessor.AreNamesEnumerable;
-            if (!_accessor.TryGetNamed(DomRealm, DomTarget, name, out value))
-            {
-                return false;
-            }
-
-            // For a document this is the first name that is found. The caches look at the semantics on every read.
-            SetPropertyAccessSemantics(PropertyAccessSemantics.Ordinary);
-            return true;
+            return _accessor.TryGetNamed(DomRealm, DomTarget, name, out value);
         }
 
         value = JsValue.Undefined;

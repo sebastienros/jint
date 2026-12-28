@@ -1,6 +1,7 @@
 #nullable enable
 
 using System.Reflection;
+using Jint.Browser.Accessibility;
 using Jint.Browser.Dom;
 using Jint.Native;
 using Jint.Native.Object;
@@ -188,27 +189,53 @@ public sealed class DocumentNameReadCacheTests
             """)).Should().Be("2,2,2,true");
     }
 
-    /// <summary>
-    /// Scripts read members of the document all the time, so a warmed read asks for no name. Only once a name was found the
-    /// document is asked on every read, because nothing tells the caches that a name is gone.
-    /// </summary>
+    /// <summary>Scripts read members of the document all the time, so a warmed read asks for no name.</summary>
     [Test]
-    public void AWarmedReadOfTheDocumentAsksForNoNameUntilOneIsFound()
+    public void AWarmedReadOfAMemberOfTheDocumentAsksForNoName()
     {
         using var dom = DomTestFixture.Create("<form name=login></form>");
         dom.Execute("var read = () => document.nodeType;");
         for (var i = 0; i < 4; i++) dom.Number("read()").Should().Be(9);
+        dom.Text("document.login.localName").Should().Be("form");
 
         // A read that asks for a name builds the names again.
         dom.Document.SupportedNames.Should().NotBeNull();
         dom.Document.SupportedNames = null;
         dom.Number("read()").Should().Be(9);
         dom.Document.SupportedNames.Should().BeNull();
+    }
 
-        dom.Text("document.login.localName").Should().Be("form");
-        dom.Document.SupportedNames = null;
-        dom.Number("read()").Should().Be(9);
-        dom.Document.SupportedNames.Should().NotBeNull();
+    /// <summary>A walk of the tree asks the constraints of the host, so they tell whether a read made one.</summary>
+    [Test]
+    public void AReadOfANameWalksTheTreeOnlyAfterAChange()
+    {
+        var checks = new CheckCounter();
+        using var engine = new Engine(options => options.UseWebApis().AddConstraint(checks));
+        var document = ContentDom.Parse("<form name=login></form>");
+        DomBindings.Install(engine);
+        engine.SetValue("document", DomBindings.Wrap(engine, document));
+        engine.Execute("var read = () => document.login;");
+        engine.Evaluate("read()");
+
+        var repeated = Checks();
+        Checks().Should().Be(repeated);
+        Jint.HtmlParser.NodeTraversal.DescendantElements(document, default).First().SetAttribute("class", "changed");
+        Checks().Should().BeGreaterThan(repeated);
+        Checks().Should().Be(repeated);
+
+        int Checks()
+        {
+            var before = checks.Count;
+            engine.Evaluate("read()").IsObject().Should().BeTrue();
+            return checks.Count - before;
+        }
+    }
+
+    private sealed class CheckCounter : Constraint
+    {
+        internal int Count { get; private set; }
+        public override void Check() => Count++;
+        public override void Reset() { }
     }
 
     [Test]
@@ -248,8 +275,8 @@ public sealed class DocumentNameReadCacheTests
             .Order(StringComparer.Ordinal);
 
         overriders.Should().Equal(
-            // Declares PropertyAccessSemantics.Ordinary, so it is asked on every read. A document does so once a name was
-            // found, and until then each name that joins moves its version.
+            // Declares PropertyAccessSemantics.Ordinary, so it is asked on every read. For a document each name that joins
+            // moves the version instead, and one that is there is never cached.
             "Jint.Browser.Dom.Collections.DomIndexedNodeObject",
             // Overrides Get, so the engine derives Exotic and caches nothing.
             "Jint.Browser.Runtime.CrossPageObject");

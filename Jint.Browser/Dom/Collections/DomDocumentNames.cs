@@ -10,7 +10,7 @@ namespace Jint.Browser.Dom.Collections;
 /// </summary>
 internal static class DomDocumentNames
 {
-    private static readonly ConditionalWeakTable<Document, DomSharedLists<string, DomLiveHtmlCollection>> SharedLists = new();
+    private static readonly ConditionalWeakTable<Document, Kept> KeptOf = new();
 
     /// <summary>
     /// The window of the one frame that has the name, the one other element that has it, or the collection of those that
@@ -76,15 +76,29 @@ internal static class DomDocumentNames
     private static bool TryFind(DomRealm realm, Document document, string name,
         [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out Element? first, out bool isShared)
     {
+        var kept = KeptOf.GetValue(document, static _ => new());
+        var stamp = document.MutationStamp;
+        if (kept.Stamp == stamp && kept.Name == name)
+        {
+            isShared = kept.IsShared;
+            return kept.First.TryGetTarget(out first);
+        }
+
         using var matches = Named(document, name).Read(realm).GetEnumerator();
         first = matches.MoveNext() ? matches.Current : null;
         isShared = first is not null && matches.MoveNext();
+
+        // A change during the walk ends it with an exception, so the answer belongs to the stamp.
+        kept.Name = name;
+        kept.Stamp = stamp;
+        kept.First.SetTarget(first);
+        kept.IsShared = isShared;
         return first is not null;
     }
 
     private static DomLiveHtmlCollection SharedList(DomRealm realm, Document document, string name)
     {
-        var lists = SharedLists.GetValue(document, static _ => new());
+        var lists = KeptOf.GetValue(document, static _ => new()).SharedLists;
         if (lists.TryGet(name, out var list)) return list;
         list = Named(document, name);
         lists.Add(name, list, NamesInUse(document, new DomReadWork(realm.NativeReadCheckpoint, realm.CancellationToken)));
@@ -106,6 +120,19 @@ internal static class DomDocumentNames
             if (name is not null && name != id) yield return name;
         }
         work.Check();
+    }
+
+    /// <summary>
+    /// The lists of a document, and its last answer for a name that needed a walk, which is good until the document changes.
+    /// </summary>
+    private sealed class Kept
+    {
+        internal readonly DomSharedLists<string, DomLiveHtmlCollection> SharedLists = new();
+        internal string? Name;
+        internal ulong Stamp;
+        // Without a target when no element has the name. Weak, so that an element that left can be collected.
+        internal readonly WeakReference<Element?> First = new(null);
+        internal bool IsShared;
     }
 
     private sealed class NamedElementFilter(string name) : DomElementFilter

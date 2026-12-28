@@ -310,11 +310,16 @@ public sealed class DocumentNamedPropertyTests
             var names = ['late', '3', 'title', 'hasFocus'];
             var reads = names.map(name => new Function('return document["' + name + '"]'));
             var pick = n => { var all = [...main.querySelectorAll('*'), ...detached.querySelectorAll('*')]; return all[n % all.length]; };
-            var state = () => names.map((name, n) => {
-                var value = reads[n]();
-                if (value instanceof HTMLCollection) return 'list' + value.length;
-                return value instanceof Node ? 'node' : typeof value === 'number' ? value : typeof value;
-            }).join() + '|' + keys(false).join() + '|' + keys(true).sort().join();
+            var state = () => {
+                var values = names.map((name, n) => {
+                    var value = reads[n]();
+                    if (value instanceof HTMLCollection) return 'list' + value.length;
+                    return value instanceof Node ? 'node' : typeof value === 'number' ? value : typeof value;
+                });
+                // The document remembers its last answer, so this name is read last here and first after the next change.
+                reads[0]();
+                return values.join() + '|' + keys(false).join() + '|' + keys(true).sort().join();
+            };
             var keys = own => Object.keys(document).filter(key => key !== 'location' && Object.getOwnPropertyDescriptor(document, key).writable === own);
             """);
 
