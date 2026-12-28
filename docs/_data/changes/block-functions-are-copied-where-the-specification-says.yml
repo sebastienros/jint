@@ -1,0 +1,4 @@
+page: language
+kind: fix
+title: "Block functions reach global variables only where the specification copies them"
+refs: [5220]
