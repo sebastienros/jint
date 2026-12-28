@@ -116,14 +116,14 @@ internal sealed class DomHtmlCollectionObject<T> : DomCollectionBase where T : N
     /// https://dom.spec.whatwg.org/#interface-htmlcollection — the supported property names are every
     /// element's non-empty <c>id</c> plus every HTML element's non-empty <c>name</c>, in tree order, without
     /// duplicates. The standard says "neither the empty string nor already in result" of both, which is the
-    /// half of the rule <see cref="TryGetNamedValue"/> carries the other half of. An ordinary own property
+    /// half of the rule <see cref="TryInvokeNamedGetter"/> carries the other half of. An ordinary own property
     /// is listed by the base class instead of being projected here.
     /// </summary>
     protected override int NameCount
     {
         get
         {
-            _names = VisibleNames();
+            _names = VisibleAmong(SupportedNames());
             return _names.Count;
         }
     }
@@ -139,18 +139,9 @@ internal sealed class DomHtmlCollectionObject<T> : DomCollectionBase where T : N
     /// </summary>
     protected override bool IsNameEnumerable(string name) => false;
 
-    /// <summary>
-    /// https://webidl.spec.whatwg.org/#dfn-named-property-visibility: an ordinary own property wins over
-    /// a supported name, including when the matching element appeared after the property was created.
-    /// </summary>
-    protected override bool TryGetNamedValue(string name, out JsValue value)
+    /// <inheritdoc />
+    private protected override bool TryInvokeNamedGetter(string name, out JsValue value)
     {
-        if (HasStoredProperty(name))
-        {
-            value = JsValue.Undefined;
-            return false;
-        }
-
         value = NamedItem(name);
         if (value.IsNull())
         {
@@ -161,8 +152,7 @@ internal sealed class DomHtmlCollectionObject<T> : DomCollectionBase where T : N
         return true;
     }
 
-    // Query only ObjectInstance's ordinary property bag: GetOwnProperty would recurse through this projection.
-    private bool HasStoredProperty(string name) => base.TryGetProperty(name, out _);
+    private protected override bool HasSupportedName(string name) => !NamedItem(name).IsNull();
 
     /// <summary>
     /// <a href="https://html.spec.whatwg.org/multipage/common-dom-interfaces.html#dom-htmlcollection-nameditem">HTML's
@@ -205,7 +195,7 @@ internal sealed class DomHtmlCollectionObject<T> : DomCollectionBase where T : N
     /// candidate, so listing the names of a collection of <i>n</i> named elements cost O(n²) comparisons and
     /// 2n allocations. The list is still what carries the order, which is the one thing the set cannot.
     /// </remarks>
-    private List<string> VisibleNames()
+    private List<string> SupportedNames()
     {
         var names = new List<string>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -229,8 +219,6 @@ internal sealed class DomHtmlCollectionObject<T> : DomCollectionBase where T : N
         void Add(List<string> names, string? candidate)
         {
             if (candidate is not null) foreach (var unused in candidate) work.Step();
-            // The base class lists an ordinary own property itself, in property-bag order. Do not also
-            // advertise a projected name for it, or enumeration and lookup would disagree.
             if (!string.IsNullOrEmpty(candidate)
                 && seen.Add(candidate!)
                 // A supported name spelling a canonical array index is unreachable as a property: the indexed
@@ -238,8 +226,7 @@ internal sealed class DomHtmlCollectionObject<T> : DomCollectionBase where T : N
                 // [[OwnPropertyKeys]] and why ArrayLikeObject refuses to advertise one. namedItem still finds
                 // it. Without this, <div id="0"> made Object.keys() of a collection raise under
                 // host-contract verification, and listed a key that read as the element at index 0 without.
-                && ArrayInstance.ParseArrayIndex(candidate!) == uint.MaxValue
-                && !HasStoredProperty(candidate!))
+                && ArrayInstance.ParseArrayIndex(candidate!) == uint.MaxValue)
             {
                 names.Add(candidate!);
             }

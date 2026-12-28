@@ -10,11 +10,8 @@ namespace Jint.Browser.Dom.Collections;
 /// <c>HTMLAllCollection</c></a>.
 /// </summary>
 /// <remarks>
-/// <para>
-/// <c>[LegacyUnenumerableNamedProperties]</c> and the ordinary-own-property visibility rule are
-/// <see cref="DomHtmlCollectionObject{T}"/>'s, unchanged: a supported name is a non-enumerable own property,
-/// an expando of the same name wins, and <c>namedItem</c> looks through both.
-/// </para>
+/// <c>[LegacyUnenumerableNamedProperties]</c>, as <see cref="DomHtmlCollectionObject{T}"/>: a supported name is a
+/// non-enumerable own property. <see cref="DomCollectionBase"/> says when another property hides it.
 /// </remarks>
 internal sealed class DomHtmlAllCollectionObject : DomCollectionBase, ICallable
 {
@@ -89,7 +86,7 @@ internal sealed class DomHtmlAllCollectionObject : DomCollectionBase, ICallable
     {
         get
         {
-            _names = VisibleNames();
+            _names = VisibleAmong(SupportedNames());
             return _names.Count;
         }
     }
@@ -104,18 +101,9 @@ internal sealed class DomHtmlAllCollectionObject : DomCollectionBase, ICallable
     /// </summary>
     protected override bool IsNameEnumerable(string name) => false;
 
-    /// <summary>
-    /// https://webidl.spec.whatwg.org/#dfn-named-property-visibility: an ordinary own property wins over a
-    /// supported name, including when the matching element appeared after the property was created.
-    /// </summary>
-    protected override bool TryGetNamedValue(string name, out JsValue value)
+    /// <inheritdoc />
+    private protected override bool TryInvokeNamedGetter(string name, out JsValue value)
     {
-        if (HasStoredProperty(name))
-        {
-            value = JsValue.Undefined;
-            return false;
-        }
-
         value = NamedElements(name, memoize: true);
         if (value.IsNull())
         {
@@ -132,7 +120,7 @@ internal sealed class DomHtmlAllCollectionObject : DomCollectionBase, ICallable
     /// </summary>
     /// <remarks>
     /// The operation looks through expandos, exactly as <c>HTMLCollection.namedItem</c> does; only property
-    /// lookup applies the visibility check above.
+    /// lookup applies the visibility check.
     /// </remarks>
     internal override JsValue NamedItem(string name) => NamedElements(name, memoize: false);
 
@@ -169,8 +157,7 @@ internal sealed class DomHtmlAllCollectionObject : DomCollectionBase, ICallable
     JsValue ICallable.Call(JsValue thisObject, params JsValue[] arguments)
         => Item(DomConvert.OptionalText(arguments, 0, null));
 
-    // Query only ObjectInstance's ordinary property bag: GetOwnProperty would recurse through this projection.
-    private bool HasStoredProperty(string name) => base.TryGetProperty(name, out _);
+    private protected override bool HasSupportedName(string name) => !NamedElements(name, memoize: true).IsNull();
 
     /// <summary>
     /// https://html.spec.whatwg.org/multipage/common-dom-interfaces.html#concept-get-all-named — one element,
@@ -264,11 +251,11 @@ internal sealed class DomHtmlAllCollectionObject : DomCollectionBase, ICallable
         => element.NamespaceUri == Namespaces.Html && _allNamed.Contains(element.LocalName);
 
     /// <remarks>
-    /// The duplicate check is a set for the reason <c>DomHtmlCollectionObject.VisibleNames</c> gives: the
+    /// The duplicate check is a set for the reason <c>DomHtmlCollectionObject.SupportedNames</c> gives: the
     /// <c>Contains</c> overload taking a comparer is LINQ's, linear and one enumerator per candidate, and
     /// <c>document.all</c> is the collection with the most of them.
     /// </remarks>
-    private List<string> VisibleNames()
+    private List<string> SupportedNames()
     {
         var names = new List<string>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -296,10 +283,7 @@ internal sealed class DomHtmlAllCollectionObject : DomCollectionBase, ICallable
                 // A supported name that spells a canonical array index is unreachable as a property — the
                 // indexed half answers first and stops — so WebIDL leaves it out of [[OwnPropertyKeys]] and
                 // ArrayLikeObject refuses to advertise it. namedItem still finds it.
-                || ArrayInstance.ParseArrayIndex(candidate!) != uint.MaxValue
-                // The base class lists an ordinary own property itself, in property-bag order. Do not also
-                // advertise a projected name for it, or enumeration and lookup would disagree.
-                || HasStoredProperty(candidate!))
+                || ArrayInstance.ParseArrayIndex(candidate!) != uint.MaxValue)
             {
                 return;
             }
