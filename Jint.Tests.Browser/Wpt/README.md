@@ -37,7 +37,7 @@ vendored here yet. Its plugin is [`tools/wpt-scoreboard/`](../../tools/wpt-score
 | `html/webappapis/scripting/events/` | 12 | 0 | 51 | 0 |
 | `html/webappapis/scripting/processing-model-2/` | 25 | 0 | 44 | 0 |
 | `html/semantics/embedded-content/the-img-element/` | 4 | 0 | 99 | 0 |
-| `html/semantics/forms/the-form-element/` | 15 | 0 | 108 | 61 |
+| `html/semantics/forms/the-form-element/` | 15 | 0 | 108 | 56 |
 | `html/semantics/selectors/pseudo-classes/` | 27 | 0 | 122 | 1 |
 | `custom-elements/` | 16 | 0 | 513 | 7 |
 | `custom-elements/parser/` | 8 | 0 | 20 | 6 |
@@ -48,7 +48,7 @@ vendored here yet. Its plugin is [`tools/wpt-scoreboard/`](../../tools/wpt-score
 | `domparsing/` | 27 | 0 | 405 | 244 |
 | `css/geometry/` | 26 | 0 | 827 | 35 |
 | `webidl/ecmascript-binding/legacy-platform-object/` | 4 | 0 | 23 | 0 |
-| **total** | **493** | **15** | **68,420** | **446** |
+| **total** | **493** | **15** | **68,420** | **441** |
 
 *Measured on Windows.* **Documents** are `.html` files in this repository; **Synthesized** are the
 `<name>.any.html` wrappers `WptServerWrappers` manufactures for a suite's `.any.js` files, which are bytes
@@ -337,7 +337,7 @@ match a focused element inside a frame.
 together, because they ask about one thing from two sides: HTML gives a form and a `select` indexed and named
 properties, and Web IDL says what
 [such an object](https://webidl.spec.whatwg.org/#js-legacy-platform-objects) does with a read, a write, a define
-and a list of its keys. What does not pass is three `NeedsTriage` causes, each a group of the exclusion table:
+and a list of its keys. What does not pass is two `NeedsTriage` causes, each a group of the exclusion table:
 
 - **The case of an autofill field name.** `form-autocomplete.html` writes 55 field names in upper case on an
   `<input>` and expects each back in lower case. HTML's
@@ -345,8 +345,6 @@ and a list of its keys. What does not pass is three `NeedsTriage` causes, each a
   lets the IDL value "have the same value as *field*", which is the token as the page wrote it, and
   `Dom/BrowserAutocomplete` follows that text. Which of the two this browser should do is not decided, so the rows
   are open.
-- **`autocomplete` on `select` and `textarea`.** The same model covers all three controls, and these two reflect the
-  raw attribute: white space, an unknown field and too many tokens come back as written. Five tests.
 - **The identity of a `RadioNodeList`.** `form.d` is a new list on each read when two controls share the name, and
   one test compares two reads.
 

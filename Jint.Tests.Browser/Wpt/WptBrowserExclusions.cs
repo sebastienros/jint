@@ -1432,18 +1432,6 @@ internal static class WptBrowserExclusions
         new("html/semantics/forms/the-form-element/form-autocomplete.html", "webauthn is an allowed autocomplete field name", WptDivergence.NeedsTriage),
     ];
 
-    // ---------------------------------------------------------------- the form suite: autocomplete on select and textarea
-    private static readonly WptExclusion[] _theFormSuiteAutocompleteOnSelectAndTextarea =
-    [
-        // https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#autofill-processing-model covers
-        // all three controls; <select> and <textarea> reflect the raw attribute here.
-        new("html/semantics/forms/the-form-element/form-autocomplete.html", "Test whitespace-only attribute value", WptDivergence.NeedsTriage),
-        new("html/semantics/forms/the-form-element/form-autocomplete.html", "Test maximum number of tokens", WptDivergence.NeedsTriage),
-        new("html/semantics/forms/the-form-element/form-autocomplete.html", "Unknown field", WptDivergence.NeedsTriage),
-        new("html/semantics/forms/the-form-element/form-autocomplete.html", "Serialize combinations of section, mode, contact, and field", WptDivergence.NeedsTriage),
-        new("html/semantics/forms/the-form-element/form-autocomplete.html", "Serialize combinations of section, mode, contact, field, and credential", WptDivergence.NeedsTriage),
-    ];
-
     // ---------------------------------------------------------------- the form suite: the identity of a RadioNodeList
     private static readonly WptExclusion[] _theFormSuiteTheIdentityOfARadioNodeList =
     [
@@ -1480,7 +1468,6 @@ internal static class WptBrowserExclusions
         new("domparsing: DOMParser, XMLSerializer and fragment parsing", _domParsingDomParserXmlSerializerAndFragmentParsing),
         new("css/geometry: calc() transforms, DOMRectList and structured clone", _cssGeometryCalcTransformsDomRectListAndStructuredClone),
         new("the form suite: the case of an autofill field name", _theFormSuiteTheCaseOfAnAutofillFieldName),
-        new("the form suite: autocomplete on select and textarea", _theFormSuiteAutocompleteOnSelectAndTextarea),
         new("the form suite: the identity of a RadioNodeList", _theFormSuiteTheIdentityOfARadioNodeList),
     ];
 

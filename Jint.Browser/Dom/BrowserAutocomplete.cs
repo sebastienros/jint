@@ -5,13 +5,17 @@ namespace Jint.Browser.Dom;
 /// <summary>HTML §4.10.19.7.2's IDL-exposed autofill value, without an autofill provider.</summary>
 internal static class BrowserAutocomplete
 {
-    // https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#autofill
-    internal static string Get(DomRealm realm, Element input)
+    /// <summary>
+    /// The getter of <c>autocomplete</c> on an <c>input</c>, a <c>select</c> and a <c>textarea</c>, which share the model:
+    /// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#autofill-processing-model
+    /// </summary>
+    internal static string Get(DomRealm realm, Element control)
     {
         var work = new DomReadWork(realm.NativeReadCheckpoint, realm.CancellationToken);
         work.Check();
-        var raw = work.Attribute(input, "autocomplete");
-        var anchor = work.EqualAsciiIgnoreCase(work.Attribute(input, "type"), "hidden");
+        var raw = work.Attribute(control, "autocomplete");
+        // Only a hidden input wears the autofill anchor mantle. A type attribute of the other two means nothing.
+        var anchor = control.LocalName == "input" && work.EqualAsciiIgnoreCase(work.Attribute(control, "type"), "hidden");
         var result = Parse(raw, anchor, work);
         work.Check();
         return result;
