@@ -20,16 +20,17 @@ namespace Jint.Benchmark;
 /// not in an earlier run of the row, so that whatever the form remembers about its names has to grow with every append.
 /// <see cref="SpanAppend"/> is <see cref="FormAppend"/> with elements that no form owns and that give the document no name:
 /// what a page pays for each element it adds once a script has read a member of the document.
+/// <see cref="ImageAppendNamed"/> is <see cref="FormAppendNamed"/> with images, which name the document too, so that the
+/// read of <c>document.createElement</c> before each append has to be answered anew.
 /// <see cref="SelectValue"/> reads an inherited accessor of a select. <see cref="DocumentNodeType"/> and
 /// <see cref="DocumentCreateElement"/> read an inherited accessor and an inherited method of the document.
-/// <see cref="DocumentNodeTypeAfterName"/> is the first of them in a page whose script has read the name of the form.
 /// <see cref="DocumentNamedForm"/> is the one row that reads a name an element gives. <see cref="DivNodeType"/>
 /// is the control: the same accessor on an element without such properties, in the same document.
 /// </para>
 /// <para>
 /// <b>The size of the page is a parameter</b> because it must not matter: the rows should read the same for both values.
-/// <see cref="FormAppendNamed"/> may differ a little: the names of controls that left pile up, and the form collects its
-/// names from the whole tree again once or twice in a run.
+/// <see cref="FormAppendNamed"/> and <see cref="ImageAppendNamed"/> may differ a little: the names of elements that left
+/// pile up, and the form and the document collect their names from the whole tree again a few times in a run.
 /// </para>
 /// <para>
 /// <b>Pass counts.</b> A <c>Page.EvaluateAsync</c> round trip costs about 60-70 µs, so every row repeats its work inside
@@ -62,6 +63,7 @@ public class BrowserFormReadBenchmark
 
     private static readonly string FormAppendScript = Append("input");
     private static readonly string FormAppendNamedScript = Append("input", "element.name = 'added' + added++;");
+    private static readonly string ImageAppendNamedScript = Append("img", "element.name = 'added' + added++;");
     private static readonly string SpanAppendScript = Append("span");
 
     private Browser.Browser _browser = null!;
@@ -69,10 +71,10 @@ public class BrowserFormReadBenchmark
     private Page _formElements = null!;
     private Page _formAppend = null!;
     private Page _formAppendNamed = null!;
+    private Page _imageAppendNamed = null!;
     private Page _spanAppend = null!;
     private Page _selectValue = null!;
     private Page _documentNodeType = null!;
-    private Page _documentNodeTypeAfterName = null!;
     private Page _documentCreateElement = null!;
     private Page _documentNamedForm = null!;
     private Page _divNodeType = null!;
@@ -86,21 +88,21 @@ public class BrowserFormReadBenchmark
         _formElements = await CreatePageAsync(FormElementsScript);
         _formAppend = await CreatePageAsync(FormAppendScript);
         _formAppendNamed = await CreatePageAsync(FormAppendNamedScript);
+        _imageAppendNamed = await CreatePageAsync(ImageAppendNamedScript);
         _spanAppend = await CreatePageAsync(SpanAppendScript);
         _selectValue = await CreatePageAsync(SelectValueScript);
         _documentNodeType = await CreatePageAsync(DocumentNodeTypeScript);
-        _documentNodeTypeAfterName = await CreatePageAsync(DocumentNodeTypeScript, "document.login;");
         _documentCreateElement = await CreatePageAsync(DocumentCreateElementScript);
         _documentNamedForm = await CreatePageAsync(DocumentNamedFormScript);
         _divNodeType = await CreatePageAsync(DivNodeTypeScript);
     }
 
-    private async Task<Page> CreatePageAsync(string script, string prepare = "")
+    private async Task<Page> CreatePageAsync(string script)
     {
         var page = await _browser.NewPageAsync();
         await page.SetContentAsync(Document(Elements));
         await page.EvaluateAsync<double>(
-            "var form = document.getElementById('form'), select = document.getElementById('select'), div = document.getElementById('div'), added = 0; " + prepare + " 0;");
+            "var form = document.getElementById('form'), select = document.getElementById('select'), div = document.getElementById('div'), added = 0; 0;");
         await page.EvaluateAsync<double>(script);
         return page;
     }
@@ -163,6 +165,9 @@ public class BrowserFormReadBenchmark
     public Task<double> FormAppendNamed() => _formAppendNamed.EvaluateAsync<double>(FormAppendNamedScript);
 
     [Benchmark]
+    public Task<double> ImageAppendNamed() => _imageAppendNamed.EvaluateAsync<double>(ImageAppendNamedScript);
+
+    [Benchmark]
     public Task<double> SpanAppend() => _spanAppend.EvaluateAsync<double>(SpanAppendScript);
 
     [Benchmark]
@@ -170,9 +175,6 @@ public class BrowserFormReadBenchmark
 
     [Benchmark]
     public Task<double> DocumentNodeType() => _documentNodeType.EvaluateAsync<double>(DocumentNodeTypeScript);
-
-    [Benchmark]
-    public Task<double> DocumentNodeTypeAfterName() => _documentNodeTypeAfterName.EvaluateAsync<double>(DocumentNodeTypeScript);
 
     [Benchmark]
     public Task<double> DocumentCreateElement() => _documentCreateElement.EvaluateAsync<double>(DocumentCreateElementScript);
