@@ -1,5 +1,7 @@
 using Jint.Native;
+using Jint.Runtime.Environments;
 using Jint.Runtime.Interpreter;
+using Environment = Jint.Runtime.Environments.Environment;
 
 namespace Jint.Runtime.Debugger;
 
@@ -88,7 +90,8 @@ public class DebugHandler
     /// </summary>
     /// <remarks>
     /// Internally, this is used for evaluating breakpoint conditions, but may also be used for e.g. watch lists
-    /// in a debugger.
+    /// in a debugger. What the code declares with <c>let</c>, <c>const</c> or <c>class</c> exists for this evaluation
+    /// only.
     /// </remarks>
     public JsValue Evaluate(in Prepared<Script> preparedScript)
     {
@@ -105,6 +108,7 @@ public class DebugHandler
 
         var context = _engine._evaluationContext;
         var callStackSize = _engine.CallStack.Count;
+        var pausedScope = _engine.ExecutionContext.LexicalEnvironment;
 
         var list = new JintStatementList(preparedScript.Program);
         Completion result;
@@ -112,6 +116,12 @@ public class DebugHandler
         _engine._debuggerEvaluating = true;
         try
         {
+            var declarations = CreateDeclarationScope(preparedScript.Program!, pausedScope);
+            if (declarations is not null)
+            {
+                _engine.UpdateLexicalEnvironment(declarations);
+            }
+
             result = list.Execute(context);
         }
         catch (Exception ex)
@@ -121,6 +131,8 @@ public class DebugHandler
         }
         finally
         {
+            // The code runs in the execution context of the paused script, which goes on in the scope it had.
+            _engine.UpdateLexicalEnvironment(pausedScope);
             _engine._debuggerEvaluating = previousDebuggerEvaluating;
 
             // Restore call stack
@@ -140,6 +152,27 @@ public class DebugHandler
         }
 
         return result.GetValueOrDefault();
+    }
+
+    /// <summary>
+    /// The scope of the names that the evaluated code declares with <c>let</c>, <c>const</c> or <c>class</c>, or
+    /// <see langword="null"/> when it declares none. As for a direct <c>eval</c>, it is a scope of its own inside the
+    /// paused one: a name can be declared again by the next evaluation, and it hides a variable of the script without
+    /// changing it.
+    /// </summary>
+    private DeclarativeEnvironment? CreateDeclarationScope(Script program, Environment pausedScope)
+    {
+        foreach (var statement in program.Body)
+        {
+            if (statement is VariableDeclaration { Kind: not VariableDeclarationKind.Var } or ClassDeclaration)
+            {
+                var scope = JintEnvironment.NewDeclarativeEnvironment(_engine, pausedScope);
+                Engine.InstantiateLexicalDeclarations(program.GetHoistingScope(), scope);
+                return scope;
+            }
+        }
+
+        return null;
     }
 
     /// <inheritdoc cref="Evaluate(in Prepared{Script})" />
