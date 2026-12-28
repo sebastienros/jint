@@ -446,6 +446,7 @@ internal sealed partial class ParserDriver
                 RetireResourceWatch(watch);
             if (node is Element element)
             {
+                if (element is { LocalName: "iframe", NamespaceUri: Namespaces.Html }) DestroyChildNavigable(element);
                 if (element.LocalName == "style" && element.NamespaceUri is Namespaces.Html or Namespaces.Svg ||
                     element is { LocalName: "link", NamespaceUri: Namespaces.Html })
                 {
@@ -470,6 +471,25 @@ internal sealed partial class ParserDriver
                 pending.Push(child);
             }
         }
+    }
+
+    /// <summary>
+    /// https://html.spec.whatwg.org/multipage/document-sequences.html#destroy-a-child-navigable: a frame that leaves its
+    /// document takes its browsing context with it. One that comes back, or only moves, loads its document again.
+    /// </summary>
+    /// <remarks>The frames inside need no walk: a context whose container is not active is not either.</remarks>
+    private void DestroyChildNavigable(Element frame)
+    {
+        if (_resourceSources.TryGetValue(frame, out var source))
+        {
+            // A fetch or a navigation on its way must not give the removed frame a document.
+            source.Signature = null;
+            source.FrameNavigation = null;
+            source.LocationNavigation = null;
+        }
+        if (DomBrowsingContext.OfFrame(frame) is not { } context) return;
+        if (context.Active is { } document) RetireDocumentWatches(document);
+        context.Dispose();
     }
 
     private void ProcessResourceElement(Element element)
