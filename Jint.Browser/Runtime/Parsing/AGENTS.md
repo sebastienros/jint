@@ -67,6 +67,8 @@ and navigation are in [Runtime](../AGENTS.md).
 - Scripts of the same origin run in the child's `RealmScope`, with its own global and constructors (`FrameWindows`). A
   replaced document keeps the realm it was made in. A `sandbox` attribute stops the frame's scripts, whatever it allows.
 - The first load of a child ends before the window's `load`.
+- **The frames of one parser step load one after the other. While one parses, those after it wait** (`ParseFrame`), so no
+  task runs before the first has its body. The start of a turn, or a script that looks for a waiting frame, loads it at once.
 
 ## `document.open` and `document.write`
 

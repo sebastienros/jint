@@ -16,7 +16,8 @@ internal sealed partial class ParserDriver
     private readonly HashSet<Element> _pendingStyleCompletions = [];
     private readonly ConditionalWeakTable<Element, ResourceSource> _resourceSources = new();
     private readonly Queue<ResourceEnvelope> _resourceRecords = new();
-    private readonly Queue<PendingFrameDocument> _pendingFrameDocuments = new();
+    private readonly LinkedList<PendingFrameDocument> _pendingFrameDocuments = new();
+    private LinkedListNode<PendingFrameDocument>? _firstWaitingFrame;
     private readonly List<Element> _candidateShadowHosts = [];
     private readonly HashSet<Element> _inlineStyles = [];
     private readonly HashSet<Element> _changedScripts = [];
@@ -286,12 +287,37 @@ internal sealed partial class ParserDriver
             _runtime.Dom.CancellationToken.ThrowIfCancellationRequested();
             _runtime.Engine.Constraints.Check();
             _runtime.Dom.CancellationToken.ThrowIfCancellationRequested();
-            if (!_pendingFrameDocuments.TryPeek(out var pending) || pending.Preparing) return;
+            if (_pendingFrameDocuments.First is not { } first || ReferenceEquals(first, _firstWaitingFrame) || first.Value.Preparing) return;
+            var pending = first.Value;
             if (!CurrentFrameRequest(pending)) { CompleteFrameRequest(pending); continue; }
             pending.Preparing = true;
             try { LoadFrame(pending.Frame, pending); }
             finally { pending.Preparing = false; }
         }
+    }
+
+    // One step of the parser can insert several frames, and they load one after the other. While one of them parses, the
+    // ones after it wait. Their fetch would run tasks before the parser has given this document its body, and their
+    // scripts would run before its own. A frame that this parse inserts goes in front of them.
+    // https://html.spec.whatwg.org/multipage/document-sequences.html#create-a-new-child-navigable
+    private void ParseFrame(Document document, string markup, bool isSrcdoc)
+    {
+        var waiting = _firstWaitingFrame;
+        _firstWaitingFrame = _pendingFrameDocuments.First;
+        try { Parse(document, markup, isSrcdoc); }
+        finally { RestoreWaitingFrames(waiting); }
+    }
+
+    // A turn that started in between can have taken the frame that was the first to wait.
+    private void RestoreWaitingFrames(LinkedListNode<PendingFrameDocument>? waiting)
+    {
+        if (waiting is not { List: null }) _firstWaitingFrame = waiting;
+    }
+
+    private void EnqueueFrameDocument(PendingFrameDocument pending)
+    {
+        if (_firstWaitingFrame is null) _pendingFrameDocuments.AddLast(pending);
+        else _pendingFrameDocuments.AddBefore(_firstWaitingFrame, pending);
     }
 
     private bool CurrentFrameRequest(PendingFrameDocument pending)
@@ -302,8 +328,11 @@ internal sealed partial class ParserDriver
 
     private void CompleteFrameRequest(PendingFrameDocument pending)
     {
-        if (_pendingFrameDocuments.TryPeek(out var front) && ReferenceEquals(front, pending))
-            _pendingFrameDocuments.Dequeue();
+        if (_pendingFrameDocuments.First is { } first && ReferenceEquals(first.Value, pending))
+        {
+            if (ReferenceEquals(first, _firstWaitingFrame)) _firstWaitingFrame = first.Next;
+            _pendingFrameDocuments.RemoveFirst();
+        }
         if (ReferenceEquals(pending.Source.PendingFrame, pending)) pending.Source.PendingFrame = null;
         pending.Preparing = false;
     }
@@ -498,7 +527,7 @@ internal sealed partial class ParserDriver
                         {
                             var pending = new PendingFrameDocument(element, document, context, source);
                             source.PendingFrame = pending;
-                            _pendingFrameDocuments.Enqueue(pending);
+                            EnqueueFrameDocument(pending);
                         }
                     }
                 }
@@ -810,7 +839,7 @@ internal sealed partial class ParserDriver
         else context = new DomBrowsingContext(document, creatorContext, frame);
         var dom = FrameWindows.DocumentRealm(_runtime, document);
         dom.AssociateContext(context);
-        Parse(document, markup, isSrcdoc: srcdoc is not null);
+        ParseFrame(document, markup, isSrcdoc: srcdoc is not null);
         // HTML's fragment navigation selects an indicated element from this completed
         // child document, just as FinishLoad does for the principal document.
         DomDocumentState.SelectNavigationTarget(dom, document);

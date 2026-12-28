@@ -26,6 +26,7 @@ internal static class FrameWindows
     /// </summary>
     internal static JsValue For(PageRuntime runtime, Element frame)
     {
+        if (DomBrowsingContext.OfFrame(frame) is null) runtime.Parser?.LoadWaitingFrames();
         if (DomBrowsingContext.OfFrame(frame)?.Active is not { } document
             || frame.OwnerDocument is not { } owner
             || !DomDocumentState.Of(owner).Origin.IsSameOrigin(DomDocumentState.Of(document).Origin))
@@ -52,7 +53,7 @@ internal static class FrameWindows
             return JsValue.Undefined;
         }
 
-        foreach (var frame in Frames(document))
+        foreach (var frame in Frames(runtime, document))
         {
             if (index-- != 0) continue;
             var window = For(runtime, frame);
@@ -62,16 +63,17 @@ internal static class FrameWindows
     }
 
     /// <summary>The document's child browsing contexts, in native tree order.</summary>
-    internal static int Count(Document? document)
+    internal static int Count(PageRuntime runtime, Document? document)
     {
         if (document is null) return 0;
         var count = 0;
-        foreach (var unused in Frames(document)) count++;
+        foreach (var unused in Frames(runtime, document)) count++;
         return count;
     }
 
-    private static IEnumerable<Element> Frames(Document document)
+    private static IEnumerable<Element> Frames(PageRuntime runtime, Document document)
     {
+        runtime.Parser?.LoadWaitingFrames();
         foreach (var element in NodeTraversal.DescendantElements(document, CancellationToken.None))
         {
             if (element is { NamespaceUri: Namespaces.Html, LocalName: "iframe" or "frame" } &&
@@ -127,7 +129,7 @@ internal static class FrameWindows
         Own(window, "parent", DomBrowsingContext.Of(document)?.Parent?.Active is { } parent
             ? ForDocument(runtime, parent) : runtime.Engine._mainRealm.GlobalObject);
         Accessor("frameElement", () => runtime.Dom.WrapNodeValue(ElementOf(document)));
-        Accessor("length", () => JsNumber.Create(Count(document)));
+        Accessor("length", () => JsNumber.Create(Count(runtime, document)));
         Accessor("name", () => JsString.Create(ElementOf(document)?.GetAttribute("name") ?? ""));
         Own(window, "origin", JsString.Create(DomDocumentMetadata.Origin(document)));
         var location = Location(runtime, realm, document);
