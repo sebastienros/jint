@@ -476,7 +476,8 @@ internal static class FocusController
     /// HTML's focusable-area table admits only elements that are "being rendered" or that "delegate their
     /// rendering to their children". So <c>display: none</c> on the element or on any flat-tree ancestor
     /// removes it — a light-DOM child of a shadow host is reached through its assigned slot, and one no slot
-    /// takes is not rendered at all — as does a metadata ancestor. <c>display: contents</c> delegates and
+    /// takes is not rendered at all — as does a metadata ancestor. What a closed <c>details</c> holds beside its summary is
+    /// out as well (<see cref="FlatLayout.IsNeverDrawn"/>). <c>display: contents</c> delegates and
     /// keeps the element, and computes to <c>none</c> on replaced elements and form controls. The
     /// <c>hidden</c> attribute is the UA sheet's <c>display: none</c>, so an author rule overriding it is honoured, while <c>hidden=until-found</c> is <c>content-visibility: hidden</c>,
     /// which the cascade does not compute and which hides what it contains. <c>visibility: hidden|collapse</c>
@@ -498,7 +499,7 @@ internal static class FocusController
     /// Whether CSS gives <paramref name="element"/> a box, which is all that
     /// https://html.spec.whatwg.org/multipage/rendering.html#being-rendered asks. <c>visibility</c> hides a box and keeps it,
     /// so such an element has one, although it is no focusable area. The content of a closed <c>details</c> has none in this
-    /// model (<see cref="FlatLayout.IsClosedDetailsContent"/>).
+    /// model (<see cref="FlatLayout.IsNeverDrawn"/>).
     /// </summary>
     /// <remarks>
     /// <c>LayoutMembers.IsCheckVisible</c> asks for the box as well, but knows only the document that the page shows. This
@@ -507,21 +508,8 @@ internal static class FocusController
     internal static bool HasBox(DomRealm dom, Element element)
     {
         // A document that no window shows has no boxes, although the cascade answers for it.
-        if (!PageRuntime.IsFullyActive(dom.Engine, element.OwnerDocument))
-        {
-            return false;
-        }
-
-        for (Node? node = element; node is not null; node = FlatParent(node))
-        {
-            dom.CancellationToken.ThrowIfCancellationRequested();
-            if (node is Element current && FlatLayout.IsClosedDetailsContent(current))
-            {
-                return false;
-            }
-        }
-
-        return IsBeingRenderedCore(dom, element, work: null, boxOnly: true);
+        return PageRuntime.IsFullyActive(dom.Engine, element.OwnerDocument)
+            && IsBeingRenderedCore(dom, element, work: null, boxOnly: true);
     }
 
     private static bool IsBeingRenderedCore(DomRealm dom, Element element, DomReadWork? work, bool boxOnly = false)
@@ -534,7 +522,7 @@ internal static class FocusController
         if (work is not null) work.Step();
         else dom.CancellationToken.ThrowIfCancellationRequested();
 
-        if (FlatLayout.IsMetadata(element))
+        if (FlatLayout.IsNeverDrawn(element))
         {
             return false;
         }
@@ -586,7 +574,7 @@ internal static class FocusController
 
             if (node is Element ancestor)
             {
-                if (FlatLayout.IsMetadata(ancestor))
+                if (FlatLayout.IsNeverDrawn(ancestor))
                 {
                     return false;
                 }
@@ -717,7 +705,7 @@ internal static class FocusController
         private bool Admits(Element element, bool self, out string? visibility)
         {
             visibility = null;
-            if (FlatLayout.IsMetadata(element))
+            if (FlatLayout.IsNeverDrawn(element))
             {
                 return false;
             }

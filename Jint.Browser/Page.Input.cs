@@ -464,8 +464,8 @@ public sealed partial class Page
     /// keys. Date, month, week, time and local date-time controls instead commit a sanitized whole value
     /// and fire <c>input</c> then <c>change</c>; invalid values throw <see cref="ArgumentException"/>.
     /// Disabled, readonly and unsupported controls answer <see langword="false"/>, and so does a control that is
-    /// not being rendered — <c>display: none</c> on it or an ancestor, or <c>visibility: hidden</c> — or that
-    /// is inside an <c>inert</c> subtree, because it cannot take focus.
+    /// not being rendered — <c>display: none</c> on it or an ancestor, <c>visibility: hidden</c>, or inside a closed
+    /// <c>&lt;details&gt;</c> — or that is inside an <c>inert</c> subtree, because it cannot take focus.
     /// </remarks>
     /// <exception cref="ObjectDisposedException">The page has been closed.</exception>
     public Task<bool> FillAsync(string target, string text) => FillAsync(target, 0, text);
@@ -539,9 +539,9 @@ public sealed partial class Page
     /// with its <c>beforeinput</c> and <c>input</c>, and a <c>keyup</c> — so a page filtering keystrokes, an
     /// autocomplete listening for <c>input</c> and a form's <c>maxlength</c> all see what they would see from
     /// a user. It does <b>not</b> clear the control first; <see cref="FillAsync(string, string)"/> is the one
-    /// that does. An element that is not being rendered — <c>display: none</c> on it or an ancestor, or
-    /// <c>visibility: hidden</c> — or that is inside an <c>inert</c> subtree cannot take focus, so nothing is
-    /// typed and the answer is <see langword="false"/>.
+    /// that does. An element that is not being rendered — <c>display: none</c> on it or an ancestor,
+    /// <c>visibility: hidden</c>, or inside a closed <c>&lt;details&gt;</c> — or that is inside an <c>inert</c> subtree
+    /// cannot take focus, so nothing is typed and the answer is <see langword="false"/>.
     /// </remarks>
     /// <exception cref="ObjectDisposedException">The page has been closed.</exception>
     public Task<bool> TypeAsync(string target, string text) => TypeAsync(target, 0, text);
@@ -753,7 +753,7 @@ public sealed partial class Page
     /// makes it so (a link with <c>href</c>, a control, a <c>&lt;summary&gt;</c>, an editing host) or when it
     /// carries a valid <c>tabindex</c> — a negative one included, which only removes it from <kbd>Tab</kbd>
     /// order — and when it is not disabled, is being rendered (no <c>display: none</c> on it or an ancestor,
-    /// no <c>hidden</c>, no <c>visibility: hidden</c>) and is not inside an <c>inert</c> subtree (its own
+    /// no <c>hidden</c>, no <c>visibility: hidden</c>, no closed <c>&lt;details&gt;</c> around it) and is not inside an <c>inert</c> subtree (its own
     /// attribute, an ancestor's, or an enclosing <c>&lt;iframe&gt;</c>'s). So a
     /// control a framework renders disabled and enables later is focused once it is enabled, and one behind an
     /// <c>inert</c> backdrop is focused once the backdrop goes. The page is looked at from off the loop, so it
