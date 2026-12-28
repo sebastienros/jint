@@ -8,6 +8,12 @@ on:
     - 'doc/**'
     - '**.md'
 
+# The running build of a branch ends and publishes its packages. Of those that wait, only the newest runs: it tests
+# what the earlier ones brought, and pull requests do not wait behind them.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
 # Nothing in these jobs writes to the repository: the publish step pushes to Feedz with its own key.
 permissions:
   contents: read
