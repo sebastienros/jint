@@ -39,7 +39,7 @@ internal static class BrowserAutocomplete
                 position++;
             }
             if (tokens.Count == 5) return "";
-            // The standard's text keeps the page's spelling of the field and the credential, and its editors call that a bug:
+            // The standard's text keeps the page's spelling of the field and the credential, and an editor calls that a bug:
             // https://github.com/whatwg/html/issues/13028. Browsers answer in lower case throughout. See divergences.md.
             tokens.Add(UrlCharacters.AsciiLowercase(raw[start..position]));
         }

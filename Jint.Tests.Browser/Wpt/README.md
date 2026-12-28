@@ -341,7 +341,7 @@ and a list of its keys. Every test of the two passes.
 
 **The case of an autofill field name is the test's here, not the standard's.** `form-autocomplete.html` writes each
 field name in upper case on an `<input>` and expects it back in lower case, as the browsers answer. The text of the
-standard keeps the upper case, which its editors call a bug: the *Autofill value* row of
+standard keeps the upper case, which an editor of it calls a bug: the *Autofill value* row of
 [`Dom/divergences.md`](../../Jint.Browser/Dom/divergences.md).
 
 **Three documents of the form suite report nothing.** Each submits a form in or into a child frame, which moves the
