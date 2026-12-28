@@ -563,7 +563,7 @@ internal static class WindowInstaller
         return value.IsUndefined() ? "" : TypeConverter.ToString(value);
     }
 
-    private static int FrameCount(PageRuntime runtime) => FrameWindows.Count(runtime.Document);
+    private static int FrameCount(PageRuntime runtime) => FrameWindows.Count(runtime, runtime.Document);
 
     /// <summary>
     /// https://drafts.csswg.org/cssom-view/#dom-window-scroll — the vertical coordinate the two argument

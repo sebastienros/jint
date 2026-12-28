@@ -37,9 +37,11 @@ internal static class ObserverTask
             return;
         }
 
+        // The realm of the page, not the running one: the work is the page's, also when a script of a frame asked for it, and
+        // the timer of a removed frame does not run.
         timers.Schedule(new TimerEntry(
             timers,
-            engine.Realm,
+            engine._mainRealm,
             new Job(work),
             [],
             requestedDelay: 0,

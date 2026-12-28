@@ -67,6 +67,9 @@ and navigation are in [Runtime](../AGENTS.md).
 - **A frame that leaves its document loses its browsing context** (`DestroyChildNavigable`), so nothing in it is fully active
   any more. A frame that comes back, or only moves, loads its document again. Two removals leave no record in time: one out
   of a document that is itself gone (`FrameOwner`), and one by a task that runs while the drain waits for a style sheet.
+- The timers of a document that is not fully active do not run (`Realm._areTasksRunnable`). Its promise jobs do, as HTML says.
+  **A timer that serves the whole page is made in `Engine._mainRealm`, not in the running realm**: a script of a frame can be
+  the one that starts it.
 - Scripts of the same origin run in the child's `RealmScope`, with its own global and constructors (`FrameWindows`). A
   replaced document keeps the realm it was made in. A `sandbox` attribute stops the frame's scripts, whatever it allows.
 - The first load of a child ends before the window's `load`.

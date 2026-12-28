@@ -356,6 +356,14 @@ internal sealed class TimerEntry
             return;
         }
 
+        // A task runs only while its document is fully active, and destroying a document clears its map of active timers
+        // (https://html.spec.whatwg.org/multipage/document-lifecycle.html#destroy-a-document), so an interval ends here too.
+        if (_realm._areTasksRunnable is { } areTasksRunnable && !areTasksRunnable())
+        {
+            _queue.Cancel(Id);
+            return;
+        }
+
         var previousNestingLevel = _queue.NestingLevel;
         _queue.NestingLevel = NestingLevel;
         try
