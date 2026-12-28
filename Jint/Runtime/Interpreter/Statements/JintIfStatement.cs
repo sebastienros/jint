@@ -131,26 +131,8 @@ internal sealed class JintIfStatement : JintStatement<IfStatement>
             blockEnv.InitializeBinding(fn, fo, DisposeHint.Normal);
 
             // Copy to var scope if AnnexB-eligible
-            var shouldCopy = false;
-            if (executionContext.Function is { _functionDefinition: { } funcDef })
+            if (JintFunctionDeclarationStatement.IsAliasEligible(engine, in executionContext, funcDecl, fn, varEnv, blockEnv))
             {
-                shouldCopy = funcDef.Initialize().AnnexBFunctionDeclarations?.Contains(funcDecl) == true;
-            }
-            else if (varEnv is GlobalEnvironment globalEnv)
-            {
-                shouldCopy = !globalEnv.HasLexicalDeclaration(fn) && globalEnv.HasOwnBinding(fn);
-            }
-            else
-            {
-                shouldCopy = varEnv.HasBinding(fn);
-            }
-
-            if (shouldCopy)
-            {
-                // this may CREATE a binding in the pre-existing var env (sloppy set-on-missing)
-                // — invalidate pinned nested-global chain memos
-                DeclarativeEnvironment.NoteInjectedBinding(engine, varEnv);
-                engine.NoteInjectedBinding(fn);
                 varEnv.SetMutableBinding(fn, fo, strict: false);
             }
         }

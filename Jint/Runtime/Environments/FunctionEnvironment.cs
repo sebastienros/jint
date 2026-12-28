@@ -156,6 +156,26 @@ internal sealed class FunctionEnvironment : DeclarativeEnvironment
     }
 
     /// <summary>
+    /// Binds the arguments object, step 22 of FunctionDeclarationInstantiation
+    /// (https://tc39.es/ecma262/#sec-functiondeclarationinstantiation). Like the parameters it is written directly: a
+    /// function that has the binding has it in every call, also in one that runs in a pooled environment, so it is not a
+    /// name that the environment gains (<see cref="DeclarativeEnvironment.AddBinding"/>).
+    /// </summary>
+    internal void InitializeArgumentsBinding(JsArguments arguments, bool mutable)
+    {
+        var binding = new Binding(arguments, canBeDeleted: false, mutable, strict: false);
+        var slotIndex = FindSlotIndex(KnownKeys.Arguments);
+        if (slotIndex >= 0)
+        {
+            _slots![slotIndex] = binding;
+            return;
+        }
+
+        _dictionary ??= new HybridDictionary<Binding>();
+        _dictionary[KnownKeys.Arguments] = binding;
+    }
+
+    /// <summary>
     /// The fixed-slot arm of <see cref="InitializeParameters"/>, generic over where the argument
     /// values live. Reachable only from <see cref="Engine.FunctionDeclarationInstantiationFast{TArgs}"/>,
     /// whose <see cref="JintFunctionDefinition.State.CanUseFastFDI"/> gate guarantees fixed slots
