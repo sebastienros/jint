@@ -521,13 +521,20 @@ public class PropertyDescriptor
     /// https://tc39.es/ecma262/#sec-frompropertydescriptor
     /// </summary>
     public static JsValue FromPropertyDescriptor(Engine engine, PropertyDescriptor desc, bool strictUndefined = false)
+        => FromPropertyDescriptor(engine.Realm, desc, strictUndefined);
+
+    /// <summary>
+    /// The same for a built-in, whose object belongs to <paramref name="realm"/>, the realm of the built-in, and not to
+    /// the realm that calls it.
+    /// </summary>
+    internal static JsValue FromPropertyDescriptor(Realm realm, PropertyDescriptor desc, bool strictUndefined = false)
     {
         if (ReferenceEquals(desc, Undefined))
         {
             return JsValue.Undefined;
         }
 
-        var obj = engine.Realm.Intrinsics.Object.Construct(Arguments.Empty);
+        var obj = realm.Intrinsics.Object.Construct(Arguments.Empty);
         var properties = new PropertyDictionary(4, checkExistingKeys: false);
 
         // TODO should not check for strictUndefined, but needs a bigger cleanup

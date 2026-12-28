@@ -732,7 +732,7 @@ internal sealed partial class PromiseConstructor : Constructor
                             {
                                 alreadyCalled = true;
 
-                                var res = Engine.Realm.Intrinsics.Object.Construct(2);
+                                var res = _realm.Intrinsics.Object.Construct(2);
                                 res.DefineOwnDataPropertyUnchecked("status", "fulfilled");
                                 res.DefineOwnDataPropertyUnchecked("value", args.At(0));
                                 results[capturedIndex] = res;
@@ -749,7 +749,7 @@ internal sealed partial class PromiseConstructor : Constructor
                             {
                                 alreadyCalled = true;
 
-                                var res = Engine.Realm.Intrinsics.Object.Construct(2);
+                                var res = _realm.Intrinsics.Object.Construct(2);
                                 res.DefineOwnDataPropertyUnchecked("status", "rejected");
                                 res.DefineOwnDataPropertyUnchecked("reason", args.At(0));
                                 results[capturedIndex] = res;

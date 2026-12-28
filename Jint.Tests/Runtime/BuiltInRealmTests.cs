@@ -189,6 +189,12 @@ public class BuiltInRealmTests
     [TestCase("thrownBy(() => g.JSON.parse('{'))", "g.SyntaxError")]
     [TestCase("proto(collect(f => g.JSON.stringify(1, function () { f(this); }))[0])", "g.Object.prototype")]
     [TestCase("thrownBy(() => g.JSON.stringify(1n))", "g.TypeError")]
+    [TestCase("thrownBy(() => { const o = {}; o.self = o; g.JSON.stringify(o); })", "g.TypeError")]
+    [TestCase("thrownBy(() => { const a = []; a[0] = a; g.JSON.stringify(a); })", "g.TypeError")]
+    [TestCase("proto(g.Object.getOwnPropertyDescriptor({ a: 1 }, 'a'))", "g.Object.prototype")]
+    [TestCase("proto(g.Object.getOwnPropertyDescriptor({ get a() { return 1; } }, 'a'))", "g.Object.prototype")]
+    [TestCase("proto(g.Object.getOwnPropertyDescriptors({ a: 1 }).a)", "g.Object.prototype")]
+    [TestCase("proto(g.Reflect.getOwnPropertyDescriptor({ a: 1 }, 'a'))", "g.Object.prototype")]
 
     // promises and functions
     [TestCase("proto(g.Promise.withResolvers())", "g.Object.prototype")]
@@ -252,6 +258,26 @@ public class BuiltInRealmTests
             });
             """);
         engine.Evaluate("realms.join()").AsString().Should().Be("true,true");
+    }
+
+    /// <summary>
+    /// A <c>then</c> of the script calls the functions at once, so no job decides which realm runs.
+    /// </summary>
+    [Test]
+    public void TheEntriesOfAllSettledBelongToTheRealmOfTheFunctionWithoutAJob()
+    {
+        var engine = CreateEngine();
+        engine.Execute("""
+            const realms = [];
+            class Immediate extends Promise { }
+            Immediate.resolve = value => ({ then(fulfilled, rejected) { (value === 1 ? fulfilled : rejected)(value); } });
+            other.Promise.allSettled.call(Immediate, [1, 2]).then(entries => {
+                for (const entry of entries) {
+                    realms.push(entry.status, Object.getPrototypeOf(entry) === other.Object.prototype);
+                }
+            });
+            """);
+        engine.Evaluate("realms.join()").AsString().Should().Be("fulfilled,true,rejected,true");
     }
 
     /// <summary>

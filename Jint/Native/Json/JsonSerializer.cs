@@ -127,8 +127,9 @@ public sealed class JsonSerializer
     }
 
     /// <summary>
-    /// Creates the serializer of <c>JSON.stringify</c>: what it creates and raises belongs to <paramref name="realm"/>,
-    /// the realm of that function, and not to the realm that calls it.
+    /// Creates the serializer of <c>JSON.stringify</c>: the objects it creates and the errors it raises itself belong to
+    /// <paramref name="realm"/>, the realm of that function, and not to the realm that calls it. An error of a coercion,
+    /// as of a Symbol to a string, still belongs to the running realm.
     /// </summary>
     internal JsonSerializer(Engine engine, Realm realm) : this(engine)
     {
@@ -326,7 +327,7 @@ public sealed class JsonSerializer
         bool utf8,
         out ObjectInstance wrapper)
     {
-        _stack = new ObjectTraverseStack(_engine);
+        _stack = new ObjectTraverseStack(_engine, _realm);
         var resultLength = _limits.MaxOutputCharacters;
         _documentLengthResultLimit = ResultLimit.OutputCharacters;
         if (utf8 && _limits.MaxOutputBytes < resultLength)

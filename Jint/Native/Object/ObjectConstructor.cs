@@ -267,7 +267,7 @@ public sealed partial class ObjectConstructor : Constructor
         var name = TypeConverter.ToPropertyKey(propertyKey);
 
         var desc = o.GetOwnProperty(name);
-        return PropertyDescriptor.FromPropertyDescriptor(Engine, desc);
+        return PropertyDescriptor.FromPropertyDescriptor(_realm, desc);
     }
 
     /// <summary>
@@ -282,7 +282,7 @@ public sealed partial class ObjectConstructor : Constructor
         foreach (var key in ownKeys)
         {
             var desc = o.GetOwnProperty(key);
-            var descriptor = PropertyDescriptor.FromPropertyDescriptor(Engine, desc);
+            var descriptor = PropertyDescriptor.FromPropertyDescriptor(_realm, desc);
             if (!ReferenceEquals(descriptor, Undefined))
             {
                 descriptors.CreateDataProperty(key, descriptor);
