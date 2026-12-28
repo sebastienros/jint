@@ -14,6 +14,14 @@ public sealed class Realm
     internal object? _browserEventRealm;
 
     /// <summary>
+    /// Whether a task of this realm is
+    /// <a href="https://html.spec.whatwg.org/multipage/webappapis.html#concept-task-runnable">runnable</a>, or
+    /// <see langword="null"/> when it always is. Only a realm whose document can stop being fully active, while the engine
+    /// goes on, has an answer. A promise job is no such task: HTML runs it without asking.
+    /// </summary>
+    internal Func<bool>? _areTasksRunnable;
+
+    /// <summary>
     /// The realm's [[TemplateMap]]: the template object canonicalized for each tagged-template Parse Node
     /// (https://tc39.es/ecma262/#sec-gettemplateobject). Weak on both ends, and it has to be.
     /// </summary>

@@ -125,7 +125,8 @@ internal sealed class AnimationFrameLane
         // limit, say — would otherwise leave the lane believing a frame is coming and never ask for another.
         _timerId = timers.Schedule(new TimerEntry(
             timers,
-            _runtime.Engine.Realm,
+            // Not the running realm: a script of a frame can be the first to ask, and a removed frame's timer does not run.
+            _runtime.Engine._mainRealm,
             new Batch(this),
             [],
             (long) _runtime.Options.AnimationFrameInterval.TotalMilliseconds,
