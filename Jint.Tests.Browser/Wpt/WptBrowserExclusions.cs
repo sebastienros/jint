@@ -1473,20 +1473,6 @@ internal static class WptBrowserExclusions
         new("webidl/ecmascript-binding/window-named-properties-object.html", "[[Set]] (direct)", WptDivergence.NeedsTriage),
     ];
 
-    // ---------------------------------------------------------------- named access on the window
-    private static readonly WptExclusion[] _namedAccessAPropertyThatHidesTheName =
-    [
-        // The window, or Window.prototype, has a property of the name, and the test expects the object below them to answer
-        // the element all the same. https://webidl.spec.whatwg.org/#named-properties-object-getownproperty runs the named
-        // property visibility algorithm with the global object, and https://webidl.spec.whatwg.org/#dfn-named-property-visibility
-        // answers false for a name that this object or a prototype of it owns.
-        // The engines do the opposite: Chrome 162, Firefox 164 and Safari 259 preview pass all four tests of this file on
-        // wpt.fyi (2026-12-28), so they answer the element that is hidden here. Only a read of Window.prototype.x, or of the
-        // object below it, can tell.
-        new("html/browsers/the-window-object/named-access-on-the-window-object/prototype.html", "Property on window.", WptDivergence.AssertsWhatNothingRequires),
-        new("html/browsers/the-window-object/named-access-on-the-window-object/prototype.html", "Property on Window.prototype.", WptDivergence.AssertsWhatNothingRequires),
-    ];
-
     /// <summary>The causes this corpus found, each one the exclusions that are it.</summary>
     /// <remarks>
     /// A cause was a comment until it became a value a run could count. Its unique name is the hidden key
@@ -1517,7 +1503,6 @@ internal static class WptBrowserExclusions
         new("domparsing: DOMParser, XMLSerializer and fragment parsing", _domParsingDomParserXmlSerializerAndFragmentParsing),
         new("css/geometry: calc() transforms, DOMRectList and structured clone", _cssGeometryCalcTransformsDomRectListAndStructuredClone),
         new("webidl: the frames of a window on its named properties object", _webIdlTheFramesOfAWindowOnItsNamedPropertiesObject),
-        new("named access on the window: a property above the named properties object", _namedAccessAPropertyThatHidesTheName),
     ];
 
     /// <summary>
