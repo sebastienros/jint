@@ -222,7 +222,7 @@ internal sealed class Emitter
                     .Append("                writable: false)\n");
             }
 
-            if (DeclaresIndexedProperties(model))
+            if (model.DeclaresIndexedGetter)
             {
                 // https://webidl.spec.whatwg.org/#js-iterable — an interface that supports indexed properties
                 // has @@iterator, and its value is the realm's own %Array.prototype.values% rather than a
@@ -458,17 +458,6 @@ internal sealed class Emitter
 
         return builder.ToString();
     }
-
-    /// <summary>
-    /// Whether this interface is where the indexed property support is <em>declared</em>, which is what
-    /// https://webidl.spec.whatwg.org/#js-iterable hangs <c>@@iterator</c> off. An interface that merely
-    /// inherits the getter inherits the iterator with it — a browser answers <c>false</c> for
-    /// <c>HTMLFormControlsCollection.prototype.hasOwnProperty(Symbol.iterator)</c> — so the kind alone is not
-    /// the test; the parent has to be asked too.
-    /// </summary>
-    private static bool DeclaresIndexedProperties(InterfaceModel model)
-        => model.Kind is WrapperKind.Collection or WrapperKind.HtmlCollection
-           && model.Parent?.Kind is not (WrapperKind.Collection or WrapperKind.HtmlCollection);
 
     private static int Depth(InterfaceModel model)
     {

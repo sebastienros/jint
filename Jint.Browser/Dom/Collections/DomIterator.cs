@@ -5,7 +5,7 @@ using Jint.Native.Symbol;
 namespace Jint.Browser.Dom.Collections;
 
 /// <summary>
-/// The value of <c>Symbol.iterator</c> on a collection's interface prototype.
+/// The value of <c>Symbol.iterator</c> on the prototype of an interface that supports indexed properties.
 /// </summary>
 /// <remarks>
 /// <para>

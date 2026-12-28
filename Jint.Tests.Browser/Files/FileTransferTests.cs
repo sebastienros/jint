@@ -36,6 +36,8 @@ public sealed class FileTransferTests
                 input.files.item(2) === null,
                 [...input.files].map(file => file.name).join(','),
                 FileList.prototype[Symbol.iterator] === Array.prototype[Symbol.iterator],
+                [...transfer.items].map(item => item.getAsFile().name).join(','),
+                DataTransferItemList.prototype[Symbol.iterator] === Array.prototype[Symbol.iterator],
                 firstItem.kind,
                 firstItem.type,
                 firstItem.getAsFile() === first,
@@ -62,7 +64,7 @@ public sealed class FileTransferTests
         var result = await page.EvaluateAsync<string>("window.transferResult");
 
         result.Should().Be(
-            "true|true|true|2|true|true|true|greeting.txt,data.json|true|file|text/plain|true|"
+            "true|true|true|2|true|true|true|greeting.txt,data.json|true|greeting.txt,data.json|true|file|text/plain|true|"
             + "greeting.txt|text/plain|123|hello|{\"ok\":true};1,1,data.json,1;0,0,0");
     }
 

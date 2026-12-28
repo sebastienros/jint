@@ -1,6 +1,6 @@
+using Jint.Browser.Dom;
 using Jint.Native;
 using Jint.Native.Object;
-using Jint.Runtime;
 using Jint.WebApi.Events;
 
 namespace Jint.Browser.Events;
@@ -136,7 +136,7 @@ internal sealed class JsTouchList : ArrayLikeObject
     /// </summary>
     internal JsValue Item(JsValue[] arguments)
     {
-        var index = TypeConverter.ToUint32(arguments.At(0));
+        var index = DomConvert.RequiredUInt32(arguments, 0, "TouchList.item");
         return TryGetIndex(index, out var value) ? value : JsValue.Null;
     }
 
