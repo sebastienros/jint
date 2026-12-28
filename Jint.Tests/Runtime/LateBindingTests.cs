@@ -52,6 +52,8 @@ public class LateBindingTests
     // Names of a function that are bound before the code that could read them runs
     [TestCase("return (function (read = () => { try { return y; } catch (e) { return e.name; } }, b = [read(), read()].join(), { y } = { y: 'own' }) { return b + ',' + read(); })();", "ReferenceError,ReferenceError,own", TestName = "{m}(a later parameter)")]
     [TestCase("return (function (read = () => y, b = [read(), read()].join()) { var y = 'own'; return b + ',' + read() + ',' + y; })();", "global,global,global,own", TestName = "{m}(a variable of the body, read from the parameters)")]
+    [TestCase("var f = 'v'; { let f = 1; eval('if (true) function f() {}'); } return typeof f;", "string", TestName = "{m}(function as the body of an if in eval code, under a block that declares the name)")]
+    [TestCase("var f = 'v'; { let f = 1; eval('{ function f() {} }'); } return typeof f;", "string", TestName = "{m}(function in a block of eval code, under a block that declares the name)")]
     // Scopes that are new each time
     [TestCase("const out = [], read = () => y; for (var i = 0; i < 3; i++) { try { throw 'c' + i; } catch (y) { const inner = () => y; out.push(read(), inner()); } } out.push(read()); return out.join();", "global,c0,global,c1,global,c2,global", TestName = "{m}(catch parameter)")]
     [TestCase("const out = [], read = () => y; for (var i = 0; i < 2; i++) { try { throw ['c' + i]; } catch ([y]) { const inner = () => y; out.push(read(), inner()); } } return out.join();", "global,c0,global,c1", TestName = "{m}(destructured catch parameter)")]
@@ -100,20 +102,22 @@ public class LateBindingTests
     }
 
     /// <summary>
-    /// The debugger can declare a name in the scope where the script is paused. No specification says what a function
-    /// that the script goes on with sees then, but it must not depend on whether the function has read the name before.
+    /// The debugger adds a name to the scope where the script is paused only through a direct eval. A declaration that it
+    /// evaluates itself is not instantiated, so it writes to the variable that is in scope. No specification covers either,
+    /// but what the script reads when it goes on must not depend on whether it has read the name before.
     /// </summary>
-    [TestCase("let y = 'debugger'")]
-    [TestCase("const y = 'debugger'")]
-    [TestCase("var y = 'debugger'")]
-    [TestCase("y = 'debugger'")]
-    [TestCase("eval(\"var y = 'debugger'\")")]
-    public void ADeclarationTheDebuggerEvaluatesIsSeenByAWarmSiteAsByAColdOne(string declaration)
+    [TestCase("eval(\"var y = 'debugger'\")", "debugger,debugger,global", TestName = "{m}(eval adds the name to the paused scope)")]
+    [TestCase("let y = 'debugger'", "debugger,debugger,debugger", TestName = "{m}(let adds no name and writes to the global)")]
+    [TestCase("const y = 'debugger'", "debugger,debugger,debugger", TestName = "{m}(const adds no name and writes to the global)")]
+    [TestCase("var y = 'debugger'", "debugger,debugger,debugger", TestName = "{m}(var adds no name and writes to the global)")]
+    [TestCase("y = 'debugger'", "debugger,debugger,debugger", TestName = "{m}(an assignment writes to the global)")]
+    public void AWarmSiteSeesWhatTheDebuggerEvaluated(string code, string expected)
     {
-        AtBreak("", declaration).Should().Be(AtBreak("read(); read(); read();", declaration));
+        AtBreak("", code).Should().Be(expected);
+        AtBreak("read(); read(); read();", code).Should().Be(expected);
     }
 
-    private static string AtBreak(string warmUp, string declaration)
+    private static string AtBreak(string warmUp, string code)
     {
         var engine = new Engine(options =>
         {
@@ -122,13 +126,13 @@ public class LateBindingTests
         });
         engine.Debugger.Break += (_, _) =>
         {
-            engine.Debugger.Evaluate(declaration);
+            engine.Debugger.Evaluate(code);
             return StepMode.None;
         };
 
         return engine.Evaluate($$"""
             globalThis.y = 'global';
-            (function () { const read = () => { for (let k = 0; k < 2; k++) { const own = y; if (k === 1) { return own; } } }; {{warmUp}} debugger; return read() + ',' + read(); })()
+            (function () { const read = () => { for (let k = 0; k < 2; k++) { const own = y; if (k === 1) { return own; } } }; {{warmUp}} debugger; return read() + ',' + read() + ',' + globalThis.y; })()
             """).AsString();
     }
 

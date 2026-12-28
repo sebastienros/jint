@@ -40,9 +40,9 @@ internal class DeclarativeEnvironment : Environment
 
     /// <summary>
     /// Gives this environment a name that it does not have. Every name that enters after the instantiation comes through
-    /// here, whatever brings it: a sloppy direct eval, an assignment that puts back a variable which <c>delete</c> removed
-    /// while the right-hand side ran, a declaration that the debugger evaluates. So this is the one place that keeps a
-    /// <see cref="ScopePath"/> true: a name that enters an environment which a path passes ends every path.
+    /// here, whatever brings it: a sloppy direct eval, also one that the debugger evaluates in a paused scope, or an
+    /// assignment that puts back a variable which <c>delete</c> removed while the right-hand side ran. So this is the one
+    /// place that keeps a <see cref="ScopePath"/> true: a name that enters an environment which a path passes ends every path.
     /// </summary>
     /// <remarks>
     /// The names of the instantiation itself come through here too when the environment is a new one, which no path has
