@@ -78,10 +78,12 @@ The legacy context-menu assignment and map collection identity use lazy weak-key
   the raw attribute or copying assignment to clones. Clearing assignment restores lookup of the first
   matching ID in the current owner document; it must be an HTML menu. Empty references return null.
 * Input `autocomplete` computes the IDL-exposed autofill value from the complete field categories,
-  including hidden anchors, section/address/contact scope and terminal `webauthn`. Missing or invalid
-  token sequences return empty. Field and credential spellings are retained as the algorithm requires;
-  scope keywords are canonicalized. The setter remains raw attribute reflection. This corrects the
-  previous partial token handling without installing an autofill or credential provider.
+  including hidden anchors, section/address/contact scope and terminal `webauthn`; `select` and
+  `textarea` share it. Missing or invalid token sequences return empty. The whole value is in ASCII lower
+  case, field and credential tokens included, as in the browsers; the standard's text keeps the page's
+  spelling of those two (the *Autofill value* row of `Jint.Browser/Dom/divergences.md`). The setter remains
+  raw attribute reflection. This corrects the previous partial token handling without installing an
+  autofill or credential provider.
 * `map.images` is a stable existing HTMLCollection view containing only associated HTML `img` nodes in
   the current ordinary tree. A hash-name reference is the nonempty literal suffix after the first `#`,
   without trimming or URL decoding. The first HTML map whose ID or name matches wins. Each read resolves

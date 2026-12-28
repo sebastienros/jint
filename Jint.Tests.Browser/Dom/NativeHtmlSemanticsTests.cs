@@ -199,7 +199,11 @@ public sealed class NativeHtmlSemanticsTests
         BrowserHtmlSemantics.GetContextMenu(realm, target).Should().BeNull();
     }
 
-    [TestCase("SECTION-Work SHIPPING HOME TeL WEBAUTHN", false, "section-work shipping home TeL WEBAUTHN")]
+    [TestCase("SECTION-Work SHIPPING HOME TeL WEBAUTHN", false, "section-work shipping home tel webauthn")]
+    [TestCase("NAME", false, "name")]
+    [TestCase("WebAuthn", false, "webauthn")]
+    [TestCase("Email WEBAUTHN", false, "email webauthn")]
+    [TestCase("SECTION-\u00c4B Name", false, "section-\u00c4b name")]
     [TestCase("home name", false, "")]
     [TestCase("section- name", false, "section- name")]
     [TestCase("on", true, "")]
@@ -209,7 +213,7 @@ public sealed class NativeHtmlSemanticsTests
     [TestCase("section-a shipping home tel extra webauthn", false, "")]
     [TestCase("name\u00a0", false, "")]
     [TestCase("\tname\n", false, "name")]
-    public void AutocompleteAppliesTokenCategoriesAndPreservesFieldSpelling(string raw, bool hidden, string expected)
+    public void AutocompleteAppliesTokenCategoriesAndAnswersInAsciiLowerCase(string raw, bool hidden, string expected)
     {
         using var engine = new Engine(options => options.UseWebApis());
         var realm = DomRealm.Of(engine);

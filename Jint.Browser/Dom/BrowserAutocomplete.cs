@@ -1,4 +1,5 @@
 using Jint.HtmlParser;
+using Jint.WebApi.Url.Parsing;
 
 namespace Jint.Browser.Dom;
 
@@ -38,7 +39,9 @@ internal static class BrowserAutocomplete
                 position++;
             }
             if (tokens.Count == 5) return "";
-            tokens.Add(raw[start..position]);
+            // The standard's text keeps the page's spelling of the field and the credential, and its editors call that a bug:
+            // https://github.com/whatwg/html/issues/13028. Browsers answer in lower case throughout. See divergences.md.
+            tokens.Add(UrlCharacters.AsciiLowercase(raw[start..position]));
         }
         if (tokens.Count == 0) return "";
         var index = tokens.Count - 1;
@@ -47,7 +50,6 @@ internal static class BrowserAutocomplete
         if (category is FieldCategory.Off or FieldCategory.Automatic)
             return anchor ? "" : category == FieldCategory.Off ? "off" : "on";
 
-        // Field and credential token spelling is preserved; scope keywords are canonicalized.
         if (category == FieldCategory.Credential)
         {
             if (index == 0) return tokens[0];
@@ -57,20 +59,17 @@ internal static class BrowserAutocomplete
         if (index > 0)
         {
             index--;
-            if (category == FieldCategory.Contact && Canonical(tokens[index], work, ContactHints) is { } contact)
+            if (category == FieldCategory.Contact && OneOf(tokens[index], work, ContactHints))
             {
-                tokens[index] = contact;
                 if (index == 0) return string.Join(' ', tokens);
                 index--;
             }
-            if (Canonical(tokens[index], work, AddressHints) is { } mode)
+            if (OneOf(tokens[index], work, AddressHints))
             {
-                tokens[index] = mode;
                 if (index == 0) return string.Join(' ', tokens);
                 index--;
             }
             if (index != 0 || !Section(tokens[index], work)) return "";
-            tokens[index] = LowerAscii(tokens[index], work);
         }
         return string.Join(' ', tokens);
     }
@@ -82,39 +81,19 @@ internal static class BrowserAutocomplete
     private enum FieldCategory { Invalid, Off, Automatic, Normal, Contact, Credential }
     private static FieldCategory Category(string token, DomReadWork work)
     {
-        if (work.EqualAsciiIgnoreCase(token, "off")) return FieldCategory.Off;
-        if (work.EqualAsciiIgnoreCase(token, "on")) return FieldCategory.Automatic;
-        if (work.EqualAsciiIgnoreCase(token, "webauthn")) return FieldCategory.Credential;
-        if (Canonical(token, work, ContactFields) is not null) return FieldCategory.Contact;
-        return Canonical(token, work, NormalFields) is not null ? FieldCategory.Normal : FieldCategory.Invalid;
+        if (work.Equal(token, "off")) return FieldCategory.Off;
+        if (work.Equal(token, "on")) return FieldCategory.Automatic;
+        if (work.Equal(token, "webauthn")) return FieldCategory.Credential;
+        if (OneOf(token, work, ContactFields)) return FieldCategory.Contact;
+        return OneOf(token, work, NormalFields) ? FieldCategory.Normal : FieldCategory.Invalid;
     }
     private static int Maximum(FieldCategory category) => category switch { FieldCategory.Normal => 3, FieldCategory.Contact => 4, FieldCategory.Credential => 5, _ => 1 };
-    private static string? Canonical(string token, DomReadWork work, string[] keywords)
+    private static bool OneOf(string token, DomReadWork work, string[] keywords)
     {
-        foreach (var keyword in keywords) if (work.EqualAsciiIgnoreCase(token, keyword)) return keyword;
-        return null;
+        foreach (var keyword in keywords) if (work.Equal(token, keyword)) return true;
+        return false;
     }
-    private static bool Section(string token, DomReadWork work)
-    {
-        if (token.Length < 8) return false;
-        for (var i = 0; i < 8; i++)
-        {
-            work.Step();
-            var c = token[i];
-            if (c is >= 'A' and <= 'Z') c = (char) (c + ('a' - 'A'));
-            if (c != "section-"[i]) return false;
-        }
-        return true;
-    }
-    private static string LowerAscii(string token, DomReadWork work)
-    {
-        var chars = token.ToCharArray();
-        for (var i = 0; i < chars.Length; i++)
-        {
-            work.Step();
-            if (chars[i] is >= 'A' and <= 'Z') chars[i] = (char) (chars[i] + ('a' - 'A'));
-        }
-        return new string(chars);
-    }
+    private static bool Section(string token, DomReadWork work) =>
+        token.Length >= 8 && work.EqualSpan(token.AsSpan(0, 8), "section-");
     private static bool Whitespace(char c) => c is ' ' or '\t' or '\n' or '\r' or '\f';
 }
