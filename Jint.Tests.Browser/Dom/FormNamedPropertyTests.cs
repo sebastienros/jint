@@ -235,8 +235,7 @@ public sealed class FormNamedPropertyTests
     private static IEnumerable<int> Seeds() => Enumerable.Range(1, 20);
 
     /// <summary>
-    /// A select supports indices and no names. HTML gives it an indexed setter, which is not implemented, so nothing is
-    /// said here about an assignment to an index, through the select or through an object that inherits from it.
+    /// A select supports indices and no names. Its indexed setter is the subject of <see cref="SelectIndexedSetterTests"/>.
     /// </summary>
     [Test]
     public void ASelectAnswersOnlyIndices()
@@ -253,15 +252,27 @@ public sealed class FormNamedPropertyTests
 
     /// <summary>
     /// https://webidl.spec.whatwg.org/#legacy-platform-object-preventextensions: the object stays extensible, and an attempt
-    /// to freeze or to seal it changes nothing on the way.
+    /// to freeze or to seal it changes nothing on the way. A freeze that went on would define each index without a value,
+    /// which removes an option from an object that has an indexed setter.
     /// </summary>
-    [TestCase("f")]
-    [TestCase("s")]
-    public void TheObjectStaysExtensible(string id)
+    [TestCase("document.getElementById('f')", TestName = "HTMLFormElement stays extensible")]
+    [TestCase("document.getElementById('s')", TestName = "HTMLSelectElement stays extensible")]
+    [TestCase("document.getElementById('s').options", TestName = "HTMLOptionsCollection stays extensible")]
+    [TestCase("document.getElementById('s').selectedOptions", TestName = "HTMLCollection of the selected options stays extensible")]
+    [TestCase("document.getElementById('f').elements", TestName = "HTMLFormControlsCollection stays extensible")]
+    [TestCase("document.getElementsByTagName('option')", TestName = "HTMLCollection stays extensible")]
+    [TestCase("document.getElementsByTagName('missing')", TestName = "Empty HTMLCollection stays extensible")]
+    [TestCase("document.all", TestName = "HTMLAllCollection stays extensible")]
+    [TestCase("document.body.childNodes", TestName = "NodeList stays extensible")]
+    [TestCase("document.querySelectorAll('option')", TestName = "Static NodeList stays extensible")]
+    [TestCase("document.getElementById('f').attributes", TestName = "NamedNodeMap stays extensible")]
+    [TestCase("document.getElementById('f').classList", TestName = "DOMTokenList stays extensible")]
+    public void TheObjectStaysExtensible(string expression)
     {
-        using var dom = DomTestFixture.Create("<form id=f><input name=late></form><select id=s><option></select>");
+        using var dom = DomTestFixture.Create(
+            "<form id=f class=c><input name=late></form><select id=s><option>A<option>B<option>C</select>");
         dom.Execute($$"""
-            var target = document.getElementById('{{id}}');
+            var target = {{expression}}, html = document.body.innerHTML;
             var attempt = action => { try { return String(action()); } catch (e) { return e.name; } };
             target.own = 1;
             var state = () => JSON.stringify(Object.getOwnPropertyNames(target).map(key => {
@@ -271,8 +282,9 @@ public sealed class FormNamedPropertyTests
             var before = state();
             """);
 
-        dom.Text("['freeze', 'seal', 'preventExtensions'].map(name => attempt(() => Object[name](target))).join()")
-            .Should().Be("TypeError,TypeError,TypeError");
+        dom.Execute("var outcome = ['freeze', 'seal', 'preventExtensions'].map(name => attempt(() => Object[name](target))).join();");
+        dom.Text("document.body.innerHTML").Should().Be(dom.Text("html"));
+        dom.Text("outcome").Should().Be("TypeError,TypeError,TypeError");
         dom.Text("[Reflect.preventExtensions(target), Object.isExtensible(target), Object.isSealed(target), Object.isFrozen(target)].join()")
             .Should().Be("false,true,false,false");
         dom.Text("state()").Should().Be(dom.Text("before"));

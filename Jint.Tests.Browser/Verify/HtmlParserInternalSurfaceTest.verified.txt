@@ -492,6 +492,8 @@ internal Jint.HtmlParser.HtmlSelectOptions
     GetCount
     Item
     Remove
+    SetIndexed
+    SetLength
     Snapshot
     SnapshotWithWork
 internal Jint.HtmlParser.HtmlSelectState

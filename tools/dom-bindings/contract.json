@@ -12020,6 +12020,14 @@
           "Origin": "hand-written"
         },
         {
+          "DomName": "length",
+          "Kind": 1,
+          "Body": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.Browser.Dom.DomSelectOptionsCollection>(thisObj, \"HTMLOptionsCollection.length\");\nreturn global::Jint.Browser.Dom.DomConvert.Number(global::Jint.Browser.Dom.DomSelectMembers.State(self.Realm, self.Target.Select).Options.GetCount(self.Realm.NativeReadCheckpoint, self.Realm.CancellationToken));",
+          "SetterBody": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.Browser.Dom.DomSelectOptionsCollection>(thisObj, \"HTMLOptionsCollection.length\");\nreturn global::Jint.Browser.Dom.DomSelectMembers.SetLength(self.Realm, self.Target.Select, global::Jint.Browser.Dom.DomConvert.RequiredUInt32(args, 0, \"HTMLOptionsCollection.length\"));",
+          "Length": 0,
+          "Origin": "hand-written"
+        },
+        {
           "DomName": "remove",
           "Kind": 0,
           "Body": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.Browser.Dom.DomSelectOptionsCollection>(thisObj, \"HTMLOptionsCollection.remove\");\nreturn global::Jint.Browser.Dom.DomSelectMembers.Remove(self.Realm, self.Target.Select, global::Jint.Browser.Dom.DomConvert.RequiredInt32(args, 0, \"HTMLOptionsCollection.remove\"));",
@@ -12482,7 +12490,7 @@
       "Group": "Html",
       "ManualShape": null,
       "ShapeAdditions": null,
-      "AccessorClass": "/// <summary>Native select indexed properties use the authoritative option inventory.</summary>\ninternal sealed class DomAccessorHTMLSelectElement : DomCollectionAccessor\n{\n    internal static readonly DomAccessorHTMLSelectElement Instance = new();\n    internal override uint Length(DomRealm realm, object target) => (uint) global::Jint.Browser.Dom.DomSelectMembers.State(realm, (global::Jint.HtmlParser.Element) target).Options.GetCount(realm.NativeReadCheckpoint, realm.CancellationToken);\n    internal override bool TryGetIndex(DomRealm realm, object target, uint index, out global::Jint.Native.JsValue value)\n    {\n        var option = global::Jint.Browser.Dom.DomSelectMembers.State(realm, (global::Jint.HtmlParser.Element) target).Options.Item(index, realm.NativeReadCheckpoint, realm.CancellationToken);\n        value = realm.WrapNodeValue(option);\n        return option is not null;\n    }\n}\n",
+      "AccessorClass": "/// <summary>Native select indexed properties use the authoritative option inventory.</summary>\ninternal sealed class DomAccessorHTMLSelectElement : DomCollectionAccessor\n{\n    internal static readonly DomAccessorHTMLSelectElement Instance = new();\n    internal override uint Length(DomRealm realm, object target) => (uint) global::Jint.Browser.Dom.DomSelectMembers.State(realm, (global::Jint.HtmlParser.Element) target).Options.GetCount(realm.NativeReadCheckpoint, realm.CancellationToken);\n    internal override bool TryGetIndex(DomRealm realm, object target, uint index, out global::Jint.Native.JsValue value)\n    {\n        var option = global::Jint.Browser.Dom.DomSelectMembers.State(realm, (global::Jint.HtmlParser.Element) target).Options.Item(index, realm.NativeReadCheckpoint, realm.CancellationToken);\n        value = realm.WrapNodeValue(option);\n        return option is not null;\n    }\n    internal override bool HasIndexedSetter => true;\n    internal override void SetIndexed(DomRealm realm, object target, uint index, global::Jint.Native.JsValue value) => global::Jint.Browser.Dom.DomSelectMembers.SetIndexed(realm, (global::Jint.HtmlParser.Element) target, index, value);\n}\n",
       "AccessorReference": "DomAccessorHTMLSelectElement.Instance",
       "Members": [
         {
@@ -12534,6 +12542,14 @@
           "Origin": "IHtmlSelectElement.Form (hook)"
         },
         {
+          "DomName": "item",
+          "Kind": 0,
+          "Body": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLSelectElement.item\");\nreturn global::Jint.Browser.Dom.DomSelectMembers.Options(self.Realm, self.Target).Item(global::Jint.Browser.Dom.DomConvert.RequiredUInt32(args, 0, \"HTMLSelectElement.item\"));",
+          "SetterBody": null,
+          "Length": 1,
+          "Origin": "hand-written"
+        },
+        {
           "DomName": "labels",
           "Kind": 1,
           "Body": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLSelectElement.labels\");\nreturn self.Realm.Hooks.Labels(self.Realm, self.Target);",
@@ -12545,7 +12561,7 @@
           "DomName": "length",
           "Kind": 1,
           "Body": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLSelectElement.length\");\nreturn global::Jint.Browser.Dom.DomConvert.Number(global::Jint.Browser.Dom.DomSelectMembers.State(self.Realm, self.Target).Options.GetCount(self.Realm.NativeReadCheckpoint, self.Realm.CancellationToken));",
-          "SetterBody": null,
+          "SetterBody": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLSelectElement.length\");\nreturn global::Jint.Browser.Dom.DomSelectMembers.SetLength(self.Realm, self.Target, global::Jint.Browser.Dom.DomConvert.RequiredUInt32(args, 0, \"HTMLSelectElement.length\"));",
           "Length": 0,
           "Origin": "IHtmlSelectElement.Length"
         },
@@ -12564,6 +12580,14 @@
           "SetterBody": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLSelectElement.name\");\nreturn global::Jint.Browser.Dom.DomReflected.HTMLSelectElementName.Set(self.Realm, self.Target, args);",
           "Length": 0,
           "Origin": "native HTML reflected attribute"
+        },
+        {
+          "DomName": "namedItem",
+          "Kind": 0,
+          "Body": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLSelectElement.namedItem\");\nreturn global::Jint.Browser.Dom.DomSelectMembers.Options(self.Realm, self.Target).NamedItem(global::Jint.Browser.Dom.DomConvert.RequiredText(args, 0, \"HTMLSelectElement.namedItem\"));",
+          "SetterBody": null,
+          "Length": 1,
+          "Origin": "hand-written"
         },
         {
           "DomName": "options",

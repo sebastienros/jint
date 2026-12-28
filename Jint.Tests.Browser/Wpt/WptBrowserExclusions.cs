@@ -1451,21 +1451,11 @@ internal static class WptBrowserExclusions
         new("html/semantics/forms/the-form-element/form-nameditem.html", "The form attribute should be taken into account for named getters (multiple elements)", WptDivergence.NeedsTriage),
     ];
 
-    // ---------------------------------------------------------------- legacy platform objects: the indexed setter of select
-    private static readonly WptExclusion[] _legacyPlatformObjectsTheIndexedSetterOfSelect =
-    [
-        // https://webidl.spec.whatwg.org/#legacy-platform-object-defineownproperty and -getownproperty: an interface
-        // with an indexed setter has writable indices and refuses an accessor for one. <select> has the setter
-        // in HTML and not here.
-        new("webidl/ecmascript-binding/legacy-platform-object/DefineOwnProperty.html", "Test [[DefineOwnProperty]] with indexed property setter support.", WptDivergence.NeedsTriage),
-        new("webidl/ecmascript-binding/legacy-platform-object/GetOwnProperty.html", "[[GetOwnProperty]] with indexed property getters and setters", WptDivergence.NeedsTriage),
-    ];
-
     // ---------------------------------------------------------------- legacy platform objects: defining a property of a dataset
     private static readonly WptExclusion[] _legacyPlatformObjectsDefiningAPropertyOfADataset =
     [
-        // The same algorithm with a named setter: a define on `dataset` is an attribute write, and an accessor is
-        // refused. Here it makes an ordinary property beside the attributes.
+        // https://webidl.spec.whatwg.org/#legacy-platform-object-defineownproperty, step 2.2.2: a define on `dataset`
+        // is an attribute write, and an accessor is refused. Here it makes an ordinary property beside the attributes.
         new("webidl/ecmascript-binding/legacy-platform-object/DefineOwnProperty.html", "Test [[DefineOwnProperty]] with named property setter support.", WptDivergence.NeedsTriage),
     ];
 
@@ -1500,7 +1490,6 @@ internal static class WptBrowserExclusions
         new("the form suite: the case of an autofill field name", _theFormSuiteTheCaseOfAnAutofillFieldName),
         new("the form suite: autocomplete on select and textarea", _theFormSuiteAutocompleteOnSelectAndTextarea),
         new("the form suite: the identity of a RadioNodeList", _theFormSuiteTheIdentityOfARadioNodeList),
-        new("legacy platform objects: the indexed setter of select", _legacyPlatformObjectsTheIndexedSetterOfSelect),
         new("legacy platform objects: defining a property of a dataset", _legacyPlatformObjectsDefiningAPropertyOfADataset),
     ];
 

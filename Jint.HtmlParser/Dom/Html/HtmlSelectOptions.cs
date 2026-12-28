@@ -64,6 +64,13 @@ internal sealed class HtmlSelectOptions(HtmlSelectState select, bool selectedOnl
     {
         if (selectedOnly) throw new InvalidOperationException("Selected options is a read-only live collection.");
     }
+    /// <summary>
+    /// The length HTML lets a page grow the list to with blank options. HTML states it for <c>length</c> only
+    /// (https://html.spec.whatwg.org/multipage/common-dom-interfaces.html#dom-htmloptionscollection-length); an index gets
+    /// the same limit here, as in Chromium and WebKit, because one assignment could ask for four billion options.
+    /// </summary>
+    private const uint MaxGrownLength = 100_000;
+
     internal void SetLength(uint length, CancellationToken token)
         => SetLengthWithWork(length, (HtmlSelectWorkContext?) null, token);
     internal void SetLengthWithWork(uint length, HtmlSelectWorkContext? context, CancellationToken token)
@@ -81,7 +88,7 @@ internal sealed class HtmlSelectOptions(HtmlSelectState select, bool selectedOnl
             HtmlSelectWork.Check(context, token);
             options = select.PrepareWithWork(context, token);
         }
-        if (length > (uint) options.Count && length <= 100000)
+        if (length > (uint) options.Count && length <= MaxGrownLength)
             AppendBlankOptionsWithWork(length - (uint) options.Count, context, token);
         HtmlSelectWork.Check(context, token);
     }
@@ -115,6 +122,7 @@ internal sealed class HtmlSelectOptions(HtmlSelectState select, bool selectedOnl
         if (option is not { NamespaceUri: Namespaces.Html, LocalName: "option" })
             throw new ArgumentException("An indexed value must be an HTML option.", nameof(option));
         var count = GetCountWithWork(context, token);
+        if (index > (uint) count && index >= MaxGrownLength) return;
         if (index >= (uint) count)
         {
             AppendBlankOptionsWithWork(index - (uint) count, context, token);
