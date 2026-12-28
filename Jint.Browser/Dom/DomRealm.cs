@@ -606,8 +606,15 @@ internal sealed class DomRealm
             return;
         }
 
-        _pristineLengthGetters[definition.Index] = prototype.GetOwnProperty("length").Get as ObjectInstance;
+        _pristineLengthGetters[definition.Index] = LengthGetterOf(prototype);
     }
+
+    /// <summary>
+    /// The <c>length</c> getter that <paramref name="prototype"/> has now, or <see langword="null"/>. Asked when the
+    /// prototype has just been created, because a page can replace it afterwards.
+    /// </summary>
+    internal static ObjectInstance? LengthGetterOf(ObjectInstance prototype)
+        => prototype.GetOwnProperty("length").Get as ObjectInstance;
 
     /// <summary>
     /// The <c>length</c> getter <paramref name="definition"/>'s prototype was created with in this engine, or
