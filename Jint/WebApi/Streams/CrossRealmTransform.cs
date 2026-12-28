@@ -46,7 +46,16 @@ namespace Jint.WebApi.Streams;
 /// that was serialized and never delivered, by a <c>close()</c>, or by a <c>RestoreGlobalSnapshot</c> on the
 /// receiving engine — and then report that it closed. The port therefore tells the stream when the other end is gone
 /// (<see cref="JsMessagePort.ChannelLostHandler"/>), and the write, close and pull algorithms ask
-/// <see cref="TryEndLostChannel"/> first, because that notice is a task and they can run before it.
+/// <see cref="TryEndLostChannel"/> first, because that notice is a task and they can run before it. Chunks that have arrived
+/// stay readable, as after a close, and the stream is errored when the last one is taken.
+/// </para>
+/// <para>
+/// The notice also reaches a readable side whose other end failed with an error that could not be sent
+/// (<see cref="CrossRealmTransformSendError"/>). The standard has no step for that end, so a read there would wait for ever.
+/// </para>
+/// <para>
+/// What no notice reaches is a stream that nothing refers to any more in either engine. It can be collected with both of its
+/// ports before the cycle ends, although a read waits for it.
 /// </para>
 /// <para>
 /// The notice carries nothing: closing a side only queues a job on the engine of the other end, as a message does, and
@@ -128,6 +137,14 @@ internal static class CrossRealmTransform
 
         port.ChannelLostHandler = () =>
         {
+            if (!controller.Queue.IsEmpty)
+            {
+                // Erroring would throw away what has arrived. With a high water mark of 0 nothing would pull once the last
+                // chunk is taken, so the mark is raised: that pull finds the channel lost.
+                controller.StrategyHighWaterMark = 1;
+                return;
+            }
+
             if (TryEndLostChannel(stream, port, out var lost))
             {
                 ReadableStreamDefaultControllerOperations.Error(controller, lost);

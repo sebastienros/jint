@@ -320,6 +320,10 @@ public partial class Engine
     /// </summary>
     internal void ResetTransientEvaluationState(bool retiring = false)
     {
+#if NET8_0_OR_GREATER
+        HoldForCycleEnd();
+#endif
+
         // A continuation left behind by an unsettled promise would otherwise run during the NEXT
         // evaluation's drain and observe — and mutate — the freshly restored globals. This is the eager
         // half; the fence for work that has not been enqueued yet is the generation bump in Restore.
@@ -632,6 +636,11 @@ public sealed class GlobalSnapshot
         {
             Throw.InvalidOperationException("The engine's realm no longer has the global object this snapshot was captured from.");
         }
+
+#if NET8_0_OR_GREATER
+        // The globals are often all that holds them.
+        engine.HoldForCycleEnd();
+#endif
 
         try
         {

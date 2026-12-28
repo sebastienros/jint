@@ -39,7 +39,9 @@ always revoke URLs.
 iteration APIs. Callbacks and promise reactions run on the engine thread; Jint starts no stream thread.
 Readable, writable, and transform streams are transferable through structured clone rather than serializable.
 Both engines must be pumped for a transferred stream to move data. When one of them is disposed or its global
-snapshot is restored, the stream in the other engine fails with a `TypeError`.
+snapshot is restored, the stream in the other engine fails with a `TypeError` once the chunks that have arrived are
+read. A stream that nothing refers to any more in either engine can be garbage collected before that, and a read that
+waits for it is then not told. Give such a wait a time limit.
 
 Text transform streams require both `Encoding` and `Streams`. Compression transform streams require both
 `Compression` and `Streams`; naming only one half installs neither interface.

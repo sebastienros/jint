@@ -96,6 +96,21 @@ public partial class Engine
     /// <summary>Kept by <see cref="JsStream"/>: a stream is in here while it waits or an operation of the engine locks it.</summary>
     internal WeakRegistry<JsStream> WaitingStreams => _waitingStreams ??= new WeakRegistry<JsStream>();
 
+    /// <summary>What <see cref="HoldForCycleEnd"/> holds, until <see cref="EndEvaluationCycle"/> is done.</summary>
+    private object? _heldForCycleEnd;
+
+    /// <summary>
+    /// Holds the message ports and the streams that the end of the cycle has to reach. The engine lists them weakly, so call
+    /// this before anything of the cycle is let go, its globals, jobs and timers included. A collection could otherwise take a
+    /// port before it is closed, and the stream at its other end would never hear of the end.
+    /// </summary>
+    internal void HoldForCycleEnd()
+    {
+        var streams = _waitingStreams?.GetLive();
+        var ports = _webApi?.GetLiveMessagePorts();
+        _heldForCycleEnd = streams is null && ports is null ? null : (streams, ports);
+    }
+
     /// <summary>
     /// Errors every stream that waits for work the ended cycle has dropped, see <see cref="JsStream"/>. Called once the
     /// next cycle has begun, so that the reactions this triggers are dropped too and no script runs.
@@ -756,6 +771,9 @@ internal sealed class WebApiEngineState
     /// </summary>
     internal void RegisterMessagePort(JsMessagePort port)
         => (_messagePorts ??= new WeakRegistry<JsMessagePort>(static candidate => candidate.IsInert)).Add(port);
+
+    /// <summary>The ports for <see cref="Engine.HoldForCycleEnd"/>.</summary>
+    internal List<JsMessagePort>? GetLiveMessagePorts() => _messagePorts?.GetLive();
 
     /// <summary>
     /// Closes every port this engine still has, which is what ends the channels the cycle being torn down

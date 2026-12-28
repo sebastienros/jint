@@ -3396,6 +3396,7 @@ public sealed partial class Engine : IDisposable
         _eventLoop.NextGeneration(reason);
 #if NET8_0_OR_GREATER
         EndStreamsWithCycle(reason);
+        _heldForCycleEnd = null;
 #endif
         _tasks?.RaiseEvaluationCycleEnded(reason);
     }

@@ -28,13 +28,16 @@ namespace Jint.Tests.PublicInterface;
 /// </remarks>
 public class WebApiTransferableStreamTests
 {
-    private static Engine TransferEngine() => new(options => options.UseWebApis(
-        WebApiFeatures.Streams | WebApiFeatures.Messaging | WebApiFeatures.StructuredClone));
+    private static Engine TransferEngine(Action<Options>? configure = null) => new(options =>
+    {
+        options.UseWebApis(WebApiFeatures.Streams | WebApiFeatures.Messaging | WebApiFeatures.StructuredClone);
+        configure?.Invoke(options);
+    });
 
     /// <summary>Two engines with an entangled port each, and a <c>log</c> array on both.</summary>
-    private static (Engine Host, Engine Worker) ConnectedPair()
+    private static (Engine Host, Engine Worker) ConnectedPair(Action<Options>? configureHost = null)
     {
-        var host = TransferEngine();
+        var host = TransferEngine(configureHost);
         var worker = TransferEngine();
 
         var pair = host.WebApi.CreateMessagePortPair(worker);
@@ -543,17 +546,23 @@ public class WebApiTransferableStreamTests
     {
         Restore,
         Dispose,
+        Retire,
     }
 
     private static void EndCycle(Engine engine, End end)
     {
-        if (end == End.Dispose)
+        switch (end)
         {
-            engine.Dispose();
-            return;
+            case End.Restore:
+                engine.Advanced.RestoreGlobalSnapshot(engine.Advanced.CaptureGlobalSnapshot());
+                break;
+            case End.Dispose:
+                engine.Dispose();
+                break;
+            default:
+                engine.Advanced.Retire();
+                break;
         }
-
-        engine.Advanced.RestoreGlobalSnapshot(engine.Advanced.CaptureGlobalSnapshot());
     }
 
     /// <summary>
@@ -576,7 +585,7 @@ public class WebApiTransferableStreamTests
             });
             """;
 
-        foreach (var end in new[] { End.Restore, End.Dispose })
+        foreach (var end in new[] { End.Restore, End.Dispose, End.Retire })
         {
             yield return Case("AReadThatWaits", Source, "tell('read', stream.getReader().read());", true, "read: TypeError");
             yield return Case("AnIdleReader", Source, "tell('closed', stream.getReader().closed);", true, "closed: TypeError");
@@ -629,6 +638,123 @@ public class WebApiTransferableStreamTests
         LogLength(worker).Should().Be(0);
         worker.Tasks.ProcessTasks();
         Log(worker).Should().Be("first: a,second: TypeError");
+    }
+
+    /// <summary>
+    /// A chunk that has arrived and that nobody has read yet stays readable, as after a close. The stream fails when the last
+    /// one is taken, and not only when somebody reads again.
+    /// </summary>
+    [Test]
+    public void AChunkThatHasArrivedStaysReadable(
+        [Values(ReadGivenUp, "tell('first', reader.read()); tell('second', reader.read());")] string use,
+        [Values] End end,
+        [Values] bool readsBeforeTheNotice)
+    {
+        var (host, worker) = PairWithAChunkAhead(use);
+        var next = use == ReadGivenUp ? "c0" : "c2";
+
+        EndCycle(host, end);
+
+        // Nothing else may touch the worker here: whatever runs script there delivers the notice as well.
+        if (!readsBeforeTheNotice)
+        {
+            worker.Tasks.ProcessTasks();
+        }
+
+        worker.Execute("log = []; reader.releaseLock(); reader = stream.getReader(); tell('next', reader.read()); tell('closed', reader.closed);");
+        Log(worker).Should().Be($"next: {next},closed: TypeError");
+    }
+
+    /// <summary>The same for a pipe, which has to write that chunk before it aborts its destination.</summary>
+    [Test]
+    public void AChunkThatHasArrivedGoesThroughAPipe()
+    {
+        var (host, worker) = PairWithAChunkAhead(ReadGivenUp);
+
+        EndCycle(host, End.Restore);
+
+        worker.Tasks.ProcessTasks();
+        worker.Execute("""
+            reader.releaseLock();
+            tell('pipe', stream.pipeTo(new WritableStream({
+              write(chunk) { log.push('wrote ' + chunk); },
+              abort(reason) { log.push('aborted: ' + reason.name); }
+            })));
+            """);
+        Log(worker).Should().Be("wrote c0,aborted: TypeError,pipe: TypeError");
+    }
+
+    private const string ReadGivenUp = "reader.read().catch(() => {}); reader.releaseLock();";
+
+    /// <summary>
+    /// Two engines, and in the worker a <c>stream</c> in which a chunk waits after <paramref name="use"/> of its <c>reader</c>.
+    /// </summary>
+    private static (Engine Host, Engine Worker) PairWithAChunkAhead(string use)
+    {
+        var (host, worker) = ConnectedPair();
+        TellPromises(worker);
+        worker.Execute("var stream, reader; port.onmessage = e => { stream = e.data; reader = stream.getReader(); };");
+        host.Execute("var count = 0; var stream = new ReadableStream({ pull(c) { c.enqueue('c' + count++); } }); port.postMessage(stream, [stream]);");
+        PumpBoth(host, worker, 6);
+        worker.Execute(use);
+        PumpBoth(host, worker, 6);
+        return (host, worker);
+    }
+
+    /// <summary>
+    /// The engine lists its ports weakly, and only what ends with the cycle holds the source here. A collection that comes
+    /// while the cycle ends must not take the port, or the other end waits for ever.
+    /// </summary>
+    [TestCase("held.push(controller);", End.Restore)]
+    [TestCase("setTimeout(() => controller.close(), 1e6);", End.Restore)]
+    [TestCase("setTimeout(() => controller.close(), 1e6);", End.Retire)]
+    public void ACollectionWhileTheCycleEndsLosesNoNotice(string hold, End end)
+    {
+        var collection = new CollectionAtCycleEnd();
+        var (host, worker) = ConnectedPair(options =>
+        {
+            options.UseWebApis(WebApiFeatures.Timers);
+            collection.Install(options);
+        });
+        var snapshot = host.Advanced.CaptureGlobalSnapshot();
+        TellPromises(worker);
+        worker.Execute("port.onmessage = e => { tell('read', e.data.getReader().read()); };");
+        host.Execute($$"""
+            var held = [];
+            for (let i = 0; i < 10; i++) {
+              let controller;
+              const stream = new ReadableStream({ start(c) { controller = c; } });
+              port.postMessage(stream, [stream]);
+              {{hold}}
+            }
+            """);
+        PumpBoth(host, worker, 60);
+        host.Execute(CollectionAtCycleEnd.Begin);
+
+        // The caches of the interpreter, and the last jobs that have run, can keep an end alive that nothing else holds.
+        foreach (var engine in new[] { host, worker })
+        {
+            for (var i = 0; i < 200; i++)
+            {
+                engine.Tasks.Post(static () => { });
+            }
+
+            engine.Tasks.ProcessTasks();
+            engine.Advanced.DiscardInterpreterCaches();
+        }
+
+        if (end == End.Restore)
+        {
+            host.Advanced.RestoreGlobalSnapshot(snapshot);
+        }
+        else
+        {
+            EndCycle(host, end);
+        }
+
+        collection.HasRun.Should().BeTrue();
+        worker.Tasks.ProcessTasks();
+        Log(worker).Should().Be(string.Join(',', Enumerable.Repeat("read: TypeError", 10)));
     }
 
     /// <summary>The notice is a task, so script that already runs can write before it. That chunk goes nowhere.</summary>
