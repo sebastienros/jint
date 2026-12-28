@@ -66,6 +66,9 @@ failure: the frame shows the document the server sent with it.
 A `frame` of a `frameset` loads the document of its `src` in the same way. Each one counts for
 `BrowserOptions.MaxFrameDocuments`.
 
+The `name` attribute gives a frame its name when the frame enters the document. After that only
+`window.name` in the frame changes the name by which the page finds its window.
+
 ## History
 
 ```csharp

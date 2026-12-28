@@ -20,7 +20,9 @@ internal sealed class DomBrowsingContext : IDisposable
         FrameElement = frameElement;
         if (frameElement is not null)
         {
+            Name = frameElement.GetAttribute("name") ?? "";
             Frames.Add(frameElement, this);
+            (parent!._children ??= []).Add(this);
         }
         Activate(document);
     }
@@ -31,6 +33,47 @@ internal sealed class DomBrowsingContext : IDisposable
 
     internal Element? FrameElement { get; }
 
+    // Of the active document. Those of a document that was replaced are gone with it.
+    private List<DomBrowsingContext>? _children;
+
+    /// <summary>
+    /// The <a href="https://html.spec.whatwg.org/multipage/document-sequences.html#nav-target">target name</a> of a frame's
+    /// navigable. The <c>name</c> attribute gives it once, when the frame gets its context, and <c>window.name</c> changes it.
+    /// It outlives a navigation, also one to another origin: HTML clears the name of a top-level window only. The page's own
+    /// name is on its window handle.
+    /// </summary>
+    internal string Name { get; set; } = "";
+
+    /// <summary>
+    /// The first frame of <paramref name="document"/>, in tree order, whose navigable has the target name. A frame in a shadow
+    /// tree is none of the <a href="https://html.spec.whatwg.org/multipage/document-sequences.html#document-tree-child-navigables">document-tree
+    /// child navigables</a>.
+    /// </summary>
+    internal static Element? FindFrame(DomRealm realm, Document document, string name)
+    {
+        if (Of(document)?._children is not { } children) return null;
+        Element? only = null;
+        foreach (var child in children)
+        {
+            if (child.Name != name || !IsInTreeOf(child.FrameElement!)) continue;
+            if (only is not null) return FirstOfSeveral();
+            only = child.FrameElement;
+        }
+        return only;
+
+        bool IsInTreeOf(Element frame) => ReferenceEquals(
+            ShadowTree.GetRoot(frame, composed: false, realm.NativeReadCheckpoint, realm.CancellationToken), document);
+
+        Element? FirstOfSeveral()
+        {
+            foreach (var element in NodeTraversal.DescendantElements(document, realm.NativeCheckpoint, realm.CancellationToken))
+            {
+                if (OfFrame(element)?.Name == name) return element;
+            }
+            return null;
+        }
+    }
+
     internal void Activate(Document document)
     {
         ArgumentNullException.ThrowIfNull(document);
@@ -38,6 +81,7 @@ internal sealed class DomBrowsingContext : IDisposable
         {
             throw new ArgumentException("The document is associated with another browsing context.", nameof(document));
         }
+        if (!ReferenceEquals(Active, document)) _children = null;
         document._browserBrowsingContext = this;
         Active = document;
     }
@@ -58,6 +102,7 @@ internal sealed class DomBrowsingContext : IDisposable
         if (FrameElement is not null)
         {
             Frames.Remove(FrameElement);
+            Parent!._children?.Remove(this);
         }
     }
 }

@@ -154,7 +154,7 @@ public class SupportedNamesTests
     [TestCase("form", "i", "x", "x")]
     [TestCase("embed", "i", "x", "x")]
     [TestCase("iframe", "i", "x", "x")]
-    [TestCase("frame", "i", "x", "x")]
+    [TestCase("frame", "i", "x", "")]
     [TestCase("img", "i", null, "")]
     [TestCase("img", "i", "", "")]
     [TestCase("img", "i", "x", "i,x")]

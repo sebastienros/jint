@@ -85,6 +85,20 @@ internal sealed partial class ParserDriver
         finally { RestoreWaitingFrames(waiting); }
     }
 
+    /// <summary>
+    /// Loads the waiting frames when one of them gives the window of <paramref name="document"/> the name. A script reads
+    /// many names that no frame has, and a load runs the scripts of the frames in the middle of it.
+    /// </summary>
+    internal void LoadWaitingFrames(Document document, string name)
+    {
+        for (var waiting = _firstWaitingFrame; waiting is not null; waiting = waiting.Next)
+        {
+            if (!ReferenceEquals(waiting.Value.Document, document) || waiting.Value.Frame.GetAttribute("name") != name) continue;
+            LoadWaitingFrames();
+            return;
+        }
+    }
+
     // A style sheet is fetched in the middle of a drain. The parse of a frame delivers records of its own, so it gets a drain
     // of its own, and the one that waits finds its state as it left it.
     private void LoadFramesDuringDrain()

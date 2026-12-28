@@ -61,6 +61,15 @@ internal static class FrameWindows
         return false;
     }
 
+    /// <summary>
+    /// The first frame of <paramref name="document"/>, in tree order, whose window has the name, or <see langword="null"/>.
+    /// </summary>
+    internal static Element? Find(PageRuntime runtime, DomRealm realm, Document document, string name)
+    {
+        runtime.Parser?.LoadWaitingFrames(document, name);
+        return PageRuntime.IsFullyActive(runtime.Engine, document) ? DomBrowsingContext.FindFrame(realm, document, name) : null;
+    }
+
     /// <summary>The document's child browsing contexts, in native tree order.</summary>
     internal static int Count(PageRuntime runtime, Document? document)
     {
@@ -135,7 +144,12 @@ internal static class FrameWindows
         Accessor("parent", () => Active() is { } context ? ForDocument(runtime, context.Parent!.Active!) : JsValue.Null);
         Accessor("frameElement", () => Active() is { } context ? runtime.Dom.WrapNodeValue(context.FrameElement) : JsValue.Null);
         Accessor("length", () => JsNumber.Create(Count(runtime, document)));
-        Accessor("name", () => JsString.Create(ElementOf(document)?.GetAttribute("name") ?? ""));
+        // https://html.spec.whatwg.org/multipage/nav-history-apis.html#dom-name
+        Accessor("name", () => JsString.Create(Active()?.Name ?? ""), write: value =>
+        {
+            var name = TypeConverter.ToString(value);
+            if (Active() is { } context) context.Name = name;
+        });
         Own(window, "origin", JsString.Create(DomDocumentMetadata.Origin(document)));
         var location = Location(runtime, realm, document);
         window.DefineOwnPropertyUnchecked("location", new GetSetPropertyDescriptor(
@@ -150,9 +164,15 @@ internal static class FrameWindows
         DomBrowsingContext? Active()
             => PageRuntime.IsFullyActive(runtime.Engine, document) ? DomBrowsingContext.Of(document) : null;
 
-        void Accessor(string name, Func<JsValue> read, PropertyFlag flags = PropertyFlag.Configurable | PropertyFlag.Enumerable)
+        void Accessor(string name, Func<JsValue> read, PropertyFlag flags = PropertyFlag.Configurable | PropertyFlag.Enumerable,
+            Action<JsValue>? write = null)
             => window.DefineOwnPropertyUnchecked(name, new GetSetPropertyDescriptor(
-                ClrFunction.CreateBuiltIn(runtime.Engine, realm, "get " + name, (_, _) => read(), 0), null, flags));
+                ClrFunction.CreateBuiltIn(runtime.Engine, realm, "get " + name, (_, _) => read(), 0),
+                write is null ? null : ClrFunction.CreateBuiltIn(runtime.Engine, realm, "set " + name, (_, args) =>
+                {
+                    write(args.At(0));
+                    return JsValue.Undefined;
+                }, 1), flags));
     }
 
     internal static Element? ElementOf(Document document)

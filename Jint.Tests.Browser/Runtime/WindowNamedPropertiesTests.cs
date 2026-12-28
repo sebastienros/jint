@@ -222,12 +222,15 @@ public sealed class WindowNamedPropertiesTests
             w.document.body.innerHTML = '<div id=x></div><form name=x></form><iframe id=y name=x></iframe><iframe name=x></iframe><iframe id=z></iframe>';
             const [first, second, third] = w.document.querySelectorAll('iframe');
             seen.push(w.x === first.contentWindow, w.y === first, w.z === third);
+            // The attribute named the frame when it got its window. Only the window can take another name now.
             first.name = 'y';
+            seen.push(w.x === first.contentWindow, w.y === first);
+            first.contentWindow.name = 'y';
             seen.push(w.x === second.contentWindow, w.y === first.contentWindow);
             second.remove();
             seen.push(w.x instanceof w.HTMLCollection && w.x.length);
             return seen.join();
-            """)).Should().Be("true,true,true,true,true,2");
+            """)).Should().Be("true,true,true,true,true,true,true,2");
     }
 
     /// <summary>
@@ -252,8 +255,15 @@ public sealed class WindowNamedPropertiesTests
             const kind = (e, ...kinds) => kinds.includes(e.localName);
             const walk = () => [...document.querySelectorAll('*')];
             const settle = (list, last) => list.length > 1 ? list : list[0] ?? last;
+            // A window has the name that its frame had when it got the window, until script gives it another one.
+            const names = new Map();
+            const nameOf = frame => {
+                const window = frame.contentWindow;
+                if (window && !names.has(window)) names.set(window, attribute(frame, 'name'));
+                return names.get(window);
+            };
             const ofWindow = (elements, name) => {
-                const frame = elements.find(e => kind(e, 'iframe', 'frame') && attribute(e, 'name') === name);
+                const frame = elements.filter(e => kind(e, 'iframe', 'frame')).filter(e => nameOf(e) === name)[0];
                 return frame?.contentWindow ?? settle(elements.filter(e =>
                     attribute(e, 'id') === name || kind(e, 'form', 'img', 'embed', 'object') && attribute(e, 'name') === name), frame);
             };
@@ -274,6 +284,9 @@ public sealed class WindowNamedPropertiesTests
                 name: () => pick(nodes).setAttribute('name', pick(values)),
                 both: () => { const e = pick(nodes), v = pick(values); e.setAttribute('id', v); e.setAttribute('name', v); },
                 clear: () => pick(nodes).removeAttribute(pick(['id', 'name'])),
+                rename: () => {
+                    for (const frame of nodes) if (frame.contentWindow) { names.set(frame.contentWindow, frame.contentWindow.name = pick(values)); break; }
+                },
                 none: () => document.body.append(document.createElement('p')),
             };
             const answers = { none: 0, one: 0, several: 0 };

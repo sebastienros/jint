@@ -1474,15 +1474,6 @@ internal static class WptBrowserExclusions
     ];
 
     // ---------------------------------------------------------------- named access on the window
-    private static readonly WptExclusion[] _namedAccessAFrameThatNamesItself =
-    [
-        // A script in the frame sets window.name, which https://html.spec.whatwg.org/multipage/nav-history-apis.html#dom-name
-        // makes the target name of the frame. The name of a frame's window only reads the attribute here, so the
-        // assignment is ignored and the parent goes on to know the frame by its attribute.
-        new("html/browsers/the-window-object/named-access-on-the-window-object/window-named-properties.html", "Dynamic name", WptDivergence.NeedsTriage),
-        new("html/browsers/the-window-object/named-access-on-the-window-object/window-named-properties.html", "Ghost name", WptDivergence.NeedsTriage),
-    ];
-
     private static readonly WptExclusion[] _namedAccessAPropertyThatHidesTheName =
     [
         // The window, or Window.prototype, has a property of the name, and the test expects the object below them to answer
@@ -1526,7 +1517,6 @@ internal static class WptBrowserExclusions
         new("domparsing: DOMParser, XMLSerializer and fragment parsing", _domParsingDomParserXmlSerializerAndFragmentParsing),
         new("css/geometry: calc() transforms, DOMRectList and structured clone", _cssGeometryCalcTransformsDomRectListAndStructuredClone),
         new("webidl: the frames of a window on its named properties object", _webIdlTheFramesOfAWindowOnItsNamedPropertiesObject),
-        new("named access on the window: a frame that gives itself a name", _namedAccessAFrameThatNamesItself),
         new("named access on the window: a property above the named properties object", _namedAccessAPropertyThatHidesTheName),
     ];
 
