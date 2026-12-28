@@ -219,7 +219,14 @@ public class WebApiDiagnosticsTests
         // handler and a queueMicrotask callback are invoked with —
         // https://w3c.github.io/requestidlecallback/#invoke-idle-callbacks-algorithm.
         var sink = new RecordingSink();
-        var engine = new Engine(options => options.UseWebApis(webApi => webApi.Diagnostics.Sink = sink));
+
+        // An idle period ends after 50 milliseconds. On this clock it does not end by itself, so both callbacks run
+        // in the same one, however long the first takes to throw.
+        var engine = new Engine(options => options.UseWebApis(webApi =>
+        {
+            webApi.Timers.TimeProvider = new ManualClock();
+            webApi.Diagnostics.Sink = sink;
+        }));
 
         engine.Execute("""
             var second = false;
