@@ -297,6 +297,7 @@ public class HostInterruptionStackTests
         Shape.Of("dictionary, get", "entries('TryGetValue', once(() => descend(n - 1))).x;"),
         Shape.Of("dictionary, has", "'x' in entries('ContainsKey', once(() => descend(n - 1)));"),
         Shape.Of("dictionary, set", "entries('Item', once(() => descend(n - 1))).x = null;"),
+        Shape.Of("dictionary, set with a number as the key", "numberedEntries('Item', once(() => descend(n - 1)))[1] = null;"),
         Shape.Of("dictionary, delete", "delete entries('Remove', once(() => descend(n - 1))).x;"),
         Shape.Of("dictionary, keys", "Object.keys(entries('Keys', once(() => descend(n - 1))));"),
         Shape.Of("dictionary, whether it is read-only", "Object.getOwnPropertyDescriptor(entries('IsReadOnly', once(() => descend(n - 1))), 'x');"),
@@ -441,7 +442,8 @@ public class HostInterruptionStackTests
         engine.SetValue("Value", typeof(Value));
         engine.SetValue("whenCreated", new Action<Action>(static x => Converted.Created = x));
         engine.SetValue("counted", new Func<Action, object>(static x => new Counted(x)));
-        engine.SetValue("entries", new Func<string, Action, object>(static (member, x) => new Entries(member, x)));
+        engine.SetValue("entries", new Func<string, Action, object>(static (member, x) => new Entries<string>("x", member, x)));
+        engine.SetValue("numberedEntries", new Func<string, Action, object>(static (member, x) => new Entries<int>(1, member, x)));
         engine.SetValue("trapped", engine.Advanced.CreateProxy(new JsObject(engine), new Trap(host)));
         engine.SetValue("hostFunction", new HostCallback(engine));
         engine.Execute(shape.Script);
@@ -535,27 +537,26 @@ public class HostInterruptionStackTests
         public Value() => Converted.Created?.Invoke();
     }
 
-    private sealed class Counted(Action x) : ICollection
+    /// <summary>The engine asks an <see cref="ICollection"/> itself, and one that is only generic through reflection.</summary>
+    private sealed class Counted(Action x) : IReadOnlyCollection<int>
     {
         public int Count { get { x(); return 1; } }
-        public bool IsSynchronized => false;
-        public object SyncRoot => this;
-        public void CopyTo(Array array, int index) => throw new NotSupportedException();
-        public IEnumerator GetEnumerator() => throw new NotSupportedException();
+        public IEnumerator<int> GetEnumerator() => throw new NotSupportedException();
+        IEnumerator IEnumerable.GetEnumerator() => throw new NotSupportedException();
     }
 
     /// <summary>A dictionary with one entry, which calls <paramref name="x"/> in the member named <paramref name="calls"/>.</summary>
-    private sealed class Entries(string calls, Action x) : IDictionary<string, Hidden?>
+    private sealed class Entries<T>(T key, string calls, Action x) : IDictionary<T, Hidden?> where T : notnull
     {
-        public Hidden? this[string key] { get => null; set => Answer(true); }
-        public ICollection<string> Keys => Answer(true) ? ["x"] : [];
+        public Hidden? this[T _] { get => null; set => Answer(true); }
+        public ICollection<T> Keys => Answer(true) ? [key] : [];
         public ICollection<Hidden?> Values => [null];
         public int Count => 1;
         public bool IsReadOnly => Answer(false);
-        public bool ContainsKey(string key) => Answer(true);
-        public bool Remove(string key) => Answer(true);
+        public bool ContainsKey(T _) => Answer(true);
+        public bool Remove(T _) => Answer(true);
 
-        public bool TryGetValue(string key, out Hidden? value)
+        public bool TryGetValue(T _, out Hidden? value)
         {
             value = null;
             return Answer(true);
@@ -571,13 +572,13 @@ public class HostInterruptionStackTests
             return answer;
         }
 
-        public void Add(string key, Hidden? value) => throw new NotSupportedException();
-        public void Add(KeyValuePair<string, Hidden?> item) => throw new NotSupportedException();
+        public void Add(T _, Hidden? value) => throw new NotSupportedException();
+        public void Add(KeyValuePair<T, Hidden?> item) => throw new NotSupportedException();
         public void Clear() => throw new NotSupportedException();
-        public bool Contains(KeyValuePair<string, Hidden?> item) => throw new NotSupportedException();
-        public void CopyTo(KeyValuePair<string, Hidden?>[] array, int arrayIndex) => throw new NotSupportedException();
-        public bool Remove(KeyValuePair<string, Hidden?> item) => throw new NotSupportedException();
-        public IEnumerator<KeyValuePair<string, Hidden?>> GetEnumerator() => throw new NotSupportedException();
+        public bool Contains(KeyValuePair<T, Hidden?> item) => throw new NotSupportedException();
+        public void CopyTo(KeyValuePair<T, Hidden?>[] array, int arrayIndex) => throw new NotSupportedException();
+        public bool Remove(KeyValuePair<T, Hidden?> item) => throw new NotSupportedException();
+        public IEnumerator<KeyValuePair<T, Hidden?>> GetEnumerator() => throw new NotSupportedException();
         IEnumerator IEnumerable.GetEnumerator() => throw new NotSupportedException();
     }
 
