@@ -17,8 +17,9 @@ internal sealed partial class SharedArrayBufferPrototype : Prototype
 
     internal SharedArrayBufferPrototype(
         Engine engine,
+        Realm realm,
         SharedArrayBufferConstructor constructor,
-        ObjectPrototype objectPrototype) : base(engine, engine.Realm)
+        ObjectPrototype objectPrototype) : base(engine, realm)
     {
         _prototype = objectPrototype;
         _constructor = constructor;

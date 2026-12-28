@@ -78,12 +78,12 @@ internal sealed class PromiseCapability
         // Matches CreateResolvingFunctions: an anonymous built-in with length 1 sharing this
         // capability's [[AlreadyResolved]] state (Resolve/Reject below carry the guard).
         return rejecting
-            ? ClrFunction.CreateBuiltIn(_engine, _engine.Realm, "", (_, args) =>
+            ? ClrFunction.CreateBuiltIn(_engine, _promise!.Realm, "", (_, args) =>
             {
                 Reject(args.At(0));
                 return JsValue.Undefined;
             }, 1, PropertyFlag.Configurable)
-            : ClrFunction.CreateBuiltIn(_engine, _engine.Realm, "", (_, args) =>
+            : ClrFunction.CreateBuiltIn(_engine, _promise!.Realm, "", (_, args) =>
             {
                 Resolve(args.At(0));
                 return JsValue.Undefined;

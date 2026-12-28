@@ -19,34 +19,38 @@ internal abstract class AsyncIteratorHelper : ObjectInstance
     protected int Counter;
     protected bool Exhausted;
 
-    protected AsyncIteratorHelper(Engine engine, IteratorInstance.ObjectIterator iterated) : base(engine)
+    /// <summary>The realm of the method that made this helper, in which its steps run.</summary>
+    protected readonly Realm Realm;
+
+    protected AsyncIteratorHelper(Engine engine, Realm realm, IteratorInstance.ObjectIterator iterated) : base(engine)
     {
         Iterated = iterated;
+        Realm = realm;
         State = GeneratorState.SuspendedStart;
         Counter = 0;
         Exhausted = false;
-        _prototype = engine.Realm.Intrinsics.AsyncIteratorHelperPrototype;
+        _prototype = realm.Intrinsics.AsyncIteratorHelperPrototype;
     }
 
     /// <summary>
     /// Called by AsyncIteratorHelperPrototype.next() to get a promise of the next value.
     /// </summary>
-    public JsValue Next()
+    public JsValue Next(Realm realm)
     {
         if (State == GeneratorState.Executing)
         {
-            Throw.TypeError(_engine.Realm, "Generator is already executing");
+            Throw.TypeError(realm, "Generator is already executing");
             return Undefined;
         }
 
         if (State == GeneratorState.Completed)
         {
-            return CreateResolvedIteratorResultPromise(Undefined, done: true);
+            return CreateResolvedIteratorResultPromise(realm, Undefined, done: true);
         }
 
         State = GeneratorState.Executing;
 
-        var promiseCapability = PromiseConstructor.NewPromiseCapability(_engine, _engine.Realm.Intrinsics.Promise);
+        var promiseCapability = PromiseConstructor.NewPromiseCapability(_engine, realm.Intrinsics.Promise);
 
         try
         {
@@ -71,11 +75,11 @@ internal abstract class AsyncIteratorHelper : ObjectInstance
     /// awaits what <c>return</c> answered, so a rejection or an answer that is not an object fails the
     /// <c>return()</c>. A source already done, failed or closed is not closed again.
     /// </summary>
-    public virtual JsValue Return()
+    public virtual JsValue Return(Realm realm)
     {
         State = GeneratorState.Completed;
 
-        var promiseCapability = PromiseConstructor.NewPromiseCapability(_engine, _engine.Realm.Intrinsics.Promise);
+        var promiseCapability = PromiseConstructor.NewPromiseCapability(_engine, realm.Intrinsics.Promise);
         CloseSource(promiseCapability, CompletionType.Return, CreateIteratorResult(Undefined, done: true));
         return promiseCapability.PromiseInstance;
     }
@@ -129,7 +133,7 @@ internal abstract class AsyncIteratorHelper : ObjectInstance
         try
         {
             var result = Iterated.CallNextMethod();
-            return (JsPromise) _engine.Realm.Intrinsics.Promise.PromiseResolve(result);
+            return (JsPromise) Realm.Intrinsics.Promise.PromiseResolve(result);
         }
         catch (Exception ex) when (ThrowCompletion.Is(ex))
         {
@@ -158,7 +162,7 @@ internal abstract class AsyncIteratorHelper : ObjectInstance
         result = next as ObjectInstance;
         if (result is null)
         {
-            RejectSourceStep(promiseCapability, _engine.Realm.Intrinsics.TypeError.Construct("Iterator result is not an object"));
+            RejectSourceStep(promiseCapability, Realm.Intrinsics.TypeError.Construct("Iterator result is not an object"));
             return false;
         }
 
@@ -208,9 +212,9 @@ internal abstract class AsyncIteratorHelper : ObjectInstance
         return IteratorResult.CreateValueIteratorPosition(_engine, value, JsBoolean.Create(done));
     }
 
-    protected JsValue CreateResolvedIteratorResultPromise(JsValue value, bool done)
+    protected JsValue CreateResolvedIteratorResultPromise(Realm realm, JsValue value, bool done)
     {
-        var promiseCapability = PromiseConstructor.NewPromiseCapability(_engine, _engine.Realm.Intrinsics.Promise);
+        var promiseCapability = PromiseConstructor.NewPromiseCapability(_engine, realm.Intrinsics.Promise);
         var result = CreateIteratorResult(value, done);
         promiseCapability.Resolve(result);
         return promiseCapability.PromiseInstance;
@@ -290,7 +294,7 @@ internal sealed class AsyncMapIterator : AsyncIteratorHelper
 {
     private readonly ICallable _mapper;
 
-    public AsyncMapIterator(Engine engine, IteratorInstance.ObjectIterator iterated, ICallable mapper) : base(engine, iterated)
+    public AsyncMapIterator(Engine engine, Realm realm, IteratorInstance.ObjectIterator iterated, ICallable mapper) : base(engine, realm, iterated)
     {
         _mapper = mapper;
     }
@@ -330,7 +334,7 @@ internal sealed class AsyncMapIterator : AsyncIteratorHelper
                 }
 
                 // The mapped value could be a promise, so resolve it
-                var mappedPromise = (JsPromise) self._engine.Realm.Intrinsics.Promise.PromiseResolve(mapped);
+                var mappedPromise = (JsPromise) self.Realm.Intrinsics.Promise.PromiseResolve(mapped);
 
                 var onMappedFulfilled = ClrFunction.CreateBuiltIn(self._engine, "", (_, innerArgs) =>
                 {
@@ -365,7 +369,7 @@ internal sealed class AsyncFilterIterator : AsyncIteratorHelper
 {
     private readonly ICallable _predicate;
 
-    public AsyncFilterIterator(Engine engine, IteratorInstance.ObjectIterator iterated, ICallable predicate) : base(engine, iterated)
+    public AsyncFilterIterator(Engine engine, Realm realm, IteratorInstance.ObjectIterator iterated, ICallable predicate) : base(engine, realm, iterated)
     {
         _predicate = predicate;
     }
@@ -409,7 +413,7 @@ internal sealed class AsyncFilterIterator : AsyncIteratorHelper
                     return Undefined;
                 }
 
-                var selectedPromise = (JsPromise) self._engine.Realm.Intrinsics.Promise.PromiseResolve(selected);
+                var selectedPromise = (JsPromise) self.Realm.Intrinsics.Promise.PromiseResolve(selected);
 
                 var onSelectedFulfilled = ClrFunction.CreateBuiltIn(self._engine, "", (_, innerArgs) =>
                 {
@@ -454,7 +458,7 @@ internal sealed class AsyncTakeIterator : AsyncIteratorHelper
     private readonly long _limit;
     private long _taken;
 
-    public AsyncTakeIterator(Engine engine, IteratorInstance.ObjectIterator iterated, long limit) : base(engine, iterated)
+    public AsyncTakeIterator(Engine engine, Realm realm, IteratorInstance.ObjectIterator iterated, long limit) : base(engine, realm, iterated)
     {
         _limit = limit;
         _taken = 0;
@@ -504,7 +508,7 @@ internal sealed class AsyncDropIterator : AsyncIteratorHelper
     private long _remaining;
     private bool _dropping;
 
-    public AsyncDropIterator(Engine engine, IteratorInstance.ObjectIterator iterated, long limit) : base(engine, iterated)
+    public AsyncDropIterator(Engine engine, Realm realm, IteratorInstance.ObjectIterator iterated, long limit) : base(engine, realm, iterated)
     {
         _remaining = limit;
         _dropping = limit > 0;
@@ -565,7 +569,7 @@ internal sealed class AsyncFlatMapIterator : AsyncIteratorHelper
     private readonly ICallable _mapper;
     private IteratorInstance.ObjectIterator? _innerIterator;
 
-    public AsyncFlatMapIterator(Engine engine, IteratorInstance.ObjectIterator iterated, ICallable mapper) : base(engine, iterated)
+    public AsyncFlatMapIterator(Engine engine, Realm realm, IteratorInstance.ObjectIterator iterated, ICallable mapper) : base(engine, realm, iterated)
     {
         _mapper = mapper;
     }
@@ -580,11 +584,11 @@ internal sealed class AsyncFlatMapIterator : AsyncIteratorHelper
     /// used to be closed synchronously, so a rejection or an answer that is not an object from its <c>return</c> was
     /// lost, and the source was closed before the inner close had settled (sebastienros/jint#4500).
     /// </summary>
-    public override JsValue Return()
+    public override JsValue Return(Realm realm)
     {
         State = GeneratorState.Completed;
 
-        var promiseCapability = PromiseConstructor.NewPromiseCapability(_engine, _engine.Realm.Intrinsics.Promise);
+        var promiseCapability = PromiseConstructor.NewPromiseCapability(_engine, realm.Intrinsics.Promise);
         var doneResult = CreateIteratorResult(Undefined, done: true);
 
         // An inner iterator on a source that is already Exhausted belongs to a step that was in flight when an earlier
@@ -635,7 +639,7 @@ internal sealed class AsyncFlatMapIterator : AsyncIteratorHelper
             try
             {
                 var innerResult = _innerIterator.CallNextMethod();
-                innerPromise = (JsPromise) _engine.Realm.Intrinsics.Promise.PromiseResolve(innerResult);
+                innerPromise = (JsPromise) Realm.Intrinsics.Promise.PromiseResolve(innerResult);
             }
             catch (Exception e) when (ThrowCompletion.Is(e))
             {
@@ -676,7 +680,7 @@ internal sealed class AsyncFlatMapIterator : AsyncIteratorHelper
                         // check does, and IfAbruptCloseAsyncIterator closes the outer iterator. It used to count as the
                         // inner iterator's end (sebastienros/jint#4439).
                         self._innerIterator = null;
-                        self.RejectWithError(promiseCapability, self._engine.Realm.Intrinsics.TypeError.Construct("Iterator result is not an object"));
+                        self.RejectWithError(promiseCapability, self.Realm.Intrinsics.TypeError.Construct("Iterator result is not an object"));
                         return Undefined;
                     }
 
@@ -744,7 +748,7 @@ internal sealed class AsyncFlatMapIterator : AsyncIteratorHelper
                     return Undefined;
                 }
 
-                var mappedPromise = (JsPromise) outerSelf._engine.Realm.Intrinsics.Promise.PromiseResolve(mapped);
+                var mappedPromise = (JsPromise) outerSelf.Realm.Intrinsics.Promise.PromiseResolve(mapped);
 
                 var onMappedFulfilled = ClrFunction.CreateBuiltIn(outerSelf._engine, "", (_, innerArgs) =>
                 {
@@ -756,7 +760,7 @@ internal sealed class AsyncFlatMapIterator : AsyncIteratorHelper
                         // itself. IfAbruptCloseAsyncIterator(innerIterator, iterated) is the catch below.
                         outerSelf._innerIterator = AsyncIteratorConstructor.GetIteratorFlattenable(
                             outerSelf._engine,
-                            outerSelf._engine.Realm,
+                            outerSelf.Realm,
                             innerArgs.At(0),
                             "flatMap mapper must return an iterable or iterator");
                         outerSelf.FlatMapStep(promiseCapability);

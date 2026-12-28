@@ -99,7 +99,7 @@ internal static class PromiseOperations
             return () =>
             {
                 using var realm = EnterJobRealm(engine, thenMethod);
-                var (resolve, reject) = promise.CreateResolvingFunctions();
+                var (resolve, reject) = promise.CreateResolvingFunctions(engine.Realm);
 
                 JsValue? error = null;
 
@@ -129,7 +129,7 @@ internal static class PromiseOperations
         return () =>
         {
             using var realm = EnterJobRealm(engine, thenMethod);
-            var (resolve, reject) = promise.CreateResolvingFunctions();
+            var (resolve, reject) = promise.CreateResolvingFunctions(engine.Realm);
 
             try
             {

@@ -97,7 +97,7 @@ internal sealed partial class NumberFormatPrototype : Prototype
     {
         var numberFormat = ValidateNumberFormat(thisObject);
 
-        var result = ObjectInstance.OrdinaryObjectCreate(Engine, Engine.Realm.Intrinsics.Object.PrototypeObject);
+        var result = ObjectInstance.OrdinaryObjectCreate(Engine, _realm.Intrinsics.Object.PrototypeObject);
 
         // Use CreateDataPropertyOrThrow to avoid prototype chain setters
         result.CreateDataPropertyOrThrow("locale", numberFormat.Locale);
@@ -153,10 +153,10 @@ internal sealed partial class NumberFormatPrototype : Prototype
         var parts = numberFormat.FormatToParts(IntlMathematicalValue.From(value));
 
         // Convert to JsArray of objects
-        var result = new JsArray(Engine, (uint) parts.Count);
+        var result = new JsArray(_realm.Intrinsics.Array, (uint) parts.Count);
         for (var i = 0; i < parts.Count; i++)
         {
-            var partObj = ObjectInstance.OrdinaryObjectCreate(Engine, Engine.Realm.Intrinsics.Object.PrototypeObject);
+            var partObj = ObjectInstance.OrdinaryObjectCreate(Engine, _realm.Intrinsics.Object.PrototypeObject);
             partObj.Set("type", parts[i].Type);
             partObj.Set("value", parts[i].Value);
             result.SetIndexValue((uint) i, partObj, updateLength: true);
@@ -198,10 +198,10 @@ internal sealed partial class NumberFormatPrototype : Prototype
 
         var parts = numberFormat.FormatRangeToParts(ToRangeValue(start), ToRangeValue(end));
 
-        var result = new JsArray(Engine, (uint) parts.Count);
+        var result = new JsArray(_realm.Intrinsics.Array, (uint) parts.Count);
         for (var i = 0; i < parts.Count; i++)
         {
-            var partObj = ObjectInstance.OrdinaryObjectCreate(Engine, Engine.Realm.Intrinsics.Object.PrototypeObject);
+            var partObj = ObjectInstance.OrdinaryObjectCreate(Engine, _realm.Intrinsics.Object.PrototypeObject);
             partObj.CreateDataPropertyOrThrow("type", parts[i].Type);
             partObj.CreateDataPropertyOrThrow("value", parts[i].Value);
             partObj.CreateDataPropertyOrThrow("source", parts[i].Source);

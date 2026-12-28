@@ -1,0 +1,4 @@
+page: language
+kind: fix
+title: "What a built-in creates or throws belongs to its own realm"
+refs: [5236]

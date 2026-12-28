@@ -20,7 +20,7 @@ internal sealed class GeneratorFunctionConstructor : Constructor
         IteratorPrototype iteratorPrototype)
         : base(engine, realm, _functionName)
     {
-        PrototypeObject = new GeneratorFunctionPrototype(engine, this, functionConstructor.PrototypeObject, iteratorPrototype);
+        PrototypeObject = new GeneratorFunctionPrototype(engine, realm, this, functionConstructor.PrototypeObject, iteratorPrototype);
         // https://tc39.es/ecma262/#sec-generatorfunction-constructor
         // The GeneratorFunction constructor has a [[Prototype]] internal slot whose value is %Function%,
         // i.e. the Function constructor itself and not %GeneratorFunction.prototype%.

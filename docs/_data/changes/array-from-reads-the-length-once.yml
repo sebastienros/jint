@@ -1,4 +1,4 @@
 page: language
 kind: fix
 title: "`Array.from` with a mapper reads the length of an array-like once"
-refs: [5238]
+refs: [5236]

@@ -90,7 +90,7 @@ public sealed partial class ObjectConstructor : Constructor
     private JsArray Entries(JsValue thisObject, JsValue value)
     {
         var obj = TypeConverter.ToObject(_realm, value);
-        return obj.EnumerableOwnProperties(EnumerableOwnPropertyNamesKind.KeyValue);
+        return obj.EnumerableOwnProperties(_realm, EnumerableOwnPropertyNamesKind.KeyValue);
     }
 
     /// <summary>
@@ -180,28 +180,24 @@ public sealed partial class ObjectConstructor : Constructor
 
     internal ObjectInstance Construct(int propertyCount)
     {
-        var obj = new JsObject(_engine);
+        var obj = new JsObject(_engine) { _prototype = PrototypeObject };
         obj.SetProperties(propertyCount > 0 ? new PropertyDictionary(propertyCount, checkExistingKeys: true) : null);
         return obj;
     }
 
     /// <summary>
-    /// Creates a fresh empty plain object (prototype = the active realm's Object.prototype, via the
-    /// <see cref="JsObject"/> constructor) already in incremental shape-building mode. Intended for
-    /// plain-object copy-idiom targets — object spread, object rest, Object.fromEntries — whose every
-    /// subsequent addition flows through CreateDataProperty, so each add transitions a shared interned
-    /// hidden class instead of filling a per-object dictionary; objects built from the same source
-    /// layout end up referencing the very same <see cref="Shape"/>. Callers that populate the result
-    /// through raw descriptor stores (DefineOwnPropertyUnchecked / DefineOwnDataPropertyUnchecked, descriptor bags) must keep
+    /// Creates a fresh empty plain object (prototype = this realm's Object.prototype) already in incremental
+    /// shape-building mode. Intended for plain-object copy-idiom targets — object spread, object rest,
+    /// Object.fromEntries — whose every subsequent addition flows through CreateDataProperty, so each add transitions
+    /// a shared interned hidden class instead of filling a per-object dictionary; objects built from the same source
+    /// layout end up referencing the very same <see cref="Shape"/>. Callers that populate the result through raw
+    /// descriptor stores (DefineOwnPropertyUnchecked / DefineOwnDataPropertyUnchecked, descriptor bags) must keep
     /// using <see cref="Construct(int)"/> — those stores would immediately deopt a shaped target.
     /// </summary>
     internal JsObject ConstructShapeBuilding()
     {
-        var obj = new JsObject(_engine);
-        if (obj.Prototype is { } proto)
-        {
-            StartShapeBuilding(obj, proto);
-        }
+        var obj = new JsObject(_engine) { _prototype = PrototypeObject };
+        StartShapeBuilding(obj, PrototypeObject);
         return obj;
     }
 
@@ -548,7 +544,7 @@ public sealed partial class ObjectConstructor : Constructor
     private JsArray Keys(JsValue thisObject, JsValue value)
     {
         var o = TypeConverter.ToObject(_realm, value);
-        return o.EnumerableOwnProperties(EnumerableOwnPropertyNamesKind.Key);
+        return o.EnumerableOwnProperties(_realm, EnumerableOwnPropertyNamesKind.Key);
     }
 
     /// <summary>
@@ -558,7 +554,7 @@ public sealed partial class ObjectConstructor : Constructor
     private JsArray Values(JsValue thisObject, JsValue value)
     {
         var o = TypeConverter.ToObject(_realm, value);
-        return o.EnumerableOwnProperties(EnumerableOwnPropertyNamesKind.Value);
+        return o.EnumerableOwnProperties(_realm, EnumerableOwnPropertyNamesKind.Value);
     }
 
     /// <summary>

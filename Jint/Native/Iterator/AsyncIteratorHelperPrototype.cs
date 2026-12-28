@@ -38,7 +38,7 @@ internal sealed partial class AsyncIteratorHelperPrototype : Prototype
     {
         if (thisObject is AsyncIteratorHelper helper)
         {
-            return helper.Next();
+            return helper.Next(_realm);
         }
 
         Throw.TypeError(_realm, "Method AsyncIterator Helper.prototype.next called on incompatible receiver");
@@ -53,7 +53,7 @@ internal sealed partial class AsyncIteratorHelperPrototype : Prototype
     {
         if (thisObject is AsyncIteratorHelper helper)
         {
-            return helper.Return();
+            return helper.Return(_realm);
         }
 
         Throw.TypeError(_realm, "Method AsyncIterator Helper.prototype.return called on incompatible receiver");

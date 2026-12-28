@@ -69,7 +69,7 @@ internal sealed partial class PromiseConstructor : Constructor
                 static (Engine engine, Realm realm, object? _) => new JsPromise(engine, realm));
         }
 
-        var (resolve, reject) = promise.CreateResolvingFunctions();
+        var (resolve, reject) = promise.CreateResolvingFunctions(_realm);
         try
         {
             executor.Call(Undefined, resolve, reject);
@@ -106,7 +106,7 @@ internal sealed partial class PromiseConstructor : Constructor
     private JsObject WithResolvers(JsValue thisObject)
     {
         var promiseCapability = NewPromiseCapability(_engine, thisObject);
-        var obj = OrdinaryObjectCreate(_engine, _engine.Realm.Intrinsics.Object.PrototypeObject);
+        var obj = OrdinaryObjectCreate(_engine, _realm.Intrinsics.Object.PrototypeObject);
         obj.CreateDataPropertyOrThrow("promise", promiseCapability.PromiseInstance);
         obj.CreateDataPropertyOrThrow("resolve", promiseCapability.ResolveObj);
         obj.CreateDataPropertyOrThrow("reject", promiseCapability.RejectObj);
@@ -407,12 +407,12 @@ internal sealed partial class PromiseConstructor : Constructor
 
             if (allSettled)
             {
-                var onFulfilled = ClrFunction.CreateBuiltIn(_engine, "", (_, args) =>
+                var onFulfilled = ClrFunction.CreateBuiltIn(_engine, _realm, "", (_, args) =>
                 {
                     if (!alreadyCalled)
                     {
                         alreadyCalled = true;
-                        var res = _engine.Realm.Intrinsics.Object.Construct(2);
+                        var res = _realm.Intrinsics.Object.Construct(2);
                         res.DefineOwnDataPropertyUnchecked("status", "fulfilled");
                         res.DefineOwnDataPropertyUnchecked("value", args.At(0));
                         values[capturedIndex] = res;
@@ -426,12 +426,12 @@ internal sealed partial class PromiseConstructor : Constructor
                     return Undefined;
                 }, 1, PropertyFlag.Configurable);
 
-                var onRejected = ClrFunction.CreateBuiltIn(_engine, "", (_, args) =>
+                var onRejected = ClrFunction.CreateBuiltIn(_engine, _realm, "", (_, args) =>
                 {
                     if (!alreadyCalled)
                     {
                         alreadyCalled = true;
-                        var res = _engine.Realm.Intrinsics.Object.Construct(2);
+                        var res = _realm.Intrinsics.Object.Construct(2);
                         res.DefineOwnDataPropertyUnchecked("status", "rejected");
                         res.DefineOwnDataPropertyUnchecked("reason", args.At(0));
                         values[capturedIndex] = res;
@@ -461,7 +461,7 @@ internal sealed partial class PromiseConstructor : Constructor
             }
             else
             {
-                var onFulfilled = ClrFunction.CreateBuiltIn(_engine, "", (_, args) =>
+                var onFulfilled = ClrFunction.CreateBuiltIn(_engine, _realm, "", (_, args) =>
                 {
                     if (!alreadyCalled)
                     {
@@ -626,7 +626,7 @@ internal sealed partial class PromiseConstructor : Constructor
 
                     var alreadyCalled = false;
                     var onSuccess =
-                        ClrFunction.CreateBuiltIn(_engine, "", (_, args) =>
+                        ClrFunction.CreateBuiltIn(_engine, _realm, "", (_, args) =>
                         {
                             if (!alreadyCalled)
                             {
@@ -726,7 +726,7 @@ internal sealed partial class PromiseConstructor : Constructor
 
                     var alreadyCalled = false;
                     var onSuccess =
-                        ClrFunction.CreateBuiltIn(_engine, "", (_, args) =>
+                        ClrFunction.CreateBuiltIn(_engine, _realm, "", (_, args) =>
                         {
                             if (!alreadyCalled)
                             {
@@ -743,7 +743,7 @@ internal sealed partial class PromiseConstructor : Constructor
                             return Undefined;
                         }, 1, PropertyFlag.Configurable);
                     var onFailure =
-                        ClrFunction.CreateBuiltIn(_engine, "", (_, args) =>
+                        ClrFunction.CreateBuiltIn(_engine, _realm, "", (_, args) =>
                         {
                             if (!alreadyCalled)
                             {
@@ -853,7 +853,7 @@ internal sealed partial class PromiseConstructor : Constructor
                     var alreadyCalled = false;
 
                     var onError =
-                        ClrFunction.CreateBuiltIn(_engine, "", (_, args) =>
+                        ClrFunction.CreateBuiltIn(_engine, _realm, "", (_, args) =>
                         {
                             if (!alreadyCalled)
                             {

@@ -37,9 +37,10 @@ internal sealed partial class DatePrototype : Prototype
 
     internal DatePrototype(
         Engine engine,
+        Realm realm,
         DateConstructor constructor,
         ObjectPrototype objectPrototype)
-        : base(engine, engine.Realm)
+        : base(engine, realm)
     {
         _prototype = objectPrototype;
         _constructor = constructor;

@@ -1,5 +1,6 @@
 using System.Collections;
 using Jint.Native.Object;
+using Jint.Native.Set;
 using Jint.Runtime;
 
 namespace Jint.Native;
@@ -21,6 +22,15 @@ public sealed class JsSet : ObjectInstance, IEnumerable<JsValue>
         // ObjectInstance constructor because that one skips DeriveAccessSemantics, and this type does
         // want the OrdinaryGet the derivation gives it. See FastCallGuard.Set.
         _type |= InternalTypes.Set;
+    }
+
+    /// <summary>
+    /// Creates a set belonging to <paramref name="constructor"/>'s realm rather than to whichever realm happens to be
+    /// running: for the methods that return a new set.
+    /// </summary>
+    internal JsSet(SetConstructor constructor, KeyedCollectionData data) : this(constructor.Engine, data)
+    {
+        _prototype = constructor.PrototypeObject;
     }
 
     // No `size` here: it is an accessor on Set.prototype (https://tc39.es/ecma262/#sec-get-set.prototype.size)

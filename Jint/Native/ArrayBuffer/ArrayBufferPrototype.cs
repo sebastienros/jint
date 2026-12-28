@@ -19,8 +19,9 @@ internal sealed partial class ArrayBufferPrototype : Prototype
 
     internal ArrayBufferPrototype(
         Engine engine,
+        Realm realm,
         ArrayBufferConstructor constructor,
-        ObjectPrototype objectPrototype) : base(engine, engine.Realm)
+        ObjectPrototype objectPrototype) : base(engine, realm)
     {
         _prototype = objectPrototype;
         _constructor = constructor;
@@ -288,7 +289,7 @@ internal sealed partial class ArrayBufferPrototype : Prototype
         }
 
         // 15. Let newBuffer be ? AllocateImmutableArrayBuffer(%ArrayBuffer%, newLen, fromBuf, first, newLen).
-        var newBuffer = _engine.Realm.Intrinsics.ArrayBuffer.AllocateArrayBuffer(_engine.Realm.Intrinsics.ArrayBuffer, newLen);
+        var newBuffer = _constructor.AllocateArrayBuffer(_constructor, newLen);
         System.Array.Copy(fromBuf, first, newBuffer.ArrayBufferData!, 0, newLen);
         newBuffer._isImmutable = true;
 
@@ -331,7 +332,7 @@ internal sealed partial class ArrayBufferPrototype : Prototype
             Throw.TypeError(_realm, "Cannot transfer ArrayBuffer with a detach key");
         }
 
-        var newBuffer = _engine.Realm.Intrinsics.ArrayBuffer.AllocateArrayBuffer(_engine.Realm.Intrinsics.ArrayBuffer, newByteLength, newMaxByteLength);
+        var newBuffer = _constructor.AllocateArrayBuffer(_constructor, newByteLength, newMaxByteLength);
         var copyLength = System.Math.Min(newByteLength, arrayBuffer.ArrayBufferByteLength);
         var fromBlock = arrayBuffer.ArrayBufferData!;
         var toBlock = newBuffer.ArrayBufferData!;

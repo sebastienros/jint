@@ -68,6 +68,7 @@ public sealed class JsonSerializer
     private const int ConstraintCheckInterval = Engine.ConstraintCheckInterval;
 
     private readonly Engine _engine;
+    private readonly Realm? _realm;
     private readonly ResultLimits _limits;
     private ObjectTraverseStack _stack = null!;
     private string? _indent;
@@ -124,6 +125,17 @@ public sealed class JsonSerializer
         _engine = engine;
         _limits = limits!;
     }
+
+    /// <summary>
+    /// Creates the serializer of <c>JSON.stringify</c>: what it creates and raises belongs to <paramref name="realm"/>,
+    /// the realm of that function, and not to the realm that calls it.
+    /// </summary>
+    internal JsonSerializer(Engine engine, Realm realm) : this(engine)
+    {
+        _realm = realm;
+    }
+
+    private Realm Realm => _realm ?? _engine.Realm;
 
     /// <summary>
     /// Serializes <paramref name="value"/> to a JSON document.
@@ -354,7 +366,7 @@ public sealed class JsonSerializer
         SetupReplacer(replacer);
         _gap = BuildSpacingGap(space);
 
-        wrapper = _engine.Realm.Intrinsics.Object.Construct(Arguments.Empty);
+        wrapper = Realm.Intrinsics.Object.Construct(Arguments.Empty);
         wrapper.DefineOwnProperty(JsString.Empty, new PropertyDescriptor(value, PropertyFlag.ConfigurableEnumerableWritable));
         return true;
     }
@@ -390,7 +402,7 @@ public sealed class JsonSerializer
                 ThrowResultLimit(resultLimit, _maxDocumentLength, length);
             }
 
-            Throw.RangeError(_engine.Realm, "Invalid string length");
+            Throw.RangeError(Realm, "Invalid string length");
         }
     }
 
@@ -668,7 +680,7 @@ public sealed class JsonSerializer
 
         if (value.IsBigInt())
         {
-            Throw.TypeError(_engine.Realm, "Do not know how to serialize a BigInt");
+            Throw.TypeError(Realm, "Do not know how to serialize a BigInt");
         }
 
         if (value is ObjectInstance { HasCall: false } objectInstance)
@@ -736,10 +748,10 @@ public sealed class JsonSerializer
         var isBigInt = value is BigIntInstance || value.IsBigInt();
         if (value.IsObject() || isBigInt)
         {
-            var toJson = value.GetV(_engine.Realm, toJsonProperty);
+            var toJson = value.GetV(Realm, toJsonProperty);
             if (toJson.IsUndefined() && isBigInt)
             {
-                toJson = _engine.Realm.Intrinsics.BigInt.PrototypeObject.Get(toJsonProperty);
+                toJson = Realm.Intrinsics.BigInt.PrototypeObject.Get(toJsonProperty);
             }
             if (toJson.IsObject())
             {

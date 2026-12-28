@@ -18,9 +18,10 @@ internal sealed partial class Uint8ArrayPrototype : Prototype
 
     public Uint8ArrayPrototype(
         Engine engine,
+        Realm realm,
         IntrinsicTypedArrayPrototype objectPrototype,
         TypedArrayConstructor constructor)
-        : base(engine, engine.Realm)
+        : base(engine, realm)
     {
         _prototype = objectPrototype;
         _constructor = constructor;
@@ -155,7 +156,7 @@ internal sealed partial class Uint8ArrayPrototype : Prototype
     {
         if (ta is not JsTypedArray { _arrayElementType: TypedArrayElementType.Uint8 } typedArray)
         {
-            Throw.TypeError(_engine.Realm, "Not a Uint8Array");
+            Throw.TypeError(_realm, "Not a Uint8Array");
             return default;
         }
 

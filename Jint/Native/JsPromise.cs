@@ -102,10 +102,10 @@ internal sealed class JsPromise : ObjectInstance
     // https://tc39.es/ecma262/#sec-createresolvingfunctions
     // Note that functions capture over alreadyResolved
     // that does imply that the same promise can be resolved twice but with different resolving functions
-    internal ResolvingFunctions CreateResolvingFunctions()
+    internal ResolvingFunctions CreateResolvingFunctions(Realm realm)
     {
         var alreadyResolved = false;
-        var resolve = ClrFunction.CreateBuiltIn(_engine, _engine.Realm, "", (thisObj, args) =>
+        var resolve = ClrFunction.CreateBuiltIn(_engine, realm, "", (thisObj, args) =>
         {
             if (alreadyResolved)
             {
@@ -116,7 +116,7 @@ internal sealed class JsPromise : ObjectInstance
             return Resolve(thisObj, args);
         }, 1, PropertyFlag.Configurable);
 
-        var reject = ClrFunction.CreateBuiltIn(_engine, _engine.Realm, "", (thisObj, args) =>
+        var reject = ClrFunction.CreateBuiltIn(_engine, realm, "", (thisObj, args) =>
         {
             if (alreadyResolved)
             {

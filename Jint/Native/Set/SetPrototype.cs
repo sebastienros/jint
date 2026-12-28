@@ -143,7 +143,7 @@ internal sealed partial class SetPrototype : Prototype
             }
 
             resultData.TrimTombstones();
-            return new JsSet(_engine, resultData);
+            return new JsSet(_constructor, resultData);
         }
 
         var keysIter = otherRec.Set.GetIteratorFromMethod(_realm, otherRec.Keys);
@@ -158,7 +158,7 @@ internal sealed partial class SetPrototype : Prototype
         }
 
         resultData.TrimTombstones();
-        return new JsSet(_engine, resultData);
+        return new JsSet(_constructor, resultData);
     }
 
     /// <summary>
@@ -277,7 +277,7 @@ internal sealed partial class SetPrototype : Prototype
                 }
             }
 
-            return new JsSet(_engine, resultData);
+            return new JsSet(_constructor, resultData);
         }
 
         var keysIter = otherRec.Set.GetIteratorFromMethod(_realm, otherRec.Keys);
@@ -294,7 +294,7 @@ internal sealed partial class SetPrototype : Prototype
             }
         }
 
-        return new JsSet(_engine, resultData);
+        return new JsSet(_constructor, resultData);
     }
 
     /// <summary>
@@ -325,7 +325,7 @@ internal sealed partial class SetPrototype : Prototype
             }
 
             fastResult.TrimTombstones();
-            return new JsSet(_engine, fastResult);
+            return new JsSet(_constructor, fastResult);
         }
 
         var otherRec = GetSetRecord(other);
@@ -356,7 +356,7 @@ internal sealed partial class SetPrototype : Prototype
         }
 
         resultData.TrimTombstones();
-        return new JsSet(_engine, resultData);
+        return new JsSet(_constructor, resultData);
     }
 
     /// <summary>
@@ -525,7 +525,7 @@ internal sealed partial class SetPrototype : Prototype
             }
         }
 
-        var result = new JsSet(_engine, resultData);
+        var result = new JsSet(_constructor, resultData);
         return result;
     }
 

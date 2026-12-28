@@ -254,7 +254,7 @@ public sealed partial class ArrayConstructor : Constructor
             // CreateAsyncFromSyncIterator, https://tc39.es/ecma262/#sec-createasyncfromsynciterator: the record around
             // the wrapper, whose [[NextMethod]] is the wrapper's own `next`.
             var syncIterator = asyncItems.GetIterator(_realm, GeneratorKind.Sync, usingSyncIterator!);
-            iterator = new IteratorInstance.ObjectIterator(new AsyncFromSyncIterator(_engine, syncIterator));
+            iterator = new IteratorInstance.ObjectIterator(new AsyncFromSyncIterator(_engine, _realm, syncIterator));
         }
 
         // If iteratorRecord is not undefined: If IsConstructor(C), let A be ? Construct(C), else ! ArrayCreate(0).
@@ -972,9 +972,8 @@ public sealed partial class ArrayConstructor : Constructor
 
         if (c.IsConstructor)
         {
-            var thisRealm = _engine.ExecutionContext.Realm;
             var realmC = GetFunctionRealm(c);
-            if (!ReferenceEquals(thisRealm, realmC))
+            if (!ReferenceEquals(_realm, realmC))
             {
                 if (ReferenceEquals(c, realmC.Intrinsics.Array))
                 {

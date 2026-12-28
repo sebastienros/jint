@@ -62,7 +62,7 @@ internal sealed partial class RegExpPrototype : Prototype
         ObjectPrototype objectPrototype) : base(engine, realm)
     {
         _defaultExec = Exec;
-        _execFunction = ClrFunction.CreateBuiltIn(engine, "exec", _defaultExec, 1, PropertyFlag.Configurable);
+        _execFunction = ClrFunction.CreateBuiltIn(engine, realm, "exec", _defaultExec, 1, PropertyFlag.Configurable);
         _constructor = constructor;
         _prototype = objectPrototype;
     }
@@ -2341,7 +2341,7 @@ internal sealed partial class RegExpPrototype : Prototype
     private static JsArray CreateEmptyPatternResult(JsRegExp R, string s, Realm thisRealm)
     {
         var engine = R.Engine;
-        var array = engine.Realm.Intrinsics.Array.ArrayCreate(1);
+        var array = thisRealm.Intrinsics.Array.ArrayCreate(1);
         DefineResultProperty(array, KeyIndex, JsNumber.PositiveZero);
         DefineResultProperty(array, KeyInput, s);
         DefineResultProperty(array, KeyGroups, Undefined);
@@ -2576,7 +2576,7 @@ internal sealed partial class RegExpPrototype : Prototype
     {
         var engine = rei.Engine;
         var actualGroupCount = groups.Length;
-        var array = engine.Realm.Intrinsics.Array.ArrayCreate((ulong) actualGroupCount);
+        var array = thisRealm.Intrinsics.Array.ArrayCreate((ulong) actualGroupCount);
         DefineResultProperty(array, KeyIndex, groups[0].Index);
         DefineResultProperty(array, KeyInput, s);
 
@@ -2635,7 +2635,7 @@ internal sealed partial class RegExpPrototype : Prototype
 
         if (hasIndices)
         {
-            var indicesArray = MakeMatchIndicesIndexPairArray(engine, s, indices!, groupNames, hasAnyGroupName);
+            var indicesArray = MakeMatchIndicesIndexPairArray(engine, thisRealm, s, indices!, groupNames, hasAnyGroupName);
             DefineResultProperty(array, KeyIndices, indicesArray);
         }
 
@@ -2684,7 +2684,7 @@ internal sealed partial class RegExpPrototype : Prototype
     {
         var engine = rei.Engine;
         var actualGroupCount = GetActualRegexGroupCount(rei, match);
-        var array = engine.Realm.Intrinsics.Array.ArrayCreate((ulong) actualGroupCount);
+        var array = thisRealm.Intrinsics.Array.ArrayCreate((ulong) actualGroupCount);
         DefineResultProperty(array, KeyIndex, match.Index);
         DefineResultProperty(array, KeyInput, s);
 
@@ -2756,7 +2756,7 @@ internal sealed partial class RegExpPrototype : Prototype
 
         if (hasIndices)
         {
-            var indicesArray = MakeMatchIndicesIndexPairArray(engine, s, indices!, groupNames, hasAnyGroupName);
+            var indicesArray = MakeMatchIndicesIndexPairArray(engine, thisRealm, s, indices!, groupNames, hasAnyGroupName);
             DefineResultProperty(array, KeyIndices, indicesArray);
         }
 
@@ -2801,13 +2801,14 @@ internal sealed partial class RegExpPrototype : Prototype
     /// </summary>
     private static JsArray MakeMatchIndicesIndexPairArray(
         Engine engine,
+        Realm realm,
         string s,
         List<JsNumber[]?> indices,
         List<string?>? groupNames,
         bool hasGroups)
     {
         var n = indices.Count;
-        var a = engine.Realm.Intrinsics.Array.Construct((uint) n);
+        var a = realm.Intrinsics.Array.Construct((uint) n);
         ObjectInstance? groups = null;
         if (hasGroups)
         {
@@ -2829,7 +2830,7 @@ internal sealed partial class RegExpPrototype : Prototype
             var matchIndices = indices[i];
 
             var matchIndexPair = matchIndices is not null
-                ? GetMatchIndexPair(engine, s, matchIndices)
+                ? GetMatchIndexPair(realm, matchIndices)
                 : Undefined;
 
             a.Push(matchIndexPair);
@@ -2848,9 +2849,9 @@ internal sealed partial class RegExpPrototype : Prototype
     /// <summary>
     /// https://tc39.es/ecma262/#sec-getmatchindexpair
     /// </summary>
-    private static JsValue GetMatchIndexPair(Engine engine, string s, JsNumber[] match)
+    private static JsValue GetMatchIndexPair(Realm realm, JsNumber[] match)
     {
-        return engine.Realm.Intrinsics.Array.CreateArrayFromList(match);
+        return realm.Intrinsics.Array.CreateArrayFromList(match);
     }
 
     // The helpers below describe a host-supplied Regex (the only kind that reaches the .NET lanes), whose groups

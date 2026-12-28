@@ -65,7 +65,7 @@ internal sealed partial class AsyncIteratorConstructor : Constructor
         var iterator = iteratorRecord.Instance;
 
         // 3. Let hasInstance be ? OrdinaryHasInstance(%AsyncIterator%, iteratorRecord.[[Iterator]]).
-        var hasInstance = _engine.Intrinsics.AsyncIterator.OrdinaryHasInstance(iterator);
+        var hasInstance = _realm.Intrinsics.AsyncIterator.OrdinaryHasInstance(iterator);
 
         // 4. If hasInstance is true, return iteratorRecord.[[Iterator]]. A CreateAsyncFromSyncIterator wrapper is one,
         //    through %AsyncFromSyncIteratorPrototype%.
@@ -76,7 +76,7 @@ internal sealed partial class AsyncIteratorConstructor : Constructor
 
         // 5-7. Let wrapper be OrdinaryObjectCreate(%WrapForValidAsyncIteratorPrototype%, « [[AsyncIterated]] »), set
         //      wrapper.[[AsyncIterated]] to iteratorRecord, and return wrapper.
-        return new WrapForValidAsyncIterator(_engine, iteratorRecord);
+        return new WrapForValidAsyncIterator(_engine, _realm, iteratorRecord);
     }
 
     /// <summary>
@@ -124,7 +124,7 @@ internal sealed partial class AsyncIteratorConstructor : Constructor
             // the wrapper's return can release its native state. The wrapper's own record reads its `next`, as
             // CreateAsyncFromSyncIterator's ! Get does.
             var syncIteratorRecord = obj.GetIterator(realm, GeneratorKind.Sync, syncIteratorMethod);
-            return new IteratorInstance.ObjectIterator(new AsyncFromSyncIterator(engine, syncIteratorRecord));
+            return new IteratorInstance.ObjectIterator(new AsyncFromSyncIterator(engine, realm, syncIteratorRecord));
         }
 
         return new IteratorInstance.ObjectIterator(obj);
@@ -138,10 +138,10 @@ internal sealed class WrapForValidAsyncIterator : ObjectInstance
 {
     internal readonly IteratorInstance.ObjectIterator Iterated;
 
-    public WrapForValidAsyncIterator(Engine engine, IteratorInstance.ObjectIterator iterated) : base(engine)
+    public WrapForValidAsyncIterator(Engine engine, Realm realm, IteratorInstance.ObjectIterator iterated) : base(engine)
     {
         Iterated = iterated;
-        _prototype = engine.Realm.Intrinsics.WrapForValidAsyncIteratorPrototype;
+        _prototype = realm.Intrinsics.WrapForValidAsyncIteratorPrototype;
     }
 }
 

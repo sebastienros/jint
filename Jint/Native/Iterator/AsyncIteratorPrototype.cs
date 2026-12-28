@@ -37,7 +37,7 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
     /// https://tc39.es/proposal-async-iterator-helpers/#sec-asynciteratorprototype.constructor
     /// </summary>
     [JsAccessor("constructor")]
-    private AsyncIteratorConstructor ConstructorGet(JsValue thisObject) => _engine.Intrinsics.AsyncIterator;
+    private AsyncIteratorConstructor ConstructorGet(JsValue thisObject) => _realm.Intrinsics.AsyncIterator;
 
     /// <summary>
     /// https://tc39.es/proposal-async-iterator-helpers/#sec-asynciteratorprototype.constructor
@@ -45,7 +45,7 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
     [JsAccessor("constructor", AccessorKind.Set)]
     private JsValue ConstructorSet(JsValue thisObject, JsValue value)
     {
-        SetterThatIgnoresPrototypeProperties(thisObject, _engine.Intrinsics.AsyncIterator.PrototypeObject, CommonProperties.Constructor, value);
+        SetterThatIgnoresPrototypeProperties(thisObject, _realm.Intrinsics.AsyncIterator.PrototypeObject, CommonProperties.Constructor, value);
         return Undefined;
     }
 
@@ -61,7 +61,7 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
     [JsSymbolAccessor("ToStringTag", AccessorKind.Set)]
     private JsValue ToStringTagSet(JsValue thisObject, JsValue value)
     {
-        SetterThatIgnoresPrototypeProperties(thisObject, _engine.Intrinsics.AsyncIterator.PrototypeObject, GlobalSymbolRegistry.ToStringTag, value);
+        SetterThatIgnoresPrototypeProperties(thisObject, _realm.Intrinsics.AsyncIterator.PrototypeObject, GlobalSymbolRegistry.ToStringTag, value);
         return Undefined;
     }
 
@@ -229,7 +229,7 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
         try
         {
             var result = iterated.CallNextMethod();
-            return (JsPromise) _engine.Realm.Intrinsics.Promise.PromiseResolve(result);
+            return (JsPromise) _realm.Intrinsics.Promise.PromiseResolve(result);
         }
         catch (Exception ex) when (ThrowCompletion.Is(ex))
         {
@@ -275,7 +275,7 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
                 var iterResult = args.At(0);
                 if (iterResult is not ObjectInstance iterResultObj)
                 {
-                    promiseCapability.Reject(_engine.Realm.Intrinsics.TypeError.Construct("Iterator result is not an object"));
+                    promiseCapability.Reject(_realm.Intrinsics.TypeError.Construct("Iterator result is not an object"));
                     return Undefined;
                 }
 
@@ -318,7 +318,7 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
         PromiseCapability promiseCapability,
         Action<JsValue> onResolved)
     {
-        var resultPromise = (JsPromise) _engine.Realm.Intrinsics.Promise.PromiseResolve(callbackResult);
+        var resultPromise = (JsPromise) _realm.Intrinsics.Promise.PromiseResolve(callbackResult);
 
         var onFulfilled = ClrFunction.CreateBuiltIn(_engine, "", (_, innerArgs) =>
         {
@@ -350,7 +350,7 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
     private JsValue AsyncDispose(JsValue thisObject)
     {
         var o = thisObject;
-        var promiseCapability = PromiseConstructor.NewPromiseCapability(_engine, _engine.Realm.Intrinsics.Promise);
+        var promiseCapability = PromiseConstructor.NewPromiseCapability(_engine, _realm.Intrinsics.Promise);
 
         ICallable? returnMethod;
         try
@@ -384,7 +384,7 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
             JsPromise resultWrapper;
             try
             {
-                resultWrapper = (JsPromise) _engine.Realm.Intrinsics.Promise.PromiseResolve(result);
+                resultWrapper = (JsPromise) _realm.Intrinsics.Promise.PromiseResolve(result);
             }
             catch (Exception ex) when (ThrowCompletion.Is(ex))
             {
@@ -405,35 +405,35 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
     private AsyncMapIterator Map(JsValue thisObject, JsValue mapperArg)
     {
         var o = ValidateThisAndGetCallable(thisObject, mapperArg, "map", out var mapper);
-        return new AsyncMapIterator(_engine, GetIteratorDirect(o), mapper);
+        return new AsyncMapIterator(_engine, _realm, GetIteratorDirect(o), mapper);
     }
 
     [JsFunction]
     private AsyncFilterIterator Filter(JsValue thisObject, JsValue predicateArg)
     {
         var o = ValidateThisAndGetCallable(thisObject, predicateArg, "filter", out var predicate);
-        return new AsyncFilterIterator(_engine, GetIteratorDirect(o), predicate);
+        return new AsyncFilterIterator(_engine, _realm, GetIteratorDirect(o), predicate);
     }
 
     [JsFunction]
     private AsyncTakeIterator Take(JsValue thisObject, JsValue limitArg)
     {
         var o = ValidateThisAndGetLimit(thisObject, limitArg, "take", out var limit);
-        return new AsyncTakeIterator(_engine, GetIteratorDirect(o), limit);
+        return new AsyncTakeIterator(_engine, _realm, GetIteratorDirect(o), limit);
     }
 
     [JsFunction]
     private AsyncDropIterator Drop(JsValue thisObject, JsValue limitArg)
     {
         var o = ValidateThisAndGetLimit(thisObject, limitArg, "drop", out var limit);
-        return new AsyncDropIterator(_engine, GetIteratorDirect(o), limit);
+        return new AsyncDropIterator(_engine, _realm, GetIteratorDirect(o), limit);
     }
 
     [JsFunction]
     private AsyncFlatMapIterator FlatMap(JsValue thisObject, JsValue mapperArg)
     {
         var o = ValidateThisAndGetCallable(thisObject, mapperArg, "flatMap", out var mapper);
-        return new AsyncFlatMapIterator(_engine, GetIteratorDirect(o), mapper);
+        return new AsyncFlatMapIterator(_engine, _realm, GetIteratorDirect(o), mapper);
     }
 
     // ---- Consuming methods (return promises) ----
@@ -443,7 +443,7 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
     {
         var o = ValidateThisAndGetCallable(thisObject, arguments.At(0), "reduce", out var reducer);
         var iterated = GetIteratorDirect(o);
-        var promiseCapability = PromiseConstructor.NewPromiseCapability(_engine, _engine.Realm.Intrinsics.Promise);
+        var promiseCapability = PromiseConstructor.NewPromiseCapability(_engine, _realm.Intrinsics.Promise);
         var hasInitialValue = arguments.Length >= 2;
         var accumulator = hasInitialValue ? arguments.At(1) : Undefined;
 
@@ -467,7 +467,7 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
             {
                 if (!capturedHasAccumulator)
                 {
-                    cap.Reject(_engine.Realm.Intrinsics.TypeError.Construct("Reduce of empty iterator with no initial value"));
+                    cap.Reject(_realm.Intrinsics.TypeError.Construct("Reduce of empty iterator with no initial value"));
                 }
                 else
                 {
@@ -512,7 +512,7 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
         }
 
         var iterated = GetIteratorDirect(o);
-        var promiseCapability = PromiseConstructor.NewPromiseCapability(_engine, _engine.Realm.Intrinsics.Promise);
+        var promiseCapability = PromiseConstructor.NewPromiseCapability(_engine, _realm.Intrinsics.Promise);
         var items = new List<JsValue>();
 
         AsyncCollectLoop(iterated, items, promiseCapability);
@@ -527,7 +527,7 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
         AsyncIterateLoop(iterated, promiseCapability,
             onDone: (_, cap) =>
             {
-                var array = new JsArray(_engine, items.ToArray());
+                var array = new JsArray(_realm.Intrinsics.Array, items.ToArray());
                 cap.Resolve(array);
             },
             onValue: (value, _, _) =>
@@ -564,7 +564,7 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
     {
         var o = ValidateThisAndGetCallable(thisObject, procedureArg, "forEach", out var procedure);
         var iterated = GetIteratorDirect(o);
-        var promiseCapability = PromiseConstructor.NewPromiseCapability(_engine, _engine.Realm.Intrinsics.Promise);
+        var promiseCapability = PromiseConstructor.NewPromiseCapability(_engine, _realm.Intrinsics.Promise);
 
         AsyncConsumeLoop(iterated, procedure, promiseCapability,
             onDone: cap => cap.Resolve(Undefined),
@@ -584,7 +584,7 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
     {
         var o = ValidateThisAndGetCallable(thisObject, predicateArg, "some", out var predicate);
         var iterated = GetIteratorDirect(o);
-        var promiseCapability = PromiseConstructor.NewPromiseCapability(_engine, _engine.Realm.Intrinsics.Promise);
+        var promiseCapability = PromiseConstructor.NewPromiseCapability(_engine, _realm.Intrinsics.Promise);
 
         AsyncConsumeLoop(iterated, predicate, promiseCapability,
             onDone: cap => cap.Resolve(JsBoolean.False),
@@ -609,7 +609,7 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
     {
         var o = ValidateThisAndGetCallable(thisObject, predicateArg, "every", out var predicate);
         var iterated = GetIteratorDirect(o);
-        var promiseCapability = PromiseConstructor.NewPromiseCapability(_engine, _engine.Realm.Intrinsics.Promise);
+        var promiseCapability = PromiseConstructor.NewPromiseCapability(_engine, _realm.Intrinsics.Promise);
 
         AsyncConsumeLoop(iterated, predicate, promiseCapability,
             onDone: cap => cap.Resolve(JsBoolean.True),
@@ -634,7 +634,7 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
     {
         var o = ValidateThisAndGetCallable(thisObject, predicateArg, "find", out var predicate);
         var iterated = GetIteratorDirect(o);
-        var promiseCapability = PromiseConstructor.NewPromiseCapability(_engine, _engine.Realm.Intrinsics.Promise);
+        var promiseCapability = PromiseConstructor.NewPromiseCapability(_engine, _realm.Intrinsics.Promise);
 
         AsyncConsumeLoop(iterated, predicate, promiseCapability,
             onDone: cap => cap.Resolve(Undefined),

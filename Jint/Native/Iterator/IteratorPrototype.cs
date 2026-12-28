@@ -395,7 +395,7 @@ internal partial class IteratorPrototype : Prototype
     /// https://tc39.es/ecma262/#sec-get-iterator.prototype.constructor
     /// </summary>
     [JsAccessor("constructor")]
-    private IteratorConstructor ConstructorGet(JsValue thisObject) => _engine.Intrinsics.Iterator;
+    private IteratorConstructor ConstructorGet(JsValue thisObject) => _realm.Intrinsics.Iterator;
 
     /// <summary>
     /// https://tc39.es/ecma262/#sec-set-iterator.prototype.constructor
@@ -403,7 +403,7 @@ internal partial class IteratorPrototype : Prototype
     [JsAccessor("constructor", AccessorKind.Set)]
     private JsValue ConstructorSet(JsValue thisObject, JsValue value)
     {
-        SetterThatIgnoresPrototypeProperties(thisObject, _engine.Intrinsics.IteratorPrototype, CommonProperties.Constructor, value);
+        SetterThatIgnoresPrototypeProperties(thisObject, _realm.Intrinsics.IteratorPrototype, CommonProperties.Constructor, value);
         return Undefined;
     }
 
@@ -421,7 +421,7 @@ internal partial class IteratorPrototype : Prototype
     [JsSymbolAccessor("ToStringTag", AccessorKind.Set)]
     private JsValue ToStringTagSet(JsValue thisObject, JsValue value)
     {
-        SetterThatIgnoresPrototypeProperties(thisObject, _engine.Intrinsics.IteratorPrototype, GlobalSymbolRegistry.ToStringTag, value);
+        SetterThatIgnoresPrototypeProperties(thisObject, _realm.Intrinsics.IteratorPrototype, GlobalSymbolRegistry.ToStringTag, value);
         return Undefined;
     }
 
@@ -483,7 +483,7 @@ internal partial class IteratorPrototype : Prototype
         var iterated = GetIteratorDirect(o);
 
         // Create and return map iterator
-        return new MapIterator(_engine, iterated, mapperCallable);
+        return new MapIterator(_engine, _realm, iterated, mapperCallable);
     }
 
     private static IteratorInstance.ObjectIterator GetIteratorDirect(ObjectInstance objectInstance) => new(objectInstance);
@@ -557,7 +557,7 @@ internal partial class IteratorPrototype : Prototype
         var iterated = GetIteratorDirect(o);
 
         // Create and return filter iterator
-        return new FilterIterator(_engine, iterated, predicateCallable);
+        return new FilterIterator(_engine, _realm, iterated, predicateCallable);
     }
 
     /// <summary>
@@ -623,7 +623,7 @@ internal partial class IteratorPrototype : Prototype
 
         // Create and return take iterator
         var lim = double.IsPositiveInfinity(integerLimit) ? long.MaxValue : (long) integerLimit;
-        return new TakeIterator(_engine, iterated, lim);
+        return new TakeIterator(_engine, _realm, iterated, lim);
     }
 
     /// <summary>
@@ -689,7 +689,7 @@ internal partial class IteratorPrototype : Prototype
 
         // Create and return drop iterator
         var lim = double.IsPositiveInfinity(integerLimit) ? long.MaxValue : (long) integerLimit;
-        return new DropIterator(_engine, iterated, lim);
+        return new DropIterator(_engine, _realm, iterated, lim);
     }
 
     /// <summary>
@@ -712,7 +712,7 @@ internal partial class IteratorPrototype : Prototype
         // 7. Set iterated to ? GetIteratorDirect(O).
         var iterated = GetIteratorDirect(o);
 
-        return new ChunksIterator(_engine, iterated, size);
+        return new ChunksIterator(_engine, _realm, iterated, size);
     }
 
     /// <summary>
@@ -764,7 +764,7 @@ internal partial class IteratorPrototype : Prototype
         // 9. Set iterated to ? GetIteratorDirect(O).
         var iterated = GetIteratorDirect(o);
 
-        return new WindowsIterator(_engine, iterated, size, allowPartial);
+        return new WindowsIterator(_engine, _realm, iterated, size, allowPartial);
     }
 
     /// <summary>
@@ -831,7 +831,7 @@ internal partial class IteratorPrototype : Prototype
         var iterated = GetIteratorDirect(o);
 
         // Create and return flatMap iterator
-        return new FlatMapIterator(_engine, iterated, mapperCallable);
+        return new FlatMapIterator(_engine, _realm, iterated, mapperCallable);
     }
 
     /// <summary>

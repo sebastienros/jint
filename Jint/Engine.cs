@@ -3209,7 +3209,7 @@ public sealed partial class Engine : IDisposable
             _prototype = Realm.Intrinsics.Promise.PrototypeObject
         };
 
-        var (resolve, reject) = promise.CreateResolvingFunctions();
+        var (resolve, reject) = promise.CreateResolvingFunctions(Realm);
 
         // The cycle this promise belongs to, read here on the engine thread. The settle below may run
         // arbitrarily later on a background thread, and stamping the job with the generation captured now

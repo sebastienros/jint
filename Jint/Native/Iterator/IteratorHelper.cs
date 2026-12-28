@@ -16,13 +16,17 @@ internal abstract class IteratorHelper : ObjectInstance
     protected int Counter;
     protected bool Exhausted;
 
-    protected IteratorHelper(Engine engine, IteratorInstance.ObjectIterator iterated) : base(engine)
+    /// <summary>The realm of the method that made this helper, which the arrays it yields belong to.</summary>
+    protected readonly Realm Realm;
+
+    protected IteratorHelper(Engine engine, Realm realm, IteratorInstance.ObjectIterator iterated) : base(engine)
     {
         Iterated = iterated;
+        Realm = realm;
         State = GeneratorState.SuspendedStart;
         Counter = 0;
         Exhausted = false;
-        _prototype = engine.Realm.Intrinsics.IteratorHelperPrototype;
+        _prototype = realm.Intrinsics.IteratorHelperPrototype;
     }
 
     /// <summary>
@@ -257,7 +261,7 @@ internal sealed class DropIterator : IteratorHelper
 {
     private long _remaining;
 
-    public DropIterator(Engine engine, IteratorInstance.ObjectIterator iterated, long limit) : base(engine, iterated)
+    public DropIterator(Engine engine, Realm realm, IteratorInstance.ObjectIterator iterated, long limit) : base(engine, realm, iterated)
     {
         _remaining = limit;
     }
@@ -295,7 +299,7 @@ internal sealed class TakeIterator : IteratorHelper
     private readonly long _limit;
     private long _taken;
 
-    public TakeIterator(Engine engine, IteratorInstance.ObjectIterator iterated, long limit) : base(engine, iterated)
+    public TakeIterator(Engine engine, Realm realm, IteratorInstance.ObjectIterator iterated, long limit) : base(engine, realm, iterated)
     {
         _limit = limit;
         _taken = 0;
@@ -331,7 +335,7 @@ internal sealed class FilterIterator : IteratorHelper
 {
     private readonly ICallable _predicate;
 
-    public FilterIterator(Engine engine, IteratorInstance.ObjectIterator iterated, ICallable predicate) : base(engine, iterated)
+    public FilterIterator(Engine engine, Realm realm, IteratorInstance.ObjectIterator iterated, ICallable predicate) : base(engine, realm, iterated)
     {
         _predicate = predicate;
     }
@@ -367,7 +371,7 @@ internal sealed class MapIterator : IteratorHelper
 {
     private readonly ICallable _mapper;
 
-    public MapIterator(Engine engine, IteratorInstance.ObjectIterator iterated, ICallable mapper) : base(engine, iterated)
+    public MapIterator(Engine engine, Realm realm, IteratorInstance.ObjectIterator iterated, ICallable mapper) : base(engine, realm, iterated)
     {
         _mapper = mapper;
     }
@@ -397,7 +401,7 @@ internal sealed class ChunksIterator : IteratorHelper
     private readonly List<JsValue> _buffer;
     private bool _underlyingDone;
 
-    public ChunksIterator(Engine engine, IteratorInstance.ObjectIterator iterated, uint chunkSize) : base(engine, iterated)
+    public ChunksIterator(Engine engine, Realm realm, IteratorInstance.ObjectIterator iterated, uint chunkSize) : base(engine, realm, iterated)
     {
         _chunkSize = chunkSize;
         // Deliberately not sized to chunkSize: it can be as large as 2**32 - 1, and the buffer only
@@ -442,7 +446,7 @@ internal sealed class ChunksIterator : IteratorHelper
 
     private JsArray TakeBufferAsArray()
     {
-        var array = _engine.Realm.Intrinsics.Array.ConstructFast(_buffer);
+        var array = Realm.Intrinsics.Array.ConstructFast(_buffer);
         _buffer.Clear();
         return array;
     }
@@ -459,7 +463,7 @@ internal sealed class WindowsIterator : IteratorHelper
     private readonly List<JsValue> _buffer;
     private bool _underlyingDone;
 
-    public WindowsIterator(Engine engine, IteratorInstance.ObjectIterator iterated, uint windowSize, bool allowPartial) : base(engine, iterated)
+    public WindowsIterator(Engine engine, Realm realm, IteratorInstance.ObjectIterator iterated, uint windowSize, bool allowPartial) : base(engine, realm, iterated)
     {
         _windowSize = windowSize;
         _allowPartial = allowPartial;
@@ -486,7 +490,7 @@ internal sealed class WindowsIterator : IteratorHelper
                 // full size - a buffer already at windowSize was yielded as a full window already.
                 if (_allowPartial && _buffer.Count > 0 && (uint) _buffer.Count < _windowSize)
                 {
-                    var partial = _engine.Realm.Intrinsics.Array.ConstructFast(_buffer);
+                    var partial = Realm.Intrinsics.Array.ConstructFast(_buffer);
                     _buffer.Clear();
                     return new StepResult(partial, false);
                 }
@@ -506,7 +510,7 @@ internal sealed class WindowsIterator : IteratorHelper
             if ((uint) _buffer.Count == _windowSize)
             {
                 // The buffer is retained for the next window, so the yielded array must be a copy.
-                return new StepResult(_engine.Realm.Intrinsics.Array.ConstructFast(_buffer), false);
+                return new StepResult(Realm.Intrinsics.Array.ConstructFast(_buffer), false);
             }
         }
     }
@@ -522,7 +526,7 @@ internal sealed class FlatMapIterator : IteratorHelper
     private IteratorInstance.ObjectIterator? _innerIterator;
     private bool _innerIteratorClosed;
 
-    public FlatMapIterator(Engine engine, IteratorInstance.ObjectIterator iterated, ICallable mapper) : base(engine, iterated)
+    public FlatMapIterator(Engine engine, Realm realm, IteratorInstance.ObjectIterator iterated, ICallable mapper) : base(engine, realm, iterated)
     {
         _mapper = mapper;
     }
@@ -638,14 +642,14 @@ internal sealed class ConcatIterator : ObjectInstance
         }
     }
 
-    public ConcatIterator(Engine engine, List<IterableRecord> iterables) : base(engine)
+    public ConcatIterator(Engine engine, Realm realm, List<IterableRecord> iterables) : base(engine)
     {
         _iterables = iterables;
         _currentIndex = 0;
         _currentIterator = null;
         _state = GeneratorState.SuspendedStart;
         _exhausted = false;
-        _prototype = engine.Realm.Intrinsics.IteratorHelperPrototype;
+        _prototype = realm.Intrinsics.IteratorHelperPrototype;
     }
 
     /// <summary>
@@ -803,6 +807,7 @@ internal sealed class ZipIterator : ObjectInstance
 
     public ZipIterator(
         Engine engine,
+        Realm realm,
         List<IteratorInstance.ObjectIterator> iters,
         ZipMode mode,
         IteratorInstance.ObjectIterator? paddingIterator,
@@ -816,7 +821,7 @@ internal sealed class ZipIterator : ObjectInstance
         _finishResults = finishResults;
         _state = GeneratorState.SuspendedStart;
         _exhausted = false;
-        _prototype = engine.Realm.Intrinsics.IteratorHelperPrototype;
+        _prototype = realm.Intrinsics.IteratorHelperPrototype;
     }
 
     public ObjectInstance Next()

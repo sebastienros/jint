@@ -135,6 +135,6 @@ internal sealed partial class PluralRulesConstructor : Constructor
             }
         }
 
-        return new JsArray(_engine, supported.ToArray());
+        return new JsArray(_realm.Intrinsics.Array, supported.ToArray());
     }
 }

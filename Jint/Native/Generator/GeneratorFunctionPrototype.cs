@@ -22,13 +22,14 @@ internal sealed partial class GeneratorFunctionPrototype : Prototype
 
     internal GeneratorFunctionPrototype(
         Engine engine,
+        Realm realm,
         GeneratorFunctionConstructor constructor,
         FunctionPrototype prototype,
-        IteratorPrototype iteratorPrototype) : base(engine, engine.Realm)
+        IteratorPrototype iteratorPrototype) : base(engine, realm)
     {
         _constructor = constructor;
         _prototype = prototype;
-        _prototypeObject = new GeneratorPrototype(engine, engine.Realm, this, iteratorPrototype);
+        _prototypeObject = new GeneratorPrototype(engine, realm, this, iteratorPrototype);
     }
 
     public GeneratorPrototype PrototypeObject => _prototypeObject;
