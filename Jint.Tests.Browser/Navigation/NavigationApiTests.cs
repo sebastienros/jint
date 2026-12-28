@@ -764,16 +764,10 @@ public sealed class NavigationApiTests
     [Test]
     public async Task InterceptionCancelsAnInFlightHostNavigationBeforeItCanReplaceTheDocument()
     {
-        using var release = new ManualResetEventSlim();
-        var requested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var slow = new ResponseHold();
         await using var fixture = await LoopbackPage.CreateAsync(server => server
             .MapHtml("/", "<p>Initial</p>")
-            .Map("/slow", _ =>
-            {
-                requested.TrySetResult();
-                release.Wait(TimeSpan.FromSeconds(30));
-                return LoopbackResponse.Html("<p>Slow</p>");
-            }));
+            .Map("/slow", _ => LoopbackResponse.Html("<p>Slow</p>").HeldBy(slow, headers: true)));
         await fixture.Page.NavigateAsync(fixture.Url("/"));
         await fixture.Page.EvaluateAsync(
             """
@@ -783,7 +777,7 @@ public sealed class NavigationApiTests
         var loading = fixture.Page.NavigateAsync(fixture.Url("/slow"));
         try
         {
-            await requested.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            await slow.Reached.WaitAsync(TestBudgets.WedgeCeiling);
             (await fixture.Page.EvaluateAndAwaitAsync<string>(
                 "navigation.navigate('/spa').finished.then(() => seen.join() + '|' + location.pathname)"))
                 .Should().Be("spa|/spa");
@@ -792,7 +786,7 @@ public sealed class NavigationApiTests
         }
         finally
         {
-            release.Set();
+            slow.Release();
         }
         (await fixture.Page.EvaluateAsync<string>("location.pathname")).Should().Be("/spa");
     }

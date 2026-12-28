@@ -456,8 +456,7 @@ public partial class PlaywrightCourseTests
     [TestCase(true)]
     public async Task PlaywrightClickCommitsTheParsedPostRedirectBeforeReturning(bool delegated)
     {
-        using var release = new ManualResetEventSlim();
-        var scriptRequested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gate = new ResponseHold();
         await using var lane = await ClientLane.OpenAsync(server =>
         {
             server.MapHtml("/admin-post/index.html", """
@@ -492,12 +491,7 @@ public partial class PlaywrightCourseTests
                 <!doctype html><html><head><script src="/parse-gate.js"></script></head>
                 <body><div class="message-success">Settings saved</div></body></html>
                 """);
-            server.Map("/parse-gate.js", _ =>
-            {
-                scriptRequested.TrySetResult();
-                release.Wait(TimeSpan.FromSeconds(30));
-                return LoopbackResponse.Script("");
-            });
+            server.Map("/parse-gate.js", _ => LoopbackResponse.Script("").HeldBy(gate, headers: true));
         });
         var page = await lane.NewPageAsync("admin-post");
         if (!delegated)
@@ -508,14 +502,14 @@ public partial class PlaywrightCourseTests
         var clicking = page.Locator(delegated ? "#enable" : ".save").ClickAsync();
         try
         {
-            await scriptRequested.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            await gate.Reached.WaitAsync(TestBudgets.WedgeCeiling);
             (await page.EvaluateAsync<string>("() => document.readyState")).Should().Be("loading");
             clicking.IsCompleted.Should().BeFalse(
                 "the redirected bytes arrived, but the parser has not committed an observable document");
         }
         finally
         {
-            release.Set();
+            gate.Release();
         }
 
         await clicking;

@@ -197,15 +197,12 @@ public class StyleSheetLoadingTests
     [Test]
     public async Task AStyleSheetLoadDuringAParserNetworkWaitSeesTheInstalledSheet()
     {
-        using var ready = new ManualResetEventSlim();
+        // The event of the style sheet releases the script, so it has to run while the parser waits.
+        var hold = new ResponseHold();
         await using var loopback = await LoopbackPage.CreateAsync(
             server => server
                 .Map("/site.css", _ => LoopbackResponse.Css("body { font-size: 33px; }"))
-                .Map("/probe.js", _ =>
-                {
-                    ready.Wait(Timeout).Should().BeTrue("the stylesheet event must run while the parser waits");
-                    return LoopbackResponse.Script("window.probe = window.rules;");
-                })
+                .Map("/probe.js", _ => LoopbackResponse.Script("window.probe = window.rules;").HeldBy(hold, headers: true))
                 .MapHtml("/", """
                     <!doctype html><html><head>
                     <link rel="stylesheet" href="/site.css" onload="window.rules = this.sheet.cssRules.length; __ready()">
@@ -213,7 +210,7 @@ public class StyleSheetLoadingTests
                     </head><body></body></html>
                     """),
             configureBrowser: options => options.ConfigureEngine(engineOptions =>
-                engineOptions.Configure(engine => engine.SetValue("__ready", () => ready.Set()))));
+                engineOptions.Configure(engine => engine.SetValue("__ready", hold.Release))));
 
         await loopback.Page.NavigateAsync(loopback.Url("/"));
 
