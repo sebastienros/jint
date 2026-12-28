@@ -80,9 +80,9 @@ internal sealed class GeneratedMemberAccessor : ReflectionAccessor
         {
             value = getter(target);
         }
-        catch (Exception exception)
+        catch (Exception exception) when (HostException.MayReachScript(engine, exception))
         {
-            ThrowMeaningful(engine, exception);
+            HostException.EndCall(engine, exception);
         }
 
         return true;
@@ -110,14 +110,14 @@ internal sealed class GeneratedMemberAccessor : ReflectionAccessor
         {
             return setter(target, value);
         }
-        catch (Exception exception)
+        catch (Exception exception) when (HostException.MayReachScript(engine, exception))
         {
-            ThrowMeaningful(engine, exception);
-            return false; // unreachable, ThrowMeaningful does not return
+            HostException.EndCall(engine, exception);
+            return false; // unreachable, EndCall does not return
         }
     }
 
-    protected override object? DoGetValue(object target, string memberName)
+    protected override object? DoGetValue(Engine engine, object target, string memberName)
     {
         var getter = _rawGetter;
         if (getter is null)
@@ -129,7 +129,7 @@ internal sealed class GeneratedMemberAccessor : ReflectionAccessor
         {
             return getter(target);
         }
-        catch (Exception exception) when (exception is not TargetInvocationException)
+        catch (Exception exception) when (HostException.NeedsWrapper(engine, exception))
         {
             // reflection wraps whatever the member throws, a direct call rethrows it as-is: normalize so the
             // callers' TargetInvocationException handling stays identical
@@ -137,7 +137,7 @@ internal sealed class GeneratedMemberAccessor : ReflectionAccessor
         }
     }
 
-    protected override void DoSetValue(object target, string memberName, object? value)
+    protected override void DoSetValue(Engine engine, object target, string memberName, object? value)
     {
         var setter = _rawSetter;
         if (setter is null)
@@ -159,7 +159,7 @@ internal sealed class GeneratedMemberAccessor : ReflectionAccessor
         {
             setter(target, value);
         }
-        catch (Exception exception) when (exception is not TargetInvocationException)
+        catch (Exception exception) when (HostException.NeedsWrapper(engine, exception))
         {
             throw new TargetInvocationException(exception);
         }
@@ -213,14 +213,5 @@ internal sealed class GeneratedMemberAccessor : ReflectionAccessor
 
         _unclaimedAsTargetBy = filter;
         return false;
-    }
-
-    [DoesNotReturn]
-    private static void ThrowMeaningful(Engine engine, Exception exception)
-    {
-        engine.CheckAmortizedConstraintsAtHostBoundary();
-        var normalized = exception as TargetInvocationException ?? new TargetInvocationException(exception);
-        Throw.MeaningfulException(engine, normalized);
-        throw normalized; // unreachable, MeaningfulException does not return
     }
 }

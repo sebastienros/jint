@@ -117,15 +117,17 @@ internal abstract class JsStream : ObjectInstance
     internal void Start(Func<JsValue> startAlgorithm, Action<JsValue> onFulfilled, Action<JsValue> onRejected)
     {
         var wait = BeginWait();
-        JsPromise promise;
+        JsPromise? promise = null;
         try
         {
             promise = StreamPromises.ResolvedWith(Engine, Realm, startAlgorithm());
         }
-        catch
+        finally
         {
-            EndWait();
-            throw;
+            if (promise is null)
+            {
+                EndWait();
+            }
         }
 
         EndWaitUpon(wait, promise, onFulfilled, onRejected);

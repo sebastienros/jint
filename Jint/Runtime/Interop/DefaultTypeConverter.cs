@@ -449,33 +449,33 @@ public class DefaultTypeConverter : ClrTypeConverter
             var constructorParameters = Array.Empty<object>();
 
             // reference types - return null if no valid constructor is found
+            ConstructorInfo? constructor = null;
             if (!type.IsValueType)
             {
-                var found = false;
-                foreach (var constructor in constructors)
+                foreach (var candidate in constructors)
                 {
-                    if (constructor.GetParameters().Length == 0 && constructor.IsPublic)
+                    if (candidate.GetParameters().Length == 0 && candidate.IsPublic)
                     {
-                        found = true;
+                        constructor = candidate;
                         break;
                     }
                 }
 
-                if (!found)
+                if (constructor is null)
                 {
-                    foreach (var constructor in constructors)
+                    foreach (var candidate in constructors)
                     {
-                        var parameterInfos = constructor.GetParameters();
-                        if (Array.TrueForAll(parameterInfos, static p => p.IsOptional) && constructor.IsPublic)
+                        var parameterInfos = candidate.GetParameters();
+                        if (Array.TrueForAll(parameterInfos, static p => p.IsOptional) && candidate.IsPublic)
                         {
                             constructorParameters = new object[parameterInfos.Length];
-                            found = true;
+                            constructor = candidate;
                             break;
                         }
                     }
                 }
 
-                if (!found)
+                if (constructor is null)
                 {
                     problemMessage = $"No valid constructors found for type {type}";
                     return false;
@@ -485,11 +485,14 @@ public class DefaultTypeConverter : ClrTypeConverter
             object obj;
             try
             {
-                obj = Activator.CreateInstance(type, constructorParameters)!;
+                // a value type that gets here has no constructor, so no code of the host runs for it
+                obj = constructor is null
+                    ? Activator.CreateInstance(type)!
+                    : HostException.Invoke(_engine, constructor, target: null, constructorParameters)!;
             }
             catch (TargetInvocationException exception)
             {
-                Throw.MeaningfulException(_engine, exception);
+                HostException.EndCall(_engine, exception);
                 return false;
             }
 
@@ -509,7 +512,7 @@ public class DefaultTypeConverter : ClrTypeConverter
                     }
                 }
 
-                var keys = (IEnumerable<string>) typeDescriptor.KeysAccessor.GetValue(value)!;
+                var keys = (IEnumerable<string>) HostException.InvokeEntryMember(typeDescriptor.KeysAccessor.GetMethod!, value)!;
                 foreach (var key in keys)
                 {
                     if (typeDescriptor.TryGetDictionaryValue(value, key, out var sourceVal))
@@ -593,14 +596,14 @@ public class DefaultTypeConverter : ClrTypeConverter
 
                         try
                         {
-                            member.SetValue(target, output);
+                            member.SetValue(converter._engine, target, output);
                         }
                         catch (TargetInvocationException exception)
                         {
                             // The setter threw, which is an exception of the host like one of a method it exposes. It
                             // ends the call although scoring may be what asks: another overload would take the object
                             // too, as names it does not know are ignored, and hide the exception from the host.
-                            Throw.MeaningfulException(converter._engine, exception);
+                            HostException.EndCall(converter._engine, exception);
                         }
                     }
 
@@ -618,7 +621,7 @@ public class DefaultTypeConverter : ClrTypeConverter
         // ChangeType itself.
         if (!propagateException && InteropHelper.ChangeTypeMustFail(value, type, formatProvider))
         {
-            if (TryCastWithOperators(value, type, valueType, out var cast))
+            if (TryCastWithOperators(_engine, value, type, valueType, out var cast))
             {
                 converted = cast;
                 return true;
@@ -628,33 +631,31 @@ public class DefaultTypeConverter : ClrTypeConverter
             return false;
         }
 
+        Exception refusal;
         try
         {
             converted = System.Convert.ChangeType(value, type, formatProvider);
             return true;
         }
-        catch (Exception e)
+        catch (Exception e) when (!Throw.MustPropagateHostException(e))
         {
-            if (Throw.MustPropagateHostException(e))
-            {
-                throw;
-            }
-
-            // check if we can do a cast with operator overloading
-            if (TryCastWithOperators(value, type, valueType, out var invoke))
-            {
-                converted = invoke;
-                return true;
-            }
-
-            if (propagateException)
-            {
-                ThrowRefusal(e);
-            }
-
-            problemMessage = e.Message;
-            return false;
+            refusal = e;
         }
+
+        // check if we can do a cast with operator overloading; outside the handler, because the operator may call script
+        if (TryCastWithOperators(_engine, value, type, valueType, out var invoke))
+        {
+            converted = invoke;
+            return true;
+        }
+
+        if (propagateException)
+        {
+            ThrowRefusal(refusal);
+        }
+
+        problemMessage = refusal.Message;
+        return false;
     }
 
     /// <summary>
@@ -912,7 +913,7 @@ public class DefaultTypeConverter : ClrTypeConverter
         return taskFromResultInfo.MakeGenericMethod(target);
     }
 
-    private static bool TryCastWithOperators(object value, Type type, Type valueType, [NotNullWhen(true)] out object? converted)
+    private static bool TryCastWithOperators(Engine engine, object value, Type type, Type valueType, [NotNullWhen(true)] out object? converted)
     {
         var key = new TypeConversionKey(valueType, type);
 
@@ -941,22 +942,8 @@ public class DefaultTypeConverter : ClrTypeConverter
 
         var castOperator = _knownCastOperators.GetOrAdd(key, CreateValueFactory);
 
-        if (castOperator != null)
-        {
-            try
-            {
-                converted = castOperator.Invoke(null, [value]);
-                return converted is not null;
-            }
-            catch
-            {
-                converted = null;
-                return false;
-            }
-        }
-
-        converted = null;
-        return false;
+        converted = castOperator is null ? null : HostException.InvokeOrNull(engine, castOperator, target: null, [value]);
+        return converted is not null;
     }
 
 }

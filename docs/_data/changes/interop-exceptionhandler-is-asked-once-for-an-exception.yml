@@ -1,0 +1,8 @@
+page: clr
+kind: change
+title: "`Interop.ExceptionHandler` is asked once for an exception that it refuses"
+v4: "Every host function that the exception passed on its way out asked the handler again."
+v5: "The first answer holds until the exception has reached the host."
+todo: "Expect fewer calls if your handler counts or logs exceptions."
+also: "the next 4.x"
+refs: [5243]

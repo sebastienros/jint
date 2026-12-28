@@ -446,15 +446,14 @@ internal sealed class FunctionEnvironment : DeclarativeEnvironment
                 value[0] = !iterator.Done && iterator.TryIteratorStepValue(out var stepped) ? stepped : Undefined;
                 SetFunctionParameter(context, element, value, 0, initiallyEmpty);
             }
+
+            iterator.CloseIfNotDone(CompletionType.Normal);
         }
-        catch
+        finally
         {
             // A step that threw left the record done, and is not closed.
             iterator.CloseIfNotDone(CompletionType.Throw);
-            throw;
         }
-
-        iterator.CloseIfNotDone(CompletionType.Normal);
     }
 
     private void BindRestElement(EvaluationContext context, RestElement restElement, JsArray rest, bool initiallyEmpty)

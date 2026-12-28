@@ -29,6 +29,15 @@ Governs `Jint/Runtime/Interop/`. The generator project and its package are in
 - **Dispose a CLR enumerator exactly once: on early exit, at the end, and when a step throws.** `ObjectWrapper.EnumerableIterator` is
   the model.
 
+### Exceptions of the host
+
+- **A `catch` around a call into the host has the filter `HostException.MayReachScript`, and ends the call with
+  `HostException.EndCall`.** A limit, or an exception that the host keeps for itself, then passes the call untouched. Caught and thrown
+  again at every level, it [overflows the stack](../../Constraints/AGENTS.md#the-native-stack) on its way out of a deep recursion.
+- **Call through reflection with `HostException.Invoke`, or `InvokeEntryMember` for a dictionary or a collection**, because
+  `MethodBase.Invoke`, `PropertyInfo.GetValue` and `Activator` wrap every exception at every level. On the .NET Framework nothing
+  prevents that.
+
 ### Choosing an overload
 
 - **Only a negative score rejects a candidate.** A rule that is unsure asks the installed converter. Scoring reads only the first

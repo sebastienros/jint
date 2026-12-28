@@ -108,31 +108,21 @@ public sealed partial class ArrayConstructor : Constructor
         try
         {
             long index = -1;
-            try
+            while (iterator.TryIteratorStepValue(out var jsValue))
             {
-                while (iterator.TryIteratorStepValue(out var jsValue))
+                index++;
+
+                if ((uint) builder.Length >= maxLength)
                 {
-                    index++;
-
-                    if ((uint) builder.Length >= maxLength)
-                    {
-                        ArrayInstance.ThrowMaximumArraySizeReachedException(_engine, (ulong) builder.Length + 1);
-                    }
-
-                    if (callable is not null)
-                    {
-                        jsValue = invoker.Call(thisArg, jsValue, index);
-                    }
-
-                    builder.Add(jsValue);
+                    ArrayInstance.ThrowMaximumArraySizeReachedException(_engine, (ulong) builder.Length + 1);
                 }
-            }
-            catch
-            {
-                // Only the mapper is the caller's own abrupt completion; a failure inside the step
-                // has set the record's [[Done]] and must propagate unclosed (IteratorStepValue).
-                iterator.CloseIfNotDone(CompletionType.Throw);
-                throw;
+
+                if (callable is not null)
+                {
+                    jsValue = invoker.Call(thisArg, jsValue, index);
+                }
+
+                builder.Add(jsValue);
             }
 
             return ConstructFromBuilder(ref builder);
@@ -141,6 +131,10 @@ public sealed partial class ArrayConstructor : Constructor
         {
             builder.Dispose();
             invoker.Return();
+
+            // Only the mapper is the caller's own abrupt completion; a failure inside the step
+            // has set the record's [[Done]] and must propagate unclosed (IteratorStepValue).
+            iterator.CloseIfNotDone(CompletionType.Throw);
         }
     }
 

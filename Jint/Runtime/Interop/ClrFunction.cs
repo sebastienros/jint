@@ -107,9 +107,10 @@ public sealed class ClrFunction : Function, IEquatable<ClrFunction>
         }
         catch (Exception e) when (e is not JavaScriptException
                                   && !(_isBuiltIn && ThrowCompletion.Is(e))
-                                  && !Throw.MustPropagateHostException(e))
+                                  && HostException.MayReachScript(_engine, e))
         {
-            return TranslateClrException(_engine, e);
+            Throw.FromHost(_engine, e);
+            return Undefined;
         }
     }
 

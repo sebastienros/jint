@@ -44,6 +44,10 @@ Use `options.CatchClrExceptions()` when every CLR exception should be converted.
 statement, and recursion-limit exceptions always remain host control flow, also a `TimeoutException` or
 `OperationCanceledException` that your own method throws.
 
+An exception from a string indexer that hides a property, a conversion operator, or an `IConvertible` while Jint chooses
+an overload only means that there is no value. A limit or a cancellation of the engine still reaches the host from there,
+and so do a `PlatformNotSupportedException`, a `RegexMatchTimeoutException` and an `OutOfMemoryException`.
+
 Script-visible messages are redacted by default. A JavaScript error, such as the `TypeError` of a failed
 `TypeConverter.ToNumber`, keeps its kind. The original CLR exception remains host-only and can be recovered:
 

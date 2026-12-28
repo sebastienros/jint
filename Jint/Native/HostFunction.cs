@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
+using Jint.Runtime.Interop;
 
 namespace Jint.Native;
 
@@ -128,9 +129,10 @@ public abstract class HostFunction : Function.Function
         {
             return Invoke(thisObject, arguments);
         }
-        catch (Exception e) when (e is not JavaScriptException && !Throw.MustPropagateHostException(e))
+        catch (Exception e) when (e is not JavaScriptException && HostException.MayReachScript(_engine, e))
         {
-            return TranslateClrException(_engine, e);
+            Throw.FromHost(_engine, e);
+            return Undefined;
         }
     }
 

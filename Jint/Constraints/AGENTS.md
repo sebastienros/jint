@@ -61,6 +61,7 @@ A stack overflow ends the process. No `catch` sees it, and a test run dies inste
   | The recursion is in | Probe |
   | --- | --- |
   | a `Function` that runs or forwards to other code | at the top of `Call` |
+  | a generator, or a built-in iterator over another one | at the top of `next`, `return` and `throw` |
   | a walk over objects | where it hands over to another object |
   | a walk over the syntax tree | with `SyntaxNesting.Enter` |
 
@@ -74,12 +75,11 @@ A stack overflow ends the process. No `catch` sees it, and a test run dies inste
 - **The second probe on an accessor read stays.** Removing it was measured and gained nothing
   ([#4013](https://github.com/sebastienros/jint/issues/4013)).
 - **Do not throw from inside a `catch` on a recursive path**, also not with `throw;`. The frames below stay until the handler ends,
-  so the error overflows the stack on its way up. Clean up in a `finally`. When that has to know the exception, `Interruption.Note` is
-  the filter that tells it.
+  so the error overflows the stack on its way up. Clean up in a `finally`, with a flag for whether the steps completed. When that has
+  to know the exception, `Interruption.Note` is the filter that tells it.
 - **What a filter noted need not happen.** It runs before the `finally` blocks further in, and one of a host function can replace the
   exception with an error that script catches. So a filter changes nothing but a local, and every way out of the `try` without an
-  exception clears that again, a `return` too. Add a case to `HostReplacedInterruptionTests`, and see it fail without that line. The
-  `LeavingOnException` filters of `for-of` and of the patterns still change more than a local.
+  exception clears that again, a `return` too. Add a case to `HostReplacedInterruptionTests`, and see it fail without that line.
 - **Record an exception and throw it after the handler only where few levels do it**, as `WrappedFunction.Call` does. Each level copies
   the stack trace, which took 1 GB at 1,000 levels. `HostInterruptionStackTests` measures stack and memory; add your recursion.
 

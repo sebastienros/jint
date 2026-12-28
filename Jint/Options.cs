@@ -1143,6 +1143,10 @@ public sealed partial class Options
         /// to the CLR host and interrupt the script execution. If handler returns true these exceptions are converted
         /// to JS errors that can be caught by the script.
         /// </summary>
+        /// <remarks>
+        /// An exception that the handler leaves to the host passes every host function further out as it is, without asking
+        /// the handler again.
+        /// </remarks>
         public ExceptionHandlerDelegate ExceptionHandler { get; set { ThrowIfReadOnly(); field = value; } } = _defaultExceptionHandler;
 
         /// <summary>

@@ -248,7 +248,7 @@ internal sealed class VerifyingClrTypeConverter : ClrTypeConverter
             stockConverted = _stock.TryConvert(value, type, formatProvider, out stockResult);
             return true;
         }
-        catch (Exception)
+        catch (Exception e) when (!Throw.MustPropagateHostException(e))
         {
             stockConverted = false;
             stockResult = null;

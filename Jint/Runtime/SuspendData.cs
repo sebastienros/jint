@@ -30,8 +30,7 @@ internal abstract class SuspendData
 /// static code with no handler of their own. That is safe because the dictionary belongs to one suspendable, and
 /// one frame cannot be inside the same pattern twice at once. Only the resumable lane of
 /// <see cref="Interpreter.Expressions.DestructuringPatternAssignmentExpression"/> parks one, at the moment the
-/// pattern suspends, and it reads one back only while the frame is resuming. A resume that completes the pattern,
-/// or leaves it with an exception, removes the entry.
+/// pattern suspends, and it takes one back only while the frame is resuming.
 /// </para>
 /// <para>
 /// <see cref="SuspendData.Iterator"/> is an array pattern's iterator record.

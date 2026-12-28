@@ -173,10 +173,9 @@ internal sealed partial class AbortSignalConstructor : Constructor
                 result.Add(signal);
             }
         }
-        catch
+        finally
         {
             iterator.CloseIfNotDone(CompletionType.Throw);
-            throw;
         }
 
         return result;

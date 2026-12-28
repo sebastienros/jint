@@ -39,6 +39,9 @@ internal sealed partial class IteratorHelperPrototype : Prototype
     [JsFunction]
     private JsValue Next(JsValue thisObject)
     {
+        // Helpers can be chained to any depth, and the method this calls may be that of another one.
+        _engine._stackGuard.EnsureNativeStackHeadroom();
+
         // 1. Return ? GeneratorResume(this value, undefined, "Iterator Helper").
         if (thisObject is IteratorHelper helper)
         {
@@ -65,6 +68,9 @@ internal sealed partial class IteratorHelperPrototype : Prototype
     [JsFunction]
     private JsValue Return(JsValue thisObject)
     {
+        // Helpers can be chained to any depth, and the method this calls may be that of another one.
+        _engine._stackGuard.EnsureNativeStackHeadroom();
+
         // 1. Let O be this value.
         // 2. Perform ? RequireInternalSlot(O, [[UnderlyingIterator]]).
         if (thisObject is IteratorHelper helper)

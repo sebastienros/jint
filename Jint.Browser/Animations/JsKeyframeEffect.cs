@@ -193,12 +193,11 @@ internal sealed class JsKeyframeEffect : JsAnimationEffect
                         frames.Add(frame);
                     }
                 }
-                catch
+                finally
                 {
                     // A keyframe whose conversion threw closes the iterator, as a WebIDL sequence's element does; a step
                     // that threw left the record done (sebastienros/jint#4431).
                     iterator.CloseIfNotDone(CompletionType.Throw);
-                    throw;
                 }
             }
             else
