@@ -1,4 +1,4 @@
 page: language
 kind: fix
-title: "A Map, Set or typed array iterator belongs to the realm of its method"
+title: "Map, Set and typed array iterators belong to their method's realm"
 refs: [5236]
