@@ -1407,30 +1407,6 @@ internal static class WptBrowserExclusions
         new("css/geometry/structured-serialization.html", "* clone:*", WptDivergence.NeedsTriage),
     ];
 
-    // ---------------------------------------------------------------- the form suite: the case of an autofill field name
-    private static readonly WptExclusion[] _theFormSuiteTheCaseOfAnAutofillFieldName =
-    [
-        // The file writes each field name in upper case on an <input> and expects it back in lower case. HTML's
-        // autofill processing model lets the IDL value "have the same value as field", which is the token as the page
-        // wrote it, and BrowserAutocomplete does that on purpose. Nobody has decided which of the two to follow, so
-        // these rows are open rather than settled: "on" and "off" pass, because their steps name the literal.
-        new("html/semantics/forms/the-form-element/form-autocomplete.html", "*-* is an allowed autocomplete field name", WptDivergence.NeedsTriage),
-        new("html/semantics/forms/the-form-element/form-autocomplete.html", "name is an allowed autocomplete field name", WptDivergence.NeedsTriage),
-        new("html/semantics/forms/the-form-element/form-autocomplete.html", "nickname is an allowed autocomplete field name", WptDivergence.NeedsTriage),
-        new("html/semantics/forms/the-form-element/form-autocomplete.html", "username is an allowed autocomplete field name", WptDivergence.NeedsTriage),
-        new("html/semantics/forms/the-form-element/form-autocomplete.html", "organization is an allowed autocomplete field name", WptDivergence.NeedsTriage),
-        new("html/semantics/forms/the-form-element/form-autocomplete.html", "country is an allowed autocomplete field name", WptDivergence.NeedsTriage),
-        new("html/semantics/forms/the-form-element/form-autocomplete.html", "language is an allowed autocomplete field name", WptDivergence.NeedsTriage),
-        new("html/semantics/forms/the-form-element/form-autocomplete.html", "bday is an allowed autocomplete field name", WptDivergence.NeedsTriage),
-        new("html/semantics/forms/the-form-element/form-autocomplete.html", "sex is an allowed autocomplete field name", WptDivergence.NeedsTriage),
-        new("html/semantics/forms/the-form-element/form-autocomplete.html", "url is an allowed autocomplete field name", WptDivergence.NeedsTriage),
-        new("html/semantics/forms/the-form-element/form-autocomplete.html", "photo is an allowed autocomplete field name", WptDivergence.NeedsTriage),
-        new("html/semantics/forms/the-form-element/form-autocomplete.html", "tel is an allowed autocomplete field name", WptDivergence.NeedsTriage),
-        new("html/semantics/forms/the-form-element/form-autocomplete.html", "email is an allowed autocomplete field name", WptDivergence.NeedsTriage),
-        new("html/semantics/forms/the-form-element/form-autocomplete.html", "impp is an allowed autocomplete field name", WptDivergence.NeedsTriage),
-        new("html/semantics/forms/the-form-element/form-autocomplete.html", "webauthn is an allowed autocomplete field name", WptDivergence.NeedsTriage),
-    ];
-
     /// <summary>The causes this corpus found, each one the exclusions that are it.</summary>
     /// <remarks>
     /// A cause was a comment until it became a value a run could count. Its unique name is the hidden key
@@ -1459,7 +1435,6 @@ internal static class WptBrowserExclusions
         new("domparsing: parsererror is not the document element", _domParsingParserErrorIsNotTheDocumentElement),
         new("domparsing: DOMParser, XMLSerializer and fragment parsing", _domParsingDomParserXmlSerializerAndFragmentParsing),
         new("css/geometry: calc() transforms, DOMRectList and structured clone", _cssGeometryCalcTransformsDomRectListAndStructuredClone),
-        new("the form suite: the case of an autofill field name", _theFormSuiteTheCaseOfAnAutofillFieldName),
     ];
 
     /// <summary>
