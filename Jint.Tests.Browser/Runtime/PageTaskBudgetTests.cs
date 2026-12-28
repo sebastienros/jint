@@ -521,14 +521,10 @@ public sealed class PageTaskBudgetTests
     [TestCase("turn")]
     public async Task TasksThatRunWhileTheParserWaitsHaveTheEntryLimitsToThemselves(string limit)
     {
-        using var ran = new ManualResetEventSlim();
+        var hold = new ResponseHold();
         await using var fixture = await LoopbackPage.CreateAsync(
             server => server
-                .Map("/slow.js", _ =>
-                {
-                    ran.Wait(TimeSpan.FromSeconds(10));
-                    return LoopbackResponse.Bytes("globalThis.completedBeforeTheScript = completed;", "text/javascript");
-                })
+                .Map("/slow.js", _ => LoopbackResponse.Script("globalThis.completedBeforeTheScript = completed;").HeldBy(hold, headers: true))
                 .MapHtml(
                     "/index.html",
                     $$"""
@@ -541,7 +537,7 @@ public sealed class PageTaskBudgetTests
                       """),
             configureContext: static context => context.BlockPrivateNetwork = false,
             configureBrowser: options => EntryLimits(limit, options)
-                .ConfigureEngine(o => o.Configure(engine => engine.SetValue("allRan", new Action(ran.Set)))));
+                .ConfigureEngine(o => o.Configure(engine => engine.SetValue("allRan", new Action(hold.Release)))));
 
         await fixture.Page.NavigateAsync(fixture.Url("/index.html"));
 

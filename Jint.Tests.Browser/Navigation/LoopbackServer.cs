@@ -253,12 +253,20 @@ internal sealed class LoopbackServer : IDisposable
         head.Append("Content-Length: ").Append(body.Length.ToString(CultureInfo.InvariantCulture)).Append("\r\n");
         head.Append("Connection: close\r\n\r\n");
 
-        await stream.WriteAsync(Encoding.ASCII.GetBytes(head.ToString()), token).ConfigureAwait(false);
-        if (response.Hold is { } hold)
+        if (response is { Hold: { } answer, HoldsHeaders: true })
         {
-            await stream.WriteAsync(body.AsMemory(0, response.SentBeforeHold), token).ConfigureAwait(false);
+            await answer.WaitAsync(path, token).ConfigureAwait(false);
+        }
+
+        await stream.WriteAsync(Encoding.ASCII.GetBytes(head.ToString()), token).ConfigureAwait(false);
+
+        var sent = 0;
+        if (response is { Hold: { } rest, HoldsHeaders: false })
+        {
+            sent = response.SentBeforeHold;
+            await stream.WriteAsync(body.AsMemory(0, sent), token).ConfigureAwait(false);
             await stream.FlushAsync(token).ConfigureAwait(false);
-            await hold.WaitAsync(path, token).ConfigureAwait(false);
+            await rest.WaitAsync(path, token).ConfigureAwait(false);
         }
 
         if (response is { Hold: null, WriteBodyAsync: { } writeBody })
@@ -267,7 +275,7 @@ internal sealed class LoopbackServer : IDisposable
         }
         else
         {
-            await stream.WriteAsync(body.AsMemory(response.SentBeforeHold), token).ConfigureAwait(false);
+            await stream.WriteAsync(body.AsMemory(sent), token).ConfigureAwait(false);
         }
         await stream.FlushAsync(token).ConfigureAwait(false);
     }
@@ -303,8 +311,11 @@ internal sealed class LoopbackResponse
     /// <summary>Writes the declared body in chunks instead of one write. A new test uses <see cref="HeldBy"/> instead.</summary>
     internal Func<Stream, CancellationToken, Task>? WriteBodyAsync { get; init; }
 
-    /// <summary>What keeps the body back, or <see langword="null"/> for a response that is sent at once.</summary>
+    /// <summary>What keeps the response back, or <see langword="null"/> for one that is sent at once.</summary>
     internal ResponseHold? Hold { get; private set; }
+
+    /// <summary>Whether <see cref="Hold"/> keeps back the headers too, and not only the body.</summary>
+    internal bool HoldsHeaders { get; private set; }
 
     /// <summary>How many bytes of the body are sent before <see cref="Hold"/>.</summary>
     internal int SentBeforeHold { get; private set; }
@@ -317,12 +328,13 @@ internal sealed class LoopbackResponse
 
     /// <summary>
     /// Sends the headers and the first <paramref name="sent"/> bytes of the body at once, and the rest when the
-    /// test releases <paramref name="hold"/>.
+    /// test releases <paramref name="hold"/>. With <paramref name="headers"/> nothing is sent before that.
     /// </summary>
-    internal LoopbackResponse HeldBy(ResponseHold hold, int sent = 0)
+    internal LoopbackResponse HeldBy(ResponseHold hold, int sent = 0, bool headers = false)
     {
         Hold = hold;
         SentBeforeHold = sent;
+        HoldsHeaders = headers;
         return this;
     }
 
@@ -372,7 +384,7 @@ internal sealed class LoopbackResponse
     };
 }
 
-/// <summary>Keeps the body of a response back until the test releases it.</summary>
+/// <summary>Keeps a response, or only its body, back until the test releases it.</summary>
 /// <remarks>
 /// For a test in which something has to happen while the page waits for an answer. What happens ends the wait, and
 /// not a time, so the test does not depend on the speed of the machine.
@@ -388,11 +400,14 @@ internal sealed class ResponseHold
     private readonly TaskCompletionSource _reached = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    /// <summary>Completes when a client has the headers and the server keeps the body back.</summary>
+    /// <summary>Completes when the server has the request and has sent all that it sends before the release.</summary>
     internal Task Reached => _reached.Task;
 
-    /// <summary>Lets the body go, now or when it is asked for. Calling it again does nothing.</summary>
+    /// <summary>Lets the response go, now or when it is asked for. Calling it again does nothing.</summary>
     internal void Release() => _released.TrySetResult();
+
+    /// <summary>Ends the wait as <see cref="Release"/> does, but the server closes the connection and sends no more.</summary>
+    internal void Drop() => _released.TrySetException(new IOException("The test dropped the connection."));
 
     internal async Task WaitAsync(string path, CancellationToken token)
     {
@@ -404,8 +419,14 @@ internal sealed class ResponseHold
         }
         catch (TimeoutException)
         {
-            TestContext.Out.WriteLine($"The test did not release the response to {path} within {Bound.TotalSeconds} seconds, so the server dropped the connection.");
-            throw;
+            // A client may ask again, and is not held a second time.
+            Drop();
+
+            // The server ignores what is thrown here, but NUnit has then recorded that the test failed. If the test
+            // also fails by itself, NUnit shows only that message, so this one is written to the output as well.
+            var message = $"The test did not release the response to {path} within {Bound.TotalSeconds} seconds, so the server dropped the connection.";
+            TestContext.Out.WriteLine(message);
+            Assert.Fail(message);
         }
     }
 }

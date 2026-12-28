@@ -438,31 +438,20 @@ public sealed class NavigationTests
     [Test]
     public async Task AQueuedRendererNavigationKeepsTheBaseUrlItWasRequestedAgainst()
     {
-        using var releaseFirst = new ManualResetEventSlim();
-        using var releaseSecond = new ManualResetEventSlim();
-        var firstRequested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var secondRequested = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstAnswer = new ResponseHold();
+        var secondAnswer = new ResponseHold();
         var nextFilterChecks = 0;
         LoopbackServer? origin = null;
 
         LoopbackResponse Next(LoopbackRequest request)
-        {
-            secondRequested.TrySetResult(request.Path);
-            releaseSecond.Wait(TimeSpan.FromSeconds(10));
-            return LoopbackResponse.Html("<title>next</title>");
-        }
+            => LoopbackResponse.Html("<title>next</title>").HeldBy(secondAnswer, headers: true);
 
         await using var fixture = await LoopbackPage.CreateAsync(
             server =>
             {
                 origin = server;
                 server.MapHtml("/base/index.html", "<title>base</title>");
-                server.Map("/other/index.html", _ =>
-                {
-                    firstRequested.TrySetResult();
-                    releaseFirst.Wait(TimeSpan.FromSeconds(10));
-                    return LoopbackResponse.Html("<title>other</title>");
-                });
+                server.Map("/other/index.html", _ => LoopbackResponse.Html("<title>other</title>").HeldBy(firstAnswer, headers: true));
                 server.Map("/base/next.html", Next);
                 server.Map("/other/next.html", Next);
             },
@@ -479,14 +468,15 @@ public sealed class NavigationTests
         await fixture.Page.NavigateAsync(fixture.Url("/base/index.html"));
 
         var first = fixture.Page.NavigateAsync(fixture.Url("/other/index.html"));
-        await firstRequested.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await firstAnswer.Reached.WaitAsync(TestBudgets.WedgeCeiling);
         await fixture.Page.EvaluateAsync("location.href = 'next.html'");
-        releaseFirst.Set();
+        firstAnswer.Release();
         await first;
 
-        var secondPath = await secondRequested.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await secondAnswer.Reached.WaitAsync(TestBudgets.WedgeCeiling);
+        var secondPath = fixture.Server.Received.First(request => request.Path.EndsWith("/next.html", StringComparison.Ordinal)).Path;
         var committed = fixture.Page.WaitForNavigationAsync(TimeSpan.FromSeconds(10));
-        releaseSecond.Set();
+        secondAnswer.Release();
 
         (await committed).Should().BeTrue();
         secondPath.Should().Be("/base/next.html");
@@ -532,13 +522,9 @@ public sealed class NavigationTests
     [Test]
     public async Task ANavigationThatRanOutOfTimeSaysItTimedOut()
     {
-        using var release = new SemaphoreSlim(0, 1);
-
-        await using var fixture = await LoopbackPage.CreateAsync(server => server.Map("/slow.html", _ =>
-        {
-            release.Wait(TimeSpan.FromSeconds(10));
-            return LoopbackResponse.Html("<title>too late</title>");
-        }));
+        await using var fixture = await LoopbackPage.CreateAsync(server => server.Map(
+            "/slow.html",
+            _ => LoopbackResponse.Html("<title>too late</title>").HeldBy(new ResponseHold(), headers: true)));
 
         var act = async () => await fixture.Page.NavigateAsync(
             fixture.Url("/slow.html"),
@@ -547,8 +533,6 @@ public sealed class NavigationTests
         var failure = await act.Should().ThrowAsync<NavigationFailedException>();
         failure.Which.TimedOut.Should().BeTrue();
         failure.Which.Url.Should().Be(fixture.Url("/slow.html"));
-
-        release.Release();
     }
 
     /// <summary>Every other failure is not a timeout, so a caller that retries a timeout does not retry it.</summary>
@@ -568,27 +552,21 @@ public sealed class NavigationTests
     [Test]
     public async Task ClosingThePageWhileANavigationIsInFlightCancelsIt()
     {
-        var release = new SemaphoreSlim(0, 1);
-
-        await using var fixture = await LoopbackPage.CreateAsync(server => server.Map("/slow.html", _ =>
-        {
-            release.Wait(TimeSpan.FromSeconds(10));
-            return LoopbackResponse.Html("<title>too late</title>");
-        }));
+        var hold = new ResponseHold();
+        await using var fixture = await LoopbackPage.CreateAsync(server => server.Map(
+            "/slow.html",
+            _ => LoopbackResponse.Html("<title>too late</title>").HeldBy(hold, headers: true)));
 
         var navigation = fixture.Page.NavigateAsync(fixture.Url("/slow.html"));
 
-        // The server is holding the response, so the navigation is inside the fetch when the page closes.
-        var closing = Task.Run(async () =>
-        {
-            await Task.Delay(50).ConfigureAwait(false);
-            await fixture.Page.CloseAsync().ConfigureAwait(false);
-        });
+        // The server is holding the response, so the navigation is inside the fetch when the page closes. Nothing
+        // releases it: a navigation that the close does not cancel fails when the server drops the connection.
+        await hold.Reached.WaitAsync(TestBudgets.WedgeCeiling);
+        var closing = fixture.Page.CloseAsync();
 
         var act = async () => await navigation;
         await act.Should().ThrowAsync<OperationCanceledException>();
 
-        release.Release();
         await closing;
     }
 

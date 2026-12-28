@@ -51,4 +51,34 @@ public sealed class LoopbackServerTests
         hold.Release();
         (await rest.WaitAsync(TestBudgets.WedgeCeiling)).Should().Be(", later");
     }
+
+    /// <summary>
+    /// A response that is held with its headers sends nothing before the release. A client that waits for the
+    /// headers alone therefore fails when the connection is dropped instead.
+    /// </summary>
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task AResponseHeldWithItsHeadersSendsNothingBeforeItIsReleased(bool answers)
+    {
+        using var server = new LoopbackServer();
+        var hold = new ResponseHold();
+        server.Map("/held", _ => LoopbackResponse.Text("later").HeldBy(hold, headers: true));
+
+        using var client = new HttpClient { Timeout = TestBudgets.WedgeCeiling };
+        var answer = client.GetAsync(server.Url("/held"), HttpCompletionOption.ResponseHeadersRead);
+        await hold.Reached.WaitAsync(TestBudgets.WedgeCeiling);
+        answer.IsCompleted.Should().BeFalse("the test has not released the response yet");
+
+        if (answers)
+        {
+            hold.Release();
+            using var response = await answer;
+            (await response.Content.ReadAsStringAsync()).Should().Be("later");
+        }
+        else
+        {
+            hold.Drop();
+            (await Caught.ExceptionAsync(() => answer)).Should().BeOfType<HttpRequestException>();
+        }
+    }
 }

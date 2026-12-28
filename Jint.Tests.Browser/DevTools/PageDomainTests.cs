@@ -24,16 +24,10 @@ public class PageDomainTests
     [Test]
     public async Task AFrameCommitsOnlyWhenItsParsedDocumentIsObservable()
     {
-        using var release = new ManualResetEventSlim();
-        var requested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gate = new ResponseHold();
         using var server = new LoopbackServer();
         server.MapHtml("/next", "<!doctype html><head><script src='/gate.js'></script></head><body>Saved</body>");
-        server.Map("/gate.js", _ =>
-        {
-            requested.TrySetResult();
-            release.Wait(TimeSpan.FromSeconds(30));
-            return LoopbackResponse.Script("");
-        });
+        server.Map("/gate.js", _ => LoopbackResponse.Script("").HeldBy(gate, headers: true));
 
         await using var session = await PageSession.CreateAsync(Options(server));
         var attachment = await session.OpenPageAsync();
@@ -41,7 +35,7 @@ public class PageDomainTests
         var navigating = session.ResultAsync("Page.navigate", $$"""{"url":"{{server.Url("/next")}}"}""", attachment);
         try
         {
-            await requested.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            await gate.Reached.WaitAsync(TestBudgets.WedgeCeiling);
             session.EventsOf("Page.frameNavigated", attachment).Should().BeEmpty(
                 "creating an engine before a parser-blocking script is not a committed document");
             session.EventsOf("Page.lifecycleEvent", attachment).Should().BeEmpty(
@@ -50,7 +44,7 @@ public class PageDomainTests
         }
         finally
         {
-            release.Set();
+            gate.Release();
         }
 
         var response = await navigating;
@@ -125,20 +119,14 @@ public class PageDomainTests
     [TestCase(true)]
     public async Task AnInputNavigationDuringTheParseIsPublishedBeforeTheInputReply(bool parseFails)
     {
-        using var release = new ManualResetEventSlim();
-        var requested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gate = new ResponseHold();
         using var server = new LoopbackServer();
         server.MapHtml("/parsing", """
             <!doctype html><body><form action="/next" onsubmit="window.submitted = true">
               <input><button>Go</button></form><script src="/gate.js"></script></body>
             """ + (parseFails ? string.Concat(Enumerable.Repeat("<p>too many</p>", 100)) : ""));
         server.MapHtml("/next", "<!doctype html><body>Next</body>");
-        server.Map("/gate.js", _ =>
-        {
-            requested.TrySetResult();
-            release.Wait(TimeSpan.FromSeconds(30));
-            return LoopbackResponse.Script("");
-        });
+        server.Map("/gate.js", _ => LoopbackResponse.Script("").HeldBy(gate, headers: true));
         await using var session = await PageSession.CreateAsync(Options(server), new BrowserOptions { MaxDomNodes = 40 });
         var attachment = await session.OpenPageAsync();
         await session.EnablePageAsync(attachment);
@@ -146,7 +134,7 @@ public class PageDomainTests
         Task<System.Text.Json.JsonElement> input;
         try
         {
-            await requested.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            await gate.Reached.WaitAsync(TestBudgets.WedgeCeiling);
             await session.EvaluateAsync("document.querySelector('input').focus()", attachment);
             input = session.SendAsync("Input.dispatchKeyEvent",
                 """{"type":"keyDown","key":"Enter","code":"Enter"}""", attachment);
@@ -155,7 +143,7 @@ public class PageDomainTests
         }
         finally
         {
-            release.Set();
+            gate.Release();
         }
 
         var navigation = await navigating;
