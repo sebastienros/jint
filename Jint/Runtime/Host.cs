@@ -356,7 +356,9 @@ public class Host
         Exception? interruption = null;
         try
         {
-            return moduleRecord.Evaluate();
+            var promise = moduleRecord.Evaluate();
+            interruption = null;
+            return promise;
         }
         catch (Exception e) when (Interruption.Note(e, out interruption))
         {

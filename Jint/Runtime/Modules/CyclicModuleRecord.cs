@@ -425,14 +425,11 @@ public abstract class CyclicModuleRecord : ModuleRecord, IPromiseWaiter
         try
         {
             result = module.InnerModuleEvaluation(stack, 0, ref asyncEvalOrder);
+            interruption = null;
         }
-        catch (Exception exception) when (ThrowCompletion.Is(exception))
+        catch (Exception exception) when (ThrowCompletion.Is(exception, out interruption))
         {
             result = new Completion(CompletionType.Throw, ThrowCompletion.ValueOf(exception, module._realm), default);
-        }
-        catch (Exception exception) when (Interruption.Note(exception, out interruption))
-        {
-            throw;
         }
         finally
         {
@@ -909,14 +906,11 @@ public abstract class CyclicModuleRecord : ModuleRecord, IPromiseWaiter
             try
             {
                 ExecuteAvailableAncestor(m);
+                interruption = null;
             }
-            catch (Exception exception) when (ThrowCompletion.Is(exception))
+            catch (Exception exception) when (ThrowCompletion.Is(exception, out interruption))
             {
                 AsyncModuleExecutionRejected(m, new Completion(CompletionType.Throw, ThrowCompletion.ValueOf(exception, m._realm), default));
-            }
-            catch (Exception exception) when (Interruption.Note(exception, out interruption))
-            {
-                throw;
             }
             finally
             {

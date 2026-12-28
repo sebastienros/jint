@@ -180,14 +180,11 @@ internal sealed class JsPromise : ObjectInstance
         try
         {
             thenProp = resultObj.Get("then");
+            interruption = null;
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, out interruption))
         {
             return RejectPromise(ThrowCompletion.ValueOf(e, Realm));
-        }
-        catch (Exception e) when (Interruption.Note(e, out interruption))
-        {
-            throw;
         }
         finally
         {

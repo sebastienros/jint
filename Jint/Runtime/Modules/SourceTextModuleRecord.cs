@@ -483,8 +483,9 @@ internal class SourceTextModuleRecord : CyclicModuleRecord
             try
             {
                 result = _tlaStatementList.Execute(context);
+                interruption = null;
             }
-            catch (Exception e) when (ThrowCompletion.Is(e))
+            catch (Exception e) when (ThrowCompletion.Is(e, out interruption))
             {
                 var error = ThrowCompletion.ValueOf(e, _realm);
 
@@ -511,10 +512,6 @@ internal class SourceTextModuleRecord : CyclicModuleRecord
                         cap);
                 }
                 return new Completion(CompletionType.Normal, JsValue.Undefined, null!);
-            }
-            catch (Exception e) when (Interruption.Note(e, out interruption))
-            {
-                throw;
             }
             finally
             {

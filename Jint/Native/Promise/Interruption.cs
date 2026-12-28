@@ -59,16 +59,24 @@ internal sealed class Interruption
     /// <summary>
     /// The exception filter for code that has to settle something before an interruption goes on. It is always
     /// <see langword="false"/>, so the exception goes on by itself, and a <c>finally</c> settles what
-    /// <paramref name="interruption"/> is set for.
+    /// <paramref name="interruption"/> is set for. <see cref="ThrowCompletion.Is(Exception, out Exception)"/> is the filter
+    /// for code that catches a throw completion as well.
     /// </summary>
     /// <remarks>
+    /// <para>
+    /// A filter runs before the <c>finally</c> blocks further in, and one of a host function can throw an exception that
+    /// takes the place of this one. If script catches that, the <c>try</c> ends as if nothing had happened. So set
+    /// <paramref name="interruption"/> to <see langword="null"/> at the end of the <c>try</c>.
+    /// </para>
+    /// <para>
     /// Script can nest such code as deep as it likes, and both other ways do not survive that. A <c>throw;</c> in the
     /// handler keeps the frames of every level below on the stack, until it overflows. An
     /// <see cref="ExceptionDispatchInfo"/> copies the stack trace at every level.
+    /// </para>
     /// </remarks>
     internal static bool Note(Exception exception, out Exception? interruption)
     {
-        interruption = ThrowCompletion.Is(exception) ? null : exception;
+        ThrowCompletion.Is(exception, out interruption);
         return false;
     }
 

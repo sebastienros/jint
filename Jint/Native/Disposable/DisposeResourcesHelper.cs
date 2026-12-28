@@ -46,6 +46,7 @@ internal static class DisposeResourcesHelper
         try
         {
             Drive(engine, realm.Intrinsics.Promise, env.BeginDisposeResources(initial, realm), continueWith, env.ContinueDisposeResources, onInterrupted, waiter);
+            interruption = null;
         }
         catch (Exception e) when (Interruption.Note(e, out interruption))
         {
@@ -109,6 +110,7 @@ internal static class DisposeResourcesHelper
             try
             {
                 Drive(engine, promiseConstructor, continueDispose(args.At(0), rejected), continueWith, continueDispose, onInterrupted, waiter);
+                interruption = null;
                 return JsValue.Undefined;
             }
             catch (Exception e) when (Interruption.Note(e, out interruption))

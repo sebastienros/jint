@@ -820,16 +820,13 @@ internal sealed class JintYieldExpression : JintExpression
             {
                 done = IteratorComplete(resultObj);
                 value = IteratorValue(resultObj);
+                interruption = null;
             }
-            catch (Exception e) when (ThrowCompletion.Is(e))
+            catch (Exception e) when (ThrowCompletion.Is(e, out interruption))
             {
                 ReleaseAfterForwardedResumption(asyncGenerator, delegationResumeType, CompletionType.Throw, promiseCapability);
                 asyncGenerator.ThrowAfterDelegation(ThrowCompletion.ValueOf(e, engine.Realm), promiseCapability);
                 return JsValue.Undefined;
-            }
-            catch (Exception e) when (Interruption.Note(e, out interruption))
-            {
-                throw;
             }
             finally
             {
@@ -993,6 +990,7 @@ internal sealed class JintYieldExpression : JintExpression
         try
         {
             iterator.CloseNativeStateAfterReturn(leaving);
+            interruption = null;
         }
         catch (Exception e) when (Interruption.Note(e, out interruption))
         {

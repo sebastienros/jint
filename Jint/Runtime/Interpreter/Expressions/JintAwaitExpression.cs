@@ -256,8 +256,10 @@ internal sealed class JintAwaitExpression : JintExpression
             {
                 result = new Completion(CompletionType.Normal, JsValue.Undefined, null!);
             }
+
+            interruption = null;
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, out interruption))
         {
             var error = ThrowCompletion.ValueOf(e, engine.Realm);
             var env = engine.ExecutionContext.LexicalEnvironment;
@@ -270,10 +272,6 @@ internal sealed class JintAwaitExpression : JintExpression
             }
             DisposeAndSettle(engine, asyncInstance, env, new Completion(CompletionType.Throw, error, null!));
             return;
-        }
-        catch (Exception e) when (Interruption.Note(e, out interruption))
-        {
-            throw;
         }
         finally
         {

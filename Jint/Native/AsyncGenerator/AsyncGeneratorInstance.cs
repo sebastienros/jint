@@ -322,14 +322,11 @@ internal sealed class AsyncGeneratorInstance : ObjectInstance, ISuspendable
         try
         {
             promise = PromiseConstructor.ResolveForAwaitToPromise(_engine, value);
+            interruption = null;
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, out interruption))
         {
             error = ThrowCompletion.ValueOf(e, _asyncGeneratorContext.Realm);
-        }
-        catch (Exception e) when (Interruption.Note(e, out interruption))
-        {
-            throw;
         }
         finally
         {
@@ -401,8 +398,9 @@ internal sealed class AsyncGeneratorInstance : ObjectInstance, ISuspendable
         try
         {
             result = _generatorBody.Execute(context);
+            interruption = null;
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, out interruption))
         {
             var error = ThrowCompletion.ValueOf(e, genContext.Realm);
 
@@ -426,10 +424,6 @@ internal sealed class AsyncGeneratorInstance : ObjectInstance, ISuspendable
                 exception => EndInterrupted(exception, promiseCapability),
                 promiseCapability);
             return;
-        }
-        catch (Exception e) when (Interruption.Note(e, out interruption))
-        {
-            throw;
         }
         finally
         {
@@ -534,6 +528,7 @@ internal sealed class AsyncGeneratorInstance : ObjectInstance, ISuspendable
         try
         {
             promiseCapability.Resolve(iterResult);
+            interruption = null;
         }
         catch (Exception e) when (Interruption.Note(e, out interruption))
         {
@@ -574,17 +569,14 @@ internal sealed class AsyncGeneratorInstance : ObjectInstance, ISuspendable
         try
         {
             promise = PromiseConstructor.ResolveForAwaitToPromise(_engine, value);
+            interruption = null;
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, out interruption))
         {
             _asyncGeneratorState = AsyncGeneratorState.Completed;
             AsyncGeneratorReject(ThrowCompletion.ValueOf(e, _asyncGeneratorContext.Realm), promiseCapability);
             AsyncGeneratorResumeNext();
             return;
-        }
-        catch (Exception e) when (Interruption.Note(e, out interruption))
-        {
-            throw;
         }
         finally
         {

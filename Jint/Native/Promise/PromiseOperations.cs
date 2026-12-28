@@ -75,6 +75,8 @@ internal static class PromiseOperations
             {
                 promiseCapability?.Reject(value);
             }
+
+            interruption = null;
         }
         catch (Exception e) when (promiseCapability is not null && Interruption.Note(e, out interruption))
         {

@@ -76,6 +76,9 @@ A stack overflow ends the process. No `catch` sees it, and a test run dies inste
 - **Do not throw from inside a `catch` on a recursive path**, also not with `throw;`. The frames below stay until the handler ends,
   so the error overflows the stack on its way up. Clean up in a `finally`. When that has to know the exception, `Interruption.Note` is
   the filter that tells it.
+- **What a filter noted need not happen.** It runs before the `finally` blocks further in, and one of a host function can replace the
+  exception with an error that script catches. So a filter changes nothing but a local, and the end of the `try` clears that again.
+  `HostReplacedInterruptionTests` has a case for each such `try`; add yours.
 - **Record an exception and throw it after the handler only where few levels do it**, as `WrappedFunction.Call` does. Each level copies
   the stack trace, which took 1 GB at 1,000 levels. `HostInterruptionStackTests` measures stack and memory; add your recursion.
 
