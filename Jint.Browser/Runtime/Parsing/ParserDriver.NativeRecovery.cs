@@ -70,17 +70,17 @@ internal sealed partial class ParserDriver
     }
 
     /// <summary>
-    /// Recovers at the start of a task or of a page request, which may come while the parse of a frame waits for a
-    /// script or a style sheet. The frames behind that one load now, so that the turn finds their documents.
+    /// Loads the frames that wait behind the parse of another one: before that parse waits for a script or a style sheet,
+    /// so that the tasks that run meanwhile find them, and for a script of that parse that looks for them.
     /// </summary>
-    internal void RecoverAtTurnStart()
+    internal void LoadWaitingFrames()
     {
-        var waiting = _firstWaitingFrame;
+        if (_firstWaitingFrame is not { } waiting) return;
         _firstWaitingFrame = null;
         try
         {
             RecoverNativeMutationNotifications();
-            if (waiting is not null && (_drain.Draining || _drain.Recovering)) LoadFramesDuringDrain();
+            if (_drain.Draining || _drain.Recovering) LoadFramesDuringDrain();
         }
         finally { RestoreWaitingFrames(waiting); }
     }
@@ -97,14 +97,6 @@ internal sealed partial class ParserDriver
             _drain.MoveRecordsTo(interrupted);
             _drain = interrupted;
         }
-    }
-
-    /// <summary>
-    /// Loads the frames that wait behind the parse of another one, for a script of that parse that looks for them.
-    /// </summary>
-    internal void LoadWaitingFrames()
-    {
-        if (_firstWaitingFrame is not null) RecoverAtTurnStart();
     }
 
     /// <summary>Recovers native scheduling only on a healthy, already budgeted page entry.</summary>

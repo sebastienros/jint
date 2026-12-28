@@ -81,6 +81,16 @@ public sealed class FrameLoadOrderTests
             <iframe id=b srcdoc="<script>parent.heard.push('b')</script>"></iframe>
             """)).Should().Be("inside,a,b,load a,load b");
 
+    // The frames behind load before the wait and not in the start of a task, which would wait for their scripts then.
+    [TestCase("<link rel=stylesheet href=/slow.css>")]
+    [TestCase("<script src=/slow.js></script>")]
+    public async Task ATaskDoesNotWaitForTheFramesBehind(string wait)
+        => (await LoadAsync($$"""
+            <script>setTimeout(() => heard.push('first ' + length), 0); setTimeout(() => heard.push('second'), 1);</script>
+            <iframe id=a srcdoc="{{wait}}"></iframe>
+            <iframe id=b srcdoc="{{wait}}"></iframe>
+            """)).Should().StartWith("first 2,second,");
+
     // The task finds the second frame loaded too: the wait for the script of the first one does not hold it back.
     [Test]
     public async Task AFrameThatATimerInsertsDuringTheParseOfTheFirstHasItsDocumentAtOnce()
@@ -94,7 +104,7 @@ public sealed class FrameLoadOrderTests
                 }, 0);
             </script>
             <iframe id=a srcdoc="<script src=/slow.js></script>"></iframe>
-            <iframe id=b src=/b></iframe>
+            <iframe id=b srcdoc="<script>parent.heard.push('b')</script>"></iframe>
             """)).Should().Be("b,added true,slow,load a,load b");
 
     // A style sheet is fetched while the records of the parser are drained, and the task that runs in between finds the frame
@@ -130,7 +140,7 @@ public sealed class FrameLoadOrderTests
             """)).Should().Be("true,true,true 3,load a,load b,load c,sheets 3");
 
     // What the task changes in the first document is behind the style sheet in the order of the changes.
-    [TestCase("const added = first.createElement('iframe'); first.body.append(added); heard.push(!!added.contentDocument)", "true,load a,load b,sheets 2")]
+    [TestCase("const added = first.createElement('iframe'); added.onload = () => heard.push('load added'); first.body.append(added)", "load added,load a,load b,sheets 2")]
     [TestCase("const late = first.getElementById('late'); late.remove(); heard.push(first.styleSheets.length)", "0,load a,load b,sheets 1")]
     [TestCase("first.head.firstChild.remove(); heard.push('removed')", "removed,load a,load b,sheets 1")]
     [TestCase("const a = document.getElementById('a'); a.remove(); heard.push(length)", "1,load b")]
@@ -164,7 +174,9 @@ public sealed class FrameLoadOrderTests
                     globalThis.heard = [];
                     document.addEventListener('load', e => e.target.id && heard.push('load ' + e.target.id), true);
                     setTimeout(function look() {
-                        if (!document.getElementById('b')) return setTimeout(look, 0);
+                        // The document of a frame with src is fetched too, and the frame shows about:blank meanwhile.
+                        const url = document.getElementById('b')?.contentDocument?.URL ?? 'about:blank';
+                        if (url === 'about:blank' && performance.now() < 5000) return setTimeout(look, 0);
                         try { {{task}} } catch (e) { heard.push(e.message); }
                         setTimeout(release, 20);
                     }, 0);
@@ -202,6 +214,15 @@ public sealed class FrameLoadOrderTests
                     await stream.WriteAsync("parent.heard.push('slow')"u8.ToArray(), token);
                 },
             }.With("Content-Type", "text/javascript"))
+            .Map("/slow.css", static _ => new LoopbackResponse
+            {
+                Body = "p { color: red }",
+                WriteBodyAsync = static async (stream, token) =>
+                {
+                    await Task.Delay(100, token);
+                    await stream.WriteAsync("p { color: red }"u8.ToArray(), token);
+                },
+            }.With("Content-Type", "text/css"))
             .MapHtml("/", $$"""
                 <script>
                     globalThis.heard = [];

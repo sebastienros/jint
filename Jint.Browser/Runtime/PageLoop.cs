@@ -280,13 +280,13 @@ internal sealed class PageLoop : IDisposable
             {
                 if (PageRuntime.Find(engine) is { Parser: { HasPendingNativeRecovery: true } parser } runtime)
                 {
-                    if (bracketed) parser.RecoverAtTurnStart();
+                    if (bracketed) parser.RecoverNativeMutationNotifications();
                     else
                     {
                         // Pump requests own no turn. Bound only their pending recovery, and release
                         // that budget before the pump begins its separately budgeted tasks and parks.
                         using var recovery = runtime.Budget.BeginTurn();
-                        parser.RecoverAtTurnStart();
+                        parser.RecoverNativeMutationNotifications();
                     }
                 }
                 completion.TrySetResult(work(engine));
@@ -326,11 +326,11 @@ internal sealed class PageLoop : IDisposable
             {
                 if (engine is not null && PageRuntime.Find(engine) is { Parser: { HasPendingNativeRecovery: true } parser } runtime)
                 {
-                    if (bracketed) parser.RecoverAtTurnStart();
+                    if (bracketed) parser.RecoverNativeMutationNotifications();
                     else
                     {
                         using var recovery = runtime.Budget.BeginTurn();
-                        parser.RecoverAtTurnStart();
+                        parser.RecoverNativeMutationNotifications();
                     }
                 }
                 completion.TrySetResult(work(engine));

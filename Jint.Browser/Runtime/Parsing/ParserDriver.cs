@@ -57,7 +57,7 @@ internal sealed partial class ParserDriver : IDisposable
         _timeout = runtime.Options.SubresourceTimeout;
         _cancellationToken = cancellationToken;
         _resourceTasks = runtime.Engine.Tasks;
-        _pump = new ParserPump(runtime.Engine, runtime.Options.PumpIdle, OnPumpError, cancellationToken);
+        _pump = new ParserPump(runtime.Engine, runtime.Options.PumpIdle, LoadWaitingFrames, OnPumpError, cancellationToken);
     }
 
     /// <summary>Parses <paramref name="markup"/> as <paramref name="url"/> and runs the document's scripts.</summary>

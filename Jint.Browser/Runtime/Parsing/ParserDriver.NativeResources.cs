@@ -325,7 +325,7 @@ internal sealed partial class ParserDriver
         finally { RestoreWaitingFrames(waiting); }
     }
 
-    // A turn that started in between can have taken the frame that was the first to wait.
+    // A wait in between can have loaded the frame that was the first to wait.
     private void RestoreWaitingFrames(LinkedListNode<PendingFrameDocument>? waiting)
     {
         if (waiting is not { List: null }) _firstWaitingFrame = waiting;

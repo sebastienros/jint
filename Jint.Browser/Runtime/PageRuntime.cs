@@ -529,7 +529,7 @@ internal sealed class PageRuntime : Jint.WebApi.IEnvironmentSettingsProvider
     {
         var runtime = new PageRuntime(engine, page, options, recorder, network, requests, emulation, documentUrl, referrer);
         engine._browserPageRuntime = runtime;
-        engine.Tasks.ConfigureTaskStart(() => runtime.Parser?.RecoverAtTurnStart());
+        engine.Tasks.ConfigureTaskStart(() => runtime.Parser?.RecoverNativeMutationNotifications());
         return runtime;
     }
 

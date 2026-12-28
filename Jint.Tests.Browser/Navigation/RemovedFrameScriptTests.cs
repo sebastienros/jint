@@ -89,7 +89,7 @@ public sealed class RemovedFrameScriptTests
             await new Promise(resolve => {{name}}(resolve));
             """)).Should().Be("before,after");
 
-    // Each window has handles of its own, so the first one of the page and of the frame are the same number.
+    // A handle belongs to the window that gave it, and the function that cancels can come from another one.
     [Test]
     public async Task ACancelWithAFunctionOfAnotherWindowReachesTheWindowItIsCalledOn()
         => (await RunAsync("""

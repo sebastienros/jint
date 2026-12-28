@@ -74,6 +74,43 @@ public sealed class FrameAnimationFrameTests
             heard.push(typeof view.requestAnimationFrame(() => heard.push('later')));
             """)).Should().Be("number");
 
+    // The record of the removal waits behind the style sheet that is fetched, but the frame is gone for the next frame of the page.
+    [TestCase("a.remove()")]
+    [TestCase("a.parentNode.remove()")]
+    [TestCase("a.parentNode.replaceChildren()")]
+    [TestCase("document.body.prepend(a)")]
+    public async Task AFrameThatATaskRemovesDuringTheFetchOfAStyleSheetTakesNoPartInTheOrder(string leave)
+    {
+        var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var fixture = await LoopbackPage.CreateAsync(server => server
+            .Map("/release", _ => { released.TrySetResult(); return LoopbackResponse.Html(""); })
+            .Map("/slow.css", _ => new LoopbackResponse
+            {
+                Body = "p { color: red }",
+                WriteBodyAsync = async (stream, token) =>
+                {
+                    await released.Task.WaitAsync(token);
+                    await stream.WriteAsync("p { color: red }"u8.ToArray(), token);
+                },
+            }.With("Content-Type", "text/css"))
+            .MapHtml("/", $$"""
+                <body><p><iframe id=a></iframe></p><iframe id=b></iframe>
+                <script>
+                    globalThis.turns = 0;
+                    const a = document.getElementById('a'), left = a.contentWindow, right = document.getElementById('b').contentWindow;
+                    (function loop() { left.requestAnimationFrame(loop); })();
+                    (function loop() { turns++; right.requestAnimationFrame(loop); })();
+                    let end = 0;
+                    setTimeout(() => { {{leave}}; end = turns + 3; }, 40);
+                    const timer = setInterval(() => { if (end && turns > end) { clearInterval(timer); fetch('/release'); } }, 5);
+                </script>
+                <link rel=stylesheet href=/slow.css>
+                """));
+        await fixture.Page.NavigateAsync(fixture.Url("/")).WaitAsync(Jint.Tests.TestBudgets.WedgeCeiling);
+        (await fixture.Page.EvaluateAsync<bool>("end > 0 && turns > end")).Should().BeTrue();
+        fixture.Page.Errors.Should().BeEmpty();
+    }
+
     [Test]
     public async Task ACallbackThatRemovesItsFrameIsTheLastOne()
         => (await RunAsync("""
