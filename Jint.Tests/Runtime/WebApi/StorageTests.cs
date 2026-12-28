@@ -225,6 +225,32 @@ public class StorageTests
             """).AsString().Should().Be("function|not a function");
     }
 
+    /// <summary>
+    /// https://webidl.spec.whatwg.org/#legacy-platform-object-set, step 2: for another receiver the stored keys are ignored,
+    /// so the assignment goes on to what the prototypes have.
+    /// </summary>
+    [TestCase("late")]
+    [TestCase("other")]
+    public void AnAssignmentThroughAnInheritingObjectLooksPastTheStoredKeys(string name)
+    {
+        StorageEngine().Evaluate($$"""
+            (() => {
+                'use strict';
+                localStorage.setItem('late', 'stored');
+                const child = Object.create(localStorage), seen = [];
+                const define = descriptor => Object.defineProperty(Storage.prototype, '{{name}}', { configurable: true, ...descriptor });
+                const assign = () => { try { child.{{name}} = 'x'; return 'done'; } catch (e) { return e.name; } };
+                seen.push(assign(), child.{{name}}, delete child.{{name}});
+                define({ set(value) { seen.push(this === child, value); } });
+                seen.push(assign());
+                define({ value: 'inherited', writable: false });
+                seen.push(assign());
+                seen.push(Reflect.ownKeys(child).length, localStorage.length, localStorage.getItem('late'));
+                return seen.join();
+            })()
+            """).AsString().Should().Be("done,x,true,true,x,done,TypeError,0,1,stored");
+    }
+
     [Test]
     public void FollowsThePrototypeChainAsItChanges()
     {

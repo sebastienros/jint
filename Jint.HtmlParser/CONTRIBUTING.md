@@ -291,8 +291,8 @@ Declarations store property names, text and importance. A data-only catalog supp
 inheritance flags, a small initial-value table and the layout shorthands (overflow, flex, flex-flow,
 margin, padding, inset, gap, border-width/style) and the box shorthands (`background`, `background-position`,
 `border`, its four sides, `border-color` and `mask`, in `CssBoxShorthands`; the `-webkit-mask` names are
-legacy aliases resolved by `CssPropertyRegistry.NormalizeName`), and `animation`/`transition` in
-`CssMotionShorthands`. A shorthand holding `var()` defers its
+legacy aliases resolved by `CssPropertyRegistry.NormalizeName`), `animation`/`transition` in
+`CssMotionShorthands` and `font` in `CssFontShorthand`. A shorthand holding `var()` defers its
 expansion to the cascade, after substitution. A small token grammar gate discards invalid
 visibility/layout keywords, lengths, numeric ranges and shorthand arity before declarations replace
 earlier valid values. It covers display, visibility, position, float/clear, box sizing, direction/writing
@@ -325,11 +325,11 @@ Typed grammars are read only on demand. `Css/Values/CssTransformList` parses the
 property's `<transform-list>` for Geometry's `DOMMatrix` string initializer, normalizing absolute lengths to
 pixels and angles to degrees and refusing relative lengths, percentages in translations and math
 functions, as that initializer requires. `Css/Values/CssFontFaceValues` parses and serializes the
-`@font-face` descriptors, the `src` list and the `font` shorthand's family list for CSS Font Loading's
-`FontFace` and `FontFaceSet`. `Css/Values/CssEasingValues` parses and serializes Web Animations easing
+`@font-face` descriptors and the `src` list for CSS Font Loading's `FontFace`, and takes the family list for
+`FontFaceSet` from `CssFontShorthand`, which declarations read too. `Css/Values/CssEasingValues` parses and serializes Web Animations easing
 functions (keywords, cubic Bezier curves, steps, and piecewise `linear()`), returning an immutable,
-allocation-free evaluator with support for step boundary before-flags. Declarations never call these
-readers: a style sheet's `@font-face` descriptors and animation declarations stay text.
+allocation-free evaluator with support for step boundary before-flags. Declarations never call the readers of
+transforms, descriptors and easings: a style sheet's `@font-face` descriptors and animation declarations stay text.
 
 HTML parsing still performs no eager CSS work. Browser owns on-demand sheet and declaration
 parsing. Public `MarkupParser.ParseCss*` stays syntax-only; mutable CSSOM and selectors remain

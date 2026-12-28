@@ -483,6 +483,31 @@ public class WebApiTransferableStreamTests
         host.Evaluate("pulls").AsNumber().Should().Be(pullsAtTheEnd);
     }
 
+    /// <summary>Nothing arrives at the sink of an engine that has moved on, so the close must not report success.</summary>
+    [Test]
+    public void ACloseIsRejectedAfterTheEngineOfTheSinkWasRestored()
+    {
+        var (host, worker) = ConnectedPair();
+        var snapshot = host.Advanced.CaptureGlobalSnapshot();
+
+        worker.Execute("var arrived = null; port.onmessage = function (e) { arrived = e.data; };");
+        host.Execute("var ws = new WritableStream(); port.postMessage(ws, [ws]);");
+        PumpBoth(host, worker, 4);
+
+        host.Advanced.RestoreGlobalSnapshot(snapshot);
+
+        worker.Execute("""
+            var writer = arrived.getWriter();
+            writer.close().then(
+              function () { log.push('close resolved'); },
+              function (e) { log.push('close rejected:' + e.name); });
+            writer.closed.catch(function (e) { log.push('closed rejected:' + e.name); });
+            """);
+        PumpBoth(host, worker, 4);
+
+        Log(worker).Should().Be("close rejected:TypeError,closed rejected:TypeError");
+    }
+
     [Test]
     public void DisposingTheReceivingEngineEndsTheSendersPipeTheSameWay()
     {

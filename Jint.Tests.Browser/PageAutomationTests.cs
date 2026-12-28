@@ -310,10 +310,10 @@ public sealed class PageAutomationTests
             <!doctype html>
             <button id=go hidden onclick="document.title = 'clicked'">Go</button>
             <script>
-              setTimeout(() => {
+              function show() {
                 go.hidden = false;
                 document.body.insertAdjacentHTML('beforeend', '<input id=late><select id=pick><option>a<option>b</select>');
-              }, 100);
+              }
             </script>
             """;
 
@@ -322,8 +322,11 @@ public sealed class PageAutomationTests
         (await looking.ClickAsync("#go")).Should().BeFalse();
         (await looking.FillAsync("#late", "x")).Should().BeFalse();
 
+        // The click is asked for first, so it finds the button hidden and has to wait for it.
         await waiting.SetContentAsync(html);
-        (await waiting.ClickAsync("#go")).Should().BeTrue();
+        var click = waiting.ClickAsync("#go");
+        await waiting.EvaluateAsync("show()");
+        (await click).Should().BeTrue();
         (await waiting.TitleAsync()).Should().Be("clicked");
         (await waiting.FillAsync("#late", "x")).Should().BeTrue();
         (await waiting.SelectAsync("#pick", "b")).Should().BeTrue();

@@ -33,23 +33,33 @@ public class SlotLayoutLookupTests
         [Recursion, NestedScope, ClosurePerCall, InterleavedClosures, SwitchBlock, FunctionConstructor, InterleavedGenerators, InterleavedAsyncFunctions];
 
     /// <summary>
+    /// One script per lane that reads or writes slots, over the names that <see cref="Locals"/> declares.
+    /// </summary>
+    internal static IEnumerable<TestCaseData> Lanes()
+    {
+        yield return Lane("comparison", "if (a < b) { r += 1; } if (a >= 10) { r += 2; } if (b === 4) { r += 10; } if (a !== b) { r -= 1; } if (c <= d) { r += 100; } r += a > b ? 1 : 2;");
+        yield return Lane("modulo equality", "if (a % 4 === 3) { r++; } if (b % 2 != 0) { r += 10; }");
+        yield return Lane("bitwise", "r ^= a; r = r | b; i = a & 6; i <<= 1; r += (a ^ b) >>> 1;");
+        yield return Lane("arithmetic", "r = a * b - c; r = r / 2 + a % 4; r = r + (a - b) * (c + d);");
+        yield return Lane("sum of products", "r = a * b + c * d - a * c; r += m[0][1] * a + m[1][0] * b;");
+        yield return Lane("update", "i++; --b; r = r + i-- + ++b; i += 2; b--;");
+        yield return Lane("plain assignment", "r = a; b = d; c = 'text' + n; i = c.length;");
+        yield return Lane("string append", "s += a; s += ','; var t = s; s += 'x'; r += t.length;");
+        yield return Lane("var with an initializer", "var v = a + 1; var w = s; r = v; s = w + v;");
+        yield return Lane("for-of target", "for (var o of [a, b, c]) { r += o; } for (i of [n, a]) { s += i; } for (var p in { x: 1 }) { s += p; }");
+        yield return Lane("loop bounds", "for (i = 0; i < a; i++) { r += i; if (i === b) { break; } } for (i = 0; i < m.length; i++) { r += m[i][1]; }");
+        yield return Lane("loop that takes over the names of its body", "for (let j = 0; j < 3; j++) { const x = j * a; r += x; s += j; }");
+        yield return Lane("loop with an environment per iteration", "for (let j = 0; j < 3; j++) { const x = j * a; const read = () => x + j + b; r += read(); }");
+        yield return Lane("catch parameter and shadowing block", "try { throw a; } catch (e) { let z = e + b; r += z; s += e; } { let a = s; let b = r; r = b + 1; s = a + '.'; }");
+
+        static TestCaseData Lane(string name, string script) => new TestCaseData(script).SetArgDisplayNames(name);
+    }
+
+    /// <summary>
     /// The expected answer comes from the same function with a direct eval in it, which keeps the function and every
     /// scope in it off fixed slots, so that no site of it can use this cache.
     /// </summary>
-    [TestCase("if (a < b) { r += 1; } if (a >= 10) { r += 2; } if (b === 4) { r += 10; } if (a !== b) { r -= 1; } if (c <= d) { r += 100; } r += a > b ? 1 : 2;", TestName = "{m}(comparison)")]
-    [TestCase("if (a % 4 === 3) { r++; } if (b % 2 != 0) { r += 10; }", TestName = "{m}(modulo equality)")]
-    [TestCase("r ^= a; r = r | b; i = a & 6; i <<= 1; r += (a ^ b) >>> 1;", TestName = "{m}(bitwise)")]
-    [TestCase("r = a * b - c; r = r / 2 + a % 4; r = r + (a - b) * (c + d);", TestName = "{m}(arithmetic)")]
-    [TestCase("r = a * b + c * d - a * c; r += m[0][1] * a + m[1][0] * b;", TestName = "{m}(sum of products)")]
-    [TestCase("i++; --b; r = r + i-- + ++b; i += 2; b--;", TestName = "{m}(update)")]
-    [TestCase("r = a; b = d; c = 'text' + n; i = c.length;", TestName = "{m}(plain assignment)")]
-    [TestCase("s += a; s += ','; var t = s; s += 'x'; r += t.length;", TestName = "{m}(string append)")]
-    [TestCase("var v = a + 1; var w = s; r = v; s = w + v;", TestName = "{m}(var with an initializer)")]
-    [TestCase("for (var o of [a, b, c]) { r += o; } for (i of [n, a]) { s += i; } for (var p in { x: 1 }) { s += p; }", TestName = "{m}(for-of target)")]
-    [TestCase("for (i = 0; i < a; i++) { r += i; if (i === b) { break; } } for (i = 0; i < m.length; i++) { r += m[i][1]; }", TestName = "{m}(loop bounds)")]
-    [TestCase("for (let j = 0; j < 3; j++) { const x = j * a; r += x; s += j; }", TestName = "{m}(loop that takes over the names of its body)")]
-    [TestCase("for (let j = 0; j < 3; j++) { const x = j * a; const read = () => x + j + b; r += read(); }", TestName = "{m}(loop with an environment per iteration)")]
-    [TestCase("try { throw a; } catch (e) { let z = e + b; r += z; s += e; } { let a = s; let b = r; r = b + 1; s = a + '.'; }", TestName = "{m}(catch parameter and shadowing block)")]
+    [TestCaseSource(nameof(Lanes))]
     public void EveryActivationUsesItsOwnBindings(string lane)
     {
         foreach (var shape in _shapes)
@@ -248,14 +258,21 @@ public class SlotLayoutLookupTests
     /// <summary>
     /// The scopes that script can build today share few sites between layouts, so this drives one site over chains
     /// built by hand: fresh and reused environments of five layouts, two of which hold the name at different places,
-    /// with names that are added and deleted beside the slots, a with object, and environments without slots. Whatever the
-    /// site was shown before, it answers with the slot that a full walk finds, or declines.
+    /// with names that are added and deleted beside the slots, a with object, and environments without slots. The chains
+    /// end in the global environment, for which a script may have declared the name. Whatever the site was shown before, it
+    /// answers with the slot that a full walk finds, or declines.
     /// </summary>
-    [TestCase(1), TestCase(2), TestCase(3), TestCase(4)]
-    public void ASiteNeverAnswersWithAnotherSlotThanAFullWalkFinds(int seed)
+    [Test]
+    public void ASiteNeverAnswersWithAnotherSlotThanAFullWalkFinds([Values(1, 2, 3, 4)] int seed, [Values] bool declaredByAScript)
     {
         var random = new Random(seed);
         var engine = new Engine();
+        var undeclared = engine.Advanced.CaptureGlobalSnapshot();
+        if (declaredByAScript)
+        {
+            engine.Execute("let x = 1;");
+        }
+
         var name = new Environment.BindingName("x");
         Key[][] layouts = [["x"], ["a", "x"], ["a"], ["b", "c"], ["c"]];
         var pool = new List<DeclarativeEnvironment>();
@@ -274,9 +291,9 @@ public class SlotLayoutLookupTests
                 }
                 else
                 {
-                    // Most chains end in a scope that holds the name: a site gives up at the first one that has none.
+                    // Most chains lead to a scope that holds the name: a site gives up at the first one that does not.
                     env = engine.Realm.GlobalEnv;
-                    if (random.Next(30) > 0)
+                    if (random.Next(declaredByAScript ? 3 : 30) > 0)
                     {
                         env = NewScope(engine, layouts[random.Next(2)], pool, env);
                     }
@@ -292,6 +309,13 @@ public class SlotLayoutLookupTests
                 if (random.Next(20) == 0)
                 {
                     ChangeNames(random, chains[random.Next(chains.Count)]);
+                }
+
+                if (declaredByAScript && random.Next(40) == 0)
+                {
+                    // the name moves to another segment, or to another slot of one
+                    engine.Advanced.RestoreGlobalSnapshot(undeclared);
+                    engine.Execute(random.Next(2) == 0 ? "let x = 1;" : "const w = 1; class x { }");
                 }
 
                 var expected = Walk(env, name, out var expectedIndex);
@@ -394,8 +418,18 @@ public class SlotLayoutLookupTests
     private static DeclarativeEnvironment? Walk(Environment env, Environment.BindingName name, out int index)
     {
         index = -1;
-        for (var record = env; record is DeclarativeEnvironment declarative; record = record._outerEnv!)
+        for (var record = env; record is not null; record = record._outerEnv!)
         {
+            if (record is GlobalEnvironment global)
+            {
+                return global._declarativeRecord.TryFind(name.Key, out var segment, out index) ? segment : null;
+            }
+
+            if (record is not DeclarativeEnvironment declarative)
+            {
+                return null;
+            }
+
             if (declarative.HasBinding(name.Key))
             {
                 index = declarative.FindSlotIndex(name.Key);

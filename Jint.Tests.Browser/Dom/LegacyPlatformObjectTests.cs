@@ -3,9 +3,9 @@ namespace Jint.Tests.Browser.Dom;
 using Browser = global::Jint.Browser.Browser;
 
 /// <summary>
-/// The two internal methods of https://webidl.spec.whatwg.org/#js-legacy-platform-objects that no index and no name of a
-/// particular interface decides: <c>[[PreventExtensions]]</c>, and <c>[[DefineOwnProperty]]</c> with a named setter, which
-/// only <c>dataset</c> has here.
+/// The internal methods of https://webidl.spec.whatwg.org/#js-legacy-platform-objects that no index and no name of a
+/// particular interface decides: <c>[[PreventExtensions]]</c>, and <c>[[DefineOwnProperty]]</c> and <c>[[Set]]</c> with a
+/// named setter, which only <c>dataset</c> has here.
 /// </summary>
 public sealed class LegacyPlatformObjectTests
 {
@@ -105,6 +105,41 @@ public sealed class LegacyPlatformObjectTests
         dom.Text($"attempt(() => Object.defineProperty(data, {arguments}))").Should().Be(error);
 
         dom.Text("[attributes(), Reflect.ownKeys(data).join()].join('|')").Should().Be("data-late=1|late");
+    }
+
+    /// <summary>
+    /// https://webidl.spec.whatwg.org/#legacy-platform-object-set, step 2: for another receiver the names are ignored, so
+    /// the assignment goes on to what the prototypes have, whether or not an attribute carries the name.
+    /// </summary>
+    [TestCase("late")]
+    [TestCase("other")]
+    public void AnAssignmentThroughAnInheritingObjectLooksPastTheNames(string name)
+    {
+        using var dom = CreateDataset();
+        dom.Execute($$"""
+            'use strict';
+            var child = Object.create(data), other = {}, calls = [];
+            var define = descriptor => Object.defineProperty(DOMStringMap.prototype, '{{name}}', { configurable: true, ...descriptor });
+            var assign = () => { child.{{name}} = 'x'; };
+            """);
+
+        // Nothing there: the property is made on the receiver.
+        dom.Text($"assign(); Reflect.set(data, '{name}', 'y', other); [child.{name}, other.{name}, delete child.{name}, delete other.{name}].join()")
+            .Should().Be("x,y,true,true");
+
+        dom.Execute("define({ set(value) { calls.push(this === child ? 'child' : 'other', value); } });");
+        dom.Text($"assign(); Reflect.set(data, '{name}', 'y', other); calls.join()").Should().Be("child,x,other,y");
+
+        dom.Execute("define({ value: 'inherited', writable: false });");
+        dom.Text($"[attempt(assign), Reflect.set(data, '{name}', 'y', other)].join()").Should().Be("TypeError,false");
+
+        dom.Execute("define({ get() { return 'inherited'; } });");
+        dom.Text($"[attempt(assign), Reflect.set(data, '{name}', 'y', other)].join()").Should().Be("TypeError,false");
+
+        dom.Text("[Reflect.ownKeys(child).length, Reflect.ownKeys(other).length, attributes()].join('|')").Should().Be("0|0|data-late=1");
+
+        // Step 1: the dataset itself has the setter of the interface, which comes before all of them.
+        dom.Text($"data.{name} = 'z'; div.getAttribute('data-{name}')").Should().Be("z");
     }
 
     /// <summary>A symbol is no name, so the algorithm leaves it to the ordinary object.</summary>

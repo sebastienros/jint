@@ -109,6 +109,46 @@ public class GarbageCollectionTests
         return observed;
     }
 
+    /// <summary>
+    /// A function that has returned keeps its environment, and its definition the slot array, for the next call. The array
+    /// is cleared before it is parked, so what the arguments and variables of the call held is collectable while the
+    /// function lives on, after its first call and after later ones.
+    /// </summary>
+    [TestCase(1)]
+    [TestCase(2)]
+    [TestCase(5)]
+    public void AFunctionThatReturnedDoesNotRetainWhatItsBindingsHeld(int calls)
+    {
+        var engine = new Engine();
+        engine.Execute("function use(o) { var held = o; let again = held; const last = again; return typeof last; }");
+
+        var argument = CallAndForget(engine, calls);
+
+        Collect();
+
+        argument.IsAlive.Should().BeFalse("only the slots of the finished call could still reach the argument");
+        GC.KeepAlive(engine);
+
+        // NoInlining so the argument cannot stay rooted in this frame across the collection.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static WeakReference CallAndForget(Engine engine, int calls)
+        {
+            WeakReference observed = null;
+            engine.SetValue("observe", new Action<JsValue>(value => observed = new WeakReference(value)));
+            engine.Execute($$"""
+                for (var i = 0; i < {{calls}}; i++) {
+                    var o = { n: i };
+                    observe(o);
+                    use(o);
+                }
+                o = undefined;
+                observe = undefined;
+                Math.max(1, 2);
+                """);
+            return observed;
+        }
+    }
+
     private static void Collect()
     {
         GC.Collect(2, GCCollectionMode.Forced, blocking: true);
@@ -859,6 +899,44 @@ public class GarbageCollectionTests
             }
 
             return [new WeakReference(engine), new WeakReference(state), new WeakReference(obj)];
+        }
+    }
+
+    /// <summary>
+    /// A warmed read of an inherited or absent member remembers the layout of an object in shape mode and not the
+    /// object. An object that has a property dictionary is still remembered: it is the control.
+    /// </summary>
+    [TestCase("o.method()", false)]
+    [TestCase("o.getter", false)]
+    [TestCase("o.absent", false)]
+    [TestCase("o.method()", true)]
+    [TestCase("o.getter", true)]
+    public void AWarmedInheritedReadKeepsOnlyAnObjectWithADictionaryAlive(string read, bool dictionary)
+    {
+        var engine = new Engine();
+        engine.Execute($$"""
+            class Leaf { constructor() { this.a = 1; } method() { return 1; } get getter() { return 1; } }
+            for (var w = 0; w < 40; w++) new Leaf();
+            function read(o) { return {{read}}; }
+            function run() { var o = new Leaf(); {{(dictionary ? "delete o.a;" : "")}} read(o); read(o); return o; }
+            """);
+
+        var reference = ReadAndForget(engine);
+
+        GC.Collect(2, GCCollectionMode.Forced, blocking: true);
+        GC.WaitForPendingFinalizers();
+        GC.Collect(2, GCCollectionMode.Forced, blocking: true);
+
+        reference.IsAlive.Should().Be(dictionary);
+        GC.KeepAlive(engine);
+
+        // NoInlining so nothing stays stack-rooted in this frame across the GC.Collect calls.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static WeakReference ReadAndForget(Engine engine)
+        {
+            var reference = new WeakReference(engine.Evaluate("run()"));
+            engine.Evaluate("(function (a, b, c) { return a; })(1, 2, 3)"); // takes the places a finished call leaves behind
+            return reference;
         }
     }
 

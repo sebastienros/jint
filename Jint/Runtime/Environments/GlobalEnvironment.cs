@@ -1,9 +1,14 @@
-﻿using System.Diagnostics.CodeAnalysis;
+﻿using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using Jint.Collections;
 using Jint.Native;
+using Jint.Native.Disposable;
 using Jint.Native.Global;
 using Jint.Native.Object;
 using Jint.Runtime.Descriptors;
+using Jint.Runtime.Interpreter;
 
 namespace Jint.Runtime.Environments;
 
@@ -12,25 +17,6 @@ namespace Jint.Runtime.Environments;
 /// </summary>
 internal sealed class GlobalEnvironment : Environment
 {
-    /// <summary>
-    /// A sealed class for global usage.
-    /// </summary>
-    internal sealed class GlobalDeclarativeEnvironment : DeclarativeEnvironment
-    {
-        public GlobalDeclarativeEnvironment(Engine engine) : base(engine)
-        {
-        }
-
-        // Script-level let and const, which a host, every later script and a snapshot read: never owned. The walk
-        // reaches the global environment rather than this record, so this states the rule rather than enforcing it.
-        internal override bool TryGetBindingForAppend(BindingName name, bool strict, out JsValue? value, out bool ownsString, out bool canOwnStrings)
-        {
-            ownsString = false;
-            canOwnStrings = false;
-            return TryGetBinding(name, strict, out value);
-        }
-    }
-
     internal readonly ObjectInstance _global;
 
     // we expect it to be GlobalObject, but need to allow to something host-defined, like Window
@@ -125,7 +111,7 @@ internal sealed class GlobalEnvironment : Environment
 
     internal override bool TryGetBinding(BindingName name, bool strict, [NotNullWhen(true)] out JsValue? value)
     {
-        if (_declarativeRecord._dictionary is not null && _declarativeRecord.TryGetBinding(name, strict, out value))
+        if (_declarativeRecord.HasBindings() && _declarativeRecord.TryGetBinding(name, strict, out value))
         {
             return true;
         }
@@ -134,7 +120,7 @@ internal sealed class GlobalEnvironment : Environment
         value = default;
 
         // normal case is to find: script-created globals live in the (hybrid) dictionary,
-        // shape slots serve the built-ins until something deopts the global
+        // shape slots serve the built-ins until something deopts the global, and a host's global can be in shape mode
         if (_global._properties is not null
             && _global._properties.TryGetValue(name.Key, out var property)
             && property is not null
@@ -144,7 +130,7 @@ internal sealed class GlobalEnvironment : Environment
             return true;
         }
 
-        if ((_global._type & InternalTypes.BuiltinShapeMode) != InternalTypes.Empty)
+        if ((_global._type & (InternalTypes.BuiltinShapeMode | InternalTypes.ShapeMode)) != InternalTypes.Empty)
         {
             var shaped = _global.GetOwnProperty(name.Value);
             if (shaped != PropertyDescriptor.Undefined)
@@ -251,11 +237,22 @@ internal sealed class GlobalEnvironment : Environment
         Throw.TypeError(_engine.Realm, $"Identifier '{name}' has already been declared");
     }
 
+    /// <summary>
+    /// Creates the uninitialized bindings of all lexical declarations of one script, as
+    /// https://tc39.es/ecma262/#sec-globaldeclarationinstantiation does once nothing can fail any more. The caller has
+    /// checked that none of the names is declared yet.
+    /// </summary>
+    internal void CreateLexicalBindings(GlobalLexicalLayout layout)
+    {
+        _lexicalMutations++;
+        _declarativeRecord.Add(layout);
+    }
+
     internal override void InitializeBinding(Key name, JsValue value, DisposeHint hint)
     {
-        if (_declarativeRecord.HasBinding(name))
+        if (_declarativeRecord.TryFind(name, out var segment, out var slot))
         {
-            _declarativeRecord.InitializeBinding(name, value, hint);
+            _declarativeRecord.InitializeBinding(segment, slot, value, hint);
         }
         else if (_global._properties?.TryGetValue(name, out var descriptor) == true)
         {
@@ -270,9 +267,9 @@ internal sealed class GlobalEnvironment : Environment
 
     internal override void SetMutableBinding(Key name, JsValue value, bool strict)
     {
-        if (_declarativeRecord.HasBinding(name))
+        if (_declarativeRecord.TryFind(name, out var segment, out var slot))
         {
-            _declarativeRecord.SetMutableBinding(name, value, strict);
+            segment.SetSlot(slot, name, value, strict);
         }
         else
         {
@@ -293,9 +290,9 @@ internal sealed class GlobalEnvironment : Environment
 
     internal override void SetMutableBinding(BindingName name, JsValue value, bool strict)
     {
-        if (_declarativeRecord.HasBinding(name))
+        if (_declarativeRecord.TryFind(name.Key, out var segment, out var slot))
         {
-            _declarativeRecord.SetMutableBinding(name, value, strict);
+            segment.SetSlot(slot, name.Key, value, strict);
         }
         else
         {
@@ -343,9 +340,9 @@ internal sealed class GlobalEnvironment : Environment
 
     private JsValue GetBindingValue(Key name, JsString? nameValue, bool strict)
     {
-        if (_declarativeRecord.HasBinding(name))
+        if (_declarativeRecord.TryFind(name, out var segment, out var slot))
         {
-            return _declarativeRecord.GetBindingValue(name, strict);
+            return segment.GetSlot(slot, name);
         }
 
         PropertyDescriptor desc;
@@ -521,8 +518,15 @@ internal sealed class GlobalEnvironment : Environment
             _global.EnsureDictionaryProperties();
         }
 
-        _global._properties ??= new PropertyDictionary();
-        _global._properties.TryAdd(name, new PropertyDescriptor(Undefined, canBeDeleted
+        if (_global._properties?.ContainsKey(name) == true
+            || ((_global._type & InternalTypes.ShapeMode) != InternalTypes.Empty && HasShapedGlobalOwnProperty(name)))
+        {
+            return;
+        }
+
+        // Not a store into the property bag: SetProperty moves the version, by which a cached read through the
+        // global learns that the name is there now. A host's global can also be in shape mode, which it leaves.
+        _global.SetProperty(name, new PropertyDescriptor(Undefined, canBeDeleted
             ? PropertyFlag.ConfigurableEnumerableWritable | PropertyFlag.MutableBinding
             : PropertyFlag.NonConfigurable | PropertyFlag.MutableBinding));
     }
@@ -562,7 +566,7 @@ internal sealed class GlobalEnvironment : Environment
         // JT: Rather than introduce a new method for the debugger, I'm reusing this one,
         // which - in spite of the very general name - is actually only used by the debugger
         // at this point.
-        var names = new List<string>((_global._properties?.Count ?? 0) + (_declarativeRecord._dictionary?.Count ?? 0));
+        var names = new List<string>((_global._properties?.Count ?? 0) + _declarativeRecord.Count);
         foreach (var name in _global.GetOwnPropertyKeys(Types.String))
         {
             names.Add(name.ToString());
@@ -580,4 +584,345 @@ internal sealed class GlobalEnvironment : Environment
     {
         return ReferenceEquals(this, other);
     }
+}
+
+/// <summary>
+/// The declarative record of the global environment
+/// (https://tc39.es/ecma262/#sec-global-environment-records, [[DeclarativeRecord]]): what scripts have declared with
+/// <c>let</c>, <c>const</c> and <c>class</c>. Every script has its bindings in a <see cref="GlobalLexicalSegment"/> of
+/// its own, and this record finds the segment of a name.
+/// </summary>
+/// <remarks>
+/// No environment has this record as its outer one: a chain ends at the <see cref="GlobalEnvironment"/>, which asks it.
+/// The debugger shows it as a scope of its own.
+/// </remarks>
+internal sealed class GlobalDeclarativeEnvironment : Environment
+{
+    /// <summary>
+    /// Up to this many names, a lookup compares them one after the other; with more there is a dictionary.
+    /// </summary>
+    private const int MaxComparedNames = 8;
+
+    private GlobalLexicalSegment? _lastSegment;
+    private StringDictionarySlim<Location>? _locations;
+    private DisposeCapability? _disposeCapability;
+
+    [StructLayout(LayoutKind.Auto)]
+    private readonly record struct Location(GlobalLexicalSegment Segment, int Slot);
+
+    public GlobalDeclarativeEnvironment(Engine engine) : base(engine)
+    {
+    }
+
+    /// <summary>
+    /// The number of bindings.
+    /// </summary>
+    internal int Count { get; private set; }
+
+    /// <summary>
+    /// The segment of the script that was run last of those that declare something. It leads to the ones before it.
+    /// </summary>
+    internal GlobalLexicalSegment? LastSegment => _lastSegment;
+
+    /// <summary>
+    /// Finds the slot of a name.
+    /// </summary>
+    internal bool TryFind(Key name, [NotNullWhen(true)] out GlobalLexicalSegment? segment, out int slot)
+    {
+        if (_locations is not null)
+        {
+            if (_locations.TryGetValue(name, out var location))
+            {
+                segment = location.Segment;
+                slot = location.Slot;
+                return true;
+            }
+        }
+        else
+        {
+            for (var current = _lastSegment; current is not null; current = current.Previous)
+            {
+                var index = current.FindSlotIndex(name);
+                if (index >= 0)
+                {
+                    segment = current;
+                    slot = index;
+                    return true;
+                }
+            }
+        }
+
+        segment = null;
+        slot = -1;
+        return false;
+    }
+
+    internal void Add(GlobalLexicalLayout layout)
+    {
+        var segment = new GlobalLexicalSegment(_engine, layout, _lastSegment);
+        _lastSegment = segment;
+        Count += layout.Names.Length;
+
+        if (_locations is not null)
+        {
+            AddLocations(_locations, segment);
+        }
+        else if (Count > MaxComparedNames)
+        {
+            BuildLocations();
+        }
+    }
+
+    private void BuildLocations()
+    {
+        var locations = new StringDictionarySlim<Location>(Count);
+        for (var segment = _lastSegment; segment is not null; segment = segment.Previous)
+        {
+            AddLocations(locations, segment);
+        }
+
+        _locations = locations;
+    }
+
+    private static void AddLocations(StringDictionarySlim<Location> locations, GlobalLexicalSegment segment)
+    {
+        var names = segment._slotNames!;
+        for (var i = 0; i < names.Length; i++)
+        {
+            locations[names[i]] = new Location(segment, i);
+        }
+    }
+
+    /// <summary>
+    /// Goes back to the bindings of <paramref name="lastSegment"/> and of the segments before it. All other ones go away,
+    /// and so do all values: the caller puts back those it wants to keep.
+    /// </summary>
+    /// <remarks>
+    /// The segments that go away are emptied too, because a warmed site keeps the one it has read until it runs again.
+    /// </remarks>
+    internal void Reset(GlobalLexicalSegment? lastSegment)
+    {
+        // A path relies on the segment it ends in being one of this record.
+        unchecked { _engine._envBindingInjectionEpoch++; }
+
+        for (var segment = _lastSegment; segment is not null; segment = segment.Previous)
+        {
+            System.Array.Clear(segment._slots!, 0, segment._slots!.Length);
+        }
+
+        // Top-level `using` / `await using` at global scope registers its resources here; they belong to
+        // the evaluation being discarded, not to the captured surface.
+        _disposeCapability = null;
+
+        if (ReferenceEquals(lastSegment, _lastSegment))
+        {
+            return;
+        }
+
+        _lastSegment = lastSegment;
+        _locations = null;
+        Count = 0;
+        for (var segment = lastSegment; segment is not null; segment = segment.Previous)
+        {
+            Count += segment._slotNames!.Length;
+        }
+
+        if (Count > MaxComparedNames)
+        {
+            BuildLocations();
+        }
+    }
+
+    internal void InitializeBinding(GlobalLexicalSegment segment, int slot, JsValue value, DisposeHint hint)
+    {
+        segment.InitializeSlotBinding(slot, value);
+        if (hint != DisposeHint.Normal)
+        {
+            _disposeCapability ??= new DisposeCapability(_engine);
+            _disposeCapability.AddDisposableResource(value, hint);
+        }
+    }
+
+    internal override void InitializeBinding(Key name, JsValue value, DisposeHint hint)
+    {
+        if (!TryFind(name, out var segment, out var slot))
+        {
+            Throw.InvalidOperationException("Only a declared binding can be initialized.");
+        }
+
+        InitializeBinding(segment, slot, value, hint);
+    }
+
+    internal override bool HasBinding(Key name) => TryFind(name, out _, out _);
+
+    internal override bool HasBinding(BindingName name) => TryFind(name.Key, out _, out _);
+
+    internal override bool TryGetBinding(BindingName name, bool strict, [NotNullWhen(true)] out JsValue? value)
+    {
+        if (TryFind(name.Key, out var segment, out var slot))
+        {
+            // null for a binding in its temporal dead zone
+            value = DeclarativeEnvironment.ReadSlot(ref segment._slots![slot])!;
+            return true;
+        }
+
+        value = null;
+        return false;
+    }
+
+    internal override JsValue GetBindingValue(Key name, bool strict)
+    {
+        if (!TryFind(name, out var segment, out var slot))
+        {
+            Throw.ReferenceNameError(_engine.Realm, name);
+        }
+
+        return segment.GetSlot(slot, name);
+    }
+
+    internal override void SetMutableBinding(BindingName name, JsValue value, bool strict) => SetMutableBinding(name.Key, value, strict);
+
+    internal override void SetMutableBinding(Key name, JsValue value, bool strict)
+    {
+        if (!TryFind(name, out var segment, out var slot))
+        {
+            Throw.ReferenceNameError(_engine.Realm, name);
+        }
+
+        segment.SetSlot(slot, name, value, strict);
+    }
+
+    internal override void CreateMutableBinding(Key name, bool canBeDeleted = false)
+        => Add(GlobalLexicalLayout.ForName(name, isConstant: false));
+
+    internal override void CreateImmutableBinding(Key name, bool strict = true)
+        => Add(GlobalLexicalLayout.ForName(name, isConstant: true));
+
+    /// <summary>
+    /// A lexical declaration of a script cannot be deleted.
+    /// </summary>
+    internal override bool DeleteBinding(Key name) => !HasBinding(name);
+
+    internal override bool HasThisBinding() => false;
+
+    internal override bool HasSuperBinding() => false;
+
+    internal override JsValue WithBaseObject() => Undefined;
+
+    internal override JsValue GetThisBinding() => Undefined;
+
+    internal override bool HasBindings() => _lastSegment is not null;
+
+    /// <summary>
+    /// The names in the order in which they were declared.
+    /// </summary>
+    internal override string[] GetAllBindingNames()
+    {
+        if (_lastSegment is null)
+        {
+            return [];
+        }
+
+        var result = new string[Count];
+        var end = result.Length;
+        for (var segment = _lastSegment; segment is not null; segment = segment.Previous)
+        {
+            var names = segment._slotNames!;
+            end -= names.Length;
+            for (var i = 0; i < names.Length; i++)
+            {
+                result[end + i] = names[i];
+            }
+        }
+
+        return result;
+    }
+}
+
+/// <summary>
+/// The bindings that one script has declared at its top level with <c>let</c>, <c>const</c> and <c>class</c>, in fixed
+/// slots, so that the lanes for the locals of a function serve them too.
+/// </summary>
+/// <remarks>
+/// The slot array is made with the segment and stays the same one: a lane holds a reference into it while the right-hand
+/// side of an assignment runs, and that may run another script, which gets a segment of its own. A binding never owns the
+/// string it holds (<see cref="BindingFlags.NeverOwnsString"/>), because a host, every later script and a snapshot read it.
+/// </remarks>
+internal sealed class GlobalLexicalSegment : DeclarativeEnvironment
+{
+    private ScopePath? _pathInGlobalCode;
+
+    internal GlobalLexicalSegment(Engine engine, GlobalLexicalLayout layout, GlobalLexicalSegment? previous) : base(engine)
+    {
+        _slotNames = layout.Names;
+        _slots = layout.CreateSlots();
+        Previous = previous;
+    }
+
+    /// <summary>
+    /// The segment of the script before this one, or null for the first.
+    /// </summary>
+    internal GlobalLexicalSegment? Previous { get; }
+
+    /// <summary>
+    /// The path of every site that runs in <paramref name="global"/> itself and finds its name in this segment, which the
+    /// caller has just done.
+    /// </summary>
+    internal ScopePath PathInGlobalCode(GlobalEnvironment global)
+    {
+        Debug.Assert(ReferenceEquals(global._engine, _engine));
+
+        if (_pathInGlobalCode is null)
+        {
+            _pathInGlobalCode = ScopePath.ForGlobalCode(global, this);
+        }
+        else
+        {
+            _pathInGlobalCode.RenewForGlobalCode(_engine);
+        }
+
+        return _pathInGlobalCode;
+    }
+}
+
+/// <summary>
+/// The names of a <see cref="GlobalLexicalSegment"/> and what its bindings are before they are initialized. Belongs to the
+/// script and no engine, so that all engines that run a prepared script share it.
+/// </summary>
+internal sealed class GlobalLexicalLayout
+{
+    private readonly Binding[] _templates;
+
+    private GlobalLexicalLayout(Key[] names, Binding[] templates)
+    {
+        Names = names;
+        _templates = templates;
+    }
+
+    /// <summary>
+    /// The layout of a script's lexical declarations, or null for a script that has none.
+    /// </summary>
+    internal static GlobalLexicalLayout? Build(List<ScopedDeclaration> declarations)
+    {
+        var count = 0;
+        foreach (var declaration in declarations)
+        {
+            count += declaration.BoundNames.Length;
+        }
+
+        if (count == 0)
+        {
+            return null;
+        }
+
+        DeclarationCacheBuilder.BuildSlots(declarations, count, isGlobal: true, out var names, out var templates);
+        return new GlobalLexicalLayout(names, templates);
+    }
+
+    internal static GlobalLexicalLayout ForName(Key name, bool isConstant)
+        => new([name], [Binding.ForLexicalDeclaration(isConstant, isGlobal: true)]);
+
+    internal Key[] Names { get; }
+
+    internal Binding[] CreateSlots() => (Binding[]) _templates.Clone();
 }
