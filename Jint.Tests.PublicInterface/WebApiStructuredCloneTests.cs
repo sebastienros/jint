@@ -113,6 +113,21 @@ public class WebApiStructuredCloneTests
     }
 
     [Test]
+    public void RefusesAnObjectOfAShapeTheHostDeclared()
+    {
+        var engine = new Engine(options => options.UseWebApis(WebApiFeatures.StructuredClone));
+        var shape = new JsObjectShape.Builder().Constant("kind", JsNumber.Create(1)).Build();
+
+        var session = shape.Instantiate(engine);
+        engine.SetValue("session", session);
+        engine.Evaluate("try { structuredClone(session); } catch (e) { e.name; }").AsString().Should().Be("DataCloneError");
+
+        // Such an object can carry state of the host, which a clone would lose.
+        JsObjectShape.SetHostState(session, new HostRecord());
+        engine.Evaluate("try { structuredClone(session); } catch (e) { e.name; }").AsString().Should().Be("DataCloneError");
+    }
+
+    [Test]
     public void ClonesAHostSuppliedObjectGraph()
     {
         var engine = new Engine(options => options.UseWebApis(WebApiFeatures.StructuredClone));
