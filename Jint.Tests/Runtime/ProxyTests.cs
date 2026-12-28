@@ -1,5 +1,5 @@
 ﻿using Jint.Native;
-using Jint.Native.Error;
+using Jint.Native.Object;
 using Jint.Runtime;
 
 namespace Jint.Tests.Runtime;
@@ -429,7 +429,7 @@ public class ProxyTests
         """);
     }
 
-    private static ErrorPrototype TypeErrorPrototype(Engine engine)
+    private static ObjectInstance TypeErrorPrototype(Engine engine)
         => engine.Realm.Intrinsics.TypeError.PrototypeObject;
 
     private static void AssertJsTypeError(Engine engine, JavaScriptException ex, string msg)

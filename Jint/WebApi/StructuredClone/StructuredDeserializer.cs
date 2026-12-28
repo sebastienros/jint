@@ -1,7 +1,6 @@
 ﻿#if NET8_0_OR_GREATER
 using System.Runtime.InteropServices;
 using Jint.Native;
-using Jint.Native.Error;
 using Jint.Native.Object;
 using Jint.Native.TypedArray;
 using Jint.Runtime;
@@ -549,7 +548,7 @@ internal sealed class StructuredDeserializer
         }
     }
 
-    private ErrorPrototype ErrorPrototypeFor(SerializedErrorName name) => name switch
+    private ObjectInstance ErrorPrototypeFor(SerializedErrorName name) => name switch
     {
         SerializedErrorName.EvalError => _realm.Intrinsics.EvalError.PrototypeObject,
         SerializedErrorName.RangeError => _realm.Intrinsics.RangeError.PrototypeObject,

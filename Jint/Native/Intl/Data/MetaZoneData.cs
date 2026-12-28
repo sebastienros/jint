@@ -8,7 +8,7 @@ namespace Jint.Native.Intl.Data;
 /// <c>Intl.DateTimeFormat</c>'s <c>timeZoneName</c>. The data, <c>MetaZoneData.Data.cs</c>, is CLDR's account of each
 /// zone in no language - its metazone history, its country and whether its country or its city names its location, the
 /// Windows zone it is in, and the aliases and Windows identifiers it is known by - generated with <c>TimeZoneNames.bin</c>
-/// by <c>tools/cldr-dates</c>.
+/// by <c>tools/cldr-dates</c>. The countries also answer <c>Intl.Locale.prototype.getTimeZones</c>.
 /// </summary>
 internal static partial class MetaZoneData
 {
@@ -70,6 +70,21 @@ internal static partial class MetaZoneData
 
     /// <summary>Every zone CLDR has, by its IANA name. Exists so a test can hold them against <see cref="TimeZoneData"/>.</summary>
     internal static IReadOnlyCollection<string> ZoneNames => Zones.Keys;
+
+    /// <summary>
+    /// The IANA names of the zones in <paramref name="country"/>, an uppercase region subtag, in no order. An alias is not
+    /// listed: CLDR's for the United States include <c>EST5EDT</c>.
+    /// </summary>
+    internal static IEnumerable<string> GetZonesOfCountry(string country)
+    {
+        foreach (var zone in Zones)
+        {
+            if (string.Equals(zone.Value.Country, country, StringComparison.Ordinal))
+            {
+                yield return zone.Key;
+            }
+        }
+    }
 
     /// <summary>
     /// The Windows zone CLDR puts the zone <paramref name="ianaName"/> in, for a system that has only those. Its rules are the

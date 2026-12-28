@@ -16,12 +16,12 @@ internal sealed class SuppressedErrorConstructor : Constructor
         : base(engine, realm, _name)
     {
         _prototype = errorConstructor;
-        PrototypeObject = new SuppressedErrorPrototype(engine, realm, this, errorConstructor.PrototypeObject);
+        PrototypeObject = new NativeErrorPrototype(engine, realm, this, errorConstructor.PrototypeObject, _name);
         _length = new PropertyDescriptor(JsNumber.PositiveThree, PropertyFlag.Configurable);
         _prototypeDescriptor = new PropertyDescriptor(PrototypeObject, PropertyFlag.AllForbidden);
     }
 
-    private SuppressedErrorPrototype PrototypeObject { get; }
+    private NativeErrorPrototype PrototypeObject { get; }
 
     protected internal override JsValue Call(JsValue thisObject, JsCallArguments arguments)
     {

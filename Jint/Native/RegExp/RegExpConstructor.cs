@@ -704,7 +704,8 @@ public sealed partial class RegExpConstructor : Constructor
 
     protected internal override JsValue Call(JsValue thisObject, JsCallArguments arguments)
     {
-        return Construct(arguments, thisObject);
+        // NewTarget is undefined in a call, which Construct has to tell from new RegExp: only a call can return its argument.
+        return Construct(arguments, Undefined);
     }
 
     public ObjectInstance Construct(JsCallArguments arguments)
