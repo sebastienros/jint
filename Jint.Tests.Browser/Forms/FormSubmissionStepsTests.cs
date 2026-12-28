@@ -34,6 +34,29 @@ public sealed class FormSubmissionStepsTests
     public async Task TheMethodAndTheActionAreReadAfterFormData(string setup, string listener, string expected)
         => (await SubmitAsync($"{setup}; form.addEventListener('formdata', () => {{ {listener}; }}); form.requestSubmit()")).Should().Be(expected);
 
+    // https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#constructing-the-form-data-set. The event, its
+    // FormData and the File of an empty file input are objects of the window that the form belongs to.
+    [TestCase("<form><input type=file name=a></form>", "window")]
+    [TestCase("<iframe srcdoc='<form><input type=file name=a></form>'></iframe>", "document.querySelector('iframe').contentWindow")]
+    public async Task FormDataFiresAFormDataEventOfTheWindowOfTheForm(string markup, string window)
+    {
+        await using var fixture = await LoopbackPage.CreateAsync();
+        await fixture.Page.SetContentAsync(markup);
+
+        (await fixture.Page.EvaluateAsync<string>($$"""
+            (() => {
+                const view = {{window}}, form = view.document.forms[0], seen = [];
+                const hear = e => seen.push(e instanceof view.FormDataEvent, e.formData instanceof view.FormData,
+                    e.formData.get('a') instanceof view.File, Object.hasOwn(e, 'formData'));
+                form.addEventListener('formdata', hear);
+                form.method = 'dialog';
+                form.submit();
+                return seen.join();
+            })()
+            """)).Should().Be("true,true,true,false");
+        fixture.Page.Errors.Should().BeEmpty();
+    }
+
     private static async Task<string?> SubmitAsync(string script)
     {
         await using var fixture = await LoopbackPage.CreateAsync(static server => server

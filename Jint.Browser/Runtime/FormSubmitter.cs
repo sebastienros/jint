@@ -3,6 +3,8 @@ using Jint.HtmlParser;
 using Jint.Browser.Dom;
 using Jint.Native;
 using Jint.Native.Object;
+using Jint.Runtime;
+using Jint.WebApi.Events;
 using Jint.WebApi.Fetch;
 using Jint.WebApi.Files;
 using Jint.WebApi.Url.Parsing;
@@ -192,8 +194,7 @@ internal static class FormSubmitter
         JsFormData? formData = null;
         if (runtime.Dom.ExistingNavigation is not null)
         {
-            formData = new JsFormData(runtime.Engine) { _prototype = runtime.Dom.OwningRealm.Intrinsics.FormData.PrototypeObject };
-            formData.Entries.AddRange(entries);
+            formData = NewFormData(runtime.Dom.OwningRealm, entries);
         }
         runtime.Page.RequestFormPost(target.Serialize(), body, contentType,
             source: formData is null ? null : runtime.Dom.WrapNode(source),
@@ -277,7 +278,7 @@ internal static class FormSubmitter
                             entries.Add(new FormDataEntry(name, file));
                         }
                     }
-                    else entries.Add(new FormDataEntry(name, EmptyFile(runtime)));
+                    else entries.Add(new FormDataEntry(name, EmptyFile(runtime.Dom.CreationRealmOf(element).OwningRealm)));
                     return;
             }
             if (string.IsNullOrEmpty(name)) return;
@@ -335,30 +336,35 @@ internal static class FormSubmitter
             return entries;
         }
 
-        var engine = runtime.Engine;
-        var formData = new JsFormData(engine)
-        {
-            _prototype = engine._mainRealm.Intrinsics.FormData.PrototypeObject,
-        };
-
-        formData.Entries.AddRange(entries);
-
-        var ev = PageEvents.Create(runtime, "formdata", bubbles: true, cancelable: false);
-        PageEvents.Member(ev, "formData", formData);
-        PageEvents.Dispatch(runtime, target, ev);
+        // Both belong to the window of the form, which is that of a frame when the form is in one.
+        var realm = target.DomRealm.OwningRealm;
+        var formData = NewFormData(realm, entries);
+        var events = Events.BrowserEventRealm.Of(runtime.Engine, realm);
+        PageEvents.Dispatch(runtime, target, events.CreateTrusted(
+            Events.BrowserEventInterfaces.FormDataEvent,
+            new Events.JsFormDataEvent(
+                runtime.Engine,
+                JsString.Create("formdata"),
+                new EventInit(Bubbles: true, Cancelable: false, Composed: false),
+                events.TimeStamp,
+                formData)));
 
         // The list the listeners left behind, which is the one the request is built from.
         return [.. formData.Entries];
     }
 
-    private static JsFile EmptyFile(PageRuntime runtime)
+    private static JsFormData NewFormData(Realm realm, List<FormDataEntry> entries)
     {
-        var engine = runtime.Engine;
-        return new JsFile(engine, ReadOnlyMemory<byte>.Empty, "application/octet-stream", "", 0)
-        {
-            _prototype = engine._mainRealm.Intrinsics.File.PrototypeObject,
-        };
+        var formData = new JsFormData(realm.GlobalObject.Engine) { _prototype = realm.Intrinsics.FormData.PrototypeObject };
+        formData.Entries.AddRange(entries);
+        return formData;
     }
+
+    private static JsFile EmptyFile(Realm realm)
+        => new(realm.GlobalObject.Engine, ReadOnlyMemory<byte>.Empty, "application/octet-stream", "", 0)
+        {
+            _prototype = realm.Intrinsics.File.PrototypeObject,
+        };
 
     private static FormDataEntry StringEntry(string name, string value)
         => new(name, JsString.Create(UrlCharacters.ToScalarValueString(value)));
