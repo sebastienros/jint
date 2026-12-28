@@ -132,7 +132,7 @@ internal static class WindowInstaller
         // WebIDL's named properties object sits between the interface prototype object and its parent, which
         // is what makes named access a *miss* path: `document`, `alert` and every other name the global owns
         // or `Window.prototype` declares is found before it is asked. See WindowNamedProperties.
-        var namedProperties = new WindowNamedProperties(runtime, realm);
+        var namedProperties = new WindowNamedProperties(runtime, runtime.Dom);
 
         var windowPrototype = _windowShape.Instantiate(engine, namedProperties);
         var windowInterface = new WindowInterfaceObject(engine, realm, windowPrototype);
@@ -250,7 +250,7 @@ internal static class WindowInstaller
         var target = engine._webApi!.GlobalEventTargetFor(realm);
         dom.WindowTarget = target;
         target.IsWindow = true;
-        var named = new WindowNamedProperties(runtime, realm, document);
+        var named = new WindowNamedProperties(runtime, dom, document);
         var prototype = _frameWindowShape.Instantiate(engine, named);
         var constructor = new WindowInterfaceObject(engine, realm, prototype);
         prototype.DefineOwnPropertyUnchecked("constructor", new PropertyDescriptor(constructor, PropertyFlag.NonEnumerable));

@@ -118,6 +118,8 @@ public sealed class DocumentNameReadCacheTests
         "div.id = 'late';", "div", TestName = "The window names an element")]
     [TestCase("<div id=late></div>", "const div = document.getElementById('late'); const target = Object.getPrototypeOf(Window.prototype);", "late",
         "div.remove();", "undefined", TestName = "The named properties object names an element no longer")]
+    [TestCase("<div id=late></div><form name=late></form>", "const div = document.getElementById('late'); const target = window;", "late",
+        "div.remove();", "document.forms[0]", TestName = "A shared name of the window is left to one element")]
     public async Task AWarmedReadSeesTheChange(string html, string setup, string name, string change, string expected)
     {
         await using var browser = new Browser();

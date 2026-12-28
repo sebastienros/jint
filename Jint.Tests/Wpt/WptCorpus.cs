@@ -90,6 +90,7 @@ internal static class WptCorpus
         "dom/lists",
         "dom/traversal",
         "dom/ranges",
+        "html/browsers/the-window-object/named-access-on-the-window-object",
         "html/dom",
         "html/dom/documents/dom-tree-accessors",
         "html/infrastructure/common-dom-interfaces/collections",

@@ -392,6 +392,7 @@ corpus.
 | `dom/traversal/` | 13 `.html` | `NodeIterator` and `TreeWalker`; four of them are the walks that used to run forever ([#3765](https://github.com/sebastienros/jint/issues/3765)) |
 | `dom/traversal/support/` | 1 `.html`, 1 `.js` | An empty document a filter's realm comes from, and the node assertions |
 | `dom/ranges/` | 17 `.html` | The `Range` and `StaticRange` documents that do not load `dom/common.js`; the twenty-four that do are not-vendored rows |
+| `html/browsers/the-window-object/named-access-on-the-window-object/` | 16 `.html` | Named access on `Window`: which elements and frames `window.x` answers. Two of the files are what another one loads into a frame |
 | `html/dom/` | 15 `.html`, 13 `.js` | ARIA reflection, `accessKeyLabel`, HTML's historical members, and **all ten** of HTML's reflection documents with the helpers they load — 56,660 assertions over every content attribute of every HTML element, which is the largest single body of conformance data this package runs |
 | `html/dom/documents/dom-tree-accessors/` | 14 `.html` | The named getter of `Document`: `document.login` for a form, frame, image, embed or object of that name |
 | `html/semantics/forms/the-form-element/` | 15 `.html` | The form element: `action`, `autocomplete`, `elements`, `length`, and its controls as indexed and named properties |
@@ -1736,7 +1737,7 @@ SHA=$(grep -oE '\b[0-9a-f]{40}\b' README.md | head -1)
 # every extension the corpus vendors, so a bump that brings a new one in is walked rather than skipped
 TYPES='-name *.asis -o -name *.headers -o -name *.htm -o -name *.html -o -name *.js -o -name *.json -o -name *.txt -o -name *.xhtml -o -name *.xml'
 
-# one call per directory that holds a vendored file (96 at this pin)
+# one call per directory that holds a vendored file (97 at this pin)
 for d in $(find . -type f \( $TYPES \) -printf '%h\n' | sort -u | sed 's|^\./||'); do
   gh api "repos/web-platform-tests/wpt/contents/$d?ref=$SHA" \
      --jq '.[] | select(.type=="file") | "\(.sha) \(.path)"'
@@ -1750,8 +1751,8 @@ find . -type f \( $TYPES \) | sort | while read -r f; do
 done
 ```
 
-Silence is a clean corpus, and at this pin there are 1,092 files in 96 directories to be silent
-about — 523 of them the documents the browser lane navigates to, the rest the scripts, payloads and
+Silence is a clean corpus, and at this pin there are 1,108 files in 97 directories to be silent
+about — 539 of them the documents the browser lane navigates to, the rest the scripts, payloads and
 sidecars every lane reads.
 
 <!-- end generated -->
@@ -1786,8 +1787,9 @@ re-run of the whole-tree comparison would have to be silent about.
 
 **`html/semantics/forms/the-form-element/` and `webidl/ecmascript-binding/legacy-platform-object/` were compared
 the same way as they were vendored**: 20 files, and every blob id upstream reports at the pin matches
-`git hash-object` of what is here. So do those of the 14 files of `html/dom/documents/dom-tree-accessors/` and of the
-two files directly in `webidl/ecmascript-binding/`.
+`git hash-object` of what is here. So do those of the 14 files of `html/dom/documents/dom-tree-accessors/`, of the two
+files directly in `webidl/ecmascript-binding/` and of the 16 files of
+`html/browsers/the-window-object/named-access-on-the-window-object/`.
 
 The figures above are what say which corpus that run was a run *of*: they were four vendored suites out of
 date when [#3647](https://github.com/sebastienros/jint/issues/3647) was filed, and the recipe was walking five

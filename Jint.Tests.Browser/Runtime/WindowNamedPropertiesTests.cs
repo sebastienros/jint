@@ -151,6 +151,122 @@ public sealed class WindowNamedPropertiesTests
             """)).Should().Be("5:");
     }
 
+    /// <summary>
+    /// An index is a name too. The frame at that index comes first, because HTML has the indexed properties on the
+    /// <c>WindowProxy</c>: https://html.spec.whatwg.org/multipage/nav-history-apis.html#windowproxy-getownproperty
+    /// </summary>
+    [TestCase("window")]
+    [TestCase("frames[0]")]
+    public async Task AnElementWhoseIdIsAnIndexIsAnsweredWhereNoFrameIs(string window)
+    {
+        (await Evaluate(window, """
+            const body = w.document.body, seen = [];
+            const has = index => [w[index] !== undefined, w[String(index)] === w[index], index in w, index in names, Object.hasOwn(names, index)].join('/');
+            body.innerHTML = '<div id=0></div><form name=1></form><div id=2></div><div id=2></div>';
+            seen.push(w[0] === element('0'), w[1] === w.document.forms[0], w[2] instanceof w.HTMLCollection && w[2].length, has(0), has(3));
+            // Fewer frames than the index, then as many.
+            body.append(w.document.createElement('iframe'));
+            const frame = w.document.querySelector('iframe');
+            seen.push(w[0] === frame.contentWindow, w[1] === w.document.forms[0], has(0), has(1));
+            body.append(w.document.createElement('iframe'));
+            seen.push(w[1] === w.document.querySelectorAll('iframe')[1].contentWindow);
+            for (const each of w.document.querySelectorAll('iframe')) each.remove();
+            seen.push(w[0] === element('0'), w[1] === w.document.forms[0]);
+            // A prototype hides the name and not the frame.
+            w.EventTarget.prototype[0] = 'hidden';
+            seen.push(w[0], Object.hasOwn(names, 0));
+            body.append(frame);
+            seen.push(w[0] === frame.contentWindow);
+            delete w.EventTarget.prototype[0];
+            return seen.join();
+            """)).Should().Be("true,true,2,true/true/true/true/true,false/true/false/false/false,"
+                + "true,true,true/true/true/true/true,true/true/true/true/true,true,true,true,hidden,false,true");
+    }
+
+    /// <summary>
+    /// https://html.spec.whatwg.org/multipage/nav-history-apis.html#dom-window-nameditem: several elements of one name are a
+    /// live collection in tree order, whether they have it in their <c>id</c> or their <c>name</c>.
+    /// </summary>
+    [TestCase("window")]
+    [TestCase("frames[0]")]
+    public async Task ANameThatSeveralElementsShareAnswersALiveCollection(string window)
+    {
+        (await Evaluate(window, """
+            const body = w.document.body, seen = [];
+            const list = value => value instanceof w.HTMLCollection ? [...value].map(e => e.getAttribute('class')).join('') : value?.getAttribute('class');
+            body.innerHTML = '<img class=a name=x><p class=b id=x></p><form class=c name=x id=y></form><svg class=d id=x></svg><p class=e name=x></p><p class=f id=y></p>';
+            const x = w.x;
+            seen.push(list(x), w.x === x, names.x === x, Object.getOwnPropertyDescriptor(names, 'x').value === x, list(w.y), w.y === x);
+            body.prepend(Object.assign(w.document.createElement('p'), { id: 'x', className: 'g' }));
+            seen.push(list(x), w.x === x);
+            w.document.querySelector('.c').name = '';
+            for (const each of ['.a', '.b', '.g']) w.document.querySelector(each).remove();
+            // One element is left, so the name answers it, and the collection that script holds goes on.
+            seen.push(w.x === element('x'), list(x), x.length, list(w.y));
+            element('x').remove();
+            seen.push('x' in w, w.x, x.length);
+            // One element that has the name twice does not share it.
+            body.innerHTML = '<form class=h id=z name=z></form>';
+            seen.push(list(w.z), w.z === w.document.forms[0]);
+            return seen.join();
+            """)).Should().Be("abcd,true,true,true,cf,false,gabcd,true,true,d,1,cf,false,,0,h,true");
+    }
+
+    /// <summary>The first frame of a name comes before the elements that have it, wherever they stand.</summary>
+    [TestCase("window")]
+    [TestCase("frames[0]")]
+    public async Task AFrameComesBeforeTheElementsOfItsName(string window)
+    {
+        (await Evaluate(window, """
+            const seen = [];
+            w.document.body.innerHTML = '<div id=x></div><form name=x></form><iframe id=y name=x></iframe><iframe name=x></iframe><iframe id=z></iframe>';
+            const [first, second, third] = w.document.querySelectorAll('iframe');
+            seen.push(w.x === first.contentWindow, w.y === first, w.z === third);
+            first.name = 'y';
+            seen.push(w.x === second.contentWindow, w.y === first.contentWindow);
+            second.remove();
+            seen.push(w.x instanceof w.HTMLCollection && w.x.length);
+            return seen.join();
+            """)).Should().Be("true,true,true,true,true,2");
+    }
+
+    /// <summary>
+    /// The <c>name</c> of four kinds of element names the window, beside that of a frame. HTML had <c>a</c> and <c>area</c>
+    /// among them until whatwg/html commit 9c20952, and <c>frameset</c> until 8f4e97a; Chromium, Firefox and WebKit answer the
+    /// same four. A <c>frame</c> loads no document here, so it has no window to answer.
+    /// </summary>
+    [TestCase("embed", "element")]
+    [TestCase("form", "element")]
+    [TestCase("img", "element")]
+    [TestCase("object", "element")]
+    [TestCase("iframe", "window")]
+    [TestCase("frame", "element")]
+    [TestCase("a", "nothing")]
+    [TestCase("area", "nothing")]
+    [TestCase("frameset", "nothing")]
+    [TestCase("input", "nothing")]
+    [TestCase("div", "nothing")]
+    public async Task TheNameOfAnElementNamesTheWindowByItsKind(string kind, string expected)
+    {
+        foreach (var window in new[] { "window", "frames[0]" })
+        {
+            (await Evaluate(window, $$"""
+                const seen = [];
+                const what = (value, made) => value === undefined ? 'nothing' : value === made ? 'element' : value === made.contentWindow ? 'window' : 'other';
+                // Asked for before it exists, then by its name, and by its id, which any element can have.
+                seen.push(w.late, 'late' in w);
+                const made = w.document.createElement('{{kind}}');
+                made.setAttribute('name', 'late');
+                made.id = 'byId';
+                w.document.body.append(made);
+                seen.push(what(w.late, made), 'late' in w, w.byId === made);
+                made.remove();
+                seen.push(w.late, w.byId);
+                return seen.join();
+                """)).Should().Be($",false,{expected},{(expected == "nothing" ? "false" : "true")},true,,", window);
+        }
+    }
+
     private static async Task<string?> Evaluate(string window, string body)
     {
         await using var browser = new Browser();

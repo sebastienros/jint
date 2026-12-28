@@ -1,5 +1,6 @@
 using Jint.HtmlParser;
 using Jint.Browser.Dom;
+using Jint.Browser.Dom.Collections;
 using Jint.Native;
 using Jint.Native.Object;
 using Jint.Native.Symbol;
@@ -35,10 +36,10 @@ namespace Jint.Browser.Runtime;
 /// <para>
 /// <b>The indexed properties are answered here too</b>, which is the one place this object is not WebIDL's:
 /// HTML puts <c>window[0]</c> on the <c>WindowProxy</c>, above the named properties, and there is no
-/// <c>WindowProxy</c> here to put it on. The observable difference is small and stated rather than hidden —
-/// a key that is an array index is answered before any element is looked at, so an element with
-/// <c>id="0"</c> is shadowed by the first frame where HTML shadows it too. It is computed per access rather
-/// than installed, so a frame the parse has not reached yet appears the moment it does.
+/// <c>WindowProxy</c> here to put it on. A read through the window cannot tell: the frame at an index comes before
+/// everything else, and an index that no frame has goes on to the element with <c>id="0"</c>. A read of this object itself
+/// can, because it answers a frame that has no name. It is computed per access rather than installed, so a frame the parse
+/// has not reached yet appears the moment it does.
 /// </para>
 /// <para>
 /// <b>A name an object further up the chain owns is not visible here</b>, which is WebIDL's <i>named property
@@ -56,25 +57,24 @@ namespace Jint.Browser.Runtime;
 /// listed. Nothing can be defined on it, deleted from it or put behind it, and it stays extensible.
 /// </para>
 /// <para>
-/// <b>One divergence, about a name several elements answer to.</b> HTML collects every matching element in
-/// tree order and answers with an <c>HTMLCollection</c> when there is more than one; this answers the first
-/// it finds, preferring an <c>id</c> to a <c>name</c>. An <c>&lt;iframe name=x&gt;</c> used to be a second:
-/// it answered the frame element where HTML answers the frame's <c>WindowProxy</c>, because a frame had no
-/// window. It has one now (<c>Runtime/FrameWindows</c>), so the name answers it.
+/// What a name answers, the window of a frame, an element or a collection, is in <see cref="DomWindowNames"/>.
 /// </para>
 /// </remarks>
 internal sealed class WindowNamedProperties : ObjectInstance
 {
     private readonly PageRuntime _runtime;
+    private readonly DomRealm _dom;
     private readonly ObjectInstance _global;
     private readonly Document? _document;
 
     /// <param name="runtime">The page.</param>
-    /// <param name="realm">The realm of the window whose prototype chain gets this object.</param>
+    /// <param name="dom">The bindings of the realm whose window gets this object into its prototype chain.</param>
     /// <param name="document">The document of a frame, or <see langword="null"/> for the one that the page shows.</param>
-    internal WindowNamedProperties(PageRuntime runtime, Realm realm, Document? document = null) : base(runtime.Engine)
+    internal WindowNamedProperties(PageRuntime runtime, DomRealm dom, Document? document = null) : base(runtime.Engine)
     {
+        var realm = dom.OwningRealm;
         _runtime = runtime;
+        _dom = dom;
         _global = realm.GlobalObject;
         _document = document;
 
@@ -138,45 +138,19 @@ internal sealed class WindowNamedProperties : ObjectInstance
     /// <summary>The frame at an index, or what the document has for a name that nothing else in the chain owns.</summary>
     private bool TryGetNamedValue(string name, out JsValue value)
     {
-        // The indexed properties first, because `frames[0]` is a lookup by the key "0" and a document may
-        // also hold an element whose id is "0". HTML puts the indexed properties on the WindowProxy, above
-        // the named ones, so index wins — and this is the only place a miss can be answered from here.
-        if (Index(name) is { } index)
+        value = JsValue.Undefined;
+        if ((_document ?? _runtime.Document) is not { } document)
         {
-            value = FrameWindows.At(_runtime, index, _document);
+            return false;
+        }
+
+        // The indexed properties first: HTML has them on the WindowProxy, above the names and everything that hides one.
+        if (Index(name) is { } index && FrameWindows.TryGetAt(_runtime, document, index, out value))
+        {
             return !value.IsUndefined();
         }
 
-        if (name.Length != 0 && !IsOwnedFurtherUp(name) && (_document ?? _runtime.Document) is { } document)
-        {
-            if (DomDocumentReads.ById(_runtime.Dom, document, name) is { } byId)
-            {
-                value = _runtime.Dom.WrapNode(byId);
-                return true;
-            }
-
-            foreach (var element in NamedElements(document, name))
-            {
-                if (!IsNamedAccessKind(element))
-                {
-                    continue;
-                }
-
-                // HTML answers a frame's WindowProxy for `<iframe name=x>` and the element for everything
-                // else; a frame with no document has no window, and then the element is all there is.
-                if (element is { NamespaceUri: Namespaces.Html, LocalName: "iframe" } && FrameWindows.For(_runtime, element) is { } window && !window.IsNull())
-                {
-                    value = window;
-                    return true;
-                }
-
-                value = _runtime.Dom.WrapNode(element);
-                return true;
-            }
-        }
-
-        value = JsValue.Undefined;
-        return false;
+        return name.Length != 0 && !IsOwnedFurtherUp(name) && DomWindowNames.TryGet(_dom, document, name, out value);
     }
 
     /// <summary>
@@ -245,21 +219,5 @@ internal sealed class WindowNamedProperties : ObjectInstance
         }
 
         return index;
-    }
-
-    /// <summary>
-    /// The element kinds whose <c>name</c> content attribute is a supported property name. An <c>id</c> is one
-    /// for <b>every</b> element; a <c>name</c> is one only for these.
-    /// </summary>
-    private static bool IsNamedAccessKind(Element element)
-        => element is { NamespaceUri: Namespaces.Html, LocalName: "a" or "area" or "embed" or "form" or "iframe" or "img" or "object" or "frame" or "frameset" };
-
-    private IEnumerable<Element> NamedElements(Document document, string name)
-    {
-        var work = new DomReadWork(_runtime.Dom.NativeReadCheckpoint, _runtime.Dom.CancellationToken);
-        work.Check();
-        foreach (var element in NodeTraversal.DescendantElements(document, work.Check, work.Token))
-            if (work.Equal(work.Attribute(element, "name"), name)) yield return element;
-        work.Check();
     }
 }
