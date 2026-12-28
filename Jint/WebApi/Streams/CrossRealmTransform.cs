@@ -44,8 +44,13 @@ namespace Jint.WebApi.Streams;
 /// channel without telling anybody, so <c>PackAndPostMessage</c> cannot fail that way and the standard's
 /// writable side would go on draining its source into a channel whose far end has been ended — by a message
 /// that was serialized and never delivered, by a <c>close()</c>, or by a <c>RestoreGlobalSnapshot</c> on the
-/// receiving engine — and then report that it closed. The write, close and pull algorithms therefore ask
-/// <see cref="TryEndLostChannel"/> first and end their stream when it answers yes.
+/// receiving engine — and then report that it closed. The port therefore tells the stream when the other end is gone
+/// (<see cref="JsMessagePort.ChannelLostHandler"/>), and the write, close and pull algorithms ask
+/// <see cref="TryEndLostChannel"/> first, because that notice is a task and they can run before it.
+/// </para>
+/// <para>
+/// The notice carries nothing: closing a side only queues a job on the engine of the other end, as a message does, and
+/// that job finds the side closed and creates the error in its own realm. So the two engines may be on two threads.
 /// </para>
 /// <para>
 /// When the engine of the stream itself ends its evaluation cycle, its port is closed and the stream is errored
@@ -118,6 +123,14 @@ internal static class CrossRealmTransform
             {
                 ReadableStreamDefaultControllerOperations.Error(controller, value);
                 Disentangle(stream, port);
+            }
+        };
+
+        port.ChannelLostHandler = () =>
+        {
+            if (TryEndLostChannel(stream, port, out var lost))
+            {
+                ReadableStreamDefaultControllerOperations.Error(controller, lost);
             }
         };
 
@@ -211,6 +224,23 @@ internal static class CrossRealmTransform
             }
         };
 
+        port.ChannelLostHandler = () =>
+        {
+            if (!TryEndLostChannel(stream, port, out var lost))
+            {
+                return;
+            }
+
+            WritableStreamDefaultControllerOperations.ErrorIfNeeded(controller, lost);
+
+            // A write that waits for the next pull fails: its chunk goes nowhere.
+            if (backpressure is { } pending)
+            {
+                backpressure = null;
+                StreamPromises.RejectHandled(pending, lost);
+            }
+        };
+
         port.Start();
 
         WritableStreamDefaultControllerOperations.SetUp(
@@ -224,11 +254,7 @@ internal static class CrossRealmTransform
                 // end can no longer send.
                 if (TryEndLostChannel(stream, port, out var lost))
                 {
-                    WritableStreamDefaultControllerOperations.ErrorIfNeeded(controller, lost);
-
-                    // Resolved rather than rejected: the stream is erroring already, and the in-flight write
-                    // request has to finish before WritableStreamFinishErroring may run.
-                    return StreamPromises.ResolvedWithUndefined(engine, realm);
+                    return StreamPromises.RejectedWith(engine, realm, lost);
                 }
 
                 // Step 1, "if backpressurePromise is undefined, set it to a promise resolved with undefined",
@@ -343,7 +369,7 @@ internal static class CrossRealmTransform
         catch (Exception e) when (ThrowCompletion.Is(e))
         {
             // Discarded, as the note says. An error value that cannot itself be cloned — a DOMException can
-            // always be — leaves the far side to notice through the channel going quiet.
+            // always be — leaves the far side to learn only that the channel is lost.
         }
     }
 
@@ -362,9 +388,10 @@ internal static class CrossRealmTransform
     /// for that. Jint's, not the standard's; see the class remarks.
     /// </summary>
     /// <remarks>
-    /// It can only answer yes where the standard leaves the outcome undefined: every orderly shutdown sends <c>close</c> or
-    /// <c>error</c> <i>before</i> disentangling, and that message is still on the queue that
-    /// <see cref="JsMessagePort.IsChannelExhausted"/> consults.
+    /// It can only answer yes where the standard leaves a stream that never ends: every orderly shutdown sends <c>close</c>
+    /// or <c>error</c> <i>before</i> disentangling, and that message is still on the queue that
+    /// <see cref="JsMessagePort.IsChannelExhausted"/> consults. The exception is an <c>error</c> that could not be cloned,
+    /// see <see cref="CrossRealmTransformSendError"/>.
     /// </remarks>
     private static bool TryEndLostChannel(JsStream stream, JsMessagePort port, [NotNullWhen(true)] out JsValue? error)
     {

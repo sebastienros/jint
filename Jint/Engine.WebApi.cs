@@ -1203,7 +1203,8 @@ internal sealed class WebApiEngineState
     /// side, unbound and waiting for a deserialization that can now never happen while its own peer goes on
     /// posting into it. Closing the port drains the queue and ends every side stranded in it, transitively.
     /// The peer is deliberately <i>not</i> closed: disentangling is one-sided, and a peer on another engine is
-    /// in a cycle of its own that this restore has no business ending.
+    /// in a cycle of its own that this restore has no business ending. A transferred stream at that end is told that
+    /// its channel is lost, see <c>JsMessagePort.ChannelLostHandler</c>.
     /// The three File and Performance stores go for the reason the listeners do. A registered
     /// <c>PerformanceObserver</c> and a <c>FileReader</c> read in flight are both callbacks closing over the
     /// ended cycle, and a <c>blob:</c> URL is a string only that cycle's script could still be holding — so
