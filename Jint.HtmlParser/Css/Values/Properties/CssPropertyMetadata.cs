@@ -95,11 +95,12 @@ internal static class CssPropertyRegistry
         Add("writing-mode", "horizontal-tb", true);
         Add("white-space", "normal", true);
         Add("white-space-collapse", "", true);
-        Add("font-size", "16px", true);
-        Add("font-weight", "normal", true);
-        Add("font-family", "serif", true);
-        Add("font-style", "normal", true);
-        Add("line-height", "normal", true);
+        for (var i = 0; i < CssFontShorthand.Longhands.Length; i++)
+            Add(CssFontShorthand.Longhands[i], CssFontShorthand.Initials[i], true);
+        // CSS Text 4 §2.1, §8.1 and §8.2.
+        Add("text-transform", "none", true);
+        Add("word-spacing", "normal", true);
+        Add("letter-spacing", "normal", true);
         Add("text-align", "start", true);
         Add("text-align-last", "auto", true);
         Add("text-wrap-mode", "wrap", true);
@@ -166,6 +167,7 @@ internal static class CssPropertyRegistry
         Add("animation-range-end", "normal");
         for (var i = 0; i < CssMotionShorthands.TransitionLonghands.Length; i++)
             Add(CssMotionShorthands.TransitionLonghands[i], CssMotionShorthands.TransitionInitials[i]);
+        Shorthand("font", "", CssFontShorthand.Longhands);
         Shorthand("overflow", "visible", ["overflow-x", "overflow-y"]);
         Shorthand("flex", "0 1 auto", ["flex-grow", "flex-shrink", "flex-basis"]);
         Shorthand("flex-flow", "row nowrap", ["flex-direction", "flex-wrap"]);
