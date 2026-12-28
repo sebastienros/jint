@@ -5129,19 +5129,18 @@ internal static class TemporalHelpers
             Throw.RangeError(realm, "DateTime is outside valid range");
         }
 
-        // Step 3: DifferenceISODateTime to get the diff
-        var diff = DifferenceISODateTime(engine, realm, isoDateTime1, isoDateTime2, calendar, unit);
-
-        // Step 4: If unit is nanosecond, return diff time duration directly
-        if (string.Equals(unit, "nanosecond", StringComparison.Ordinal))
-        {
-            var timeDuration = TimeDurationFromComponents(diff);
-            return (double) timeDuration;
-        }
-
-        // Step 5: Get origin and dest epoch nanoseconds (UTC for PlainDateTime)
+        // Step 3: Get origin and dest epoch nanoseconds (UTC for PlainDateTime)
         var originEpochNs = GetUTCEpochNanoseconds(isoDateTime1);
         var destEpochNs = GetUTCEpochNanoseconds(isoDateTime2);
+
+        // Step 4: The total of a time unit needs the exact difference, and the fields of a DurationRecord hold only 53 bits
+        if (IsTimeUnit(unit))
+        {
+            return TotalTimeDuration(destEpochNs - originEpochNs, unit);
+        }
+
+        // Step 5: DifferenceISODateTime to get the diff
+        var diff = DifferenceISODateTime(engine, realm, isoDateTime1, isoDateTime2, calendar, unit);
 
         // Step 6: Call TotalRelativeDuration with timeZone=null (unset)
         return TotalRelativeDuration(engine, realm, diff, originEpochNs, destEpochNs, isoDateTime1, null, null, calendar, unit);
@@ -6056,6 +6055,15 @@ internal static class TemporalHelpers
             Throw.RangeError(realm, "DateTime value is outside the supported range");
         }
 
+        var originEpochNs = GetUTCEpochNanoseconds(isoDateTime1);
+        var destEpochNs = GetUTCEpochNanoseconds(isoDateTime2);
+
+        // Rounding needs the exact difference, and the fields of a DurationRecord hold only 53 bits
+        if (IsTimeUnit(largestUnit))
+        {
+            return DifferenceInstant(originEpochNs, destEpochNs, roundingIncrement, smallestUnit, roundingMode, largestUnit);
+        }
+
         // Step 3: Get unrounded difference
         var diff = DifferenceISODateTime(engine, realm, isoDateTime1, isoDateTime2, calendar, largestUnit);
 
@@ -6066,9 +6074,6 @@ internal static class TemporalHelpers
         }
 
         // Step 5-7: Round the difference
-        var originEpochNs = GetUTCEpochNanoseconds(isoDateTime1);
-        var destEpochNs = GetUTCEpochNanoseconds(isoDateTime2);
-
         // timeZone is ~unset~ for PlainDateTime
         return RoundRelativeDuration(engine, realm, null, diff, originEpochNs, destEpochNs, isoDateTime1, null, calendar, largestUnit, roundingIncrement, smallestUnit, roundingMode);
     }
