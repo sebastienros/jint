@@ -189,16 +189,22 @@ in an unconditional `try`/`finally` would put a protected region on Jint's hotte
 benefit of a feature almost no engine uses. The fix is to split the arm:
 
 ```csharp
-// PromiseOperations.RunReactionJob
-var mapping = reaction.AsyncContextMapping;
-if (mapping is null && engine.AsyncContextSnapshot() is null)
+// PromiseReaction. Each subclass overrides RunCore with what is its Run today.
+internal void Run(Engine engine, ReactionType type, JsValue value)
 {
-    RunReactionJobCore(engine, reaction, value);      // byte-identical to today's body, no protected region
-    return;
-}
+    if (AsyncContextMapping is null && engine.AsyncContextSnapshot() is null)
+    {
+        RunCore(engine, type, value);      // no protected region added
+        return;
+    }
 
-RunReactionJobWithAsyncContext(engine, reaction, value, mapping);   // [MethodImpl(NoInlining)], has the try/finally
+    RunWithAsyncContext(engine, type, value);   // [MethodImpl(NoInlining)], has the try/finally
+}
 ```
+
+The split belongs in the base class, because every reaction job comes through there. `PromiseOperations.RunReactionJob`
+is too late: it runs the handlers of a `then`, and the job of an `await` never reaches it
+(`ContinuationReaction.Run` invokes the continuation itself). The job still makes one virtual call, now to `RunCore`.
 
 Two predictable null tests on an engine that never uses the feature; the slow arm is out of line so it does not
 inflate the caller's frame or inhibit inlining. The same two-arm split applies at each of the restore points in
@@ -208,9 +214,10 @@ The restore must be a **`finally`**, not a `catch`, and not a post-call statemen
 `Completion(Call(...))` followed by an unconditional `AsyncContextSwap` — an abrupt completion still swaps back.
 Jint has exception classes the spec does not model and which must not be allowed to leave a mapping installed:
 `TimeoutException`, `ExecutionCanceledException`, `RecursionDepthOverflowException`, `MemoryLimitExceededException`,
-and `PromiseRejectedException`. Note also that `RunReactionJob` already *swallows* `JavaScriptException` on two
-of its three arms (`Jint/Native/Promise/PromiseOperations.cs:44-49,60-64`); the swap-back has to happen for the
-swallowed case too, which a `finally` gives for free and a `catch` would not.
+and `PromiseRejectedException`. Note also that a reaction job already catches what script throws:
+`ContinuationReaction.Run` drops it, and `PromiseOperations.RunReactionJob` rejects the derived promise with it, or
+drops it when there is none. The swap-back has to happen in those cases too, which a `finally` gives for free and a
+`catch` would not.
 
 ### 2.4 The one-way arming question, and why we do not need a flag
 
@@ -234,9 +241,9 @@ This is the exhaustive list. Each row names the spec clause, the Jint site, and 
 
 | # | Spec clause | Capture / restore | Jint site |
 | --- | --- | --- | --- |
-| 1 | [`PerformPromiseThen`](https://tc39.es/proposal-async-context/#sec-performpromisethen) step *"Let mapping be AsyncContextSnapshot()"* | capture, onto the one reaction record that serves both handlers | `PromiseOperations.PerformPromiseThen` — **both** overloads, `Jint/Native/Promise/PromiseOperations.cs` |
-| 2 | [`NewPromiseReactionJob`](https://tc39.es/proposal-async-context/#sec-newpromisereactionjob) step *"Let previousContextMapping be AsyncContextSwap(reaction.[[PromiseAsyncContextMapping]])"* | restore | `PromiseOperations.RunReactionJob`, `Jint/Native/Promise/PromiseOperations.cs:33` |
-| 3 | [`NewPromiseResolveThenableJob`](https://tc39.es/proposal-async-context/#sec-newpromiseresolvethenablejob) | capture at job creation, restore inside the job | `PromiseOperations.NewPromiseResolveThenableJob`, `Jint/Native/Promise/PromiseOperations.cs:99` — the returned `Action` closes over the mapping |
+| 1 | [`PerformPromiseThen`](https://tc39.es/proposal-async-context/#sec-performpromisethen) step *"Let mapping be AsyncContextSnapshot()"* | capture, onto the one `PromiseReaction` that stands for both reaction records | `PromiseOperations.PerformPromiseThen` — **both** overloads, `Jint/Native/Promise/PromiseOperations.cs` — and the two places in `Jint/Runtime/Interpreter/Expressions/JintAwaitExpression.cs` that make a `ContinuationReaction` without it, for an `await` of a primitive value |
+| 2 | [`NewPromiseReactionJob`](https://tc39.es/proposal-async-context/#sec-newpromisereactionjob) step *"Let previousContextMapping be AsyncContextSwap(reaction.[[PromiseAsyncContextMapping]])"* | restore | `PromiseReaction.Run`, `Jint/Native/Promise/PromiseTypes.cs`, for `then` and `await` alike — see [§2.3](#23-the-swap-a-null-mapping-fast-path-and-no-tryfinally-on-it) |
+| 3 | [`NewPromiseResolveThenableJob`](https://tc39.es/proposal-async-context/#sec-newpromiseresolvethenablejob) | capture at job creation, restore inside the job | `PromiseOperations.NewPromiseResolveThenableJob`, `Jint/Native/Promise/PromiseOperations.cs` — the returned `Action` closes over the mapping |
 | 4 | [`GeneratorStart`](https://tc39.es/proposal-async-context/#sec-generatorstart) | capture onto the generator | `GeneratorInstance.GeneratorStart`, `Jint/Native/Generator/GeneratorInstance.cs:128` |
 | 5 | [`GeneratorResume`](https://tc39.es/proposal-async-context/#sec-generatorresume) / [`GeneratorResumeAbrupt`](https://tc39.es/proposal-async-context/#sec-generatorresumeabrupt) | restore | `GeneratorInstance.GeneratorResume` `:142`, `GeneratorResumeAbrupt` `:170` |
 | 6 | [`AsyncGeneratorStart`](https://tc39.es/proposal-async-context/#sec-asyncgeneratorstart) / [`AsyncGeneratorResume`](https://tc39.es/proposal-async-context/#sec-asyncgeneratorresume) | capture / restore | `Jint/Native/AsyncGenerator/AsyncGeneratorInstance.cs` |
@@ -259,12 +266,13 @@ finalization registry.
 
 **Row 1 is the whole `await` story.** Jint implements `await` through the engine-internal
 `PerformPromiseThen(Engine, JsPromise, IPromiseContinuation)` overload
-(`Jint/Native/Promise/PromiseOperations.cs:195`), which is the spec's `Await` steps 3-10 with the observable
-handler closures elided. Because the mapping rides on the `PromiseReaction` and its job swaps it
+(`Jint/Native/Promise/PromiseOperations.cs`), which is the spec's `Await` steps 3-10 with the observable
+handler closures elided. For a primitive value, `JintAwaitExpression` skips that overload and queues the same
+`ContinuationReaction` directly. Because the mapping rides on the `PromiseReaction` and its job swaps it
 in around `continuation.Invoke(...)`, the async function resumes under the mapping that was current at its
-`await` — with no change at all to `JintAwaitExpression`, `AsyncFunctionInstance` or `AsyncFunctionResume`. That
+`await` — with no change at all to `AsyncFunctionInstance` or `AsyncFunctionResume`. That
 also composes for a function with several awaits: the reaction job installs the mapping, `AsyncFunctionResume`
-(`Jint/Runtime/Interpreter/Expressions/JintAwaitExpression.cs:218`) runs the body forward under it, the next
+(`Jint/Runtime/Interpreter/Expressions/JintAwaitExpression.cs`) runs the body forward under it, the next
 `await`'s `PerformPromiseThen` captures the then-current mapping, and the job's `finally` swaps back.
 
 `AsyncFunctionStart` / `AsyncBlockStart` (`Jint/Runtime/Interpreter/JintFunctionDefinition.cs:241,281`) need
@@ -336,7 +344,7 @@ then the registry simply does not participate, which is a documented gap and not
 > ([guide](../_content/guide/async.md#carry-host-state-across-await)). Rows 1-3 and 9-10 are exactly the sites that seam
 > already visits, so phase 1 can capture its mapping there rather than finding the sites again; the
 > `PromiseReaction` storage question of [§7.2](#72-the-eight-bytes-on-promisereaction) was answered the same way
-> for the hooks — a wrapper continuation only when something was captured, nothing added to the record.
+> for the hooks — a wrapper continuation only when something was captured, nothing added to the reaction.
 
 ### 3.4 Jint shapes that change the answer
 
@@ -510,8 +518,8 @@ held to (`Jint/Engine.Pump.cs:44-59`).
 | --- | --- | --- |
 | `EventLoop.Enqueue` / `EventLoopJob` / `RunAvailableContinuations` | **zero** | untouched by design ([§3.2](#32-points-the-spec-deliberately-does-not-define)) |
 | `Engine.AddToEventLoop(Action)` | **zero** | untouched |
-| `PerformPromiseThen` (both overloads) | 1 field load + 1 field store per reaction | plus the storage question in [§7.2](#72-the-eight-bytes-on-promisereaction) |
-| `RunReactionJob` | 2 null tests, **no protected region** on the fast arm | the two-arm split in [§2.3](#23-the-swap-a-null-mapping-fast-path-and-no-tryfinally-on-it) |
+| `PerformPromiseThen` (both overloads), and an `await` that skips it | 1 field load + 1 field store per reaction | plus the storage question in [§7.2](#72-the-eight-bytes-on-promisereaction) |
+| `PromiseReaction.Run` | 2 null tests, **no protected region** on the fast arm | the two-arm split in [§2.3](#23-the-swap-a-null-mapping-fast-path-and-no-tryfinally-on-it) |
 | `GeneratorStart` / `GeneratorResume` / `GeneratorResumeAbrupt` | 1 load + 1 store on start; 2 null tests on resume | + 8 B on `GeneratorInstance`, which is not a per-call allocation |
 | `AsyncGeneratorStart` / `AsyncGeneratorResume` | as above | |
 | `setTimeout` / `setInterval` registration | 1 load + 1 store on `TimerEntry` | +8 B per timer, capped by `MaxActiveTimers` |
@@ -701,8 +709,9 @@ refuses it, the fallback is one more subclass, which wraps the reaction it belon
 internal sealed class AsyncContextReaction(PromiseReaction inner, AsyncContextMapping mapping) : PromiseReaction(inner.Registration);
 ```
 
-allocated only when the ambient mapping is non-null. Its `Run` swaps the mapping in, runs `inner` and swaps back. The job
-calls `PromiseReaction.Run` virtually already, so that is zero bytes and no further test when unused.
+allocated only when the ambient mapping is non-null. Its `RunCore` swaps the mapping in, runs `inner.RunCore` and swaps
+back. That is zero bytes when unused, and one null test of [§2.3](#23-the-swap-a-null-mapping-fast-path-and-no-tryfinally-on-it)
+less: the test of the agent's mapping stays, because the job of a reaction without a mapping has to swap the empty one in.
 
 Decide with the paired benchmark, not by argument.
 
