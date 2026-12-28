@@ -180,8 +180,7 @@ internal sealed partial class IntlInstance : ObjectInstance
         var zones = new List<string>();
         foreach (var zone in cldrProvider.GetSupportedTimeZones())
         {
-            if (string.Equals(timeZoneProvider.GetPrimaryTimeZoneIdentifier(zone), zone, StringComparison.Ordinal)
-                && timeZoneProvider.IsValidTimeZone(zone))
+            if (string.Equals(GetAvailablePrimaryTimeZone(timeZoneProvider, zone), zone, StringComparison.Ordinal))
             {
                 zones.Add(zone);
             }
@@ -189,6 +188,13 @@ internal sealed partial class IntlInstance : ObjectInstance
 
         return zones.ToArray();
     }
+
+    /// <summary>
+    /// The primary identifier <paramref name="timeZoneProvider"/> gives <paramref name="zone"/>, or null where the provider
+    /// cannot resolve it.
+    /// </summary>
+    internal static string? GetAvailablePrimaryTimeZone(ITimeZoneProvider timeZoneProvider, string zone)
+        => timeZoneProvider.GetPrimaryTimeZoneIdentifier(zone) is { } primary && timeZoneProvider.IsValidTimeZone(primary) ? primary : null;
 
     private string[] GetSupportedUnits()
     {

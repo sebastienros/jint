@@ -235,13 +235,7 @@ internal sealed partial class LocalePrototype : Prototype
         }
 
         // 11. Return CreateArrayFromList(list).
-        var values = new JsValue[list.Count];
-        for (var i = 0; i < values.Length; i++)
-        {
-            values[i] = JsString.Create(list[i]);
-        }
-
-        return new JsArray(Engine, values);
+        return CreateArrayFromList(list);
     }
 
     private JsArray CreateArrayOfOne(string value)
@@ -249,6 +243,17 @@ internal sealed partial class LocalePrototype : Prototype
         var result = new JsArray(Engine, 1);
         result.SetIndexValue(0, value, updateLength: true);
         return result;
+    }
+
+    private JsArray CreateArrayFromList(IReadOnlyList<string> list)
+    {
+        var values = new JsValue[list.Count];
+        for (var i = 0; i < values.Length; i++)
+        {
+            values[i] = JsString.Create(list[i]);
+        }
+
+        return new JsArray(Engine, values);
     }
 
     /// <summary>
@@ -262,21 +267,12 @@ internal sealed partial class LocalePrototype : Prototype
         // 1. If loc.[[Collation]] is not undefined, return CreateArrayFromList(« loc.[[Collation]] »).
         if (locale.Collation is not null)
         {
-            var requested = new JsArray(Engine, 1);
-            requested.SetIndexValue(0, locale.Collation, updateLength: true);
-            return requested;
+            return CreateArrayOfOne(locale.Collation);
         }
 
         // 2-6. Otherwise report the matched locale's collations, or the hardcoded root list when the
         // tag matches no available Collator locale, sorted in lexicographic code unit order.
-        var collations = CollatorConstructor.GetCollationsForLanguage(locale.Language);
-        var values = new JsValue[collations.Length];
-        for (var i = 0; i < collations.Length; i++)
-        {
-            values[i] = JsString.Create(collations[i]);
-        }
-
-        return new JsArray(Engine, values);
+        return CreateArrayFromList(CollatorConstructor.GetCollationsForLanguage(locale.Language));
     }
 
     /// <summary>
@@ -306,13 +302,7 @@ internal sealed partial class LocalePrototype : Prototype
         var hourCycles = IntlUtilities.GetLocaleHourCycles(Engine, locale.Locale);
 
         // 8. Return CreateArrayFromList(hourCycles).
-        var values = new JsValue[hourCycles.Length];
-        for (var i = 0; i < values.Length; i++)
-        {
-            values[i] = JsString.Create(hourCycles[i]);
-        }
-
-        return new JsArray(Engine, values);
+        return CreateArrayFromList(hourCycles);
     }
 
     /// <summary>
@@ -359,45 +349,38 @@ internal sealed partial class LocalePrototype : Prototype
     }
 
     /// <summary>
-    /// https://tc39.es/ecma402/#sec-Intl.Locale.prototype.getTimeZones
+    /// https://tc39.es/ecma402/#sec-Intl.Locale.prototype.getTimeZones, which is
+    /// https://tc39.es/ecma402/#sec-timezonesoflocale.
     /// </summary>
+    /// <remarks>
+    /// The zones are the ones CLDR puts in the tag's own region: unlike the other locale-info operations, this one reads no
+    /// <c>-u-rg-</c> or <c>-u-sd-</c>, and adds no likely region. The engine's time zone provider names them, as it does for
+    /// <c>Intl.supportedValuesOf("timeZone")</c>, so a provider that merges a country's zone into another's answers the latter.
+    /// </remarks>
     [JsFunction]
     private JsValue GetTimeZones(JsValue thisObject)
     {
         var locale = ValidateLocale(thisObject);
 
-        // TimeZones are only available for locales with a region
-        if (string.IsNullOrEmpty(locale.Region))
+        // 1-2. Let region be GetLocaleRegion(loc.[[Locale]]). If region is undefined, return undefined.
+        var region = RegionPreference.GetLocaleRegion(locale.Locale);
+        if (region is null)
         {
             return Undefined;
         }
 
-        // Return time zones for the region
-        // This is a simplified implementation
-        var result = new JsArray(Engine, 1);
-
-        // Map common regions to their primary time zones
-        var timeZone = locale.Region?.ToUpperInvariant() switch
+        // 3-4. The zones in common use in region, in code unit order. A region CLDR has no zone for, such as 419, has none.
+        var timeZoneProvider = Engine.Options.Temporal.TimeZoneProvider;
+        var list = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var zone in MetaZoneData.GetZonesOfCountry(region))
         {
-            "US" => "America/New_York",
-            "GB" => "Europe/London",
-            "DE" => "Europe/Berlin",
-            "FR" => "Europe/Paris",
-            "JP" => "Asia/Tokyo",
-            "CN" => "Asia/Shanghai",
-            "AU" => "Australia/Sydney",
-            "IN" => "Asia/Kolkata",
-            "BR" => "America/Sao_Paulo",
-            "RU" => "Europe/Moscow",
-            _ => null
-        };
-
-        if (timeZone != null)
-        {
-            result.SetIndexValue(0, timeZone, updateLength: true);
+            if (IntlInstance.GetAvailablePrimaryTimeZone(timeZoneProvider, zone) is { } primary)
+            {
+                list.Add(primary);
+            }
         }
 
-        return result;
+        return CreateArrayFromList([.. list]);
     }
 
     /// <summary>

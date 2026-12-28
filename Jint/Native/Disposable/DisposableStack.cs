@@ -69,29 +69,28 @@ internal sealed class DisposableStack : ObjectInstance
     public void Defer(JsValue onDispose, Realm realm)
     {
         AssertNotDisposed(realm);
-        AddDisposableResource(Undefined, _hint, realm, onDispose.GetCallable(realm));
+        AddDisposableResource(Undefined, realm, onDispose.GetCallable(realm));
     }
 
     public JsValue Use(JsValue value, Realm realm)
     {
         AssertNotDisposed(realm);
-        AddDisposableResource(value, _hint, realm);
+        AddDisposableResource(value, realm);
         return value;
     }
 
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-disposablestack.prototype.adopt and
+    /// https://tc39.es/ecma262/#sec-asyncdisposablestack.prototype.adopt, which differ only in the hint. The closure
+    /// returns what <paramref name="onDispose"/> returned, because the disposal of an async resource awaits it.
+    /// </summary>
     public JsValue Adopt(JsValue value, JsValue onDispose, Realm realm)
     {
         AssertNotDisposed(realm);
 
         var callable = onDispose.GetCallable(realm);
-        JsCallDelegate closure = (_, _) =>
-        {
-            callable.Call(Undefined, value);
-            return Undefined;
-        };
-
-        var f = new ClrFunction(_engine, string.Empty, closure);
-        AddDisposableResource(Undefined, DisposeHint.Sync, realm, f);
+        var closure = new ClrFunction(_engine, string.Empty, (_, _) => callable.Call(Undefined, value));
+        AddDisposableResource(Undefined, realm, closure);
 
         return value;
     }
@@ -107,9 +106,9 @@ internal sealed class DisposableStack : ObjectInstance
         return newDisposableStack;
     }
 
-    private void AddDisposableResource(JsValue v, DisposeHint hint, Realm realm, ICallable? method = null)
+    private void AddDisposableResource(JsValue v, Realm realm, ICallable? method = null)
     {
-        _disposeCapability.AddDisposableResource(v, hint, realm, method);
+        _disposeCapability.AddDisposableResource(v, _hint, realm, method);
     }
 
     private void AssertNotDisposed(Realm realm)

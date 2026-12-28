@@ -20,14 +20,26 @@ public sealed partial class ErrorConstructor : Constructor
     {
         _intrinsicDefaultProto = intrinsicDefaultProto;
         _prototype = functionPrototype;
-        PrototypeObject = new ErrorPrototype(engine, realm, this, objectPrototype, name);
+        // A NativeError constructor inherits from %Error%, and its prototype from %Error.prototype%
+        // (https://tc39.es/ecma262/#sec-properties-of-the-nativeerror-constructors).
+        PrototypeObject = functionPrototype is ErrorConstructor
+            ? new NativeErrorPrototype(engine, realm, this, objectPrototype, name)
+            : new ErrorPrototype(engine, realm, this, objectPrototype, name);
         _length = new PropertyDescriptor(JsNumber.PositiveOne, PropertyFlag.Configurable);
         _prototypeDescriptor = new PropertyDescriptor(PrototypeObject, PropertyFlag.AllForbidden);
     }
 
-    internal ErrorPrototype PrototypeObject { get; }
+    internal ObjectInstance PrototypeObject { get; }
 
-    protected override void Initialize() => CreateProperties_Generated();
+    protected override void Initialize()
+    {
+        // isError is a property of %Error% alone, and a NativeError constructor inherits it
+        // (https://tc39.es/ecma262/#sec-properties-of-the-error-constructor).
+        if (PrototypeObject is ErrorPrototype)
+        {
+            CreateProperties_Generated();
+        }
+    }
 
     protected internal override JsValue Call(JsValue thisObject, JsCallArguments arguments)
     {

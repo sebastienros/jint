@@ -777,7 +777,10 @@ internal sealed partial class RegExpPrototype : Prototype
             return a;
         }
 
-        if (!unicodeMatching && splitter is JsRegExp R && R.HasDefaultRegExpExec && R.UsesDotNetEngine
+        // Step 19 asks the splitter for a sticky match at each position. The splitter that %RegExp% built in step 10 is sticky
+        // and nothing else holds it, so a search for the next match finds the same pieces. A species constructor of a script
+        // can return any RegExp: one that is not sticky, or one whose lastIndex the script reads later.
+        if (c is RegExpConstructor && !unicodeMatching && splitter is JsRegExp R && R.HasDefaultRegExpExec && R.UsesDotNetEngine
             && !R.NeedsCaseFoldingFallback(s))
         {
             // we can take faster path
