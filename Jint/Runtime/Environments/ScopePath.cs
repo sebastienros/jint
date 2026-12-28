@@ -16,13 +16,12 @@ namespace Jint.Runtime.Environments;
 /// A slot-backed environment's token is its <c>_slotNames</c> array, which belongs to the function
 /// definition or block that created it and is shared by every environment that definition or block creates;
 /// a dictionary-backed function environment's token is its function's definition, whose
-/// FunctionDeclarationInstantiation binds the same names every time. The mutations that grow a pre-existing
-/// environment's name set — sloppy direct eval hoisting a var, Annex B copying a block function — bump
-/// <see cref="Engine._envBindingInjectionEpoch"/>, which the path carries, and mark the environment they grew
-/// (<see cref="DeclarativeEnvironment._hasInjectedBindings"/>), which then has no token. The mark is read on every
-/// validation, so it covers an injection on either side of the path's build; the epoch is a second, engine-wide
-/// guard on top of it. So when every environment on the
-/// current chain matches the token recorded for its hop, none of the passed ones can own the name (none did
+/// FunctionDeclarationInstantiation binds the same names every time. A name that enters an environment later
+/// comes through <see cref="DeclarativeEnvironment.AddBinding"/>, which marks the environment
+/// (<see cref="DeclarativeEnvironment._hasInjectedBindings"/>), and it then has no token. The mark is read on every
+/// validation, so it covers an injection on either side of the path's build; the path also carries
+/// <see cref="Engine._envBindingInjectionEpoch"/>, which ends the chain memos and is a second guard here. So when every
+/// environment on the current chain matches the token recorded for its hop, none of the passed ones can own the name (none did
 /// when the path was built), and the one at the last hop stores it at the recorded slot.
 /// </para>
 /// <para>

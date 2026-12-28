@@ -16,9 +16,9 @@ namespace Jint.Runtime.Environments;
 /// a declarative environment's name set is a deterministic function of its defining AST
 /// node/definition — every reuse channel (per-function-instance env reuse, the recursive env
 /// pool, definition-level dynamic-function envs, per-node block/loop/catch env caches, the
-/// per-source eval env pool) re-initializes an instance with the identical name set. The only
-/// mutations that grow a PRE-EXISTING environment's name set (sloppy direct eval var/function
-/// hoisting, AnnexB block-function var-scope copies) bump the injection epoch; deletions only
+/// per-source eval env pool) re-initializes an instance with the identical name set. A name
+/// that a PRE-EXISTING environment gains later comes through <see cref="DeclarativeEnvironment.AddBinding"/>,
+/// which bumps the injection epoch when a memo has passed the environment; deletions only
 /// shrink it (a pinned "does not own the name" stays true), and an environment's class
 /// (ObjectEnvironment vs declarative) is immutable. Chain-LINK identity is required, not just
 /// the start: pooled environments are re-attached under different outers across entries, and
@@ -43,6 +43,10 @@ internal sealed class SlotChainMemo
         Next1 = next1;
         Next2 = next2;
         InjectionEpoch = injectionEpoch;
+
+        DeclarativeEnvironment.NoteOnChainMemo(start);
+        DeclarativeEnvironment.NoteOnChainMemo(next1);
+        DeclarativeEnvironment.NoteOnChainMemo(next2);
     }
 
     /// <summary>

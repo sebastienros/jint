@@ -64,9 +64,9 @@ internal sealed class JintIdentifierExpression : JintExpression
     /// following the pinned intermediate links, the walk reached the cached GlobalEnvironment
     /// with no intermediate owning the name. Chain-LINK identity is required, not just the
     /// start: pooled loop environments are re-attached under different outers across entries,
-    /// so the same start instance can sit on a different chain. Post-creation binding injection
-    /// into a pinned intermediate (sloppy direct eval hoisting, AnnexB function copies) is the
-    /// one mutation identity cannot see — covered by <see cref="Engine._envBindingInjectionEpoch"/>.
+    /// so the same start instance can sit on a different chain. A name that a pinned intermediate
+    /// gains after its creation (<see cref="DeclarativeEnvironment.AddBinding"/>) is the one
+    /// mutation identity cannot see — covered by <see cref="Engine._envBindingInjectionEpoch"/>.
     /// Instances are immutable and published through a single reference field so cross-engine
     /// shared handler trees observe consistent snapshots; a mismatch falls through to the walk
     /// and re-publishes (never a permanent decline).
@@ -86,6 +86,11 @@ internal sealed class JintIdentifierExpression : JintExpression
             Next2 = next2;
             Next3 = next3;
             InjectionEpoch = injectionEpoch;
+
+            DeclarativeEnvironment.NoteOnChainMemo(start);
+            DeclarativeEnvironment.NoteOnChainMemo(next1);
+            DeclarativeEnvironment.NoteOnChainMemo(next2);
+            DeclarativeEnvironment.NoteOnChainMemo(next3);
         }
     }
 
@@ -565,9 +570,10 @@ internal sealed class JintIdentifierExpression : JintExpression
     /// chains differ, and so is every function it declares, so a chain crossing an eval's environment is never
     /// folded either; a prepared script the debugger evaluates is shared the same way, which is why
     /// <see cref="Engine.DisableRuntimeUndefinedFolds"/> turns the fold off for its engine. And a sloppy direct eval,
-    /// or an Annex B function alias, can add a binding to an environment that already exists: every place that may
-    /// add one named <c>undefined</c> calls <see cref="Engine.InvalidateRuntimeUndefinedFolds"/>, which is why every
-    /// fold is registered with the engine — the reads it serves validate nothing.
+    /// an Annex B function alias, or an assignment that puts back a deleted variable, can add a binding to an
+    /// environment that already exists: <see cref="DeclarativeEnvironment.AddBinding"/> calls
+    /// <see cref="Engine.InvalidateRuntimeUndefinedFolds"/> for one named <c>undefined</c>, which is why every fold is
+    /// registered with the engine — the reads it serves validate nothing.
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void TryFoldUndefinedAtRunTime(Engine engine, Environment env, GlobalEnvironment globalEnv)

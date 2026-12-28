@@ -27,23 +27,71 @@ internal class DeclarativeEnvironment : Environment
     internal Key[]? _slotNames;
 
     /// <summary>
-    /// Set, and never cleared, when a binding is added to this environment after it was instantiated —
-    /// sloppy direct eval hoisting into its caller's variable environment, or Annex B copying a block
-    /// function there (<see cref="NoteInjectedBinding"/>). From then on its name set is no longer the one its
-    /// layout implies, so <see cref="ScopePath"/> stops describing it by layout.
+    /// Set, and never cleared, when this environment gains a name after it was instantiated (<see cref="AddBinding"/>), and
+    /// for the variable environment of a sloppy direct eval, which may add names to it and delete them again. From then on
+    /// its name set is no longer the one its layout implies, so <see cref="ScopePath"/> no longer recognises it by its layout.
     /// </summary>
     internal bool _hasInjectedBindings;
 
     /// <summary>
-    /// Records that a binding may be added to <paramref name="environment"/> outside its instantiation, for the
-    /// caches that reason about name sets: the per-engine injection epoch, and the environment's own mark.
+    /// Set, and never cleared, when a chain memo (<see cref="SlotChainMemo"/>, or the one of a global read in
+    /// <c>JintIdentifierExpression</c>) passes this environment, and so remembers that it does not own the name of a read
+    /// site. A memo can outlive the use of a pooled environment, so the next use keeps the mark.
     /// </summary>
-    internal static void NoteInjectedBinding(Engine engine, Environment environment)
+    internal bool _isOnChainMemo;
+
+    /// <summary>
+    /// Tells an environment between a read site and the binding it found that a chain memo now relies on the names it does
+    /// not have. The constructors of the memos call it, so no memo can exist without it.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void NoteOnChainMemo(Environment? passed)
     {
-        unchecked { engine._envBindingInjectionEpoch++; }
-        if (environment is DeclarativeEnvironment declarative)
+        if (passed is not null)
         {
-            declarative._hasInjectedBindings = true;
+            // A memo passes no object environment, and the global environment is only ever its end.
+            Debug.Assert(passed is DeclarativeEnvironment);
+            Unsafe.As<DeclarativeEnvironment>(passed)._isOnChainMemo = true;
+        }
+    }
+
+    /// <summary>
+    /// Gives this environment a name that it does not have. Every name that enters after the instantiation comes through
+    /// here, whatever brings it: a sloppy direct eval, also one that the debugger evaluates in a paused scope, or an
+    /// assignment that puts back a variable which <c>delete</c> removed while the right-hand side ran. So this is the one
+    /// place that keeps what a read site remembers true: a name that enters an environment which a chain memo passes ends
+    /// every memo, and the environment's mark ends every <see cref="ScopePath"/> over it.
+    /// </summary>
+    /// <remarks>
+    /// The names of the instantiation itself come through here too when the environment is a new one, which no memo has
+    /// passed. FunctionDeclarationInstantiation writes to the dictionary directly, because the environment it fills can be
+    /// a pooled one, and it binds the same names each time.
+    /// </remarks>
+    private void AddBinding(Key name, in Binding binding)
+    {
+        // A name beside the slots, or beside what FunctionDeclarationInstantiation has bound, is never part of the layout.
+        if (_isOnChainMemo || _hasInjectedBindings || _slotNames is not null || this is FunctionEnvironment)
+        {
+            NoteLateBinding(name);
+        }
+
+        _dictionary ??= new HybridDictionary<Binding>();
+        _dictionary[name] = binding;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void NoteLateBinding(Key name)
+    {
+        _hasInjectedBindings = true;
+        if (_isOnChainMemo)
+        {
+            unchecked { _engine._envBindingInjectionEpoch++; }
+        }
+
+        if (name == KnownKeys.Undefined)
+        {
+            // a read of `undefined` folded at run time beneath this environment would no longer see the global one
+            _engine.InvalidateRuntimeUndefinedFolds();
         }
     }
 
@@ -280,6 +328,12 @@ internal class DeclarativeEnvironment : Environment
             }
         }
 
+        return ref FindDictionaryBinding(name);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private ref Binding FindDictionaryBinding(Key name)
+    {
         if (_dictionary is not null)
         {
             return ref _dictionary.GetValueRefOrNullRef(name);
@@ -365,8 +419,7 @@ internal class DeclarativeEnvironment : Environment
                 return;
             }
         }
-        _dictionary ??= new HybridDictionary<Binding>();
-        _dictionary[name] = new Binding(value, canBeDeleted, mutable: true, strict: false);
+        AddBinding(name, new Binding(value, canBeDeleted, mutable: true, strict: false));
         if (hint != DisposeHint.Normal)
         {
             HandleDisposal(value, hint);
@@ -388,8 +441,7 @@ internal class DeclarativeEnvironment : Environment
                 return;
             }
         }
-        _dictionary ??= new HybridDictionary<Binding>();
-        _dictionary[name] = new Binding(value, canBeDeleted: false, mutable: false, strict);
+        AddBinding(name, new Binding(value, canBeDeleted: false, mutable: false, strict));
         if (hint != DisposeHint.Normal)
         {
             HandleDisposal(value, hint);
@@ -407,8 +459,7 @@ internal class DeclarativeEnvironment : Environment
                 return;
             }
         }
-        _dictionary ??= new HybridDictionary<Binding>();
-        _dictionary.CreateMutableBinding(name, canBeDeleted);
+        AddBinding(name, new Binding(null!, canBeDeleted, mutable: true, strict: false));
     }
 
     internal sealed override void CreateImmutableBinding(Key name, bool strict = true)
@@ -422,8 +473,7 @@ internal class DeclarativeEnvironment : Environment
                 return;
             }
         }
-        _dictionary ??= new HybridDictionary<Binding>();
-        _dictionary.CreateImmutableBinding(name, strict);
+        AddBinding(name, new Binding(null!, canBeDeleted: false, mutable: false, strict));
     }
 
     /// <summary>
@@ -455,8 +505,17 @@ internal class DeclarativeEnvironment : Environment
                 return;
             }
         }
-        _dictionary ??= new HybridDictionary<Binding>();
-        _dictionary.SetOrUpdateValue(name, static (current, value) => current.ChangeValue(value), value);
+
+        ref var existing = ref FindDictionaryBinding(name);
+        if (Unsafe.IsNullRef(ref existing))
+        {
+            AddBinding(name, default(Binding).ChangeValue(value));
+        }
+        else
+        {
+            existing = existing.ChangeValue(value);
+        }
+
         if (hint != DisposeHint.Normal)
         {
             HandleDisposal(value, hint);
@@ -493,17 +552,17 @@ internal class DeclarativeEnvironment : Environment
             }
         }
 
-        _dictionary ??= new HybridDictionary<Binding>();
-
-        ref var binding = ref _dictionary.GetValueRefOrNullRef(name);
+        ref var binding = ref FindDictionaryBinding(name);
         if (Unsafe.IsNullRef(ref binding))
         {
+            // The name was here when the assignment began and has been deleted since: step 1 of
+            // https://tc39.es/ecma262/#sec-declarative-environment-records-setmutablebinding-n-v-s
             if (strict)
             {
                 Throw.ReferenceNameError(_engine.Realm, name);
             }
 
-            _dictionary[name] = new Binding(value, canBeDeleted: true, mutable: true, strict: false);
+            AddBinding(name, new Binding(value, canBeDeleted: true, mutable: true, strict: false));
             return;
         }
 
