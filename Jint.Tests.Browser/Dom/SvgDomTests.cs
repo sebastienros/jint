@@ -262,6 +262,33 @@ public sealed class SvgDomTests
         f.Text("error(() => SVGGraphicsElement.prototype.getBBox.call(document.createElement('div')))").Should().Be("TypeError");
     }
 
+    /// <summary>
+    /// https://webidl.spec.whatwg.org/#js-attributes: the length is an accessor of the prototype, so one that a page puts in
+    /// its place decides, whether a list was read before or is the first of its interface.
+    /// </summary>
+    [TestCase("SVGLengthList", "<text x='1 2'/>", "el.x.baseVal")]
+    [TestCase("SVGNumberList", "<text rotate='10 20'/>", "el.rotate.baseVal")]
+    [TestCase("SVGPointList", "<polyline points='1,2 3,4'/>", "el.points")]
+    [TestCase("SVGTransformList", "<g transform='scale(2) scale(3)'/>", "el.transform.baseVal")]
+    [TestCase("SVGStringList", "<g requiredExtensions='urn:a urn:b'/>", "el.requiredExtensions")]
+    public void APageCanReplaceTheLengthOfAList(string interfaceName, string markup, string list)
+    {
+        foreach (var readBefore in new[] { false, true })
+        {
+            using var f = Fixture(markup);
+            f.Execute($$"""
+                var lengths = () => { var list = {{list}}; return [list.length, [...list].length, Array.prototype.slice.call(list).length].join(); };
+                var replace = answer => Object.defineProperty({{interfaceName}}.prototype, 'length', { configurable: true, get: answer });
+                var original = Object.getOwnPropertyDescriptor({{interfaceName}}.prototype, 'length').get;
+                """);
+            if (readBefore) f.Text("lengths()").Should().Be("2,2,2");
+
+            f.Text("replace(() => 1); lengths()").Should().Be("1,1,1", $"a list was {(readBefore ? "" : "not ")}read before");
+            f.Text("replace(original); lengths()").Should().Be("2,2,2");
+            f.Text($"Object.defineProperty({list}, 'length', {{ value: 0 }}); lengths()").Should().Be("0,0,0");
+        }
+    }
+
     [Test]
     public void ListReplacementCopiesAssociatedItemsAndDetachesTruncatedItems()
     {

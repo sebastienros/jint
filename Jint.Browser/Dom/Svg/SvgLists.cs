@@ -2,7 +2,6 @@ using Jint.Browser.Geometry;
 using Jint.Native;
 using Jint.Native.Object;
 using Jint.Runtime;
-using Jint.Runtime.Descriptors;
 
 namespace Jint.Browser.Dom.Svg;
 
@@ -15,8 +14,7 @@ internal sealed class JsSvgList : ArrayLikeObject
     {
         Attribute = attribute;
         ReadOnly = readOnly;
-        Prototype = attribute.Owner.Prototype("SVG" + attribute.Kind);
-        _lengthGetter = (Prototype.GetOwnProperty("length") as GetSetPropertyDescriptor)?.Get as ObjectInstance;
+        Prototype = attribute.Owner.Prototype("SVG" + attribute.Kind, out _lengthGetter);
     }
 
     internal SvgAttribute Attribute { get; }
