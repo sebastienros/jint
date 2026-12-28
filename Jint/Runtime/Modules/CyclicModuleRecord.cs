@@ -925,7 +925,7 @@ public abstract class CyclicModuleRecord : ModuleRecord, IPromiseWaiter
                     m.EndInterruptedEvaluation(interruption);
                     if (i + 1 < sortedExecList.Count)
                     {
-                        ExecuteAvailableAncestorsLater(sortedExecList, i + 1);
+                        ExecuteAvailableAncestorsLater(sortedExecList, i + 1, interruption);
                     }
                 }
             }
@@ -933,16 +933,15 @@ public abstract class CyclicModuleRecord : ModuleRecord, IPromiseWaiter
     }
 
     /// <summary>
-    /// Leaves the rest of the list to a job of its own, after an exception that ends this one. Those modules need not
-    /// depend on the one that was interrupted, and nothing else would ever run them.
+    /// Leaves the rest of the list to a job of its own, because <paramref name="exception"/> ends this one. Those modules
+    /// need not depend on the one that was interrupted, and nothing else would ever run them.
     /// </summary>
-    private static void ExecuteAvailableAncestorsLater(List<CyclicModuleRecord> sortedExecList, int first)
+    private static void ExecuteAvailableAncestorsLater(List<CyclicModuleRecord> sortedExecList, int first, Exception exception)
     {
         var next = sortedExecList[first];
-        next._engine.AddToEventLoop(
+        Interruption.Of(next._engine, exception).HoldBack(
             () => ExecuteAvailableAncestors(sortedExecList, first),
-            new EventLoopRegistration(next._evaluationGeneration, next._engine.CaptureMemoryLimitState()),
-            EventLoopJobKind.Microtask);
+            new EventLoopRegistration(next._evaluationGeneration, next._engine.CaptureMemoryLimitState()));
     }
 
     private static void ExecuteAvailableAncestor(CyclicModuleRecord m)

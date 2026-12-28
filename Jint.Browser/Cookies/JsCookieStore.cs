@@ -198,7 +198,14 @@ internal sealed class JsCookieStore : JsEventTarget
         {
             try
             {
-                _engine.RunScriptAndCleanUp(() => DispatchEvent(JsCookieChangeEvent.CreateTrusted(_dom, changed, deleted)));
+                try
+                {
+                    DispatchEvent(JsCookieChangeEvent.CreateTrusted(_dom, changed, deleted));
+                }
+                finally
+                {
+                    _engine.CleanUpAfterRunningScript();
+                }
             }
             catch (JavaScriptException exception)
             {

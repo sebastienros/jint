@@ -577,7 +577,17 @@ internal sealed class JsAnimation : JsEventTarget
         }
         else
         {
-            Engine.Tasks.Post(() => Engine.RunScriptAndCleanUp(() => DispatchEvent(ev)));
+            Engine.Tasks.Post(() =>
+            {
+                try
+                {
+                    DispatchEvent(ev);
+                }
+                finally
+                {
+                    Engine.CleanUpAfterRunningScript();
+                }
+            });
         }
     }
 

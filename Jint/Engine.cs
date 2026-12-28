@@ -1131,7 +1131,7 @@ public sealed partial class Engine : IDisposable
         if (--_ownerDepth == 0)
         {
             _ownerToken = null;
-            _interruption = null;
+            EndInterruptions(since: 0);
             Volatile.Write(ref _ownerThreadId, 0);
             Volatile.Read(ref _ownershipReleased)?.Set();
         }
@@ -3101,6 +3101,7 @@ public sealed partial class Engine : IDisposable
         // not clear the whole stack (which desynced the outer run's balanced pops and truncated its
         // subsequently captured stack traces).
         var callStackDepthOnEntry = CallStack.Count;
+        var interruptionsOnEntry = _interruptionCount;
         try
         {
             var script = scriptRecord.EcmaScriptCode;
@@ -3168,7 +3169,7 @@ public sealed partial class Engine : IDisposable
             var completionValue = result.GetValueOrDefault();
 
             // TODO what about callstack and thrown exceptions?
-            RunAvailableContinuations();
+            RunAvailableContinuationsSince(interruptionsOnEntry);
 
             return completionValue;
         }
@@ -3347,7 +3348,15 @@ public sealed partial class Engine : IDisposable
     internal void AddToEventLoop(PromiseReaction reaction, ReactionType type, JsValue value)
     {
         if (IsRetired) return;
-        _eventLoop.Enqueue(new EventLoopJob(reaction, type, value));
+        var job = new EventLoopJob(reaction, type, value);
+        if (type == ReactionType.Reject
+            && _interruptions is { Count: > 0 } interruptions
+            && Interruption.TryHoldBack(interruptions, value, in job))
+        {
+            return;
+        }
+
+        _eventLoop.Enqueue(in job);
     }
 
     /// <summary>
@@ -3708,10 +3717,16 @@ public sealed partial class Engine : IDisposable
     /// <summary>How many <see cref="Interruption">interruptions</see> there have been.</summary>
     internal int _interruptionCount;
 
+    /// <summary>Those whose exception can still be on its way to the host, the oldest first.</summary>
+    internal List<Interruption>? _interruptions;
+
     /// <summary>
-    /// The last one, until the outermost call of the host has ended (<see cref="Interruption.Of"/>).
+    /// Says that something has ended as usual that began when there had been <paramref name="since"/> interruptions. No later
+    /// one is still on its way through it, so what those hold back goes into the queue.
     /// </summary>
-    internal Interruption? _interruption;
+    /// <returns>Whether there is a job more in the queue.</returns>
+    internal bool EndInterruptions(int since)
+        => _interruptions is { Count: > 0 } && Interruption.EndSince(this, since);
 
     /// <summary>
     /// HTML's <i>about-to-be-notified rejected promises</i> list, with the promises owing a
@@ -3754,6 +3769,16 @@ public sealed partial class Engine : IDisposable
     }
 
     /// <summary>
+    /// <see cref="RunAvailableContinuations"/> at the end of something that began when there had been
+    /// <paramref name="interruptions"/> of them, with what the later ones hold back (<see cref="EndInterruptions"/>).
+    /// </summary>
+    internal void RunAvailableContinuationsSince(int interruptions)
+    {
+        EndInterruptions(interruptions);
+        RunAvailableContinuations();
+    }
+
+    /// <summary>
     /// HTML's <i>clean up after running script</i>
     /// (https://html.spec.whatwg.org/multipage/webappapis.html#clean-up-after-running-script): once a
     /// callback the engine invoked has returned, perform a microtask checkpoint if the JavaScript execution
@@ -3788,37 +3813,6 @@ public sealed partial class Engine : IDisposable
 
         _eventLoop.RunMicrotaskCheckpoint(this);
     }
-
-    /// <summary>
-    /// Runs <paramref name="script"/>, which calls back into script, and then <see cref="CleanUpAfterRunningScript"/>,
-    /// whether it returned or threw.
-    /// </summary>
-    /// <remarks>
-    /// An <see cref="Interruption"/> ends the call instead: nothing of the script may run before the host gets it, and the
-    /// jobs that are left wait for the next call as they do after any other end by such an exception.
-    /// </remarks>
-    internal void RunScriptAndCleanUp<TState>(TState state, Action<TState> script)
-    {
-        Exception? interruption = null;
-        try
-        {
-            script(state);
-        }
-        catch (Exception e) when (Interruption.Note(e, out interruption))
-        {
-            throw;
-        }
-        finally
-        {
-            if (interruption is null)
-            {
-                CleanUpAfterRunningScript();
-            }
-        }
-    }
-
-    /// <inheritdoc cref="RunScriptAndCleanUp{TState}(TState, Action{TState})"/>
-    internal void RunScriptAndCleanUp(Action script) => RunScriptAndCleanUp(script, static script => script());
 
     /// <summary>
     /// Synchronously drives the event loop until <paramref name="promise"/> leaves the pending state
@@ -4013,6 +4007,13 @@ public sealed partial class Engine : IDisposable
                 if (isSettled(state))
                 {
                     break;
+                }
+
+                // A host function that waits before the interrupted call is over. What it waits for can depend on what an
+                // interruption holds back, and that would not come as long as it waits.
+                if (!_eventLoop.IsRunningJob && EndInterruptions(since: 0))
+                {
+                    continue;
                 }
 
                 if (!TryGetDrainWaitInterval(deadline, DrainPollInterval, out var waitInterval))

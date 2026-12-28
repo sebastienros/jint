@@ -173,13 +173,20 @@ internal sealed class AnimationFrameLane
 
                 try
                 {
-                    // HTML invokes an animation frame callback the way it invokes an event listener, so
-                    // the same cleanup is owed: the whole batch is one job, and each callback therefore
-                    // returns to an empty JavaScript execution context stack, which is a microtask
-                    // checkpoint. Without it a reaction the first callback queued would run after the
-                    // last callback of the frame.
-                    // https://html.spec.whatwg.org/multipage/webappapis.html#clean-up-after-running-script
-                    _runtime.Engine.RunScriptAndCleanUp(() => entry.Callback.Call(global, arguments));
+                    try
+                    {
+                        entry.Callback.Call(global, arguments);
+                    }
+                    finally
+                    {
+                        // HTML invokes an animation frame callback the way it invokes an event listener, so
+                        // the same cleanup is owed: the whole batch is one job, and each callback therefore
+                        // returns to an empty JavaScript execution context stack, which is a microtask
+                        // checkpoint. Without it a reaction the first callback queued would run after the
+                        // last callback of the frame.
+                        // https://html.spec.whatwg.org/multipage/webappapis.html#clean-up-after-running-script
+                        _runtime.Engine.CleanUpAfterRunningScript();
+                    }
                 }
                 catch (JavaScriptException exception)
                 {

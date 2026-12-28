@@ -8,20 +8,29 @@ namespace Jint.Native.Promise;
 
 /// <summary>
 /// An exception that is no throw completion, on its way to the host: a limit, a cancellation, or an exception of a host
-/// function that script may not catch. There is one of these for each such exception, from the first promise it ends until
-/// the call of the host is over (<see cref="Of"/>).
+/// function that script may not catch. There is one of these for each such exception (<see cref="Of"/>), from the first
+/// promise it ends until it cannot be on its way any more (<see cref="Engine.EndInterruptions"/>).
 /// </summary>
 /// <remarks>
 /// <para>
 /// The specification has no such end. What the exception ended is settled as after a <c>throw</c>, because otherwise the
-/// next one to wait for it would wait for ever. Script can catch the error only in a later job. Such a job runs with or
-/// without it, and with new limits when it belongs to a new call.
+/// next one to wait for it would wait for ever.
 /// </para>
 /// <para>
-/// The host gets the exception itself, and must not hear of one failure twice. So each promise that waited at that moment
-/// is marked (<see cref="MarkWaiting(JsPromise)"/>), and counts as handled when it is rejected with the error of the
-/// interruption. Nothing else is: a promise that did not wait can fail with an error that script has kept, and nothing but
-/// a report tells the host.
+/// Script gets the error only after the call that the exception ends. Script can still run on the way out: an iterator is
+/// closed, and a host function can run a script in a <c>finally</c>, and either can run the queue. So the jobs that an
+/// interruption sets in motion are held back from it (<see cref="HoldBack(Action, EventLoopRegistration)"/>).
+/// </para>
+/// <para>
+/// The call fails with the exception itself, and the host must not hear of one failure twice. So each promise that waited
+/// at that moment is marked (<see cref="MarkWaiting(JsPromise)"/>), and counts as handled when it is rejected with the
+/// error of the interruption. Nothing else is: a promise that did not wait can fail with an error that script has kept,
+/// and nothing but a report tells the host.
+/// </para>
+/// <para>
+/// A marked promise is not reported either when no call fails with the exception. A function of the host can catch it,
+/// another exception on the way can take its place, and the engine drops one that <c>return</c> throws while an error of
+/// script closes the iterator, unless it is a limit (<see cref="Throw.MustPropagateHostException"/>).
 /// </para>
 /// </remarks>
 internal sealed class Interruption
@@ -38,6 +47,7 @@ internal sealed class Interruption
     private readonly Dictionary<(Realm Realm, string Message), ErrorInstance> _errors = [];
     private readonly List<JsPromise> _waiting = [];
     private Dictionary<JsPromise, List<JsPromise>>? _adoptions;
+    private List<EventLoopJob>? _heldBack;
 
     private Interruption(Engine engine, Exception exception, int number)
     {
@@ -68,14 +78,76 @@ internal sealed class Interruption
     /// </summary>
     internal static Interruption Of(Engine engine, Exception exception)
     {
-        var current = engine._interruption;
-        if (current is null || !ReferenceEquals(current._exception, exception))
+        var interruptions = engine._interruptions ??= [];
+        for (var i = interruptions.Count - 1; i >= 0; i--)
         {
-            current = new Interruption(engine, exception, ++engine._interruptionCount);
-            engine._interruption = current;
+            if (ReferenceEquals(interruptions[i]._exception, exception))
+            {
+                return interruptions[i];
+            }
         }
 
-        return current;
+        var interruption = new Interruption(engine, exception, ++engine._interruptionCount);
+        interruptions.Add(interruption);
+        return interruption;
+    }
+
+    /// <summary>
+    /// Keeps <paramref name="steps"/>, which go on after this interruption and can run script, out of the queue until its
+    /// exception cannot be on its way any more.
+    /// </summary>
+    internal void HoldBack(Action steps, EventLoopRegistration registration)
+        => HoldBack(new EventLoopJob(steps, registration.Generation, registration.MemoryState, EventLoopJobKind.Microtask));
+
+    private void HoldBack(in EventLoopJob job) => (_heldBack ??= []).Add(job);
+
+    /// <summary>
+    /// Holds back <paramref name="job"/>, a reaction to a promise that is rejected with <paramref name="reason"/>, if that is
+    /// the error of one of <paramref name="interruptions"/>. It can be a reaction that script adds only now.
+    /// </summary>
+    internal static bool TryHoldBack(List<Interruption> interruptions, JsValue reason, in EventLoopJob job)
+    {
+        if (reason is ErrorInstance { Interruptions: { IsEmpty: false } range })
+        {
+            for (var i = interruptions.Count - 1; i >= 0; i--)
+            {
+                var interruption = interruptions[i];
+                if (interruption._number >= range.First && interruption._number <= range.Last)
+                {
+                    interruption.HoldBack(in job);
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /// <inheritdoc cref="Engine.EndInterruptions"/>
+    internal static bool EndSince(Engine engine, int since)
+    {
+        var interruptions = engine._interruptions!;
+        var first = interruptions.FindIndex(x => x._number > since);
+        if (first < 0)
+        {
+            return false;
+        }
+
+        var queued = false;
+        for (var i = first; i < interruptions.Count; i++)
+        {
+            if (interruptions[i]._heldBack is { } heldBack && !engine.IsRetired)
+            {
+                queued = true;
+                foreach (var job in heldBack)
+                {
+                    engine.EventLoop.Enqueue(in job);
+                }
+            }
+        }
+
+        interruptions.RemoveRange(first, interruptions.Count - first);
+        return queued;
     }
 
     /// <summary>
@@ -151,7 +223,7 @@ internal sealed class Interruption
 
             promise.AddWaiting(_waiting);
 
-            // The queue is read once. No script runs on the way of the exception that could add to it.
+            // The queue is read once: what starts to wait later did not wait when the exception came.
             _adoptions ??= _engine.EventLoop.CollectAdoptions();
             if (_adoptions.TryGetValue(promise, out var adopting))
             {

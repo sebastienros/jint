@@ -71,19 +71,12 @@ internal sealed class JsPromise : ObjectInstance
 
     /// <summary>
     /// Whether this promise is rejected because of an <see cref="Interruption"/> it waited for when that came. Such a
-    /// rejection counts as handled, because the exception goes to the host, which would hear of one failure twice.
+    /// rejection counts as handled.
     /// </summary>
     /// <remarks>
-    /// <para>
     /// A promise can wait for several: with <c>Promise.all([a(), b()])</c>, the one that ends <c>b</c> comes before the job
     /// that passes on the error of the first. When another one came between two of them, only the last counts, and a
     /// rejection because of the first is reported.
-    /// </para>
-    /// <para>
-    /// One such exception does not reach the host: a throw wins over what <c>return</c> raises while an iterator is closed,
-    /// unless it is a limit (<see cref="Runtime.Throw.MustPropagateHostException"/>). The rejection is not reported then
-    /// either.
-    /// </para>
     /// </remarks>
     internal bool RejectedByInterruption
         => State == PromiseState.Rejected

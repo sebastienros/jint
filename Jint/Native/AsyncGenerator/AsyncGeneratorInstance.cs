@@ -266,19 +266,18 @@ internal sealed class AsyncGeneratorInstance : ObjectInstance, ISuspendable
         _asyncGeneratorState = AsyncGeneratorState.Completed;
         _completedAwaits = null;
         promiseCapability?.RejectInterrupted(exception, _asyncGeneratorContext.Realm, "The async generator was interrupted.");
-        AsyncGeneratorResumeNextLater();
+        AsyncGeneratorResumeNextLater(exception);
     }
 
     /// <summary>
-    /// <see cref="AsyncGeneratorResumeNextIfIdle"/> in a job of its own, because an exception ends this one. An answer can
-    /// run script, which must not happen while the exception is on its way to the host. Another call can have put the
-    /// generator to work on the queue before that job runs.
+    /// <see cref="AsyncGeneratorResumeNextIfIdle"/> in a job of its own, because <paramref name="exception"/> ends this one,
+    /// and an answer can run script. Another call can have put the generator to work on the queue before that job runs.
     /// </summary>
-    private void AsyncGeneratorResumeNextLater()
+    private void AsyncGeneratorResumeNextLater(Exception exception)
     {
         if (_asyncGeneratorQueue.Count > 0)
         {
-            _engine.AddToEventLoop(AsyncGeneratorResumeNextIfIdle, EventLoopJobKind.Microtask);
+            Interruption.Of(_engine, exception).HoldBack(AsyncGeneratorResumeNextIfIdle, _engine.CaptureEventLoopRegistration());
         }
     }
 
@@ -546,7 +545,7 @@ internal sealed class AsyncGeneratorInstance : ObjectInstance, ISuspendable
             {
                 // A `then` getter on %Object.prototype% was interrupted. That is no fault of the generator, which goes on
                 // with the next request.
-                AsyncGeneratorResumeNextLater();
+                AsyncGeneratorResumeNextLater(interruption);
             }
         }
     }

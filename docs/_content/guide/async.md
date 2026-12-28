@@ -50,6 +50,10 @@ came, directly or through other promises. Any other promise that fails because o
 - one that starts to wait only later
 - one that a function of the script settles, or a web stream
 
+A promise that waited is not reported either when the call does not fail with that exception. Your own function can catch it,
+or another exception can take its place. And when an error of the script closes an iterator, the engine drops an exception
+of your function that comes out of `return()`, but never a limit.
+
 ## Cancel a call
 
 A cancelled call fails with an `OperationCanceledException`. If the token is cancelled before the call, no script

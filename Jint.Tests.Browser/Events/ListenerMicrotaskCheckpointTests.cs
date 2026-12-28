@@ -1,6 +1,8 @@
 namespace Jint.Tests.Browser.Events;
 
+using System.Diagnostics;
 using Jint.Browser;
+using Jint.Tests.Browser.Navigation;
 using Browser = global::Jint.Browser.Browser;
 
 /// <summary>
@@ -81,27 +83,94 @@ public sealed class ListenerMicrotaskCheckpointTests
         (await page.EvaluateAsync<string>("log.join('|')")).Should().Be("first|microtask|second");
     }
 
-    /// <summary>
-    /// An exception of the host that no script can catch ends the frame, and the page records it before another reaction of
-    /// that callback runs.
-    /// </summary>
+    /// <summary>A callback that a promise was waiting for, and that an exception of the host ends which script cannot catch.</summary>
+    private const string Interrupted = """
+        var interrupted = () => {
+            let settle;
+            new Promise(resolve => { settle = resolve; }).catch(() => record('reaction'));
+            settle({ get then() { stop(); } });
+        };
+
+        """;
+
+    private static void SetFunctions(Engine engine, Action<string> record)
+    {
+        engine.SetValue("record", record);
+        engine.SetValue("stop", new Action(() => throw new InvalidOperationException("of the host")));
+    }
+
+    /// <summary>The exception ends the task of the callback, and the client has it before script hears of it.</summary>
+    [TestCase("requestAnimationFrame(interrupted);")]
+    [TestCase("new ResizeObserver(interrupted).observe(document.body);")]
+    [TestCase("document.body.animate([], 1).onfinish = interrupted;")]
+    [TestCase("navigation.onnavigate = interrupted; setTimeout(HTMLElement.prototype.click.bind(document.querySelector('a')));")]
+    public async Task TheClientHearsOfAnInterruptedCallbackBeforeTheScript(string script)
+    {
+        var log = new List<string>();
+        await using var fixture = await LoopbackPage.CreateAsync(
+            server => server.MapHtml("/", "<a href='#there'>go</a>"),
+            configureBrowser: browser => browser.ConfigureEngine(options => options.Configure(engine => SetFunctions(engine, log.Add))));
+        await fixture.Page.NavigateAsync(fixture.Url("/"));
+
+        await fixture.Page.RunOnLoopAsync(engine =>
+        {
+            Assert.Throws<InvalidOperationException>(() =>
+            {
+                engine.Execute(Interrupted + script);
+                for (var start = Stopwatch.StartNew(); start.Elapsed < TimeSpan.FromSeconds(10); Thread.Sleep(1))
+                {
+                    engine.Tasks.ProcessTasks();
+                }
+            });
+            log.Add("exception");
+            engine.Execute("0");
+            return true;
+        });
+
+        log.Should().Equal("exception", "reaction");
+    }
+
+    /// <summary>The page looks for changed cookies only between two requests, so here the exception is one of its errors.</summary>
     [Test]
-    public async Task NoReactionRunsBeforeTheHostHearsOfAnInterruptedCallback()
+    public async Task ThePageHearsOfAnInterruptedCookieEventBeforeTheScript()
     {
         var log = new List<string>();
         Page? page = null;
-        await using var browser = new Browser(new BrowserOptions().ConfigureEngine(options => options.Configure(engine =>
-        {
-            engine.SetValue("record", new Action<string>(entry => log.Add($"{entry} after {page!.Errors.Count} errors")));
-            engine.SetValue("stop", new Action(() => throw new InvalidOperationException("of the host")));
-        })));
-        page = await browser.NewPageAsync();
+        await using var fixture = await LoopbackPage.CreateAsync(
+            server => server.MapHtml("/", "<p>text</p>"),
+            configureBrowser: browser => browser.ConfigureEngine(options => options.Configure(
+                engine => SetFunctions(engine, entry => log.Add($"{entry} after {page!.Errors.Count} errors")))));
+        page = fixture.Page;
+        await page.NavigateAsync(fixture.Url("/"));
 
-        await page.EvaluateAsync("requestAnimationFrame(() => { Promise.resolve().then(() => record('microtask')); stop(); });");
+        await page.EvaluateAsync(Interrupted + "cookieStore.onchange = interrupted; document.cookie = 'a=b';");
         (await page.WaitForIdleAsync(TimeSpan.FromSeconds(5))).Should().BeTrue();
         await page.EvaluateAsync("0");
 
-        log.Should().Equal("microtask after 1 errors");
+        log.Should().Equal("reaction after 1 errors");
+    }
+
+    /// <summary>The same for an animation in an engine without a page, whose events are tasks of the engine.</summary>
+    [Test]
+    public void TheHostHearsOfAnInterruptedAnimationEventBeforeTheScript()
+    {
+        using var fixture = DomTestFixture.Create("<p>text</p>");
+        var log = new List<string>();
+        SetFunctions(fixture.Engine, log.Add);
+
+        Assert.Throws<InvalidOperationException>(() =>
+        {
+            fixture.Execute(Interrupted + """
+                const animation = document.querySelector('p').animate([], 10);
+                animation.onfinish = interrupted;
+                animation.finish();
+                """);
+            fixture.Engine.Tasks.ProcessTasks();
+        });
+        log.Add("exception");
+        fixture.Execute("0");
+
+        log.Should().Equal("exception", "reaction");
     }
 
     /// <summary>

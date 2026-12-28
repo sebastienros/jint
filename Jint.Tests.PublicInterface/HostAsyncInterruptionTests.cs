@@ -381,6 +381,59 @@ public class HostAsyncInterruptionTests
     }
 
     /// <summary>
+    /// Script decides how many promises wait, and how often one is reached. So finding them takes no stack for each, and goes
+    /// through each one once: in the last case, there are 2 to the power of 100 ways to the last promise.
+    /// </summary>
+    [TestCase("for (let i = 0; i < 100_000; i++) p = p.then(() => 1);")]
+    [TestCase("for (let i = 0; i < 100_000; i++) { const q = p; p = new Promise(resolve => { resolve(q); }); }")]
+    [TestCase("for (let i = 0; i < 100_000; i++) { const q = p; p = (async () => { await q; })(); }")]
+    [TestCase("for (let i = 0; i < 100; i++) p = Promise.all([p, p]);")]
+    public void AnyNumberOfPromisesCanWait(string waits)
+    {
+        var engine = CreateEngine(ShapeOf("async function"));
+        var reports = new List<string>();
+        engine.Tasks.PromiseRejectionTracker += (_, args) => reports.Add($"{args.Operation} {args.Value}");
+
+        Run(engine, $"let p = work(); {waits} state.promise = p;").ShouldBeTheInterruption(Interruption.HostException);
+        engine.Execute("0");
+
+        reports.Should().BeEmpty();
+        FailureOfThePromise(engine).Should().NotBeNull();
+    }
+
+    /// <summary>
+    /// The host does not always get the exception: a function of its own can catch it, and the engine drops it when it comes
+    /// out of a <c>return</c> while an error of script closes the iterator. What waited is rejected and not reported then too.
+    /// </summary>
+    [TestCase("attempt(() => { resolve({ get then() { stop(); } }); });")]
+    [TestCase("""
+        const iterator = {
+            [Symbol.iterator]() { return this; },
+            next() { return { value: 1, done: false }; },
+            return() { resolve({ get then() { stop(); } }); return {}; },
+        };
+        try { for (const x of iterator) throw new Error('of script'); } catch { }
+        """)]
+    public void WhatWaitedIsNotReportedWhenTheHostDoesNotGetTheException(string interrupted)
+    {
+        var engine = CreateEngine(ShapeOf("async function"));
+        engine.SetValue("attempt", new Action<JsValue>(function => Caught.Exception(() => engine.Invoke(function))));
+        var reports = new List<string>();
+        engine.Tasks.PromiseRejectionTracker += (_, args) => reports.Add($"{args.Operation} {args.Value}");
+        engine.Execute("""
+            var resolve;
+            state.promise = new Promise(r => { resolve = r; });
+            state.derived = state.promise.then(() => 1);
+            """);
+
+        Run(engine, interrupted);
+        engine.Execute("0");
+
+        reports.Should().BeEmpty();
+        FailureOfThePromise(engine).Should().NotBeNull();
+    }
+
+    /// <summary>
     /// <c>Promise.any</c> makes an error of its own out of those it got (https://tc39.es/ecma262/#sec-performpromiseany). The
     /// host has heard of it when it has got an exception for each of them, and not when script failed as well.
     /// </summary>

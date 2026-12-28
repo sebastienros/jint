@@ -16,10 +16,13 @@ namespace Jint.Tests.PublicInterface;
 /// A stack overflow cannot fail a test, it ends the test run. So the threads here have far more stack than even that needs,
 /// and the tests compare how much of it is used.
 /// </remarks>
+[NonParallelizable]
 public class HostInterruptionStackTests
 {
-    /// <summary>This many levels ended the process on a stack of 1 MB.</summary>
-    private const int Depth = 130;
+    /// <summary>
+    /// Fewer levels ended the process on a stack of 1 MB: 130 for the <c>then</c> getter, 140 for the async generator.
+    /// </summary>
+    private const int Depth = 200;
 
     /// <summary>
     /// A script with a function <c>descend(n)</c>, which calls itself through the engine and runs <c>stop()</c> when
@@ -191,7 +194,6 @@ public class HostInterruptionStackTests
     /// level, or a copy of the stack trace, then takes memory that grows with the square of the depth.
     /// </summary>
     [Test]
-    [NonParallelizable]
     public void TheExceptionNeedsLittleMemoryHoweverDeepItComesFrom(
         [Values("then getter", "next of an async generator", "disposal of an async function")] string name,
         [Values(1_000, 4_000)] int depth)
@@ -207,7 +209,10 @@ public class HostInterruptionStackTests
         var allocated = (GC.GetTotalAllocatedBytes(precise: true) - before) / (1024 * 1024);
 
         TestContext.Out.WriteLine($"MEMORY {name} | {depth} | {allocated} MB");
-        allocated.Should().BeLessThan(depth / 20);
+
+        // How many threads the recursion takes varies, and the memory with it: up to 45 and 280 MB. An exception that is
+        // thrown again after each handler takes 1,010 MB for 1,000 levels, and an error for each level 1,100 MB for 4,000.
+        allocated.Should().BeLessThan(500);
     }
 #endif
 

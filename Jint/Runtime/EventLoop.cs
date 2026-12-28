@@ -661,6 +661,8 @@ internal sealed record EventLoop
             return;
         }
 
+        var interruptionsBefore = engine._interruptionCount;
+
         // Once for the whole drain rather than for each job, whose own part may be smaller than a clock read.
         var startedClock = false;
         try
@@ -692,6 +694,12 @@ internal sealed record EventLoop
 
                 if (!_events.TryDequeue(out var job))
                 {
+                    // Every job of this drain has ended as usual, so an interruption that came in one was caught there.
+                    if (engine.EndInterruptions(interruptionsBefore))
+                    {
+                        continue;
+                    }
+
                     // The queue is empty, which is HTML's microtask checkpoint: every job this turn queued
                     // has run, so a rejection nothing has handled by now is one nothing in this turn is
                     // going to handle. HTML performs "notify about rejected promises" at the end of every
@@ -749,6 +757,7 @@ internal sealed record EventLoop
 
     private void RunTasks(Engine engine, bool singleTask, bool allowTaskDrain)
     {
+        var interruptionsBefore = engine._interruptionCount;
         engine.SettleTimedOutAtomicsWaiters();
 
         // Pending reactions belong to the surrounding script/mailbox request when there is one, not to
@@ -759,7 +768,7 @@ internal sealed record EventLoop
             try
             {
                 _taskStart?.Invoke();
-                RunTaskCheckpoint(engine);
+                RunTaskCheckpoint(engine, interruptionsBefore);
             }
             finally
             {
@@ -800,7 +809,7 @@ internal sealed record EventLoop
                         return;
                     }
 
-                    RunTaskCheckpoint(engine);
+                    RunTaskCheckpoint(engine, interruptionsBefore);
                 }
                 finally
                 {
@@ -824,7 +833,7 @@ internal sealed record EventLoop
                 // only after it succeeds, and validate the actual current head rather than the peek.
                 if (!_tasks.TryDequeue(out task) || task.Generation != Generation) continue;
                 engine.RunEventLoopJob(in task);
-                RunTaskCheckpoint(engine);
+                RunTaskCheckpoint(engine, interruptionsBefore);
             }
             finally
             {
@@ -862,7 +871,7 @@ internal sealed record EventLoop
         return adoptions;
     }
 
-    private void RunTaskCheckpoint(Engine engine)
+    private void RunTaskCheckpoint(Engine engine, int interruptionsBefore)
     {
         // https://html.spec.whatwg.org/multipage/webappapis.html#perform-a-microtask-checkpoint
         // No new budget inside this loop: a recursive Promise.then/queueMicrotask chain is still part
@@ -882,7 +891,7 @@ internal sealed record EventLoop
                     engine.RunEventLoopJob(in job);
                 }
             }
-        } while (engine.NotifyAboutRejectedPromises());
+        } while (engine.EndInterruptions(interruptionsBefore) || engine.NotifyAboutRejectedPromises());
     }
 
     /// <summary>
@@ -938,23 +947,27 @@ internal sealed record EventLoop
         }
 
         var wasProcessing = Interlocked.Exchange(ref _isProcessing, 1);
+        var interruptionsBefore = engine._interruptionCount;
         try
         {
-            while (_events.TryPeek(out var head) && head.MayRunInMicrotaskCheckpoint)
+            do
             {
-                if (!_events.TryDequeue(out var job))
+                while (_events.TryPeek(out var head) && head.MayRunInMicrotaskCheckpoint)
                 {
-                    break;
-                }
+                    if (!_events.TryDequeue(out var job))
+                    {
+                        break;
+                    }
 
-                // The generation fence, re-read per job for the reason RunAvailableContinuations re-reads it.
-                if (job.Generation != Generation)
-                {
-                    continue;
-                }
+                    // The generation fence, re-read per job for the reason RunAvailableContinuations re-reads it.
+                    if (job.Generation != Generation)
+                    {
+                        continue;
+                    }
 
-                engine.RunEventLoopJob(in job);
-            }
+                    engine.RunEventLoopJob(in job);
+                }
+            } while (engine.EndInterruptions(interruptionsBefore));
         }
         finally
         {

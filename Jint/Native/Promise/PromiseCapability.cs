@@ -132,8 +132,8 @@ internal sealed class PromiseCapability : IPromiseWaiter
 
     /// <summary>
     /// <see cref="Reject"/> with the error of an <see cref="Interruption"/>, while <paramref name="exception"/> is on its
-    /// way to the host. No script may run then, and the functions of another constructor than <c>%Promise%</c> can be
-    /// script, so they are called in a job of their own.
+    /// way to the host. The functions of another constructor than <c>%Promise%</c> can be script, so they are called in a
+    /// job of their own.
     /// </summary>
     internal void RejectInterrupted(Exception exception, Realm realm, string message)
     {
@@ -152,7 +152,7 @@ internal sealed class PromiseCapability : IPromiseWaiter
         }
         else
         {
-            _engine.AddToEventLoop(() => Reject(error), EventLoopJobKind.Microtask);
+            interruption.HoldBack(() => Reject(error), _engine.CaptureEventLoopRegistration());
         }
     }
 
