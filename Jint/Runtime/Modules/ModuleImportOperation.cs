@@ -62,7 +62,8 @@ public sealed class ModuleImportOperation
     /// An import can also end without a turn: <c>Engine.Advanced.RestoreGlobalSnapshot</c>, and script that exceeds
     /// <c>LimitMemory</c>, end the evaluation cycle the import was started in, and a load dropped that way can never
     /// settle into the engine again. Such an import is reported here as completed and <see cref="IsFaulted"/>, so a
-    /// host polling this cannot poll forever. Starting the import again works and refetches.
+    /// host polling this cannot poll forever. Starting the import again works: it fetches what had not loaded, and runs
+    /// a module that had not finished from its beginning.
     /// </remarks>
     public bool IsCompleted
     {

@@ -39,10 +39,13 @@ promise that a host function waits for.
 Exceeding `LimitMemory` ends more than the call: the engine drops everything it has pending, also from earlier calls that
 succeeded. Its timers, workers and module loads, and every `then` and `await` that has not run yet, are gone. A call that
 waits for a promise at that moment, such as `EvaluateAsync`, fails with `MemoryLimitExceededException` too. Globals and
-functions stay, so the engine can take new calls, but a long-lived engine has to start its pending work again.
+functions stay, so the engine can take new calls, but a long-lived engine has to start its pending work again. An action
+from `Tasks.Post` is dropped too. Post again after the call has failed and its callbacks have returned.
 
-The failed call leaves nothing behind either. When a `Task` that your function returned to it completes later, or you settle
-a promise from `RegisterPromise`, nothing happens, and no later call fails for it.
+No later call fails for what the failed call has started. When a `Task` that your function returned to it completes later,
+or you settle a promise from `RegisterPromise`, nothing happens. One thing can stay: when your function catches the exception
+of a callback, script goes on for a moment after the limit. A connection or an event listener that it adds then, such as a
+`BroadcastChannel`, may still be there after the call.
 
 The guard against stack overflow is on by default. It gives the script a `RangeError`, which it can catch.
 Keep it on when you set `MaxRecursionDepth`: that limit does not see a recursion through `eval` or through functions

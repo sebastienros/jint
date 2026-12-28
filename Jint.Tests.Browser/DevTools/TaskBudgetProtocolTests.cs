@@ -106,16 +106,17 @@ public class TaskBudgetProtocolTests
     }
 
     /// <summary>
-    /// The page goes on after the client is gone, so a command that waited for a promise then must not stay registered
-    /// with it. The one command that still waits shows that the count sees a registration.
+    /// The page goes on after the client is gone, so its mailbox must not keep a command that waited for a promise then.
+    /// The one command that still waits shows that the count sees one.
     /// </summary>
     [Test]
-    public async Task ACommandOfAClientThatHasGoneAwayIsNoLongerRegisteredWithThePage()
+    public async Task ACommandOfAClientThatHasGoneAwayIsNoLongerKept()
     {
         const string Waiting = """{"expression":"new Promise(() => {})","awaitPromise":true}""";
         await using var session = await PageSession.CreateAsync();
         var page = await session.NewPageAsync();
-        var attachment = await session.AttachAsync(await session.TargetForAsync(page));
+        var target = await session.TargetForAsync(page);
+        var attachment = await session.AttachAsync(target);
         for (var i = 0; i < 5; i++)
         {
             using var client = new CancellationTokenSource();
@@ -129,7 +130,11 @@ public class TaskBudgetProtocolTests
         var answered = session.ResultAsync("Runtime.evaluate", Waiting, attachment);
         await session.EvaluateAsync("0", attachment);
 
-        (await page.EndCycleAndCountWaitsAsync()).Should().Be(1);
+        // A cancelled command leaves on a thread of the pool.
+        SpinWait.SpinUntil(() => target.Runtime.Dispatcher.AwaitingCount == 1, TestBudgets.WedgeCeiling)
+            .Should().BeTrue("{0} commands are kept", target.Runtime.Dispatcher.AwaitingCount);
+
+        await page.EndCycleAndCountWaitsAsync();
         (await answered.WaitAsync(TestBudgets.WedgeCeiling)).TryGetProperty("exceptionDetails", out _).Should().BeTrue();
     }
 

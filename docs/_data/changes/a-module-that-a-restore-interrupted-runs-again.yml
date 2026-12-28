@@ -1,0 +1,4 @@
+page: async
+kind: fix
+title: "A module that a `RestoreGlobalSnapshot` interrupted runs again at its next import"
+refs: [5175]

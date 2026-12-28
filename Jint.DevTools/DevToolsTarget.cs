@@ -260,24 +260,10 @@ public abstract class DevToolsTarget : ICommandGateway
     /// <remarks>
     /// A command that awaits a promise records it when it runs, so that a budget stopping that very turn — the
     /// command's own microtask checkpoint — can answer the command rather than leave it waiting on a reaction
-    /// that will never run (<see cref="Session.EngineDispatcher.StopAwaiting"/>). Zero means "no turns", and a
+    /// that will never run (<see cref="Session.EngineDispatcher.StopAwaiting(long, string)"/>). Zero means "no turns", and a
     /// command recorded under zero is never stopped this way.
     /// </remarks>
     internal virtual long CurrentTurn => 0;
-
-    /// <summary>
-    /// Runs <paramref name="end"/> when the engine drops the reaction that would complete <paramref name="wait"/>,
-    /// because an allocation limit or a restored snapshot ended everything that was pending.
-    /// </summary>
-    /// <remarks>
-    /// The public API of the engine does not report that, so only a target whose host can see it overrides this. On
-    /// any other target the command waits until its client goes away.
-    /// </remarks>
-    /// <param name="wait">The wait of a command, which a promise reaction completes.</param>
-    /// <param name="end">Answers the command. Called on the engine thread.</param>
-    internal virtual void EndWithPendingWork<T>(TaskCompletionSource<T> wait, Action<TaskCompletionSource<T>, Exception> end)
-    {
-    }
 
     /// <summary>Registers what one attachment to this target answers, on <paramref name="session"/>.</summary>
     /// <param name="session">The session node the attachment answers on.</param>

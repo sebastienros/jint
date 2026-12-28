@@ -35,6 +35,7 @@ internal sealed class TargetRuntime : IDisposable
     private readonly DevToolsTarget _target;
     private readonly DevToolsConsoleSink? _console;
     private readonly EventHandler<PromiseRejectionTrackerEventArgs> _onRejection;
+    private readonly EventHandler<EvaluationCycleEndedEventArgs> _onCycleEnded;
 
     private int _disposed;
 
@@ -52,6 +53,7 @@ internal sealed class TargetRuntime : IDisposable
 
         _target = target;
         _onRejection = OnPromiseRejection;
+        _onCycleEnded = OnEvaluationCycleEnded;
 
         Engine = engine;
         ExecutionContextId = executionContextId;
@@ -85,6 +87,7 @@ internal sealed class TargetRuntime : IDisposable
         // An unhandled rejection is an event rather than a command, so the subscription is taken before any
         // thread starts pumping and nothing is missed.
         engine.Tasks.PromiseRejectionTracker += _onRejection;
+        engine.Tasks.EvaluationCycleEnded += _onCycleEnded;
     }
 
     /// <summary>Gets the engine a client attached to the target is evaluating in right now.</summary>
@@ -118,7 +121,7 @@ internal sealed class TargetRuntime : IDisposable
     /// <remarks>
     /// Called on the engine thread, from <see cref="DevToolsTarget.Replace"/> or from the target going away.
     /// The engine this runtime was built over may already have been disposed by whoever owns it — a page
-    /// disposes the outgoing engine on its loop and the target learns of the swap afterwards — so the two
+    /// disposes the outgoing engine on its loop and the target learns of the swap afterwards — so the
     /// steps that reach into the engine are skipped when <see cref="Engine.IsDisposed"/> says so. Everything
     /// else touches no engine and runs either way.
     /// </remarks>
@@ -129,11 +132,12 @@ internal sealed class TargetRuntime : IDisposable
             return;
         }
 
-        // The only two steps that reach into the engine. A disposed engine has already dropped both
+        // The only steps that reach into the engine. A disposed engine has already dropped these
         // subscriptions along with everything else it held, so there is nothing left to unsubscribe from.
         if (!Engine.IsDisposed)
         {
             Engine.Tasks.PromiseRejectionTracker -= _onRejection;
+            Engine.Tasks.EvaluationCycleEnded -= _onCycleEnded;
             Scripts?.Stop();
         }
 
@@ -151,6 +155,13 @@ internal sealed class TargetRuntime : IDisposable
         Dispatcher.Abandon();
         Dispatcher.Dispose();
     }
+
+    /// <summary>
+    /// Answers every command that awaits a promise: the engine has dropped the reactions they wait on, because the host
+    /// restored a snapshot or retired it, or an allocation limit ended everything that was pending.
+    /// </summary>
+    private void OnEvaluationCycleEnded(object? sender, EvaluationCycleEndedEventArgs arguments)
+        => Dispatcher.StopAwaiting(_target.DescribeExecutionStop(arguments.Reason) ?? arguments.Reason.Message);
 
     /// <summary>
     /// The engine's own unhandled-rejection channel, which is where <c>Runtime.exceptionThrown</c> and

@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using Jint.Native;
 using Jint.Native.Promise;
 using Jint.Runtime;
@@ -114,7 +115,7 @@ public partial class Engine
         /// <para>
         /// The job belongs to the evaluation cycle current when it was posted, so an
         /// <see cref="AdvancedOperations.RestoreGlobalSnapshot"/> in between drops it, and so does a call that exceeds
-        /// <c>LimitMemory</c>; post again afterwards.
+        /// <c>LimitMemory</c>. Post again after the restore, or after the call has failed and its callbacks have returned.
         /// Retirement also drops queued posts and refuses new ones permanently.
         /// <b><see cref="Engine.Dispose"/> is a barrier</b> — a post to a disposed engine is refused with
         /// <see cref="ObjectDisposedException"/>, so subscribe to <see cref="Engine.Disposed"/> or check
@@ -221,7 +222,79 @@ public partial class Engine
         {
             PromiseRejectionTracker?.Invoke(_engine, new PromiseRejectionTrackerEventArgs(promise, operation));
         }
+
+        /// <summary>
+        /// Occurs when the engine drops its pending work: a snapshot was restored, a memory limit was exceeded or the
+        /// engine was retired.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// A promise reaction, a timer or an import from before the event never runs. Subscribe to fail what waits for
+        /// one on another thread, and unsubscribe when the wait ends.
+        /// </para>
+        /// <para>
+        /// Handlers run on the thread that runs the engine. When <see cref="AdvancedOperations.Retire"/> meets a busy
+        /// engine, they run once its current call returns. A handler must not throw, run script or wait for another
+        /// thread. It must not restore a snapshot either: each restore raises the event again.
+        /// </para>
+        /// <para>
+        /// To start work again, call <see cref="Post"/> in the handler, unless the engine is retired. Do it each time: a
+        /// call that exceeds <c>LimitMemory</c> can raise the event more than once, and each one drops what was posted
+        /// before.
+        /// </para>
+        /// <para>
+        /// <see cref="Dispose"/> does not raise it. Use <see cref="Disposed"/> for that.
+        /// </para>
+        /// </remarks>
+        public event EventHandler<EvaluationCycleEndedEventArgs>? EvaluationCycleEnded;
+
+        internal void RaiseEvaluationCycleEnded(CycleEndReason reason)
+        {
+            if (EvaluationCycleEnded is not { } handlers)
+            {
+                return;
+            }
+
+            // This does not count as telling the host, see EventLoop.IsEndKnown: a debugger subscribes too, and a wait
+            // of the host still has to hear why it ends.
+            var arguments = new EvaluationCycleEndedEventArgs(reason.EndedWait());
+            ExceptionDispatchInfo? failure = null;
+            foreach (var handler in handlers.GetInvocationList())
+            {
+                try
+                {
+                    ((EventHandler<EvaluationCycleEndedEventArgs>) handler)(_engine, arguments);
+                }
+                catch (Exception exception)
+                {
+                    // One waiting party must not leave the others waiting.
+                    failure ??= ExceptionDispatchInfo.Capture(exception);
+                }
+            }
+
+            failure?.Throw();
+        }
     }
+}
+
+/// <summary>
+/// Event arguments for the <see cref="Engine.TaskOperations.EvaluationCycleEnded"/> event.
+/// </summary>
+public sealed class EvaluationCycleEndedEventArgs : EventArgs
+{
+    internal EvaluationCycleEndedEventArgs(Exception reason)
+    {
+        Reason = reason;
+    }
+
+    /// <summary>
+    /// Gets why the pending work was dropped, as the exception to fail a wait with.
+    /// </summary>
+    /// <remarks>
+    /// A <see cref="MemoryLimitExceededException"/> for a memory limit, otherwise an
+    /// <see cref="InvalidOperationException"/>.
+    /// </remarks>
+    public Exception Reason { get; }
 }
 
 /// <summary>

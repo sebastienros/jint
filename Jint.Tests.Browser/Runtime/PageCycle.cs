@@ -17,7 +17,7 @@ internal static class PageCycle
     internal static Task<int> EndCycleAndCountWaitsAsync(this Page page) => page.RunOnLoopAsync(engine =>
     {
         var waits = 0;
-        engine.EventLoop.NextGeneration(new CycleEndReason("The test ended the cycle", message =>
+        engine.EndEvaluationCycle(new CycleEndReason("The test ended the cycle", message =>
         {
             waits++;
             return new InvalidOperationException(message);

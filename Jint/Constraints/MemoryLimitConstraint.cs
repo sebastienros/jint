@@ -242,14 +242,15 @@ public sealed class MemoryLimitConstraint : Constraint
             return null;
         }
 
-        state.Captured = true;
-
-        // What the teardown itself registers still belongs to the cycle that is about to end.
-        if (state.Exceeded && !_aborting)
+        // What the teardown registers is dropped with the cycle. What a handler of EvaluationCycleEnded registers after
+        // that belongs to the next one, and must not take a budget into it that is used up.
+        if (_aborting)
         {
-            state.RegisteredAfterLimit = true;
+            return null;
         }
 
+        state.Captured = true;
+        state.RegisteredAfterLimit |= state.Exceeded;
         return state;
     }
 

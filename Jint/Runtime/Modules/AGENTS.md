@@ -17,6 +17,9 @@ Governs `Jint/Runtime/Modules/` and `Jint/Engine.Modules.cs`. How a host uses mo
 
 - **Linking throws when the native stack is short; evaluation returns a throw completion.** Keep that difference. An exception out of
   evaluation would leave the modules in `evaluating`, and the next import would succeed without having run them.
+- **An evaluation that its cycle abandoned starts over at the next import**, in the same record. A recorded error would stay for the
+  life of the engine, because nothing leaves the registry. So read `CyclicModuleRecord.Status`, never its field, and keep what a second
+  `InitializeEnvironment` needs.
 - **Only the load phase is a loop.** Linking and evaluation recurse once per module, so how deep a graph can be imported depends on the
   stack of the thread. A test of a very deep graph asserts `LoadRequestedModules`, or brings a thread with enough stack.
 

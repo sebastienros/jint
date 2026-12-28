@@ -2887,11 +2887,16 @@ public sealed partial class Engine : IDisposable
         {
             cleanupFailure = exception;
         }
-        finally
+
+        try
         {
-            EventLoop.NextGeneration(new CycleEndReason(
+            EndEvaluationCycle(new CycleEndReason(
                 message + ". This ended all pending work of the engine",
                 static message => new MemoryLimitExceededException(message)));
+        }
+        catch (Exception exception)
+        {
+            cleanupFailure ??= exception;
         }
 
         return cleanupFailure;
@@ -3310,12 +3315,13 @@ public sealed partial class Engine : IDisposable
     /// <summary>
     /// Throws the constraint failure of a host <c>Task</c> into the wait or pump that comes to it, if the host has not
     /// been told yet that the work around the task has ended. The failure may have ended the cycle of the task itself,
-    /// so it goes into the current one: it is all that a later wait for the task's promise is told.
+    /// so it goes into the current one.
     /// </summary>
     /// <remarks>
     /// The host knows when the call that got the task failed with the limit, when a wait of its ended with the cycle,
     /// and when it made a restore. The failure would only hit an unrelated call then. That is asked when the job runs
-    /// and not here, because a wait can still end in between.
+    /// and not here, because a wait can still end in between. It is asked per engine and not per wait: once any wait has
+    /// ended with the cycle, a later wait for the promise of this task is not told, and ends with <c>PromiseTimeout</c>.
     /// </remarks>
     /// <param name="failure">The failure.</param>
     /// <param name="registration">What was captured when script got the promise of the task.</param>
@@ -3372,6 +3378,24 @@ public sealed partial class Engine : IDisposable
         return EventLoopGeneration == generation
             ? null
             : $"{operation} was abandoned: {_eventLoop.LastCycleEnd!.Description}. {onCycleEnd}";
+    }
+
+    /// <summary>
+    /// Whether the cycle that work began in has ended. For work that is not a job of its own when something of the next
+    /// cycle completes it, so that the event loop cannot drop it: a stream request, an abort algorithm, a module.
+    /// </summary>
+    /// <param name="generation">The <see cref="EventLoopGeneration"/> the work began in.</param>
+    internal bool HasCycleEnded(int generation) => _eventLoop.Generation != generation;
+
+    /// <summary>
+    /// Ends the current evaluation cycle, then tells the host. Call it last: what a handler of the host registers
+    /// belongs to the next cycle.
+    /// </summary>
+    /// <param name="reason">Told to whoever still waits for something of the ended cycle.</param>
+    internal void EndEvaluationCycle(CycleEndReason reason)
+    {
+        _eventLoop.NextGeneration(reason);
+        _tasks?.RaiseEvaluationCycleEnded(reason);
     }
 
     internal EventLoopRegistration CaptureEventLoopRegistration()
@@ -3437,11 +3461,17 @@ public sealed partial class Engine : IDisposable
         }
         finally
         {
-            _eventLoop.NextGeneration(new CycleEndReason(
-                "The engine has been retired",
-                static message => new InvalidOperationException(message),
-                ByHost: true));
-            _eventLoop.Signal();
+            try
+            {
+                EndEvaluationCycle(new CycleEndReason(
+                    "The engine has been retired",
+                    static message => new InvalidOperationException(message),
+                    ByHost: true));
+            }
+            finally
+            {
+                _eventLoop.Signal();
+            }
         }
     }
 
@@ -5015,13 +5045,16 @@ public sealed partial class Engine : IDisposable
             }
 
             // The checkpoint the constraint-only path above argues for, inside this entry's memory segment
-            // so that what a listener allocates is charged to the entry that reported to it.
+            // so that what a listener allocates is charged to the entry that reported to it. Checked again,
+            // because a listener can keep the failure of a callback to itself: the entry would succeed although
+            // the limit has ended all pending work.
             try
             {
                 if (completed && !isNested)
                 {
                     NotifyAboutRejectedPromises();
                     _eventLoop?.FinishHostTask(this);
+                    memoryLimit.Check();
                 }
             }
             finally

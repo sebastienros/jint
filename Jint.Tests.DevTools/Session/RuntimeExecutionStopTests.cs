@@ -74,6 +74,75 @@ public class RuntimeExecutionStopTests
         after.GetProperty("value").GetString().Should().Be("before");
     }
 
+    private const string Pending = "new Promise(resolve => { kept.settle = resolve; })";
+
+    /// <summary>
+    /// What ends an evaluation cycle drops the reaction such a command waits on. A client puts no timeout of its own on
+    /// the wait, so the command is answered with the reason instead of never.
+    /// </summary>
+    [Test]
+    public async Task ACommandThatAwaitsAPromiseIsAnsweredWhenTheHostEndsTheCycle(
+        [Values("Runtime.evaluate", "Runtime.callFunctionOn", "Runtime.awaitPromise")] string method,
+        [Values("RestoreGlobalSnapshot", "Retire", "LimitMemory")] string end)
+    {
+        GlobalSnapshot? snapshot = null;
+        await using var session = await AttachedSession.CreateAsync(
+            engine =>
+            {
+                engine.Execute("var kept = {};");
+                snapshot = engine.Advanced.CaptureGlobalSnapshot();
+            },
+            configureOptions: options => options.LimitMemory(20_000_000));
+
+        string parameters;
+        switch (method)
+        {
+            case "Runtime.evaluate":
+                parameters = $$"""{"expression":"{{Pending}}","awaitPromise":true}""";
+                break;
+            case "Runtime.callFunctionOn":
+                parameters = $$"""{"functionDeclaration":"() => {{Pending}}","executionContextId":1,"awaitPromise":true}""";
+                break;
+            default:
+                var handle = (await session.EvaluateAsync(Pending)).GetProperty("objectId").GetString();
+                parameters = $$"""{"promiseObjectId":"{{handle}}"}""";
+                break;
+        }
+
+        var reply = session.SendAsync(method, parameters);
+
+        // Commands and posted work run in the order they arrive, so the wait has begun when this has.
+        (await session.EvaluateAsync("typeof kept.settle")).GetProperty("value").GetString().Should().Be("function");
+        reply.IsCompleted.Should().BeFalse();
+
+        switch (end)
+        {
+            case "RestoreGlobalSnapshot":
+                await session.Target.PostAsync(engine =>
+                {
+                    engine.Advanced.RestoreGlobalSnapshot(snapshot!);
+                    engine.Execute("kept.settle('v')");
+                });
+                break;
+            case "Retire":
+                await session.Target.PostAsync(engine => engine.Advanced.Retire());
+                break;
+            default:
+                await session.ResultAsync(
+                    "Runtime.evaluate",
+                    """{"expression":"var big = []; for (;;) { big.push(new Array(4096).fill(1)); }"}""");
+                break;
+        }
+
+        var answer = await reply.WaitAsync(TimeSpan.FromSeconds(30));
+        AssertStopped(answer.GetProperty("result"), expected: end switch
+        {
+            "RestoreGlobalSnapshot" => "Engine.Advanced.RestoreGlobalSnapshot ended the evaluation cycle",
+            "Retire" => "retired",
+            _ => "This ended all pending work of the engine",
+        });
+    }
+
     private static void AssertStopped(JsonElement result, string? expected)
     {
         result.TryGetProperty("exceptionDetails", out var details).Should().BeTrue("a stop is reported as a thrown error, and the answer was {0}", result);

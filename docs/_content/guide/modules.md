@@ -67,6 +67,10 @@ if (import.IsCompleted)
 }
 ```
 
+An import that has not finished ends when the engine
+[drops its pending work](async.md#when-the-engine-drops-its-pending-work). Import the module again then. A module that was
+waiting in a top-level `await` runs again from its beginning; modules that had finished do not.
+
 See [Async and promises](async.md) for failures and cancellation.
 
 ## Limit a module graph

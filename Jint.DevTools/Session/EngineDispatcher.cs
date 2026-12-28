@@ -132,6 +132,9 @@ internal sealed class EngineDispatcher : ICommandGateway, IDisposable
         }
     }
 
+    /// <summary>Gets how many commands wait for a promise of this engine.</summary>
+    internal int AwaitingCount => _awaiting.Count;
+
     /// <summary>
     /// Answers every command awaiting a promise that was evaluated in <paramref name="turn"/>, because an
     /// execution limit stopped that turn.
@@ -146,7 +149,7 @@ internal sealed class EngineDispatcher : ICommandGateway, IDisposable
     /// otherwise wait for ever: there is no command timeout on a promise wait (#4590). A command evaluated in
     /// an earlier turn may well be waiting on something else entirely — a poll a client keeps running on
     /// every frame — and nothing can tell which task would have settled it, so it keeps waiting. An allocation
-    /// limit also ends what earlier turns left pending: <see cref="DevToolsTarget.EndWithPendingWork"/>.
+    /// limit also ends what earlier turns left pending: <see cref="StopAwaiting(string)"/>.
     /// </para>
     /// <para>Called on the engine thread, which is the only one that may run the command's answer.</para>
     /// </remarks>
@@ -160,6 +163,23 @@ internal sealed class EngineDispatcher : ICommandGateway, IDisposable
         foreach (var item in _awaiting.Keys)
         {
             if (item.Turn == turn && Forget(item))
+            {
+                item.Stop(stop);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Answers every command awaiting a promise, whichever turn it was evaluated in, because the engine dropped all of
+    /// its pending work.
+    /// </summary>
+    /// <param name="stop">The sentence naming the reason.</param>
+    /// <remarks>Called on the engine thread, as the overload for one turn is.</remarks>
+    internal void StopAwaiting(string stop)
+    {
+        foreach (var item in _awaiting.Keys)
+        {
+            if (Forget(item))
             {
                 item.Stop(stop);
             }
