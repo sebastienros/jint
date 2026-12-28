@@ -699,9 +699,9 @@ internal sealed class JintAssignmentExpression : JintExpression
         }
 
         ref var binding = ref slots[slotIndex];
-        if (!binding.Mutable || !binding.HasReferenceValue)
+        if (!binding.MutableAndMayOwnString || !binding.HasReferenceValue)
         {
-            return CompoundOutcome.Declined;
+            return TryCompoundGlobalSlotValue(context, ref binding, out result) ? CompoundOutcome.Done : CompoundOutcome.Declined;
         }
 
         // The lane's own read of its operand, which it hands nowhere but into its result: a string the slot owns
@@ -764,6 +764,27 @@ internal sealed class JintAssignmentExpression : JintExpression
 
         result = newLeftValue;
         return outcome;
+    }
+
+    /// <summary>
+    /// The part of <see cref="TryCompoundSlotValue"/> for what a script declares at its top level, which never owns a
+    /// string (<see cref="BindingFlags.NeverOwnsString"/>), so that every result is a new value. Declines, before
+    /// evaluating anything, every other binding that comes here: a constant or one in its temporal dead zone.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool TryCompoundGlobalSlotValue(EvaluationContext context, ref Binding binding, out JsValue result)
+    {
+        if (!binding.Mutable || !binding.HasReferenceValue)
+        {
+            result = null!;
+            return false;
+        }
+
+        // The binding is where it was, mutable and initialized, after the right-hand side has run: nothing can delete it,
+        // and its segment keeps its slots.
+        result = ComputeCompound(context, binding.PeekValue!, _right.GetValue(context));
+        binding = binding.ChangeValue(result);
+        return true;
     }
 
     /// <summary>

@@ -513,23 +513,7 @@ internal class DeclarativeEnvironment : Environment
             var index = SlotIndexOf(name);
             if (index >= 0)
             {
-                ref var slot = ref _slots[index];
-                if (slot.Strict)
-                {
-                    strict = true;
-                }
-                if (!slot.IsInitialized())
-                {
-                    ThrowUninitializedBindingError(name);
-                }
-                if (slot.Mutable)
-                {
-                    _slots[index] = slot.ChangeValue(value);
-                }
-                else if (strict)
-                {
-                    Throw.TypeError(_engine.Realm, "Assignment to constant variable.");
-                }
+                SetSlot(index, name, value, strict);
                 return;
             }
         }
@@ -572,6 +556,48 @@ internal class DeclarativeEnvironment : Environment
         }
     }
 
+    /// <summary>
+    /// <see cref="SetMutableBinding(Key, JsValue, bool)"/> for a caller that knows the slot of the name.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void SetSlot(int index, Key name, JsValue value, bool strict)
+    {
+        ref var slot = ref _slots![index];
+        if (slot.Strict)
+        {
+            strict = true;
+        }
+
+        if (!slot.IsInitialized())
+        {
+            ThrowUninitializedBindingError(name);
+        }
+
+        if (slot.Mutable)
+        {
+            slot = slot.ChangeValue(value);
+        }
+        else if (strict)
+        {
+            Throw.TypeError(_engine.Realm, "Assignment to constant variable.");
+        }
+    }
+
+    /// <summary>
+    /// <see cref="GetBindingValue(Key, bool)"/> for a caller that knows the slot of the name.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal JsValue GetSlot(int index, Key name)
+    {
+        var value = ReadSlot(ref _slots![index]);
+        if (value is null)
+        {
+            ThrowUninitializedBindingError(name);
+        }
+
+        return value;
+    }
+
     internal override JsValue GetBindingValue(Key name, bool strict)
     {
         if (_slots is not null)
@@ -579,14 +605,7 @@ internal class DeclarativeEnvironment : Environment
             var index = SlotIndexOf(name);
             if (index >= 0)
             {
-                var value = ReadSlot(ref _slots[index]);
-                if (value is not null)
-                {
-                    return value;
-                }
-
-                ThrowUninitializedBindingError(name);
-                return null!;
+                return GetSlot(index, name);
             }
         }
 
@@ -599,6 +618,7 @@ internal class DeclarativeEnvironment : Environment
         return null!;
     }
 
+    [DoesNotReturn]
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void ThrowUninitializedBindingError(Key name)
     {

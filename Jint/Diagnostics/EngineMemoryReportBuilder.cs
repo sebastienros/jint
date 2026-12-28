@@ -43,7 +43,7 @@ internal static class EngineMemoryReportBuilder
         return new EngineMemoryReport(
             globalPropertyCount,
             materializedGlobalPropertyCount,
-            (lexical._dictionary?.Count ?? 0) + (lexical._slotNames?.Length ?? 0),
+            lexical.Count,
             engine.EventLoop.QueueDepth,
             engine.PendingTimerCount,
             engine.PendingAtomicsWaiterCount,

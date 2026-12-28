@@ -17,6 +17,7 @@ internal sealed partial class ParserDriver
     private readonly ConditionalWeakTable<Element, ResourceSource> _resourceSources = new();
     private readonly Queue<ResourceEnvelope> _resourceRecords = new();
     private readonly Queue<PendingFrameDocument> _pendingFrameDocuments = new();
+    private List<Node>? _removedDuringDrain;
     private readonly List<Element> _candidateShadowHosts = [];
     private readonly HashSet<Element> _inlineStyles = [];
     private readonly HashSet<Element> _changedScripts = [];
@@ -45,6 +46,7 @@ internal sealed partial class ParserDriver
         internal object? LocationNavigation;
         internal object? FrameNavigation;
         internal string? Signature;
+        internal Document? FrameOwner;
         internal object? StyleRequest;
         internal Document? StyleRequestDocument;
         internal Node? StyleRequestRoot;
@@ -139,6 +141,8 @@ internal sealed partial class ParserDriver
         var delegated = watch.Root is not Element && record.Kind == MutationRecordKind.Attributes &&
             record.Target is Element element && _resourceWatches.TryGetValue(element, out var imageWatch) &&
             imageWatch.Active && ReferenceEquals(imageWatch.Document, watch.Document);
+        if (_drainingResourceRecords && record is { Kind: MutationRecordKind.ChildList, TargetWasConnected: true, RemovedNodes.Count: > 0 })
+            (_removedDuringDrain ??= []).AddRange(record.RemovedNodes);
         _resourceRecords.Enqueue(new(watch, record, delegated));
     }
 
@@ -247,7 +251,8 @@ internal sealed partial class ParserDriver
 
     private void DrainResourceRecords()
     {
-        if (_drainingResourceRecords || _activeResourceRecord is null && _resourceRecords.Count == 0 && _pendingFrameDocuments.Count == 0) return;
+        if (_drainingResourceRecords) { DestroyRemovedFrames(); return; }
+        if (_activeResourceRecord is null && _resourceRecords.Count == 0 && _pendingFrameDocuments.Count == 0) return;
         _drainingResourceRecords = true;
         try
         {
@@ -271,8 +276,21 @@ internal sealed partial class ParserDriver
                 _activeMetaCursor = 0;
             }
         }
-        finally { _drainingResourceRecords = false; }
+        finally
+        {
+            _drainingResourceRecords = false;
+            _removedDuringDrain = null;
+        }
         if (!_recoveringNativeNotifications) PumpPendingFrameDocuments();
+    }
+
+    // The drain can wait for a style sheet and run tasks meanwhile. The record of a frame that such a task removes stands in
+    // the queue behind that style sheet, but the frame is gone for the next line of the task.
+    private void DestroyRemovedFrames()
+    {
+        if (_removedDuringDrain is not { } removed) return;
+        _removedDuringDrain = null;
+        foreach (var node in removed) DisassociateResourceSubtree(node, node.OwnerDocument!, seen: null);
     }
 
     private void PumpPendingFrameDocuments()
@@ -431,23 +449,25 @@ internal sealed partial class ParserDriver
         _runtime.Engine.Constraints.Check();
     }
 
-    private void DisassociateResourceSubtree(Node root, Document document, HashSet<Node> seen)
+    // Without a set of seen nodes it ends the frames only, and leaves the rest to the walk of the record itself.
+    private void DisassociateResourceSubtree(Node root, Document document, HashSet<Node>? seen)
     {
         var pending = new Stack<Node>();
         pending.Push(root);
         while (pending.TryPop(out var node))
         {
             _runtime.Engine.Constraints.Check();
-            seen.Remove(node);
-            if (node is ShadowRoot shadowRoot && _resourceWatches.TryGetValue(node, out var watch) &&
+            seen?.Remove(node);
+            if (seen is not null && node is ShadowRoot shadowRoot && _resourceWatches.TryGetValue(node, out var watch) &&
                 ReferenceEquals(watch.Document, document) &&
                 !(ReferenceEquals(shadowRoot.OwnerDocument, document) &&
                   ReferenceEquals(shadowRoot.Host.AttachedShadowRoot, shadowRoot) && IsResourceConnected(shadowRoot.Host)))
                 RetireResourceWatch(watch);
             if (node is Element element)
             {
-                if (element.LocalName == "style" && element.NamespaceUri is Namespaces.Html or Namespaces.Svg ||
-                    element is { LocalName: "link", NamespaceUri: Namespaces.Html })
+                if (element is { LocalName: "iframe", NamespaceUri: Namespaces.Html }) DestroyChildNavigable(element);
+                if (seen is not null && (element.LocalName == "style" && element.NamespaceUri is Namespaces.Html or Namespaces.Svg ||
+                    element is { LocalName: "link", NamespaceUri: Namespaces.Html }))
                 {
                     var preserve = element.LocalName == "link" &&
                         _resourceSources.TryGetValue(element, out var current) && current.StyleLoaded &&
@@ -470,6 +490,28 @@ internal sealed partial class ParserDriver
                 pending.Push(child);
             }
         }
+    }
+
+    /// <summary>
+    /// https://html.spec.whatwg.org/multipage/document-sequences.html#destroy-a-child-navigable: a frame that leaves its
+    /// document takes its browsing context with it. One that comes back, or only moves, loads its document again.
+    /// </summary>
+    /// <remarks>
+    /// The frames inside need no walk: a context whose container is not active is not either. One that is moved out of there
+    /// later leaves no record, so <see cref="LoadFrame"/> asks for the document it was loaded in.
+    /// </remarks>
+    private void DestroyChildNavigable(Element frame)
+    {
+        if (_resourceSources.TryGetValue(frame, out var source))
+        {
+            // A fetch or a navigation on its way must not give the removed frame a document.
+            source.Signature = null;
+            source.FrameNavigation = null;
+            source.LocationNavigation = null;
+        }
+        if (DomBrowsingContext.OfFrame(frame) is not { } context) return;
+        if (context.Active is { } document) RetireDocumentWatches(document);
+        context.Dispose();
     }
 
     private void ProcessResourceElement(Element element)
@@ -731,6 +773,8 @@ internal sealed partial class ParserDriver
         if (pending is not null) CompleteFrameRequest(pending);
         if (navigationUrl is null)
         {
+            if (!ReferenceEquals(source.FrameOwner, owner)) DestroyChildNavigable(frame);
+            source.FrameOwner = owner;
             if (source.Signature == signature) return;
             source.Signature = signature;
         }

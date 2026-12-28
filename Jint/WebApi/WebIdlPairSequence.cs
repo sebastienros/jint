@@ -34,7 +34,7 @@ internal static class WebIdlPairSequence
     /// </summary>
     internal static List<WebIdlPair> Convert(
         Realm realm,
-        IteratorInstance outer,
+        IteratorRecord outer,
         Func<Realm, JsValue, string> convert,
         string notASequence)
     {
