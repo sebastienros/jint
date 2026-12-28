@@ -331,7 +331,8 @@ public sealed class WindowNamedPropertiesTests
 
     private static async Task<string?> Evaluate(string window, string body)
     {
-        await using var browser = new Browser();
+        // Each move of a frame loads it again, and the random changes move one often.
+        await using var browser = new Browser(new Jint.Browser.BrowserOptions { MaxFrameDocuments = 1000 });
         var page = await browser.NewPageAsync();
         await page.SetContentAsync(Page);
 
