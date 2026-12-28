@@ -1020,9 +1020,9 @@ public class DefaultTimeZoneProvider : ITimeZoneProvider
             var ticks = TemporalHelpers.FloorDivide(localNanoseconds, NanosecondsPerTick) + UnixEpochTicks;
             if (ticks < FirstOffsetTicks || ticks > LastOffsetTicks)
             {
-                // The offset GetOffsetNanoseconds gives such an instant. The zone's standard offset can be another one, and the
-                // instant would then have a different wall-clock time.
-                return [localNanoseconds - Nanoseconds(OffsetAt(Zone, ticks < FirstOffsetTicks ? FirstOffsetTicks : LastOffsetTicks))];
+                // Every instant out there has the offset of the nearest one inside. The zone's standard offset can be another one,
+                // and the instant would then have a different wall-clock time.
+                return [localNanoseconds - GetOffsetNanoseconds(localNanoseconds)];
             }
 
             var localDateTime = new DateTime((long) ticks, DateTimeKind.Unspecified);
