@@ -252,13 +252,13 @@ public sealed class WindowNamedPropertiesTests
             const kind = (e, ...kinds) => kinds.includes(e.localName);
             const walk = () => [...document.querySelectorAll('*')];
             const settle = (list, last) => list.length > 1 ? list : list[0] ?? last;
-            const ofWindow = name => {
-                const frame = walk().find(e => kind(e, 'iframe') && attribute(e, 'name') === name);
-                return frame?.contentWindow ?? settle(walk().filter(e =>
+            const ofWindow = (elements, name) => {
+                const frame = elements.find(e => kind(e, 'iframe') && attribute(e, 'name') === name);
+                return frame?.contentWindow ?? settle(elements.filter(e =>
                     attribute(e, 'id') === name || kind(e, 'form', 'img', 'embed', 'object') && attribute(e, 'name') === name), frame);
             };
-            const ofDocument = name => {
-                const found = settle(walk().filter(e => kind(e, 'form', 'img', 'embed', 'object', 'iframe') && attribute(e, 'name') === name
+            const ofDocument = (elements, name) => {
+                const found = settle(elements.filter(e => kind(e, 'form', 'img', 'embed', 'object', 'iframe') && attribute(e, 'name') === name
                     || attribute(e, 'id') === name && (kind(e, 'object') || kind(e, 'img') && attribute(e, 'name') !== '')));
                 return found?.localName === 'iframe' ? found.contentWindow ?? found : found;
             };
@@ -280,11 +280,12 @@ public sealed class WindowNamedPropertiesTests
             for (let step = 0; step < 400; step++) {
                 const change = pick(Object.keys(changes));
                 changes[change]();
+                const elements = walk();
                 for (const name of values) {
-                    const expected = ofWindow(name);
+                    const expected = ofWindow(elements, name);
                     if (!same(window[name], expected)) return `window.${name} after step ${step}, ${change}`;
                     if (name in window !== (expected !== undefined)) return `${name} in window after step ${step}, ${change}`;
-                    if (!same(document[name], ofDocument(name))) return `document.${name} after step ${step}, ${change}`;
+                    if (!same(document[name], ofDocument(elements, name))) return `document.${name} after step ${step}, ${change}`;
                     answers[expected === undefined ? 'none' : Array.isArray(expected) ? 'several' : 'one']++;
                 }
             }
