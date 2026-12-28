@@ -2,4 +2,4 @@ page: clr
 kind: fix
 title: "`sort` passes on an `InvalidOperationException` of a host comparer unchanged"
 also: "the next 4.x"
-refs: [0]
+refs: [5243]

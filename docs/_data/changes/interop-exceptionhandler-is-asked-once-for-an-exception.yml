@@ -5,4 +5,4 @@ v4: "Every host function that the exception passed on its way out asked the hand
 v5: "The first answer holds until the exception has reached the host."
 todo: "Expect fewer calls if your handler counts or logs exceptions."
 also: "the next 4.x"
-refs: [0]
+refs: [5243]

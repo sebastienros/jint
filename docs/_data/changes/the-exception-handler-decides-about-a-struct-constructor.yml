@@ -1,4 +1,4 @@
 page: clr
 kind: fix
 title: "`Interop.ExceptionHandler` decides about a constructor of a struct, too"
-refs: [0]
+refs: [5243]
