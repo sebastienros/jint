@@ -239,6 +239,8 @@ body:has(.home)::before { content: ""; position: absolute; inset: 0 0 auto; heig
 /* The mark of GitHub instead of a branch. */
 .repo-button svg { display: none; }
 .repo-button::before { content: ""; width: 1.25rem; height: 1.25rem; background: currentColor; mask: url("github.svg") center / contain no-repeat; }
+/* Forced colors give the background the color of the page, and the mark would not show. */
+@media (forced-colors: active) { .repo-button::before { forced-color-adjust: none; background: LinkText; } }
 /* The glow of the logo on the home page, behind the code. */
 .hero__code { position: relative; isolation: isolate; }
 .hero__code::before { content: ""; position: absolute; inset: -4.5rem -3.5rem; z-index: -1; background: linear-gradient(-45deg, #8b5cf6 40%, #3b82f6 60%); filter: blur(72px); border-radius: 50%; opacity: .38; }
