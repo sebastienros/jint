@@ -2,6 +2,9 @@ using Jint.HtmlParser;
 using Jint.Browser.Dom;
 using Jint.Native;
 using Jint.Native.Object;
+using Jint.Native.Symbol;
+using Jint.Runtime;
+using Jint.Runtime.Descriptors;
 
 namespace Jint.Browser.Runtime;
 
@@ -47,6 +50,12 @@ namespace Jint.Browser.Runtime;
 /// specification's, so it is also what stops <c>&lt;div id=hasOwnProperty&gt;</c> shadowing the method.
 /// </para>
 /// <para>
+/// <b>It answers names and lists none.</b> https://webidl.spec.whatwg.org/#named-properties-object leaves
+/// <c>[[OwnPropertyKeys]]</c> ordinary, so <c>for..in</c> over the window and <c>Object.getOwnPropertyNames</c> of this
+/// object do not walk the document. That is why it is not a <see cref="NamedPropertyObject"/>, whose names are always
+/// listed. Nothing can be defined on it, deleted from it or put behind it, and it stays extensible.
+/// </para>
+/// <para>
 /// <b>One divergence, about a name several elements answer to.</b> HTML collects every matching element in
 /// tree order and answers with an <c>HTMLCollection</c> when there is more than one; this answers the first
 /// it finds, preferring an <c>id</c> to a <c>name</c>. An <c>&lt;iframe name=x&gt;</c> used to be a second:
@@ -54,33 +63,80 @@ namespace Jint.Browser.Runtime;
 /// window. It has one now (<c>Runtime/FrameWindows</c>), so the name answers it.
 /// </para>
 /// </remarks>
-internal sealed class WindowNamedProperties : NamedPropertyObject
+internal sealed class WindowNamedProperties : ObjectInstance
 {
     private readonly PageRuntime _runtime;
+    private readonly ObjectInstance _global;
     private readonly Document? _document;
 
-    internal WindowNamedProperties(PageRuntime runtime, Document? document = null) : base(runtime.Engine)
+    /// <param name="runtime">The page.</param>
+    /// <param name="realm">The realm of the window whose prototype chain gets this object.</param>
+    /// <param name="document">The document of a frame, or <see langword="null"/> for the one that the page shows.</param>
+    internal WindowNamedProperties(PageRuntime runtime, Realm realm, Document? document = null) : base(runtime.Engine)
     {
         _runtime = runtime;
+        _global = realm.GlobalObject;
         _document = document;
+
+        // The field, because the property asks SetPrototypeOf, which refuses every other prototype.
+        _prototype = realm.Intrinsics.EventTarget.PrototypeObject;
+        DefineOwnPropertyUnchecked(GlobalSymbolRegistry.ToStringTag, new PropertyDescriptor("WindowProperties", PropertyFlag.OnlyConfigurable));
     }
 
-    /// <summary>The window whose prototype chain this object sits on, which the visibility algorithm starts from.</summary>
-    internal ObjectInstance? Global { get; init; }
+    /// <summary>
+    /// https://webidl.spec.whatwg.org/#named-properties-object-getownproperty. A name is writable although nothing can be
+    /// written here: <c>window.x = 1</c> finds a writable property in its prototype chain and therefore creates one of the
+    /// window, which every page depends on that assigns to a global named after one of its elements. <c>Window</c> is
+    /// <c>[LegacyUnenumerableNamedProperties]</c>, so no name enumerates, and the index of a frame is no exception.
+    /// </summary>
+    public override PropertyDescriptor GetOwnProperty(JsValue property)
+        => TryGetNamedValue(property, out var value)
+            ? new PropertyDescriptor(value, PropertyFlag.NonEnumerable)
+            : base.GetOwnProperty(property);
 
     /// <inheritdoc />
-    /// <remarks>
-    /// Read only by an enumeration — <c>for..in</c> over the window, <c>Object.getOwnPropertyNames</c> of this
-    /// object — so it walks the document there and nowhere else. Every read goes through
-    /// <see cref="TryGetNamedValue"/>, which asks the document two direct questions instead.
-    /// </remarks>
-    public override int NameCount => Names().Count;
+    protected internal override bool TryGetOwnPropertyValue(JsValue property, JsValue receiver, out JsValue value)
+    {
+        if (TryGetNamedValue(property, out value))
+        {
+            return true;
+        }
 
-    /// <inheritdoc />
-    public override string NameAt(int index) => Names()[index];
+        var descriptor = base.GetOwnProperty(property);
+        if (ReferenceEquals(descriptor, PropertyDescriptor.Undefined))
+        {
+            return false;
+        }
 
-    /// <inheritdoc />
-    public override bool TryGetNamedValue(string name, out JsValue value)
+        value = UnwrapJsValue(descriptor, receiver);
+        return true;
+    }
+
+    /// <summary>https://webidl.spec.whatwg.org/#named-properties-object-defineownproperty</summary>
+    public override bool DefineOwnProperty(JsValue property, PropertyDescriptor desc) => false;
+
+    /// <summary>https://webidl.spec.whatwg.org/#named-properties-object-delete</summary>
+    public override bool Delete(JsValue property) => false;
+
+    /// <summary>https://webidl.spec.whatwg.org/#named-properties-object-setprototypeof</summary>
+    internal override bool SetPrototypeOf(JsValue value) => SetImmutablePrototype(value);
+
+    /// <summary>https://webidl.spec.whatwg.org/#named-properties-object-preventextensions</summary>
+    public override bool PreventExtensions() => false;
+
+    private bool TryGetNamedValue(JsValue property, out JsValue value)
+    {
+        if (NamedProjection.TryGetName(property, out var name))
+        {
+            return TryGetNamedValue(name, out value);
+        }
+
+        value = JsValue.Undefined;
+        return false;
+    }
+
+    /// <summary>The frame at an index, or what the document has for a name that nothing else in the chain owns.</summary>
+    private bool TryGetNamedValue(string name, out JsValue value)
     {
         // The indexed properties first, because `frames[0]` is a lookup by the key "0" and a document may
         // also hold an element whose id is "0". HTML puts the indexed properties on the WindowProxy, above
@@ -124,32 +180,6 @@ internal sealed class WindowNamedProperties : NamedPropertyObject
     }
 
     /// <summary>
-    /// <c>Window</c> is <c>[LegacyUnenumerableNamedProperties]</c>, so <c>for..in</c> over the window does not visit the
-    /// elements it names (https://webidl.spec.whatwg.org/#named-properties-object-getownproperty, step 4.7).
-    /// </summary>
-    /// <remarks>
-    /// The index of a frame is no exception. It is enumerable on a <c>WindowProxy</c>, but this is the named properties
-    /// object, and the web-platform test <c>window-named-properties-object.html</c> asks it for the descriptor of
-    /// <c>0</c>.
-    /// </remarks>
-    protected override bool IsNameEnumerable(string name) => false;
-
-    /// <inheritdoc />
-    /// <remarks>
-    /// <b>Writable, and the write is still refused</b> — which is WebIDL's named properties object exactly.
-    /// Its <c>[[GetOwnProperty]]</c> reports <c>writable: true</c> and its <c>[[DefineOwnProperty]]</c>
-    /// returns false, so a direct <c>Reflect.set</c> on it does nothing; what the flag is for is the write a
-    /// page really makes. <c>window.x = 1</c> walks the prototype chain, finds a writable data property here
-    /// and therefore creates an <b>own</b> property of the window that shadows it — which is what every page
-    /// that assigns to a global named after one of its own elements depends on.
-    /// </remarks>
-    protected override bool IsNameWritable(string name) => true;
-
-    /// <inheritdoc />
-    /// <remarks>The other half of the paragraph above: there is nowhere to write, and nothing may be.</remarks>
-    protected override bool TrySetNamedValue(string name, JsValue value) => false;
-
-    /// <summary>
     /// Whether an object above this one in the prototype chain owns <paramref name="name"/>, which makes the
     /// name invisible here.
     /// </summary>
@@ -162,17 +192,18 @@ internal sealed class WindowNamedProperties : NamedPropertyObject
     /// </para>
     /// <para>
     /// For an identifier read the first two have already been asked by the time this object is, so what saves
-    /// the document walk is the last two; asking all four is what keeps a direct read of this object and its
-    /// listed names consistent with the identifier. Four own-property probes, no getter run and no script, in
-    /// place of a walk of every element. A page that adds a property to any of them hides an element of that
-    /// name from then on, which is what the algorithm says too.
+    /// the document walk is the last two; asking all four is what keeps a direct read of this object consistent
+    /// with the identifier. Four own-property probes that run no getter, in place of a walk of every element. A
+    /// page that adds a property to any of them hides an element of that name from then on, which is what the
+    /// algorithm says too. Only a proxy that a page put into the chain runs script here, so no walk of the
+    /// document may be under way.
     /// </para>
     /// </remarks>
     private bool IsOwnedFurtherUp(string name)
     {
-        for (var holder = Global ?? Prototype; holder is not null; holder = holder.Prototype)
+        for (var holder = _global; holder is not null; holder = holder.Prototype)
         {
-            if (holder is not NamedPropertyObject && holder.HasOwnProperty(name))
+            if (holder is not WindowNamedProperties && holder.HasOwnProperty(name))
             {
                 return true;
             }
@@ -230,44 +261,5 @@ internal sealed class WindowNamedProperties : NamedPropertyObject
         foreach (var element in NodeTraversal.DescendantElements(document, work.Check, work.Token))
             if (work.Equal(work.Attribute(element, "name"), name)) yield return element;
         work.Check();
-    }
-
-    /// <summary>
-    /// Every supported property name, in tree order and without repeats — the two obligations
-    /// <see cref="NamedPropertyObject.NameAt"/> carries, and what host-contract verification checks.
-    /// </summary>
-    private List<string> Names()
-    {
-        var names = new List<string>();
-
-        if ((_document ?? _runtime.Document) is not { } document)
-        {
-            return names;
-        }
-
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-
-        var work = new DomReadWork(_runtime.Dom.NativeReadCheckpoint, _runtime.Dom.CancellationToken);
-        work.Check();
-        foreach (var element in NodeTraversal.DescendantElements(document, work.Check, work.Token))
-        {
-            // A name the chain above owns is not a name of this object at all, so it is not listed either:
-            // NameAt may advertise only what TryGetNamedValue answers.
-            if (work.Attribute(element, "id") is { Length: > 0 } id && seen.Add(id) && !IsOwnedFurtherUp(id))
-            {
-                names.Add(id);
-            }
-
-            if (IsNamedAccessKind(element)
-                && work.Attribute(element, "name") is { Length: > 0 } name
-                && seen.Add(name)
-                && !IsOwnedFurtherUp(name))
-            {
-                names.Add(name);
-            }
-        }
-
-        work.Check();
-        return names;
     }
 }

@@ -458,7 +458,7 @@ public sealed class WindowTests
     /// https://webidl.spec.whatwg.org/#dfn-named-property-visibility — a name an object further up the
     /// window's prototype chain owns is not a named property at all: <c>EventTarget.prototype</c> and
     /// <c>Object.prototype</c> sit <i>below</i> the named-properties object, and an element named after one of
-    /// their members neither shadows it nor is listed (#4619).
+    /// their members does not shadow it (#4619).
     /// </summary>
     [Test]
     public async Task ANameTheChainAboveOwnsIsNotANamedProperty()
@@ -477,18 +477,18 @@ public sealed class WindowTests
               var seen = [];
               seen.push(hasOwnProperty === Object.prototype.hasOwnProperty);
               seen.push(typeof addEventListener === 'function');
-              seen.push(Object.getOwnPropertyNames(named).includes('hasOwnProperty'));
-              seen.push(Object.getOwnPropertyNames(named).includes('addEventListener'));
+              seen.push(Object.hasOwn(named, 'hasOwnProperty'));
+              seen.push(Object.hasOwn(named, 'addEventListener'));
 
-              // The window's own property hides an element of its name from the named object too, read
-              // directly as well as listed, which is the algorithm run with the global object.
+              // The window's own property hides an element of its name from the named object too, which is
+              // the algorithm run with the global object.
               seen.push(declared === 1);
-              seen.push(Object.getOwnPropertyNames(named).includes('declared'));
+              seen.push(Object.hasOwn(named, 'declared'));
               seen.push(Reflect.get(named, 'declared'));
 
-              // An ordinary element name still resolves, and is listed.
+              // An ordinary element name still resolves.
               seen.push(plain.id === 'plain');
-              seen.push(Object.getOwnPropertyNames(named).includes('plain'));
+              seen.push(Object.hasOwn(named, 'plain'));
 
               // A property added further up later hides the element from then on, as the algorithm says.
               seen.push(later.id === 'later');

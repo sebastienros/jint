@@ -114,6 +114,10 @@ public sealed class DocumentNameReadCacheTests
         "div.id = 'late';", "div", TestName = "A window in the chain names an element")]
     [TestCase("<div id=late></div>", "const div = document.getElementById('late'); const target = Object.create(window);", "late",
         "div.remove();", "undefined", TestName = "A window in the chain names an element no longer")]
+    [TestCase("<div id=d></div>", Div + "const target = window;", "late",
+        "div.id = 'late';", "div", TestName = "The window names an element")]
+    [TestCase("<div id=late></div>", "const div = document.getElementById('late'); const target = Object.getPrototypeOf(Window.prototype);", "late",
+        "div.remove();", "undefined", TestName = "The named properties object names an element no longer")]
     public async Task AWarmedReadSeesTheChange(string html, string setup, string name, string change, string expected)
     {
         await using var browser = new Browser();
@@ -279,6 +283,9 @@ public sealed class DocumentNameReadCacheTests
             // moves the version instead, and one that is there is never cached.
             "Jint.Browser.Dom.Collections.DomIndexedNodeObject",
             // Overrides Get, so the engine derives Exotic and caches nothing.
-            "Jint.Browser.Runtime.CrossPageObject");
+            "Jint.Browser.Runtime.CrossPageObject",
+            // Overrides TryGetOwnPropertyValue and not Get, so the engine derives Ordinary with OwnValueHook: it is asked on
+            // every read, and every cached prototype chain leaves it out.
+            "Jint.Browser.Runtime.WindowNamedProperties");
     }
 }
