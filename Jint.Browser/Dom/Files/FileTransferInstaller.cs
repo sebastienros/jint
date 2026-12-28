@@ -10,13 +10,6 @@ namespace Jint.Browser.Dom.Files;
 /// <summary>The HTML drag data store interfaces used to move files into file inputs.</summary>
 internal static class FileTransferInstaller
 {
-    private static readonly JsObjectShape _fileList = JsObjectShape.CreateBuiltInBuilder()
-        .ToStringTag("FileList")
-        .PerRealmSlot("constructor", enumerable: false)
-        .PerRealmSlot(GlobalSymbolRegistry.Iterator, DomIterator.ArrayValues)
-        .Method("item", static (t, args) => JsFileList.Brand(t, "item").Item(args), length: 1)
-        .Build();
-
     private static readonly JsObjectShape _dataTransfer = JsObjectShape.CreateBuiltInBuilder()
         .ToStringTag("DataTransfer")
         .PerRealmSlot("constructor", enumerable: false)
@@ -39,6 +32,7 @@ internal static class FileTransferInstaller
         .ToStringTag("DataTransferItemList")
         .PerRealmSlot("constructor", enumerable: false)
         .PerRealmSlot(GlobalSymbolRegistry.Iterator, DomIterator.ArrayValues)
+        .Accessor("length", static (t, _) => JsNumber.Create(JsDataTransferItemList.Brand(t, "length").Length))
         .Method("add", static (t, args) => JsDataTransferItemList.Brand(t, "add").Add(args), length: 1)
         .Method("clear", static (t, _) => JsDataTransferItemList.Brand(t, "clear").Clear())
         .Method("remove", static (t, args) => JsDataTransferItemList.Brand(t, "remove").Remove(args), length: 1)
@@ -53,19 +47,19 @@ internal static class FileTransferInstaller
         .Method("getAsString", static (t, args) => JsDataTransferItem.Brand(t, "getAsString").GetAsString(args), length: 1)
         .Build();
 
-    internal static JsObjectShape FileListShape => _fileList;
-
     internal static JsObjectShape DataTransferShape => _dataTransfer;
 
     internal static JsObjectShape DataTransferItemListShape => _dataTransferItemList;
 
     internal static JsObjectShape DataTransferItemShape => _dataTransferItem;
 
-    /// <summary>Installs the four interface objects before the generated binding can claim <c>FileList</c>.</summary>
+    /// <summary>
+    /// Installs the three interface objects of the data store. <c>FileList</c> is a generated interface, which
+    /// <see cref="DomBindings"/> installs.
+    /// </summary>
     internal static void Install(PageRuntime runtime)
     {
         var engine = runtime.Engine;
-        Add(engine, "FileList", static realm => realm.FileListInterface);
         Add(engine, "DataTransfer", static realm => realm.DataTransferInterface);
         Add(engine, "DataTransferItemList", static realm => realm.DataTransferItemListInterface);
         Add(engine, "DataTransferItem", static realm => realm.DataTransferItemInterface);

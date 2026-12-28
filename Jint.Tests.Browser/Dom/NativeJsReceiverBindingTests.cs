@@ -54,11 +54,12 @@ public sealed class NativeJsReceiverBindingTests
         using var dom = DomTestFixture.Create("");
         var realm = DomRealm.Of(dom.Engine);
         var file = (JsFile) dom.Evaluate("new File(['abc'],'native.txt')");
-        var files = new JsFileList(dom.Engine, dom.Engine.Realm.Intrinsics.Object.PrototypeObject);
+        var files = FileTransferRealm.Of(dom.Engine).NewFileList();
         files.Add(file);
         dom.Engine.SetValue("file", file);
         dom.Engine.SetValue("files", files);
         dom.Engine.SetValue("fileListBindingPrototype", realm.PrototypeOf(DomInterfaces.FileList));
+        dom.Bool("Object.getPrototypeOf(files)===fileListBindingPrototype && FileList.prototype===fileListBindingPrototype").Should().BeTrue();
         dom.Bool("Object.getOwnPropertyDescriptor(fileListBindingPrototype,'length').get.call(files)===1 && fileListBindingPrototype.item.call(files,0)===file && files[0]===file").Should().BeTrue();
         dom.Bool("fileListBindingPrototype.item.call(files,-1)===null && fileListBindingPrototype.item.call(files,1)===null && files[1]===undefined").Should().BeTrue();
         dom.Bool("(()=>{let converted=false;try{fileListBindingPrototype.item.call({}, {valueOf(){converted=true;return 0}})}catch(e){return e instanceof TypeError && !converted}})()").Should().BeTrue();
