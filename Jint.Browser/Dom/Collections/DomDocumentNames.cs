@@ -18,7 +18,7 @@ internal static class DomDocumentNames
     internal static bool TryGet(DomRealm realm, Document document, string name, out JsValue value)
     {
         value = JsValue.Undefined;
-        if (IsAbsent(realm, document, name) || !Elements.TryFind(realm, document, name, out var first, out var isShared))
+        if (!Elements.TryFind(realm, document, name, out var first, out var isShared))
         {
             return false;
         }
@@ -41,7 +41,7 @@ internal static class DomDocumentNames
     }
 
     internal static bool Contains(DomRealm realm, Document document, string name)
-        => !IsAbsent(realm, document, name) && Elements.TryFind(realm, document, name, out _, out _);
+        => Elements.TryFind(realm, document, name, out _, out _);
 
     /// <summary>
     /// The supported property names: in tree order, the <c>id</c> of an element before its <c>name</c>, without repeats.
@@ -56,23 +56,6 @@ internal static class DomDocumentNames
         }
 
         return names;
-    }
-
-    /// <summary>
-    /// Whether no element gives the document the name, and none that can name a window has it in its <c>name</c>. A read of an
-    /// inherited member of the document that no cache answers asks for its name first, so this needs no walk.
-    /// <see cref="HtmlSupportedNames"/> says why the answer cannot go stale.
-    /// </summary>
-    internal static bool IsAbsent(DomRealm realm, Document document, string name)
-    {
-        var names = HtmlSupportedNames.For(document);
-        if (names is null)
-        {
-            HtmlSupportedNames.Build(document, realm.NativeReadCheckpoint, realm.CancellationToken);
-            names = HtmlSupportedNames.For(document);
-        }
-
-        return names is not null && !names.MayContain(name);
     }
 
     /// <summary>https://html.spec.whatwg.org/multipage/dom.html#dom-document-nameditem-filter</summary>

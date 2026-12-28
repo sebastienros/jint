@@ -3,6 +3,7 @@
 using System.Reflection;
 using Jint.Browser.Accessibility;
 using Jint.Browser.Dom;
+using Jint.Browser.Dom.Collections;
 using Jint.Native;
 using Jint.Native.Object;
 
@@ -239,28 +240,40 @@ public sealed class DocumentNameReadCacheTests
         dom.Document.SupportedNames.Should().BeNull();
     }
 
-    /// <summary>A walk of the tree asks the constraints of the host, so they tell whether a read made one.</summary>
+    /// <summary>
+    /// A walk of the tree asks the constraints of the host every few hundred nodes, so they tell whether a read made one. A
+    /// name that nobody or one element has needs none, also after a change and after the read of another name. A name that
+    /// several share needs one after each change.
+    /// </summary>
     [Test]
-    public void AReadOfANameWalksTheTreeOnlyAfterAChange()
+    public void AReadOfANameWalksTheTreeOnlyWhenSeveralElementsShareIt([Values] bool ofWindow)
     {
+        const string Names = "<form id=f name=f></form><form id=g name=g></form><form name=login></form><div id=only></div><img name=s>";
         var checks = new CheckCounter();
         using var engine = new Engine(options => options.UseWebApis().AddConstraint(checks));
-        var document = ContentDom.Parse("<form name=login></form>");
+        var document = ContentDom.Parse(Names + string.Concat(Enumerable.Repeat("<p>text</p>", 2000)) + "<form name=s></form>");
         DomBindings.Install(engine);
-        engine.SetValue("document", DomBindings.Wrap(engine, document));
-        engine.Execute("var read = () => document.login;");
-        engine.Evaluate("read()");
+        var realm = DomRealm.Of(engine);
+        var changed = Jint.HtmlParser.NodeTraversal.DescendantElements(document, default).First(e => e.LocalName == "p");
+        string[] alone = ["f", "g", "login", "only", "nobody"];
+        // The first reads build what the later ones ask, and the collection of the shared name.
+        foreach (var name in (string[]) [.. alone, "s"]) Checks(name);
 
-        var repeated = Checks();
-        Checks().Should().Be(repeated);
-        Jint.HtmlParser.NodeTraversal.DescendantElements(document, default).First().SetAttribute("class", "changed");
-        Checks().Should().BeGreaterThan(repeated);
-        Checks().Should().Be(repeated);
+        for (var i = 0; i < 3; i++)
+        {
+            changed.SetAttribute("class", $"changed-{i}");
+            foreach (var name in alone) Checks(name).Should().BeLessThan(3, $"'{name}' is known without a walk");
+            Checks("s").Should().BeGreaterThan(7, "only a walk finds the first of several");
+            Checks("s").Should().BeLessThan(3, "nothing changed since the last answer");
+        }
 
-        int Checks()
+        int Checks(string name)
         {
             var before = checks.Count;
-            engine.Evaluate("read()").IsObject().Should().BeTrue();
+            var found = ofWindow
+                ? DomWindowNames.TryGet(realm, document, name, out _)
+                : DomDocumentNames.TryGet(realm, document, name, out _);
+            found.Should().Be(name != "nobody" && (ofWindow || name != "only"), name);
             return checks.Count - before;
         }
     }

@@ -48,13 +48,15 @@ public class SupportedNamesTests
 
     /// <summary>
     /// The same for the documents. Their names come from other elements, and an <c>id</c> counts only for some. A host also
-    /// keeps the answer that a name is absent, until the document signals.
+    /// keeps the answer that a name is absent, until the document signals. When the document says that it knows the only
+    /// element of a name, the walk has to find that one and no other.
     /// </summary>
     [Test]
     public void NoSequenceOfChangesHidesANameOfADocument([Range(0, 39)] int seed)
     {
         var world = new World(new Random(seed));
         var absent = 0;
+        var alone = 0;
         var kept = world.Documents.ToDictionary(document => document, _ => new HashSet<string>());
         foreach (var (document, answers) in kept) document.NameSignal = answers.Clear;
         for (var step = 0; step < 600; step++)
@@ -77,7 +79,15 @@ public class SupportedNamesTests
 
                 foreach (var value in Values)
                 {
-                    var given = NodeTraversal.DescendantElements(document, default).Any(e => GivesDocument(e, value));
+                    var givers = NodeTraversal.DescendantElements(document, default).Where(e => GivesDocument(e, value)).ToList();
+                    var given = givers.Count > 0;
+                    if (names.TryFindOnly(document, value, out var only))
+                    {
+                        givers.Should().BeEquivalentTo(only is null ? [] : new[] { only }, options => options.ComparingByValue<Element>(),
+                            $"seed {seed}, step {step}: '{value}' was called known after: {change}");
+                        if (given) alone++;
+                    }
+
                     // A value that stayed when its element left is absent as well.
                     if (!given) kept[document].Add(value);
                     if (names.MayContain(value)) continue;
@@ -88,6 +98,44 @@ public class SupportedNamesTests
         }
 
         absent.Should().BeGreaterThan(100, "a set that contains everything would pass too");
+        alone.Should().BeGreaterThan(5, "a document that never knows the only element would pass too");
+    }
+
+    /// <summary>
+    /// A page that puts a new form in the place of the old one gives the new one its name before the old one is gone. The name
+    /// still belongs to one element at a time, so no read of it owes a walk.
+    /// </summary>
+    [Test]
+    public void AnElementThatIsReplacedLeavesItsNameToOneElement()
+    {
+        var document = Document.CreateHtml();
+        var main = document.CreateElement("main");
+        document.AppendChild(main);
+        HtmlSupportedNames.Build(document, null, default);
+        Element? before = null;
+        for (var i = 0; i < 3; i++)
+        {
+            var form = document.CreateElement("form");
+            form.SetAttribute("id", "f");
+            form.SetAttribute("name", "f");
+            Only(document).Should().BeSameAs(before, "a form outside the document gives it nothing");
+            if (before is null) main.AppendChild(form);
+            else main.ReplaceChild(form, before);
+            main.AppendChild(document.CreateElement("p"));
+            Only(document).Should().BeSameAs(form);
+            before = form;
+        }
+
+        var second = document.CreateElement("img");
+        second.SetAttribute("name", "f");
+        main.AppendChild(second);
+        HtmlSupportedNames.For(document)!.TryFindOnly(document, "f", out _).Should().BeFalse("two elements have the name");
+
+        static Element? Only(Document document)
+        {
+            HtmlSupportedNames.For(document)!.TryFindOnly(document, "f", out var only).Should().BeTrue();
+            return only;
+        }
     }
 
     // https://html.spec.whatwg.org/multipage/dom.html#dom-document-nameditem-filter, in other words than the implementation.

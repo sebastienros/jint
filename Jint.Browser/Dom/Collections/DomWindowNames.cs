@@ -19,28 +19,18 @@ internal static class DomWindowNames
     /// </summary>
     /// <remarks>
     /// A page reads its elements by their <c>id</c> between changes of the document, and every global that a script tests for
-    /// and nobody defines asks here too. Neither walks the tree: the index of the ids knows an <c>id</c> that one element has
-    /// alone, and the names in use tell that no element has the name in its <c>name</c>.
+    /// and nobody defines asks here too. Neither walks the tree for itself, and nor does a name that one element has alone.
+    /// The index of the ids does: it is built again by one walk at the first read after a node came or went.
     /// </remarks>
     internal static bool TryGet(DomRealm realm, Document document, string name, out JsValue value)
     {
-        Element? first, frame = null;
-        bool isShared;
-        if (DomDocumentNames.IsAbsent(realm, document, name))
+        if (Frames.TryFind(realm, document, name, out var frame, out _))
         {
-            isShared = !DomDocumentReads.TryFindOnly(realm, document, name, out first);
-        }
-        else
-        {
-            if (Frames.TryFind(realm, document, name, out frame, out _))
-            {
-                value = DomFrameMembers.ContentWindow(realm, frame);
-                if (!value.IsNull()) return true;
-            }
-
-            Elements.TryFind(realm, document, name, out first, out isShared);
+            value = DomFrameMembers.ContentWindow(realm, frame);
+            if (!value.IsNull()) return true;
         }
 
+        Elements.TryFind(realm, document, name, out var first, out var isShared);
         if (isShared)
         {
             value = realm.WrapCollection(Elements.SharedList(realm, document, name));
@@ -59,10 +49,24 @@ internal static class DomWindowNames
     {
         protected override void GetNames(Element element, out string? id, out string? name)
         {
-            id = HtmlSupportedNames.NonEmpty(element, "id");
+            id = element.GetAttributeNodeNS(null, "id")?.Value;
             name = element.NamespaceUri == Namespaces.Html && element.LocalName is "embed" or "form" or "img" or "object"
-                ? HtmlSupportedNames.NonEmpty(element, "name")
+                ? element.GetAttributeNodeNS(null, "name")?.Value
                 : null;
+        }
+
+        // The index of the ids knows those of the elements that give no name.
+        protected override bool TryFindOnly(DomRealm realm, Document document, string name, out Element? only)
+        {
+            if (!base.TryFindOnly(realm, document, name, out var named) ||
+                !DomDocumentReads.TryFindOnly(realm, document, name, out only))
+            {
+                only = null;
+                return false;
+            }
+
+            only ??= named;
+            return named is null || ReferenceEquals(named, only);
         }
     }
 
@@ -77,7 +81,7 @@ internal static class DomWindowNames
         protected override void GetNames(Element element, out string? id, out string? name)
         {
             id = null;
-            name = CanGiveName(element) ? HtmlSupportedNames.NonEmpty(element, "name") : null;
+            name = CanGiveName(element) ? element.GetAttributeNodeNS(null, "name")?.Value : null;
         }
     }
 }

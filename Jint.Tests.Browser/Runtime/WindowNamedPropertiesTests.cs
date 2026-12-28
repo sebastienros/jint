@@ -231,6 +231,68 @@ public sealed class WindowNamedPropertiesTests
     }
 
     /// <summary>
+    /// Random changes, each followed by a read of every name of the window and of the document, compared with a walk in script.
+    /// Which reads need a walk of their own depends on what the document has learned from the changes before.
+    /// </summary>
+    [Test]
+    public async Task EachNameAnswersWhatAWalkOfTheDocumentFinds([Range(1, 6)] int seed)
+    {
+        (await Evaluate("window", $$"""
+            let state = {{seed}} * 7919;
+            const random = n => (state = (state * 48271) % 2147483647) % n;
+            const pick = list => list[random(list.length)];
+            const values = ['p', 'q', 'r'];
+            document.body.innerHTML = '<main></main><section></section><div></div>';
+            const shadow = document.querySelector('div').attachShadow({ mode: 'open' });
+            const other = document.implementation.createHTMLDocument();
+            const inside = [...document.querySelectorAll('main, section')];
+            const places = [...inside, ...inside, ...inside, shadow, document.createElement('div'), other.body];
+            const nodes = ['form', 'form', 'img', 'img', 'embed', 'object', 'iframe', 'div', 'div', 'a'].map(k => document.createElement(k));
+            const attribute = (e, n) => e.getAttribute(n) ?? '';
+            const kind = (e, ...kinds) => kinds.includes(e.localName);
+            const walk = () => [...document.querySelectorAll('*')];
+            const settle = (list, last) => list.length > 1 ? list : list[0] ?? last;
+            const ofWindow = name => {
+                const frame = walk().find(e => kind(e, 'iframe') && attribute(e, 'name') === name);
+                return frame?.contentWindow ?? settle(walk().filter(e =>
+                    attribute(e, 'id') === name || kind(e, 'form', 'img', 'embed', 'object') && attribute(e, 'name') === name), frame);
+            };
+            const ofDocument = name => {
+                const found = settle(walk().filter(e => kind(e, 'form', 'img', 'embed', 'object', 'iframe') && attribute(e, 'name') === name
+                    || attribute(e, 'id') === name && (kind(e, 'object') || kind(e, 'img') && attribute(e, 'name') !== '')));
+                return found?.localName === 'iframe' ? found.contentWindow ?? found : found;
+            };
+            const same = (actual, expected) => Array.isArray(expected)
+                ? actual instanceof HTMLCollection && actual.length === expected.length && expected.every((e, i) => actual[i] === e)
+                : actual === expected;
+            const changes = {
+                move: () => { const place = pick(places); place.insertBefore(pick(nodes), pick([null, place.firstChild])); },
+                remove: () => pick(nodes).remove(),
+                replace: () => { const old = pick(nodes), now = pick(nodes); if (old !== now) old.replaceWith(now); },
+                empty: () => { if (random(5) === 0) pick(places).replaceChildren(); },
+                id: () => pick(nodes).setAttribute('id', pick(values)),
+                name: () => pick(nodes).setAttribute('name', pick(values)),
+                both: () => { const e = pick(nodes), v = pick(values); e.setAttribute('id', v); e.setAttribute('name', v); },
+                clear: () => pick(nodes).removeAttribute(pick(['id', 'name'])),
+                none: () => document.body.append(document.createElement('p')),
+            };
+            const answers = { none: 0, one: 0, several: 0 };
+            for (let step = 0; step < 400; step++) {
+                const change = pick(Object.keys(changes));
+                changes[change]();
+                for (const name of values) {
+                    const expected = ofWindow(name);
+                    if (!same(window[name], expected)) return `window.${name} after step ${step}, ${change}`;
+                    if (name in window !== (expected !== undefined)) return `${name} in window after step ${step}, ${change}`;
+                    if (!same(document[name], ofDocument(name))) return `document.${name} after step ${step}, ${change}`;
+                    answers[expected === undefined ? 'none' : Array.isArray(expected) ? 'several' : 'one']++;
+                }
+            }
+            return Object.values(answers).every(n => n > 50) ? 'all' : JSON.stringify(answers);
+            """)).Should().Be("all");
+    }
+
+    /// <summary>
     /// The <c>name</c> of four kinds of element names the window, beside that of a frame. HTML had <c>a</c> and <c>area</c>
     /// among them until whatwg/html commit 9c20952, and <c>frameset</c> until 8f4e97a; Chromium, Firefox and WebKit answer the
     /// same four. A <c>frame</c> loads no document here, so it has no window to answer.

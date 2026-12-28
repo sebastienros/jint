@@ -1489,6 +1489,9 @@ internal static class WptBrowserExclusions
         // the element all the same. https://webidl.spec.whatwg.org/#named-properties-object-getownproperty runs the named
         // property visibility algorithm with the global object, and https://webidl.spec.whatwg.org/#dfn-named-property-visibility
         // answers false for a name that this object or a prototype of it owns.
+        // The engines do the opposite: Chrome 162, Firefox 164 and Safari 259 preview pass all four tests of this file on
+        // wpt.fyi (2026-12-28), so they answer the element that is hidden here. Only a read of Window.prototype.x, or of the
+        // object below it, can tell.
         new("html/browsers/the-window-object/named-access-on-the-window-object/prototype.html", "Property on window.", WptDivergence.AssertsWhatNothingRequires),
         new("html/browsers/the-window-object/named-access-on-the-window-object/prototype.html", "Property on Window.prototype.", WptDivergence.AssertsWhatNothingRequires),
     ];

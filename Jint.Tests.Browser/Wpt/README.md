@@ -365,7 +365,9 @@ cannot tell. It is in the *Names of the window* row of [`Dom/divergences.md`](..
 `html/browsers/the-window-object/named-access-on-the-window-object/` asks which element a name of
 the window gives. In two of its tests a script inside a frame sets `window.name`, which is ignored there. Two more expect
 that object to answer an element whose name the window or `Window.prototype` has too, where
-[Web IDL](https://webidl.spec.whatwg.org/#dfn-named-property-visibility) hides it.
+[Web IDL](https://webidl.spec.whatwg.org/#dfn-named-property-visibility) hides it. The engines do the opposite of that
+text: Chrome 162, Firefox 164 and Safari 259 preview pass both tests on wpt.fyi. Only a read of `Window.prototype.x`, or of
+the object below it, can tell the difference.
 
 ## What the DOM corpus says about this browser
 
