@@ -871,13 +871,23 @@ internal sealed class DomRealm
 
     /// <summary>
     /// The node wrapper an interface asks for: a plain one, or one carrying the interface's indexed and named
-    /// property projection (<c>form[0]</c>, <c>form.username</c>, <c>select[0]</c>). Both are node wrappers,
-    /// because a node's wrapper is what the engine's tree-dispatch lane keys on.
+    /// property projection (<c>form[0]</c>, <c>form.username</c>, <c>select[0]</c>, <c>document.login</c>). Both are node
+    /// wrappers, because a node's wrapper is what the engine's tree-dispatch lane keys on.
     /// </summary>
     private DomNodeObject NewNode(DomInterfaceDefinition definition, Node node)
-        => definition.WrapperKind == DomWrapperKind.IndexedNode && definition.CollectionAccessor is { } accessor
-            ? new DomIndexedNodeObject(this, definition, node, accessor)
-            : new DomNodeObject(this, definition, node);
+    {
+        if (definition.WrapperKind != DomWrapperKind.IndexedNode || definition.CollectionAccessor is not { } accessor)
+        {
+            return new DomNodeObject(this, definition, node);
+        }
+
+        var wrapper = new DomIndexedNodeObject(this, definition, node, accessor);
+        if (node is Document) DomDocumentMembers.DefineLocation(this, wrapper);
+        return wrapper;
+    }
+
+    /// <summary>The <c>location</c> of this realm's documents, made with the first of them.</summary>
+    internal PropertyDescriptor? DocumentLocation;
 
     /// <summary>
     /// Projects an <c>IHtmlCollection&lt;T&gt;</c>, whose element type the calling generated member knows.

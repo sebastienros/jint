@@ -160,6 +160,20 @@ internal sealed class DomAccessorDOMTokenList : DomCollectionAccessor
     }
 }
 
+/// <summary>The names that elements give a document, which are its own enumerable properties.</summary>
+internal sealed class DomAccessorDocument : DomCollectionAccessor
+{
+    internal static readonly DomAccessorDocument Instance = new();
+    internal override bool HasIndexedGetter => false;
+    internal override bool HasNamedGetter => true;
+    internal override global::System.Collections.Generic.IReadOnlyList<string> SupportedNames(DomRealm realm, object target)
+        => global::Jint.Browser.Dom.Collections.DomDocumentNames.Supported(realm, (global::Jint.HtmlParser.Document) target);
+    internal override bool HasSupportedName(DomRealm realm, object target, string name)
+        => global::Jint.Browser.Dom.Collections.DomDocumentNames.Contains(realm, (global::Jint.HtmlParser.Document) target, name);
+    internal override bool TryGetNamed(DomRealm realm, object target, string name, out global::Jint.Native.JsValue value)
+        => global::Jint.Browser.Dom.Collections.DomDocumentNames.TryGet(realm, (global::Jint.HtmlParser.Document) target, name, out value);
+}
+
 /// <summary>Indexed access to an existing native FileList; values retain their original JS identity.</summary>
 internal sealed class DomAccessorFileList : DomCollectionAccessor
 {

@@ -5984,13 +5984,13 @@
       "Parent": "Node",
       "RootsAtEventTarget": true,
       "HasInterfaceObject": true,
-      "Kind": 1,
+      "Kind": 2,
       "FieldName": "Document",
       "Group": "Dom",
       "ManualShape": null,
       "ShapeAdditions": "Jint.Browser.Events.DomShapeAdditions.DocumentHandlers",
-      "AccessorClass": null,
-      "AccessorReference": null,
+      "AccessorClass": "/// <summary>The names that elements give a document, which are its own enumerable properties.</summary>\ninternal sealed class DomAccessorDocument : DomCollectionAccessor\n{\n    internal static readonly DomAccessorDocument Instance = new();\n    internal override bool HasIndexedGetter => false;\n    internal override bool HasNamedGetter => true;\n    internal override global::System.Collections.Generic.IReadOnlyList<string> SupportedNames(DomRealm realm, object target)\n        => global::Jint.Browser.Dom.Collections.DomDocumentNames.Supported(realm, (global::Jint.HtmlParser.Document) target);\n    internal override bool HasSupportedName(DomRealm realm, object target, string name)\n        => global::Jint.Browser.Dom.Collections.DomDocumentNames.Contains(realm, (global::Jint.HtmlParser.Document) target, name);\n    internal override bool TryGetNamed(DomRealm realm, object target, string name, out global::Jint.Native.JsValue value)\n        => global::Jint.Browser.Dom.Collections.DomDocumentNames.TryGet(realm, (global::Jint.HtmlParser.Document) target, name, out value);\n}\n",
+      "AccessorReference": "DomAccessorDocument.Instance",
       "Members": [
         {
           "DomName": "URL",
@@ -6559,14 +6559,6 @@
           "SetterBody": null,
           "Length": 0,
           "Origin": "IDocument.Links"
-        },
-        {
-          "DomName": "location",
-          "Kind": 1,
-          "Body": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Document>(thisObj, \"Document.location\");\nreturn self.Realm.Hooks.Location(self.Realm, self.Target);",
-          "SetterBody": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Document>(thisObj, \"Document.location\");\nself.Realm.Hooks.SetLocation(self.Realm, self.Target, global::Jint.Browser.Dom.DomConvert.RequiredText(args, 0, \"Document.location\")); return global::Jint.Native.JsValue.Undefined;",
-          "Length": 0,
-          "Origin": "IDocument.Location (hook)"
         },
         {
           "DomName": "open",
@@ -9423,13 +9415,13 @@
       "Parent": "Document",
       "RootsAtEventTarget": true,
       "HasInterfaceObject": true,
-      "Kind": 1,
+      "Kind": 2,
       "FieldName": "HTMLDocument",
       "Group": "Html",
       "ManualShape": null,
       "ShapeAdditions": null,
       "AccessorClass": null,
-      "AccessorReference": null,
+      "AccessorReference": "DomAccessorDocument.Instance",
       "Members": [],
       "Constants": [],
       "Unscopables": [],

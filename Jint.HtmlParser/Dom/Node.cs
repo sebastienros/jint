@@ -49,6 +49,13 @@ public abstract partial class Node
         set { if (value is not null || _rare is not null) Rare.RadioIndex = value; }
     }
 
+    // Of a form or a document that was asked for a name none of its elements has.
+    internal HtmlSupportedNames? SupportedNames
+    {
+        get => _rare?.SupportedNames;
+        set { if (value is not null || _rare is not null) Rare.SupportedNames = value; }
+    }
+
     internal HtmlFormWorkProbe? FormWorkProbe
     {
         get => _rare?.FormWorkProbe;

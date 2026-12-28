@@ -1189,17 +1189,6 @@ internal static partial class DomInterfaces
                     var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Document>(thisObj, "Document.links");
                     return global::Jint.Browser.Dom.Collections.DomDocumentCollections.Get(self.Realm, self.Target, "links");
                 }))
-            .Accessor("location",
-                global::Jint.Browser.Dom.DomFailures.Guard("Document.location", static (thisObj, args) =>
-                {
-                    var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Document>(thisObj, "Document.location");
-                    return self.Realm.Hooks.Location(self.Realm, self.Target);
-                }),
-                global::Jint.Browser.Dom.DomFailures.GuardMutation("Document.location", static (thisObj, args) =>
-                {
-                    var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Document>(thisObj, "Document.location");
-                    self.Realm.Hooks.SetLocation(self.Realm, self.Target, global::Jint.Browser.Dom.DomConvert.RequiredText(args, 0, "Document.location")); return global::Jint.Native.JsValue.Undefined;
-                }))
             .Method("open",
                 global::Jint.Browser.Dom.DomFailures.GuardMutation("Document.open", static (thisObj, args) =>
                 {

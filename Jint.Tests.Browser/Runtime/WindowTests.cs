@@ -182,16 +182,16 @@ public sealed class WindowTests
     }
 
     [Test]
-    public async Task TheDocumentHasNoOwnPropertiesAndItsMembersAreOnItsPrototype()
+    public async Task TheDocumentOwnsOnlyItsLocationAndItsMembersAreOnItsPrototype()
     {
         await using var browser = new Browser();
         var page = await browser.NewPageAsync();
 
-        // A browser answers an empty list here: every member of `document` is inherited. The eight the
-        // runtime used to write onto the wrapper are accessors on Document.prototype now, answered through
-        // DomHostHooks, so `for..in`, object spread and JSON.stringify(document) all agree with a browser.
-        (await page.EvaluateAsync<string>("JSON.stringify(Object.getOwnPropertyNames(document))")).Should().Be("[]");
-        (await page.EvaluateAsync<string>("Object.keys(document).join(',')")).Should().BeEmpty();
+        // A browser answers the same: every member of `document` is inherited, except the one that is
+        // [LegacyUnforgeable]. The others that the runtime used to write onto the wrapper are accessors on
+        // Document.prototype, answered through DomHostHooks.
+        (await page.EvaluateAsync<string>("JSON.stringify(Object.getOwnPropertyNames(document))")).Should().Be("""["location"]""");
+        (await page.EvaluateAsync<string>("Object.keys(document).join(',')")).Should().Be("location");
 
         foreach (var member in new[] { "defaultView", "currentScript", "readyState", "URL", "documentURI", "referrer", "cookie" })
         {

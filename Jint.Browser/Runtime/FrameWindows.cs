@@ -33,28 +33,7 @@ internal static class FrameWindows
             return JsValue.Null;
         }
 
-        var window = ForDocument(runtime, document);
-        AttachDefaultView(runtime, document);
-        return window;
-    }
-
-    /// <summary>
-    /// Gives a frame's document wrapper the <c>defaultView</c> its window is, once.
-    /// </summary>
-    internal static void AttachDefaultView(PageRuntime runtime, Document document)
-    {
-        var dom = DocumentRealm(runtime, document);
-        if (runtime.Dom.WrapNode(document) is not { } wrapper || wrapper.HasOwnProperty("defaultView"))
-        {
-            return;
-        }
-
-        wrapper.DefineOwnPropertyUnchecked(
-            "defaultView",
-            new GetSetPropertyDescriptor(
-                ClrFunction.CreateBuiltIn(runtime.Engine, dom.OwningRealm, "get defaultView", (_, _) => ForDocument(runtime, document), 0),
-                set: null,
-                PropertyFlag.Configurable));
+        return ForDocument(runtime, document);
     }
 
     /// <summary>The window of the frame at <paramref name="index"/> of the page's document, in tree order.</summary>
@@ -159,10 +138,6 @@ internal static class FrameWindows
                 location.Set("href", args.At(0), throwOnError: true);
                 return JsValue.Undefined;
             }, 1), PropertyFlag.OnlyEnumerable));
-
-        var wrapper = dom.WrapNode(document);
-        wrapper.DefineOwnPropertyUnchecked("defaultView", new GetSetPropertyDescriptor(
-            ClrFunction.CreateBuiltIn(runtime.Engine, realm, "get defaultView", (_, _) => window, 0), null, PropertyFlag.Configurable));
         return window;
 
         void Accessor(string name, Func<JsValue> read) => window.DefineOwnPropertyUnchecked(name,

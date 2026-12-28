@@ -131,7 +131,7 @@ internal static class HtmlFormAssociation
 
         if (newValue is not null && localName is ("id" or "name"))
         {
-            HtmlFormControlNames.Include(element);
+            HtmlSupportedNames.Include(element);
         }
 
         if (localName == "form" && HtmlFormState.IsListed(element))
@@ -214,15 +214,13 @@ internal static class HtmlFormAssociation
         }
     }
 
-    // Every insertion reaches this; a parsed leaf that is neither associated nor indexed returns
-    // from the inlined guard without paying the index walk's frame.
+    // Every insertion reaches this; a parsed leaf that is neither associated nor known to an index
+    // returns from the inlined guard without paying the index walk's frame.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void Inserted(Node node)
     {
         HtmlDisabledness.DirectChildChanged(node, node.ParentNode);
-        if (!MayContainAssociated(node) &&
-            (node.OwnerDocument?.HasFormIndex != true || node is not Element leaf ||
-             leaf.GetAttributeNodeNS(null, "id") is null))
+        if (!MayContainAssociated(node) && !IsLeafOfAnIndex(node))
         {
             return;
         }
@@ -258,17 +256,25 @@ internal static class HtmlFormAssociation
 
         if (MayContainAssociated(node))
         {
-            foreach (var element in ShadowIncludingAssociated(node, root.FormWorkProbe))
+            var hasNames = node.OwnerDocument?.SupportedNames is not null;
+            foreach (var element in ShadowIncludingAssociated(node, root.FormWorkProbe, orNamesDocument: hasNames))
             {
-                element.WasInserted = true;
-                if (element.FormAssociationState?.ParserInserted != true)
+                if (HtmlFormState.IsFormAssociated(element))
                 {
-                    ResetOwner(element);
+                    element.WasInserted = true;
+                    if (element.FormAssociationState?.ParserInserted != true)
+                    {
+                        ResetOwner(element);
+                    }
+                    HtmlInputStateChanges.Inserted(element);
                 }
                 // An owner that did not change can still be new to this tree.
-                HtmlFormControlNames.Include(element);
-                HtmlInputStateChanges.Inserted(element);
+                HtmlSupportedNames.Include(element);
             }
+        }
+        else if (node is Element leaf)
+        {
+            HtmlSupportedNames.Include(leaf);
         }
 
         if (index is not null && hasIds)
@@ -294,6 +300,12 @@ internal static class HtmlFormAssociation
         => node.FirstChild is not null || node is Element element &&
             (HtmlFormState.IsFormAssociated(element) || element.AttachedShadowRoot is not null);
 
+    // A leaf that no form can own and that a form reference or a name of the document can still mean.
+    private static bool IsLeafOfAnIndex(Node node)
+        => node.OwnerDocument is { } document && node is Element element &&
+            (document.HasFormIndex && element.GetAttributeNodeNS(null, "id") is not null ||
+             document.SupportedNames is not null && HtmlSupportedNames.CanNameDocument(element));
+
     private static bool MayAffectForms(Node node)
         => MayContainAssociated(node) || node is Element element &&
             element.GetAttributeNodeNS(null, "id") is not null;
@@ -304,7 +316,7 @@ internal static class HtmlFormAssociation
         var oldOwner = state.Owner;
         state.Owner = owner;
         if (state.OwnerRevision != ulong.MaxValue) state.OwnerRevision++;
-        HtmlFormControlNames.Include(element);
+        HtmlSupportedNames.Include(element);
         element.OwnerDocument?.CheckedWorkProbe?.OwnerStore?.Invoke(element, oldOwner, owner);
         HtmlInputStateChanges.OwnerChanged(element);
     }
@@ -333,7 +345,7 @@ internal static class HtmlFormAssociation
         }
     }
 
-    private static IEnumerable<Element> ShadowIncludingAssociated(Node node, HtmlFormWorkProbe? probe)
+    private static IEnumerable<Element> ShadowIncludingAssociated(Node node, HtmlFormWorkProbe? probe, bool orNamesDocument = false)
     {
         var pending = new Stack<Node>();
         pending.Push(node);
@@ -342,7 +354,7 @@ internal static class HtmlFormAssociation
             probe?.Visit();
             if (current is Element element)
             {
-                if (HtmlFormState.IsFormAssociated(element))
+                if (HtmlFormState.IsFormAssociated(element) || orNamesDocument && HtmlSupportedNames.CanNameDocument(element))
                 {
                     yield return element;
                 }

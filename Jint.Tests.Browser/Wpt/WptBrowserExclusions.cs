@@ -260,10 +260,18 @@ internal static class WptBrowserExclusions
         ("dom/ranges/tentative/*", "tests a proposal the specification has not adopted"),
         ("dom/traversal/unfinished/*", "upstream's own name for tests it has not finished"),
         ("html/dom/directionality/*", "the directionality algorithm, which needs a rendering to observe"),
-        ("html/dom/documents/*", "documents, document.open() and the resource metadata, which this change does not vendor"),
+        ("html/dom/documents/resource-metadata-management/*", "the resource metadata of a document, which nobody has vendored yet"),
         ("html/dom/elements/*", "the per-element documents, which this change does not vendor"),
         ("html/dom/partial-updates/*", "a rendering: each compares what a partial update painted"),
         ("html/dom/render-blocking/*", "render-blocking, which needs a rendering to block"),
+
+        // ------------------------------------------------------------ html/dom/documents/dom-tree-accessors
+        // Only the named getter of Document is here. Its document about built-in members that names do not hide is a
+        // `.tentative.html`, which the marker below covers: Web IDL's [LegacyOverrideBuiltIns] says the opposite.
+        ("html/dom/documents/dom-tree-accessors/Document.*", "body, currentScript and getElementsByClassName of a document, which nobody has vendored yet"),
+        ("html/dom/documents/dom-tree-accessors/Element.*", "getElementsByClassName of an element, which nobody has vendored yet"),
+        ("html/dom/documents/dom-tree-accessors/document.*", "the title, head and collections of a document, which nobody has vendored yet"),
+        ("html/dom/documents/dom-tree-accessors/*-crash.html", "a crash test: it loads no harness and asserts nothing"),
 
         // ------------------------------------------------------------ not a document, and upstream's markers
         ("dom/nodes/*.window.js", "a .window.js script, whose generated wrapper this lane does not synthesize"),
@@ -835,6 +843,20 @@ internal static class WptBrowserExclusions
         ["html/dom/aria-attribute-reflection.html"] = 41,
         ["html/dom/aria-element-reflection-disconnected.html"] = 2,
         ["html/dom/aria-element-reflection.html"] = 27,
+        ["html/dom/documents/dom-tree-accessors/nameditem-01.html"] = 7,
+        ["html/dom/documents/dom-tree-accessors/nameditem-02.html"] = 12,
+        ["html/dom/documents/dom-tree-accessors/nameditem-03.html"] = 1,
+        ["html/dom/documents/dom-tree-accessors/nameditem-04.html"] = 12,
+        ["html/dom/documents/dom-tree-accessors/nameditem-05.html"] = 12,
+        ["html/dom/documents/dom-tree-accessors/nameditem-06.html"] = 9,
+        ["html/dom/documents/dom-tree-accessors/nameditem-07.html"] = 11,
+        ["html/dom/documents/dom-tree-accessors/nameditem-08.html"] = 2,
+        ["html/dom/documents/dom-tree-accessors/nameditem-img-name-added-cached-list.html"] = 1,
+        ["html/dom/documents/dom-tree-accessors/nameditem-img-name-added.html"] = 1,
+        ["html/dom/documents/dom-tree-accessors/nameditem-img-name-dynamic.html"] = 1,
+        ["html/dom/documents/dom-tree-accessors/nameditem-img-name-removed.html"] = 1,
+        ["html/dom/documents/dom-tree-accessors/nameditem-names.html"] = 16,
+        ["html/dom/documents/dom-tree-accessors/nameditem-tree-order.html"] = 1,
         ["html/dom/historical.html"] = 13,
         ["html/dom/reflection-embedded.html"] = 8922,
         ["html/dom/reflection-forms-weekmonth.html"] = 1579,
@@ -1225,6 +1247,17 @@ internal static class WptBrowserExclusions
         new("html/dom/access-key-label.html", "Returns non empty string when accesskey is valid", WptDivergence.AssertsWhatNothingRequires),
     ];
 
+    // ---------------------------------------------------------------- an embed or object inside another one
+    private static readonly WptExclusion[] _anEmbedOrObjectInsideAnotherOne =
+    [
+        // An embed or object used to name the document only while it was "exposed", which one inside an object is not.
+        // https://html.spec.whatwg.org/multipage/dom.html#dom-document-nameditem-filter has no such condition any more, and
+        // upstream took these three tests out four days after the pin (web-platform-tests/wpt commit 422f0eb5ba).
+        new("html/dom/documents/dom-tree-accessors/nameditem-names.html", "An embed name does not appears in a document's property names if the embed is inside another embed.", WptDivergence.AssertsWhatNothingRequires),
+        new("html/dom/documents/dom-tree-accessors/nameditem-names.html", "An object name does not appear in a document's property names if the object is inside another object.", WptDivergence.AssertsWhatNothingRequires),
+        new("html/dom/documents/dom-tree-accessors/nameditem-names.html", "An object id does not appear in a document's property names if the object is inside another object.", WptDivergence.AssertsWhatNothingRequires),
+    ];
+
     // ---------------------------------------------------------------- the pseudo-classes suite: a cloned constraint state
     private static readonly WptExclusion[] _thePseudoClassesSuiteAClonedConstraintState =
     [
@@ -1452,6 +1485,7 @@ internal static class WptBrowserExclusions
         new("the Selectors-API table and selector-only element states", _theSelectorsAPITableAndSelectorOnlyElementStates),
         new("MutationObserver's records", _mutationObserverSRecords),
         new("one assertion each", _oneAssertionEach),
+        new("an embed or object inside another one", _anEmbedOrObjectInsideAnotherOne),
         new("the pseudo-classes suite: a cloned constraint state", _thePseudoClassesSuiteAClonedConstraintState),
         new("console: WebDriver BiDi log subscription", _consoleWebDriverBiDiLogSubscription),
         new("domxpath: HTML case-folding, id() and namespace resolution", _domXPathHtmlCaseFoldingIdAndNamespaceResolution),

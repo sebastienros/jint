@@ -17,9 +17,7 @@ internal sealed class DomFormControlsCollection(DomRealm realm, Element form) : 
 
     // The lists of the names that several controls, or several images, share. form.d, form.elements.d and
     // form.elements.namedItem('d') give the one list of the controls. Allocated by the first such read.
-    private Dictionary<(string Name, bool Images), DomRadioNodeList>? _sharedLists;
-    private const int FirstSharedListCheck = 8;
-    private int _nextSharedListCheck = FirstSharedListCheck;
+    private DomSharedLists<(string Name, bool Images), DomRadioNodeList>? _sharedLists;
 
     internal static DomFormControlsCollection Of(DomRealm realm, Element form)
     {
@@ -73,11 +71,11 @@ internal sealed class DomFormControlsCollection(DomRealm realm, Element form) : 
     }
 
     // Every read of an inherited member of the form asks for its name first, so a name that no element of the form has
-    // is answered without a walk. HtmlFormControlNames says why that cannot go stale.
+    // is answered without a walk. HtmlSupportedNames says why that cannot go stale.
     private bool IsAbsent(string name, DomReadWork work)
     {
         if (name.Length == 0) return true;
-        if (HtmlFormControlNames.For(form, work.Root(form)) is not { } names) return false;
+        if (HtmlSupportedNames.For(form, work.Root(form)) is not { } names) return false;
         work.Account(name.Length);
         return !names.MayContain(name);
     }
@@ -95,8 +93,8 @@ internal sealed class DomFormControlsCollection(DomRealm realm, Element form) : 
         }
         work.Check();
         // A form whose names are only ever found collects none.
-        if (!found && work.Root(form) is var root && HtmlFormControlNames.For(form, root) is null)
-            HtmlFormControlNames.Build(form, root, _ => work.Check(), work.Token);
+        if (!found && work.Root(form) is var root && HtmlSupportedNames.For(form, root) is null)
+            HtmlSupportedNames.Build(form, root, _ => work.Check(), work.Token);
     }
 
     // HTML §4.10.3's form named getter and past names, over the one native owner history.
@@ -303,42 +301,25 @@ internal sealed class DomFormControlsCollection(DomRealm realm, Element form) : 
     private DomRadioNodeList SharedList(string name, bool images, DomReadWork work)
     {
         work.Account(name.Length);
-        _sharedLists ??= [];
-        if (_sharedLists.TryGetValue((name, images), out var list)) return list;
-        if (_sharedLists.Count >= _nextSharedListCheck) DropUnsharedLists(_sharedLists, work);
+        _sharedLists ??= new();
+        if (_sharedLists.TryGet((name, images), out var list)) return list;
         list = new DomRadioNodeList(this, name, images);
-        _sharedLists.Add((name, images), list);
+        _sharedLists.Add((name, images), list, NamesInUse(work));
         return list;
     }
 
-    /// <summary>
-    /// Lets go of the lists whose name stopped being shared and was not read again, so that a page that renames its
-    /// controls does not collect them. The next look is at twice the number that is left, so its walks stay in proportion
-    /// to the lists that were made.
-    /// </summary>
-    private void DropUnsharedLists(Dictionary<(string Name, bool Images), DomRadioNodeList> lists, DomReadWork work)
+    private IEnumerable<(string Name, bool Images)> NamesInUse(DomReadWork work)
     {
-        var counts = new Dictionary<(string Name, bool Images), int>(lists.Count);
         for (var imagePass = 0; imagePass < 2; imagePass++)
         {
             foreach (var element in Elements(images: imagePass == 1, work))
             {
                 var id = work.Attribute(element, "id");
                 var name = work.Attribute(element, "name");
-                Count(id, imagePass == 1);
-                if (!string.Equals(name, id, StringComparison.Ordinal)) Count(name, imagePass == 1);
+                work.Account((id?.Length ?? 0) + (name?.Length ?? 0));
+                if (id is not null) yield return (id, imagePass == 1);
+                if (name is not null && name != id) yield return (name, imagePass == 1);
             }
-        }
-        work.Check();
-        foreach (var key in lists.Keys)
-            if (counts.GetValueOrDefault(key) < 2) lists.Remove(key);
-        _nextSharedListCheck = Math.Max(FirstSharedListCheck, lists.Count * 2);
-
-        void Count(string? name, bool images)
-        {
-            if (name is null) return;
-            work.Account(name.Length);
-            if (lists.ContainsKey((name, images))) counts[(name, images)] = counts.GetValueOrDefault((name, images)) + 1;
         }
     }
 
