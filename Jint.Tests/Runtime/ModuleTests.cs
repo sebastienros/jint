@@ -1203,6 +1203,30 @@ export const count = globals.counter;
             .Which.Message.Should().Be("root-boom");
     }
 
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-moduleevaluation, step 3: the promise of a member of a cycle is the one of its
+    /// [[CycleRoot]], and https://tc39.es/ecma262/#sec-ContinueDynamicImport rejects with the reason of that promise. The
+    /// root fails with its other dependency here, before the member fails with an error of its own.
+    /// </summary>
+    [TestCase("import('member')")]
+    [TestCase("import.defer('member')")]
+    public void AnImportOfACycleMemberFailsWithTheErrorOfTheCycleRoot(string import)
+    {
+        _engine.Modules.Add("dependency", "await 0; throw new Error('of dependency');");
+        _engine.Modules.Add("root", "import 'dependency'; import 'member';");
+        _engine.Modules.Add("member", "import 'root'; await 0; throw new Error('of member');");
+        _engine.Execute($$"""
+            var log = [];
+            var note = name => e => { log.push(`${name}: ${e.message}`); };
+            import('root').catch(note('root'));
+            {{import}}.catch(note('member'));
+            """);
+
+        _engine.Execute("import('member').catch(note('member later'));");
+
+        _engine.Evaluate("log.join()").AsString().Should().Be("root: of dependency,member: of dependency,member later: of dependency");
+    }
+
     [Test]
     public void ShouldNotExecuteAnAsyncParentThatAlreadyFailed()
     {

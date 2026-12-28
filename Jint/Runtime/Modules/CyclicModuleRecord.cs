@@ -100,9 +100,10 @@ public abstract class CyclicModuleRecord : ModuleRecord
     private static bool IsInterruption(in Completion error) => ReferenceEquals(error._source, _interruption);
 
     /// <summary>
-    /// The [[EvaluationError]] of an import of this module, or <see langword="null"/> while there is none.
+    /// What the promise of <see cref="Evaluate"/> is rejected with, or <see langword="null"/> while there is no error. It is
+    /// the promise of the [[CycleRoot]], and another member of the cycle can have failed with an error of its own.
     /// </summary>
-    private Completion? EvaluationError => _evalError ?? _cycleRoot?._evalError;
+    private Completion? EvaluationError => (_cycleRoot ?? this)._evalError;
 
     /// <summary>
     /// Puts a module whose evaluation was abandoned back to where linking left it: with new bindings, and without what

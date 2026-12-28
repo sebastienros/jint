@@ -282,6 +282,28 @@ public class HostModuleInterruptionTests
         reports.Should().Equal(expected);
     }
 
+    /// <summary>
+    /// A member of a cycle and its root can fail with two errors, one of them an interruption. An import of the member waits
+    /// for the root, so the error of the root is what decides whether the host has heard of it. A module hears of a
+    /// <c>throw</c> one job later than of an interruption, so the interrupted one waits once more.
+    /// </summary>
+    [Test]
+    public void AnImportOfACycleMemberIsReportedByTheErrorOfTheCycleRoot([Values] bool rootIsInterrupted)
+    {
+        var host = new Host();
+        host.Engine.Modules.Add("dependency", rootIsInterrupted ? "await 0; await 0; stop();" : "await 0; throw new Error('of dependency');");
+        host.Engine.Modules.Add("root", "import 'dependency'; import 'member';");
+        host.Engine.Modules.Add("member", $"import 'root'; await 0; {(rootIsInterrupted ? "throw new Error('of member');" : "await 0; stop();")}");
+        var reports = new List<string>();
+        host.Engine.Tasks.PromiseRejectionTracker += (_, args) => reports.Add(args.Value?.ToString() ?? "");
+
+        ShouldBeTheInterruption(Caught.Exception(() => host.Engine.Execute("import('root').catch(() => {}); import('member');")), Interruption.HostException);
+        host.Pump().Should().BeNull();
+
+        string[] expected = rootIsInterrupted ? [] : ["Error: of dependency"];
+        reports.Should().Equal(expected);
+    }
+
     /// <summary>The host gets the exception, so it is not told of the same failure as a rejection that nothing handled.</summary>
     [Test]
     public void AnInterruptedImportIsNotReportedAsAnUnhandledRejection([Values] bool afterAwait)
