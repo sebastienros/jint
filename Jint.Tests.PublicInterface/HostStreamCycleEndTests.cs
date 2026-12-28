@@ -663,7 +663,7 @@ public class HostStreamCycleEndTests(HostStreamCycleEndTests.CycleEnd end)
               kept.read = reader.read();
               setTimeout(() => reader.releaseLock(), 1e6);
             })();
-            """ + CollectionAtCycleEnd.Begin);
+            """ + CollectionAtCycleEnd.Begin, collection);
 
         collection.HasRun.Should().BeTrue();
         Use(engine, "kept.tell('read', kept.read);").Should().Equal($"read: {Abandoned}");
@@ -684,7 +684,7 @@ public class HostStreamCycleEndTests(HostStreamCycleEndTests.CycleEnd end)
         return engine;
     }
 
-    private void EndCycleAfter(Engine engine, string begin)
+    private void EndCycleAfter(Engine engine, string begin, CollectionAtCycleEnd? collection = null)
     {
         var snapshot = engine.Advanced.CaptureGlobalSnapshot();
         try
@@ -698,6 +698,7 @@ public class HostStreamCycleEndTests(HostStreamCycleEndTests.CycleEnd end)
         // They can keep an object alive that nothing else of the cycle holds.
         engine.Advanced.DiscardInterpreterCaches();
 
+        collection?.ExpectNow();
         if (end == CycleEnd.Restore)
         {
             engine.Advanced.RestoreGlobalSnapshot(snapshot);

@@ -20,6 +20,9 @@ internal sealed class CollectionAtCycleEnd : FetchObserver
 
     internal bool HasRun { get; private set; }
 
+    /// <summary>Call it right before the cycle ends: a request that has failed already would have collected too early.</summary>
+    internal void ExpectNow() => HasRun.Should().BeFalse();
+
     internal void Install(Options options) => options.UseFetch(fetch => fetch.Observer = this);
 
     /// <summary>Keeps the request in flight, so nothing goes to the network.</summary>

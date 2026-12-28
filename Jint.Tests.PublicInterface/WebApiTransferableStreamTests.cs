@@ -684,6 +684,26 @@ public class WebApiTransferableStreamTests
         Log(worker).Should().Be("wrote c0,aborted: TypeError,pipe: TypeError");
     }
 
+    /// <summary>The same for a tee, which has to pass that chunk on to both of its branches.</summary>
+    [Test]
+    public void AChunkThatHasArrivedReachesBothBranchesOfATee([Values] End end)
+    {
+        var (host, worker) = PairWithAChunkAhead(ReadGivenUp);
+
+        EndCycle(host, end);
+
+        worker.Tasks.ProcessTasks();
+        worker.Execute("""
+            reader.releaseLock();
+            const [a, b] = stream.tee().map(branch => branch.getReader());
+            tell('a1', a.read());
+            tell('b1', b.read());
+            tell('a2', a.read());
+            tell('b2', b.read());
+            """);
+        Log(worker).Should().Be("a1: c0,b1: c0,a2: TypeError,b2: TypeError");
+    }
+
     private const string ReadGivenUp = "reader.read().catch(() => {}); reader.releaseLock();";
 
     /// <summary>
@@ -743,6 +763,7 @@ public class WebApiTransferableStreamTests
             engine.Advanced.DiscardInterpreterCaches();
         }
 
+        collection.ExpectNow();
         if (end == End.Restore)
         {
             host.Advanced.RestoreGlobalSnapshot(snapshot);

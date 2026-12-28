@@ -96,19 +96,21 @@ public partial class Engine
     /// <summary>Kept by <see cref="JsStream"/>: a stream is in here while it waits or an operation of the engine locks it.</summary>
     internal WeakRegistry<JsStream> WaitingStreams => _waitingStreams ??= new WeakRegistry<JsStream>();
 
-    /// <summary>What <see cref="HoldForCycleEnd"/> holds, until <see cref="EndEvaluationCycle"/> is done.</summary>
-    private object? _heldForCycleEnd;
-
     /// <summary>
-    /// Holds the message ports and the streams that the end of the cycle has to reach. The engine lists them weakly, so call
-    /// this before anything of the cycle is let go, its globals, jobs and timers included. A collection could otherwise take a
-    /// port before it is closed, and the stream at its other end would never hear of the end.
+    /// Holds the message ports and the streams that the end of the cycle has to reach, until the result is disposed. The
+    /// engine lists them weakly, so begin before anything of the cycle is let go, whether globals, jobs, timers or waits, and
+    /// end after <see cref="EndEvaluationCycle"/>. A collection could otherwise take a port before it is closed, and the stream
+    /// at its other end would never hear of the end.
     /// </summary>
-    internal void HoldForCycleEnd()
+    internal CycleEndHold HoldForCycleEnd() => new(_waitingStreams?.GetLive(), _webApi?.GetLiveMessagePorts());
+
+    internal readonly struct CycleEndHold(List<JsStream>? streams, List<JsMessagePort>? ports) : IDisposable
     {
-        var streams = _waitingStreams?.GetLive();
-        var ports = _webApi?.GetLiveMessagePorts();
-        _heldForCycleEnd = streams is null && ports is null ? null : (streams, ports);
+        public void Dispose()
+        {
+            GC.KeepAlive(streams);
+            GC.KeepAlive(ports);
+        }
     }
 
     /// <summary>

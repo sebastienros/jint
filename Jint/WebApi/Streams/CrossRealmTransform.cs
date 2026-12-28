@@ -162,11 +162,11 @@ internal static class CrossRealmTransform
             pullAlgorithm: () =>
             {
                 // Jint's addition; see the class remarks. A source that can never send again is a stream that
-                // will never produce another chunk, so it is errored rather than left readable forever.
+                // will never produce another chunk, so it is errored rather than left readable forever. A failed pull
+                // does that one step later, when whoever has just taken the last chunk, such as a tee, has passed it on.
                 if (TryEndLostChannel(stream, port, out var lost))
                 {
-                    ReadableStreamDefaultControllerOperations.Error(controller, lost);
-                    return StreamPromises.ResolvedWithUndefined(engine, realm);
+                    return StreamPromises.RejectedWith(engine, realm, lost, handled: true);
                 }
 
                 // "Perform ! PackAndPostMessage(port, "pull", undefined)": undefined always serializes, so the
