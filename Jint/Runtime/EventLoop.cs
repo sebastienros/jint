@@ -170,12 +170,25 @@ internal sealed record EventLoop
     /// </remarks>
     internal static readonly Action WakeJob = static () => { };
 
+    // Do not peek into these queues or enumerate them. From the first look at an entry on, ConcurrentQueue leaves every
+    // entry of that segment in place when it is dequeued, so a job that has run stays reachable with all it captured.
+    // IsEmpty and Count are safe.
     private readonly ConcurrentQueue<EventLoopJob> _events = new();
     private ConcurrentQueue<EventLoopJob>? _tasks;
     private IEventLoopTaskBudget? _taskBudget;
     private Action? _taskStart;
     private Action? _taskCleanup;
     private int _taskDrainDeferralDepth;
+
+    /// <summary>
+    /// The task at the head of the line that <see cref="RunMicrotaskCheckpoint"/> had to dequeue to see that it may not
+    /// run it. It is still queued, in front of <see cref="_events"/>. Only the engine thread touches it, and never while
+    /// tasks have their own queue.
+    /// </summary>
+    private EventLoopJob _heldTask;
+
+    /// <summary>Whether there is a <see cref="_heldTask"/>. Other threads read it to see whether work is waiting.</summary>
+    private volatile bool _hasHeldTask;
 
     internal TaskDrainScope DeferTaskDrain()
     {
@@ -211,7 +224,7 @@ internal sealed record EventLoop
             if (_tasks is not null) return;
             var tasks = new ConcurrentQueue<EventLoopJob>();
             var pending = new Queue<EventLoopJob>();
-            while (_events.TryDequeue(out var job))
+            while (TryTakeNext(out var job))
             {
                 if (job.IsTask)
                 {
@@ -268,17 +281,19 @@ internal sealed record EventLoop
     /// <summary>
     /// Whether either lane has queued work, including wake entries.
     /// </summary>
-    internal bool HasPendingJobs => !_events.IsEmpty || _tasks is { IsEmpty: false };
+    internal bool HasPendingJobs => HasPendingCheckpointJobs || _tasks is { IsEmpty: false };
 
     /// <summary>
     /// Stricter than <c>!</c><see cref="HasPendingJobs"/>: no queued job <em>and</em> no separate task lane,
     /// because draining a task lane runs the task cleanup step even when the lane is empty.
     /// </summary>
-    internal bool HasNothingToDrain => _tasks is null && _events.IsEmpty;
+    internal bool HasNothingToDrain => _tasks is null && !HasPendingCheckpointJobs;
 
     // Feature pumps yield to the original FIFO without task lanes, but only to reactions with task lanes.
     // Yielding to other tasks on the separate lane would let two feature pumps defer on each other forever.
-    internal bool HasPendingCheckpointJobs => !_events.IsEmpty;
+    // The queue is read first: a checkpoint sets the flag before it dequeues, so a task on its way from one to the other
+    // is always seen.
+    internal bool HasPendingCheckpointJobs => !_events.IsEmpty || _hasHeldTask;
 
     /// <summary>
     /// Tracks the thread ID of the thread that is currently waiting on a promise.
@@ -442,7 +457,7 @@ internal sealed record EventLoop
     /// How many jobs are queued right now, for <see cref="Engine.DiagnosticOperations.GetMemoryReport(int)"/>.
     /// A sample rather than a stable value: a background thread settling a promise enqueues from there.
     /// </summary>
-    internal int QueueDepth => _events.Count + (_tasks?.Count ?? 0);
+    internal int QueueDepth => _events.Count + (_hasHeldTask ? 1 : 0) + (_tasks?.Count ?? 0);
 
     public void Enqueue(Action continuation, EventLoopJobKind kind)
         => Enqueue(new EventLoopJob(continuation, Generation, memoryState: null, kind));
@@ -627,7 +642,7 @@ internal sealed record EventLoop
     /// </summary>
     internal void Clear()
     {
-        while (_events.TryDequeue(out _))
+        while (TryTakeNext(out _))
         {
         }
 
@@ -637,6 +652,46 @@ internal sealed record EventLoop
             {
             }
         }
+    }
+
+    /// <summary>Dequeues from <see cref="_events"/>, after the task that a checkpoint left in front of it.</summary>
+    private bool TryTakeNext(out EventLoopJob job)
+    {
+        if (!_hasHeldTask)
+        {
+            return _events.TryDequeue(out job);
+        }
+
+        job = _heldTask;
+        _heldTask = default;
+        _hasHeldTask = false;
+        return true;
+    }
+
+    /// <summary>
+    /// Dequeues the job at the head of the line if a checkpoint may run it, and otherwise keeps it as the
+    /// <see cref="_heldTask"/>.
+    /// </summary>
+    private bool TryTakeNextMicrotask(out EventLoopJob job)
+    {
+        // Left by an earlier checkpoint, or by one inside the job that this checkpoint has just run.
+        if (_hasHeldTask)
+        {
+            job = default;
+            return false;
+        }
+
+        // Before the dequeue, see HasPendingCheckpointJobs.
+        _hasHeldTask = true;
+        var dequeued = _events.TryDequeue(out job);
+        if (dequeued && !job.MayRunInMicrotaskCheckpoint)
+        {
+            _heldTask = job;
+            return false;
+        }
+
+        _hasHeldTask = false;
+        return dequeued;
     }
 
     public void RunAvailableContinuations(Engine engine, bool singleTask = false, bool allowTaskDrain = false)
@@ -687,7 +742,7 @@ internal sealed record EventLoop
                 // called Atomics.waitAsync with a timeout — see Engine.SettleTimedOutAtomicsWaiters.
                 engine.SettleTimedOutAtomicsWaiters();
 
-                if (!_events.TryDequeue(out var job))
+                if (!TryTakeNext(out var job))
                 {
                     // The queue is empty, which is HTML's microtask checkpoint: every job this turn queued
                     // has run, so a rejection nothing has handled by now is one nothing in this turn is
@@ -779,7 +834,7 @@ internal sealed record EventLoop
                 return;
             }
 
-            if (!_tasks!.TryPeek(out var task))
+            if (_tasks!.IsEmpty)
             {
                 if (engine.TryPromoteDueTimerJob(includeIdleCallbacks: false))
                 {
@@ -818,8 +873,8 @@ internal sealed record EventLoop
             {
                 _taskStart?.Invoke();
                 // Recovery may throw, or replace the queue through a snapshot restore. Consume
-                // only after it succeeds, and validate the actual current head rather than the peek.
-                if (!_tasks.TryDequeue(out task) || task.Generation != Generation) continue;
+                // only after it succeeds, and validate what is at the head then.
+                if (!_tasks.TryDequeue(out var task) || task.Generation != Generation) continue;
                 engine.RunEventLoopJob(in task);
                 RunTaskCheckpoint(engine);
             }
@@ -897,8 +952,9 @@ internal sealed record EventLoop
     internal void RunMicrotaskCheckpoint(Engine engine)
     {
         // The whole cost on the common path: one queue-emptiness read per callback that returns to an empty
-        // stack. Nothing is allocated, and a dispatch with no reaction pending behaves exactly as before.
-        if (_events.IsEmpty)
+        // stack. Nothing is allocated, and a dispatch with no reaction pending behaves exactly as before. Behind a
+        // task that an earlier checkpoint stopped at, there is nothing for this one either.
+        if (_events.IsEmpty || _hasHeldTask)
         {
             return;
         }
@@ -914,13 +970,8 @@ internal sealed record EventLoop
         var wasProcessing = Interlocked.Exchange(ref _isProcessing, 1);
         try
         {
-            while (_events.TryPeek(out var head) && head.MayRunInMicrotaskCheckpoint)
+            while (TryTakeNextMicrotask(out var job))
             {
-                if (!_events.TryDequeue(out var job))
-                {
-                    break;
-                }
-
                 // The generation fence, re-read per job for the reason RunAvailableContinuations re-reads it.
                 if (job.Generation != Generation)
                 {
