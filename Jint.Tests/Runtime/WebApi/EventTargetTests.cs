@@ -604,5 +604,27 @@ public class EventTargetTests
         Assert.Throws<JavaScriptException>(() => engine.Evaluate("dispatchEvent(new Event('boom'))"));
         scope.CurrentEvent.Should().Be(JsValue.Undefined);
     }
+
+    /// <summary>
+    /// <c>[Global]</c> interfaces inherit from <c>EventTarget</c>, so the prototype of <c>EventTarget.prototype</c> cannot be
+    /// replaced: https://webidl.spec.whatwg.org/#interface-prototype-object. That is no rule for the interfaces beside it, for
+    /// an instance, or for the global object of an engine that is neither a page nor a worker.
+    /// </summary>
+    [Test]
+    public void ThePrototypeOfTheInterfacePrototypeObjectCannotBeReplaced()
+    {
+        var engine = WebEngine();
+
+        engine.Evaluate("""
+            const attempt = object => { try { Object.setPrototypeOf(object, {}); return 'replaced'; } catch (e) { return e.name; } };
+            class Derived extends EventTarget {}
+            [
+                attempt(EventTarget.prototype), Reflect.setPrototypeOf(EventTarget.prototype, null),
+                Reflect.setPrototypeOf(EventTarget.prototype, Object.prototype),
+                Object.getPrototypeOf(EventTarget.prototype) === Object.prototype, Object.isExtensible(EventTarget.prototype),
+                attempt(Event.prototype), attempt(Derived.prototype), attempt(target), attempt(globalThis),
+            ].join()
+            """).AsString().Should().Be("TypeError,false,true,true,true,replaced,replaced,replaced,replaced");
+    }
 }
 #endif

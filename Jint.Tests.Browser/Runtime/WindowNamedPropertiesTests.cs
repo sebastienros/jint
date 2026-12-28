@@ -122,42 +122,211 @@ public sealed class WindowNamedPropertiesTests
     }
 
     /// <summary>
-    /// The visibility of a name asks the prototypes, and a proxy among them runs script, which can change the document. No
-    /// walk of it may be under way then.
+    /// <c>Window</c> is a <c>[Global]</c> interface, so the prototype of the window, of <c>Window.prototype</c> and of what that
+    /// inherits from cannot be replaced: https://webidl.spec.whatwg.org/#interface-prototype-object and
+    /// https://webidl.spec.whatwg.org/#platform-object-setprototypeof. So no page gets an object between them, such as a proxy
+    /// that would run script for each name this object is asked for.
     /// </summary>
-    [TestCase("document.getElementById(name)?.remove();", TestName = "A trap removes the element it is asked about")]
-    [TestCase("if (name === 'b') document.getElementById('a')?.remove();", TestName = "A trap removes another element")]
-    [TestCase("if (document.querySelectorAll('div').length < 50) { const div = document.createElement('div'); div.id = 'added' + document.querySelectorAll('div').length; document.body.append(div); }",
-        TestName = "A trap adds elements")]
-    public async Task AProxyInTheChainCanChangeTheDocument(string trap)
+    [TestCase("window")]
+    [TestCase("frames[0]")]
+    public async Task NoPrototypeOnTheChainOfTheWindowCanBeReplaced(string window)
     {
-        await using var browser = new Browser();
-        var page = await browser.NewPageAsync();
-        await page.SetContentAsync("<!doctype html><body><div id=a></div><div id=b></div><div id=c></div>");
-
-        (await page.EvaluateAsync<string>($$"""
-            (() => {
-                const names = Object.getPrototypeOf(Window.prototype), asked = new Set(), listed = [];
-                Object.setPrototypeOf(EventTarget.prototype, new Proxy(Object.prototype, {
-                    getOwnPropertyDescriptor(target, name) {
-                        asked.add(name);
-                        if (typeof name === 'string') { {{trap}} }
-                        return Reflect.getOwnPropertyDescriptor(target, name);
-                    }
-                }));
-                const keys = Object.getOwnPropertyNames(names).length + '/' + Reflect.ownKeys(names).length;
-                const untouched = ['a', 'b', 'c'].every(name => !asked.has(name)) && document.querySelectorAll('div').length === 3;
-                for (const name in window) listed.push(name);
-                const reads = [];
-                for (const name of ['a', 'b', 'c']) {
-                    const own = Object.getOwnPropertyDescriptor(names, name);
-                    const element = document.getElementById(name);
-                    reads.push(asked.has(name), (own?.value ?? null) === element, (window[name] ?? null) === document.getElementById(name));
+        (await Evaluate(window, """
+            'use strict';
+            const problems = [], chain = [];
+            for (let object = w; object; object = Object.getPrototypeOf(object)) chain.push(object);
+            for (const object of chain) {
+                const current = Object.getPrototypeOf(object), what = Object.prototype.toString.call(object);
+                for (const other of [{}, new Proxy(w.Object.prototype, {}), w.Array.prototype, Object.create(current)]) {
+                    if (Reflect.setPrototypeOf(object, other)) { problems.push(what); break; }
+                    if (attempt(() => Object.setPrototypeOf(object, other)) !== 'TypeError') problems.push(what + ' does not throw');
+                    if (attempt(() => { object.__proto__ = other; }) !== 'TypeError') problems.push(what + '.__proto__ does not throw');
                 }
-                return [keys, untouched, ['a', 'b', 'c'].some(name => listed.includes(name)), new Set(reads).size === 1 && reads[0]].join();
-            })()
-            """)).Should().Be("0/1,true,false,true");
-        page.Errors.Should().BeEmpty();
+                if (!Reflect.setPrototypeOf(object, current) || Object.setPrototypeOf(object, current) !== object) problems.push(what + ' refuses its own');
+                if (Object.getPrototypeOf(object) !== current) problems.push(what + ' has changed');
+            }
+            // An interface that no global inherits from is an ordinary object.
+            if (!Reflect.setPrototypeOf(w.Node.prototype, {})) problems.push('Node.prototype is fixed');
+            return chain.length + ':' + problems.join('; ');
+            """)).Should().Be("5:");
+    }
+
+    /// <summary>
+    /// An index is a name too. The frame at that index comes first, because HTML has the indexed properties on the
+    /// <c>WindowProxy</c>: https://html.spec.whatwg.org/multipage/nav-history-apis.html#windowproxy-getownproperty
+    /// </summary>
+    [TestCase("window")]
+    [TestCase("frames[0]")]
+    public async Task AnElementWhoseIdIsAnIndexIsAnsweredWhereNoFrameIs(string window)
+    {
+        (await Evaluate(window, """
+            const body = w.document.body, seen = [];
+            const has = index => [w[index] !== undefined, w[String(index)] === w[index], index in w, index in names, Object.hasOwn(names, index)].join('/');
+            body.innerHTML = '<div id=0></div><form name=1></form><div id=2></div><div id=2></div>';
+            seen.push(w[0] === element('0'), w[1] === w.document.forms[0], w[2] instanceof w.HTMLCollection && w[2].length, has(0), has(3));
+            // Fewer frames than the index, then as many.
+            body.append(w.document.createElement('iframe'));
+            const frame = w.document.querySelector('iframe');
+            seen.push(w[0] === frame.contentWindow, w[1] === w.document.forms[0], has(0), has(1));
+            body.append(w.document.createElement('iframe'));
+            seen.push(w[1] === w.document.querySelectorAll('iframe')[1].contentWindow);
+            for (const each of w.document.querySelectorAll('iframe')) each.remove();
+            seen.push(w[0] === element('0'), w[1] === w.document.forms[0]);
+            // A prototype hides the name and not the frame.
+            w.EventTarget.prototype[0] = 'hidden';
+            seen.push(w[0], Object.hasOwn(names, 0));
+            body.append(frame);
+            seen.push(w[0] === frame.contentWindow);
+            delete w.EventTarget.prototype[0];
+            return seen.join();
+            """)).Should().Be("true,true,2,true/true/true/true/true,false/true/false/false/false,"
+                + "true,true,true/true/true/true/true,true/true/true/true/true,true,true,true,hidden,false,true");
+    }
+
+    /// <summary>
+    /// https://html.spec.whatwg.org/multipage/nav-history-apis.html#dom-window-nameditem: several elements of one name are a
+    /// live collection in tree order, whether they have it in their <c>id</c> or their <c>name</c>.
+    /// </summary>
+    [TestCase("window")]
+    [TestCase("frames[0]")]
+    public async Task ANameThatSeveralElementsShareAnswersALiveCollection(string window)
+    {
+        (await Evaluate(window, """
+            const body = w.document.body, seen = [];
+            const list = value => value instanceof w.HTMLCollection ? [...value].map(e => e.getAttribute('class')).join('') : value?.getAttribute('class');
+            body.innerHTML = '<img class=a name=x><p class=b id=x></p><form class=c name=x id=y></form><svg class=d id=x></svg><p class=e name=x></p><p class=f id=y></p>';
+            const x = w.x;
+            seen.push(list(x), w.x === x, names.x === x, Object.getOwnPropertyDescriptor(names, 'x').value === x, list(w.y), w.y === x);
+            body.prepend(Object.assign(w.document.createElement('p'), { id: 'x', className: 'g' }));
+            seen.push(list(x), w.x === x);
+            w.document.querySelector('.c').name = '';
+            for (const each of ['.a', '.b', '.g']) w.document.querySelector(each).remove();
+            // One element is left, so the name answers it, and the collection that script holds goes on.
+            seen.push(w.x === element('x'), list(x), x.length, list(w.y));
+            element('x').remove();
+            seen.push('x' in w, w.x, x.length);
+            // One element that has the name twice does not share it.
+            body.innerHTML = '<form class=h id=z name=z></form>';
+            seen.push(list(w.z), w.z === w.document.forms[0]);
+            return seen.join();
+            """)).Should().Be("abcd,true,true,true,cf,false,gabcd,true,true,d,1,cf,false,,0,h,true");
+    }
+
+    /// <summary>The first frame of a name comes before the elements that have it, wherever they stand.</summary>
+    [TestCase("window")]
+    [TestCase("frames[0]")]
+    public async Task AFrameComesBeforeTheElementsOfItsName(string window)
+    {
+        (await Evaluate(window, """
+            const seen = [];
+            w.document.body.innerHTML = '<div id=x></div><form name=x></form><iframe id=y name=x></iframe><iframe name=x></iframe><iframe id=z></iframe>';
+            const [first, second, third] = w.document.querySelectorAll('iframe');
+            seen.push(w.x === first.contentWindow, w.y === first, w.z === third);
+            first.name = 'y';
+            seen.push(w.x === second.contentWindow, w.y === first.contentWindow);
+            second.remove();
+            seen.push(w.x instanceof w.HTMLCollection && w.x.length);
+            return seen.join();
+            """)).Should().Be("true,true,true,true,true,2");
+    }
+
+    /// <summary>
+    /// Random changes, each followed by a read of every name of the window and of the document, compared with a walk in script.
+    /// Which reads need a walk of their own depends on what the document has learned from the changes before.
+    /// </summary>
+    [Test]
+    public async Task EachNameAnswersWhatAWalkOfTheDocumentFinds([Range(1, 6)] int seed)
+    {
+        (await Evaluate("window", $$"""
+            let state = {{seed}} * 7919;
+            const random = n => (state = (state * 48271) % 2147483647) % n;
+            const pick = list => list[random(list.length)];
+            const values = ['p', 'q', 'r'];
+            document.body.innerHTML = '<main></main><section></section><div></div>';
+            const shadow = document.querySelector('div').attachShadow({ mode: 'open' });
+            const other = document.implementation.createHTMLDocument();
+            const inside = [...document.querySelectorAll('main, section')];
+            const places = [...inside, ...inside, ...inside, shadow, document.createElement('div'), other.body];
+            const nodes = ['form', 'form', 'img', 'img', 'embed', 'object', 'iframe', 'div', 'div', 'a'].map(k => document.createElement(k));
+            const attribute = (e, n) => e.getAttribute(n) ?? '';
+            const kind = (e, ...kinds) => kinds.includes(e.localName);
+            const walk = () => [...document.querySelectorAll('*')];
+            const settle = (list, last) => list.length > 1 ? list : list[0] ?? last;
+            const ofWindow = name => {
+                const frame = walk().find(e => kind(e, 'iframe') && attribute(e, 'name') === name);
+                return frame?.contentWindow ?? settle(walk().filter(e =>
+                    attribute(e, 'id') === name || kind(e, 'form', 'img', 'embed', 'object') && attribute(e, 'name') === name), frame);
+            };
+            const ofDocument = name => {
+                const found = settle(walk().filter(e => kind(e, 'form', 'img', 'embed', 'object', 'iframe') && attribute(e, 'name') === name
+                    || attribute(e, 'id') === name && (kind(e, 'object') || kind(e, 'img') && attribute(e, 'name') !== '')));
+                return found?.localName === 'iframe' ? found.contentWindow ?? found : found;
+            };
+            const same = (actual, expected) => Array.isArray(expected)
+                ? actual instanceof HTMLCollection && actual.length === expected.length && expected.every((e, i) => actual[i] === e)
+                : actual === expected;
+            const changes = {
+                move: () => { const place = pick(places); place.insertBefore(pick(nodes), pick([null, place.firstChild])); },
+                remove: () => pick(nodes).remove(),
+                replace: () => { const old = pick(nodes), now = pick(nodes); if (old !== now) old.replaceWith(now); },
+                empty: () => { if (random(5) === 0) pick(places).replaceChildren(); },
+                id: () => pick(nodes).setAttribute('id', pick(values)),
+                name: () => pick(nodes).setAttribute('name', pick(values)),
+                both: () => { const e = pick(nodes), v = pick(values); e.setAttribute('id', v); e.setAttribute('name', v); },
+                clear: () => pick(nodes).removeAttribute(pick(['id', 'name'])),
+                none: () => document.body.append(document.createElement('p')),
+            };
+            const answers = { none: 0, one: 0, several: 0 };
+            for (let step = 0; step < 400; step++) {
+                const change = pick(Object.keys(changes));
+                changes[change]();
+                for (const name of values) {
+                    const expected = ofWindow(name);
+                    if (!same(window[name], expected)) return `window.${name} after step ${step}, ${change}`;
+                    if (name in window !== (expected !== undefined)) return `${name} in window after step ${step}, ${change}`;
+                    if (!same(document[name], ofDocument(name))) return `document.${name} after step ${step}, ${change}`;
+                    answers[expected === undefined ? 'none' : Array.isArray(expected) ? 'several' : 'one']++;
+                }
+            }
+            return Object.values(answers).every(n => n > 50) ? 'all' : JSON.stringify(answers);
+            """)).Should().Be("all");
+    }
+
+    /// <summary>
+    /// The <c>name</c> of four kinds of element names the window, beside that of a frame. HTML had <c>a</c> and <c>area</c>
+    /// among them until whatwg/html commit 9c20952, and <c>frameset</c> until 8f4e97a; Chromium, Firefox and WebKit answer the
+    /// same four. A <c>frame</c> loads no document here, so it has no window to answer.
+    /// </summary>
+    [TestCase("embed", "element")]
+    [TestCase("form", "element")]
+    [TestCase("img", "element")]
+    [TestCase("object", "element")]
+    [TestCase("iframe", "window")]
+    [TestCase("frame", "element")]
+    [TestCase("a", "nothing")]
+    [TestCase("area", "nothing")]
+    [TestCase("frameset", "nothing")]
+    [TestCase("input", "nothing")]
+    [TestCase("div", "nothing")]
+    public async Task TheNameOfAnElementNamesTheWindowByItsKind(string kind, string expected)
+    {
+        foreach (var window in new[] { "window", "frames[0]" })
+        {
+            (await Evaluate(window, $$"""
+                const seen = [];
+                const what = (value, made) => value === undefined ? 'nothing' : value === made ? 'element' : value === made.contentWindow ? 'window' : 'other';
+                // Asked for before it exists, then by its name, and by its id, which any element can have.
+                seen.push(w.late, 'late' in w);
+                const made = w.document.createElement('{{kind}}');
+                made.setAttribute('name', 'late');
+                made.id = 'byId';
+                w.document.body.append(made);
+                seen.push(what(w.late, made), 'late' in w, w.byId === made);
+                made.remove();
+                seen.push(w.late, w.byId);
+                return seen.join();
+                """)).Should().Be($",false,{expected},{(expected == "nothing" ? "false" : "true")},true,,", window);
+        }
     }
 
     private static async Task<string?> Evaluate(string window, string body)

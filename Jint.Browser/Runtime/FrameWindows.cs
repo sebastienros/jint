@@ -37,7 +37,10 @@ internal static class FrameWindows
         return ForDocument(runtime, document);
     }
 
-    /// <summary>The window of the frame at <paramref name="index"/> of the page's document, in tree order.</summary>
+    /// <summary>
+    /// Whether <paramref name="document"/> has a frame at <paramref name="index"/>, in tree order, and its window, which is
+    /// <see langword="undefined"/> for a frame that shows script none.
+    /// </summary>
     /// <remarks>
     /// https://html.spec.whatwg.org/multipage/nav-history-apis.html#the-window-object — the indexed
     /// properties of a <c>Window</c> are its document's child browsing contexts in tree order, which is what
@@ -45,21 +48,17 @@ internal static class FrameWindows
     /// reached yet appears the moment it does; installing them would be a snapshot of whichever moment the
     /// installer ran.
     /// </remarks>
-    internal static JsValue At(PageRuntime runtime, int index, Document? document = null)
+    internal static bool TryGetAt(PageRuntime runtime, Document document, int index, out JsValue window)
     {
-        document ??= runtime.Document;
-        if (index < 0 || document is null)
-        {
-            return JsValue.Undefined;
-        }
-
+        window = JsValue.Undefined;
         foreach (var frame in Frames(runtime, document))
         {
             if (index-- != 0) continue;
-            var window = For(runtime, frame);
-            return window.IsNull() ? JsValue.Undefined : window;
+            var found = For(runtime, frame);
+            if (!found.IsNull()) window = found;
+            return true;
         }
-        return JsValue.Undefined;
+        return false;
     }
 
     /// <summary>The document's child browsing contexts, in native tree order.</summary>
