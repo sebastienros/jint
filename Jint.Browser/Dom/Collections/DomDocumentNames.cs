@@ -59,8 +59,8 @@ internal static class DomDocumentNames
         return names;
     }
 
-    // Every read of an inherited member of the document asks for its name first, so a name that no element gives is
-    // answered without a walk. HtmlSupportedNames says why that cannot go stale.
+    // A read of an inherited member of the document that no cache answers asks for its name first, so a name that no element
+    // gives is answered without a walk. HtmlSupportedNames says why that cannot go stale.
     private static bool IsAbsent(DomRealm realm, Document document, string name)
     {
         var names = HtmlSupportedNames.For(document);

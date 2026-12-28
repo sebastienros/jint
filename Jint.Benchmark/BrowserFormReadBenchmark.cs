@@ -8,7 +8,8 @@ namespace Jint.Benchmark;
 /// Reads of members that a document, a form or a select inherits, in a loop. These objects have own properties that the
 /// tree decides, <c>document.login</c>, <c>form.username</c> and <c>select[0]</c>, so the engine asks them for the name
 /// before it answers from the prototype. For a form that question is about every control it owns
-/// (sebastienros/jint#5166), for a document about every form, frame, image and object in it.
+/// (sebastienros/jint#5166), for a document about every form, frame, image and object in it. A document is asked once,
+/// and on every read only after a script has read one of its names.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -21,6 +22,7 @@ namespace Jint.Benchmark;
 /// what a page pays for each element it adds once a script has read a member of the document.
 /// <see cref="SelectValue"/> reads an inherited accessor of a select. <see cref="DocumentNodeType"/> and
 /// <see cref="DocumentCreateElement"/> read an inherited accessor and an inherited method of the document.
+/// <see cref="DocumentNodeTypeAfterName"/> is the first of them in a page whose script has read the name of the form.
 /// <see cref="DocumentNamedForm"/> is the one row that reads a name an element gives. <see cref="DivNodeType"/>
 /// is the control: the same accessor on an element without such properties, in the same document.
 /// </para>
@@ -73,6 +75,7 @@ public class BrowserFormReadBenchmark
     private Page _spanAppend = null!;
     private Page _selectValue = null!;
     private Page _documentNodeType = null!;
+    private Page _documentNodeTypeAfterName = null!;
     private Page _documentCreateElement = null!;
     private Page _documentNamedForm = null!;
     private Page _divNodeType = null!;
@@ -89,17 +92,18 @@ public class BrowserFormReadBenchmark
         _spanAppend = await CreatePageAsync(SpanAppendScript);
         _selectValue = await CreatePageAsync(SelectValueScript);
         _documentNodeType = await CreatePageAsync(DocumentNodeTypeScript);
+        _documentNodeTypeAfterName = await CreatePageAsync(DocumentNodeTypeScript, "document.login;");
         _documentCreateElement = await CreatePageAsync(DocumentCreateElementScript);
         _documentNamedForm = await CreatePageAsync(DocumentNamedFormScript);
         _divNodeType = await CreatePageAsync(DivNodeTypeScript);
     }
 
-    private async Task<Page> CreatePageAsync(string script)
+    private async Task<Page> CreatePageAsync(string script, string prepare = "")
     {
         var page = await _browser.NewPageAsync();
         await page.SetContentAsync(Document(Elements));
         await page.EvaluateAsync<double>(
-            "var form = document.getElementById('form'), select = document.getElementById('select'), div = document.getElementById('div'), added = 0; 0;");
+            "var form = document.getElementById('form'), select = document.getElementById('select'), div = document.getElementById('div'), added = 0; " + prepare + " 0;");
         await page.EvaluateAsync<double>(script);
         return page;
     }
@@ -169,6 +173,9 @@ public class BrowserFormReadBenchmark
 
     [Benchmark]
     public Task<double> DocumentNodeType() => _documentNodeType.EvaluateAsync<double>(DocumentNodeTypeScript);
+
+    [Benchmark]
+    public Task<double> DocumentNodeTypeAfterName() => _documentNodeTypeAfterName.EvaluateAsync<double>(DocumentNodeTypeScript);
 
     [Benchmark]
     public Task<double> DocumentCreateElement() => _documentCreateElement.EvaluateAsync<double>(DocumentCreateElementScript);

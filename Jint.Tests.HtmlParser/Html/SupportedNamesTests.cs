@@ -46,17 +46,28 @@ public class SupportedNamesTests
         absent.Should().BeGreaterThan(100, "a set that contains everything would pass too");
     }
 
-    /// <summary>The same for the documents. Their names come from other elements, and an <c>id</c> counts only for some.</summary>
+    /// <summary>
+    /// The same for the documents. Their names come from other elements, and an <c>id</c> counts only for some. A host also
+    /// keeps the answer that a name is absent, until the document signals.
+    /// </summary>
     [Test]
     public void NoSequenceOfChangesHidesANameOfADocument([Range(0, 39)] int seed)
     {
         var world = new World(new Random(seed));
         var absent = 0;
+        var kept = world.Documents.ToDictionary(document => document, _ => new HashSet<string>());
+        foreach (var (document, answers) in kept) document.NameSignal = answers.Clear;
         for (var step = 0; step < 600; step++)
         {
             var change = world.Change();
             foreach (var document in world.Documents)
             {
+                foreach (var value in kept[document])
+                {
+                    NodeTraversal.DescendantElements(document, default).Any(e => GivesDocument(e, value))
+                        .Should().BeFalse($"seed {seed}, step {step}: '{value}' came without a signal after: {change}");
+                }
+
                 var names = HtmlSupportedNames.For(document);
                 if (names is null)
                 {
@@ -66,10 +77,12 @@ public class SupportedNamesTests
 
                 foreach (var value in Values)
                 {
+                    var given = NodeTraversal.DescendantElements(document, default).Any(e => GivesDocument(e, value));
+                    // A value that stayed when its element left is absent as well.
+                    if (!given) kept[document].Add(value);
                     if (names.MayContain(value)) continue;
                     absent++;
-                    NodeTraversal.DescendantElements(document, default).Any(e => GivesDocument(e, value))
-                        .Should().BeFalse($"seed {seed}, step {step}: '{value}' was called absent after: {change}");
+                    given.Should().BeFalse($"seed {seed}, step {step}: '{value}' was called absent after: {change}");
                 }
             }
         }
@@ -222,6 +235,38 @@ public class SupportedNamesTests
         Assert.Throws<InvalidOperationException>(() =>
             HtmlSupportedNames.Build(form, document, _ => throw new InvalidOperationException(), default));
         form.SupportedNames.Should().BeNull();
+    }
+
+    /// <summary>An answer that a host kept from a disturbed walk ends like any other, and so does one from before a walk that failed.</summary>
+    [Test]
+    public void AWalkThatIsDisturbedOrEndsEarlyStillLeadsToASignal()
+    {
+        var document = Document.CreateHtml();
+        var main = document.CreateElement("main");
+        document.AppendChild(main);
+        for (var i = 0; i < 600; i++) main.AppendChild(document.CreateElement("p"));
+        var form = document.CreateElement("form");
+        form.SetAttribute("name", "late");
+        var signals = 0;
+        document.NameSignal = () => signals++;
+
+        var added = false;
+        HtmlSupportedNames.Build(document, _ =>
+        {
+            if (added) return;
+            added = true;
+            main.AppendChild(document.CreateElement("p"));
+        }, default);
+        added.Should().BeTrue();
+        HtmlSupportedNames.For(document).Should().BeNull();
+        signals.Should().Be(0);
+        main.AppendChild(form);
+        signals.Should().Be(1);
+
+        Assert.Throws<InvalidOperationException>(() =>
+            HtmlSupportedNames.Build(document, _ => throw new InvalidOperationException(), default));
+        document.SupportedNames.Should().BeNull();
+        signals.Should().Be(2);
     }
 
     private static IEnumerable<Element> Owned(Element form, Node root)

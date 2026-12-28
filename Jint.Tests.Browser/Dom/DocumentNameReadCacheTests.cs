@@ -1,6 +1,7 @@
 #nullable enable
 
 using System.Reflection;
+using Jint.Browser.Dom;
 using Jint.Native;
 using Jint.Native.Object;
 
@@ -69,6 +70,15 @@ public sealed class DocumentNameReadCacheTests
         "e.remove();", "document.images[0]", TestName = "A shared name of the document is left to one element")]
     [TestCase("<form id=e></form>", "const target = Object.create(document), e = document.querySelector('#e');", "write",
         "e.name = 'write';", "e", TestName = "A document in the chain gets the name of a method")]
+    [TestCase("<form id=e name=late></form>", "const target = Object.create(document), e = document.querySelector('#e');", "late",
+        "e.remove();", "undefined", TestName = "A document in the chain loses a name")]
+
+    // The document keeps the names of elements that left, up to a limit.
+    [TestCase("<form id=e name=links></form>", Doc + "document.other; e.remove();", "links",
+        "document.body.append(e);", "e", TestName = "A form named like a member of the document returns")]
+    [TestCase("<form id=e></form><img id=i>", Doc, "links",
+        "const i = document.querySelector('#i'); for (let n = 0; n < 1000; n++) i.name = 'n' + n; e.name = 'links';", "e",
+        TestName = "A form gets the name of a member of the document after many other names")]
 
     // The parser gives a form in a table controls that stand outside it, and they keep it while it is moved.
     [TestCase("<table><form id=f><tr><td><input id=i name=submit></td></tr></form></table>",
@@ -179,6 +189,47 @@ public sealed class DocumentNameReadCacheTests
     }
 
     /// <summary>
+    /// Scripts read members of the document all the time, so a warmed read asks for no name. Only once a name was found the
+    /// document is asked on every read, because nothing tells the caches that a name is gone.
+    /// </summary>
+    [Test]
+    public void AWarmedReadOfTheDocumentAsksForNoNameUntilOneIsFound()
+    {
+        using var dom = DomTestFixture.Create("<form name=login></form>");
+        dom.Execute("var read = () => document.nodeType;");
+        for (var i = 0; i < 4; i++) dom.Number("read()").Should().Be(9);
+
+        // A read that asks for a name builds the names again.
+        dom.Document.SupportedNames.Should().NotBeNull();
+        dom.Document.SupportedNames = null;
+        dom.Number("read()").Should().Be(9);
+        dom.Document.SupportedNames.Should().BeNull();
+
+        dom.Text("document.login.localName").Should().Be("form");
+        dom.Document.SupportedNames = null;
+        dom.Number("read()").Should().Be(9);
+        dom.Document.SupportedNames.Should().NotBeNull();
+    }
+
+    [Test]
+    public void TwoEnginesThatWrapOneDocumentBothSeeTheChange()
+    {
+        using var first = DomTestFixture.Create("<form></form>");
+        using var second = new Engine(options => options.UseWebApis());
+        DomBindings.Install(second);
+        second.SetValue("document", DomBindings.Wrap(second, first.Document));
+        Engine[] engines = [first.Engine, second];
+        foreach (var engine in engines)
+        {
+            engine.Execute("var read = () => document.late;");
+            for (var i = 0; i < 4; i++) engine.Evaluate("read()").IsUndefined().Should().BeTrue();
+        }
+
+        first.Execute("document.forms[0].name = 'late';");
+        foreach (var engine in engines) engine.Evaluate("read() === document.forms[0]").AsBoolean().Should().BeTrue();
+    }
+
+    /// <summary>
     /// A wrapper that answers names of its own has to tell the member caches, which otherwise take its version as proof
     /// that no name has appeared. A new override fails here until somebody has decided how it tells them.
     /// </summary>
@@ -197,7 +248,8 @@ public sealed class DocumentNameReadCacheTests
             .Order(StringComparer.Ordinal);
 
         overriders.Should().Equal(
-            // Declares PropertyAccessSemantics.Ordinary, so it is asked on every read.
+            // Declares PropertyAccessSemantics.Ordinary, so it is asked on every read. A document does so once a name was
+            // found, and until then each name that joins moves its version.
             "Jint.Browser.Dom.Collections.DomIndexedNodeObject",
             // Overrides Get, so the engine derives Exotic and caches nothing.
             "Jint.Browser.Runtime.CrossPageObject");

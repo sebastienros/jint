@@ -157,6 +157,9 @@ public sealed partial class Document : Node
     /// <summary>Host notification raised before a node or attribute leaves this document for another one.</summary>
     /// <remarks>Lets a host keep per-node state lazily and capture it only at the adoption boundary.</remarks>
     internal INodeAdoptionObserver? AdoptionObserver { get; set; }
+    // Raised when an element may give this document a name that it did not have (HtmlSupportedNames), in the middle of the
+    // change: a host only notes it. Nothing is raised before the host has asked for a name.
+    internal Action? NameSignal { get; set; }
     internal HtmlSelectWorkProbe? SelectWorkProbe { get; set; }
     internal HtmlCheckedWorkProbe? CheckedWorkProbe { get; set; }
     internal bool MayHaveMutationRegistrations => _mayHaveMutationRegistrations;

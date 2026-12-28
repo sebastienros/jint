@@ -27,11 +27,19 @@ namespace Jint.Browser.Dom.Collections;
 /// select has no names, and a document no indices.
 /// </para>
 /// <para>
-/// <b>Every read asks this object first.</b> An element or an option that appears moves no version of the
-/// engine, so the constructor declares <see cref="PropertyAccessSemantics.Ordinary"/>: the member caches then
+/// <b>Every read of a form or a select asks this object first.</b> An element or an option that appears moves no version
+/// of the engine, so the constructor declares <see cref="PropertyAccessSemantics.Ordinary"/>: the member caches then
 /// probe this object before they answer an inherited member, and refuse it as a link of a cached prototype
-/// chain. For a select the probe is a look at the key. For the other two it is a lookup in the names that their
-/// elements gave them (<see cref="HtmlSupportedNames"/>); only a name found there walks the tree.
+/// chain. For a select the probe is a look at the key. For a form it is a lookup in the names that its
+/// elements gave it (<see cref="HtmlSupportedNames"/>); only a name found there walks the tree.
+/// </para>
+/// <para>
+/// <b>A document is asked once, until it gets a name.</b> Scripts read its members all the time and most pages use none of
+/// its names, so <see cref="Document.NameSignal"/> moves the version of its wrapper and the caches keep the answer that a
+/// name is absent. They must not keep a name that is found, because nothing signals that it is gone. With the first
+/// of those the document becomes an object that is asked on every read, as a form is.
+/// </para>
+/// <para>
 /// An index of a form is read-only and configurable, which is what Web IDL gives a supported index with no setter, so
 /// <c>[[Set]]</c> refuses an assignment to <c>form[0]</c>. A select has the setter: <c>select[0] = option</c> replaces an
 /// option, and the options collection of the select does the same (<see cref="DomSelectMembers.SetIndexed"/>).
@@ -54,7 +62,30 @@ internal sealed class DomIndexedNodeObject : DomNodeObject
         _accessor = accessor;
 
         // The base class states its flags itself, for the plain nodes, whose own properties the engine stores.
-        SetPropertyAccessSemantics(PropertyAccessSemantics.Ordinary);
+        if (node is not Document document || !TryFollowNames(document))
+        {
+            SetPropertyAccessSemantics(PropertyAccessSemantics.Ordinary);
+        }
+    }
+
+    // A document has one signal, so a second engine that wraps it asks on every read.
+    private bool TryFollowNames(Document document)
+    {
+        if (document.NameSignal is not null)
+        {
+            return false;
+        }
+
+        // Weak: a host retaining a document must not retain a disposed engine through its signal.
+        var self = new WeakReference<DomIndexedNodeObject>(this);
+        document.NameSignal = () =>
+        {
+            if (self.TryGetTarget(out var wrapper))
+            {
+                unchecked { wrapper._propertiesVersion++; }
+            }
+        };
+        return true;
     }
 
     public override PropertyDescriptor GetOwnProperty(JsValue property)
@@ -215,7 +246,14 @@ internal sealed class DomIndexedNodeObject : DomNodeObject
         if (ReferenceEquals(own, PropertyDescriptor.Undefined) && TryGetName(property, out var name))
         {
             enumerable = _accessor.AreNamesEnumerable;
-            return _accessor.TryGetNamed(DomRealm, DomTarget, name, out value);
+            if (!_accessor.TryGetNamed(DomRealm, DomTarget, name, out value))
+            {
+                return false;
+            }
+
+            // For a document this is the first name that is found. The caches look at the semantics on every read.
+            SetPropertyAccessSemantics(PropertyAccessSemantics.Ordinary);
+            return true;
         }
 
         value = JsValue.Undefined;

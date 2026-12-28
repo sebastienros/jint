@@ -13,6 +13,11 @@ namespace Jint.HtmlParser;
 /// misnested form; an element gets another <c>id</c> or <c>name</c>; and an element gets the form as its owner, which
 /// also covers a custom element that becomes a control without any write to the tree. No other mutation matters, so the
 /// values survive a page that adds its elements one by one.
+/// <para>
+/// Each value that joins those of a document raises <see cref="Document.NameSignal"/>, also one that was there before,
+/// because its element can have been away. So does letting go of the values. A host that has asked for a name and found no
+/// element can therefore keep that answer until the signal.
+/// </para>
 /// </remarks>
 internal sealed class HtmlSupportedNames
 {
@@ -21,6 +26,7 @@ internal sealed class HtmlSupportedNames
     // gets into another tree.
     private readonly WeakReference<Node>? _root;
     private bool _complete;
+    // Zero until the walk that builds the values has ended.
     private int _limit;
 
     private HtmlSupportedNames(WeakReference<Node>? root) => _root = root;
@@ -64,7 +70,8 @@ internal sealed class HtmlSupportedNames
         }
         finally
         {
-            if (!names._complete) owner.SupportedNames = null;
+            // Values that a change disturbed answer nothing, but they stay attached: the signal comes from Include.
+            if (names._limit == 0) Drop(owner);
         }
     }
 
@@ -78,11 +85,21 @@ internal sealed class HtmlSupportedNames
     private void Add(Element element, Node owner)
     {
         GetNames(element, owner, out var id, out var name);
+        if (id is null && name is null) return;
         if (id is not null) _values.Add(id);
         if (name is not null) _values.Add(name);
         // Values of elements that left are never taken out, so the next miss starts again from the tree.
-        if (_complete && _values.Count > _limit) owner.SupportedNames = null;
+        if (_limit != 0 && _values.Count > _limit) Drop(owner);
+        else Signal(owner);
     }
+
+    private static void Drop(Node owner)
+    {
+        owner.SupportedNames = null;
+        Signal(owner);
+    }
+
+    private static void Signal(Node owner) => (owner as Document)?.NameSignal?.Invoke();
 
     private void AddCounted(Element element, Node owner, ref HtmlCheckedWork work)
     {

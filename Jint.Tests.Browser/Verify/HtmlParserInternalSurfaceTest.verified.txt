@@ -702,9 +702,11 @@ public Jint.HtmlParser.Document
     get_Mode
     get_MutationSignal
     get_MutationStamp
+    get_NameSignal
     get_PendingRangeChanges
     set_AdoptionObserver
     set_MutationSignal
+    set_NameSignal
     set_PendingRangeChanges
     set_TreeMutationSignal
 public Jint.HtmlParser.DomException
