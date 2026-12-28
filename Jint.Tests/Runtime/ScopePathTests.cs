@@ -107,9 +107,9 @@ public class ScopePathTests
     [Test]
     public void APathHitPinsTheChainOfTheActivationItFound()
     {
-        // A path hit re-pins the identity cache and memoizes the chain it validated, so the later reads in the
-        // same activation take the identity lanes; they must still land on that activation's bindings, and the
-        // next activation's first read must move them.
+        // Following a path by layout remembers the environments it found, so the later reads in the same activation
+        // compare those; they must still land on that activation's bindings, and the next activation's first read
+        // must move them.
         Run("""
             function outer(n) {
               let total = 0;
@@ -123,10 +123,10 @@ public class ScopePathTests
     }
 
     [Test]
-    public void ASiteThatCannotBuildAPathResolvesPastTheRetryCap()
+    public void ASiteThatCannotBuildAPathKeepsResolving()
     {
-        // A with object between the reader and the binding means no path can be built; after a few attempts the
-        // site stops trying, and the ordinary walk keeps answering — including for the with object's own x.
+        // A with object between the reader and the binding means no path can be built, and the ordinary walk keeps
+        // answering — including for the with object's own x.
         Run("""
             function outer(o) { var x = 'o'; with (o) { return (() => x)(); } }
             let r = '';

@@ -3,176 +3,268 @@ using System.Runtime.CompilerServices;
 namespace Jint.Runtime.Environments;
 
 /// <summary>
-/// Where a read site found a slot-stored binding, described by the <em>layout</em> of every environment
-/// on the way rather than by the environments themselves: the number of hops, a layout token for each
-/// environment passed, and the slot layout of the one holding the binding. A fresh activation of the same
-/// function — or a fresh iteration of the same loop — builds new environments with the same layouts, so the
-/// path still describes it, where an identity-pinned cache (<see cref="SlotChainMemo"/>, the slot cache's
-/// cached environment) misses, walks the chain again and publishes a replacement.
+/// The way from a read site to the environment a name was found in, when that is not the current one: the
+/// environments passed, none of which owns the name, and the one at the end. A later chain is recognised in two ways.
+/// <see cref="IsPinned"/> compares it with the remembered environments themselves, which costs a few reference
+/// compares and inlines into the read. <see cref="Follow"/> compares <em>layouts</em>, so a fresh activation of the same
+/// functions, whose environments are all new, still follows the path. It then remembers those environments, and the
+/// rest of the activation is recognised by identity again.
 /// </summary>
 /// <remarks>
 /// <para>
-/// Soundness rests on one property: an environment's set of names is a function of its layout token.
-/// A slot-backed environment's token is its <c>_slotNames</c> array, which belongs to the function
-/// definition or block that created it and is shared by every environment that definition or block creates;
-/// a dictionary-backed function environment's token is its function's definition, whose
-/// FunctionDeclarationInstantiation binds the same names every time. The mutations that grow a pre-existing
-/// environment's name set — sloppy direct eval hoisting a var, Annex B copying a block function — bump
-/// <see cref="Engine._envBindingInjectionEpoch"/>, which the path carries, and mark the environment they grew
-/// (<see cref="DeclarativeEnvironment._hasInjectedBindings"/>), which then has no token. The mark is read on every
-/// validation, so it covers an injection on either side of the path's build; the epoch is a second, engine-wide
-/// guard on top of it. So when every environment on the
-/// current chain matches the token recorded for its hop, none of the passed ones can own the name (none did
-/// when the path was built), and the one at the last hop stores it at the recorded slot.
+/// What makes a layout enough: the set of names of an environment is a function of its layout. A slot-backed
+/// environment's layout is its <see cref="Environment._slotNames"/> array, which the function definition, block, loop,
+/// catch clause or eval source that creates the environment owns, shares between all of them, and never writes after
+/// building it. The layout of a function environment without slots is its function's definition, whose
+/// FunctionDeclarationInstantiation (https://tc39.es/ecma262/#sec-functiondeclarationinstantiation) binds the same
+/// names every time. A scope that needs more names, such as a loop that takes over the names of its body block, gets an
+/// array of its own, so a layout is never extended in place.
 /// </para>
 /// <para>
-/// Environments without a token — object environments (<c>with</c>), whose name set can change at any time
-/// and whose probes are observable, and dictionary-backed block environments, which do not know what
-/// created them — are never part of a path; a read that has to pass one keeps the identity caches.
+/// An environment can gain a name later, for example from a sloppy direct eval. Such a name enters through
+/// <see cref="DeclarativeEnvironment.AddBinding"/> and nowhere else, which keeps both comparisons true. It marks the
+/// environment, so that it no longer counts as having its layout. And when a path has passed the environment, which the
+/// path notes on it (<see cref="DeclarativeEnvironment._isOnScopePath"/>), it raises
+/// <see cref="Engine._envBindingInjectionEpoch"/>, which ends every path. Deletions only take names away, so what a path
+/// says about the environments it passes stays true.
 /// </para>
 /// <para>
-/// A path is immutable and published through a single reference, so a read never sees half of one. It
-/// holds no environment and no engine-affine object other than definitions, which the engine owns anyway.
+/// An environment without a layout, such as a block that declares a function, is recognised by identity alone. An object
+/// environment (<c>with</c>) is never on a path: its names can change at any time, and asking for one can run a proxy
+/// trap. Identity is compared for every link and not only for the first one, because a pooled environment is attached
+/// under another outer one when it is used again.
+/// </para>
+/// <para>
+/// The end is either a slot-backed environment, recognised by its layout, or the global environment, which has none and
+/// is recognised by identity. A path belongs to one read site of one engine, which updates it in place, so a site
+/// allocates one at most. Like the environments it names, it is only used on the thread that runs the engine.
 /// </para>
 /// </remarks>
 internal sealed class ScopePath
 {
-    private const int MaxHops = 3;
+    // Chains are one to three deep in real code. A site further away than this resolves in full on every read.
+    internal const int MaxHops = 4;
 
-    private readonly object? _token0;
-    private readonly object? _token1;
-    private readonly object? _token2;
-    private readonly Key[] _terminalLayout;
-    private readonly int _injectionEpoch;
-    internal readonly int Hops;
-    internal readonly int SlotIndex;
+    private Environment _start;
+    private Environment? _next1;
+    private Environment? _next2;
+    private Environment? _next3;
+    private Environment _end;
+    private int _injectionEpoch;
 
-    private ScopePath(int hops, object? token0, object? token1, object? token2, Key[] terminalLayout, int slotIndex, int injectionEpoch)
+    private ScopePath(Environment start, Environment end)
     {
-        Hops = hops;
-        _token0 = token0;
-        _token1 = token1;
-        _token2 = token2;
-        _terminalLayout = terminalLayout;
-        SlotIndex = slotIndex;
-        _injectionEpoch = injectionEpoch;
+        _start = start;
+        _end = end;
     }
 
     /// <summary>
-    /// The token whose equality between two environments implies equal name sets, or null when the
-    /// environment has none.
+    /// The environment at the end of the chain that was remembered last.
     /// </summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static object? LayoutToken(Environment environment)
-    {
-        if (environment is DeclarativeEnvironment { _hasInjectedBindings: false } declarative)
-        {
-            if (declarative._slotNames is { } names)
-            {
-                return names;
-            }
-
-            if (declarative is FunctionEnvironment function)
-            {
-                return function._functionObject?._functionDefinition;
-            }
-        }
-
-        return null;
-    }
+    internal Environment End => _end;
 
     /// <summary>
-    /// Describes the chain from <paramref name="start"/> to <paramref name="terminal"/>, which holds
-    /// <paramref name="name"/> at <paramref name="slotIndex"/>; null when the chain is longer than
-    /// <see cref="MaxHops"/>, passes an environment without a token, or passes one that owns the name.
+    /// Remembers the chain from <paramref name="start"/> to <paramref name="end"/> in <paramref name="path"/>, which is
+    /// created when the site has none. The caller has just resolved the name from <paramref name="start"/> and found it
+    /// in <paramref name="end"/>, so no environment in between owns it. Returns false, and leaves the path as it is, when
+    /// the chain is longer than <see cref="MaxHops"/> or passes an object environment.
     /// </summary>
-    internal static ScopePath? TryCreate(Engine engine, Environment start, DeclarativeEnvironment terminal, Key name, int slotIndex)
+    internal static bool TryRemember(ref ScopePath? path, Engine engine, Environment start, Environment end)
     {
-        if (terminal._slotNames is not { } terminalLayout)
-        {
-            return null;
-        }
-
-        object? token0 = null, token1 = null, token2 = null;
-        var hops = 0;
+        Environment? next1 = null, next2 = null, next3 = null;
         var current = start;
-        while (!ReferenceEquals(current, terminal))
+        for (var hops = 1; ; hops++)
         {
-            if (hops == MaxHops
-                || LayoutToken(current) is not { } token
-                || ((DeclarativeEnvironment) current).HasBinding(name))
-            {
-                return null;
-            }
-
-            switch (hops)
-            {
-                case 0: token0 = token; break;
-                case 1: token1 = token; break;
-                default: token2 = token; break;
-            }
-
-            hops++;
-            current = current._outerEnv;
-            if (current is null)
-            {
-                return null;
-            }
-        }
-
-        return new ScopePath(hops, token0, token1, token2, terminalLayout, slotIndex, engine._envBindingInjectionEpoch);
-    }
-
-    /// <summary>
-    /// The environment holding the binding on the current chain, or null when the chain no longer matches.
-    /// </summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal DeclarativeEnvironment? Resolve(Engine engine, Environment env)
-    {
-        if (Hops != 0 && !TryFollow(engine, ref env))
-        {
-            return null;
-        }
-
-        return env is DeclarativeEnvironment declarative && ReferenceEquals(declarative._slotNames, _terminalLayout)
-            ? declarative
-            : null;
-    }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private bool TryFollow(Engine engine, ref Environment env)
-    {
-        if (engine._envBindingInjectionEpoch != _injectionEpoch || !ReferenceEquals(LayoutToken(env), _token0))
-        {
-            return false;
-        }
-
-        var next = env._outerEnv;
-        if (Hops >= 2)
-        {
-            if (next is null || !ReferenceEquals(LayoutToken(next), _token1))
+            if (current is ObjectEnvironment || current._outerEnv is not { } outer)
             {
                 return false;
             }
 
-            next = next._outerEnv;
-            if (Hops == 3)
+            if (ReferenceEquals(outer, end))
             {
-                if (next is null || !ReferenceEquals(LayoutToken(next), _token2))
-                {
-                    return false;
-                }
-
-                next = next._outerEnv;
+                break;
             }
+
+            switch (hops)
+            {
+                case 1: next1 = outer; break;
+                case 2: next2 = outer; break;
+                case 3: next3 = outer; break;
+                default: return false;
+            }
+
+            current = outer;
         }
 
-        if (next is null)
+        path ??= new ScopePath(start, end);
+        path._start = start;
+        path._next1 = next1;
+        path._next2 = next2;
+        path._next3 = next3;
+        path._end = end;
+        path._injectionEpoch = engine._envBindingInjectionEpoch;
+        path.NotePassedEnvironments();
+        return true;
+    }
+
+    /// <summary>
+    /// Tells the environments between the site and the end that a path now relies on the names they do not have.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void NotePassedEnvironments()
+    {
+        // An environment that is not an object environment and has an outer one is declarative.
+        Unsafe.As<DeclarativeEnvironment>(_start)._isOnScopePath = true;
+        if (_next1 is not null)
+        {
+            Unsafe.As<DeclarativeEnvironment>(_next1)._isOnScopePath = true;
+            if (_next2 is not null)
+            {
+                Unsafe.As<DeclarativeEnvironment>(_next2)._isOnScopePath = true;
+                if (_next3 is not null)
+                {
+                    Unsafe.As<DeclarativeEnvironment>(_next3)._isOnScopePath = true;
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Whether <paramref name="env"/> is the start of the remembered chain and every link of it is still in place, so that
+    /// <see cref="End"/> holds the name. Answers for up to three hops; a longer chain goes to <see cref="Follow"/>.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool IsPinned(Engine engine, Environment env)
+    {
+        if (!ReferenceEquals(env, _start) || engine._envBindingInjectionEpoch != _injectionEpoch)
         {
             return false;
         }
 
-        env = next;
-        return true;
+        // One remembered link per hop, compared with the current pointers. A null link means that the end comes next.
+        var next = env._outerEnv;
+
+        var next1 = _next1;
+        if (next1 is null)
+        {
+            return ReferenceEquals(next, _end);
+        }
+
+        if (!ReferenceEquals(next, next1))
+        {
+            return false;
+        }
+
+        var next2 = _next2;
+        if (next2 is null)
+        {
+            return ReferenceEquals(next1._outerEnv, _end);
+        }
+
+        // with a third link, the environment after the second one is that link and not the end
+        return ReferenceEquals(next1._outerEnv, next2) && ReferenceEquals(next2._outerEnv, _end);
+    }
+
+    /// <summary>
+    /// The environment that holds the name on the chain from <paramref name="env"/>, or null when that chain does not have
+    /// the layouts of the remembered one. A chain that has them is remembered in its place.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal Environment? Follow(Engine engine, Environment env)
+    {
+        if (engine._envBindingInjectionEpoch != _injectionEpoch || !HasNamesOf(env, _start))
+        {
+            return null;
+        }
+
+        Environment? next1 = null, next2 = null, next3 = null;
+        var current = env._outerEnv;
+        if (_next1 is not null)
+        {
+            next1 = current;
+            if (next1 is null || !HasNamesOf(next1, _next1))
+            {
+                return null;
+            }
+
+            current = next1._outerEnv;
+            if (_next2 is not null)
+            {
+                next2 = current;
+                if (next2 is null || !HasNamesOf(next2, _next2))
+                {
+                    return null;
+                }
+
+                current = next2._outerEnv;
+                if (_next3 is not null)
+                {
+                    next3 = current;
+                    if (next3 is null || !HasNamesOf(next3, _next3))
+                    {
+                        return null;
+                    }
+
+                    current = next3._outerEnv;
+                }
+            }
+        }
+
+        if (current is null)
+        {
+            return null;
+        }
+
+        if (!ReferenceEquals(current, _end))
+        {
+            // The end holds the name in a slot, so a name injected beside its slots does not matter here.
+            if (current._slotNames is not { } layout || !ReferenceEquals(layout, _end._slotNames))
+            {
+                return null;
+            }
+
+            _end = current;
+        }
+
+        _start = env;
+        if (next1 is not null)
+        {
+            _next1 = next1;
+            _next2 = next2;
+            _next3 = next3;
+        }
+
+        NotePassedEnvironments();
+        return current;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="current"/> has no name that <paramref name="remembered"/>, which does not own the site's
+    /// name, lacked when it was remembered: it is the same environment, or an unmarked one of the same layout.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool HasNamesOf(Environment current, Environment remembered)
+    {
+        if (ReferenceEquals(current, remembered))
+        {
+            return true;
+        }
+
+        if (current._slotNames is { } layout)
+        {
+            // only a declarative environment has slots
+            return ReferenceEquals(layout, remembered._slotNames)
+                   && !Unsafe.As<DeclarativeEnvironment>(current)._hasInjectedBindings;
+        }
+
+        return IsSameFunctionWithoutSlots(current, remembered);
+    }
+
+    private static bool IsSameFunctionWithoutSlots(Environment current, Environment remembered)
+    {
+        return current is FunctionEnvironment { _hasInjectedBindings: false } function
+               && remembered is FunctionEnvironment rememberedFunction
+               && function._functionObject._functionDefinition is { } definition
+               && ReferenceEquals(definition, rememberedFunction._functionObject._functionDefinition);
     }
 }

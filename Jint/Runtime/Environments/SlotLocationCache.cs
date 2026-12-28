@@ -1,105 +1,71 @@
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 
 namespace Jint.Runtime.Environments;
 
 /// <summary>
-/// Immutable snapshot of a successful hops 1-3 slot-cache reachability walk: from
-/// <see cref="Start"/>, following exactly the pinned links, the cached slot environment was
-/// reached and none of the probed intermediates (<see cref="Start"/>, <see cref="Next1"/>,
-/// <see cref="Next2"/>) owned the name. While every link still matches by identity and
-/// <see cref="Engine._envBindingInjectionEpoch"/> is unchanged, the per-hop shadow probes are
-/// provably still false and the walk can be skipped entirely.
+/// Where a read or write site finds a slot-stored binding: the slot layout of the environment that holds it, the index
+/// of the slot, and, when that is not the current environment, the <see cref="ScopePath"/> that leads there. Shared by
+/// the identifier read and by every lane that reads or writes a slot without a <see cref="Reference"/>.
 /// </summary>
 /// <remarks>
-/// Validity reasoning, mirroring <c>JintIdentifierExpression.NestedChainMemo</c> (the global
-/// read cache's chain memo) with a declarative terminal instead of the global environment:
-/// a declarative environment's name set is a deterministic function of its defining AST
-/// node/definition — every reuse channel (per-function-instance env reuse, the recursive env
-/// pool, definition-level dynamic-function envs, per-node block/loop/catch env caches, the
-/// per-source eval env pool) re-initializes an instance with the identical name set. The only
-/// mutations that grow a PRE-EXISTING environment's name set (sloppy direct eval var/function
-/// hoisting, AnnexB block-function var-scope copies) bump the injection epoch; deletions only
-/// shrink it (a pinned "does not own the name" stays true), and an environment's class
-/// (ObjectEnvironment vs declarative) is immutable. Chain-LINK identity is required, not just
-/// the start: pooled environments are re-attached under different outers across entries, and
-/// validation follows the CURRENT <c>_outerEnv</c> pointers, so a re-attached or replaced link
-/// falls through to the walk. A memo is immutable and a new one replaces it; only the engine that
-/// owns the handler reads or replaces it (see <see cref="SlotLocationCache"/>). The terminal is
-/// intentionally NOT pinned: the memo's claim is only about the probed intermediates, so it stays
-/// valid when the node re-resolves to a new slot env behind the same intermediates.
-/// </remarks>
-internal sealed class SlotChainMemo
-{
-    internal readonly Environment Start;
-    internal readonly Environment? Next1;
-    internal readonly Environment? Next2;
-    internal readonly int InjectionEpoch;
-
-    internal SlotChainMemo(Environment start, Environment? next1, Environment? next2, int injectionEpoch)
-    {
-        Start = start;
-        Next1 = next1;
-        Next2 = next2;
-        InjectionEpoch = injectionEpoch;
-    }
-
-    /// <summary>
-    /// Pins the <paramref name="hops"/> links above <paramref name="start"/> (1 to 3) for a chain some other proof
-    /// has just shown reaches the slot environment with no intermediate owning the name — a validated
-    /// <see cref="ScopePath"/>, whose own epoch check makes the current epoch the right one to record.
-    /// </summary>
-    internal static SlotChainMemo ForValidatedChain(Engine engine, Environment start, int hops)
-    {
-        var next1 = hops >= 2 ? start._outerEnv : null;
-        var next2 = hops == 3 ? next1!._outerEnv : null;
-        return new SlotChainMemo(start, next1, next2, engine._envBindingInjectionEpoch);
-    }
-}
-
-/// <summary>
-/// Per-handler cache of a binding's slot location (environment + slot index), shared by the
-/// identifier read fast path and the numeric read-modify-write discard fast paths.
-/// </summary>
-/// <remarks>
-/// Validity reasoning: closure-captured environments cannot be pooled (escape detection
-/// prevents it), so a cached env reference is stable for the lifetime of the function
-/// instance that captured it, and slot indices are immutable for the lifetime of the env.
-/// Handler trees are shared across function INSTANCES though (per-engine definition reuse
-/// for re-evaluated scripts, class members and nested declarations), so a node outlives any
-/// one instance's environment: an unreachable cached env means the node moved to another
-/// instance and must re-resolve against the current chain, not decline.
-/// The cache belongs to one engine, as the handler that holds it does: engines that run one
-/// <c>Prepared&lt;Script&gt;</c> share its syntax tree and build handlers of their own
-/// (<c>HandlerOwnershipTests</c>). So the engine-identity gate holds for every cached env. It is not
-/// what makes a hit valid: that is the identity of the cached env with one on the current chain.
-/// A cached hit is only valid when no environment between the current one and the cached
-/// one owns the name: the same node can run under different chains (an eval-cache-shared
-/// body under a shadowing block, a nested eval of the same source) and a sloppy direct
-/// eval can inject a shadowing var into an enclosing function environment — so the hit
-/// walk re-probes every intermediate declarative environment (pure) and refuses to skip
-/// over an <see cref="ObjectEnvironment"/> (a with-object can gain a shadowing property
-/// at any time, and probing it would be observable through proxy traps). A successful walk
-/// is memoized as a <see cref="SlotChainMemo"/> so steady-state closure reads validate with
-/// a handful of reference compares instead of re-walking; the walk stays authoritative for
-/// every miss.
-/// Nodes whose binding can never be slot-stored (global/object/dictionary environments)
-/// disable themselves permanently so failed attempts don't re-walk the chain.
+/// <para>
+/// The layout is the key, not an environment. Every call of a function, and every fresh iteration of a loop, makes an
+/// environment with the same <see cref="Environment._slotNames"/> array, so a site that found its binding once finds it
+/// in all of them. It remembers the environment too, only to be faster when the same activation comes back, for example
+/// in a loop (<see cref="IsCurrent"/>). A hit cannot be a wrong one:
+/// </para>
+/// <list type="bullet">
+/// <item>The index of a name is its position in the array, which nothing writes after it is built, and an environment's
+/// slots are made from the same list. So two environments with one array have the same names in the same slots.</item>
+/// <item>The environment is always one of the current scope chain: a remembered one counts only when it is the current
+/// environment itself, or when the path has just found it on the chain. So it belongs to the running engine and to the
+/// running activation.</item>
+/// <item>The current environment is the innermost one, so nothing can shadow a name it holds. A name that a direct eval
+/// or Annex B adds to it goes beside its slots, and a slot is always looked at first. What lies between the reader and
+/// an outer environment is what <see cref="ScopePath"/> proves.</item>
+/// </list>
+/// <para>
+/// The cache only says where the slot is. Whether the binding is initialized, mutable or a number is read from the slot
+/// each time, so the temporal dead zone and the errors for a constant stay the business of the caller.
+/// </para>
+/// <para>
+/// One site can run under different chains: a function body that several closures share, or one eval source that a
+/// block with a shadowing declaration also evaluates. When neither the layout nor the path fits, the site resolves again
+/// against the current chain. A site whose binding turns out not to be in a slot (a global, a binding in a dictionary or
+/// of a <c>with</c> object) stops trying, so that it does not walk the chain on every evaluation.
+/// </para>
 /// </remarks>
 internal struct SlotLocationCache
 {
-    // Bounded walk: chain depth is typically 1-3 in real code; deeper chains fall through.
-    internal const int MaxChainDepth = 4;
+    // An environment with this layout holds the binding at _slotIndex. Null until the site has found a slot.
+    private Key[]? _layout;
 
-    private DeclarativeEnvironment? _cachedSlotEnv;
-    private int _cachedSlotIndex;
+    // The environment of that layout which was the current one when the site last found its slot there, or null.
+    // It keeps that activation and its values alive until the site finds its slot in a later one or resolves its name again.
+    private DeclarativeEnvironment? _current;
+
+    // How to reach an environment of that layout which is not the current one. Null while the site needed none.
+    private ScopePath? _path;
+    private int _slotIndex;
     private bool _disabled;
-    private SlotChainMemo? _chainMemo;
 
     /// <summary>
-    /// Resolves the slot location for <paramref name="name"/> against the current lexical
-    /// environment, using and maintaining the cache. Returns false when the binding is not
-    /// slot-stored, the cached location is not safely reachable, or resolution must go
-    /// through the full materialized path.
+    /// Whether the site has found its binding in a slot before. A caller with another lane for bindings that have no
+    /// slot asks this first, so that such a binding costs it one test.
+    /// </summary>
+    internal readonly bool HasLocation => _layout is not null;
+
+    /// <summary>
+    /// The slot of the binding in the environment that <see cref="FindPinned"/>, <see cref="Follow"/> or
+    /// <see cref="TryResolve"/> has just returned.
+    /// </summary>
+    internal readonly int SlotIndex => _slotIndex;
+
+    /// <summary>
+    /// Resolves the slot location for <paramref name="name"/> against the current lexical environment, using and
+    /// maintaining the cache. Returns false when the binding has no slot, or when only the full, materialized path may
+    /// look for it.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool TryResolve(
@@ -109,282 +75,172 @@ internal struct SlotLocationCache
         out DeclarativeEnvironment slotEnv,
         out int slotIndex)
     {
-        // Hop 0 first: the overwhelmingly common case is that the cached env IS the current
-        // lexical environment, so it gets a straight-line identity check before any loop
-        // machinery and needs no shadow probes — no environment sits between the reader and
-        // the binding. The engine-identity gate holds for every cached env (see the remarks), so
-        // the decline branch below answers only for a node that has cached none.
-        var cached = _cachedSlotEnv;
-        if (cached is not null && ReferenceEquals(cached._engine, engine))
+        if (IsCurrent(env))
         {
-            if (ReferenceEquals(env, cached))
-            {
-                slotEnv = cached;
-                slotIndex = _cachedSlotIndex;
-                return true;
-            }
-
-            // Hops 1-3 (a closure read or write of an outer binding) settle inline too when a
-            // chain memo is still valid: that is three reference compares plus an epoch compare,
-            // yet reaching it used to cost two non-inlined calls (TryResolveNonLocal ->
-            // CanReachAtOuterHop). Closure access is pervasive — `ret = str.charAt(0)` inside a
-            // callback resolves two such bindings per statement — so the validated hit belongs on
-            // the inline path next to hop 0. Everything else still falls through to the
-            // authoritative walk below.
-            var memo = _chainMemo;
-            if (memo is not null && MemoStillPins(memo, engine, env, cached))
-            {
-                slotEnv = cached;
-                slotIndex = _cachedSlotIndex;
-                return true;
-            }
-        }
-
-        // Permanently declined nodes (binding can never be slot-stored) also answer inline:
-        // consuming lanes re-ask on every evaluation, so the miss must not pay a call.
-        else if (_disabled)
-        {
-            slotEnv = null!;
-            slotIndex = -1;
-            return false;
-        }
-
-        return TryResolveNonLocal(engine, env, name, out slotEnv, out slotIndex);
-    }
-
-    /// <summary>
-    /// Out-of-line tail for everything that is not a hop-0 hit or a permanent decline: the
-    /// bounded hops 1-3 reachability check (chain memo, then walk), the decline check for
-    /// nodes with a stale cached env, and first-time population. Kept out of
-    /// <see cref="TryResolve"/> so the aggressively-inlined fast path stays small in every
-    /// consuming lane.
-    /// </summary>
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private bool TryResolveNonLocal(
-        Engine engine,
-        Environment env,
-        Environment.BindingName name,
-        out DeclarativeEnvironment slotEnv,
-        out int slotIndex)
-    {
-        var cached = _cachedSlotEnv;
-        if (cached is not null
-            && ReferenceEquals(cached._engine, engine)
-            && CanReachAtOuterHop(engine, env, cached, name.Key, ref _chainMemo))
-        {
-            slotEnv = cached;
-            slotIndex = _cachedSlotIndex;
+            slotEnv = _current!;
+            slotIndex = _slotIndex;
             return true;
         }
 
-        // The cached location is not reachable from this chain. Handler trees are shared
-        // across function instances (per-engine definition reuse for re-evaluated scripts,
-        // class members, nested declarations), so the same node runs under a fresh
-        // environment per instance — re-resolve against the current chain exactly as a
-        // fresh node would instead of declining forever. One bounded walk per instance switch;
-        // subsequent reads hit the re-populated cache.
-
-        if (_disabled)
+        DeclarativeEnvironment? holder;
+        if (_layout is not null)
         {
+            // Out of line only when neither the current environment nor the remembered chain has the binding. A closure
+            // that reads an outer variable does so in every statement, so the remembered chain is worth its place here.
+            holder = FindElsewhere(engine, env);
+            if (holder is not null)
+            {
+                slotEnv = holder;
+                slotIndex = _slotIndex;
+                return true;
+            }
+        }
+        else if (_disabled)
+        {
+            // Lanes ask again on every evaluation, so a site that can never have a slot must not pay a call.
             slotEnv = null!;
             slotIndex = -1;
             return false;
         }
 
-        return ResolveAndPopulate(engine, env, name, out slotEnv, out slotIndex);
+        // The answer comes back as a value and not through the out parameters: a local whose address is passed to a call
+        // stays on the stack in the lane this inlines into, on the hit path too.
+        holder = ResolveOutOfLine(engine, env, name);
+        slotEnv = holder!;
+        slotIndex = _slotIndex;
+        return holder is not null;
     }
 
     /// <summary>
-    /// Bounded hops 1-3 reachability check for a slot-cache probe whose caller has already
-    /// rejected hop 0 (<paramref name="env"/> itself is not <paramref name="cached"/>).
-    /// Because hop 0 failed, the current environment sits BETWEEN the reader and the cached
-    /// env and must be probed like any other intermediate before hopping outward. A valid
-    /// <see cref="SlotChainMemo"/> answers with reference compares alone (see its remarks for
-    /// why identity + epoch freeze the probe results) and stays inline; everything else takes
-    /// the out-of-line walk, which re-publishes the memo on success.
+    /// The environment that holds the binding when that is <paramref name="env"/> or the end of the chain remembered
+    /// last, else null. Only for a site that <see cref="HasLocation"/>.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool CanReachAtOuterHop(Engine engine, Environment env, DeclarativeEnvironment cached, Key key, ref SlotChainMemo? memoSlot)
-        => MemoPins(memoSlot, engine, env, cached) || WalkAndMemoize(engine, env, cached, key, ref memoSlot);
-
-    /// <summary>
-    /// The inline half of <see cref="CanReachAtOuterHop"/>: whether <paramref name="memo"/> still pins the chain from
-    /// <paramref name="env"/> to <paramref name="cached"/>. A caller with a cheaper lane to try before the walk takes
-    /// this and <see cref="WalkAndMemoize"/> separately.
-    /// </summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static bool MemoPins(SlotChainMemo? memo, Engine engine, Environment env, DeclarativeEnvironment cached)
-        => memo is not null && MemoStillPins(memo, engine, env, cached);
-
-    /// <summary>
-    /// Whether <paramref name="memo"/> still proves that <paramref name="cached"/> is reachable from
-    /// <paramref name="env"/> with no intermediate owning the name: the start matches, no binding has
-    /// been injected into a pre-existing environment since the walk
-    /// (<see cref="Engine._envBindingInjectionEpoch"/>), and the chain re-derived from the CURRENT
-    /// <c>_outerEnv</c> pointers still matches the pinned links. Identity per link leaves no room for
-    /// an inserted environment, and a pooled link re-attached under a different outer fails here so
-    /// the caller re-walks.
-    /// <para>
-    /// Shared by the inline hit in <see cref="TryResolve"/>, by <see cref="CanReachAtOuterHop"/> and, through
-    /// <see cref="MemoPins"/>, by the identifier read path, so the soundness argument has exactly one
-    /// implementation.
-    /// </para>
-    /// </summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool MemoStillPins(SlotChainMemo memo, Engine engine, Environment env, DeclarativeEnvironment cached)
+    internal DeclarativeEnvironment? FindPinned(Engine engine, Environment env)
     {
-        if (!ReferenceEquals(env, memo.Start) || engine._envBindingInjectionEpoch != memo.InjectionEpoch)
+        if (IsCurrent(env))
         {
-            return false;
+            return _current;
         }
 
-        // One pinned link per hop: follow the current pointers and require each to still land
-        // where the successful walk found it, terminating at the cached slot environment. A null
-        // link means the walk reached `cached` at that hop, so the chain ends there.
-        var next = env._outerEnv;
-
-        var next1 = memo.Next1;
-        if (next1 is null)
-        {
-            return ReferenceEquals(next, cached);
-        }
-
-        if (!ReferenceEquals(next, next1))
-        {
-            return false;
-        }
-
-        var next2 = memo.Next2;
-        if (next2 is null)
-        {
-            return ReferenceEquals(next1._outerEnv, cached);
-        }
-
-        return ReferenceEquals(next1._outerEnv, next2) && ReferenceEquals(next2._outerEnv, cached);
+        return FindElsewhere(engine, env);
     }
 
     /// <summary>
-    /// The authoritative bounded walk: probes every intermediate declarative environment
-    /// (pure <see cref="DeclarativeEnvironment.HasBinding(Key)"/>) and refuses to cross an
-    /// <see cref="ObjectEnvironment"/>. On success the probed intermediates are published as
-    /// a <see cref="SlotChainMemo"/> so subsequent reads on the same chain skip the probes.
+    /// Whether <paramref name="env"/> is the environment in which the site found its slot the last time: one load and one
+    /// compare for a site that runs again in the same activation.
+    /// </summary>
+    /// <remarks>
+    /// Branch on the answer, and then read the slot through <see cref="_current"/> and not through <paramref name="env"/>,
+    /// which is the same object. The processor predicts the branch, so it reads the slot while the current environment is
+    /// still being loaded through the execution context. Read through <paramref name="env"/>, the slot and everything
+    /// computed from it wait for those loads, which made a loop over <c>if (i % 2 == 0)</c> 12% slower. A conditional
+    /// expression that selects one of the two waits as well, because the JIT may compile it without a branch.
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private readonly bool IsCurrent(Environment env) => ReferenceEquals(env, _current);
+
+    /// <summary>
+    /// The part of <see cref="FindPinned"/> for a site that did not run in <paramref name="env"/> the last time.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private DeclarativeEnvironment? FindElsewhere(Engine engine, Environment env)
+    {
+        var path = _path;
+        if (path is not null && path.IsPinned(engine, env))
+        {
+            return Unsafe.As<DeclarativeEnvironment>(path.End);
+        }
+
+        if (ReferenceEquals(env._slotNames, _layout))
+        {
+            // A new activation. Only a declarative environment has slots.
+            var current = Unsafe.As<DeclarativeEnvironment>(env);
+            _current = current;
+            return current;
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// The environment that holds the binding at the end of a chain with the layouts of the remembered one, else null.
+    /// Remembers the chain, so that <see cref="FindPinned"/> answers for the rest of the activation.
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    internal static bool WalkAndMemoize(Engine engine, Environment env, DeclarativeEnvironment cached, Key key, ref SlotChainMemo? memoSlot)
+    internal readonly DeclarativeEnvironment? Follow(Engine engine, Environment env)
     {
-        var search = env;
-        Environment? next1 = null;
-        Environment? next2 = null;
-        for (var hops = 1; hops < MaxChainDepth; hops++)
+        // A path of this cache ends at an environment with slots, and only a declarative environment has those.
+        return Unsafe.As<DeclarativeEnvironment?>(_path?.Follow(engine, env));
+    }
+
+    /// <summary>
+    /// Remembers that resolving the site's name from <paramref name="env"/> found it in <paramref name="holder"/> at
+    /// <paramref name="slotIndex"/>, with no environment in between that owns it.
+    /// </summary>
+    internal void Remember(Engine engine, Environment env, DeclarativeEnvironment holder, int slotIndex)
+    {
+        Debug.Assert(holder._slotNames is not null && (uint) slotIndex < (uint) holder._slotNames.Length);
+
+        var layout = holder._slotNames;
+        if (!ReferenceEquals(env, holder))
         {
-            if (search is ObjectEnvironment)
+            if (!ScopePath.TryRemember(ref _path, engine, env, holder) && !ReferenceEquals(_layout, layout))
             {
-                // a with-object between us and the cached slot may shadow the name dynamically
-                return false;
+                _path = null;
             }
 
-            // An intermediate environment holding the name shadows the cached resolution.
-            // This happens when a node runs under a different chain than the one that
-            // populated the cache (an eval-cache-shared body under a block that declares
-            // the name, or a nested eval of the same source) or when a sloppy direct eval
-            // injected the name into an enclosing function environment. HasBinding on a
-            // declarative environment is pure, and the common case — a hop-0 hit on the
-            // binding env itself — never enters this walk at all.
-            if (search is DeclarativeEnvironment intermediate && intermediate.HasBinding(key))
+            _current = null;
+        }
+        else
+        {
+            if (!ReferenceEquals(_layout, layout))
             {
-                return false;
+                // The index is that of the new layout, so a path that ends at the old one must not be followed again.
+                _path = null;
             }
 
-            search = search._outerEnv;
-            if (search is null)
-            {
-                return false;
-            }
-
-            if (ReferenceEquals(search, cached))
-            {
-                memoSlot = new SlotChainMemo(env, next1, next2, engine._envBindingInjectionEpoch);
-                return true;
-            }
-
-            if (hops == 1)
-            {
-                next1 = search;
-            }
-            else
-            {
-                next2 = search;
-            }
+            _current = holder;
         }
 
-        return false;
+        _layout = layout;
+        _slotIndex = slotIndex;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private bool ResolveAndPopulate(
-        Engine engine,
-        Environment env,
-        Environment.BindingName name,
-        out DeclarativeEnvironment slotEnv,
-        out int slotIndex)
+    private DeclarativeEnvironment? ResolveOutOfLine(Engine engine, Environment env, Environment.BindingName name)
     {
-        slotEnv = null!;
-        slotIndex = -1;
-
-        // Probe only declarative environments: their sealed HasBinding is pure (slot scan +
-        // dictionary probe). An object environment's probe is observable (proxy has-traps,
-        // Symbol.unscopables getters) and a with-object may shadow dynamically, and global
-        // bindings are never slot-stored — reaching a non-declarative environment before the
-        // binding means this node can never be safely slot-cached, without touching it.
-        var record = env;
-        Environment? next1 = null;
-        Environment? next2 = null;
-        var depth = 0;
-        while (record is not null)
+        if (Follow(engine, env) is { } holder)
         {
-            if (record is not DeclarativeEnvironment declarativeEnvironment)
-            {
-                break;
-            }
+            return holder;
+        }
 
-            if (declarativeEnvironment.HasBinding(name.Key))
+        return _disabled ? null : ResolveAndRemember(engine, env, name);
+    }
+
+    private DeclarativeEnvironment? ResolveAndRemember(Engine engine, Environment env, Environment.BindingName name)
+    {
+        // Ask only declarative environments: their HasBinding is pure (a slot scan and a dictionary probe). Asking an
+        // object environment can be observed (proxy traps, Symbol.unscopables getters), its object may shadow the name at
+        // any time, and a global binding never has a slot. So a site that reaches another kind of environment before its
+        // binding can never use this cache.
+        for (var record = env; record is DeclarativeEnvironment declarative; record = record._outerEnv)
+        {
+            if (declarative.HasBinding(name.Key))
             {
-                var index = declarativeEnvironment.FindSlotIndex(name.Key);
+                var index = declarative.FindSlotIndex(name.Key);
                 if (index >= 0)
                 {
-                    _cachedSlotEnv = declarativeEnvironment;
-                    _cachedSlotIndex = index;
-                    if ((uint) (depth - 1) < MaxChainDepth - 1)
-                    {
-                        // Found at hops 1-3: every traversed environment was declarative and
-                        // did not own the name — exactly the walk's success condition, so the
-                        // memo can be published without a second walk on the next read.
-                        _chainMemo = new SlotChainMemo(env, next1, next2, engine._envBindingInjectionEpoch);
-                    }
-                    slotEnv = declarativeEnvironment;
-                    slotIndex = index;
-                    return true;
+                    Remember(engine, env, declarative, index);
+                    return declarative;
                 }
 
-                // dictionary-stored binding
+                // stored in the dictionary
                 break;
             }
-
-            if (depth == 1)
-            {
-                next1 = record;
-            }
-            else if (depth == 2)
-            {
-                next2 = record;
-            }
-
-            record = record._outerEnv;
-            depth++;
         }
 
-        // the binding for this node can never be slot-stored; stop attempting
         _disabled = true;
-        return false;
+        return null;
     }
 }

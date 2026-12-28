@@ -2290,16 +2290,15 @@ public sealed partial class Engine : IDisposable
     /// </summary>
     internal bool _hasWithEnvironment;
 
-    // Bumped when a binding is injected into a PRE-EXISTING environment mid-execution (sloppy
-    // direct eval var/function hoisting, AnnexB block-function var-scope copies). Nested-scope
-    // global-read memos pin environment chains by identity and re-validate against this — chain
-    // identity alone cannot see a name added to a pinned env. Creates into fresh environments
-    // never bump: a fresh environment cannot appear in a previously pinned chain.
+    // Bumped when an environment that a ScopePath passes gains a name (DeclarativeEnvironment.AddBinding,
+    // the one place that decides it) and when a snapshot is restored. A path remembers environments that
+    // do not own a name and re-validates against this, because the identity of an env does not show a
+    // name added to it.
     internal int _envBindingInjectionEpoch;
 
     // Every `undefined` read folded at run time (JintIdentifierExpression.TryFoldUndefinedAtRunTime). Such a read
-    // validates nothing, exactly like one the static analysis folded, so this list is how a fold is undone: whatever
-    // may add a binding named `undefined` to an environment that already exists calls InvalidateRuntimeUndefinedFolds.
+    // validates nothing, exactly like one the static analysis folded, so this list is how a fold is undone: a binding
+    // named `undefined` that enters an environment which already exists (DeclarativeEnvironment.AddBinding) ends them.
     // Bounded, so a host evaluating fresh sources on one engine never grows it without limit.
     private const int MaxRuntimeUndefinedFolds = 1024;
     private List<JintIdentifierExpression>? _runtimeUndefinedFolds;
@@ -5522,14 +5521,7 @@ public sealed partial class Engine : IDisposable
                 ao.Materialize();
             }
 
-            if (strict)
-            {
-                env.CreateImmutableBindingAndInitialize(KnownKeys.Arguments, strict: false, ao, DisposeHint.Normal);
-            }
-            else
-            {
-                env.CreateMutableBindingAndInitialize(KnownKeys.Arguments, canBeDeleted: false, ao, DisposeHint.Normal);
-            }
+            env.InitializeArgumentsBinding(ao, mutable: !strict);
         }
 
         // Per ECMAScript spec 10.2.11:
@@ -5736,11 +5728,11 @@ public sealed partial class Engine : IDisposable
 
         var realm = Realm;
 
-        if (!strict)
+        if (!strict && varEnvRec is DeclarativeEnvironment callerVariables)
         {
             // Sloppy direct eval hoists vars/functions into the CALLER's pre-existing variable
-            // environment — the one mutation that invalidates pinned nested-global chain memos.
-            DeclarativeEnvironment.NoteInjectedBinding(this, varEnvRec);
+            // environment, and what it adds there can be deleted again.
+            callerVariables._hasInjectedBindings = true;
         }
 
         if (!strict && hoistingScope._variablesDeclarations != null)
@@ -5927,7 +5919,6 @@ public sealed partial class Engine : IDisposable
                     var bindingExists = varEnvRec.HasBinding(fn);
                     if (!bindingExists)
                     {
-                        NoteInjectedBinding(fn);
                         varEnvRec.CreateMutableBinding(fn, canBeDeleted: true);
                         varEnvRec.InitializeBinding(fn, fo, DisposeHint.Normal);
                     }
@@ -5952,7 +5943,6 @@ public sealed partial class Engine : IDisposable
                     var bindingExists = varEnvRec.HasBinding(vn);
                     if (!bindingExists)
                     {
-                        NoteInjectedBinding(vn);
                         varEnvRec.CreateMutableBinding(vn, canBeDeleted: true);
                         varEnvRec.InitializeBinding(vn, JsValue.Undefined, DisposeHint.Normal);
                     }
@@ -5986,7 +5976,6 @@ public sealed partial class Engine : IDisposable
                             var bindingExists = varEnvRec.HasBinding(fn);
                             if (!bindingExists)
                             {
-                                NoteInjectedBinding(fn);
                                 varEnvRec.CreateMutableBinding(fn, canBeDeleted: true);
                                 varEnvRec.InitializeBinding(fn, JsValue.Undefined, DisposeHint.Normal);
                             }
@@ -5994,18 +5983,6 @@ public sealed partial class Engine : IDisposable
                     }
                 }
             }
-        }
-    }
-
-    /// <summary>
-    /// A sloppy direct eval is about to add <paramref name="name"/> to the caller's variable environment, which
-    /// already exists; a read of <c>undefined</c> folded at run time beneath it would no longer see the global one.
-    /// </summary>
-    internal void NoteInjectedBinding(Key name)
-    {
-        if (name == KnownKeys.Undefined)
-        {
-            InvalidateRuntimeUndefinedFolds();
         }
     }
 
