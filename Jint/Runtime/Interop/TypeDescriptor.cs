@@ -42,6 +42,10 @@ internal sealed class TypeDescriptor
     private CompiledKeyedAccessor.KeyedPredicate? _compiledRemove;
     private bool _compiledRemoveResolved;
 
+    // the answer of IsStructWithoutPlaceForAnEntry, resolved in the same way
+    private bool _isStructWithoutPlaceForAnEntry;
+    private volatile bool _isStructWithoutPlaceForAnEntryResolved;
+
     private TypeDescriptor(
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods | DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.Interfaces)]
         Type type)
@@ -178,6 +182,62 @@ internal sealed class TypeDescriptor
         // GetOrAdd's value overload rather than TryAdd, so that a race still hands every caller the same
         // descriptor instance the dictionary holds - which is what the factory overload guaranteed.
         return _cache.GetOrAdd(type, new TypeDescriptor(type));
+    }
+
+    /// <summary>
+    /// Whether the type is a struct with no public member that can be set, such as a number, an enum,
+    /// <c>OSPlatform</c> or <c>JsonElement</c>. Building one from the entries of an object would give its default for
+    /// every object, a value that the script never passed. An empty class is different: it is what <c>{}</c> asks for.
+    /// </summary>
+    /// <remarks>
+    /// Overload scoring asks this for every candidate, so the answer is kept. It is not part of the constructor, as it
+    /// reads the fields too, which <see cref="Get"/> does not ask of its callers.
+    /// </remarks>
+    public static bool IsStructWithoutPlaceForAnEntry(
+        [DynamicallyAccessedMembers(InteropHelper.DefaultDynamicallyAccessedMemberTypes)] Type type)
+    {
+        if (!type.IsValueType)
+        {
+            return false;
+        }
+
+        var descriptor = Get(type);
+        if (!descriptor._isStructWithoutPlaceForAnEntryResolved)
+        {
+            descriptor._isStructWithoutPlaceForAnEntry = !HasPlaceForAnEntry(type, descriptor);
+            descriptor._isStructWithoutPlaceForAnEntryResolved = true;
+        }
+
+        return descriptor._isStructWithoutPlaceForAnEntry;
+    }
+
+    private static bool HasPlaceForAnEntry(
+        [DynamicallyAccessedMembers(InteropHelper.DefaultDynamicallyAccessedMemberTypes)] Type type,
+        TypeDescriptor descriptor)
+    {
+        if (type.IsPrimitive || type.IsEnum)
+        {
+            // Answered without a look at the members: a primitive has none to set, and the value of an enum is a public
+            // field.
+            return false;
+        }
+
+        const BindingFlags Members = BindingFlags.Public | BindingFlags.Instance;
+        if (type.GetFields(Members).Length > 0)
+        {
+            return true;
+        }
+
+        foreach (var property in type.GetProperties(Members))
+        {
+            if (property.CanWrite && property.GetIndexParameters().Length == 0)
+            {
+                return true;
+            }
+        }
+
+        // a dictionary takes the entries themselves
+        return typeof(IDictionary).IsAssignableFrom(type) && descriptor.IsStringKeyedGenericDictionary;
     }
 
     private static void Analyze(

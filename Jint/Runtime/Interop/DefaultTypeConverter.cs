@@ -435,7 +435,7 @@ public class DefaultTypeConverter : ClrTypeConverter
         }
 
         var typeDescriptor = TypeDescriptor.Get(valueType);
-        if (typeDescriptor.IsStringKeyedGenericDictionary && !IsStructWithoutPlaceForAnEntry(type))
+        if (typeDescriptor.IsStringKeyedGenericDictionary && !TypeDescriptor.IsStructWithoutPlaceForAnEntry(type))
         {
             // public empty constructor required
             var constructors = type.GetConstructors();
@@ -659,43 +659,6 @@ public class DefaultTypeConverter : ClrTypeConverter
             problemMessage = e.Message;
             return false;
         }
-    }
-
-    /// <summary>
-    /// Whether the type is a struct with no public member that can be set, such as a number, an enum,
-    /// <c>OSPlatform</c> or <c>JsonElement</c>. Building one from the entries of an object would give its default for
-    /// every object, a value that the script never passed. An empty class is different: it is what <c>{}</c> asks for.
-    /// </summary>
-    private static bool IsStructWithoutPlaceForAnEntry(
-        [DynamicallyAccessedMembers(InteropHelper.DefaultDynamicallyAccessedMemberTypes)] Type type)
-    {
-        if (!type.IsValueType)
-        {
-            return false;
-        }
-
-        if (type.IsPrimitive || type.IsEnum)
-        {
-            // Answered without a look at the members: a primitive has none to set, and the value of an enum is a public field.
-            return true;
-        }
-
-        const BindingFlags Members = BindingFlags.Public | BindingFlags.Instance;
-        if (type.GetFields(Members).Length > 0)
-        {
-            return false;
-        }
-
-        foreach (var property in type.GetProperties(Members))
-        {
-            if (property.CanWrite && property.GetIndexParameters().Length == 0)
-            {
-                return false;
-            }
-        }
-
-        // a dictionary takes the entries themselves
-        return !(typeof(IDictionary).IsAssignableFrom(type) && TypeDescriptor.Get(type).IsStringKeyedGenericDictionary);
     }
 
     private static bool EnumTryParse(Type enumType, string? value, [NotNullWhen(true)] out object? result)
