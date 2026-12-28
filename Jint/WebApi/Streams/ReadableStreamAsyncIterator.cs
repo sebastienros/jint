@@ -29,6 +29,10 @@ namespace Jint.WebApi.Streams;
 /// </remarks>
 internal sealed class ReadableStreamAsyncIterator : ObjectInstance
 {
+    private readonly List<(JsPromise Promise, int Generation)> _reads = [];
+    private JsPromise? _ongoingPromise;
+    private int _ongoingGeneration;
+
     internal ReadableStreamAsyncIterator(Engine engine, Realm realm) : base(engine, ObjectClass.Object)
     {
         Realm = realm;
@@ -48,7 +52,56 @@ internal sealed class ReadableStreamAsyncIterator : ObjectInstance
     /// further <c>next()</c> or <c>return()</c> queues behind, or <see langword="null"/> when the iterator is
     /// idle.
     /// </summary>
-    internal JsPromise? OngoingPromise { get; set; }
+    /// <remarks>
+    /// A call whose evaluation cycle has ended counts as over. The reaction that would clear this was dropped, and every
+    /// later call would wait for it.
+    /// </remarks>
+    internal JsPromise? OngoingPromise
+    {
+        get => _ongoingPromise is not null && Engine.HasCycleEnded(_ongoingGeneration) ? null : _ongoingPromise;
+        set
+        {
+            _ongoingPromise = value;
+            _ongoingGeneration = Engine.EventLoopGeneration;
+        }
+    }
+
+    /// <summary>
+    /// Whether a <c>next()</c> of an ended evaluation cycle has left a read behind. The read still waits, or it has a chunk,
+    /// the end or the error of the stream that nobody was told.
+    /// </summary>
+    internal bool HasReadOfEndedCycle => _reads.Count > 0 && Engine.HasCycleEnded(_reads[0].Generation);
+
+    /// <summary>
+    /// The oldest of these reads, or <see langword="null"/>. The next <c>next()</c> takes it over instead of a new one, so
+    /// that the iteration neither skips a chunk nor takes an error for the end.
+    /// </summary>
+    internal JsPromise? TakeReadOfEndedCycle()
+    {
+        if (!HasReadOfEndedCycle)
+        {
+            return null;
+        }
+
+        var promise = _reads[0].Promise;
+        _reads.RemoveAt(0);
+        return promise;
+    }
+
+    internal void BeginRead(JsPromise promise) => _reads.Add((promise, Engine.EventLoopGeneration));
+
+    /// <summary>Called when the result of a read goes to the caller of its <c>next()</c>.</summary>
+    internal void EndRead(JsPromise promise)
+    {
+        for (var i = 0; i < _reads.Count; i++)
+        {
+            if (ReferenceEquals(_reads[i].Promise, promise))
+            {
+                _reads.RemoveAt(i);
+                return;
+            }
+        }
+    }
 
     /// <summary>
     /// https://webidl.spec.whatwg.org/#default-asynchronous-iterator-object-is-finished — set once the

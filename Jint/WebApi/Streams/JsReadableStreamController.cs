@@ -33,6 +33,12 @@ internal abstract class JsReadableStreamController : ObjectInstance
     internal JsReadableStream Stream { get; set; } = null!;
 
     /// <summary>
+    /// https://streams.spec.whatwg.org/#readablestreamdefaultcontroller-closerequested and
+    /// https://streams.spec.whatwg.org/#readablebytestreamcontroller-closerequested
+    /// </summary>
+    internal bool CloseRequested { get; set; }
+
+    /// <summary>
     /// https://streams.spec.whatwg.org/#rs-controller-private-pull — the steps a default reader's
     /// <c>read()</c> runs once the stream is known to be readable.
     /// </summary>
@@ -48,5 +54,12 @@ internal abstract class JsReadableStreamController : ObjectInstance
     /// controller has to do when its stream's reader releases the lock.
     /// </summary>
     internal abstract void ReleaseSteps();
+
+    /// <summary>
+    /// ReadableStreamDefaultControllerError or ReadableByteStreamControllerError, see
+    /// https://streams.spec.whatwg.org/#rs-default-controller-abstract-ops and
+    /// https://streams.spec.whatwg.org/#rbs-controller-abstract-ops.
+    /// </summary>
+    internal abstract void Error(JsValue error);
 }
 #endif

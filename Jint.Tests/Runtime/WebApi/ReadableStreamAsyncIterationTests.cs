@@ -230,6 +230,31 @@ public class ReadableStreamAsyncIterationTests
         Log(engine).Should().Be("1:a,2:b,3:undefined:true");
     }
 
+    /// <summary>
+    /// A call from the reaction of a <c>next()</c> that has just settled does not see the one that was queued behind it, so
+    /// both read at once. Whichever ends the iteration releases the lock for the other one too.
+    /// </summary>
+    [TestCase("it.next(); it.return('r').then(r => log.push('return:' + r.value + r.done));", "c.enqueue('b');", "a,queued:true,return:rtrue,locked:false")]
+    [TestCase("it.next(); it.return('r').then(r => log.push('return:' + r.value + r.done));", "c.close();", "a,queued:true,return:rtrue,locked:false")]
+    [TestCase("it.next().then(r => log.push('second:' + r.done)); c.close();", "", "a,second:true,queued:true,locked:false")]
+    [TestCase("it.next().then(r => log.push('second:' + r.done));", "c.close();", "a,second:true,queued:true,locked:false")]
+    public void TwoReadsOfOneIteratorCanWaitAtOnce(string inReaction, string afterwards, string expected)
+    {
+        var engine = StreamEngine();
+        engine.Execute($$"""
+            var c, stream = new ReadableStream({ start(controller) { c = controller; } });
+            var it = stream.values();
+            it.next().then(r => { log.push(r.value); {{inReaction}} });
+            it.next().then(r => log.push('queued:' + r.done));
+            c.enqueue('a');
+            """);
+
+        engine.Execute(afterwards);
+        engine.Execute("log.push('locked:' + stream.locked);");
+
+        Log(engine).Should().Be(expected);
+    }
+
     [Test]
     public void NextAfterTheEndKeepsAnsweringDone()
     {

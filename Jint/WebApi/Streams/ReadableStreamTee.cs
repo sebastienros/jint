@@ -1,6 +1,5 @@
 #if NET8_0_OR_GREATER
 using Jint.Native;
-using Jint.Native.Promise;
 using Jint.Runtime;
 using Jint.WebApi.StructuredClone;
 
@@ -30,31 +29,14 @@ namespace Jint.WebApi.Streams;
 /// original cancelled, with an array of the two reasons as its composite reason.
 /// </para>
 /// </remarks>
-internal sealed class ReadableStreamTee
+internal sealed class ReadableStreamTee : StreamTee
 {
-    private readonly Engine _engine;
-    private readonly Realm _realm;
-    private readonly JsReadableStream _stream;
-    private readonly JsReadableStreamDefaultReader _reader;
-    private readonly PromiseCapability _cancelCapability;
     private readonly bool _cloneForBranch2;
 
-    private bool _reading;
     private bool _readAgain;
-    private bool _canceled1;
-    private bool _canceled2;
-    private JsValue _reason1 = JsValue.Undefined;
-    private JsValue _reason2 = JsValue.Undefined;
-    private JsReadableStream _branch1 = null!;
-    private JsReadableStream _branch2 = null!;
 
-    private ReadableStreamTee(JsReadableStream stream, bool cloneForBranch2)
+    private ReadableStreamTee(JsReadableStream stream, bool cloneForBranch2) : base(stream)
     {
-        _engine = stream.Engine;
-        _realm = stream.Realm;
-        _stream = stream;
-        _reader = ReadableStreamOperations.AcquireDefaultReader(stream);
-        _cancelCapability = StreamPromises.NewPromise(_engine, _realm);
         _cloneForBranch2 = cloneForBranch2;
     }
 
@@ -70,23 +52,11 @@ internal sealed class ReadableStreamTee
     {
         var tee = new ReadableStreamTee(stream, cloneForBranch2);
 
-        tee._branch1 = ReadableStreamOperations.CreateReadableStream(
-            tee._engine, tee._realm, static () => JsValue.Undefined, tee.PullAlgorithm, tee.Cancel1Algorithm);
-
-        tee._branch2 = ReadableStreamOperations.CreateReadableStream(
-            tee._engine, tee._realm, static () => JsValue.Undefined, tee.PullAlgorithm, tee.Cancel2Algorithm);
-
-        // An error in the original reaches both branches through the reader's closed promise, which is the
-        // only channel that reports an error arriving while no read is outstanding.
-        StreamPromises.UponRejection(tee._engine, tee._reader.ClosedPromise, error =>
-        {
-            ReadableStreamDefaultControllerOperations.Error(tee._branch1.DefaultController, error);
-            ReadableStreamDefaultControllerOperations.Error(tee._branch2.DefaultController, error);
-            if (!tee._canceled1 || !tee._canceled2)
-            {
-                tee._cancelCapability.Resolve(JsValue.Undefined);
-            }
-        });
+        tee.SetBranches(
+            ReadableStreamOperations.CreateReadableStream(
+                tee._engine, tee._realm, static () => JsValue.Undefined, tee.PullAlgorithm, tee.Cancel1Algorithm),
+            ReadableStreamOperations.CreateReadableStream(
+                tee._engine, tee._realm, static () => JsValue.Undefined, tee.PullAlgorithm, tee.Cancel2Algorithm));
 
         return (tee._branch1, tee._branch2);
     }
@@ -104,49 +74,8 @@ internal sealed class ReadableStreamTee
         }
 
         _reading = true;
-        ReadableStreamOperations.DefaultReaderRead(_reader, new TeeReadRequest(this));
+        ReadableStreamOperations.DefaultReaderRead((JsReadableStreamDefaultReader) _reader, new TeeReadRequest(this));
         return StreamPromises.ResolvedWithUndefined(_engine, _realm);
-    }
-
-    /// <summary>
-    /// https://streams.spec.whatwg.org/#readable-stream-default-tee, the cancel algorithm of the first
-    /// branch. The original is only cancelled once both branches have been.
-    /// </summary>
-    private JsPromise Cancel1Algorithm(JsValue reason)
-    {
-        _canceled1 = true;
-        _reason1 = reason;
-
-        if (_canceled2)
-        {
-            ResolveCancelPromiseWithComposite();
-        }
-
-        return StreamPromises.PromiseOf(_cancelCapability);
-    }
-
-    /// <summary>The cancel algorithm of the second branch.</summary>
-    private JsPromise Cancel2Algorithm(JsValue reason)
-    {
-        _canceled2 = true;
-        _reason2 = reason;
-
-        if (_canceled1)
-        {
-            ResolveCancelPromiseWithComposite();
-        }
-
-        return StreamPromises.PromiseOf(_cancelCapability);
-    }
-
-    private void ResolveCancelPromiseWithComposite()
-    {
-        var compositeReason = new JsArray(_engine, [_reason1, _reason2]);
-        var cancelResult = ReadableStreamOperations.Cancel(_stream, compositeReason);
-
-        // Resolving with a promise makes both branches' cancel() promises adopt the underlying source's
-        // outcome, so a source whose cancel() rejects reports that to whichever branch was cancelled last.
-        _cancelCapability.Resolve(cancelResult);
     }
 
     /// <summary>
@@ -233,12 +162,7 @@ internal sealed class ReadableStreamTee
             }
         }
 
-        internal override void ErrorSteps(JsValue error)
-        {
-            // Nothing else: the branches are errored through the reader's closed promise instead, which is
-            // the channel that also covers an error arriving with no read outstanding.
-            _tee._reading = false;
-        }
+        internal override void ErrorSteps(JsValue error) => _tee.OnReadFailed(error);
     }
 }
 #endif

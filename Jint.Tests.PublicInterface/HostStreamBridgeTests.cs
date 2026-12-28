@@ -775,6 +775,58 @@ public class HostStreamBridgeTests
         destination.Disposed.Should().BeTrue();
     }
 
+    /// <summary>
+    /// A copy that a restore ends lets go of its source as a pipe does: errored, unless the host asked to keep it.
+    /// </summary>
+    [TestCase(false, "AbortError")]
+    [TestCase(true, "next")]
+    public void ACopyAbandonedByARestoreLetsGoOfItsSource(bool preventCancel, string read)
+    {
+        var engine = StreamEngine();
+        engine.Execute("var kept = {}; kept.source = new ReadableStream({ start(c) { kept.controller = c; } });");
+        var snapshot = engine.Advanced.CaptureGlobalSnapshot();
+        var copy = engine.WebApi.StartReadableStreamCopy(
+            engine.Evaluate("kept.source"), new RecordingStream(), new HostStreamCopyOptions { PreventCancel = preventCancel });
+        engine.Tasks.ProcessTasks();
+
+        engine.Advanced.RestoreGlobalSnapshot(snapshot);
+
+        engine.Evaluate("kept.source.locked").AsBoolean().Should().BeFalse();
+        engine.Execute("var result = kept.source.getReader().read().then(r => r.value, error => error.name);");
+        if (preventCancel)
+        {
+            engine.Execute("kept.controller.enqueue('next');");
+        }
+
+        engine.Evaluate("result").UnwrapIfPromise().AsString().Should().Be(read);
+        Invoking(() => copy.Promise.UnwrapIfPromise()).Should().ThrowExactly<PromiseRejectedException>()
+            .Which.RejectedValue.Get("name").AsString().Should().Be("AbortError");
+    }
+
+    /// <summary>
+    /// The restore closes the host's streams, also those of a stream that was idle. The next use has to say so: the read would
+    /// wait for ever, and the close would claim that the data arrived.
+    /// </summary>
+    [TestCase("kept.input.getReader().read()")]
+    [TestCase("kept.output.getWriter().write('late')")]
+    [TestCase("kept.output.close()")]
+    public void AnIdleHostStreamRefusesItsNextUseAfterARestore(string use)
+    {
+        var engine = StreamEngine();
+        engine.Execute("var kept = {};");
+        var kept = engine.Evaluate("kept").AsObject();
+        kept.Set("input", engine.WebApi.CreateReadableStream(
+            new RecordingStream(Utf8("abc")), new HostReadableStreamOptions { HighWaterMark = 0 }));
+        kept.Set("output", engine.WebApi.CreateWritableStream(new RecordingStream()));
+        engine.Tasks.ProcessTasks();
+        var snapshot = engine.Advanced.CaptureGlobalSnapshot();
+
+        engine.Advanced.RestoreGlobalSnapshot(snapshot);
+
+        engine.Evaluate(use + ".then(() => 'done', error => error.message)").UnwrapIfPromise().AsString()
+            .Should().StartWith("The host stream was released: ");
+    }
+
     [Test]
     public void ACopyReportsRetirementBeforeTheCurrentCallbackReturns()
     {

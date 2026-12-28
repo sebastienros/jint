@@ -178,6 +178,15 @@ internal static class TransformStreamOperations
     }
 
     /// <summary>
+    /// Errors both sides of a stream whose evaluation cycle has ended, see <see cref="JsStream.Abandon"/>.
+    /// </summary>
+    internal static void Abandon(JsTransformStream stream, JsValue error)
+    {
+        Error(stream, error);
+        stream.Writable.AbandonSide(error);
+    }
+
+    /// <summary>
     /// https://streams.spec.whatwg.org/#transform-stream-error-writable-and-unblock-write
     /// </summary>
     internal static void ErrorWritableAndUnblockWrite(JsTransformStream stream, JsValue error)
@@ -226,6 +235,8 @@ internal static class TransformStreamOperations
     {
         controller.Stream = stream;
         stream.Controller = controller;
+        stream.Readable.Transform = stream;
+        stream.Writable.Transform = stream;
         controller.TransformAlgorithm = transformAlgorithm;
         controller.FlushAlgorithm = flushAlgorithm;
         controller.CancelAlgorithm = cancelAlgorithm;
@@ -408,6 +419,23 @@ internal static class TransformStreamOperations
     }
 
     /// <summary>
+    /// "Let cancelPromise be the result of performing controller.[[cancelAlgorithm]], passing reason", and then
+    /// "TransformStreamDefaultControllerClearAlgorithms(controller)", for the two algorithms below that begin so.
+    /// </summary>
+    /// <remarks>
+    /// The standard does not say what happens when the algorithm has been cleared before. <c>terminate()</c> and
+    /// <c>error()</c> do that, and the stream can still be cancelled when a chunk is left in the readable side, or be aborted
+    /// when the abort waited for a write. The transformer has nothing to do then, as if it had no <c>cancel()</c>.
+    /// </remarks>
+    private static JsPromise PerformCancelAlgorithm(JsTransformStream stream, JsValue reason)
+    {
+        var controller = stream.Controller;
+        var promise = controller.CancelAlgorithm?.Invoke(reason) ?? StreamPromises.ResolvedWithUndefined(stream.Engine, stream.Realm);
+        ClearAlgorithms(controller);
+        return promise;
+    }
+
+    /// <summary>
     /// https://streams.spec.whatwg.org/#transform-stream-default-sink-abort-algorithm
     /// </summary>
     private static JsPromise SinkAbortAlgorithm(JsTransformStream stream, JsValue reason)
@@ -430,8 +458,7 @@ internal static class TransformStreamOperations
         var finish = StreamPromises.NewPromise(engine, realm);
         controller.FinishCapability = finish;
 
-        var cancelPromise = controller.CancelAlgorithm!(reason);
-        ClearAlgorithms(controller);
+        var cancelPromise = PerformCancelAlgorithm(stream, reason);
 
         StreamPromises.UponPromise(
             engine,
@@ -541,11 +568,12 @@ internal static class TransformStreamOperations
         var finish = StreamPromises.NewPromise(engine, realm);
         controller.FinishCapability = finish;
 
-        var cancelPromise = controller.CancelAlgorithm!(reason);
-        ClearAlgorithms(controller);
+        // The readable side is closed already, so it is the writable one that waits: it is errored last.
+        var wait = writable.BeginWait();
+        var cancelPromise = PerformCancelAlgorithm(stream, reason);
 
-        StreamPromises.UponPromise(
-            engine,
+        writable.EndWaitUpon(
+            wait,
             cancelPromise,
             _ =>
             {

@@ -117,7 +117,8 @@ internal sealed partial class ReadableStreamAsyncIteratorPrototype : Prototype
             return StreamPromises.ResolvedWith(_engine, _realm, IteratorResult.CreateValueIteratorPosition(_engine, Undefined, JsBoolean.True));
         }
 
-        var nextPromise = GetNextIterationResult(iterator);
+        var nextPromise = iterator.TakeReadOfEndedCycle() ?? GetNextIterationResult(iterator);
+        iterator.BeginRead(nextPromise);
 
         return StreamPromises.TransformPromiseWith(
             _engine,
@@ -126,6 +127,7 @@ internal sealed partial class ReadableStreamAsyncIteratorPrototype : Prototype
             next =>
             {
                 iterator.OngoingPromise = null;
+                iterator.EndRead(nextPromise);
 
                 if (ReferenceEquals(next, _endOfIteration))
                 {
@@ -138,6 +140,7 @@ internal sealed partial class ReadableStreamAsyncIteratorPrototype : Prototype
             reason =>
             {
                 iterator.OngoingPromise = null;
+                iterator.EndRead(nextPromise);
                 iterator.IsFinished = true;
                 throw new JavaScriptException(reason);
             });
@@ -148,9 +151,19 @@ internal sealed partial class ReadableStreamAsyncIteratorPrototype : Prototype
     /// result</i> steps for a <c>ReadableStream</c>. Both terminal outcomes release the reader's lock, which
     /// is what lets an iteration that ran to completion leave the stream usable again.
     /// </summary>
+    /// <remarks>
+    /// The standard asserts that the reader still has its stream, here and in the return steps. That does not hold: a call
+    /// that settles clears the ongoing promise although another one may be queued behind it, so two reads can wait at once,
+    /// and the end of the stream or a <c>return()</c> releases the lock for both.
+    /// </remarks>
     private JsPromise GetNextIterationResult(ReadableStreamAsyncIterator iterator)
     {
         var reader = iterator.Reader;
+        if (reader.Stream is null)
+        {
+            return StreamPromises.ResolvedWith(_engine, _realm, _endOfIteration);
+        }
+
         var capability = StreamPromises.NewPromise(_engine, _realm);
 
         ReadableStreamOperations.DefaultReaderRead(reader, new IterationReadRequest(reader, capability));
@@ -176,7 +189,10 @@ internal sealed partial class ReadableStreamAsyncIteratorPrototype : Prototype
                 _realm.Intrinsics.TypeError.Construct("Illegal invocation: receiver is not a ReadableStream async iterator"));
         }
 
-        if (iterator.OngoingPromise is { } ongoing)
+        // A read of an ended cycle is waited for like that of a next() in progress.
+        var inProgress = iterator.OngoingPromise ?? (iterator.HasReadOfEndedCycle ? NextSteps(iterator) : null);
+
+        if (inProgress is { } ongoing)
         {
             iterator.OngoingPromise = StreamPromises.TransformPromiseWith(
                 _engine, _realm, ongoing, _ => ReturnSteps(iterator, value), _ => ReturnSteps(iterator, value));
@@ -209,18 +225,31 @@ internal sealed partial class ReadableStreamAsyncIteratorPrototype : Prototype
         iterator.IsFinished = true;
 
         var reader = iterator.Reader;
+        if (reader.Stream is null)
+        {
+            return StreamPromises.ResolvedWithUndefined(_engine, _realm);
+        }
 
         if (!iterator.PreventCancel)
         {
             // Leaving the loop cancels the stream, and the promise the loop awaits is the cancel's — so a
             // source whose cancel() rejects makes `for await…of` throw on its way out.
             var result = ReadableStreamOperations.ReaderGenericCancel(reader, value);
-            ReadableStreamOperations.DefaultReaderRelease(reader);
+            ReleaseLock(reader);
             return result;
         }
 
-        ReadableStreamOperations.DefaultReaderRelease(reader);
+        ReleaseLock(reader);
         return StreamPromises.ResolvedWithUndefined(_engine, _realm);
+    }
+
+    /// <summary>Releases the lock, unless another call has, see <see cref="GetNextIterationResult"/>.</summary>
+    private static void ReleaseLock(JsReadableStreamDefaultReader reader)
+    {
+        if (reader.Stream is not null)
+        {
+            ReadableStreamOperations.DefaultReaderRelease(reader);
+        }
     }
 
     /// <summary>
@@ -242,13 +271,13 @@ internal sealed partial class ReadableStreamAsyncIteratorPrototype : Prototype
 
         internal override void CloseSteps()
         {
-            ReadableStreamOperations.DefaultReaderRelease(_reader);
+            ReleaseLock(_reader);
             _capability.Resolve(_endOfIteration);
         }
 
         internal override void ErrorSteps(JsValue error)
         {
-            ReadableStreamOperations.DefaultReaderRelease(_reader);
+            ReleaseLock(_reader);
             _capability.Reject(error);
         }
     }

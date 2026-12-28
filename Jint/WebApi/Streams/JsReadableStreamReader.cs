@@ -37,6 +37,12 @@ internal abstract class JsReadableStreamReader : ObjectInstance
     /// </summary>
     internal JsReadableStream? Stream { get; set; }
 
+    /// <summary>
+    /// The operation of the engine that acquired the reader and has something to do when its evaluation cycle ends, or
+    /// <see langword="null"/>.
+    /// </summary>
+    internal IStreamLockHolder? Holder { get; init; }
+
     /// <summary>https://streams.spec.whatwg.org/#readablestreamgenericreader-closedpromise</summary>
     /// <remarks>
     /// Held as a capability rather than as a bare promise because releasing a lock on a non-readable stream
