@@ -267,6 +267,24 @@ public class TemporalTimeZoneTransitionTests
         DefaultTimeZoneProvider.FindTransition(zone, EpochNanoseconds(last) - 1, next: true).Should().Be(EpochNanoseconds(last));
     }
 
+    // .NET has no offsets outside the years 1 to 9999. An instant out there has the offset of the nearest one inside, which in
+    // Kolkata and Dublin was not the standard one in the year 1, nor is it in Sydney's summer of 9999. Reading a wall-clock time
+    // has to take the same offset, or the ZonedDateTime made from it has another wall-clock time.
+    [Theory]
+    [InlineData("-000100-07-01T00:00:00", "Asia/Kolkata")]
+    [InlineData("-000100-07-01T00:00:00", "Europe/Dublin")]
+    [InlineData("0000-12-31T23:59:59", "Europe/Dublin")]
+    [InlineData("0001-01-01T00:00:00", "Europe/Dublin")]
+    [InlineData("9999-12-31T23:59:59", "Australia/Sydney")]
+    [InlineData("+010000-01-01T00:00:00", "Australia/Sydney")]
+    [InlineData("+020000-07-01T00:00:00", "Australia/Sydney")]
+    [InlineData("+020000-07-01T00:00:00", "America/New_York")]
+    public void AWallClockTimeOutsideTheYearsOfDotNetIsKept(string dateTime, string timeZone)
+    {
+        new Engine().Evaluate($"Temporal.PlainDateTime.from('{dateTime}').toZonedDateTime('{timeZone}').toPlainDateTime().toString()")
+            .AsString().Should().Be(dateTime);
+    }
+
     // .NET Framework's default provider knows neither America/Cuiaba nor Pacific/Chatham.
     private static void SkipUnlessKnown(string timeZone)
     {
