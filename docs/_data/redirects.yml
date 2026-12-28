@@ -1,243 +1,1012 @@
-# Addresses of the old site, which had a page at <name>.html. The page that leads on is _includes/redirect.html.
+# Addresses of the old site, which had a page at <name>.html.
 # Pages that are here
-/architecture/execution-model.html: /architecture/execution-model/
-/guide/advanced-hosting.html: /guide/advanced-hosting/
-/guide/async.html: /guide/async/
-/guide/browser-http-cache.html: /guide/browser-http-cache/
-/guide/choosing-a-package.html: /guide/choosing-a-package/
-/guide/clr-interop.html: /guide/clr-interop/
-/guide/code-coverage.html: /guide/code-coverage/
-/guide/constraints.html: /guide/constraints/
-/guide/creating-an-engine.html: /guide/creating-an-engine/
-/guide/engine-comparison.html: /guide/engine-comparison/
-/guide/errors.html: /guide/errors/
-/guide/execution.html: /guide/execution/
-/guide/getting-started.html: /guide/getting-started/
-/guide/host-values.html: /guide/host-values/
-/guide/internationalization.html: /guide/internationalization/
-/guide/modules.html: /guide/modules/
-/guide/node-compatibility.html: /guide/node-compatibility/
-/guide/performance.html: /guide/performance/
-/guide/preview-packages.html: /guide/preview-packages/
-/guide/profiling.html: /guide/profiling/
-/guide/supported-platforms.html: /guide/supported-platforms/
-/guide/thread-safety.html: /guide/thread-safety/
-/guide/untrusted-code.html: /guide/untrusted-code/
-/guide/values.html: /guide/values/
-/guide/web-apis.html: /guide/web-apis/
-/guide/web-apis/console-and-timers.html: /guide/web-apis/console-and-timers/
-/guide/web-apis/crypto-and-performance.html: /guide/web-apis/crypto-and-performance/
-/guide/web-apis/enabling.html: /guide/web-apis/enabling/
-/guide/web-apis/encoding-files-and-streams.html: /guide/web-apis/encoding-files-and-streams/
-/guide/web-apis/events-and-messaging.html: /guide/web-apis/events-and-messaging/
-/guide/web-apis/fetch-and-networking.html: /guide/web-apis/fetch-and-networking/
-/guide/web-apis/indexeddb.html: /guide/web-apis/indexeddb/
-/guide/web-apis/locks.html: /guide/web-apis/locks/
-/guide/web-apis/storage-and-cache.html: /guide/web-apis/storage-and-cache/
-/guide/web-apis/workers.html: /guide/web-apis/workers/
-/packages/jint-browser-mcp/command-line.html: /packages/jint-browser-mcp/command-line/
-/packages/jint-browser-mcp/embedding.html: /packages/jint-browser-mcp/embedding/
-/packages/jint-browser-mcp/limitations.html: /packages/jint-browser-mcp/limitations/
-/packages/jint-browser-mcp/security.html: /packages/jint-browser-mcp/security/
-/packages/jint-browser-mcp/sessions-and-transports.html: /packages/jint-browser-mcp/sessions-and-transports/
-/packages/jint-browser-mcp/tools-and-resources.html: /packages/jint-browser-mcp/tools-and-resources/
-/packages/jint-browser-tool/evaluate.html: /packages/jint-browser-tool/evaluate/
-/packages/jint-browser-tool/exit-codes.html: /packages/jint-browser-tool/exit-codes/
-/packages/jint-browser-tool/fetch.html: /packages/jint-browser-tool/fetch/
-/packages/jint-browser-tool/installation.html: /packages/jint-browser-tool/installation/
-/packages/jint-browser-tool/limitations.html: /packages/jint-browser-tool/limitations/
-/packages/jint-browser-tool/requests-and-state.html: /packages/jint-browser-tool/requests-and-state/
-/packages/jint-browser-tool/serve-cdp.html: /packages/jint-browser-tool/serve-cdp/
-/packages/jint-browser-tool/serve-mcp.html: /packages/jint-browser-tool/serve-mcp/
-/packages/jint-browser-tool/untrusted-content.html: /packages/jint-browser-tool/untrusted-content/
-/packages/jint-browser/budgets.html: /packages/jint-browser/budgets/
-/packages/jint-browser/devtools.html: /packages/jint-browser/devtools/
-/packages/jint-browser/dom-and-evaluation.html: /packages/jint-browser/dom-and-evaluation/
-/packages/jint-browser/events-and-workers.html: /packages/jint-browser/events-and-workers/
-/packages/jint-browser/extraction.html: /packages/jint-browser/extraction/
-/packages/jint-browser/getting-started.html: /packages/jint-browser/getting-started/
-/packages/jint-browser/input-and-forms.html: /packages/jint-browser/input-and-forms/
-/packages/jint-browser/lifecycle.html: /packages/jint-browser/lifecycle/
-/packages/jint-browser/limitations.html: /packages/jint-browser/limitations/
-/packages/jint-browser/navigation.html: /packages/jint-browser/navigation/
-/packages/jint-browser/network-and-storage.html: /packages/jint-browser/network-and-storage/
-/packages/jint-browser/performance.html: /packages/jint-browser/performance/
-/packages/jint-browser/supported-features.html: /packages/jint-browser/supported-features/
-/packages/jint-browser/untrusted-content.html: /packages/jint-browser/untrusted-content/
-/packages/jint-devtools/connecting.html: /packages/jint-devtools/connecting/
-/packages/jint-devtools/debugging.html: /packages/jint-devtools/debugging/
-/packages/jint-devtools/domains.html: /packages/jint-devtools/domains/
-/packages/jint-devtools/getting-started.html: /packages/jint-devtools/getting-started/
-/packages/jint-devtools/hosting.html: /packages/jint-devtools/hosting/
-/packages/jint-devtools/native-aot.html: /packages/jint-devtools/native-aot/
-/packages/jint-devtools/profiling.html: /packages/jint-devtools/profiling/
-/packages/jint-devtools/security.html: /packages/jint-devtools/security/
-/packages/jint-htmlparser/css-and-xpath.html: /packages/jint-htmlparser/css-and-xpath/
-/packages/jint-htmlparser/limits-and-threading.html: /packages/jint-htmlparser/limits-and-threading/
-/packages/jint-htmlparser/parsing.html: /packages/jint-htmlparser/parsing/
-/packages/jint-htmlparser/serialization.html: /packages/jint-htmlparser/serialization/
-/packages/jint-htmlparser/trees.html: /packages/jint-htmlparser/trees/
-/playground.html: /playground/
-/reference/browser-compatibility.html: /reference/browser-compatibility/
-/reference/devtools-domains.html: /reference/devtools-domains/
-/reference/ecmascript.html: /reference/ecmascript/
-/reference/native-aot.html: /reference/native-aot/
-/reference/package-matrix.html: /reference/package-matrix/
-/reference/releases.html: /reference/releases/
-/reference/security.html: /reference/security/
-/reference/web-api-features.html: /reference/web-api-features/
-/sponsors.html: /sponsors/
-# The migration guide: _data/fragments.yml has the new page of each of its headings
-/guide/migrating-to-v5.html: /upgrade/
-/guide/migrating-to-v5/: /upgrade/
+- { from: /architecture/execution-model.html, to: /architecture/execution-model/ }
+- { from: /guide/advanced-hosting.html, to: /guide/advanced-hosting/ }
+- { from: /guide/async.html, to: /guide/async/ }
+- { from: /guide/browser-http-cache.html, to: /guide/browser-http-cache/ }
+- { from: /guide/choosing-a-package.html, to: /guide/choosing-a-package/ }
+- { from: /guide/clr-interop.html, to: /guide/clr-interop/ }
+- { from: /guide/code-coverage.html, to: /guide/code-coverage/ }
+- { from: /guide/constraints.html, to: /guide/constraints/ }
+- { from: /guide/creating-an-engine.html, to: /guide/creating-an-engine/ }
+- { from: /guide/engine-comparison.html, to: /guide/engine-comparison/ }
+- { from: /guide/errors.html, to: /guide/errors/ }
+- { from: /guide/execution.html, to: /guide/execution/ }
+- { from: /guide/getting-started.html, to: /guide/getting-started/ }
+- { from: /guide/host-values.html, to: /guide/host-values/ }
+- { from: /guide/internationalization.html, to: /guide/internationalization/ }
+- { from: /guide/modules.html, to: /guide/modules/ }
+- { from: /guide/node-compatibility.html, to: /guide/node-compatibility/ }
+- { from: /guide/performance.html, to: /guide/performance/ }
+- { from: /guide/preview-packages.html, to: /guide/preview-packages/ }
+- { from: /guide/profiling.html, to: /guide/profiling/ }
+- { from: /guide/supported-platforms.html, to: /guide/supported-platforms/ }
+- { from: /guide/thread-safety.html, to: /guide/thread-safety/ }
+- { from: /guide/untrusted-code.html, to: /guide/untrusted-code/ }
+- { from: /guide/values.html, to: /guide/values/ }
+- { from: /guide/web-apis.html, to: /guide/web-apis/ }
+- { from: /guide/web-apis/console-and-timers.html, to: /guide/web-apis/console-and-timers/ }
+- { from: /guide/web-apis/crypto-and-performance.html, to: /guide/web-apis/crypto-and-performance/ }
+- { from: /guide/web-apis/enabling.html, to: /guide/web-apis/enabling/ }
+- { from: /guide/web-apis/encoding-files-and-streams.html, to: /guide/web-apis/encoding-files-and-streams/ }
+- { from: /guide/web-apis/events-and-messaging.html, to: /guide/web-apis/events-and-messaging/ }
+- { from: /guide/web-apis/fetch-and-networking.html, to: /guide/web-apis/fetch-and-networking/ }
+- { from: /guide/web-apis/indexeddb.html, to: /guide/web-apis/indexeddb/ }
+- { from: /guide/web-apis/locks.html, to: /guide/web-apis/locks/ }
+- { from: /guide/web-apis/storage-and-cache.html, to: /guide/web-apis/storage-and-cache/ }
+- { from: /guide/web-apis/workers.html, to: /guide/web-apis/workers/ }
+- { from: /packages/jint-browser-mcp/command-line.html, to: /packages/jint-browser-mcp/command-line/ }
+- { from: /packages/jint-browser-mcp/embedding.html, to: /packages/jint-browser-mcp/embedding/ }
+- { from: /packages/jint-browser-mcp/limitations.html, to: /packages/jint-browser-mcp/limitations/ }
+- { from: /packages/jint-browser-mcp/security.html, to: /packages/jint-browser-mcp/security/ }
+- { from: /packages/jint-browser-mcp/sessions-and-transports.html, to: /packages/jint-browser-mcp/sessions-and-transports/ }
+- { from: /packages/jint-browser-mcp/tools-and-resources.html, to: /packages/jint-browser-mcp/tools-and-resources/ }
+- { from: /packages/jint-browser-tool/evaluate.html, to: /packages/jint-browser-tool/evaluate/ }
+- { from: /packages/jint-browser-tool/exit-codes.html, to: /packages/jint-browser-tool/exit-codes/ }
+- { from: /packages/jint-browser-tool/fetch.html, to: /packages/jint-browser-tool/fetch/ }
+- { from: /packages/jint-browser-tool/installation.html, to: /packages/jint-browser-tool/installation/ }
+- { from: /packages/jint-browser-tool/limitations.html, to: /packages/jint-browser-tool/limitations/ }
+- { from: /packages/jint-browser-tool/requests-and-state.html, to: /packages/jint-browser-tool/requests-and-state/ }
+- { from: /packages/jint-browser-tool/serve-cdp.html, to: /packages/jint-browser-tool/serve-cdp/ }
+- { from: /packages/jint-browser-tool/serve-mcp.html, to: /packages/jint-browser-tool/serve-mcp/ }
+- { from: /packages/jint-browser-tool/untrusted-content.html, to: /packages/jint-browser-tool/untrusted-content/ }
+- { from: /packages/jint-browser/budgets.html, to: /packages/jint-browser/budgets/ }
+- { from: /packages/jint-browser/devtools.html, to: /packages/jint-browser/devtools/ }
+- { from: /packages/jint-browser/dom-and-evaluation.html, to: /packages/jint-browser/dom-and-evaluation/ }
+- { from: /packages/jint-browser/events-and-workers.html, to: /packages/jint-browser/events-and-workers/ }
+- { from: /packages/jint-browser/extraction.html, to: /packages/jint-browser/extraction/ }
+- { from: /packages/jint-browser/getting-started.html, to: /packages/jint-browser/getting-started/ }
+- { from: /packages/jint-browser/input-and-forms.html, to: /packages/jint-browser/input-and-forms/ }
+- { from: /packages/jint-browser/lifecycle.html, to: /packages/jint-browser/lifecycle/ }
+- { from: /packages/jint-browser/limitations.html, to: /packages/jint-browser/limitations/ }
+- { from: /packages/jint-browser/navigation.html, to: /packages/jint-browser/navigation/ }
+- { from: /packages/jint-browser/network-and-storage.html, to: /packages/jint-browser/network-and-storage/ }
+- { from: /packages/jint-browser/performance.html, to: /packages/jint-browser/performance/ }
+- { from: /packages/jint-browser/supported-features.html, to: /packages/jint-browser/supported-features/ }
+- { from: /packages/jint-browser/untrusted-content.html, to: /packages/jint-browser/untrusted-content/ }
+- { from: /packages/jint-devtools/connecting.html, to: /packages/jint-devtools/connecting/ }
+- { from: /packages/jint-devtools/debugging.html, to: /packages/jint-devtools/debugging/ }
+- { from: /packages/jint-devtools/domains.html, to: /packages/jint-devtools/domains/ }
+- { from: /packages/jint-devtools/getting-started.html, to: /packages/jint-devtools/getting-started/ }
+- { from: /packages/jint-devtools/hosting.html, to: /packages/jint-devtools/hosting/ }
+- { from: /packages/jint-devtools/native-aot.html, to: /packages/jint-devtools/native-aot/ }
+- { from: /packages/jint-devtools/profiling.html, to: /packages/jint-devtools/profiling/ }
+- { from: /packages/jint-devtools/security.html, to: /packages/jint-devtools/security/ }
+- { from: /packages/jint-htmlparser/css-and-xpath.html, to: /packages/jint-htmlparser/css-and-xpath/ }
+- { from: /packages/jint-htmlparser/limits-and-threading.html, to: /packages/jint-htmlparser/limits-and-threading/ }
+- { from: /packages/jint-htmlparser/parsing.html, to: /packages/jint-htmlparser/parsing/ }
+- { from: /packages/jint-htmlparser/serialization.html, to: /packages/jint-htmlparser/serialization/ }
+- { from: /packages/jint-htmlparser/trees.html, to: /packages/jint-htmlparser/trees/ }
+- { from: /playground.html, to: /playground/ }
+- { from: /reference/browser-compatibility.html, to: /reference/browser-compatibility/ }
+- { from: /reference/devtools-domains.html, to: /reference/devtools-domains/ }
+- { from: /reference/ecmascript.html, to: /reference/ecmascript/ }
+- { from: /reference/native-aot.html, to: /reference/native-aot/ }
+- { from: /reference/package-matrix.html, to: /reference/package-matrix/ }
+- { from: /reference/releases.html, to: /reference/releases/ }
+- { from: /reference/security.html, to: /reference/security/ }
+- { from: /reference/web-api-features.html, to: /reference/web-api-features/ }
+- { from: /sponsors.html, to: /sponsors/ }
 # Documents that are in the repository only
-/benchmarks/binding-comparison-2026-09/README.html: https://github.com/sebastienros/jint/blob/main/docs/benchmarks/binding-comparison-2026-09/README.md
-/benchmarks/binding-comparison-2026-09/README/: https://github.com/sebastienros/jint/blob/main/docs/benchmarks/binding-comparison-2026-09/README.md
-/benchmarks/browser-comparison-2026-09/README.html: https://github.com/sebastienros/jint/blob/main/docs/benchmarks/browser-comparison-2026-09/README.md
-/benchmarks/browser-comparison-2026-09/README/: https://github.com/sebastienros/jint/blob/main/docs/benchmarks/browser-comparison-2026-09/README.md
-/design/async-context.html: https://github.com/sebastienros/jint/blob/main/docs/design/async-context.md
-/design/async-context/: https://github.com/sebastienros/jint/blob/main/docs/design/async-context.md
-/design/browser-native-capabilities.html: https://github.com/sebastienros/jint/blob/main/docs/design/browser-native-capabilities.md
-/design/browser-native-capabilities/: https://github.com/sebastienros/jint/blob/main/docs/design/browser-native-capabilities.md
-/design/browser-native-cutover-handoff.html: https://github.com/sebastienros/jint/blob/main/docs/design/browser-native-cutover-handoff.md
-/design/browser-native-cutover-handoff/: https://github.com/sebastienros/jint/blob/main/docs/design/browser-native-cutover-handoff.md
-/design/browser-native-cutover-progress.html: https://github.com/sebastienros/jint/blob/main/docs/design/browser-native-cutover-progress.md
-/design/browser-native-cutover-progress/: https://github.com/sebastienros/jint/blob/main/docs/design/browser-native-cutover-progress.md
-/design/devtools-protocol.html: https://github.com/sebastienros/jint/blob/main/docs/design/devtools-protocol.md
-/design/devtools-protocol/: https://github.com/sebastienros/jint/blob/main/docs/design/devtools-protocol.md
-/design/headless-browser.html: https://github.com/sebastienros/jint/blob/main/docs/design/headless-browser.md
-/design/headless-browser/: https://github.com/sebastienros/jint/blob/main/docs/design/headless-browser.md
-/design/html-parser-checkable-dispatch.html: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-checkable-dispatch.md
-/design/html-parser-checkable-dispatch/: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-checkable-dispatch.md
-/design/html-parser-checkable-implementation.html: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-checkable-implementation.md
-/design/html-parser-checkable-implementation/: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-checkable-implementation.md
-/design/html-parser-checkable-state.html: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-checkable-state.md
-/design/html-parser-checkable-state/: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-checkable-state.md
-/design/html-parser-checkedness-invocation-checkpoints.html: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-checkedness-invocation-checkpoints.md
-/design/html-parser-checkedness-invocation-checkpoints/: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-checkedness-invocation-checkpoints.md
-/design/html-parser-completeness.html: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-completeness.md
-/design/html-parser-completeness/: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-completeness.md
-/design/html-parser-construction.html: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-construction.md
-/design/html-parser-construction/: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-construction.md
-/design/html-parser-css-color-first-slice.html: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-css-color-first-slice.md
-/design/html-parser-css-color-first-slice/: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-css-color-first-slice.md
-/design/html-parser-css-math-followups.html: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-css-math-followups.md
-/design/html-parser-css-math-followups/: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-css-math-followups.md
-/design/html-parser-css-math.html: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-css-math.md
-/design/html-parser-css-math/: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-css-math.md
-/design/html-parser-css-substitution.html: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-css-substitution.md
-/design/html-parser-css-substitution/: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-css-substitution.md
-/design/html-parser-css-values.html: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-css-values.md
-/design/html-parser-css-values/: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-css-values.md
-/design/html-parser-cssom-core-checkpoint.html: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-cssom-core-checkpoint.md
-/design/html-parser-cssom-core-checkpoint/: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-cssom-core-checkpoint.md
-/design/html-parser-cssom.html: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-cssom.md
-/design/html-parser-cssom/: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-cssom.md
-/design/html-parser-demand-boundary.html: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-demand-boundary.md
-/design/html-parser-demand-boundary/: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-demand-boundary.md
-/design/html-parser-element-is-value.html: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-element-is-value.md
-/design/html-parser-element-is-value/: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-element-is-value.md
-/design/html-parser-feature-slices.html: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-feature-slices.md
-/design/html-parser-feature-slices/: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-feature-slices.md
-/design/html-parser-form-state.html: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-form-state.md
-/design/html-parser-form-state/: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-form-state.md
-/design/html-parser-html-promotion.html: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-html-promotion.md
-/design/html-parser-html-promotion/: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-html-promotion.md
-/design/html-parser-input-invocation-checkpoints.html: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-input-invocation-checkpoints.md
-/design/html-parser-input-invocation-checkpoints/: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-input-invocation-checkpoints.md
-/design/html-parser-input-number-editing-implementation.html: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-input-number-editing-implementation.md
-/design/html-parser-input-number-editing-implementation/: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-input-number-editing-implementation.md
-/design/html-parser-input-numeric-policy.html: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-input-numeric-policy.md
-/design/html-parser-input-numeric-policy/: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-input-numeric-policy.md
-/design/html-parser-input-numeric-state-implementation.html: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-input-numeric-state-implementation.md
-/design/html-parser-input-numeric-state-implementation/: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-input-numeric-state-implementation.md
-/design/html-parser-input-value-families.html: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-input-value-families.md
-/design/html-parser-input-value-families/: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-input-value-families.md
-/design/html-parser-input-value-implementation.html: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-input-value-implementation.md
-/design/html-parser-input-value-implementation/: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-input-value-implementation.md
-/design/html-parser-live-traversal.html: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-live-traversal.md
-/design/html-parser-live-traversal/: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-live-traversal.md
-/design/html-parser-mutations.html: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-mutations.md
-/design/html-parser-mutations/: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-mutations.md
-/design/html-parser-native-followups.html: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-native-followups.md
-/design/html-parser-native-followups/: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-native-followups.md
-/design/html-parser-progress.html: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-progress.md
-/design/html-parser-progress/: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-progress.md
-/design/html-parser-resume.html: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-resume.md
-/design/html-parser-resume/: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-resume.md
-/design/html-parser-script-handoff.html: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-script-handoff.md
-/design/html-parser-script-handoff/: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-script-handoff.md
-/design/html-parser-selector-columns.html: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-selector-columns.md
-/design/html-parser-selector-columns/: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-selector-columns.md
-/design/html-parser-selector-form-states.html: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-selector-form-states.md
-/design/html-parser-selector-form-states/: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-selector-form-states.md
-/design/html-parser-selector-live-context.html: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-selector-live-context.md
-/design/html-parser-selector-live-context/: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-selector-live-context.md
-/design/html-parser-selectors.html: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-selectors.md
-/design/html-parser-selectors/: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-selectors.md
-/design/html-parser-serialization.html: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-serialization.md
-/design/html-parser-serialization/: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-serialization.md
-/design/html-parser-shadow.html: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-shadow.md
-/design/html-parser-shadow/: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-shadow.md
-/design/html-parser-text-control-state.html: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-text-control-state.md
-/design/html-parser-text-control-state/: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-text-control-state.md
-/design/html-parser-textarea-invocation-checkpoints.html: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-textarea-invocation-checkpoints.md
-/design/html-parser-textarea-invocation-checkpoints/: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-textarea-invocation-checkpoints.md
-/design/html-parser-tree-construction-followups.html: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-tree-construction-followups.md
-/design/html-parser-tree-construction-followups/: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-tree-construction-followups.md
-/design/html-parser-tree-construction.html: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-tree-construction.md
-/design/html-parser-tree-construction/: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-tree-construction.md
-/design/html-parser-xml-conformance.html: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-xml-conformance.md
-/design/html-parser-xml-conformance/: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-xml-conformance.md
-/design/html-parser-xml-japanese-byte-adapter.html: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-xml-japanese-byte-adapter.md
-/design/html-parser-xml-japanese-byte-adapter/: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-xml-japanese-byte-adapter.md
-/design/html-parser-xml-notations.html: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-xml-notations.md
-/design/html-parser-xml-notations/: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-xml-notations.md
-/design/html-parser-xml.html: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-xml.md
-/design/html-parser-xml/: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-xml.md
-/design/html-parser-xpath-identifiers.html: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-xpath-identifiers.md
-/design/html-parser-xpath-identifiers/: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-xpath-identifiers.md
-/design/html-parser-xpath.html: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-xpath.md
-/design/html-parser-xpath/: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-xpath.md
-/design/html-parser.html: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser.md
-/design/html-parser/: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser.md
-/design/layout-invalidation.html: https://github.com/sebastienros/jint/blob/main/docs/design/layout-invalidation.md
-/design/layout-invalidation/: https://github.com/sebastienros/jint/blob/main/docs/design/layout-invalidation.md
-/design/native-css-all-input-media.html: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-all-input-media.md
-/design/native-css-all-input-media/: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-all-input-media.md
-/design/native-css-background-clip.html: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-background-clip.md
-/design/native-css-background-clip/: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-background-clip.md
-/design/native-css-contract-bindings.html: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-contract-bindings.md
-/design/native-css-contract-bindings/: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-contract-bindings.md
-/design/native-css-cursor.html: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-cursor.md
-/design/native-css-cursor/: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-cursor.md
-/design/native-css-font-face-r4a.html: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-font-face-r4a.md
-/design/native-css-font-face-r4a/: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-font-face-r4a.md
-/design/native-css-font-size.html: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-font-size.md
-/design/native-css-font-size/: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-font-size.md
-/design/native-css-font-weight.html: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-font-weight.md
-/design/native-css-font-weight/: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-font-weight.md
-/design/native-css-import-r1a.html: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-import-r1a.md
-/design/native-css-import-r1a/: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-import-r1a.md
-/design/native-css-keyframes-rules.html: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-keyframes-rules.md
-/design/native-css-keyframes-rules/: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-keyframes-rules.md
-/design/native-css-physical-insets.html: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-physical-insets.md
-/design/native-css-physical-insets/: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-physical-insets.md
-/design/native-css-supports-rules.html: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-supports-rules.md
-/design/native-css-supports-rules/: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-supports-rules.md
-/design/native-css-text-align.html: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-text-align.md
-/design/native-css-text-align/: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-text-align.md
-/design/native-css-text-decoration.html: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-text-decoration.md
-/design/native-css-text-decoration/: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-text-decoration.md
-/design/native-html-legacy-bindings.html: https://github.com/sebastienros/jint/blob/main/docs/design/native-html-legacy-bindings.md
-/design/native-html-legacy-bindings/: https://github.com/sebastienros/jint/blob/main/docs/design/native-html-legacy-bindings.md
-/design/native-input-selection-bindings.html: https://github.com/sebastienros/jint/blob/main/docs/design/native-input-selection-bindings.md
-/design/native-input-selection-bindings/: https://github.com/sebastienros/jint/blob/main/docs/design/native-input-selection-bindings.md
-/design/prepared-serialization.html: https://github.com/sebastienros/jint/blob/main/docs/design/prepared-serialization.md
-/design/prepared-serialization/: https://github.com/sebastienros/jint/blob/main/docs/design/prepared-serialization.md
-/design/regexp-gregsex-migration.html: https://github.com/sebastienros/jint/blob/main/docs/design/regexp-gregsex-migration.md
-/design/regexp-gregsex-migration/: https://github.com/sebastienros/jint/blob/main/docs/design/regexp-gregsex-migration.md
-/design/web-workers.html: https://github.com/sebastienros/jint/blob/main/docs/design/web-workers.md
-/design/web-workers/: https://github.com/sebastienros/jint/blob/main/docs/design/web-workers.md
-/integration/upstream-adoption.html: https://github.com/sebastienros/jint/blob/main/docs/integration/upstream-adoption.md
-/integration/upstream-adoption/: https://github.com/sebastienros/jint/blob/main/docs/integration/upstream-adoption.md
+- { from: /benchmarks/binding-comparison-2026-09/README.html, to: https://github.com/sebastienros/jint/blob/main/docs/benchmarks/binding-comparison-2026-09/README.md }
+- { from: /benchmarks/binding-comparison-2026-09/README/, to: https://github.com/sebastienros/jint/blob/main/docs/benchmarks/binding-comparison-2026-09/README.md }
+- { from: /benchmarks/browser-comparison-2026-09/README.html, to: https://github.com/sebastienros/jint/blob/main/docs/benchmarks/browser-comparison-2026-09/README.md }
+- { from: /benchmarks/browser-comparison-2026-09/README/, to: https://github.com/sebastienros/jint/blob/main/docs/benchmarks/browser-comparison-2026-09/README.md }
+- { from: /design/async-context.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/async-context.md }
+- { from: /design/async-context/, to: https://github.com/sebastienros/jint/blob/main/docs/design/async-context.md }
+- { from: /design/browser-native-capabilities.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/browser-native-capabilities.md }
+- { from: /design/browser-native-capabilities/, to: https://github.com/sebastienros/jint/blob/main/docs/design/browser-native-capabilities.md }
+- { from: /design/browser-native-cutover-handoff.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/browser-native-cutover-handoff.md }
+- { from: /design/browser-native-cutover-handoff/, to: https://github.com/sebastienros/jint/blob/main/docs/design/browser-native-cutover-handoff.md }
+- { from: /design/browser-native-cutover-progress.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/browser-native-cutover-progress.md }
+- { from: /design/browser-native-cutover-progress/, to: https://github.com/sebastienros/jint/blob/main/docs/design/browser-native-cutover-progress.md }
+- { from: /design/devtools-protocol.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/devtools-protocol.md }
+- { from: /design/devtools-protocol/, to: https://github.com/sebastienros/jint/blob/main/docs/design/devtools-protocol.md }
+- { from: /design/headless-browser.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/headless-browser.md }
+- { from: /design/headless-browser/, to: https://github.com/sebastienros/jint/blob/main/docs/design/headless-browser.md }
+- { from: /design/html-parser-checkable-dispatch.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-checkable-dispatch.md }
+- { from: /design/html-parser-checkable-dispatch/, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-checkable-dispatch.md }
+- { from: /design/html-parser-checkable-implementation.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-checkable-implementation.md }
+- { from: /design/html-parser-checkable-implementation/, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-checkable-implementation.md }
+- { from: /design/html-parser-checkable-state.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-checkable-state.md }
+- { from: /design/html-parser-checkable-state/, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-checkable-state.md }
+- { from: /design/html-parser-checkedness-invocation-checkpoints.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-checkedness-invocation-checkpoints.md }
+- { from: /design/html-parser-checkedness-invocation-checkpoints/, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-checkedness-invocation-checkpoints.md }
+- { from: /design/html-parser-completeness.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-completeness.md }
+- { from: /design/html-parser-completeness/, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-completeness.md }
+- { from: /design/html-parser-construction.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-construction.md }
+- { from: /design/html-parser-construction/, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-construction.md }
+- { from: /design/html-parser-css-color-first-slice.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-css-color-first-slice.md }
+- { from: /design/html-parser-css-color-first-slice/, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-css-color-first-slice.md }
+- { from: /design/html-parser-css-math-followups.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-css-math-followups.md }
+- { from: /design/html-parser-css-math-followups/, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-css-math-followups.md }
+- { from: /design/html-parser-css-math.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-css-math.md }
+- { from: /design/html-parser-css-math/, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-css-math.md }
+- { from: /design/html-parser-css-substitution.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-css-substitution.md }
+- { from: /design/html-parser-css-substitution/, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-css-substitution.md }
+- { from: /design/html-parser-css-values.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-css-values.md }
+- { from: /design/html-parser-css-values/, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-css-values.md }
+- { from: /design/html-parser-cssom-core-checkpoint.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-cssom-core-checkpoint.md }
+- { from: /design/html-parser-cssom-core-checkpoint/, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-cssom-core-checkpoint.md }
+- { from: /design/html-parser-cssom.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-cssom.md }
+- { from: /design/html-parser-cssom/, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-cssom.md }
+- { from: /design/html-parser-demand-boundary.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-demand-boundary.md }
+- { from: /design/html-parser-demand-boundary/, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-demand-boundary.md }
+- { from: /design/html-parser-element-is-value.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-element-is-value.md }
+- { from: /design/html-parser-element-is-value/, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-element-is-value.md }
+- { from: /design/html-parser-feature-slices.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-feature-slices.md }
+- { from: /design/html-parser-feature-slices/, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-feature-slices.md }
+- { from: /design/html-parser-form-state.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-form-state.md }
+- { from: /design/html-parser-form-state/, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-form-state.md }
+- { from: /design/html-parser-html-promotion.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-html-promotion.md }
+- { from: /design/html-parser-html-promotion/, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-html-promotion.md }
+- { from: /design/html-parser-input-invocation-checkpoints.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-input-invocation-checkpoints.md }
+- { from: /design/html-parser-input-invocation-checkpoints/, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-input-invocation-checkpoints.md }
+- { from: /design/html-parser-input-number-editing-implementation.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-input-number-editing-implementation.md }
+- { from: /design/html-parser-input-number-editing-implementation/, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-input-number-editing-implementation.md }
+- { from: /design/html-parser-input-numeric-policy.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-input-numeric-policy.md }
+- { from: /design/html-parser-input-numeric-policy/, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-input-numeric-policy.md }
+- { from: /design/html-parser-input-numeric-state-implementation.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-input-numeric-state-implementation.md }
+- { from: /design/html-parser-input-numeric-state-implementation/, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-input-numeric-state-implementation.md }
+- { from: /design/html-parser-input-value-families.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-input-value-families.md }
+- { from: /design/html-parser-input-value-families/, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-input-value-families.md }
+- { from: /design/html-parser-input-value-implementation.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-input-value-implementation.md }
+- { from: /design/html-parser-input-value-implementation/, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-input-value-implementation.md }
+- { from: /design/html-parser-live-traversal.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-live-traversal.md }
+- { from: /design/html-parser-live-traversal/, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-live-traversal.md }
+- { from: /design/html-parser-mutations.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-mutations.md }
+- { from: /design/html-parser-mutations/, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-mutations.md }
+- { from: /design/html-parser-native-followups.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-native-followups.md }
+- { from: /design/html-parser-native-followups/, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-native-followups.md }
+- { from: /design/html-parser-progress.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-progress.md }
+- { from: /design/html-parser-progress/, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-progress.md }
+- { from: /design/html-parser-resume.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-resume.md }
+- { from: /design/html-parser-resume/, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-resume.md }
+- { from: /design/html-parser-script-handoff.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-script-handoff.md }
+- { from: /design/html-parser-script-handoff/, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-script-handoff.md }
+- { from: /design/html-parser-selector-columns.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-selector-columns.md }
+- { from: /design/html-parser-selector-columns/, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-selector-columns.md }
+- { from: /design/html-parser-selector-form-states.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-selector-form-states.md }
+- { from: /design/html-parser-selector-form-states/, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-selector-form-states.md }
+- { from: /design/html-parser-selector-live-context.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-selector-live-context.md }
+- { from: /design/html-parser-selector-live-context/, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-selector-live-context.md }
+- { from: /design/html-parser-selectors.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-selectors.md }
+- { from: /design/html-parser-selectors/, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-selectors.md }
+- { from: /design/html-parser-serialization.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-serialization.md }
+- { from: /design/html-parser-serialization/, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-serialization.md }
+- { from: /design/html-parser-shadow.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-shadow.md }
+- { from: /design/html-parser-shadow/, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-shadow.md }
+- { from: /design/html-parser-text-control-state.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-text-control-state.md }
+- { from: /design/html-parser-text-control-state/, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-text-control-state.md }
+- { from: /design/html-parser-textarea-invocation-checkpoints.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-textarea-invocation-checkpoints.md }
+- { from: /design/html-parser-textarea-invocation-checkpoints/, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-textarea-invocation-checkpoints.md }
+- { from: /design/html-parser-tree-construction-followups.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-tree-construction-followups.md }
+- { from: /design/html-parser-tree-construction-followups/, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-tree-construction-followups.md }
+- { from: /design/html-parser-tree-construction.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-tree-construction.md }
+- { from: /design/html-parser-tree-construction/, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-tree-construction.md }
+- { from: /design/html-parser-xml-conformance.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-xml-conformance.md }
+- { from: /design/html-parser-xml-conformance/, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-xml-conformance.md }
+- { from: /design/html-parser-xml-japanese-byte-adapter.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-xml-japanese-byte-adapter.md }
+- { from: /design/html-parser-xml-japanese-byte-adapter/, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-xml-japanese-byte-adapter.md }
+- { from: /design/html-parser-xml-notations.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-xml-notations.md }
+- { from: /design/html-parser-xml-notations/, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-xml-notations.md }
+- { from: /design/html-parser-xml.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-xml.md }
+- { from: /design/html-parser-xml/, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-xml.md }
+- { from: /design/html-parser-xpath-identifiers.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-xpath-identifiers.md }
+- { from: /design/html-parser-xpath-identifiers/, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-xpath-identifiers.md }
+- { from: /design/html-parser-xpath.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-xpath.md }
+- { from: /design/html-parser-xpath/, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser-xpath.md }
+- { from: /design/html-parser.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser.md }
+- { from: /design/html-parser/, to: https://github.com/sebastienros/jint/blob/main/docs/design/html-parser.md }
+- { from: /design/layout-invalidation.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/layout-invalidation.md }
+- { from: /design/layout-invalidation/, to: https://github.com/sebastienros/jint/blob/main/docs/design/layout-invalidation.md }
+- { from: /design/native-css-all-input-media.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-all-input-media.md }
+- { from: /design/native-css-all-input-media/, to: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-all-input-media.md }
+- { from: /design/native-css-background-clip.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-background-clip.md }
+- { from: /design/native-css-background-clip/, to: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-background-clip.md }
+- { from: /design/native-css-contract-bindings.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-contract-bindings.md }
+- { from: /design/native-css-contract-bindings/, to: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-contract-bindings.md }
+- { from: /design/native-css-cursor.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-cursor.md }
+- { from: /design/native-css-cursor/, to: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-cursor.md }
+- { from: /design/native-css-font-face-r4a.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-font-face-r4a.md }
+- { from: /design/native-css-font-face-r4a/, to: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-font-face-r4a.md }
+- { from: /design/native-css-font-size.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-font-size.md }
+- { from: /design/native-css-font-size/, to: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-font-size.md }
+- { from: /design/native-css-font-weight.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-font-weight.md }
+- { from: /design/native-css-font-weight/, to: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-font-weight.md }
+- { from: /design/native-css-import-r1a.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-import-r1a.md }
+- { from: /design/native-css-import-r1a/, to: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-import-r1a.md }
+- { from: /design/native-css-keyframes-rules.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-keyframes-rules.md }
+- { from: /design/native-css-keyframes-rules/, to: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-keyframes-rules.md }
+- { from: /design/native-css-physical-insets.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-physical-insets.md }
+- { from: /design/native-css-physical-insets/, to: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-physical-insets.md }
+- { from: /design/native-css-supports-rules.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-supports-rules.md }
+- { from: /design/native-css-supports-rules/, to: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-supports-rules.md }
+- { from: /design/native-css-text-align.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-text-align.md }
+- { from: /design/native-css-text-align/, to: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-text-align.md }
+- { from: /design/native-css-text-decoration.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-text-decoration.md }
+- { from: /design/native-css-text-decoration/, to: https://github.com/sebastienros/jint/blob/main/docs/design/native-css-text-decoration.md }
+- { from: /design/native-html-legacy-bindings.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/native-html-legacy-bindings.md }
+- { from: /design/native-html-legacy-bindings/, to: https://github.com/sebastienros/jint/blob/main/docs/design/native-html-legacy-bindings.md }
+- { from: /design/native-input-selection-bindings.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/native-input-selection-bindings.md }
+- { from: /design/native-input-selection-bindings/, to: https://github.com/sebastienros/jint/blob/main/docs/design/native-input-selection-bindings.md }
+- { from: /design/prepared-serialization.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/prepared-serialization.md }
+- { from: /design/prepared-serialization/, to: https://github.com/sebastienros/jint/blob/main/docs/design/prepared-serialization.md }
+- { from: /design/regexp-gregsex-migration.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/regexp-gregsex-migration.md }
+- { from: /design/regexp-gregsex-migration/, to: https://github.com/sebastienros/jint/blob/main/docs/design/regexp-gregsex-migration.md }
+- { from: /design/web-workers.html, to: https://github.com/sebastienros/jint/blob/main/docs/design/web-workers.md }
+- { from: /design/web-workers/, to: https://github.com/sebastienros/jint/blob/main/docs/design/web-workers.md }
+- { from: /integration/upstream-adoption.html, to: https://github.com/sebastienros/jint/blob/main/docs/integration/upstream-adoption.md }
+- { from: /integration/upstream-adoption/, to: https://github.com/sebastienros/jint/blob/main/docs/integration/upstream-adoption.md }
+# The migration guide, with the new page of each of its headings
+- { from: /guide/migrating-to-v5/, to: /upgrade/ }
+- from: /guide/migrating-to-v5.html
+  to: /upgrade/
+  fragments:
+    "1-target-frameworks": /upgrade/
+    "2-1-sealed-types": /upgrade/setup/
+    "2-2-the-declared-non-contracts-now-say-so-to-the-compiler": /upgrade/errors/
+    "2-3-unwrapifpromise-honours-the-configured-promise-timeout": /upgrade/async/
+    "2-4-the-four-spellings-of-as-are-gone": /upgrade/values/
+    "2-5-arguments-skip-no-longer-shadows-linq-s-skip": /upgrade/values/
+    "2-6-a-json-serializer-s-limits-are-its-own-not-an-argument-to-every-call": "/guide/values/#clr-conversion"
+    "2-7-getownproperties-is-derived-not-overridden-3461": /upgrade/host-objects/
+    "2-8-jint-browser-playwright-is-gone-drive-the-page-over-cdp-instead": /packages/jint-browser-tool/serve-cdp/
+    "2-removed-api": /upgrade/names/
+    "3-1-the-string-overloads-of-engine-call-and-engine-construct-are-gone-3309": /upgrade/setup/
+    "3-10-arraylikeobject-seals-the-three-members-a-named-getter-used-to-override-3338": /upgrade/host-objects/
+    "3-11-the-two-converters-are-abstract-classes-and-a-registration-says-what-it-converts-3346": /upgrade/clr/
+    "3-12-the-five-members-that-took-a-realm-take-an-engine-or-are-gone-3345": /upgrade/values/
+    "3-13-engine-advanced-is-split-by-concern-3351": /upgrade/setup/
+    "3-14-jsvalue-s-vocabulary-is-on-jsvalue-and-jsvalueextensions-moved-to-jint-native-3353": /upgrade/values/
+    "3-15-the-module-record-is-modulerecord-and-module-is-acornima-s-ast-node-alone-3311": /upgrade/async/
+    "3-16-untrustedcodelimits-and-resultlimits-are-named-properties-and-a-preset-is-something-you-adjust-3459": /guide/untrusted-code/
+    "3-17-the-two-raw-write-helpers-say-what-they-do-3461": /upgrade/host-objects/
+    "3-18-javascriptexception-location-returns-the-location-by-value-3549": /upgrade/errors/
+    "3-2-evaluate-and-execute-are-one-overload-each-plus-the-prepared-form-3309": /upgrade/setup/
+    "3-3-options-is-configured-through-its-properties-3310": /upgrade/setup/
+    "3-4-the-surviving-extension-methods-have-one-verb-per-intent-3310": /upgrade/names/
+    "3-5-a-reference-resolver-and-its-interests-are-one-registration-3310": /upgrade/clr/
+    "3-6-options-json-is-read-only-like-every-other-group-3310": /upgrade/setup/
+    "3-7-shadowrealm-setvalue-is-engine-setvalue-mirrored-3321": /upgrade/setup/
+    "3-8-the-option-registries-are-optionslist-t-3327": /upgrade/setup/
+    "3-9-manualpromise-settles-with-a-clr-value-3329": /upgrade/async/
+    "3-renamed-and-reshaped-api": /upgrade/names/
+    "4-1-changed-defaults-at-a-glance": "/upgrade/#4-decide-about-the-new-defaults"
+    "4-10-async-entries-have-one-deterministic-failure-channel-3252": /upgrade/async/
+    "4-100-addextensionmethods-from-a-configure-callback-reaches-the-engine-3568": /upgrade/setup/
+    "4-101-a-number-outside-a-parameter-s-range-no-longer-selects-that-parameter-3577": /upgrade/clr/
+    "4-102-a-calendar-counting-gregorian-months-writes-their-names-3574": /upgrade/intl/
+    "4-103-a-u-extension-carrying-more-than-one-key-is-read-whole-3573": /upgrade/intl/
+    "4-104-what-a-configure-callback-writes-to-the-options-is-what-the-engine-gets-3583": /upgrade/setup/
+    "4-105-a-configure-callback-cannot-run-script-and-says-so-3581": /upgrade/setup/
+    "4-106-foruntrustedcode-from-a-configure-callback-is-refused-not-half-applied-3582": /guide/untrusted-code/
+    "4-107-a-datestyle-writes-only-the-fields-a-year-month-or-a-month-day-has-3590": /upgrade/intl/
+    "4-108-a-frame-the-engine-was-entered-at-is-named-and-a-timer-callback-has-one-3635": /upgrade/errors/
+    "4-109-a-request-built-from-another-request-consumes-it-3618": /guide/web-apis/fetch-and-networking/
+    "4-11-array-like-length-above-2-32\u22121-3248": /upgrade/language/
+    "4-110-a-module-a-host-loader-supplied-honours-retainfunctionsourcetext-3588": /upgrade/async/
+    "4-111-a-coverage-source-is-one-parse-not-one-name-3632": /guide/code-coverage/
+    "4-112-exceptionthrown-fires-once-per-throw-not-once-per-frame-it-unwinds-through-3624": /upgrade/errors/
+    "4-113-an-event-listener-has-a-call-stack-frame-of-its-own-3644": /upgrade/errors/
+    "4-114-bindfunction-is-a-function-3645": /upgrade/values/
+    "4-115-performance-is-an-eventtarget-and-asking-for-it-brings-the-events-3660": "/guide/web-apis/crypto-and-performance/#performance-timeline"
+    "4-116-the-file-api-brings-the-event-interfaces-with-it-3660": "/guide/web-apis/encoding-files-and-streams/#encoding-and-file-objects"
+    "4-117-foruntrustedcode-keeps-the-cancellation-token-the-host-registered-3575": /guide/untrusted-code/
+    "4-118-initevent-and-initcustomevent-require-a-type-3686": "/guide/web-apis/events-and-messaging/#events"
+    "4-119-a-fetchobserver-is-told-which-requests-are-xmlhttprequests-and-sees-their-bodies-3575": "/guide/web-apis/fetch-and-networking/#watch-and-change-requests"
+    "4-12-a-limit-that-cannot-be-reached-is-not-a-limit-3310": /upgrade/limits/
+    "4-120-an-event-dispatch-a-host-starts-runs-the-microtask-checkpoint-between-listeners-3668": "/guide/web-apis/events-and-messaging/#events"
+    "4-121-stepping-crosses-an-implicit-derived-constructor-instead-of-stopping-inside-it-3616": /upgrade/errors/
+    "4-122-an-unhandled-rejection-is-reported-at-the-microtask-checkpoint-not-where-it-was-rejected-3711": /upgrade/async/
+    "4-123-an-error-is-rendered-without-running-its-name-or-message-accessor-3598": "/guide/web-apis/console-and-timers/#console"
+    "4-124-an-array-parameter-is-chosen-by-the-elements-it-holds-and-a-failing-element-declines-3754": /upgrade/clr/
+    "4-125-every-request-the-engine-makes-carries-a-user-agent-3720": "/guide/web-apis/fetch-and-networking/#set-the-headers-and-cookies-of-requests"
+    "4-126-a-fetchobserver-sees-an-eventsource-stream-3621": "/guide/web-apis/fetch-and-networking/#watch-and-change-requests"
+    "4-127-navigator-useragent-is-the-host-s-to-name-3655": "/guide/web-apis/fetch-and-networking/#set-the-headers-and-cookies-of-requests"
+    "4-128-a-fetchobserver-can-answer-a-response-not-only-watch-one-3701": "/guide/web-apis/fetch-and-networking/#watch-and-change-requests"
+    "4-129-a-host-can-watch-a-websocket-s-handshakes-3701": "/guide/web-apis/fetch-and-networking/#watch-and-change-requests"
+    "4-13-new-limits-all-defaulting-to-unlimited": "/guide/modules/#limit-a-module-graph"
+    "4-130-eventsource-resolves-a-relative-url-against-baseurl-3701": /guide/web-apis/fetch-and-networking/
+    "4-131-browser-task-budgets-no-longer-cover-an-entire-queue-drain": /packages/jint-browser/budgets/
+    "4-132-a-fetchobserver-can-answer-an-authentication-challenge-3828": "/guide/web-apis/fetch-and-networking/#watch-and-change-requests"
+    "4-133-a-host-array-like-can-put-length-on-its-prototype-3813": "/guide/advanced-hosting/#imitate-objects-of-a-browser"
+    "4-134-lazy-web-api-globals-keep-their-owning-realm-3916": /guide/web-apis/
+    "4-135-realm-construction-restores-the-caller-after-failure-or-nesting-3917": /upgrade/host-objects/
+    "4-136-host-array-likes-can-use-webidl-assignment-semantics-3929": "/guide/advanced-hosting/#imitate-objects-of-a-browser"
+    "4-137-an-await-or-yield-inside-an-optional-chain-or-a-computed-member-access-no-longer-replays-the-body-4086": /upgrade/async/
+    "4-138-intl-locale-prototype-getweekinfo-reads-the-region-the-specification-picks-4159": /upgrade/intl/
+    "4-139-intl-locale-s-hour-cycles-and-calendars-read-cldr-48-2-for-the-region-the-specification-picks-4159": /upgrade/intl/
+    "4-14-engine-constraints-find-t-matches-derived-constraints-3309": /upgrade/limits/
+    "4-140-a-throw-no-longer-reads-message-and-javascriptexception-message-runs-no-script-4186": /upgrade/errors/
+    "4-141-intl-datetimeformat-defaults-to-the-hour-cycle-cldr-prefers-for-the-locale-s-region-4179": /upgrade/intl/
+    "4-142-intl-datetimeformat-writes-a-component-bag-with-the-locale-s-cldr-pattern-and-names-4158": /upgrade/intl/
+    "4-143-intl-datetimeformat-s-formatrange-writes-a-component-bag-with-the-locale-s-cldr-interval-patterns-4158": /upgrade/intl/
+    "4-144-intl-datetimeformat-writes-datestyle-and-timestyle-with-the-locale-s-cldr-patterns-4158": /upgrade/intl/
+    "4-145-icldrprovider-answers-the-hour-cycles-and-calendars-intl-locale-lists-4178": /upgrade/intl/
+    "4-146-enabling-indexeddb-selects-task-and-microtask-lanes-immediately": /guide/web-apis/indexeddb/
+    "4-147-indexeddb-listener-failures-preserve-unrelated-connections": "/guide/web-apis/indexeddb/#requests-transactions-and-values"
+    "4-148-fetch-and-xhr-add-resource-timing-when-performance-is-enabled-4207": "/guide/web-apis/crypto-and-performance/#performance-timeline"
+    "4-149-browser-xml-parsing-observes-the-page-turn-s-time-and-allocation-budgets": /packages/jint-browser/budgets/
+    "4-15-objectinstance-extensible-is-no-longer-virtual-3322": /upgrade/host-objects/
+    "4-150-browser-contexts-have-an-aggregate-storage-quota-4207": "/packages/jint-browser/network-and-storage/#storage-limits"
+    "4-151-an-async-entry-s-cancellationtoken-stops-the-script-not-only-the-wait": /upgrade/async/
+    "4-152-intl-datetimeformat-writes-the-flexible-day-period-from-cldr-in-every-locale-4205": /upgrade/intl/
+    "4-153-intl-datetimeformat-writes-a-datestyle-timestyle-range-with-cldr-s-interval-patterns-and-keeps-the-thin-spaces-around-a-range-s-dash-4247": /upgrade/intl/
+    "4-154-intl-datetimeformat-writes-the-other-calendars-with-their-own-cldr-patterns-months-and-eras-4204": /upgrade/intl/
+    "4-155-an-await-or-yield-on-the-right-hand-side-of-a-destructuring-assignment-no-longer-replays-the-body-4273": /upgrade/async/
+    "4-156-fetch-and-xmlhttprequest-answer-a-data-url-4270": /guide/web-apis/fetch-and-networking/
+    "4-157-a-string-stays-the-string-it-was-when-script-appends-to-where-it-came-from-4259": /upgrade/values/
+    "4-158-eventsource-answers-a-data-url-4283": "/guide/web-apis/fetch-and-networking/#other-transports"
+    "4-159-xmlhttprequest-s-text-response-honours-a-byte-order-mark-4282": /guide/web-apis/fetch-and-networking/
+    "4-16-options-is-configuration-until-an-engine-reads-it-and-frozen-afterwards-3327": /upgrade/setup/
+    "4-160-xmlhttprequest-s-final-encoding-html-documents-and-documentparser-follow-the-standard-4295": "/guide/web-apis/fetch-and-networking/#other-transports"
+    "4-161-every-regular-expression-runs-on-one-ecmascript-engine": /upgrade/language/
+    "4-162-eventsource-answers-a-blob-url-4299": "/guide/web-apis/fetch-and-networking/#other-transports"
+    "4-163-a-compound-assignment-to-a-variable-keeps-the-value-it-read-when-its-right-hand-side-suspends-4268": /upgrade/async/
+    "4-164-devtools-honours-url-scoped-network-conditions-so-puppeteersharp-s-blocklist-and-allowlist-reach-a-page-s-own-requests-4297": "/packages/jint-browser/devtools/#block-and-intercept-requests"
+    "4-165-devtools-reads-network-setblockedurls-as-chrome-reads-it-urlpattern-entries-first-then-unanchored-globs-4307": "/packages/jint-browser/devtools/#block-and-intercept-requests"
+    "4-166-a-generator-s-return-no-longer-finishes-the-expression-its-yield-is-in-4304": /upgrade/language/
+    "4-167-devtools-matches-fetch-enable-s-urlpattern-as-chrome-does-backslash-escapes-and-no-fragment-4311": "/packages/jint-browser/devtools/#block-and-intercept-requests"
+    "4-168-a-declaration-list-resumes-at-the-declarator-that-suspended-so-the-ones-before-it-run-once-4324": /upgrade/async/
+    "4-169-a-destructuring-pattern-resumes-at-the-element-that-suspended-so-its-iterator-steps-once-4313": /upgrade/async/
+    "4-17-jsonparser-parse-takes-the-engine-s-host-call-reservation-3330": /upgrade/async/
+    "4-170-a-call-whose-argument-suspends-resumes-with-the-function-it-resolved-so-its-callee-runs-once-4314": /upgrade/async/
+    "4-171-an-async-generator-s-return-value-awaits-value-at-the-yield-before-the-finally-blocks-run-4315": /upgrade/language/
+    "4-172-devtools-fetch-enable-with-patterns-intercepts-nothing-and-a-request-s-url-is-reported-without-its-fragment-4319": "/packages/jint-browser/devtools/#block-and-intercept-requests"
+    "4-173-an-async-generator-s-return-expr-awaits-expr-in-the-statement-before-the-finally-blocks-run-4332": /upgrade/language/
+    "4-174-a-block-s-await-using-in-an-async-generator-suspends-the-generator-while-it-disposes-4355": /upgrade/language/
+    "4-175-operator-chains-and-else-if-chains-no-longer-count-against-the-256-level-nesting-limit-4356": /upgrade/limits/
+    "4-176-a-for-using-loop-disposes-its-header-s-resources-once-it-ends-and-throws-what-the-dispose-throws-4359": /upgrade/language/
+    "4-177-await-reads-a-promise-s-constructor-so-a-subclass-s-promise-settles-two-microtasks-later-4361": /upgrade/async/
+    "4-178-an-arrow-whose-whole-body-is-a-direct-eval-keeps-its-parameters-for-what-the-eval-creates-4366": /upgrade/language/
+    "4-179-an-async-generator-s-yield-of-a-rejected-promise-throws-at-the-yield-4369": /upgrade/language/
+    "4-18-a-host-constructor-is-now-a-function-3345": /upgrade/host-objects/
+    "4-180-an-import-whose-options-suspend-evaluates-its-specifier-once-and-a-suspended-operand-starts-no-load-4335": /upgrade/async/
+    "4-181-a-for-await-loop-left-by-a-throw-awaits-its-iterator-s-return-before-the-throw-moves-on-4354": /upgrade/language/
+    "4-182-a-module-whose-only-await-is-an-await-using-is-evaluated-asynchronously-4367": /upgrade/async/
+    "4-183-a-for-await-using-of-loop-in-an-async-generator-suspends-while-it-disposes-and-a-suspended-body-keeps-its-resource-4358": /upgrade/language/
+    "4-184-a-class-whose-extends-clause-or-computed-key-suspends-resumes-where-it-suspended-4395": /upgrade/async/
+    "4-185-a-brace-less-for-using-of-body-that-throws-disposes-its-resource-4393": /upgrade/language/
+    "4-186-a-for-await-loop-left-by-an-async-generator-s-return-awaits-its-iterator-s-return-4391": /upgrade/language/
+    "4-187-a-suspended-decorator-resumes-at-itself-and-an-await-in-a-class-s-own-decorator-is-top-level-4399": /upgrade/language/
+    "4-188-a-for-await-loop-over-a-built-in-iterator-awaits-each-value-and-a-replaced-next-is-called-on-every-built-in-iterator-4392": /upgrade/language/
+    "4-189-a-replaced-next-is-read-once-and-a-for-await-loop-left-early-disposes-a-clr-enumerator-4408": /upgrade/language/
+    "4-19-an-array-prototype-generic-over-a-host-collection-with-no-index-answers-instead-of-throwing-3356": /upgrade/clr/
+    "4-190-a-decorator-is-evaluated-where-the-decorators-spec-text-puts-it-and-called-with-its-receiver-4403": /upgrade/language/
+    "4-191-dataview-prototype-bytelength-and-byteoffset-answer-0-for-an-out-of-bounds-view-instead-of-throwing-4411": /upgrade/language/
+    "4-192-intl-locale-prototype-gettextinfo-direction-is-the-script-s-direction-and-can-be-undefined-4411": /upgrade/intl/
+    "4-193-a-finally-block-runs-when-the-catch-parameter-s-binding-throws-4336": /upgrade/language/
+    "4-194-decorators-are-applied-when-the-decorators-spec-text-applies-them-and-a-decorator-s-context-has-access-4413": /upgrade/language/
+    "4-195-a-for-of-over-an-iterator-object-calls-its-symbol-iterator-and-next-and-iterating-a-string-calls-a-replaced-next-4405": /upgrade/language/
+    "4-196-a-for-await-loop-and-array-fromasync-call-the-next-they-read-once-and-a-clr-enumerator-that-runs-out-is-disposed-4410": /upgrade/clr/
+    "4-197-a-decorator-s-instance-addinitializer-callbacks-run-where-the-decorators-spec-text-puts-them-and-leave-no-undefined-property-4421": /upgrade/language/
+    "4-198-closing-a-built-in-iterator-calls-a-return-the-script-added-4406": /upgrade/language/
+    "4-199-spread-and-array-destructuring-call-a-replaced-next-on-the-array-iterator-prototype-4418": /upgrade/language/
+    "4-2-projected-clr-writes-are-disabled-by-default-3054": /upgrade/clr/
+    "4-20-asarray-and-isarray-are-the-same-question-3353": /upgrade/values/
+    "4-200-yield-calls-the-next-it-read-once-4424": /upgrade/language/
+    "4-201-returning-from-a-generator-suspended-in-yield-disposes-a-clr-collection-s-enumerator-4429": /upgrade/clr/
+    "4-202-the-async-iterator-helpers-call-the-next-they-read-once-4419": /upgrade/language/
+    "4-203-intl-durationformat-shows-a-unit-by-default-where-the-spec-says-always-4434": /upgrade/intl/
+    "4-204-iterator-prototype-has-no-next-and-a-segments-iterator-has-a-prototype-of-its-own-4407": /upgrade/language/
+    "4-205-spread-and-array-destructuring-read-an-array-s-symbol-iterator-once-4426": /upgrade/language/
+    "4-206-intl-listformat-iterates-its-argument-as-the-spec-says-and-calls-the-next-it-read-once-4438": /upgrade/intl/
+    "4-209-array-destructuring-calls-a-symbol-iterator-the-script-gave-a-wrapped-clr-collection-4427": /upgrade/clr/
+    "4-21-webapi-enable-s-callback-configures-one-engine-not-every-engine-3359": /guide/web-apis/enabling/
+    "4-210-the-web-apis-read-symbol-iterator-once-to-tell-a-sequence-from-the-alternative-and-headers-refuses-a-non-callable-one-4449": /guide/web-apis/
+    "4-211-a-thrown-primitive-s-stack-trace-has-every-frame-it-was-thrown-through-4461": /upgrade/errors/
+    "4-212-iana-link-names-resolve-without-system-aliases-and-use-their-target-s-metazone-4479": /upgrade/intl/
+    "4-213-a-template-literal-with-a-long-substitution-returns-a-deferred-string-4460": /upgrade/values/
+    "4-214-a-yield-whose-delegation-ended-by-a-throw-starts-again-and-throw-disposes-a-clr-collection-s-enumerator-4440": /upgrade/language/
+    "4-215-asynciterator-prototype-flatmap-awaits-a-sync-iterable-s-values-asynciterator-from-takes-a-string-and-a-failed-step-leaves-the-source-open-4439": /upgrade/language/
+    "4-216-a-wrapped-clr-collection-deletes-a-configurable-property-the-script-defined-on-it-4457": /upgrade/clr/
+    "4-217-promise-all-promise-allsettled-and-other-built-ins-refuse-an-array-past-maxarraysize-4493": /upgrade/limits/
+    "4-218-for-await-throws-when-a-step-settles-to-something-other-than-an-object-4489": /upgrade/language/
+    "4-219-an-async-generator-keeps-its-place-in-the-statements-around-a-for-await-4504": /upgrade/language/
+    "4-22-intl-reads-the-cldr-provider-for-currency-symbols-and-week-info-3336": /upgrade/intl/
+    "4-220-a-web-api-that-fails-to-convert-an-element-of-a-sequence-closes-the-iterator-4431": /guide/web-apis/
+    "4-221-argument-lists-built-from-a-spread-or-an-array-like-refuse-more-elements-than-maxarraysize-4505": /upgrade/limits/
+    "4-222-an-index-on-a-wrapped-jobject-is-one-more-of-its-keys-4501": /upgrade/clr/
+    "4-223-a-wrapped-clr-object-lists-the-properties-the-script-defined-on-it-4503": /upgrade/clr/
+    "4-224-yield-in-an-async-generator-awaits-the-delegate-s-return-before-throw-fails-4498": /upgrade/language/
+    "4-225-jint-browser-iterates-attributefilter-and-threshold-and-refuses-a-string-where-it-wants-a-sequence-4492": /packages/jint-browser/supported-features/
+    "4-226-the-async-iterator-helpers-await-what-the-source-s-return-answers-when-they-close-it-4500": /upgrade/language/
+    "4-227-the-suppressederror-that-disposal-builds-has-no-own-message-and-belongs-to-the-realm-of-the-code-disposing-4494": /upgrade/errors/
+    "4-228-a-built-in-iterator-s-next-steps-only-an-iterator-of-its-own-kind-4451": /upgrade/language/
+    "4-229-new-notification-converts-each-entry-of-actions-as-a-notificationaction-4516": /packages/jint-browser/supported-features/
+    "4-23-a-value-registered-on-a-shadowrealm-belongs-to-that-realm-3325": /upgrade/setup/
+    "4-230-a-wrapped-dictionary-keeps-a-name-it-cannot-hold-as-a-key-on-the-wrapper-and-a-read-only-one-refuses-a-write-4518": /upgrade/clr/
+    "4-232-an-execution-constraint-that-trips-inside-an-iterator-s-return-ends-the-run-while-a-throw-is-closing-the-iterator-4547": /upgrade/limits/
+    "4-233-an-elision-in-an-array-pattern-steps-the-iterator-without-reading-value-4556": /upgrade/language/
+    "4-234-iterator-prototype-drop-skips-its-first-limit-elements-without-reading-value-4558": /upgrade/language/
+    "4-235-a-parameter-s-array-pattern-over-an-array-reads-only-the-elements-it-steps-to-4559": /upgrade/language/
+    "4-236-a-declaration-s-or-an-assignment-s-array-pattern-over-an-array-reads-only-the-elements-it-steps-to-4564": /upgrade/language/
+    "4-237-a-hole-in-an-array-is-read-through-an-exotic-prototype-s-own-get-4566": /upgrade/language/
+    "4-238-a-cdp-evaluation-stopped-by-an-execution-limit-is-a-thrown-error-naming-it-and-jint-browser-serve-allows-two-minutes-per-task-4619": "/packages/jint-devtools/debugging/#when-a-limit-stops-a-script"
+    "4-239-a-wrapped-clr-object-lists-its-reflected-members-in-declaration-order-on-net-framework-too-4638": /upgrade/clr/
+    "4-24-shadowrealm-importvalue-takes-the-engine-s-host-call-reservation-3324": /upgrade/async/
+    "4-240-tosorted-toreversed-with-sort-array-from-and-the-toarray-helpers-refuse-a-list-past-maxarraysize-4520": /upgrade/limits/
+    "4-241-a-jobject-or-jarray-that-crosses-as-jtoken-is-the-object-it-is-as-itself-4524": /upgrade/clr/
+    "4-242-an-ordereddictionary-int-tvalue-is-the-keyed-object-a-dictionary-int-tvalue-is-4527": /upgrade/clr/
+    "4-243-a-wrapped-clr-object-lists-a-projection-once-the-script-redefines-it-or-the-object-stops-being-extensible-4528": /upgrade/clr/
+    "4-244-a-wrapped-clr-object-keeps-a-projection-the-script-redefined-or-deleted-instead-of-making-it-again-from-the-clr-side-4678": /upgrade/clr/
+    "4-245-a-wrapped-dictionary-s-entry-is-a-data-property-writable-and-configurable-where-the-host-allows-it-to-change-4679": /upgrade/clr/
+    "4-246-array-fromasync-hands-its-mapper-the-iterator-s-value-as-it-is-and-awaits-the-source-s-return-when-it-closes-it-4526": /upgrade/language/
+    "4-247-a-list-typed-object-is-the-list-it-is-as-itself-and-a-jsonnode-member-is-one-wrapper": /upgrade/clr/
+    "4-248-on-net-framework-and-netstandard-a-system-text-json-jsonvalue-crosses-as-the-primitive-it-holds-4681": /upgrade/clr/
+    "4-249-a-wrapped-clr-object-s-member-deleted-once-it-is-non-extensible-stays-deleted-and-a-non-extensible-view-or-dictionary-lists-its-members-4682": /upgrade/clr/
+    "4-25-a-host-issued-jsonparser-parse-is-one-run-with-its-own-budget-3342": /upgrade/values/
+    "4-250-intl-segmenter-finds-words-by-the-unicode-word-boundary-rules-4683": /upgrade/intl/
+    "4-251-a-string-iterates-by-code-point-not-by-grapheme-cluster-4228": /upgrade/language/
+    "4-252-intl-segmenter-finds-grapheme-clusters-by-the-unicode-rules-the-same-on-every-target-framework": /upgrade/intl/
+    "4-253-a-chinese-or-dangi-narrow-weekday-is-cldr-s-and-defaultcldrprovider-narrows-a-name-to-its-first-grapheme-cluster": /upgrade/intl/
+    "4-254-with-operator-overloading-on-a-bigint-a-string-or-a-date-keeps-its-own-operators-4737": /upgrade/clr/
+    "4-255-a-projected-system-type-no-longer-exposes-its-reflection-invocation-members-unless-system-reflection-is-enabled": /upgrade/clr/
+    "4-256-a-projected-object-no-longer-resolves-the-nested-types-of-its-class-and-a-type-reference-inside-an-array-or-object-crosses-as-a-function": /upgrade/clr/
+    "4-257-normalize-localecompare-and-intl-collator-accept-a-lone-surrogate-and-a-lithuanian-upper-casing-keeps-a-leading-dot-above": /upgrade/language/
+    "4-258-a-jint-browser-page-can-no-longer-set-a-forbidden-request-header-or-read-a-set-cookie-4751": "/packages/jint-browser/network-and-storage/#requests-to-other-origins"
+    "4-259-a-jint-browser-page-s-cross-origin-fetch-xmlhttprequest-and-eventsource-follow-cors-4753": "/packages/jint-browser/network-and-storage/#requests-to-other-origins"
+    "4-26-a-deep-recursion-no-longer-refuses-the-host-that-started-it-3343": /upgrade/limits/
+    "4-260-the-devtools-endpoint-refuses-a-request-a-web-page-sent-a-foreign-host-an-unlisted-origin-or-json-new-without-put-4752": "/packages/jint-devtools/security/#which-requests-are-refused"
+    "4-261-a-reflection-value-is-refused-with-a-catchable-typeerror-and-the-runtime-handles-count-as-reflection-4754": /upgrade/clr/
+    "4-263-find-findindex-findlast-findlastindex-tolocalestring-and-tosorted-read-every-index-with-get-alone-and-tosorted-reads-length-once-4779": /upgrade/language/
+    "4-264-an-intl-constructor-reads-locales-before-options-and-date-prototype-tolocale-string-leaves-options-to-createdatetimeformat-4778": /upgrade/intl/
+    "4-265-arraybuffer-options-through-a-proxy-object-getownpropertynames-getownpropertysymbols-on-a-proxy-and-a-typed-array-the-order-of-a-regexp-s-and-an-iterator-result-s-keys-proxy-revocable-s-keys-and-bigint-object-4793-4796-4799-4800-4801": /upgrade/language/
+    "4-268-key-in-array-a-descriptor-s-get-and-set-array-fromasync-reflect-set-sharedarraybuffer-prototype-grow-and-unshift-run-their-steps-in-the-specified-order-4815-4816-4817-4818-4819-4820": /upgrade/language/
+    "4-269-a-throw-no-longer-reads-stack-so-no-proxy-trap-or-stack-getter-runs-4813": /upgrade/errors/
+    "4-27-a-long-returns-a-deferred-string-3350": /upgrade/values/
+    "4-270-an-array-pattern-asks-the-value-it-destructures-for-symbol-iterator-first-and-never-for-length-before-it-4814": /upgrade/language/
+    "4-271-temporal-now-answers-in-the-zone-the-engine-was-given-not-the-machine-s-4857": /upgrade/intl/
+    "4-272-two-time-zones-are-equal-when-they-share-a-primary-identifier-and-a-link-resolves-only-within-its-country": /upgrade/intl/
+    "4-273-on-windows-a-windows-zone-is-named-by-its-city-fle-standard-time-is-europe-helsinki-not-eet": /upgrade/intl/
+    "4-274-an-intl-datetimeformat-given-no-timezone-formats-in-and-reports-the-engine-s-zone": /upgrade/intl/
+    "4-275-intl-datetimeformat-converts-a-named-timezone-through-the-engine-s-time-zone-provider": /upgrade/intl/
+    "4-276-intl-supportedvaluesof-timezone-lists-every-available-primary-identifier": /upgrade/intl/
+    "4-277-intl-datetimeformat-names-a-zone-s-standard-or-summer-time-by-the-instant-it-formats": /upgrade/intl/
+    "4-278-the-default-time-zone-provider-finds-a-zone-s-transitions-from-its-offsets": /upgrade/intl/
+    "4-279-a-zone-s-own-cldr-names-come-before-its-metazone-s-and-a-name-cldr-lacks-is-written-as-an-offset": /upgrade/intl/
+    "4-28-a-read-only-host-collection-refuses-script-with-a-javascript-error-3382": /upgrade/clr/
+    "4-280-timezonename-longoffset-and-shortoffset-write-the-zone-s-offset": /upgrade/intl/
+    "4-281-time-zone-names-are-cldr-48-s-in-the-formatter-s-locale-looked-up-as-icu-looks-them-up": /upgrade/intl/
+    "4-282-a-locale-s-own-numbering-system-is-its-formatters-default": /upgrade/intl/
+    "4-283-eventsource-sends-the-configured-referer-as-fetch-and-xmlhttprequest-do-4893": "/guide/web-apis/fetch-and-networking/#set-the-headers-and-cookies-of-requests"
+    "4-284-intl-pluralrules-selects-by-cldr-s-plural-rules-for-every-locale": /upgrade/intl/
+    "4-285-a-number-s-separators-and-signs-are-cldr-s-for-its-numbering-system": /upgrade/intl/
+    "4-286-intl-relativetimeformat-writes-cldr-s-patterns-in-every-locale": /upgrade/intl/
+    "4-287-intl-negotiates-a-locale-against-the-cldr-locales-its-data-serves-not-net-s-cultures": /upgrade/intl/
+    "4-288-intl-listformat-writes-cldr-s-list-patterns-in-every-locale": /upgrade/intl/
+    "4-289-a-tag-s-aliases-are-cldr-48-s-applied-as-uts-35-applies-them": /upgrade/intl/
+    "4-29-intl-reads-the-cldr-provider-for-date-names-and-numbering-system-digits-3354": /upgrade/intl/
+    "4-290-number-prototype-tostring-radix-writes-the-fraction-digits-that-identify-the-number-not-up-to-50": /upgrade/language/
+    "4-291-date-parse-answers-nan-for-a-date-whose-month-does-not-exist-instead-of-swapping-month-and-day": /upgrade/language/
+    "4-292-intl-durationformat-groups-its-digits-decodeuri-refuses-overlong-utf-8-and-math-log10e-is-the-nearest-double": /upgrade/language/
+    "4-293-intl-reads-numeric-strings-exactly-and-rounds-them-as-the-options-say": /upgrade/intl/
+    "4-294-temporal-checks-its-strings-whole-and-islamic-is-not-one-of-its-calendars": /upgrade/intl/
+    "4-295-an-array-that-is-not-extensible-gains-no-elements-from-push-unshift-splice-or-shift": /upgrade/language/
+    "4-296-intl-locale-prototype-getnumberingsystems-answers-for-the-locale-not-always-latn": /upgrade/intl/
+    "4-297-smaller-corrections-from-test262": /upgrade/language/
+    "4-298-a-four-digit-number-has-no-group-separator-in-the-locales-where-cldr-asks-for-more-digits": /upgrade/intl/
+    "4-299-intl-durationformat-writes-one-text-from-format-and-formattoparts": /upgrade/intl/
+    "4-3-clr-array-projection-defaults-to-isolated-copies-3056": /upgrade/clr/
+    "4-30-a-calendar-icalendarprovider-claims-is-a-calendar-temporal-accepts-3355": "/guide/internationalization/#add-a-calendar"
+    "4-300-on-windows-temporal-no-longer-accepts-asia-mumbai-which-is-not-a-time-zone-name": /upgrade/intl/
+    "4-301-a-number-s-groups-are-as-wide-as-cldr-s-pattern-says": /upgrade/intl/
+    "4-302-a-unit-is-written-in-the-locale-s-language": /upgrade/intl/
+    "4-303-a-currency-a-percentage-and-a-unit-are-written-in-compact-scientific-and-engineering-notation-too": /upgrade/intl/
+    "4-304-temporal-plainmonthday-prototype-with-finds-the-same-reference-date-as-from": /upgrade/intl/
+    "4-305-a-time-cancellation-or-memory-limit-stops-a-loop-of-slow-matches-or-native-callbacks-4894": /upgrade/limits/
+    "4-306-limitstatements-bounds-every-built-in-that-walks-an-iterator-or-a-set": /upgrade/limits/
+    "4-307-unwrapifpromise-and-the-pump-wait-for-a-callback-that-has-the-engine": "/guide/thread-safety/#waiting-while-a-callback-runs"
+    "4-308-limitexecutiontime-no-longer-counts-the-time-the-engine-waits": /upgrade/limits/
+    "4-309-compact-and-scientific-notation-are-the-locale-s-in-every-language": /upgrade/intl/
+    "4-31-a-module-graph-too-deep-to-link-raises-an-error-instead-of-ending-the-process-3401": /upgrade/async/
+    "4-310-a-currency-amount-is-written-with-the-locale-s-pattern-symbol-and-name": /upgrade/intl/
+    "4-311-console-is-not-enumerable-on-the-global-object": "/guide/web-apis/console-and-timers/#console"
+    "4-312-temporal-reads-calendar-fields-the-same-way-everywhere-and-refuses-the-dates-outside-its-limits": /upgrade/intl/
+    "4-313-intl-pluralrules-rounds-as-intl-numberformat-does-and-trailingzerodisplay-works": /upgrade/intl/
+    "4-314-intl-numberformat-rounds-a-number-by-its-decimal-digits": /upgrade/intl/
+    "4-315-intl-displaynames-answers-in-the-locale-s-language": /upgrade/intl/
+    "4-316-names-conversions-and-errors-of-more-built-ins-are-the-specification-s": /upgrade/language/
+    "4-317-a-range-of-numbers-is-written-as-in-browsers": /upgrade/intl/
+    "4-318-a-parameter-list-with-an-initializer-or-a-computed-key-does-not-see-the-body-s-declarations": /upgrade/language/
+    "4-32-a-host-operator-that-throws-reports-what-it-threw-3408": /upgrade/clr/
+    "4-33-an-overload-the-argument-cannot-bind-to-is-no-longer-selected-3407": /upgrade/clr/
+    "4-34-a-narrow-date-name-is-narrow-and-a-timestyle-day-period-is-the-locale-s-3398-3399": /upgrade/intl/
+    "4-35-intl-durationformat-formats-in-the-numbering-system-it-reports-3400": /upgrade/intl/
+    "4-37-a-host-collection-exposed-as-ilist-t-refuses-a-growing-generic-with-a-typeerror-3394": /upgrade/clr/
+    "4-38-one-list-of-calendars-and-icalendarprovider-owns-it-3404": /upgrade/intl/
+    "4-39-a-host-object-s-symbol-dispose-symbol-asyncdispose-and-tojson-belong-to-its-own-realm-3365": /upgrade/clr/
+    "4-4-clr-type-and-member-resolution-is-contained-3052": /upgrade/clr/
+    "4-40-an-index-on-a-host-collection-is-one-property-however-it-is-spelled-3384": /upgrade/clr/
+    "4-41-two-holes-in-the-freeze-closed-3360": /upgrade/setup/
+    "4-42-a-regex-built-at-run-time-is-bounded-by-the-configured-regextimeout-3431": /upgrade/limits/
+    "4-43-a-locale-s-own-numbering-system-is-what-every-intl-formatter-resolves-to-3418": /upgrade/intl/
+    "4-44-calendar-arithmetic-is-answered-by-whoever-answers-for-the-calendar-3403": /upgrade/intl/
+    "4-45-getownproperties-reports-what-the-key-enumerations-report-3461": /upgrade/host-objects/
+    "4-46-intl-writes-the-numbering-system-s-digits-in-the-parts-lane-and-only-in-the-number-3455-3456": /upgrade/intl/
+    "4-47-intl-datetimeformat-s-calendar-default-comes-from-the-cldr-provider-3457": /upgrade/intl/
+    "4-48-the-blocking-promise-drain-is-bounded-on-the-engine-s-clock-not-on-the-wall-clock-3406": "/guide/constraints/#test-with-a-clock-of-your-own"
+    "4-49-duration-prototype-round-reckons-in-the-calendar-its-relativeto-carries-3450": /upgrade/intl/
+    "4-5-the-stack-overflow-guard-is-enabled-by-default-3057": /upgrade/limits/
+    "4-50-a-date-past-a-lunisolar-calendar-s-table-is-still-reckoned-in-that-calendar-3451": /upgrade/intl/
+    "4-54-parsing-a-temporal-or-intl-string-cannot-fail-because-the-machine-was-busy-3485": /upgrade/intl/
+    "4-55-an-index-a-wrapped-collection-does-not-have-does-not-exist-in-every-lane-3423": /upgrade/clr/
+    "4-56-an-index-outside-a-wrapped-collection-is-refused-not-handed-to-the-collection-3422": /upgrade/clr/
+    "4-57-a-collection-exposed-as-ilist-t-or-ireadonlylist-t-gets-the-wrapper-that-contract-names-3421": /upgrade/clr/
+    "4-58-a-worker-s-time-budgets-are-measured-on-the-worker-s-own-clock-3481": "/guide/web-apis/workers/#write-a-provider"
+    "4-59-intl-numberformat-walks-one-pattern-for-both-lanes-non-finite-values-included-3465": /upgrade/intl/
+    "4-6-atomics-agent-suspension-is-disabled-by-default-3058": /upgrade/limits/
+    "4-60-intl-datetimeformat-formats-in-the-calendar-it-reports-3467": /upgrade/intl/
+    "4-61-intl-datetimeformat-writes-the-numbering-system-s-digits-and-leaves-the-pattern-s-punctuation-alone-3468": /upgrade/intl/
+    "4-62-a-datestyle-writes-the-locale-s-own-date-shape-and-formattoparts-splits-that-same-pattern-3469": /upgrade/intl/
+    "4-63-a-collapsed-number-range-is-collapsed-in-both-lanes-3466": /upgrade/intl/
+    "4-67-a-prepared-script-s-regexes-run-under-the-executing-engine-s-regextimeout-3442": /upgrade/limits/
+    "4-68-a-currency-s-fraction-digits-are-the-two-counts-it-was-given-in-both-lanes-3493": /upgrade/intl/
+    "4-69-formattoparts-and-formatrangetoparts-read-the-value-format-reads-3494": /upgrade/intl/
+    "4-7-concurrent-engine-use-is-rejected-3035": /upgrade/async/
+    "4-70-a-date-a-calendar-reports-fields-for-is-a-date-it-reckons-arithmetic-in-3483": /upgrade/intl/
+    "4-71-chinese-and-dangi-read-the-same-on-every-target-framework-3484": /upgrade/intl/
+    "4-72-a-yield-a-loop-comes-back-to-delegates-again-3505": /upgrade/language/
+    "4-73-a-species-constructor-is-handed-the-length-tolength-produced-3505": /upgrade/language/
+    "4-77-a-value-read-exactly-wears-the-pattern-a-number-of-that-size-wears-and-a-percent-s-digits-are-torawfixed-s-3498-3504": /upgrade/intl/
+    "4-78-the-significant-digit-options-are-read-in-every-lane-and-every-style-3499": /upgrade/intl/
+    "4-79-a-generator-suspended-inside-a-yield-keeps-its-place-in-the-statement-around-it-3509": /upgrade/language/
+    "4-8-memory-is-accounted-across-async-continuations-3036": /upgrade/limits/
+    "4-80-a-bulk-month-addition-in-a-lunisolar-calendar-can-be-interrupted-3511": /upgrade/limits/
+    "4-81-adding-months-in-chinese-or-dangi-counts-lunations-3511": /upgrade/intl/
+    "4-83-adding-months-in-hebrew-counts-the-metonic-cycle-3520": /upgrade/intl/
+    "4-84-a-javascript-function-converts-to-the-delegate-type-the-host-asked-for-3434": /upgrade/clr/
+    "4-85-a-member-of-a-host-type-carrying-an-indexer-reads-the-same-whichever-engine-asked-first-3436": /upgrade/clr/
+    "4-86-two-engines-configured-differently-no-longer-decide-each-other-s-operator-overloads-3424": /upgrade/clr/
+    "4-87-a-persian-year-the-net-table-stops-inside-is-measured-by-the-calendar-3523": /upgrade/intl/
+    "4-88-intl-numberformat-computes-its-digits-in-one-place-notations-included-3517": /upgrade/intl/
+    "4-89-a-whole-number-literal-holds-the-same-double-on-every-target-framework-3530": /upgrade/language/
+    "4-9-script-visible-error-text-is-redacted-3051": /upgrade/errors/
+    "4-90-parsefloat-number-and-json-parse-read-the-same-double-on-every-target-framework-3532": /upgrade/language/
+    "4-91-a-literal-carrying-a-fraction-or-an-exponent-holds-the-same-double-on-every-target-framework-3533": /upgrade/language/
+    "4-92-parseint-returns-the-number-nearest-the-digits-it-read-3534": /upgrade/language/
+    "4-93-a-hexadecimal-octal-or-binary-literal-wider-than-64-bits-holds-the-nearest-number-3536": /upgrade/language/
+    "4-94-one-definition-of-white-space-and-u-0085-is-not-in-it-3539": /upgrade/language/
+    "4-95-a-trailing-u-0000-pads-neither-a-number-string-nor-an-array-index-3541": /upgrade/language/
+    "4-96-bigint-reads-the-leading-that-stringintegerliteral-signs-3540": /upgrade/language/
+    "4-97-a-member-filter-that-hides-an-indexer-hides-a-wrapped-collection-s-elements-3558": /upgrade/clr/
+    "4-98-a-split-survives-a-constraint-that-runs-script-3565": /upgrade/limits/
+    "4-99-an-operator-overload-is-chosen-by-the-arguments-in-hand-3567": /upgrade/clr/
+    "4-breaking-without-a-signature-change": /upgrade/
+    "5-1-source-generated-clr-interop": "/guide/clr-interop/#replace-reflection-with-generated-code"
+    "5-10-fetch-can-behave-as-a-document-s-fetch-3617": "/guide/web-apis/fetch-and-networking/#set-the-headers-and-cookies-of-requests"
+    "5-11-a-debugger-can-evaluate-in-any-call-frame-3622": /guide/debugging/
+    "5-12-a-debugger-can-stop-where-an-exception-is-thrown-3623": /guide/debugging/
+    "5-13-xmlhttprequest-opt-in-and-without-a-network-grant-of-its-own-3626": "/guide/web-apis/fetch-and-networking/#other-transports"
+    "5-14-a-console-sink-can-ask-where-each-message-was-logged-from-3635": "/guide/web-apis/console-and-timers/#console"
+    "5-15-a-described-function-can-carry-its-source-instead-of-a-label-3635": "/guide/debugging/#describe-a-value"
+    "5-16-enginetargetoptions-url-accepts-a-path-and-publishes-a-url-3640": /packages/jint-devtools/hosting/
+    "5-17-a-frame-a-profile-frame-and-a-coverage-source-name-the-program-they-belong-to-3632": "/guide/debugging/#find-the-script-of-a-function"
+    "5-18-a-sampled-profile-is-readable-not-only-writable-3630": "/guide/profiling/#sampling-profiler"
+    "5-19-a-debugger-can-stop-on-caught-exceptions-and-decline-a-pause-without-cancelling-a-step-3631": /guide/debugging/
+    "5-2-changing-one-locale-datum-is-one-override-3335": "/guide/internationalization/#replace-locale-data"
+    "5-20-a-script-can-watch-the-performance-timeline-as-it-fills-3660": "/guide/web-apis/crypto-and-performance/#performance-timeline"
+    "5-21-a-blob-can-be-read-through-the-file-api-s-reader-3660": "/guide/web-apis/encoding-files-and-streams/#encoding-and-file-objects"
+    "5-22-a-blob-has-a-url-and-fetching-one-reaches-no-network-3660": "/guide/web-apis/encoding-files-and-streams/#encoding-and-file-objects"
+    "5-23-addeventlistener-implements-dom-s-default-passive-value-3692": "/guide/web-apis/events-and-messaging/#events"
+    "5-24-a-dispatch-maintains-dom-s-current-event-for-a-window-global-3687": "/guide/web-apis/events-and-messaging/#events"
+    "5-25-an-event-s-initialized-flag-is-real-3686": "/guide/web-apis/events-and-messaging/#events"
+    "5-26-four-packages-of-their-own-outside-the-engine-s-contract-3575": /packages/jint-browser/
+    "5-27-a-host-can-list-the-global-lexical-bindings-3610": "/guide/execution/#invoke-functions"
+    "5-28-a-function-value-names-the-program-it-was-parsed-in-3666": "/guide/debugging/#find-the-script-of-a-function"
+    "5-29-an-observed-response-says-when-its-hop-went-out-and-when-its-headers-came-back-3701": "/guide/web-apis/fetch-and-networking/#watch-and-change-requests"
+    "5-3-host-objects-one-hook-set-for-named-properties-3338": "/guide/advanced-hosting/#let-scripts-write-to-your-object"
+    "5-30-a-host-can-ask-whether-an-engine-is-disposed-and-be-told-when-it-is-going-3684": "/guide/creating-an-engine/#engine-lifetime"
+    "5-31-a-shaped-prototype-can-carry-symbol-keyed-members-3636": "/guide/advanced-hosting/#imitate-objects-of-a-browser"
+    "5-32-a-host-can-prepare-an-existing-acornima-syntax-tree-2124": "/guide/execution/#prepare-repeated-code"
+    "5-33-a-host-can-run-a-bounded-callback-in-one-of-its-realms-3917": "/guide/advanced-hosting/#imitate-objects-of-a-browser"
+    "5-34-a-fetch-observer-can-read-the-body-of-the-response-it-is-answering-3828": "/guide/web-apis/fetch-and-networking/#watch-and-change-requests"
+    "5-35-a-collection-can-read-its-inherited-length-without-invoking-the-accessor-3947": "/guide/advanced-hosting/#imitate-objects-of-a-browser"
+    "5-36-a-page-can-be-a-touch-device-and-be-tapped-4003": "/packages/jint-browser/input-and-forms/#tap-and-emulate-a-phone"
+    "5-37-several-engines-can-share-one-lock-space-navigator-locks": /guide/web-apis/locks/
+    "5-38-reading-a-buffer-view-s-length-tracking-mode": /guide/values/
+    "5-39-retiring-an-engine": "/guide/creating-an-engine/#engine-lifetime"
+    "5-4-every-error-constructor-is-reachable-from-host-code-3337": "/guide/errors/#throw-a-javascript-error-from-host-code"
+    "5-40-plain-engine-indexeddb-storage-has-a-configurable-quota": /guide/web-apis/indexeddb/
+    "5-41-browser-http-response-caching": "/packages/jint-browser/network-and-storage/#http-caching"
+    "5-42-a-host-regex-can-be-read-as-ecmascript": "/guide/clr-interop/#regular-expressions"
+    "5-5-a-host-function-is-a-class-you-can-derive-3345": "/guide/advanced-hosting/#write-a-function-as-a-class"
+    "5-6-host-contract-verification-also-checks-thread-affinity-3332": "/guide/thread-safety/#values-and-construction"
+    "5-7-a-host-can-read-back-the-configuration-of-an-engine-it-was-handed-3360": "/guide/creating-an-engine/#read-the-options-of-an-engine"
+    "5-8-a-host-thread-can-hand-the-engine-work-and-read-back-the-source-a-program-was-parsed-from-3587": "/guide/thread-safety/#queuing-from-another-thread"
+    "5-9-a-debugger-can-ask-where-the-engine-will-stop-3614": "/guide/debugging/#set-a-breakpoint-on-a-line"
+    "5-new-in-v5": /guide/
+    "6-1-what-works-natively": "/reference/native-aot/#jint"
+    "6-2-the-one-thing-that-does-not-a-generic-instantiation-over-a-value-type": "/reference/native-aot/#jint"
+    "6-3-apis-that-now-warn": /upgrade/setup/
+    "6-4-what-you-owe-your-own-project": "/reference/native-aot/#keep-your-types"
+    "6-5-the-aot-safe-subset": "/reference/native-aot/#jint"
+    "6-6-what-handing-jint-a-type-preserves-3396": "/reference/native-aot/#keep-your-types"
+    "6-7-the-annotation-contract-is-measured-3479": "/reference/native-aot/#keep-your-types"
+    "6-8-reflection-free-managed-trimming-4371": "/reference/native-aot/#remove-reflection"
+    "6-aot-and-trimming": /reference/native-aot/
+    "_1-target-frameworks": /upgrade/
+    "_2-1-sealed-types": /upgrade/setup/
+    "_2-2-the-declared-non-contracts-now-say-so-to-the-compiler": /upgrade/errors/
+    "_2-3-unwrapifpromise-honours-the-configured-promise-timeout": /upgrade/async/
+    "_2-4-the-four-spellings-of-as-are-gone": /upgrade/values/
+    "_2-5-arguments-skip-no-longer-shadows-linq-s-skip": /upgrade/values/
+    "_2-6-a-json-serializer-s-limits-are-its-own-not-an-argument-to-every-call": "/guide/values/#clr-conversion"
+    "_2-7-getownproperties-is-derived-not-overridden-3461": /upgrade/host-objects/
+    "_2-8-jint-browser-playwright-is-gone-drive-the-page-over-cdp-instead": /packages/jint-browser-tool/serve-cdp/
+    "_2-removed-api": /upgrade/names/
+    "_3-1-the-string-overloads-of-engine-call-and-engine-construct-are-gone-3309": /upgrade/setup/
+    "_3-10-arraylikeobject-seals-the-three-members-a-named-getter-used-to-override-3338": /upgrade/host-objects/
+    "_3-11-the-two-converters-are-abstract-classes-and-a-registration-says-what-it-converts-3346": /upgrade/clr/
+    "_3-12-the-five-members-that-took-a-realm-take-an-engine-or-are-gone-3345": /upgrade/values/
+    "_3-13-engine-advanced-is-split-by-concern-3351": /upgrade/setup/
+    "_3-14-jsvalue-s-vocabulary-is-on-jsvalue-and-jsvalueextensions-moved-to-jint-native-3353": /upgrade/values/
+    "_3-15-the-module-record-is-modulerecord-and-module-is-acornima-s-ast-node-alone-3311": /upgrade/async/
+    "_3-16-untrustedcodelimits-and-resultlimits-are-named-properties-and-a-preset-is-something-you-adjust-3459": /guide/untrusted-code/
+    "_3-17-the-two-raw-write-helpers-say-what-they-do-3461": /upgrade/host-objects/
+    "_3-18-javascriptexception-location-returns-the-location-by-value-3549": /upgrade/errors/
+    "_3-2-evaluate-and-execute-are-one-overload-each-plus-the-prepared-form-3309": /upgrade/setup/
+    "_3-3-options-is-configured-through-its-properties-3310": /upgrade/setup/
+    "_3-4-the-surviving-extension-methods-have-one-verb-per-intent-3310": /upgrade/names/
+    "_3-5-a-reference-resolver-and-its-interests-are-one-registration-3310": /upgrade/clr/
+    "_3-6-options-json-is-read-only-like-every-other-group-3310": /upgrade/setup/
+    "_3-7-shadowrealm-setvalue-is-engine-setvalue-mirrored-3321": /upgrade/setup/
+    "_3-8-the-option-registries-are-optionslist-t-3327": /upgrade/setup/
+    "_3-9-manualpromise-settles-with-a-clr-value-3329": /upgrade/async/
+    "_3-renamed-and-reshaped-api": /upgrade/names/
+    "_4-1-changed-defaults-at-a-glance": "/upgrade/#4-decide-about-the-new-defaults"
+    "_4-10-async-entries-have-one-deterministic-failure-channel-3252": /upgrade/async/
+    "_4-100-addextensionmethods-from-a-configure-callback-reaches-the-engine-3568": /upgrade/setup/
+    "_4-101-a-number-outside-a-parameter-s-range-no-longer-selects-that-parameter-3577": /upgrade/clr/
+    "_4-102-a-calendar-counting-gregorian-months-writes-their-names-3574": /upgrade/intl/
+    "_4-103-a-u-extension-carrying-more-than-one-key-is-read-whole-3573": /upgrade/intl/
+    "_4-104-what-a-configure-callback-writes-to-the-options-is-what-the-engine-gets-3583": /upgrade/setup/
+    "_4-105-a-configure-callback-cannot-run-script-and-says-so-3581": /upgrade/setup/
+    "_4-106-foruntrustedcode-from-a-configure-callback-is-refused-not-half-applied-3582": /guide/untrusted-code/
+    "_4-107-a-datestyle-writes-only-the-fields-a-year-month-or-a-month-day-has-3590": /upgrade/intl/
+    "_4-108-a-frame-the-engine-was-entered-at-is-named-and-a-timer-callback-has-one-3635": /upgrade/errors/
+    "_4-109-a-request-built-from-another-request-consumes-it-3618": /guide/web-apis/fetch-and-networking/
+    "_4-11-array-like-length-above-2-32\u22121-3248": /upgrade/language/
+    "_4-110-a-module-a-host-loader-supplied-honours-retainfunctionsourcetext-3588": /upgrade/async/
+    "_4-111-a-coverage-source-is-one-parse-not-one-name-3632": /guide/code-coverage/
+    "_4-112-exceptionthrown-fires-once-per-throw-not-once-per-frame-it-unwinds-through-3624": /upgrade/errors/
+    "_4-113-an-event-listener-has-a-call-stack-frame-of-its-own-3644": /upgrade/errors/
+    "_4-114-bindfunction-is-a-function-3645": /upgrade/values/
+    "_4-115-performance-is-an-eventtarget-and-asking-for-it-brings-the-events-3660": "/guide/web-apis/crypto-and-performance/#performance-timeline"
+    "_4-116-the-file-api-brings-the-event-interfaces-with-it-3660": "/guide/web-apis/encoding-files-and-streams/#encoding-and-file-objects"
+    "_4-117-foruntrustedcode-keeps-the-cancellation-token-the-host-registered-3575": /guide/untrusted-code/
+    "_4-118-initevent-and-initcustomevent-require-a-type-3686": "/guide/web-apis/events-and-messaging/#events"
+    "_4-119-a-fetchobserver-is-told-which-requests-are-xmlhttprequests-and-sees-their-bodies-3575": "/guide/web-apis/fetch-and-networking/#watch-and-change-requests"
+    "_4-12-a-limit-that-cannot-be-reached-is-not-a-limit-3310": /upgrade/limits/
+    "_4-120-an-event-dispatch-a-host-starts-runs-the-microtask-checkpoint-between-listeners-3668": "/guide/web-apis/events-and-messaging/#events"
+    "_4-121-stepping-crosses-an-implicit-derived-constructor-instead-of-stopping-inside-it-3616": /upgrade/errors/
+    "_4-122-an-unhandled-rejection-is-reported-at-the-microtask-checkpoint-not-where-it-was-rejected-3711": /upgrade/async/
+    "_4-123-an-error-is-rendered-without-running-its-name-or-message-accessor-3598": "/guide/web-apis/console-and-timers/#console"
+    "_4-124-an-array-parameter-is-chosen-by-the-elements-it-holds-and-a-failing-element-declines-3754": /upgrade/clr/
+    "_4-125-every-request-the-engine-makes-carries-a-user-agent-3720": "/guide/web-apis/fetch-and-networking/#set-the-headers-and-cookies-of-requests"
+    "_4-126-a-fetchobserver-sees-an-eventsource-stream-3621": "/guide/web-apis/fetch-and-networking/#watch-and-change-requests"
+    "_4-127-navigator-useragent-is-the-host-s-to-name-3655": "/guide/web-apis/fetch-and-networking/#set-the-headers-and-cookies-of-requests"
+    "_4-128-a-fetchobserver-can-answer-a-response-not-only-watch-one-3701": "/guide/web-apis/fetch-and-networking/#watch-and-change-requests"
+    "_4-129-a-host-can-watch-a-websocket-s-handshakes-3701": "/guide/web-apis/fetch-and-networking/#watch-and-change-requests"
+    "_4-13-new-limits-all-defaulting-to-unlimited": "/guide/modules/#limit-a-module-graph"
+    "_4-130-eventsource-resolves-a-relative-url-against-baseurl-3701": /guide/web-apis/fetch-and-networking/
+    "_4-131-browser-task-budgets-no-longer-cover-an-entire-queue-drain": /packages/jint-browser/budgets/
+    "_4-132-a-fetchobserver-can-answer-an-authentication-challenge-3828": "/guide/web-apis/fetch-and-networking/#watch-and-change-requests"
+    "_4-133-a-host-array-like-can-put-length-on-its-prototype-3813": "/guide/advanced-hosting/#imitate-objects-of-a-browser"
+    "_4-134-lazy-web-api-globals-keep-their-owning-realm-3916": /guide/web-apis/
+    "_4-135-realm-construction-restores-the-caller-after-failure-or-nesting-3917": /upgrade/host-objects/
+    "_4-136-host-array-likes-can-use-webidl-assignment-semantics-3929": "/guide/advanced-hosting/#imitate-objects-of-a-browser"
+    "_4-137-an-await-or-yield-inside-an-optional-chain-or-a-computed-member-access-no-longer-replays-the-body-4086": /upgrade/async/
+    "_4-138-intl-locale-prototype-getweekinfo-reads-the-region-the-specification-picks-4159": /upgrade/intl/
+    "_4-139-intl-locale-s-hour-cycles-and-calendars-read-cldr-48-2-for-the-region-the-specification-picks-4159": /upgrade/intl/
+    "_4-14-engine-constraints-find-t-matches-derived-constraints-3309": /upgrade/limits/
+    "_4-140-a-throw-no-longer-reads-message-and-javascriptexception-message-runs-no-script-4186": /upgrade/errors/
+    "_4-141-intl-datetimeformat-defaults-to-the-hour-cycle-cldr-prefers-for-the-locale-s-region-4179": /upgrade/intl/
+    "_4-142-intl-datetimeformat-writes-a-component-bag-with-the-locale-s-cldr-pattern-and-names-4158": /upgrade/intl/
+    "_4-143-intl-datetimeformat-s-formatrange-writes-a-component-bag-with-the-locale-s-cldr-interval-patterns-4158": /upgrade/intl/
+    "_4-144-intl-datetimeformat-writes-datestyle-and-timestyle-with-the-locale-s-cldr-patterns-4158": /upgrade/intl/
+    "_4-145-icldrprovider-answers-the-hour-cycles-and-calendars-intl-locale-lists-4178": /upgrade/intl/
+    "_4-146-enabling-indexeddb-selects-task-and-microtask-lanes-immediately": /guide/web-apis/indexeddb/
+    "_4-147-indexeddb-listener-failures-preserve-unrelated-connections": "/guide/web-apis/indexeddb/#requests-transactions-and-values"
+    "_4-148-fetch-and-xhr-add-resource-timing-when-performance-is-enabled-4207": "/guide/web-apis/crypto-and-performance/#performance-timeline"
+    "_4-149-browser-xml-parsing-observes-the-page-turn-s-time-and-allocation-budgets": /packages/jint-browser/budgets/
+    "_4-15-objectinstance-extensible-is-no-longer-virtual-3322": /upgrade/host-objects/
+    "_4-150-browser-contexts-have-an-aggregate-storage-quota-4207": "/packages/jint-browser/network-and-storage/#storage-limits"
+    "_4-151-an-async-entry-s-cancellationtoken-stops-the-script-not-only-the-wait": /upgrade/async/
+    "_4-152-intl-datetimeformat-writes-the-flexible-day-period-from-cldr-in-every-locale-4205": /upgrade/intl/
+    "_4-153-intl-datetimeformat-writes-a-datestyle-timestyle-range-with-cldr-s-interval-patterns-and-keeps-the-thin-spaces-around-a-range-s-dash-4247": /upgrade/intl/
+    "_4-154-intl-datetimeformat-writes-the-other-calendars-with-their-own-cldr-patterns-months-and-eras-4204": /upgrade/intl/
+    "_4-155-an-await-or-yield-on-the-right-hand-side-of-a-destructuring-assignment-no-longer-replays-the-body-4273": /upgrade/async/
+    "_4-156-fetch-and-xmlhttprequest-answer-a-data-url-4270": /guide/web-apis/fetch-and-networking/
+    "_4-157-a-string-stays-the-string-it-was-when-script-appends-to-where-it-came-from-4259": /upgrade/values/
+    "_4-158-eventsource-answers-a-data-url-4283": "/guide/web-apis/fetch-and-networking/#other-transports"
+    "_4-159-xmlhttprequest-s-text-response-honours-a-byte-order-mark-4282": /guide/web-apis/fetch-and-networking/
+    "_4-16-options-is-configuration-until-an-engine-reads-it-and-frozen-afterwards-3327": /upgrade/setup/
+    "_4-160-xmlhttprequest-s-final-encoding-html-documents-and-documentparser-follow-the-standard-4295": "/guide/web-apis/fetch-and-networking/#other-transports"
+    "_4-161-every-regular-expression-runs-on-one-ecmascript-engine": /upgrade/language/
+    "_4-162-eventsource-answers-a-blob-url-4299": "/guide/web-apis/fetch-and-networking/#other-transports"
+    "_4-163-a-compound-assignment-to-a-variable-keeps-the-value-it-read-when-its-right-hand-side-suspends-4268": /upgrade/async/
+    "_4-164-devtools-honours-url-scoped-network-conditions-so-puppeteersharp-s-blocklist-and-allowlist-reach-a-page-s-own-requests-4297": "/packages/jint-browser/devtools/#block-and-intercept-requests"
+    "_4-165-devtools-reads-network-setblockedurls-as-chrome-reads-it-urlpattern-entries-first-then-unanchored-globs-4307": "/packages/jint-browser/devtools/#block-and-intercept-requests"
+    "_4-166-a-generator-s-return-no-longer-finishes-the-expression-its-yield-is-in-4304": /upgrade/language/
+    "_4-167-devtools-matches-fetch-enable-s-urlpattern-as-chrome-does-backslash-escapes-and-no-fragment-4311": "/packages/jint-browser/devtools/#block-and-intercept-requests"
+    "_4-168-a-declaration-list-resumes-at-the-declarator-that-suspended-so-the-ones-before-it-run-once-4324": /upgrade/async/
+    "_4-169-a-destructuring-pattern-resumes-at-the-element-that-suspended-so-its-iterator-steps-once-4313": /upgrade/async/
+    "_4-17-jsonparser-parse-takes-the-engine-s-host-call-reservation-3330": /upgrade/async/
+    "_4-170-a-call-whose-argument-suspends-resumes-with-the-function-it-resolved-so-its-callee-runs-once-4314": /upgrade/async/
+    "_4-171-an-async-generator-s-return-value-awaits-value-at-the-yield-before-the-finally-blocks-run-4315": /upgrade/language/
+    "_4-172-devtools-fetch-enable-with-patterns-intercepts-nothing-and-a-request-s-url-is-reported-without-its-fragment-4319": "/packages/jint-browser/devtools/#block-and-intercept-requests"
+    "_4-173-an-async-generator-s-return-expr-awaits-expr-in-the-statement-before-the-finally-blocks-run-4332": /upgrade/language/
+    "_4-174-a-block-s-await-using-in-an-async-generator-suspends-the-generator-while-it-disposes-4355": /upgrade/language/
+    "_4-175-operator-chains-and-else-if-chains-no-longer-count-against-the-256-level-nesting-limit-4356": /upgrade/limits/
+    "_4-176-a-for-using-loop-disposes-its-header-s-resources-once-it-ends-and-throws-what-the-dispose-throws-4359": /upgrade/language/
+    "_4-177-await-reads-a-promise-s-constructor-so-a-subclass-s-promise-settles-two-microtasks-later-4361": /upgrade/async/
+    "_4-178-an-arrow-whose-whole-body-is-a-direct-eval-keeps-its-parameters-for-what-the-eval-creates-4366": /upgrade/language/
+    "_4-179-an-async-generator-s-yield-of-a-rejected-promise-throws-at-the-yield-4369": /upgrade/language/
+    "_4-18-a-host-constructor-is-now-a-function-3345": /upgrade/host-objects/
+    "_4-180-an-import-whose-options-suspend-evaluates-its-specifier-once-and-a-suspended-operand-starts-no-load-4335": /upgrade/async/
+    "_4-181-a-for-await-loop-left-by-a-throw-awaits-its-iterator-s-return-before-the-throw-moves-on-4354": /upgrade/language/
+    "_4-182-a-module-whose-only-await-is-an-await-using-is-evaluated-asynchronously-4367": /upgrade/async/
+    "_4-183-a-for-await-using-of-loop-in-an-async-generator-suspends-while-it-disposes-and-a-suspended-body-keeps-its-resource-4358": /upgrade/language/
+    "_4-184-a-class-whose-extends-clause-or-computed-key-suspends-resumes-where-it-suspended-4395": /upgrade/async/
+    "_4-185-a-brace-less-for-using-of-body-that-throws-disposes-its-resource-4393": /upgrade/language/
+    "_4-186-a-for-await-loop-left-by-an-async-generator-s-return-awaits-its-iterator-s-return-4391": /upgrade/language/
+    "_4-187-a-suspended-decorator-resumes-at-itself-and-an-await-in-a-class-s-own-decorator-is-top-level-4399": /upgrade/language/
+    "_4-188-a-for-await-loop-over-a-built-in-iterator-awaits-each-value-and-a-replaced-next-is-called-on-every-built-in-iterator-4392": /upgrade/language/
+    "_4-189-a-replaced-next-is-read-once-and-a-for-await-loop-left-early-disposes-a-clr-enumerator-4408": /upgrade/language/
+    "_4-19-an-array-prototype-generic-over-a-host-collection-with-no-index-answers-instead-of-throwing-3356": /upgrade/clr/
+    "_4-190-a-decorator-is-evaluated-where-the-decorators-spec-text-puts-it-and-called-with-its-receiver-4403": /upgrade/language/
+    "_4-191-dataview-prototype-bytelength-and-byteoffset-answer-0-for-an-out-of-bounds-view-instead-of-throwing-4411": /upgrade/language/
+    "_4-192-intl-locale-prototype-gettextinfo-direction-is-the-script-s-direction-and-can-be-undefined-4411": /upgrade/intl/
+    "_4-193-a-finally-block-runs-when-the-catch-parameter-s-binding-throws-4336": /upgrade/language/
+    "_4-194-decorators-are-applied-when-the-decorators-spec-text-applies-them-and-a-decorator-s-context-has-access-4413": /upgrade/language/
+    "_4-195-a-for-of-over-an-iterator-object-calls-its-symbol-iterator-and-next-and-iterating-a-string-calls-a-replaced-next-4405": /upgrade/language/
+    "_4-196-a-for-await-loop-and-array-fromasync-call-the-next-they-read-once-and-a-clr-enumerator-that-runs-out-is-disposed-4410": /upgrade/clr/
+    "_4-197-a-decorator-s-instance-addinitializer-callbacks-run-where-the-decorators-spec-text-puts-them-and-leave-no-undefined-property-4421": /upgrade/language/
+    "_4-198-closing-a-built-in-iterator-calls-a-return-the-script-added-4406": /upgrade/language/
+    "_4-199-spread-and-array-destructuring-call-a-replaced-next-on-the-array-iterator-prototype-4418": /upgrade/language/
+    "_4-2-projected-clr-writes-are-disabled-by-default-3054": /upgrade/clr/
+    "_4-20-asarray-and-isarray-are-the-same-question-3353": /upgrade/values/
+    "_4-200-yield-calls-the-next-it-read-once-4424": /upgrade/language/
+    "_4-201-returning-from-a-generator-suspended-in-yield-disposes-a-clr-collection-s-enumerator-4429": /upgrade/clr/
+    "_4-202-the-async-iterator-helpers-call-the-next-they-read-once-4419": /upgrade/language/
+    "_4-203-intl-durationformat-shows-a-unit-by-default-where-the-spec-says-always-4434": /upgrade/intl/
+    "_4-204-iterator-prototype-has-no-next-and-a-segments-iterator-has-a-prototype-of-its-own-4407": /upgrade/language/
+    "_4-205-spread-and-array-destructuring-read-an-array-s-symbol-iterator-once-4426": /upgrade/language/
+    "_4-206-intl-listformat-iterates-its-argument-as-the-spec-says-and-calls-the-next-it-read-once-4438": /upgrade/intl/
+    "_4-209-array-destructuring-calls-a-symbol-iterator-the-script-gave-a-wrapped-clr-collection-4427": /upgrade/clr/
+    "_4-21-webapi-enable-s-callback-configures-one-engine-not-every-engine-3359": /guide/web-apis/enabling/
+    "_4-210-the-web-apis-read-symbol-iterator-once-to-tell-a-sequence-from-the-alternative-and-headers-refuses-a-non-callable-one-4449": /guide/web-apis/
+    "_4-211-a-thrown-primitive-s-stack-trace-has-every-frame-it-was-thrown-through-4461": /upgrade/errors/
+    "_4-212-iana-link-names-resolve-without-system-aliases-and-use-their-target-s-metazone-4479": /upgrade/intl/
+    "_4-213-a-template-literal-with-a-long-substitution-returns-a-deferred-string-4460": /upgrade/values/
+    "_4-214-a-yield-whose-delegation-ended-by-a-throw-starts-again-and-throw-disposes-a-clr-collection-s-enumerator-4440": /upgrade/language/
+    "_4-215-asynciterator-prototype-flatmap-awaits-a-sync-iterable-s-values-asynciterator-from-takes-a-string-and-a-failed-step-leaves-the-source-open-4439": /upgrade/language/
+    "_4-216-a-wrapped-clr-collection-deletes-a-configurable-property-the-script-defined-on-it-4457": /upgrade/clr/
+    "_4-217-promise-all-promise-allsettled-and-other-built-ins-refuse-an-array-past-maxarraysize-4493": /upgrade/limits/
+    "_4-218-for-await-throws-when-a-step-settles-to-something-other-than-an-object-4489": /upgrade/language/
+    "_4-219-an-async-generator-keeps-its-place-in-the-statements-around-a-for-await-4504": /upgrade/language/
+    "_4-22-intl-reads-the-cldr-provider-for-currency-symbols-and-week-info-3336": /upgrade/intl/
+    "_4-220-a-web-api-that-fails-to-convert-an-element-of-a-sequence-closes-the-iterator-4431": /guide/web-apis/
+    "_4-221-argument-lists-built-from-a-spread-or-an-array-like-refuse-more-elements-than-maxarraysize-4505": /upgrade/limits/
+    "_4-222-an-index-on-a-wrapped-jobject-is-one-more-of-its-keys-4501": /upgrade/clr/
+    "_4-223-a-wrapped-clr-object-lists-the-properties-the-script-defined-on-it-4503": /upgrade/clr/
+    "_4-224-yield-in-an-async-generator-awaits-the-delegate-s-return-before-throw-fails-4498": /upgrade/language/
+    "_4-225-jint-browser-iterates-attributefilter-and-threshold-and-refuses-a-string-where-it-wants-a-sequence-4492": /packages/jint-browser/supported-features/
+    "_4-226-the-async-iterator-helpers-await-what-the-source-s-return-answers-when-they-close-it-4500": /upgrade/language/
+    "_4-227-the-suppressederror-that-disposal-builds-has-no-own-message-and-belongs-to-the-realm-of-the-code-disposing-4494": /upgrade/errors/
+    "_4-228-a-built-in-iterator-s-next-steps-only-an-iterator-of-its-own-kind-4451": /upgrade/language/
+    "_4-229-new-notification-converts-each-entry-of-actions-as-a-notificationaction-4516": /packages/jint-browser/supported-features/
+    "_4-23-a-value-registered-on-a-shadowrealm-belongs-to-that-realm-3325": /upgrade/setup/
+    "_4-230-a-wrapped-dictionary-keeps-a-name-it-cannot-hold-as-a-key-on-the-wrapper-and-a-read-only-one-refuses-a-write-4518": /upgrade/clr/
+    "_4-232-an-execution-constraint-that-trips-inside-an-iterator-s-return-ends-the-run-while-a-throw-is-closing-the-iterator-4547": /upgrade/limits/
+    "_4-233-an-elision-in-an-array-pattern-steps-the-iterator-without-reading-value-4556": /upgrade/language/
+    "_4-234-iterator-prototype-drop-skips-its-first-limit-elements-without-reading-value-4558": /upgrade/language/
+    "_4-235-a-parameter-s-array-pattern-over-an-array-reads-only-the-elements-it-steps-to-4559": /upgrade/language/
+    "_4-236-a-declaration-s-or-an-assignment-s-array-pattern-over-an-array-reads-only-the-elements-it-steps-to-4564": /upgrade/language/
+    "_4-237-a-hole-in-an-array-is-read-through-an-exotic-prototype-s-own-get-4566": /upgrade/language/
+    "_4-238-a-cdp-evaluation-stopped-by-an-execution-limit-is-a-thrown-error-naming-it-and-jint-browser-serve-allows-two-minutes-per-task-4619": "/packages/jint-devtools/debugging/#when-a-limit-stops-a-script"
+    "_4-239-a-wrapped-clr-object-lists-its-reflected-members-in-declaration-order-on-net-framework-too-4638": /upgrade/clr/
+    "_4-24-shadowrealm-importvalue-takes-the-engine-s-host-call-reservation-3324": /upgrade/async/
+    "_4-240-tosorted-toreversed-with-sort-array-from-and-the-toarray-helpers-refuse-a-list-past-maxarraysize-4520": /upgrade/limits/
+    "_4-241-a-jobject-or-jarray-that-crosses-as-jtoken-is-the-object-it-is-as-itself-4524": /upgrade/clr/
+    "_4-242-an-ordereddictionary-int-tvalue-is-the-keyed-object-a-dictionary-int-tvalue-is-4527": /upgrade/clr/
+    "_4-243-a-wrapped-clr-object-lists-a-projection-once-the-script-redefines-it-or-the-object-stops-being-extensible-4528": /upgrade/clr/
+    "_4-244-a-wrapped-clr-object-keeps-a-projection-the-script-redefined-or-deleted-instead-of-making-it-again-from-the-clr-side-4678": /upgrade/clr/
+    "_4-245-a-wrapped-dictionary-s-entry-is-a-data-property-writable-and-configurable-where-the-host-allows-it-to-change-4679": /upgrade/clr/
+    "_4-246-array-fromasync-hands-its-mapper-the-iterator-s-value-as-it-is-and-awaits-the-source-s-return-when-it-closes-it-4526": /upgrade/language/
+    "_4-247-a-list-typed-object-is-the-list-it-is-as-itself-and-a-jsonnode-member-is-one-wrapper": /upgrade/clr/
+    "_4-248-on-net-framework-and-netstandard-a-system-text-json-jsonvalue-crosses-as-the-primitive-it-holds-4681": /upgrade/clr/
+    "_4-249-a-wrapped-clr-object-s-member-deleted-once-it-is-non-extensible-stays-deleted-and-a-non-extensible-view-or-dictionary-lists-its-members-4682": /upgrade/clr/
+    "_4-25-a-host-issued-jsonparser-parse-is-one-run-with-its-own-budget-3342": /upgrade/values/
+    "_4-250-intl-segmenter-finds-words-by-the-unicode-word-boundary-rules-4683": /upgrade/intl/
+    "_4-251-a-string-iterates-by-code-point-not-by-grapheme-cluster-4228": /upgrade/language/
+    "_4-252-intl-segmenter-finds-grapheme-clusters-by-the-unicode-rules-the-same-on-every-target-framework": /upgrade/intl/
+    "_4-253-a-chinese-or-dangi-narrow-weekday-is-cldr-s-and-defaultcldrprovider-narrows-a-name-to-its-first-grapheme-cluster": /upgrade/intl/
+    "_4-254-with-operator-overloading-on-a-bigint-a-string-or-a-date-keeps-its-own-operators-4737": /upgrade/clr/
+    "_4-255-a-projected-system-type-no-longer-exposes-its-reflection-invocation-members-unless-system-reflection-is-enabled": /upgrade/clr/
+    "_4-256-a-projected-object-no-longer-resolves-the-nested-types-of-its-class-and-a-type-reference-inside-an-array-or-object-crosses-as-a-function": /upgrade/clr/
+    "_4-257-normalize-localecompare-and-intl-collator-accept-a-lone-surrogate-and-a-lithuanian-upper-casing-keeps-a-leading-dot-above": /upgrade/language/
+    "_4-258-a-jint-browser-page-can-no-longer-set-a-forbidden-request-header-or-read-a-set-cookie-4751": "/packages/jint-browser/network-and-storage/#requests-to-other-origins"
+    "_4-259-a-jint-browser-page-s-cross-origin-fetch-xmlhttprequest-and-eventsource-follow-cors-4753": "/packages/jint-browser/network-and-storage/#requests-to-other-origins"
+    "_4-26-a-deep-recursion-no-longer-refuses-the-host-that-started-it-3343": /upgrade/limits/
+    "_4-260-the-devtools-endpoint-refuses-a-request-a-web-page-sent-a-foreign-host-an-unlisted-origin-or-json-new-without-put-4752": "/packages/jint-devtools/security/#which-requests-are-refused"
+    "_4-261-a-reflection-value-is-refused-with-a-catchable-typeerror-and-the-runtime-handles-count-as-reflection-4754": /upgrade/clr/
+    "_4-263-find-findindex-findlast-findlastindex-tolocalestring-and-tosorted-read-every-index-with-get-alone-and-tosorted-reads-length-once-4779": /upgrade/language/
+    "_4-264-an-intl-constructor-reads-locales-before-options-and-date-prototype-tolocale-string-leaves-options-to-createdatetimeformat-4778": /upgrade/intl/
+    "_4-265-arraybuffer-options-through-a-proxy-object-getownpropertynames-getownpropertysymbols-on-a-proxy-and-a-typed-array-the-order-of-a-regexp-s-and-an-iterator-result-s-keys-proxy-revocable-s-keys-and-bigint-object-4793-4796-4799-4800-4801": /upgrade/language/
+    "_4-268-key-in-array-a-descriptor-s-get-and-set-array-fromasync-reflect-set-sharedarraybuffer-prototype-grow-and-unshift-run-their-steps-in-the-specified-order-4815-4816-4817-4818-4819-4820": /upgrade/language/
+    "_4-269-a-throw-no-longer-reads-stack-so-no-proxy-trap-or-stack-getter-runs-4813": /upgrade/errors/
+    "_4-27-a-long-returns-a-deferred-string-3350": /upgrade/values/
+    "_4-270-an-array-pattern-asks-the-value-it-destructures-for-symbol-iterator-first-and-never-for-length-before-it-4814": /upgrade/language/
+    "_4-271-temporal-now-answers-in-the-zone-the-engine-was-given-not-the-machine-s-4857": /upgrade/intl/
+    "_4-272-two-time-zones-are-equal-when-they-share-a-primary-identifier-and-a-link-resolves-only-within-its-country": /upgrade/intl/
+    "_4-273-on-windows-a-windows-zone-is-named-by-its-city-fle-standard-time-is-europe-helsinki-not-eet": /upgrade/intl/
+    "_4-274-an-intl-datetimeformat-given-no-timezone-formats-in-and-reports-the-engine-s-zone": /upgrade/intl/
+    "_4-275-intl-datetimeformat-converts-a-named-timezone-through-the-engine-s-time-zone-provider": /upgrade/intl/
+    "_4-276-intl-supportedvaluesof-timezone-lists-every-available-primary-identifier": /upgrade/intl/
+    "_4-277-intl-datetimeformat-names-a-zone-s-standard-or-summer-time-by-the-instant-it-formats": /upgrade/intl/
+    "_4-278-the-default-time-zone-provider-finds-a-zone-s-transitions-from-its-offsets": /upgrade/intl/
+    "_4-279-a-zone-s-own-cldr-names-come-before-its-metazone-s-and-a-name-cldr-lacks-is-written-as-an-offset": /upgrade/intl/
+    "_4-28-a-read-only-host-collection-refuses-script-with-a-javascript-error-3382": /upgrade/clr/
+    "_4-280-timezonename-longoffset-and-shortoffset-write-the-zone-s-offset": /upgrade/intl/
+    "_4-281-time-zone-names-are-cldr-48-s-in-the-formatter-s-locale-looked-up-as-icu-looks-them-up": /upgrade/intl/
+    "_4-282-a-locale-s-own-numbering-system-is-its-formatters-default": /upgrade/intl/
+    "_4-283-eventsource-sends-the-configured-referer-as-fetch-and-xmlhttprequest-do-4893": "/guide/web-apis/fetch-and-networking/#set-the-headers-and-cookies-of-requests"
+    "_4-284-intl-pluralrules-selects-by-cldr-s-plural-rules-for-every-locale": /upgrade/intl/
+    "_4-285-a-number-s-separators-and-signs-are-cldr-s-for-its-numbering-system": /upgrade/intl/
+    "_4-286-intl-relativetimeformat-writes-cldr-s-patterns-in-every-locale": /upgrade/intl/
+    "_4-287-intl-negotiates-a-locale-against-the-cldr-locales-its-data-serves-not-net-s-cultures": /upgrade/intl/
+    "_4-288-intl-listformat-writes-cldr-s-list-patterns-in-every-locale": /upgrade/intl/
+    "_4-289-a-tag-s-aliases-are-cldr-48-s-applied-as-uts-35-applies-them": /upgrade/intl/
+    "_4-29-intl-reads-the-cldr-provider-for-date-names-and-numbering-system-digits-3354": /upgrade/intl/
+    "_4-290-number-prototype-tostring-radix-writes-the-fraction-digits-that-identify-the-number-not-up-to-50": /upgrade/language/
+    "_4-291-date-parse-answers-nan-for-a-date-whose-month-does-not-exist-instead-of-swapping-month-and-day": /upgrade/language/
+    "_4-292-intl-durationformat-groups-its-digits-decodeuri-refuses-overlong-utf-8-and-math-log10e-is-the-nearest-double": /upgrade/language/
+    "_4-293-intl-reads-numeric-strings-exactly-and-rounds-them-as-the-options-say": /upgrade/intl/
+    "_4-294-temporal-checks-its-strings-whole-and-islamic-is-not-one-of-its-calendars": /upgrade/intl/
+    "_4-295-an-array-that-is-not-extensible-gains-no-elements-from-push-unshift-splice-or-shift": /upgrade/language/
+    "_4-296-intl-locale-prototype-getnumberingsystems-answers-for-the-locale-not-always-latn": /upgrade/intl/
+    "_4-297-smaller-corrections-from-test262": /upgrade/language/
+    "_4-298-a-four-digit-number-has-no-group-separator-in-the-locales-where-cldr-asks-for-more-digits": /upgrade/intl/
+    "_4-299-intl-durationformat-writes-one-text-from-format-and-formattoparts": /upgrade/intl/
+    "_4-3-clr-array-projection-defaults-to-isolated-copies-3056": /upgrade/clr/
+    "_4-30-a-calendar-icalendarprovider-claims-is-a-calendar-temporal-accepts-3355": "/guide/internationalization/#add-a-calendar"
+    "_4-300-on-windows-temporal-no-longer-accepts-asia-mumbai-which-is-not-a-time-zone-name": /upgrade/intl/
+    "_4-301-a-number-s-groups-are-as-wide-as-cldr-s-pattern-says": /upgrade/intl/
+    "_4-302-a-unit-is-written-in-the-locale-s-language": /upgrade/intl/
+    "_4-303-a-currency-a-percentage-and-a-unit-are-written-in-compact-scientific-and-engineering-notation-too": /upgrade/intl/
+    "_4-304-temporal-plainmonthday-prototype-with-finds-the-same-reference-date-as-from": /upgrade/intl/
+    "_4-305-a-time-cancellation-or-memory-limit-stops-a-loop-of-slow-matches-or-native-callbacks-4894": /upgrade/limits/
+    "_4-306-limitstatements-bounds-every-built-in-that-walks-an-iterator-or-a-set": /upgrade/limits/
+    "_4-307-unwrapifpromise-and-the-pump-wait-for-a-callback-that-has-the-engine": "/guide/thread-safety/#waiting-while-a-callback-runs"
+    "_4-308-limitexecutiontime-no-longer-counts-the-time-the-engine-waits": /upgrade/limits/
+    "_4-309-compact-and-scientific-notation-are-the-locale-s-in-every-language": /upgrade/intl/
+    "_4-31-a-module-graph-too-deep-to-link-raises-an-error-instead-of-ending-the-process-3401": /upgrade/async/
+    "_4-310-a-currency-amount-is-written-with-the-locale-s-pattern-symbol-and-name": /upgrade/intl/
+    "_4-311-console-is-not-enumerable-on-the-global-object": "/guide/web-apis/console-and-timers/#console"
+    "_4-312-temporal-reads-calendar-fields-the-same-way-everywhere-and-refuses-the-dates-outside-its-limits": /upgrade/intl/
+    "_4-313-intl-pluralrules-rounds-as-intl-numberformat-does-and-trailingzerodisplay-works": /upgrade/intl/
+    "_4-314-intl-numberformat-rounds-a-number-by-its-decimal-digits": /upgrade/intl/
+    "_4-315-intl-displaynames-answers-in-the-locale-s-language": /upgrade/intl/
+    "_4-316-names-conversions-and-errors-of-more-built-ins-are-the-specification-s": /upgrade/language/
+    "_4-317-a-range-of-numbers-is-written-as-in-browsers": /upgrade/intl/
+    "_4-318-a-parameter-list-with-an-initializer-or-a-computed-key-does-not-see-the-body-s-declarations": /upgrade/language/
+    "_4-32-a-host-operator-that-throws-reports-what-it-threw-3408": /upgrade/clr/
+    "_4-33-an-overload-the-argument-cannot-bind-to-is-no-longer-selected-3407": /upgrade/clr/
+    "_4-34-a-narrow-date-name-is-narrow-and-a-timestyle-day-period-is-the-locale-s-3398-3399": /upgrade/intl/
+    "_4-35-intl-durationformat-formats-in-the-numbering-system-it-reports-3400": /upgrade/intl/
+    "_4-37-a-host-collection-exposed-as-ilist-t-refuses-a-growing-generic-with-a-typeerror-3394": /upgrade/clr/
+    "_4-38-one-list-of-calendars-and-icalendarprovider-owns-it-3404": /upgrade/intl/
+    "_4-39-a-host-object-s-symbol-dispose-symbol-asyncdispose-and-tojson-belong-to-its-own-realm-3365": /upgrade/clr/
+    "_4-4-clr-type-and-member-resolution-is-contained-3052": /upgrade/clr/
+    "_4-40-an-index-on-a-host-collection-is-one-property-however-it-is-spelled-3384": /upgrade/clr/
+    "_4-41-two-holes-in-the-freeze-closed-3360": /upgrade/setup/
+    "_4-42-a-regex-built-at-run-time-is-bounded-by-the-configured-regextimeout-3431": /upgrade/limits/
+    "_4-43-a-locale-s-own-numbering-system-is-what-every-intl-formatter-resolves-to-3418": /upgrade/intl/
+    "_4-44-calendar-arithmetic-is-answered-by-whoever-answers-for-the-calendar-3403": /upgrade/intl/
+    "_4-45-getownproperties-reports-what-the-key-enumerations-report-3461": /upgrade/host-objects/
+    "_4-46-intl-writes-the-numbering-system-s-digits-in-the-parts-lane-and-only-in-the-number-3455-3456": /upgrade/intl/
+    "_4-47-intl-datetimeformat-s-calendar-default-comes-from-the-cldr-provider-3457": /upgrade/intl/
+    "_4-48-the-blocking-promise-drain-is-bounded-on-the-engine-s-clock-not-on-the-wall-clock-3406": "/guide/constraints/#test-with-a-clock-of-your-own"
+    "_4-49-duration-prototype-round-reckons-in-the-calendar-its-relativeto-carries-3450": /upgrade/intl/
+    "_4-5-the-stack-overflow-guard-is-enabled-by-default-3057": /upgrade/limits/
+    "_4-50-a-date-past-a-lunisolar-calendar-s-table-is-still-reckoned-in-that-calendar-3451": /upgrade/intl/
+    "_4-54-parsing-a-temporal-or-intl-string-cannot-fail-because-the-machine-was-busy-3485": /upgrade/intl/
+    "_4-55-an-index-a-wrapped-collection-does-not-have-does-not-exist-in-every-lane-3423": /upgrade/clr/
+    "_4-56-an-index-outside-a-wrapped-collection-is-refused-not-handed-to-the-collection-3422": /upgrade/clr/
+    "_4-57-a-collection-exposed-as-ilist-t-or-ireadonlylist-t-gets-the-wrapper-that-contract-names-3421": /upgrade/clr/
+    "_4-58-a-worker-s-time-budgets-are-measured-on-the-worker-s-own-clock-3481": "/guide/web-apis/workers/#write-a-provider"
+    "_4-59-intl-numberformat-walks-one-pattern-for-both-lanes-non-finite-values-included-3465": /upgrade/intl/
+    "_4-6-atomics-agent-suspension-is-disabled-by-default-3058": /upgrade/limits/
+    "_4-60-intl-datetimeformat-formats-in-the-calendar-it-reports-3467": /upgrade/intl/
+    "_4-61-intl-datetimeformat-writes-the-numbering-system-s-digits-and-leaves-the-pattern-s-punctuation-alone-3468": /upgrade/intl/
+    "_4-62-a-datestyle-writes-the-locale-s-own-date-shape-and-formattoparts-splits-that-same-pattern-3469": /upgrade/intl/
+    "_4-63-a-collapsed-number-range-is-collapsed-in-both-lanes-3466": /upgrade/intl/
+    "_4-67-a-prepared-script-s-regexes-run-under-the-executing-engine-s-regextimeout-3442": /upgrade/limits/
+    "_4-68-a-currency-s-fraction-digits-are-the-two-counts-it-was-given-in-both-lanes-3493": /upgrade/intl/
+    "_4-69-formattoparts-and-formatrangetoparts-read-the-value-format-reads-3494": /upgrade/intl/
+    "_4-7-concurrent-engine-use-is-rejected-3035": /upgrade/async/
+    "_4-70-a-date-a-calendar-reports-fields-for-is-a-date-it-reckons-arithmetic-in-3483": /upgrade/intl/
+    "_4-71-chinese-and-dangi-read-the-same-on-every-target-framework-3484": /upgrade/intl/
+    "_4-72-a-yield-a-loop-comes-back-to-delegates-again-3505": /upgrade/language/
+    "_4-73-a-species-constructor-is-handed-the-length-tolength-produced-3505": /upgrade/language/
+    "_4-77-a-value-read-exactly-wears-the-pattern-a-number-of-that-size-wears-and-a-percent-s-digits-are-torawfixed-s-3498-3504": /upgrade/intl/
+    "_4-78-the-significant-digit-options-are-read-in-every-lane-and-every-style-3499": /upgrade/intl/
+    "_4-79-a-generator-suspended-inside-a-yield-keeps-its-place-in-the-statement-around-it-3509": /upgrade/language/
+    "_4-8-memory-is-accounted-across-async-continuations-3036": /upgrade/limits/
+    "_4-80-a-bulk-month-addition-in-a-lunisolar-calendar-can-be-interrupted-3511": /upgrade/limits/
+    "_4-81-adding-months-in-chinese-or-dangi-counts-lunations-3511": /upgrade/intl/
+    "_4-83-adding-months-in-hebrew-counts-the-metonic-cycle-3520": /upgrade/intl/
+    "_4-84-a-javascript-function-converts-to-the-delegate-type-the-host-asked-for-3434": /upgrade/clr/
+    "_4-85-a-member-of-a-host-type-carrying-an-indexer-reads-the-same-whichever-engine-asked-first-3436": /upgrade/clr/
+    "_4-86-two-engines-configured-differently-no-longer-decide-each-other-s-operator-overloads-3424": /upgrade/clr/
+    "_4-87-a-persian-year-the-net-table-stops-inside-is-measured-by-the-calendar-3523": /upgrade/intl/
+    "_4-88-intl-numberformat-computes-its-digits-in-one-place-notations-included-3517": /upgrade/intl/
+    "_4-89-a-whole-number-literal-holds-the-same-double-on-every-target-framework-3530": /upgrade/language/
+    "_4-9-script-visible-error-text-is-redacted-3051": /upgrade/errors/
+    "_4-90-parsefloat-number-and-json-parse-read-the-same-double-on-every-target-framework-3532": /upgrade/language/
+    "_4-91-a-literal-carrying-a-fraction-or-an-exponent-holds-the-same-double-on-every-target-framework-3533": /upgrade/language/
+    "_4-92-parseint-returns-the-number-nearest-the-digits-it-read-3534": /upgrade/language/
+    "_4-93-a-hexadecimal-octal-or-binary-literal-wider-than-64-bits-holds-the-nearest-number-3536": /upgrade/language/
+    "_4-94-one-definition-of-white-space-and-u-0085-is-not-in-it-3539": /upgrade/language/
+    "_4-95-a-trailing-u-0000-pads-neither-a-number-string-nor-an-array-index-3541": /upgrade/language/
+    "_4-96-bigint-reads-the-leading-that-stringintegerliteral-signs-3540": /upgrade/language/
+    "_4-97-a-member-filter-that-hides-an-indexer-hides-a-wrapped-collection-s-elements-3558": /upgrade/clr/
+    "_4-98-a-split-survives-a-constraint-that-runs-script-3565": /upgrade/limits/
+    "_4-99-an-operator-overload-is-chosen-by-the-arguments-in-hand-3567": /upgrade/clr/
+    "_4-breaking-without-a-signature-change": /upgrade/
+    "_5-1-source-generated-clr-interop": "/guide/clr-interop/#replace-reflection-with-generated-code"
+    "_5-10-fetch-can-behave-as-a-document-s-fetch-3617": "/guide/web-apis/fetch-and-networking/#set-the-headers-and-cookies-of-requests"
+    "_5-11-a-debugger-can-evaluate-in-any-call-frame-3622": /guide/debugging/
+    "_5-12-a-debugger-can-stop-where-an-exception-is-thrown-3623": /guide/debugging/
+    "_5-13-xmlhttprequest-opt-in-and-without-a-network-grant-of-its-own-3626": "/guide/web-apis/fetch-and-networking/#other-transports"
+    "_5-14-a-console-sink-can-ask-where-each-message-was-logged-from-3635": "/guide/web-apis/console-and-timers/#console"
+    "_5-15-a-described-function-can-carry-its-source-instead-of-a-label-3635": "/guide/debugging/#describe-a-value"
+    "_5-16-enginetargetoptions-url-accepts-a-path-and-publishes-a-url-3640": /packages/jint-devtools/hosting/
+    "_5-17-a-frame-a-profile-frame-and-a-coverage-source-name-the-program-they-belong-to-3632": "/guide/debugging/#find-the-script-of-a-function"
+    "_5-18-a-sampled-profile-is-readable-not-only-writable-3630": "/guide/profiling/#sampling-profiler"
+    "_5-19-a-debugger-can-stop-on-caught-exceptions-and-decline-a-pause-without-cancelling-a-step-3631": /guide/debugging/
+    "_5-2-changing-one-locale-datum-is-one-override-3335": "/guide/internationalization/#replace-locale-data"
+    "_5-20-a-script-can-watch-the-performance-timeline-as-it-fills-3660": "/guide/web-apis/crypto-and-performance/#performance-timeline"
+    "_5-21-a-blob-can-be-read-through-the-file-api-s-reader-3660": "/guide/web-apis/encoding-files-and-streams/#encoding-and-file-objects"
+    "_5-22-a-blob-has-a-url-and-fetching-one-reaches-no-network-3660": "/guide/web-apis/encoding-files-and-streams/#encoding-and-file-objects"
+    "_5-23-addeventlistener-implements-dom-s-default-passive-value-3692": "/guide/web-apis/events-and-messaging/#events"
+    "_5-24-a-dispatch-maintains-dom-s-current-event-for-a-window-global-3687": "/guide/web-apis/events-and-messaging/#events"
+    "_5-25-an-event-s-initialized-flag-is-real-3686": "/guide/web-apis/events-and-messaging/#events"
+    "_5-26-four-packages-of-their-own-outside-the-engine-s-contract-3575": /packages/jint-browser/
+    "_5-27-a-host-can-list-the-global-lexical-bindings-3610": "/guide/execution/#invoke-functions"
+    "_5-28-a-function-value-names-the-program-it-was-parsed-in-3666": "/guide/debugging/#find-the-script-of-a-function"
+    "_5-29-an-observed-response-says-when-its-hop-went-out-and-when-its-headers-came-back-3701": "/guide/web-apis/fetch-and-networking/#watch-and-change-requests"
+    "_5-3-host-objects-one-hook-set-for-named-properties-3338": "/guide/advanced-hosting/#let-scripts-write-to-your-object"
+    "_5-30-a-host-can-ask-whether-an-engine-is-disposed-and-be-told-when-it-is-going-3684": "/guide/creating-an-engine/#engine-lifetime"
+    "_5-31-a-shaped-prototype-can-carry-symbol-keyed-members-3636": "/guide/advanced-hosting/#imitate-objects-of-a-browser"
+    "_5-32-a-host-can-prepare-an-existing-acornima-syntax-tree-2124": "/guide/execution/#prepare-repeated-code"
+    "_5-33-a-host-can-run-a-bounded-callback-in-one-of-its-realms-3917": "/guide/advanced-hosting/#imitate-objects-of-a-browser"
+    "_5-34-a-fetch-observer-can-read-the-body-of-the-response-it-is-answering-3828": "/guide/web-apis/fetch-and-networking/#watch-and-change-requests"
+    "_5-35-a-collection-can-read-its-inherited-length-without-invoking-the-accessor-3947": "/guide/advanced-hosting/#imitate-objects-of-a-browser"
+    "_5-36-a-page-can-be-a-touch-device-and-be-tapped-4003": "/packages/jint-browser/input-and-forms/#tap-and-emulate-a-phone"
+    "_5-37-several-engines-can-share-one-lock-space-navigator-locks": /guide/web-apis/locks/
+    "_5-38-reading-a-buffer-view-s-length-tracking-mode": /guide/values/
+    "_5-39-retiring-an-engine": "/guide/creating-an-engine/#engine-lifetime"
+    "_5-4-every-error-constructor-is-reachable-from-host-code-3337": "/guide/errors/#throw-a-javascript-error-from-host-code"
+    "_5-40-plain-engine-indexeddb-storage-has-a-configurable-quota": /guide/web-apis/indexeddb/
+    "_5-41-browser-http-response-caching": "/packages/jint-browser/network-and-storage/#http-caching"
+    "_5-42-a-host-regex-can-be-read-as-ecmascript": "/guide/clr-interop/#regular-expressions"
+    "_5-5-a-host-function-is-a-class-you-can-derive-3345": "/guide/advanced-hosting/#write-a-function-as-a-class"
+    "_5-6-host-contract-verification-also-checks-thread-affinity-3332": "/guide/thread-safety/#values-and-construction"
+    "_5-7-a-host-can-read-back-the-configuration-of-an-engine-it-was-handed-3360": "/guide/creating-an-engine/#read-the-options-of-an-engine"
+    "_5-8-a-host-thread-can-hand-the-engine-work-and-read-back-the-source-a-program-was-parsed-from-3587": "/guide/thread-safety/#queuing-from-another-thread"
+    "_5-9-a-debugger-can-ask-where-the-engine-will-stop-3614": "/guide/debugging/#set-a-breakpoint-on-a-line"
+    "_5-new-in-v5": /guide/
+    "_6-1-what-works-natively": "/reference/native-aot/#jint"
+    "_6-2-the-one-thing-that-does-not-a-generic-instantiation-over-a-value-type": "/reference/native-aot/#jint"
+    "_6-3-apis-that-now-warn": /upgrade/setup/
+    "_6-4-what-you-owe-your-own-project": "/reference/native-aot/#keep-your-types"
+    "_6-5-the-aot-safe-subset": "/reference/native-aot/#jint"
+    "_6-6-what-handing-jint-a-type-preserves-3396": "/reference/native-aot/#keep-your-types"
+    "_6-7-the-annotation-contract-is-measured-3479": "/reference/native-aot/#keep-your-types"
+    "_6-8-reflection-free-managed-trimming-4371": "/reference/native-aot/#remove-reflection"
+    "_6-aot-and-trimming": /reference/native-aot/
+    "keeping-this-document-current": /upgrade/

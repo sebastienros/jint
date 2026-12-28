@@ -73,6 +73,16 @@ updates:
         patterns:
           - "*"
 
+  # The code editor of the playground in the documentation. Its packages belong together, so they move in one PR.
+  - package-ecosystem: "npm"
+    directory: "/docs"
+    schedule:
+      interval: "monthly"
+    groups:
+      codemirror:
+        patterns:
+          - "*"
+
   # The same update for the 4.x maintenance branch. Dependabot reads this file from the default branch
   # only, so a branch it should keep current needs an entry that names it. NuGet has no 4.x entry on
   # purpose: a package that ships with 4.x moves there as a reviewed backport, and 4.x's test stack

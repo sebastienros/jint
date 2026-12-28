@@ -103,42 +103,16 @@ body:has(.pg) > .footer { display: none; }
 .pg-setup { grid-column: 1 / -1; min-width: 0; }
 .pg-csharp { margin: 0 0 .4rem; padding: .625rem; border-radius: 6px; background: var(--surface); font: .75rem/1.5 var(--font-code); overflow-x: auto; }
 
-/* The editor (editor.js): the text area lies over the layer that shows its text in colors. */
-.pge { flex: 1; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; min-height: 0; overflow: auto; font: .875rem/1.6 var(--font-code); cursor: text; tab-size: 2;
-  --pge-keyword: light-dark(#cf222e, #ff7b72);
-  --pge-string: light-dark(#0a3069, #a5d6ff);
-  --pge-number: light-dark(#0550ae, #79c0ff);
-  --pge-comment: light-dark(#59636e, #8b949e);
-  --pge-function: light-dark(#8250df, #d2a8ff);
-  --pge-type: light-dark(#953800, #ffa657);
-}
-.pge-gutter { position: sticky; inset-inline-start: 0; z-index: 1; min-height: 100%; min-width: 2.75rem; padding: .5rem .75rem .5rem .5rem; background: var(--background); color: var(--muted); text-align: end; white-space: pre; user-select: none; }
-/* The layer gives the size. The text area is out of the flow: as an item of a grid, each key took 400 ms in 3,000 lines. */
-.pge-body { position: relative; width: max-content; min-width: 100%; min-height: 100%; }
-.pge-layer, .pge-input { margin: 0; padding: .5rem 1rem .5rem 0; border: 0; font: inherit; letter-spacing: inherit; tab-size: inherit; white-space: pre; }
-.pge-layer { pointer-events: none; }
-.pge-input { position: absolute; inset: 0; width: 100%; height: 100%; background: none; color: transparent; caret-color: var(--text); outline: none; overflow: hidden; resize: none; }
-.pge-input::selection { background: color-mix(in srgb, var(--accent) 30%, transparent); color: transparent; }
-.pge:has(.pge-input:focus-visible) { box-shadow: inset 0 0 0 2px var(--focus); }
-.pge-active { background: color-mix(in srgb, var(--text) 5%, transparent); }
-.pge-error { background: var(--pg-danger-soft); }
-.pge-keyword { color: var(--pge-keyword); }
-.pge-string { color: var(--pge-string); }
-.pge-number, .pge-property { color: var(--pge-number); }
-.pge-comment { color: var(--pge-comment); font-style: italic; }
-.pge-function { color: var(--pge-function); }
-.pge-type { color: var(--pge-type); }
-::highlight(pge-bracket) { background: color-mix(in srgb, var(--accent) 30%, transparent); }
-/* Forced colors give the text area its own text color: the layer would show the same text twice. */
+/* The editor. Its colors are in _scripts/editor.js. */
+.pg-editor { flex: 1; min-height: 0; font: .875rem/1.6 var(--font-code); }
+.pg-editor-pane:has(.cm-focused) { outline: 2px solid var(--focus); outline-offset: -1px; }
+
 @media (forced-colors: active) {
-  .pge-layer { visibility: hidden; }
-  .pge-input { color: CanvasText; }
   .pg-segmented label:has(:checked) { forced-color-adjust: none; background: Highlight; color: HighlightText; }
 }
 /* iOS zooms into a field whose text is smaller than 16 pixels. */
 @media (pointer: coarse) {
-  .pge { font-size: 1rem; }
-  .pg :is(select, input[type="number"]) { font-size: 1rem; }
+  .pg-editor, .pg :is(select, input[type="number"]) { font-size: 1rem; }
 }
 
 @media (max-width: 79.99rem) {

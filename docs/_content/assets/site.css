@@ -1,7 +1,6 @@
 @font-face { font-family: Inter; font-style: normal; font-weight: 100 900; font-display: swap; src: url("fonts/inter-latin.woff2") format("woff2"); }
 /* Jint on top of the docs theme of Douze. */
 .header { background: color-mix(in srgb, var(--background) 78%, transparent); backdrop-filter: saturate(160%) blur(14px); }
-.version-picker summary { white-space: nowrap; }
 /* A phone has no room for the link to GitHub, which the footer has too. */
 @media (max-width: 30rem) { .repo-button { display: none; } }
 .prose :is(h2, h3) { letter-spacing: -.015em; }
