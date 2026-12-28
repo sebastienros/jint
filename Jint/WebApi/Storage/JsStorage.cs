@@ -270,12 +270,12 @@ internal sealed class JsStorage : ObjectInstance
         var key = TypeConverter.ToPropertyKey(property);
         if (key is JsString name && ReferenceEquals(base.GetOwnProperty(key), PropertyDescriptor.Undefined))
         {
-            if (!desc.IsDataDescriptor())
+            if (!LegacyPlatformObject.TryGetSetterValue(desc, out var value))
             {
                 return false;
             }
 
-            SetItem(name.ToString(), TypeConverter.ToString(desc.Value));
+            SetItem(name.ToString(), TypeConverter.ToString(value));
             return true;
         }
 

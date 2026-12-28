@@ -31,6 +31,9 @@ internal sealed class JsSvgList : ArrayLikeObject
         return index < Attribute.Items.Count;
     }
 
+    /// <summary>https://webidl.spec.whatwg.org/#legacy-platform-object-preventextensions</summary>
+    public override bool PreventExtensions() => false;
+
     private int Index(JsValue value, bool clamp)
     {
         var index = TypeConverter.ToUint32(value);
