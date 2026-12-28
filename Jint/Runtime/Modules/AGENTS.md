@@ -15,11 +15,15 @@ Governs `Jint/Runtime/Modules/` and `Jint/Engine.Modules.cs`. How a host uses mo
   | synchronous, throws anything else | reaches the caller of `Modules.Import` or of the script's `import()`; rejects the promise of `StartImport` and `ImportAsync`, and inside an event-loop job, which has no caller |
   | asynchronous | rejects the promise |
 
-- **Linking throws when the native stack is short; evaluation returns a throw completion.** Keep that difference. An exception out of
-  evaluation would leave the modules in `evaluating`, and the next import would succeed without having run them.
-- **An evaluation that its cycle abandoned starts over at the next import**, in the same record. A recorded error would stay for the
-  life of the engine, because nothing leaves the registry. So read `CyclicModuleRecord.Status`, never its field, and keep what a second
-  `InitializeEnvironment` needs.
+- **Linking throws when the native stack is short; evaluation returns a throw completion.** Keep that difference: an exception out of
+  evaluation counts as an interruption, and script could not catch it.
+- **A module that an exception interrupts is evaluated and keeps its error**, as after a `throw`, and so does every module that waits
+  for it. The exception still reaches the host. Within the cycle nothing runs it again, because modules of its graph can still be
+  suspended. New code that runs for a module after `Evaluate()` returned reports such an exception to `EndInterruptedEvaluation`.
+  Otherwise the next import waits for `PromiseTimeout`.
+- **Once its cycle has ended, a module that did not finish by itself starts over at the next import**, in the same record: one that was
+  suspended, or that an exception interrupted. An error would stay for the life of the engine, because nothing leaves the registry. So
+  read `CyclicModuleRecord.Status`, never its field, and keep what a second `InitializeEnvironment` needs.
 - **Only the load phase is a loop.** Linking and evaluation recurse once per module, so how deep a graph can be imported depends on the
   stack of the thread. A test of a very deep graph asserts `LoadRequestedModules`, or brings a thread with enough stack.
 

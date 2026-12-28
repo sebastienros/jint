@@ -1,0 +1,5 @@
+page: async
+kind: fix
+title: "`RestoreGlobalSnapshot` works after a resumed async function began to dispose its resources"
+also: "the next 4.x"
+refs: [5198]
