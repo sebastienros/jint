@@ -6,6 +6,7 @@ using Jint.Native;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
 using Jint.WebApi.Abort;
+using Jint.WebApi.DomException;
 using Jint.WebApi.Fetch;
 using Jint.WebApi.GlobalEvents;
 using Jint.WebApi.Idle;
@@ -84,6 +85,49 @@ public partial class Engine
         {
             bridge.Abandon();
         }
+    }
+
+    /// <summary>
+    /// The WHATWG streams this engine has made, or <see langword="null"/> until the first. A field of its own for the
+    /// reason <see cref="_hostStreamBridges"/> gives.
+    /// </summary>
+    private WeakRegistry<JsStream>? _streams;
+
+    /// <summary>
+    /// Adds a stream before it first waits for its source or its sink, so that the end of the evaluation cycle reaches it.
+    /// </summary>
+    internal void RegisterStream(JsStream stream)
+        => (_streams ??= new WeakRegistry<JsStream>(static candidate => candidate.IsInert)).Add(stream);
+
+    /// <summary>
+    /// Errors every stream that waits for work the ended cycle has dropped, see <see cref="JsStream"/>. Called once the
+    /// next cycle has begun, so that the reactions this triggers are dropped too and no script runs.
+    /// </summary>
+    private void EndStreamsWithCycle(CycleEndReason reason)
+    {
+        // Nothing can use a stream of a retired engine.
+        if (_streams is null || IsRetired)
+        {
+            return;
+        }
+
+        JsDomException? error = null;
+        Realm? realm = null;
+        foreach (var stream in _streams.GetLive())
+        {
+            if (error is null || !ReferenceEquals(realm, stream.Realm))
+            {
+                realm = stream.Realm;
+                error = realm.Intrinsics.DomException.CreateException(
+                    DomExceptionNames.Abort,
+                    $"The stream was abandoned: {reason.Description}.");
+            }
+
+            stream.EndWithCycle(error);
+        }
+
+        // Script that could have handled these rejections is gone with the cycle.
+        DiscardPendingRejectionNotifications();
     }
 
     /// <summary>
@@ -331,17 +375,10 @@ internal sealed class WebApiEngineState
     /// side nothing else can ever reach.
     /// </summary>
     /// <remarks>
-    /// Weak, because a strong list would turn <c>while (true) new MessageChannel();</c> into a leak that the
-    /// engine itself created — a channel whose two ports no script can name is garbage in a browser too, and a
-    /// port that has been collected cannot be holding anything that is not garbage with it. Pruned in
-    /// amortized constant time rather than on every registration: the threshold doubles, so a script creating
-    /// a great many channels does not turn each creation into a walk of everything before it.
+    /// Weak, because a channel whose two ports no script can name is garbage in a browser too, and a
+    /// port that has been collected cannot be holding anything that is not garbage with it.
     /// </remarks>
-    private List<WeakReference<JsMessagePort>>? _messagePorts;
-
-    private int _messagePortPruneThreshold = MessagePortPruneFloor;
-
-    private const int MessagePortPruneFloor = 16;
+    private WeakRegistry<JsMessagePort>? _messagePorts;
 
     /// <summary>
     /// The engine's <i>list of registered performance observer objects</i>, or <see langword="null"/> until a
@@ -721,17 +758,7 @@ internal sealed class WebApiEngineState
     /// unregister: a port that closes or is transferred away becomes inert, and the next prune drops it.
     /// </summary>
     internal void RegisterMessagePort(JsMessagePort port)
-    {
-        var ports = _messagePorts ??= new List<WeakReference<JsMessagePort>>();
-
-        if (ports.Count >= _messagePortPruneThreshold)
-        {
-            ports.RemoveAll(static entry => !entry.TryGetTarget(out var candidate) || candidate.IsInert);
-            _messagePortPruneThreshold = Math.Max(MessagePortPruneFloor, ports.Count * 2);
-        }
-
-        ports.Add(new WeakReference<JsMessagePort>(port));
-    }
+        => (_messagePorts ??= new WeakRegistry<JsMessagePort>(static candidate => candidate.IsInert)).Add(port);
 
     /// <summary>
     /// Closes every port this engine still has, which is what ends the channels the cycle being torn down
@@ -739,23 +766,19 @@ internal sealed class WebApiEngineState
     /// </summary>
     private void CloseMessagePorts()
     {
-        if (_messagePorts is not { Count: > 0 } ports)
+        if (_messagePorts is not { } ports)
         {
             return;
         }
 
-        // Copied before the walk, exactly as the broadcast channels are: closing a port can close the sides
+        // Emptied before the walk, exactly as the broadcast channels are: closing a port can close the sides
         // stranded in its queue, and those can belong to ports of this engine too.
-        var live = ports.ToArray();
+        var live = ports.GetLive();
         ports.Clear();
-        _messagePortPruneThreshold = MessagePortPruneFloor;
 
-        foreach (var entry in live)
+        foreach (var port in live)
         {
-            if (entry.TryGetTarget(out var port))
-            {
-                port.Close();
-            }
+            port.Close();
         }
     }
 

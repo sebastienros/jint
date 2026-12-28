@@ -48,5 +48,18 @@ internal abstract class JsReadableStreamController : ObjectInstance
     /// controller has to do when its stream's reader releases the lock.
     /// </summary>
     internal abstract void ReleaseSteps();
+
+    /// <summary>
+    /// Whether the controller waits for the promise of the source's <c>start()</c>, or for one of its <c>pull()</c> that
+    /// matters: after <c>close()</c> the source has nothing more to give.
+    /// </summary>
+    internal abstract bool HasPendingWork { get; }
+
+    /// <summary>
+    /// ReadableStreamDefaultControllerError or ReadableByteStreamControllerError, see
+    /// https://streams.spec.whatwg.org/#rs-default-controller-abstract-ops and
+    /// https://streams.spec.whatwg.org/#rbs-controller-abstract-ops.
+    /// </summary>
+    internal abstract void Error(JsValue error);
 }
 #endif

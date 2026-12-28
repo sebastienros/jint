@@ -43,6 +43,7 @@ internal static class WritableStreamDefaultControllerOperations
 
         controller.Stream = stream;
         stream.Controller = controller;
+        engine.RegisterStream(stream);
         controller.Queue.Reset();
         controller.Started = false;
         controller.StrategySizeAlgorithm = sizeAlgorithm;

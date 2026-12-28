@@ -178,6 +178,15 @@ internal static class TransformStreamOperations
     }
 
     /// <summary>
+    /// Errors both sides of a stream whose evaluation cycle has ended, see <see cref="JsStream.Abandon"/>.
+    /// </summary>
+    internal static void Abandon(JsTransformStream stream, JsValue error)
+    {
+        Error(stream, error);
+        stream.Writable.AbandonSide(error);
+    }
+
+    /// <summary>
     /// https://streams.spec.whatwg.org/#transform-stream-error-writable-and-unblock-write
     /// </summary>
     internal static void ErrorWritableAndUnblockWrite(JsTransformStream stream, JsValue error)
@@ -226,6 +235,8 @@ internal static class TransformStreamOperations
     {
         controller.Stream = stream;
         stream.Controller = controller;
+        stream.Readable.Transform = stream;
+        stream.Writable.Transform = stream;
         controller.TransformAlgorithm = transformAlgorithm;
         controller.FlushAlgorithm = flushAlgorithm;
         controller.CancelAlgorithm = cancelAlgorithm;

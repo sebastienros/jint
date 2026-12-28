@@ -1,6 +1,5 @@
 #if NET8_0_OR_GREATER
 using Jint.Native;
-using Jint.Native.Object;
 using Jint.Runtime;
 
 namespace Jint.WebApi.Streams;
@@ -36,21 +35,15 @@ internal enum ReadableStreamState
 /// constructed with <c>type: "bytes"</c>, a <see cref="JsReadableByteStreamController"/>.
 /// </para>
 /// </remarks>
-internal sealed class JsReadableStream : ObjectInstance
+internal sealed class JsReadableStream : JsStream
 {
     /// <summary>
     /// https://streams.spec.whatwg.org/#initialize-readable-stream — the whole of it: the state starts
     /// "<c>readable</c>", the reader and stored error start undefined, and the stream starts undisturbed.
     /// </summary>
-    internal JsReadableStream(Engine engine, Realm realm) : base(engine, ObjectClass.Object)
+    internal JsReadableStream(Engine engine, Realm realm) : base(engine, realm)
     {
-        Realm = realm;
     }
-
-    /// <summary>
-    /// The realm the stream was created in, which is the realm every promise it hands out belongs to.
-    /// </summary>
-    internal Realm Realm { get; }
 
     /// <summary>https://streams.spec.whatwg.org/#readablestream-state</summary>
     internal ReadableStreamState State { get; set; } = ReadableStreamState.Readable;
@@ -107,5 +100,17 @@ internal sealed class JsReadableStream : ObjectInstance
     /// safe; the same rule as <see cref="DefaultController"/>, on the other side of the pair.
     /// </summary>
     internal JsReadableByteStreamController ByteController => (JsReadableByteStreamController) Controller;
+
+    /// <inheritdoc />
+    protected override IStreamLockHolder? LockHolder => Reader?.Holder;
+
+    /// <inheritdoc />
+    internal override bool HasPendingWork => State == ReadableStreamState.Readable && Controller.HasPendingWork;
+
+    /// <inheritdoc />
+    protected override bool HasEnded => State != ReadableStreamState.Readable;
+
+    /// <inheritdoc />
+    internal override void AbandonSide(JsValue error) => Controller.Error(error);
 }
 #endif

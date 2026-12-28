@@ -234,6 +234,43 @@ internal static class WritableStreamOperations
     }
 
     /// <summary>
+    /// Errors a stream whose evaluation cycle has ended, at once: whatever was in flight counts as failed, because the
+    /// reaction that would report how it went was dropped. The sink's <c>abort()</c> is not called.
+    /// </summary>
+    internal static void Abandon(JsWritableStream stream, JsValue error)
+    {
+        // Taken out first, because it is what makes WritableStreamFinishErroring call the sink's abort().
+        if (stream.PendingAbortRequest is { } abortRequest)
+        {
+            stream.PendingAbortRequest = null;
+            abortRequest.Capability.Reject(error);
+        }
+
+        // The stream does not finish erroring before start() has settled, and this one never will.
+        stream.Controller.Started = true;
+
+        if (stream.InFlightWriteRequest is not null)
+        {
+            FinishInFlightWriteWithError(stream, error);
+        }
+        else if (stream.InFlightCloseRequest is not null)
+        {
+            FinishInFlightCloseWithError(stream, error);
+        }
+        else if (stream.State is WritableStreamState.Writable or WritableStreamState.Erroring)
+        {
+            DealWithRejection(stream, error);
+        }
+        else if (stream.State == WritableStreamState.Errored)
+        {
+            // The sink's abort() was running, and this is what waits for it.
+            RejectCloseAndClosedPromiseIfNeeded(stream);
+        }
+
+        WritableStreamDefaultControllerOperations.ClearAlgorithms(stream.Controller);
+    }
+
+    /// <summary>
     /// https://streams.spec.whatwg.org/#writable-stream-finish-in-flight-close
     /// </summary>
     internal static void FinishInFlightClose(JsWritableStream stream)
@@ -362,11 +399,17 @@ internal static class WritableStreamOperations
     /// <summary>
     /// https://streams.spec.whatwg.org/#acquire-writable-stream-default-writer
     /// </summary>
-    internal static JsWritableStreamDefaultWriter AcquireDefaultWriter(JsWritableStream stream)
+    /// <param name="stream">The stream to lock.</param>
+    /// <param name="holder">
+    /// The operation that acquires the writer and has something to do when its evaluation cycle ends, or
+    /// <see langword="null"/>.
+    /// </param>
+    internal static JsWritableStreamDefaultWriter AcquireDefaultWriter(JsWritableStream stream, IStreamLockHolder? holder = null)
     {
         var writer = new JsWritableStreamDefaultWriter(stream.Engine, stream.Realm)
         {
             _prototype = stream.Realm.Intrinsics.WritableStreamDefaultWriter.PrototypeObject,
+            Holder = holder,
         };
 
         SetUpDefaultWriter(writer, stream);

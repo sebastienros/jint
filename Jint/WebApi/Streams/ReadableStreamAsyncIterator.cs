@@ -29,6 +29,9 @@ namespace Jint.WebApi.Streams;
 /// </remarks>
 internal sealed class ReadableStreamAsyncIterator : ObjectInstance
 {
+    private JsPromise? _ongoingPromise;
+    private int _ongoingGeneration;
+
     internal ReadableStreamAsyncIterator(Engine engine, Realm realm) : base(engine, ObjectClass.Object)
     {
         Realm = realm;
@@ -48,7 +51,31 @@ internal sealed class ReadableStreamAsyncIterator : ObjectInstance
     /// further <c>next()</c> or <c>return()</c> queues behind, or <see langword="null"/> when the iterator is
     /// idle.
     /// </summary>
-    internal JsPromise? OngoingPromise { get; set; }
+    /// <remarks>
+    /// A call whose evaluation cycle has ended counts as over. The reaction that would clear this was dropped, and every
+    /// later call would wait for it.
+    /// </remarks>
+    internal JsPromise? OngoingPromise
+    {
+        get
+        {
+            if (_ongoingPromise is not null && Engine.HasCycleEnded(_ongoingGeneration))
+            {
+                _ongoingPromise = null;
+
+                // Its read, if one still waits, would take a chunk that nobody gets. Without a lock, the stream had ended.
+                Reader.ReadRequests.Clear();
+                IsFinished |= Reader.Stream is null;
+            }
+
+            return _ongoingPromise;
+        }
+        set
+        {
+            _ongoingPromise = value;
+            _ongoingGeneration = Engine.EventLoopGeneration;
+        }
+    }
 
     /// <summary>
     /// https://webidl.spec.whatwg.org/#default-asynchronous-iterator-object-is-finished — set once the

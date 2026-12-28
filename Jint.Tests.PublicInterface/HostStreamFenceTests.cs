@@ -9,8 +9,9 @@ namespace Jint.Tests.PublicInterface;
 
 /// <summary>
 /// The fence of <see cref="HostEventLoopFenceTests"/> for streams. A stream that outlives
-/// <c>Engine.Advanced.RestoreGlobalSnapshot</c> still has a request of the ended cycle waiting on it, and a chunk of the
-/// next one completes that request, so the chunk must not reach what the ended cycle piped the stream into.
+/// <c>Engine.Advanced.RestoreGlobalSnapshot</c> can still have a request of the ended cycle waiting on it, and a chunk of the
+/// next one completes that request, so the chunk must not reach what the ended cycle did with it. What becomes of the stream
+/// itself is in <see cref="HostStreamCycleEndTests"/>.
 /// </summary>
 public class HostStreamFenceTests
 {
@@ -86,7 +87,9 @@ public class HostStreamFenceTests
         engine.Execute(begin);
         engine.Tasks.ProcessTasks();
         engine.Advanced.RestoreGlobalSnapshot(snapshot);
-        engine.Execute(complete);
+
+        // The source of a pipe is errored by then and refuses the chunk.
+        engine.Execute($"try {{ {complete} }} catch (error) {{ if (!(error instanceof TypeError)) {{ throw error; }} }}");
         engine.Tasks.ProcessTasks();
 
         Seen(engine).Should().BeEmpty();

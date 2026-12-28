@@ -77,11 +77,7 @@ internal sealed class HostWritableStreamSink : HostStreamBridge
 
         if (!TryBeginOperation(out var registration))
         {
-            // Only reachable for a bridge abandoned with its evaluation cycle — the standard's own machinery stops
-            // a write to a closed, closing or errored stream long before it reaches the sink.
-            capability.Reject(Realm.Intrinsics.TypeError.Construct(Engine.IsRetired
-                ? "The host stream was released because the engine was retired."
-                : $"The host stream was released: {Engine.EventLoop.LastCycleEnd?.Description}."));
+            capability.Reject(ReleasedError());
             return promise;
         }
 
@@ -198,8 +194,7 @@ internal sealed class HostWritableStreamSink : HostStreamBridge
 
         if (!TryBeginOperation(out var registration))
         {
-            // Abandoned by a restore. Nothing is left to close, and nothing will observe this promise.
-            capability.Resolve(JsValue.Undefined);
+            capability.Reject(ReleasedError());
             return promise;
         }
 

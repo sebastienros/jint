@@ -255,5 +255,11 @@ internal sealed class JsReadableByteStreamController : JsReadableStreamControlle
         PendingPullIntos.Clear();
         PendingPullIntos.Enqueue(firstPendingPullInto);
     }
+
+    /// <inheritdoc />
+    internal override bool HasPendingWork => !CloseRequested && (!Started || Pulling);
+
+    /// <inheritdoc />
+    internal override void Error(JsValue error) => ReadableByteStreamControllerOperations.Error(this, error);
 }
 #endif

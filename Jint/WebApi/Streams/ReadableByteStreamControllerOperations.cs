@@ -774,6 +774,7 @@ internal static class ReadableByteStreamControllerOperations
         controller.AutoAllocateChunkSize = autoAllocateChunkSize;
         controller.PendingPullIntos.Clear();
         stream.Controller = controller;
+        engine.RegisterStream(stream);
 
         // As for a default controller: start()'s return type is `any`, so an exception it raises propagates
         // out of the ReadableStream constructor rather than becoming a rejection.

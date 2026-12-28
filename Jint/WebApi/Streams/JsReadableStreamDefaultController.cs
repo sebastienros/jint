@@ -72,5 +72,11 @@ internal sealed class JsReadableStreamDefaultController : JsReadableStreamContro
     internal override void ReleaseSteps()
     {
     }
+
+    /// <inheritdoc />
+    internal override bool HasPendingWork => !CloseRequested && (!Started || Pulling);
+
+    /// <inheritdoc />
+    internal override void Error(JsValue error) => ReadableStreamDefaultControllerOperations.Error(this, error);
 }
 #endif

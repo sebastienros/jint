@@ -29,8 +29,13 @@ namespace Jint.WebApi.Streams;
 /// Cancelling one branch does not cancel the original: only when <i>both</i> have been cancelled is the
 /// original cancelled, with an array of the two reasons as its composite reason.
 /// </para>
+/// <para>
+/// A tee is not work of the evaluation cycle that made it. Both branches and the original can outlive the cycle, and the tee
+/// then goes on for whoever reads the branches. Only a chunk that was on its way to them ends it, see
+/// <see cref="EndWithCycle"/>.
+/// </para>
 /// </remarks>
-internal sealed class ReadableStreamTee
+internal sealed class ReadableStreamTee : IStreamLockHolder
 {
     private readonly Engine _engine;
     private readonly Realm _realm;
@@ -38,6 +43,7 @@ internal sealed class ReadableStreamTee
     private readonly JsReadableStreamDefaultReader _reader;
     private readonly PromiseCapability _cancelCapability;
     private readonly bool _cloneForBranch2;
+    private readonly int _generation;
 
     private bool _reading;
     private bool _readAgain;
@@ -53,7 +59,8 @@ internal sealed class ReadableStreamTee
         _engine = stream.Engine;
         _realm = stream.Realm;
         _stream = stream;
-        _reader = ReadableStreamOperations.AcquireDefaultReader(stream);
+        _generation = _engine.EventLoopGeneration;
+        _reader = ReadableStreamOperations.AcquireDefaultReader(stream, holder: this);
         _cancelCapability = StreamPromises.NewPromise(_engine, _realm);
         _cloneForBranch2 = cloneForBranch2;
     }
@@ -78,17 +85,32 @@ internal sealed class ReadableStreamTee
 
         // An error in the original reaches both branches through the reader's closed promise, which is the
         // only channel that reports an error arriving while no read is outstanding.
-        StreamPromises.UponRejection(tee._engine, tee._reader.ClosedPromise, error =>
-        {
-            ReadableStreamDefaultControllerOperations.Error(tee._branch1.DefaultController, error);
-            ReadableStreamDefaultControllerOperations.Error(tee._branch2.DefaultController, error);
-            if (!tee._canceled1 || !tee._canceled2)
-            {
-                tee._cancelCapability.Resolve(JsValue.Undefined);
-            }
-        });
+        StreamPromises.UponRejection(tee._engine, tee._reader.ClosedPromise, tee.ErrorBranches);
 
         return (tee._branch1, tee._branch2);
+    }
+
+    private void ErrorBranches(JsValue error)
+    {
+        ReadableStreamDefaultControllerOperations.Error(_branch1.DefaultController, error);
+        ReadableStreamDefaultControllerOperations.Error(_branch2.DefaultController, error);
+        if (!_canceled1 || !_canceled2)
+        {
+            _cancelCapability.Resolve(JsValue.Undefined);
+        }
+    }
+
+    /// <summary>
+    /// Errors the original and both branches when a chunk was read and the job that would pass it on was dropped: nothing
+    /// would ever read again, and a chunk would be missing. A tee whose read still waits for a chunk goes on.
+    /// </summary>
+    public void EndWithCycle(JsValue error)
+    {
+        if (_reading && _reader.ReadRequests.Count == 0)
+        {
+            _stream.Abandon(error);
+            ErrorBranches(error);
+        }
     }
 
     /// <summary>
@@ -235,9 +257,16 @@ internal sealed class ReadableStreamTee
 
         internal override void ErrorSteps(JsValue error)
         {
-            // Nothing else: the branches are errored through the reader's closed promise instead, which is
+            // The branches are errored through the reader's closed promise instead, which is
             // the channel that also covers an error arriving with no read outstanding.
             _tee._reading = false;
+
+            // Unless that reaction was dropped with its cycle. A branch that has no read outstanding comes here
+            // with its next pull.
+            if (_tee._engine.HasCycleEnded(_tee._generation))
+            {
+                _tee.ErrorBranches(error);
+            }
         }
     }
 }

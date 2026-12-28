@@ -280,11 +280,17 @@ internal static class ReadableStreamOperations
     /// <summary>
     /// https://streams.spec.whatwg.org/#acquire-readable-stream-reader
     /// </summary>
-    internal static JsReadableStreamDefaultReader AcquireDefaultReader(JsReadableStream stream)
+    /// <param name="stream">The stream to lock.</param>
+    /// <param name="holder">
+    /// The operation that acquires the reader and has something to do when its evaluation cycle ends, or
+    /// <see langword="null"/>.
+    /// </param>
+    internal static JsReadableStreamDefaultReader AcquireDefaultReader(JsReadableStream stream, IStreamLockHolder? holder = null)
     {
         var reader = new JsReadableStreamDefaultReader(stream.Engine, stream.Realm)
         {
             _prototype = stream.Realm.Intrinsics.ReadableStreamDefaultReader.PrototypeObject,
+            Holder = holder,
         };
 
         SetUpDefaultReader(reader, stream);
@@ -294,11 +300,13 @@ internal static class ReadableStreamOperations
     /// <summary>
     /// https://streams.spec.whatwg.org/#acquire-readable-stream-byob-reader
     /// </summary>
-    internal static JsReadableStreamBYOBReader AcquireBYOBReader(JsReadableStream stream)
+    /// <inheritdoc cref="AcquireDefaultReader" path="/param"/>
+    internal static JsReadableStreamBYOBReader AcquireBYOBReader(JsReadableStream stream, IStreamLockHolder? holder = null)
     {
         var reader = new JsReadableStreamBYOBReader(stream.Engine, stream.Realm)
         {
             _prototype = stream.Realm.Intrinsics.ReadableStreamBYOBReader.PrototypeObject,
+            Holder = holder,
         };
 
         SetUpBYOBReader(reader, stream);
@@ -521,6 +529,7 @@ internal static class ReadableStreamOperations
         controller.PullAlgorithm = pullAlgorithm;
         controller.CancelAlgorithm = cancelAlgorithm;
         stream.Controller = controller;
+        engine.RegisterStream(stream);
 
         // "Let startResult be the result of performing startAlgorithm. (This might throw an exception.)" —
         // the start callback's return type is `any`, so an exception it raises is not converted to a
