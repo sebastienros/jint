@@ -173,7 +173,7 @@ $script:NonParameterColumns = [System.Collections.Generic.HashSet[string]]::new(
         # run mode
         'RunStrategy', 'LaunchCount', 'WarmupCount', 'MinWarmupIterationCount', 'MaxWarmupIterationCount',
         'IterationTime', 'IterationCount', 'MinIterationCount', 'MaxIterationCount', 'InvocationCount',
-        'UnrollFactor', 'MemoryRandomization',
+        'UnrollFactor', 'MemoryRandomization', 'ConsumeTasksSynchronously', 'JitTieringMode',
         # environment mode
         'Affinity', 'EnvironmentVariables', 'Jit', 'LargeAddressAware', 'Platform', 'PowerPlanMode', 'Runtime',
         # GC mode
@@ -690,6 +690,32 @@ function Invoke-SelfTest {
             (@($headerWithP95, $rowWithP95) -join "`r`n") + "`r`n", [Text.UTF8Encoding]::new($false))
         $r3 = Read-Means $dir3
         Assert-True ($r3.Rows.ContainsKey('AsyncAwaitBenchmark.SyncCallLoop')) 'a run that gains a P95 column produces the same key'
+
+        # BenchmarkDotNet 0.16 adds two job columns and drops NuGetReferences. A side built with an older
+        # version has the first header, so both must give the same keys or no row of the run pairs.
+        $dir4 = Join-Path $dir 'round4'
+        $results4 = Join-Path $dir4 'results'
+        New-Item -ItemType Directory -Force -Path $results4 | Out-Null
+        function ConvertTo-Bdn016([string] $line, [string] $consumeTasks, [string] $jitTiering) {
+            $cells = [System.Collections.Generic.List[string]]::new([string[]] ($line -split ','))
+            $names = $headerPlain -split ','
+            $cells.Insert([Array]::IndexOf($names, 'IterationTime') + 1, $jitTiering)
+            $cells.Insert([Array]::IndexOf($names, 'IsMutator') + 1, $consumeTasks)
+            $cells.RemoveAt([Array]::IndexOf($names, 'NuGetReferences'))
+            return $cells -join ','
+        }
+        [IO.File]::WriteAllText((Join-Path $results4 'Jint.Benchmark.AsyncAwaitBenchmark-report.csv'),
+            (@((ConvertTo-Bdn016 $headerWithRatio 'ConsumeTasksSynchronously' 'JitTieringMode'),
+               (ConvertTo-Bdn016 (New-RatioRow 'SyncCallLoop'      "148.0 $($mu)s" '1.00') 'False' 'Default'),
+               (ConvertTo-Bdn016 (New-RatioRow 'AwaitResolvedLoop' "425.1 $($mu)s" '2.87') 'False' 'Default')) -join "`r`n") + "`r`n",
+            [Text.UTF8Encoding]::new($false))
+        [IO.File]::WriteAllText((Join-Path $results4 'Jint.Benchmark.ParamsBenchmark-report.csv'),
+            (@((ConvertTo-Bdn016 $headerParams 'ConsumeTasksSynchronously' 'JitTieringMode'),
+               (ConvertTo-Bdn016 (New-ParamsRow 'Run' '1000' 'Fast' '20.68 ms') 'False' 'Default')) -join "`r`n") + "`r`n",
+            [Text.UTF8Encoding]::new($false))
+        $r4 = Read-Means $dir4
+        Assert-Equal 'AsyncAwaitBenchmark.AwaitResolvedLoop,AsyncAwaitBenchmark.SyncCallLoop,ParamsBenchmark.Run[1000,Fast]' `
+            ((@($r4.Rows.Keys) | Sort-Object) -join ',') 'the job columns of BenchmarkDotNet 0.16 stay out of the key'
 
         Write-Host ''
         Write-Host 'Read-Means: loud failures'
