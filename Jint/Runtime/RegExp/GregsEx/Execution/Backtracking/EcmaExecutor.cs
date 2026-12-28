@@ -330,10 +330,12 @@ internal sealed class EcmaExecutor : IEcmaExecutor
             return SearchDfaAnchored(fastAnchoredDfa, input, startAt, operation, ref state, groups, out match);
         }
 
-        if (_accelerator.RequiredLiteral is { } reqLit)
+        // Advance searches a fixed-offset literal on every retry. A separate absence scan
+        // would read the same input twice. Sticky searches bypass Advance.
+        if (_accelerator.RequiredLiteral is { } reqLit && (sticky || _accelerator.CandidateLiteralOffset == 0))
         {
-            var minReqPos = startAt + _accelerator.RequiredLiteralMinOffset;
-            if (minReqPos > input.Length || input.Slice(minReqPos).IndexOf(reqLit.AsSpan()) < 0)
+            var offset = _accelerator.RequiredLiteralMinOffset;
+            if (offset > input.Length - startAt || input.Slice(startAt + offset).IndexOf(reqLit.AsSpan()) < 0)
             {
                 if (!EcmaAccelerator.TryChargeFast(ref state, startAt, input.Length, Math.Max(1, input.Length - startAt)))
                 {
@@ -460,9 +462,10 @@ internal sealed class EcmaExecutor : IEcmaExecutor
     // budget ran out.
     private int Advance(ReadOnlySpan<char> input, int candidate, ref RunState state)
     {
-        if (_accelerator.PrefixLiteral is { } pfx)
+        if (_accelerator.CandidateLiteral is { } pfx)
         {
-            var rel = input.Slice(candidate).IndexOf(pfx.AsSpan());
+            var offset = _accelerator.CandidateLiteralOffset;
+            var rel = offset > input.Length - candidate ? -1 : input.Slice(candidate + offset).IndexOf(pfx.AsSpan());
             if (rel < 0)
             {
                 if (!EcmaAccelerator.TryChargeFast(ref state, candidate, input.Length, Math.Max(1, input.Length - candidate)))
@@ -697,7 +700,7 @@ internal sealed class EcmaExecutor : IEcmaExecutor
     {
         match = default;
         var hasPrefilter = !dfa.StartAcceptAtEnd &&
-            (_accelerator.PrefixLiteral is not null || _accelerator.FirstStrings is not null ||
+            (_accelerator.CandidateLiteral is not null || _accelerator.FirstStrings is not null ||
              _accelerator.FirstChars is not null || _accelerator.FirstUnits is not null || _accelerator.FirstSet is not null);
         if (!hasPrefilter)
         {
