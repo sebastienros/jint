@@ -1,6 +1,7 @@
 ﻿#nullable disable
 
 using Jint.Native;
+using Jint.Native.Error;
 using Jint.Native.Promise;
 using Jint.Runtime.Descriptors;
 using Jint.Runtime.Interop;
@@ -19,6 +20,12 @@ internal sealed record ResolvedBinding(Module Module, string BindingName)
 /// </summary>
 public abstract class CyclicModule : Module
 {
+    /// <summary>
+    /// The source of the throw completion that <see cref="InterruptedBy"/> makes. A module that waits for the interrupted
+    /// one records the same completion.
+    /// </summary>
+    private static readonly Node _interruption = new Identifier("");
+
     private Completion? _evalError;
     private int _dfsAncestorIndex;
     internal HashSet<ModuleRequest> _requestedModules;
@@ -53,8 +60,9 @@ public abstract class CyclicModule : Module
     }
 
     /// <summary>
-    /// Whether the evaluation cycle of the engine ended before the evaluation of this module did, so that nothing will
-    /// ever finish it. The specification has no such state: there, an agent does not drop jobs.
+    /// Whether the evaluation cycle of the engine ended and the evaluation of this module never finished by itself: the
+    /// end of the cycle dropped it, or an exception had interrupted it before. The specification has no such state:
+    /// there, an agent does not drop jobs.
     /// </summary>
     /// <remarks>
     /// A cycle of modules finishes as one. A member whose own body has run is therefore as unfinished as its
@@ -69,16 +77,33 @@ public abstract class CyclicModule : Module
                 return false;
             }
 
-            if (_status is ModuleStatus.Evaluating or ModuleStatus.EvaluatingAsync)
+            if (_status is ModuleStatus.Evaluating or ModuleStatus.EvaluatingAsync || WasInterrupted)
             {
                 return true;
             }
 
             return _status == ModuleStatus.Evaluated
                 && _cycleRoot is { } root
-                && (root._status != ModuleStatus.Evaluated || root._evaluationGeneration != _evaluationGeneration);
+                && (root._status != ModuleStatus.Evaluated || root._evaluationGeneration != _evaluationGeneration || root.WasInterrupted);
         }
     }
+
+    /// <summary>
+    /// Whether this module failed because one was interrupted: itself, one it waited for, or one whose error its own body
+    /// got from an <c>import()</c> or a deferred namespace and let through. So this asks the error, not the completion.
+    /// </summary>
+    private bool WasInterrupted => _evalError?.Value is ErrorInstance { InterruptedModule: true };
+
+    /// <summary>
+    /// Whether an exception ended the evaluation that made <paramref name="error"/>, so that the host has got it already.
+    /// </summary>
+    private static bool IsInterruption(in Completion error) => ReferenceEquals(error._source, _interruption);
+
+    /// <summary>
+    /// What the promise of <see cref="Evaluate"/> is rejected with, or <see langword="null"/> while there is no error. It is
+    /// the promise of the [[CycleRoot]], and another member of the cycle can have failed with an error of its own.
+    /// </summary>
+    private Completion? EvaluationError => (_cycleRoot ?? this)._evalError;
 
     /// <summary>
     /// Puts a module whose evaluation was abandoned back to where linking left it: with new bindings, and without what
@@ -98,7 +123,68 @@ public abstract class CyclicModule : Module
         _topLevelCapability = null;
         _asyncParentModules.Clear();
         _asyncEvaluation = false;
+        _evalError = null;
         _status = ModuleStatus.Linked;
+    }
+
+    /// <summary>
+    /// The [[EvaluationError]] of a module whose body ended with an exception that is no throw completion: a limit, a
+    /// cancellation, or an exception of a host function that script may not catch.
+    /// </summary>
+    /// <remarks>
+    /// The specification has no such end, and treats every other one alike: the module is evaluated and keeps its error.
+    /// Running it again within the same evaluation cycle would run it beside what it had started, such as a module of its
+    /// graph that is still suspended. Once the cycle has ended nothing of that is left, and
+    /// <see cref="IsAbandoned"/> lets it start over.
+    /// </remarks>
+    private Completion InterruptedBy(Exception exception)
+    {
+        var error = _realm.Intrinsics.Error.Construct("The evaluation of the module was interrupted.");
+        ((ErrorInstance) error).SetModuleInterruption(exception);
+
+        return new Completion(CompletionType.Throw, error, _interruption);
+    }
+
+    /// <summary>
+    /// Records that <paramref name="exception"/> ended the body of this module after <see cref="Evaluate"/> had returned,
+    /// for the module and for every module that waits for it. The caller lets the exception go on to the host.
+    /// </summary>
+    /// <remarks>
+    /// In any other state there is nothing to record: the evaluation has failed or was abandoned already, or it is still
+    /// on the stack of <see cref="Evaluate"/>, which records the exception when it arrives there.
+    /// </remarks>
+    internal void EndInterruptedEvaluation(Exception exception)
+    {
+        if (Status == ModuleStatus.EvaluatingAsync)
+        {
+            AsyncModuleExecutionRejected(this, InterruptedBy(exception));
+        }
+    }
+
+    /// <summary>
+    /// Rejects <paramref name="waiting"/>, the promise of an <c>import()</c> that was under way when the evaluation of this
+    /// module failed.
+    /// </summary>
+    internal void RejectWaitingImport(PromiseCapability waiting)
+    {
+        if (EvaluationError is { } error)
+        {
+            Reject(waiting, in error);
+        }
+    }
+
+    /// <summary>
+    /// Rejects a promise with the error of an evaluation it waited for. An interruption has reached the host as the
+    /// exception itself, so the rejection counts as handled and is not reported a second time.
+    /// </summary>
+    private static void Reject(PromiseCapability waiting, in Completion error)
+    {
+        if (IsInterruption(in error))
+        {
+            ((JsPromise) waiting.PromiseInstance).PromiseIsHandled = true;
+        }
+
+        waiting.Reject(error.Value);
     }
 
     internal ref readonly SourceLocation AbnormalCompletionLocation => ref _abnormalCompletionLocation;
@@ -315,15 +401,20 @@ public abstract class CyclicModule : Module
         ref var asyncEvalOrder = ref _engine.ModuleAsyncEvaluationCount;
         module._topLevelCapability = capability;
 
-        var result = module.InnerModuleEvaluation(stack, 0, ref asyncEvalOrder);
+        Completion result;
+        try
+        {
+            result = module.InnerModuleEvaluation(stack, 0, ref asyncEvalOrder);
+        }
+        catch (Exception exception)
+        {
+            module.FailEvaluation(stack, module.InterruptedBy(exception));
+            throw;
+        }
 
         if (result.Type != CompletionType.Normal)
         {
-            foreach (var m in stack)
-            {
-                m.Status = ModuleStatus.Evaluated;
-                m._evalError = result;
-            }
+            module.FailEvaluation(stack, in result);
 
             // A completion recorded by AsyncModuleExecutionRejected carries only the thrown value and has
             // no associated AST node (source is default). Re-evaluating an errored top-level-await cycle
@@ -333,8 +424,6 @@ public abstract class CyclicModule : Module
             {
                 _abnormalCompletionLocation = result.Location;
             }
-
-            capability.Reject(result.Value);
         }
         else
         {
@@ -365,6 +454,22 @@ public abstract class CyclicModule : Module
         }
 
         return capability.PromiseInstance;
+    }
+
+    /// <summary>
+    /// Step 9 of https://tc39.es/ecma262/#sec-moduleevaluation, for the module that is evaluated.
+    /// </summary>
+    /// <param name="stack">The modules whose evaluation has begun and is not finished.</param>
+    /// <param name="error">The throw completion.</param>
+    private void FailEvaluation(Stack<CyclicModule> stack, in Completion error)
+    {
+        foreach (var m in stack)
+        {
+            m.Status = ModuleStatus.Evaluated;
+            m._evalError = error;
+        }
+
+        Reject(_topLevelCapability, in error);
     }
 
     /// <summary>
@@ -477,10 +582,8 @@ public abstract class CyclicModule : Module
     protected internal override Completion InnerModuleEvaluation(Stack<CyclicModule> stack, int index, ref int asyncEvalOrder)
     {
         // The linking half's probe, in the shape this half needs. A throw completion rather than a throw:
-        // returning one lets Evaluate step 9.a mark every module still on the Tarjan stack evaluated with
-        // this error, which is the state the spec leaves an aborted evaluation in. Throwing instead leaves
-        // them in `evaluating` forever, and — measured, not reasoned — the *next* import of that root then
-        // succeeds, handing the host a namespace for a graph not one body of which ever ran.
+        // Evaluate step 9.a records it for every module still on the Tarjan stack, and script can catch the
+        // RangeError as any other error of the module. An exception would count as an interruption.
         if (!_engine._stackGuard.HasGraphRecursionHeadroom())
         {
             var tooDeep = _realm.Intrinsics.RangeError.Construct($"Maximum call stack size exceeded while evaluating module '{Location ?? "(null)"}'");
@@ -708,7 +811,7 @@ public abstract class CyclicModule : Module
 
         var onRejected = new ClrFunction(_engine, "rejected", (thisObj, args) =>
         {
-            AsyncModuleExecutionRejected(module, args.At(0));
+            AsyncModuleExecutionRejected(module, new Completion(CompletionType.Throw, args.At(0), default));
             return Undefined;
         }, 1, PropertyFlag.Configurable);
 
@@ -723,9 +826,10 @@ public abstract class CyclicModule : Module
     /// </summary>
     private static void AsyncModuleExecutionFulfilled(CyclicModule module)
     {
+        // Step 1: a module that was suspended when another one of its cycle threw has failed with it by now.
         if (module.Status == ModuleStatus.Evaluated)
         {
-            if (module._evalError is not null)
+            if (module._evalError is null)
             {
                 Throw.InvalidOperationException("Error while evaluating module: Module is in an invalid state");
             }
@@ -756,47 +860,82 @@ public abstract class CyclicModule : Module
         var execList = new List<CyclicModule>();
         module.GatherAvailableAncestors(execList);
         execList.Sort((x, y) => x._asyncEvalOrder - y._asyncEvalOrder);
+        ExecuteAvailableAncestors(execList, first: 0);
+    }
 
-        for (var i = 0; i < execList.Count; i++)
+    /// <summary>
+    /// Step 12 of https://tc39.es/ecma262/#sec-async-module-execution-fulfilled, from the element
+    /// <paramref name="first"/> of <paramref name="sortedExecList"/> on.
+    /// </summary>
+    private static void ExecuteAvailableAncestors(List<CyclicModule> sortedExecList, int first)
+    {
+        for (var i = first; i < sortedExecList.Count; i++)
         {
-            var m = execList[i];
-
-            // Step 12.a: If m.[[Status]] is evaluated, then i. Assert: m.[[EvaluationError]] is not empty.
-            // Nothing else happens for such a module. An earlier element of sortedExecList can reject
-            // and, through AsyncModuleExecutionRejected, record the error on its async parents - which
-            // may sit later in this very list. Those are finished; executing them anyway would run a
-            // module body the spec never runs and resolve a capability that was already rejected.
-            if (m.Status == ModuleStatus.Evaluated)
+            var m = sortedExecList[i];
+            try
             {
-                if (m._evalError is null)
-                {
-                    Throw.InvalidOperationException("Error while evaluating module: Module is in an invalid state");
-                }
+                ExecuteAvailableAncestor(m);
             }
-            else if (m._hasTLA)
+            catch (Exception exception)
             {
-                m.ExecuteAsyncModule();
+                m.EndInterruptedEvaluation(exception);
+                if (i + 1 < sortedExecList.Count)
+                {
+                    ExecuteAvailableAncestorsLater(sortedExecList, i + 1);
+                }
+
+                throw;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Leaves the rest of the list to a job of its own, after an exception that ends this one. Those modules need not
+    /// depend on the one that was interrupted, and nothing else would ever run them.
+    /// </summary>
+    private static void ExecuteAvailableAncestorsLater(List<CyclicModule> sortedExecList, int first)
+    {
+        var next = sortedExecList[first];
+        next._engine.AddToEventLoop(() => ExecuteAvailableAncestors(sortedExecList, first), next._evaluationGeneration);
+    }
+
+    private static void ExecuteAvailableAncestor(CyclicModule m)
+    {
+        // Step 12.a: If m.[[Status]] is evaluated, then i. Assert: m.[[EvaluationError]] is not empty.
+        // Nothing else happens for such a module. An earlier element of sortedExecList can reject
+        // and, through AsyncModuleExecutionRejected, record the error on its async parents - which
+        // may sit later in this very list. Those are finished; executing them anyway would run a
+        // module body the spec never runs and resolve a capability that was already rejected.
+        if (m.Status == ModuleStatus.Evaluated)
+        {
+            if (m._evalError is null)
+            {
+                Throw.InvalidOperationException("Error while evaluating module: Module is in an invalid state");
+            }
+        }
+        else if (m._hasTLA)
+        {
+            m.ExecuteAsyncModule();
+        }
+        else
+        {
+            var result = m.ExecuteModule();
+            if (result.Type != CompletionType.Normal)
+            {
+                AsyncModuleExecutionRejected(m, new Completion(CompletionType.Throw, result.Value, default));
             }
             else
             {
-                var result = m.ExecuteModule();
-                if (result.Type != CompletionType.Normal)
+                m._asyncEvaluation = false;
+                m.Status = ModuleStatus.Evaluated;
+                if (m._topLevelCapability is not null)
                 {
-                    AsyncModuleExecutionRejected(m, result.Value);
-                }
-                else
-                {
-                    m._asyncEvaluation = false;
-                    m.Status = ModuleStatus.Evaluated;
-                    if (m._topLevelCapability is not null)
+                    if (m._cycleRoot is null)
                     {
-                        if (m._cycleRoot is null)
-                        {
-                            Throw.InvalidOperationException("Error while evaluating module: Module is in an invalid state");
-                        }
-
-                        m._topLevelCapability.Resolve(JsValue.Undefined);
+                        Throw.InvalidOperationException("Error while evaluating module: Module is in an invalid state");
                     }
+
+                    m._topLevelCapability.Resolve(JsValue.Undefined);
                 }
             }
         }
@@ -805,7 +944,7 @@ public abstract class CyclicModule : Module
     /// <summary>
     /// https://tc39.es/ecma262/#sec-async-module-execution-rejected
     /// </summary>
-    private static void AsyncModuleExecutionRejected(CyclicModule module, JsValue error)
+    private static void AsyncModuleExecutionRejected(CyclicModule module, Completion error)
     {
         if (module.Status == ModuleStatus.Evaluated)
         {
@@ -824,7 +963,7 @@ public abstract class CyclicModule : Module
             Throw.InvalidOperationException("Error while evaluating module: Module is in an invalid state");
         }
 
-        module._evalError = new Completion(CompletionType.Throw, error, default);
+        module._evalError = error;
         module.Status = ModuleStatus.Evaluated;
 
         if (module._topLevelCapability is not null)
@@ -834,7 +973,7 @@ public abstract class CyclicModule : Module
                 Throw.InvalidOperationException("Error while evaluating module: Module is in an invalid state");
             }
 
-            module._topLevelCapability.Reject(error);
+            Reject(module._topLevelCapability, in error);
         }
 
         var asyncParentModules = module._asyncParentModules;
@@ -852,7 +991,8 @@ public abstract class CyclicModule : Module
     {
         foreach (var m in _asyncParentModules)
         {
-            if (!execList.Contains(m) && m._cycleRoot._evalError is null)
+            // A module that failed on the stack of Evaluate() has no [[CycleRoot]], but an error of its own.
+            if (!execList.Contains(m) && (m._cycleRoot ?? m)._evalError is null)
             {
                 if (m.Status != ModuleStatus.EvaluatingAsync ||
                     m._evalError is not null ||
