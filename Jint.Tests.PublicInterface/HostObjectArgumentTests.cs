@@ -2,6 +2,7 @@
 
 using System.Collections;
 using System.Dynamic;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using Jint.Runtime;
 
@@ -325,6 +326,11 @@ public class HostObjectArgumentTests
 
     public readonly record struct Money(decimal Amount, string? Currency);
 
+    public record struct Shift(int X, int Y)
+    {
+        public static Shift operator +(Shift left, Shift right) => new(left.X + right.X, left.Y + right.Y);
+    }
+
     public struct Started
     {
         public Started()
@@ -403,6 +409,16 @@ public class HostObjectArgumentTests
         public string Choose(Token token) => "token";
 
         public string Choose(Entity entity) => "entity " + entity.Id;
+
+        public (int Width, int Height) Size { get; set; } = (4, 5);
+
+        public string Resize((int Width, int Height) size) => $"{size.Width} x {size.Height}";
+
+        public string ResizeOptional((int Width, int Height)? size) => size is null ? "none" : Resize(size.Value);
+
+        public string Pick((int Id, string? Name) pair) => $"pair {pair.Id} {pair.Name}";
+
+        public string Pick(Entity entity) => "entity " + entity.Id;
 
         public Point Position { get; set; }
 
@@ -493,6 +509,43 @@ public class HostObjectArgumentTests
         Token.Shared.Should().BeNull();
     }
 
+    /// <summary>
+    /// The names of the elements exist only for the C# compiler, so the entries would be ignored and the host would get
+    /// (0, 0).
+    /// </summary>
+    [Test]
+    public void AnObjectForATupleIsATypeError(
+        [Values(
+            "host.Resize({ width: 2, height: 3 })",
+            "host.Resize({ item1: 2, item2: 3 })",
+            "host.Resize({})",
+            "host.ResizeOptional({ width: 2, height: 3 })",
+            "host.Size = { width: 2, height: 3 }")] string script)
+    {
+        var engine = NewStructEngine();
+
+        engine.Evaluate($"try {{ {script}; 'done' }} catch (e) {{ e.name }}").AsString().Should().Be("TypeError");
+        engine.Evaluate("host.Resize(host.Size)").AsString().Should().Be("4 x 5");
+    }
+
+    [Test]
+    public void AnotherOverloadTakesTheObjectInsteadOfTheTuple()
+    {
+        NewStructEngine().Evaluate("host.Pick({ id: 5 })").AsString().Should().Be("entity 5");
+    }
+
+    [TestCase(typeof(Token), "which has no member to set")]
+    [TestCase(typeof(int), "which has no member to set")]
+    [TestCase(typeof((int Width, int Height)), "a tuple, whose elements have no names at run time")]
+    [TestCase(typeof(Window), "which is a ref struct and cannot be boxed")]
+    public void TheReasonSaysWhyTheTypeTakesNoObject(Type type, string reason)
+    {
+        var converter = NewStructEngine().TypeConverter;
+
+        Invoking(() => converter.Convert(new ExpandoObject(), type, CultureInfo.InvariantCulture))
+            .Should().ThrowExactly<InvalidCastException>().WithMessage($"An object cannot be converted to {type}, {reason}");
+    }
+
     [TestCase("host.Current = {}", nameof(Token))]
     [TestCase("host.Time = {}", nameof(DateTime))]
     [TestCase("host.Number = {}", nameof(Int32))]
@@ -581,6 +634,23 @@ public class HostObjectArgumentTests
         NewStructEngine().Evaluate("host.Choose({ id: 5 })").AsString().Should().Be("entity 5");
         NewStructEngine().Evaluate("host.Choose({})").AsString().Should().Be("entity 0");
         NewStructEngine().Evaluate("host.Choose(token)").AsString().Should().Be("token");
+    }
+
+    /// <summary>
+    /// With operator overloading an object can be the other operand of a struct, by the rule that decides an argument.
+    /// </summary>
+    [TestCase("String((shift + { x: 1 }).X)", "3")]
+    [TestCase("String(noShift == {})", "true")]
+    [TestCase("String(noShift == { x: 1 })", "false")]
+    [TestCase("String(noPlatform == {})", "false")]
+    public void AnOperatorTakesTheObjectByTheSameRule(string script, string expected)
+    {
+        var engine = new Engine(options => options.Interop.AllowOperatorOverloading = true);
+        engine.SetValue("shift", new Shift(2, 3));
+        engine.SetValue("noShift", new Shift());
+        engine.SetValue("noPlatform", new OSPlatform());
+
+        engine.Evaluate(script).AsString().Should().Be(expected);
     }
 
     [Test]

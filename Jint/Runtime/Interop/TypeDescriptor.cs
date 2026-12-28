@@ -186,8 +186,9 @@ internal sealed class TypeDescriptor
 
     /// <summary>
     /// Whether the type is a struct with no public member that can be set, such as a number, an enum,
-    /// <c>OSPlatform</c> or <c>JsonElement</c>. Building one from the entries of an object would give its default for
-    /// every object, a value that the script never passed. An empty class is different: it is what <c>{}</c> asks for.
+    /// <c>OSPlatform</c> or <c>JsonElement</c>, or a tuple. Building one from the entries of an object would give its
+    /// default for every object, a value that the script never passed. An empty class is different: it is what
+    /// <c>{}</c> asks for.
     /// </summary>
     /// <remarks>
     /// Overload scoring asks this for every candidate, so the answer is kept. It is not part of the constructor, as it
@@ -222,6 +223,13 @@ internal sealed class TypeDescriptor
             return false;
         }
 
+        if (IsValueTuple(type))
+        {
+            // Only the C# compiler knows the names of (int Width, int Height). The fields are Item1 and Item2, so no
+            // entry of { width: 2, height: 3 } would fit, and the script would get (0, 0).
+            return false;
+        }
+
         const BindingFlags Members = BindingFlags.Public | BindingFlags.Instance;
         if (type.GetFields(Members).Length > 0)
         {
@@ -239,6 +247,12 @@ internal sealed class TypeDescriptor
         // a dictionary takes the entries themselves
         return typeof(IDictionary).IsAssignableFrom(type) && descriptor.IsStringKeyedGenericDictionary;
     }
+
+    /// <summary>
+    /// Whether the type is a tuple of C#. <c>ITuple</c> would say it, but netstandard2.0 does not have it.
+    /// </summary>
+    public static bool IsValueTuple(Type type)
+        => type.IsGenericType && type.FullName?.StartsWith("System.ValueTuple`", StringComparison.Ordinal) == true;
 
     private static void Analyze(
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods | DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.Interfaces)]

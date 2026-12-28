@@ -620,7 +620,7 @@ public class DefaultTypeConverter : ClrTypeConverter
             }
 
             problemMessage = refusesObject
-                ? $"An object cannot be converted to {type}, which has no member to set"
+                ? $"An object cannot be converted to {type}, {WhyNoEntryFits(type)}"
                 : "Convert.ChangeType cannot convert the value to the target type.";
             return false;
         }
@@ -652,6 +652,18 @@ public class DefaultTypeConverter : ClrTypeConverter
             problemMessage = e.Message;
             return false;
         }
+    }
+
+    private static string WhyNoEntryFits(Type type)
+    {
+        if (type.IsByRefLike)
+        {
+            return "which is a ref struct and cannot be boxed";
+        }
+
+        return TypeDescriptor.IsValueTuple(type)
+            ? "a tuple, whose elements have no names at run time"
+            : "which has no member to set";
     }
 
     private static bool EnumTryParse(Type enumType, string? value, [NotNullWhen(true)] out object? result)
