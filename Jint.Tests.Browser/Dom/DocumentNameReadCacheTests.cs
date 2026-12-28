@@ -170,6 +170,34 @@ public sealed class DocumentNameReadCacheTests
     }
 
     /// <summary>
+    /// An id moves from one element to another without a write that the engine sees, so a site that reads it as a member of
+    /// the window asks each time. https://html.spec.whatwg.org/multipage/nav-history-apis.html#named-access-on-the-window-object
+    /// </summary>
+    [Test]
+    public async Task AWarmedReadOfANameOfTheWindowFollowsTheIdToAnotherElement()
+    {
+        await using var browser = new Browser();
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync("<!doctype html><div id=a class=first></div><div id=b class=second></div>");
+
+        (await page.EvaluateAsync<string>("""
+            (() => {
+                const first = document.getElementById('a'), second = document.getElementById('b');
+                const read = () => window.a;
+                const seen = [];
+                const warm = () => { for (let n = 0; n < 4; n++) seen.push(read()?.className ?? 'none'); };
+                warm();
+                first.remove();
+                warm();
+                second.id = 'a';
+                warm();
+                return seen.join(' ');
+            })()
+            """)).Should().Be("first first first first none none none none second second second second");
+        page.Errors.Should().BeEmpty();
+    }
+
+    /// <summary>
     /// The form answers a new list for each read of a name that several controls share, so two reads of it are never the
     /// same object. https://html.spec.whatwg.org/multipage/forms.html#dom-form-nameditem
     /// </summary>
