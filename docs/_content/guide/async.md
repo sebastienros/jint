@@ -83,8 +83,8 @@ A web stream that a script keeps across a restore or an exceeded `LimitMemory`:
 
 - stays usable when it was idle and a script made it
 - fails every use when your code made it from a CLR stream, because that one is closed
-- fails every use with an `AbortError` when it was waiting for its source or its sink, or was part of a pipe or of the upload
-  of a `fetch`
+- fails every use with an `AbortError` when it was waiting for its source or its sink, was part of a pipe or of the upload
+  of a `fetch`, or was transferred
 
 A promise that script got before can stay pending when it came from `cancel()`, from `abort()` or from `next()` of an iterator.
 
