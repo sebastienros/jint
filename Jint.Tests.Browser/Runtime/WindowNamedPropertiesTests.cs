@@ -122,42 +122,33 @@ public sealed class WindowNamedPropertiesTests
     }
 
     /// <summary>
-    /// The visibility of a name asks the prototypes, and a proxy among them runs script, which can change the document. No
-    /// walk of it may be under way then.
+    /// <c>Window</c> is a <c>[Global]</c> interface, so the prototype of the window, of <c>Window.prototype</c> and of what that
+    /// inherits from cannot be replaced: https://webidl.spec.whatwg.org/#interface-prototype-object and
+    /// https://webidl.spec.whatwg.org/#platform-object-setprototypeof. So no page gets an object between them, such as a proxy
+    /// that would run script for each name this object is asked for.
     /// </summary>
-    [TestCase("document.getElementById(name)?.remove();", TestName = "A trap removes the element it is asked about")]
-    [TestCase("if (name === 'b') document.getElementById('a')?.remove();", TestName = "A trap removes another element")]
-    [TestCase("if (document.querySelectorAll('div').length < 50) { const div = document.createElement('div'); div.id = 'added' + document.querySelectorAll('div').length; document.body.append(div); }",
-        TestName = "A trap adds elements")]
-    public async Task AProxyInTheChainCanChangeTheDocument(string trap)
+    [TestCase("window")]
+    [TestCase("frames[0]")]
+    public async Task NoPrototypeOnTheChainOfTheWindowCanBeReplaced(string window)
     {
-        await using var browser = new Browser();
-        var page = await browser.NewPageAsync();
-        await page.SetContentAsync("<!doctype html><body><div id=a></div><div id=b></div><div id=c></div>");
-
-        (await page.EvaluateAsync<string>($$"""
-            (() => {
-                const names = Object.getPrototypeOf(Window.prototype), asked = new Set(), listed = [];
-                Object.setPrototypeOf(EventTarget.prototype, new Proxy(Object.prototype, {
-                    getOwnPropertyDescriptor(target, name) {
-                        asked.add(name);
-                        if (typeof name === 'string') { {{trap}} }
-                        return Reflect.getOwnPropertyDescriptor(target, name);
-                    }
-                }));
-                const keys = Object.getOwnPropertyNames(names).length + '/' + Reflect.ownKeys(names).length;
-                const untouched = ['a', 'b', 'c'].every(name => !asked.has(name)) && document.querySelectorAll('div').length === 3;
-                for (const name in window) listed.push(name);
-                const reads = [];
-                for (const name of ['a', 'b', 'c']) {
-                    const own = Object.getOwnPropertyDescriptor(names, name);
-                    const element = document.getElementById(name);
-                    reads.push(asked.has(name), (own?.value ?? null) === element, (window[name] ?? null) === document.getElementById(name));
+        (await Evaluate(window, """
+            'use strict';
+            const problems = [], chain = [];
+            for (let object = w; object; object = Object.getPrototypeOf(object)) chain.push(object);
+            for (const object of chain) {
+                const current = Object.getPrototypeOf(object), what = Object.prototype.toString.call(object);
+                for (const other of [{}, new Proxy(w.Object.prototype, {}), w.Array.prototype, Object.create(current)]) {
+                    if (Reflect.setPrototypeOf(object, other)) { problems.push(what); break; }
+                    if (attempt(() => Object.setPrototypeOf(object, other)) !== 'TypeError') problems.push(what + ' does not throw');
+                    if (attempt(() => { object.__proto__ = other; }) !== 'TypeError') problems.push(what + '.__proto__ does not throw');
                 }
-                return [keys, untouched, ['a', 'b', 'c'].some(name => listed.includes(name)), new Set(reads).size === 1 && reads[0]].join();
-            })()
-            """)).Should().Be("0/1,true,false,true");
-        page.Errors.Should().BeEmpty();
+                if (!Reflect.setPrototypeOf(object, current) || Object.setPrototypeOf(object, current) !== object) problems.push(what + ' refuses its own');
+                if (Object.getPrototypeOf(object) !== current) problems.push(what + ' has changed');
+            }
+            // An interface that no global inherits from is an ordinary object.
+            if (!Reflect.setPrototypeOf(w.Node.prototype, {})) problems.push('Node.prototype is fixed');
+            return chain.length + ':' + problems.join('; ');
+            """)).Should().Be("5:");
     }
 
     private static async Task<string?> Evaluate(string window, string body)

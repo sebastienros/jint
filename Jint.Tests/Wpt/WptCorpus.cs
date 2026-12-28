@@ -107,6 +107,7 @@ internal static class WptCorpus
         "domxpath",
         "domparsing",
         "css/geometry",
+        "webidl/ecmascript-binding",
         "webidl/ecmascript-binding/legacy-platform-object",
     ];
 

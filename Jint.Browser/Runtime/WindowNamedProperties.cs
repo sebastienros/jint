@@ -195,8 +195,8 @@ internal sealed class WindowNamedProperties : ObjectInstance
     /// the document walk is the last two; asking all four is what keeps a direct read of this object consistent
     /// with the identifier. Four own-property probes that run no getter, in place of a walk of every element. A
     /// page that adds a property to any of them hides an element of that name from then on, which is what the
-    /// algorithm says too. Only a proxy that a page put into the chain runs script here, so no walk of the
-    /// document may be under way.
+    /// algorithm says too. No prototype on the chain can be replaced, so no proxy gets into it and no probe runs
+    /// script.
     /// </para>
     /// </remarks>
     private bool IsOwnedFurtherUp(string name)

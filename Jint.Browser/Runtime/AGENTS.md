@@ -43,7 +43,7 @@ parser driver in [Parsing](Parsing/AGENTS.md), the box model in [box-model.md](.
   forms.
 - Named access (`<div id=x>` as `x`) sits below `Window.prototype`, so only a name that nothing else owns asks the
   document. Do not answer it from the global: every global read would pay. The object lists none of its names and refuses
-  every define and delete, as Web IDL says.
+  every define and delete, as Web IDL says. No prototype on the window's chain can be replaced, so no lookup there runs script.
 - `event` and `customElements` are own properties of the global. `document` and `location` cannot be replaced, and
   assigning `location` navigates.
 - Do not add a property to a shaped prototype. It loses its shape and its caches. Own properties are right for a single

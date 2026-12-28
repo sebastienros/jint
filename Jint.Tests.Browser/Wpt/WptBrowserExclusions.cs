@@ -1035,6 +1035,8 @@ internal static class WptBrowserExclusions
         ["domxpath/text-html-elements.html"] = 11,
         ["domxpath/xpath-shadow-dom.html"] = 2,
         ["domxpath/xpathevaluatorbase-creatensresolver.html"] = 4,
+        ["webidl/ecmascript-binding/global-immutable-prototype.any.html"] = 2,
+        ["webidl/ecmascript-binding/window-named-properties-object.html"] = 13,
         ["webidl/ecmascript-binding/legacy-platform-object/DefineOwnProperty.html"] = 4,
         ["webidl/ecmascript-binding/legacy-platform-object/GetOwnProperty.html"] = 3,
         ["webidl/ecmascript-binding/legacy-platform-object/OwnPropertyKeys.html"] = 5,
@@ -1440,6 +1442,21 @@ internal static class WptBrowserExclusions
         new("css/geometry/structured-serialization.html", "* clone:*", WptDivergence.NeedsTriage),
     ];
 
+    // ---------------------------------------------------------------- webidl: the frames of a window on its named properties object
+    private static readonly WptExclusion[] _webIdlTheFramesOfAWindowOnItsNamedPropertiesObject =
+    [
+        // HTML has window[0] on the WindowProxy: https://html.spec.whatwg.org/multipage/nav-history-apis.html#windowproxy-getownproperty.
+        // There is none here, so the named properties object answers the frame at an index. A read through the window
+        // cannot tell. These tests read the object itself, where the names decide alone.
+        new("webidl/ecmascript-binding/window-named-properties-object.html", "[[GetOwnProperty]] (named property visibility algorithm)", WptDivergence.NeedsTriage),
+        new("webidl/ecmascript-binding/window-named-properties-object.html", "[[Get]] (named property visibility algorithm)", WptDivergence.NeedsTriage),
+        new("webidl/ecmascript-binding/window-named-properties-object.html", "[[Set]] (direct)", WptDivergence.NeedsTriage),
+
+        // An element whose id is an index is not looked up.
+        new("webidl/ecmascript-binding/window-named-properties-object.html", "[[HasProperty]]", WptDivergence.NeedsTriage),
+        new("webidl/ecmascript-binding/window-named-properties-object.html", "[[Delete]]", WptDivergence.NeedsTriage),
+    ];
+
     /// <summary>The causes this corpus found, each one the exclusions that are it.</summary>
     /// <remarks>
     /// A cause was a comment until it became a value a run could count. Its unique name is the hidden key
@@ -1469,6 +1486,7 @@ internal static class WptBrowserExclusions
         new("domparsing: parsererror is not the document element", _domParsingParserErrorIsNotTheDocumentElement),
         new("domparsing: DOMParser, XMLSerializer and fragment parsing", _domParsingDomParserXmlSerializerAndFragmentParsing),
         new("css/geometry: calc() transforms, DOMRectList and structured clone", _cssGeometryCalcTransformsDomRectListAndStructuredClone),
+        new("webidl: the frames of a window on its named properties object", _webIdlTheFramesOfAWindowOnItsNamedPropertiesObject),
     ];
 
     /// <summary>

@@ -48,8 +48,9 @@ vendored here yet. Its plugin is [`tools/wpt-scoreboard/`](../../tools/wpt-score
 | `domxpath/` | 25 | 0 | 100 | 28 |
 | `domparsing/` | 27 | 0 | 405 | 244 |
 | `css/geometry/` | 26 | 0 | 827 | 35 |
+| `webidl/ecmascript-binding/` | 1 | 1 | 15 | 5 |
 | `webidl/ecmascript-binding/legacy-platform-object/` | 4 | 0 | 23 | 0 |
-| **total** | **507** | **15** | **68,507** | **388** |
+| **total** | **508** | **16** | **68,522** | **393** |
 
 *Measured on Windows.* **Documents** are `.html` files in this repository; **Synthesized** are the
 `<name>.any.html` wrappers `WptServerWrappers` manufactures for a suite's `.any.js` files, which are bytes
@@ -348,6 +349,18 @@ standard keeps the upper case, which an editor of it calls a bug: the *Autofill 
 **Three documents of the form suite report nothing.** Each submits a form in or into a child frame, which moves the
 whole page here: the two `form-action-submission*.html` documents, and one test of `form-requestsubmit.html`. What the
 others of that document ask, `Events/FormSubmissionReentrancyTests` asks too.
+
+## What the prototype chain of the window says
+
+`webidl/ecmascript-binding/` has two files directly in it. `global-immutable-prototype.any.js` asks every object from the
+global up to `Object.prototype` whether it takes another prototype, and none does.
+`window-named-properties-object.html` calls each internal method of
+[the object that names the elements](https://webidl.spec.whatwg.org/#named-properties-object), in a frame.
+
+**The tests that fail there have one subject: a key that is an index.** HTML has `window[0]` on the `WindowProxy`. There is
+none here, so the object below `Window.prototype` answers the frame at an index, which a read through the window cannot
+tell. An element whose `id` is an index is not found at all. Both are in the *Names of the window* row of
+[`Dom/divergences.md`](../../Jint.Browser/Dom/divergences.md).
 
 ## What the DOM corpus says about this browser
 

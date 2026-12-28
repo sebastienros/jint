@@ -3,6 +3,7 @@ using Jint.Browser.Dom;
 using Jint.Browser.Events;
 using Jint.Native;
 using Jint.Native.Function;
+using Jint.Native.Global;
 using Jint.Native.Object;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
@@ -145,7 +146,7 @@ internal static class WindowInstaller
         runtime.WindowPrototype = windowPrototype;
 
         // Before anything reads a property off the global, so no cached lookup predates the new chain.
-        global.Prototype = windowPrototype;
+        GlobalObject.InstallPrototype(global, windowPrototype);
 
         // The window is the engine's global event target, and a document's event path ends at it. Publishing
         // it here rather than in the binding is what keeps the binding free of any notion of a window.
@@ -253,7 +254,7 @@ internal static class WindowInstaller
         var prototype = _frameWindowShape.Instantiate(engine, named);
         var constructor = new WindowInterfaceObject(engine, realm, prototype);
         prototype.DefineOwnPropertyUnchecked("constructor", new PropertyDescriptor(constructor, PropertyFlag.NonEnumerable));
-        realm.GlobalObject.Prototype = prototype;
+        GlobalObject.InstallPrototype(realm.GlobalObject, prototype);
         realm.GlobalObject.SetProperty("Window", new PropertyDescriptor(constructor, PropertyFlag.NonEnumerable));
         realm.GlobalObject.SetProperty("event", new GetSetPropertyDescriptor(
             ClrFunction.CreateBuiltIn(engine, realm, "get event", (_, _) => target.CurrentEvent, 0), null,
@@ -277,7 +278,7 @@ internal static class WindowInstaller
 
     private static JsObjectShape BuildFrameWindowShape()
     {
-        var builder = JsObjectShape.CreateBuiltInBuilder().PerRealmSlot("constructor").ToStringTag("Window")
+        var builder = JsObjectShape.CreateBuiltInBuilder().FixPrototype().PerRealmSlot("constructor").ToStringTag("Window")
             .PerRealmSlot("getComputedStyle", static prototype =>
             {
                 var engine = prototype.Engine;
@@ -381,6 +382,7 @@ internal static class WindowInstaller
     private static JsObjectShape BuildWindowShape()
     {
         var builder = JsObjectShape.CreateBuiltInBuilder()
+            .FixPrototype()
             .PerRealmSlot("constructor")
             .ToStringTag("Window")
             .Accessor("innerWidth", static (t, _) => JsNumber.Create(PageRuntime.Of(t, "innerWidth").Viewport.Width))

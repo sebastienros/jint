@@ -24,6 +24,19 @@ public sealed class SharedWorkerMechanismTests
             """).AsBoolean().Should().BeTrue();
     }
 
+    /// <summary>https://webidl.spec.whatwg.org/#interface-prototype-object, for a <c>[Global]</c> interface.</summary>
+    [Test]
+    public void NoPrototypeOnTheChainOfTheSharedGlobalCanBeReplaced()
+    {
+        using var engine = new Engine(o => o.UseWebApis(WebApiFeatures.Default | WebApiFeatures.GlobalEvents));
+        var connection = new WorkerConnection(engine, engine, "shared", null, default);
+        WorkerGlobalScope.InstallShared(connection, () => { }, (_, _) => JsValue.Undefined);
+
+        engine.Evaluate(WorkerMechanismTests.FixedPrototypeChain + "fixedPrototypes()").AsString().Should().Be(
+            "global:false/TypeError/true SharedWorkerGlobalScope:false/TypeError/true "
+            + "WorkerGlobalScope:false/TypeError/true Object:false/TypeError/true EventTarget:false/TypeError/true");
+    }
+
     [Test]
     public void AConnectEventCarriesTheSameRealmPortAsItsSource()
     {
