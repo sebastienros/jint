@@ -292,6 +292,73 @@ public class AnnexBBlockFunctionTests
     }
 
     /// <summary>
+    /// A function in a block is copied only where a variable statement in its place would be no early error
+    /// (https://tc39.es/ecma262/#sec-functiondeclarationinstantiation, the step for block-level functions). So
+    /// every name that a scope around the block declares counts: one in a pattern, one in another clause of the same
+    /// <c>switch</c>, one that is declared further down, and the name of any kind of function.
+    /// </summary>
+    [TestCase("{ let { f } = {}; { function f() {} } }", false)]
+    [TestCase("{ let { a: f = 1 } = {}; { function f() {} } }", false)]
+    [TestCase("{ let { ...f } = {}; { function f() {} } }", false)]
+    [TestCase("{ let { a: { b: [, f] } } = { a: { b: [] } }; { function f() {} } }", false)]
+    [TestCase("{ let [f] = []; { function f() {} } }", false)]
+    [TestCase("{ let [f = 1] = []; { function f() {} } }", false)]
+    [TestCase("{ const [...f] = []; { function f() {} } }", false)]
+    [TestCase("{ let { f } = {}; if (true) function f() {} }", false)]
+    [TestCase("{ let { f } = {}; { l: function f() {} } }", false)]
+    [TestCase("{ let { f } = {}; { { function f() {} } } }", false)]
+    [TestCase("{ { function f() {} } let f; }", false)]
+    [TestCase("l: { let [f] = []; { function f() {} } }", false)]
+    [TestCase("try { throw 1; } catch { let [f] = []; { function f() {} } }", false)]
+    [TestCase("for (let { f } of [{}]) { function f() {} }", false)]
+    [TestCase("for (let [f] = [1], i = 0; i < 1; i++) { function f() {} }", false)]
+    [TestCase("for (let { length: f } in { a: 1 }) { function f() {} }", false)]
+    [TestCase("switch (1) { case 0: let f; case 1: { function f() {} } }", false)]
+    [TestCase("switch (1) { case 1: { function f() {} } break; case 2: let f; }", false)]
+    [TestCase("switch (1) { case 1: { function f() {} } break; case 2: let [f] = []; }", false)]
+    [TestCase("switch (1) { default: { function f() {} } break; case 2: class f {} }", false)]
+    [TestCase("switch (1) { case 1: if (true) function f() {} break; case 2: const f = 1; }", false)]
+    [TestCase("switch (1) { case 0: let f; default: switch (1) { case 1: function f() {} } }", false)]
+    [TestCase("switch (1) { case 1: { function f() {} } break; case 2: function f() {} }", false)]
+    [TestCase("switch (2) { case 1: function f() {} break; case 2: { function f() {} } }", false)]
+    [TestCase("{ function* f() {} { function f() {} } }", false)]
+    [TestCase("{ async function f() {} { function f() {} } }", false)]
+    [TestCase("{ { function f() {} } async function* f() {} }", false)]
+    [TestCase("{ { function f() {} } probe(); function f() {} }", false)]
+    [TestCase("{ { function f() {} } probe(); l: m: function f() {} }", false)]
+    [TestCase("{ if (true) function f() {} probe(); function f() {} }", false)]
+    [TestCase("{ let { f: g } = {}; { function f() {} } }", true)]
+    [TestCase("{ let { [String(f)]: g = f } = {}; { function f() {} } }", true)]
+    [TestCase("{ let [g = function f() {}] = []; { function f() {} } }", true)]
+    [TestCase("{ { let [f] = []; } { function f() {} } }", true)]
+    [TestCase("{ let g = function () { let f; }; { function f() {} } }", true)]
+    [TestCase("for (let [g] of [[]]) { function f() {} }", true)]
+    [TestCase("for (var [i] of [[]]) { let g; { function f() {} } }", true)]
+    [TestCase("try { throw 1; } catch (f) { let [g] = []; { function f() {} } }", true)]
+    [TestCase("switch (1) { case 1: { function f() {} } break; case 2: let g; }", true)]
+    [TestCase("switch (1) { case 1: { function f() {} } break; case 2: { let f; } }", true)]
+    [TestCase("switch (1) { case 1: function f() {} case 2: function f() {} }", true)]
+    [TestCase("switch (1) { case 1: { function f() {} } break; case 2: { function f() {} } }", true)]
+    [TestCase("{ { function f() {} } { function f() {} } }", true)]
+    [TestCase("{ l: function f() {} }", true)]
+    public void AFunctionIsCopiedUnlessAScopeAroundItsBlockDeclaresTheName(string statements, bool copied)
+    {
+        const string Before = "var f = 'v', seen, probe = function () { seen = typeof f; }; ";
+        var engine = new Engine();
+        engine.SetValue("source", statements);
+
+        var results = new[]
+        {
+            EvaluateBothWays(Before + statements + " seen || typeof f"),
+            EvaluateBothWays("(function () { " + Before + statements + " return seen || typeof f; })()"),
+            engine.Evaluate(Before + "eval(source); seen || typeof f").AsString(),
+            engine.Evaluate("(function () { " + Before + "eval(source); return seen || typeof f; })()").AsString(),
+        };
+
+        results.Should().AllBe(copied ? "function" : "string", "in script code, function code, eval code and eval code in a function");
+    }
+
+    /// <summary>
     /// The outer block declares the name lexically, so the inner function could not be a variable statement either. V8
     /// copies it all the same and answers 2.
     /// </summary>
