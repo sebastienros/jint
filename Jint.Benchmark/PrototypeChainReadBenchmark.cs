@@ -38,9 +38,10 @@ namespace Jint.Benchmark;
 /// <see cref="AbsentNameRead"/> — a name declared <em>nowhere</em> on the chain, so the read walks every link
 /// including <c>Object.prototype</c> and ends in <c>undefined</c>. It is the only row that exercises the walk
 /// to its end, which is the lane <c>ObjectInstance.Get</c> resolves in a loop rather than by recursing into
-/// each prototype (sebastienros/jint#4076) — and the only row whose cost is the walk itself rather than a
-/// cached hit, since nothing absent can be cached. It reads <c>NaN</c> into the accumulator, which costs the
-/// same add as every other row.
+/// each prototype (sebastienros/jint#4076) — and the only row over one receiver whose cost is the walk itself
+/// rather than a cached hit: an absent name is remembered for a layout, and <c>leaf</c>, the first object of its
+/// constructor, has a property dictionary instead of one. It reads <c>NaN</c> into the accumulator, which costs
+/// the same add as every other row.
 /// </description></item>
 /// <item><description>
 /// <see cref="DirectPrototypeMethodCall"/> / <see cref="RootPrototypeMethodCall"/> — the same pair for a method
@@ -54,6 +55,12 @@ namespace Jint.Benchmark;
 /// receiver changes on every iteration while its class and its layout stay the same. <b>Their comparison is the
 /// <c>SingleInstance…Indexed</c> twin of each</b>, which runs the identical script over an array that holds one
 /// instance 1,000 times: the only difference is whether the receiver changes.
+/// </description></item>
+/// <item><description>
+/// <see cref="AlternatingLayoutAbsentRead"/> — <see cref="ManyInstanceAbsentRead"/> with a second layout: every
+/// other instance has one more own property. A site remembers an absent name for one layout, so here no read finds
+/// an entry and each one records its own. <b>Its comparison is itself on the other commit</b>: it shows what
+/// recording costs when it never pays off.
 /// </description></item>
 /// <item><description>
 /// <see cref="BuiltinReceiverMethodCall"/> — the changing receiver without a class of the script's own:
@@ -125,6 +132,20 @@ public class PrototypeChainReadBenchmark
         for (var n = 0; n < {{InstanceCount}}; n++) items.push(new Leaf());
         """;
 
+    /// <summary>
+    /// <see cref="ManyInstances"/>, but every other instance gets one more own property. The class and the prototype
+    /// chain are the same for all of them, so the layout is the only thing that alternates.
+    /// </summary>
+    private static readonly string TwoLayouts = $$"""
+        {{InstanceWarmup}}
+        var items = [];
+        for (var n = 0; n < {{InstanceCount}}; n++) {
+          var item = new Leaf();
+          if (n % 2 === 1) item.extra = 1;
+          items.push(item);
+        }
+        """;
+
     private static readonly string OneInstance = $$"""
         {{InstanceWarmup}}
         var items = [];
@@ -146,6 +167,7 @@ public class PrototypeChainReadBenchmark
     private IsolatedScript _manyMethodCall;
     private IsolatedScript _manyGetterRead;
     private IsolatedScript _manyAbsentRead;
+    private IsolatedScript _alternatingAbsentRead;
     private IsolatedScript _singleMethodCallIndexed;
     private IsolatedScript _singleGetterReadIndexed;
     private IsolatedScript _singleAbsentReadIndexed;
@@ -164,6 +186,7 @@ public class PrototypeChainReadBenchmark
         _manyMethodCall = IndexedLoop(ManyInstances, "items[i].leafOperation()", "total !== iterations");
         _manyGetterRead = IndexedLoop(ManyInstances, "items[i].leafAttribute", "total !== iterations");
         _manyAbsentRead = IndexedLoop(ManyInstances, "items[i].absentAttribute", "total === total");
+        _alternatingAbsentRead = IndexedLoop(TwoLayouts, "items[i].absentAttribute", "total === total");
         _singleMethodCallIndexed = IndexedLoop(OneInstance, "items[i].leafOperation()", "total !== iterations");
         _singleGetterReadIndexed = IndexedLoop(OneInstance, "items[i].leafAttribute", "total !== iterations");
         _singleAbsentReadIndexed = IndexedLoop(OneInstance, "items[i].absentAttribute", "total === total");
@@ -245,6 +268,7 @@ public class PrototypeChainReadBenchmark
         _manyMethodCall.Engine.Dispose();
         _manyGetterRead.Engine.Dispose();
         _manyAbsentRead.Engine.Dispose();
+        _alternatingAbsentRead.Engine.Dispose();
         _singleMethodCallIndexed.Engine.Dispose();
         _singleGetterReadIndexed.Engine.Dispose();
         _singleAbsentReadIndexed.Engine.Dispose();
@@ -286,6 +310,10 @@ public class PrototypeChainReadBenchmark
     /// <summary>The subject: a name nowhere on the chain, on a different instance each time.</summary>
     [Benchmark]
     public JsValue ManyInstanceAbsentRead() => _manyAbsentRead.Run();
+
+    /// <summary>The cost of an entry that is never used: the absent name, on objects of two layouts in turn.</summary>
+    [Benchmark]
+    public JsValue AlternatingLayoutAbsentRead() => _alternatingAbsentRead.Run();
 
     /// <summary>The comparison for <see cref="ManyInstanceMethodCall"/>: the same script, one instance.</summary>
     [Benchmark]

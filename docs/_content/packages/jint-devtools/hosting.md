@@ -90,6 +90,9 @@ A library-owned target pumps itself.
 The host owns the `Engine` lifetime. Disposing an `EngineTarget` stops its library-owned thread and protocol
 access but does not dispose its engine.
 
+`DevToolsServer.DisposeAsync` waits until its connections have ended. A client that does not answer the
+server's close frame is dropped after 5 seconds.
+
 | `DevToolsServerOptions` | Default | Effect |
 | --- | --- | --- |
 | `CommandTimeout` | 30 s | How long a client waits. The command can still run later. A command that waits for a promise has no timeout |

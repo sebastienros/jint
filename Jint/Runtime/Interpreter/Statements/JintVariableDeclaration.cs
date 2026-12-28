@@ -370,6 +370,22 @@ internal sealed class JintVariableDeclaration : JintStatement<VariableDeclaratio
     /// </summary>
     private JsValue? InitializeLexicalBindingSlow(EvaluationContext context, Engine engine, ResolvedDeclaration declaration)
     {
+        // A script's top level: the binding is in the slots of the script's segment. It is looked up once, before the
+        // initializer runs, as ResolveBinding does; what that runs cannot move it.
+        if (declaration.CanUseSlotLane
+            && engine.ExecutionContext.LexicalEnvironment is GlobalEnvironment global
+            && global._declarativeRecord.TryFind(declaration.LeftIdentifierExpression!.Identifier.Key, out var segment, out var slot))
+        {
+            var initial = declaration.Init?.GetValue(context) ?? JsValue.Undefined;
+            if (context.IsSuspended())
+            {
+                return initial;
+            }
+
+            segment.InitializeSlotBinding(slot, initial);
+            return null;
+        }
+
         var lhs = (Reference) declaration.Left!.Evaluate(context);
         var value = JsValue.Undefined;
         if (declaration.Init != null)

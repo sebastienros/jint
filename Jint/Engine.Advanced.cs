@@ -79,7 +79,7 @@ public partial class Engine
         /// left them holding — callee functions, receivers, arguments — is released.
         /// </summary>
         /// <remarks>
-        /// This does <b>not</b> clear the interpreter's per-node inline caches, which keep the last receiver
+        /// This does <b>not</b> clear the interpreter's per-node inline caches, which can keep the last receiver
         /// and callee each warmed site served until that site next runs. A pooled engine that must not keep a
         /// finished run's host objects alive calls <see cref="DiscardInterpreterCaches"/> as well.
         /// </remarks>

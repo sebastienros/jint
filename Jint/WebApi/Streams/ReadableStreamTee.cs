@@ -162,7 +162,8 @@ internal sealed class ReadableStreamTee : StreamTee
             }
         }
 
-        internal override void ErrorSteps(JsValue error) => _tee.OnReadFailed(error);
+        /// <remarks>The branches learn the error from the reader's closed promise.</remarks>
+        internal override void ErrorSteps(JsValue error) => _tee._reading = false;
     }
 }
 #endif

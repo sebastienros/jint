@@ -31,8 +31,15 @@ namespace Jint.DevTools.Transport;
 /// </remarks>
 internal sealed class WebSocketConnection : IDevToolsConnection, IAsyncDisposable
 {
-    /// <summary>How long a closing connection waits for what is still queued to reach the wire.</summary>
-    private static readonly TimeSpan FlushBound = TimeSpan.FromSeconds(5);
+    /// <summary>
+    /// How long each step of closing waits for the client: to take what is still queued, and to answer the
+    /// close frame.
+    /// </summary>
+    /// <remarks>
+    /// RFC 6455 §5.5.1 obliges a client to answer a close frame and names no time for it. Stopping the server
+    /// waits for every connection, so without a bound one silent client would keep the host from shutting down.
+    /// </remarks>
+    private static readonly TimeSpan ClosingBound = TimeSpan.FromSeconds(5);
 
     private readonly WebSocket _socket;
     private readonly int _maxMessageBytes;
@@ -136,7 +143,7 @@ internal sealed class WebSocketConnection : IDevToolsConnection, IAsyncDisposabl
 
             try
             {
-                await writer.WaitAsync(FlushBound, CancellationToken.None).ConfigureAwait(false);
+                await writer.WaitAsync(ClosingBound, CancellationToken.None).ConfigureAwait(false);
             }
 #pragma warning disable CA1031 // the writer's failure is the connection ending, which is what we are doing
             catch (Exception)
@@ -183,7 +190,8 @@ internal sealed class WebSocketConnection : IDevToolsConnection, IAsyncDisposabl
         {
             if (_socket.State == WebSocketState.Open)
             {
-                await _socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, statusDescription: null, CancellationToken.None).ConfigureAwait(false);
+                using var bound = new CancellationTokenSource(ClosingBound);
+                await _socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, statusDescription: null, bound.Token).ConfigureAwait(false);
             }
         }
 #pragma warning disable CA1031 // a socket that cannot be closed politely is closed rudely, and that is fine
@@ -362,13 +370,19 @@ internal sealed class WebSocketConnection : IDevToolsConnection, IAsyncDisposabl
         }
     }
 
+    /// <summary>
+    /// Sends the close frame and waits for the client's, and drops a client that does not answer within
+    /// <see cref="ClosingBound"/>.
+    /// </summary>
     private async Task CloseAsync(WebSocketCloseStatus status, string? statusDescription)
     {
+        using var bound = new CancellationTokenSource(ClosingBound);
+
         try
         {
             if (_socket.State is WebSocketState.Open or WebSocketState.CloseReceived)
             {
-                await _socket.CloseAsync(status, statusDescription, CancellationToken.None).ConfigureAwait(false);
+                await _socket.CloseAsync(status, statusDescription, bound.Token).ConfigureAwait(false);
             }
         }
         catch (WebSocketException)
@@ -376,6 +390,9 @@ internal sealed class WebSocketConnection : IDevToolsConnection, IAsyncDisposabl
         }
         catch (OperationCanceledException)
         {
+            // Nothing came back, or the close frame could not leave because the client reads nothing. Aborting
+            // also ends the write that is then still in its way.
+            _socket.Abort();
         }
     }
 

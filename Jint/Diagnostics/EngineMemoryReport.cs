@@ -200,7 +200,7 @@ public sealed record EngineMemoryReport
 /// These caches exist so that re-running a script on the same engine reuses its warm per-node inline caches
 /// instead of rebuilding the tree. They are engine-owned and never shared through the AST, so they die with
 /// the engine — but on a pooled engine they live as long as the engine does, and they are the roots of the
-/// retention a host actually asks about: a warmed member-read site keeps a strong reference to the last
+/// retention a host actually asks about: a warmed member-read site can keep a strong reference to the last
 /// receiver it served, and a warmed call site keeps its last callee (and through a closure callee, the
 /// environment that closure captured). <see cref="Engine.AdvancedOperations.DiscardInterpreterCaches"/> empties
 /// <see cref="FunctionDefinitions"/> and <see cref="ScriptStatementLists"/>, at the price of rebuilding each

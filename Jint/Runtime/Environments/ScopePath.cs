@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 
 namespace Jint.Runtime.Environments;
@@ -36,8 +37,17 @@ namespace Jint.Runtime.Environments;
 /// </para>
 /// <para>
 /// The end is either a slot-backed environment, recognised by its layout, or the global environment, which has none and
-/// is recognised by identity. A path belongs to one read site of one engine, which updates it in place, so a site
-/// allocates one at most. Like the environments it names, it is only used on the thread that runs the engine.
+/// is recognised by identity. What a script declares with <c>let</c>, <c>const</c> or <c>class</c> is not in the global
+/// environment itself but in a <see cref="GlobalLexicalSegment"/> of it, so the environment that holds the name
+/// (<see cref="Holder"/>) is remembered beside the end. Such a name stays where it is: it cannot be deleted, and nothing
+/// can come before it in the global environment. Only a restored snapshot takes it away, which ends every path.
+/// </para>
+/// <para>
+/// A path belongs to one read site of one engine, which updates it in place, so a site allocates one at most. The
+/// exception is a site that runs in the global environment itself, as the statements of a script do. It passes nothing,
+/// so its path has no links and no end, and is the same for all sites that find their name in one segment: they share it
+/// (<see cref="GlobalLexicalSegment.PathInGlobalCode"/>), and it is not updated for any of them. Like the environments
+/// it names, a path is only used on the thread that runs the engine.
 /// </para>
 /// </remarks>
 internal sealed class ScopePath
@@ -49,27 +59,53 @@ internal sealed class ScopePath
     private Environment? _next1;
     private Environment? _next2;
     private Environment? _next3;
-    private Environment _end;
+
+    // Null for the path of a site in the global environment itself: that has no outer environment, so the comparison of
+    // IsPinned holds for it as it is.
+    private Environment? _end;
+    private Environment _holder;
     private int _injectionEpoch;
 
-    private ScopePath(Environment start, Environment end)
+    private ScopePath(Environment start, Environment? end, Environment holder)
     {
         _start = start;
         _end = end;
+        _holder = holder;
     }
 
     /// <summary>
-    /// The environment at the end of the chain that was remembered last.
+    /// The environment that holds the name on the chain that was remembered last: the one at its end, or a
+    /// <see cref="GlobalLexicalSegment"/> of the global environment at its end.
     /// </summary>
-    internal Environment End => _end;
+    internal Environment Holder => _holder;
+
+    /// <summary>
+    /// The path of a site that runs in <paramref name="global"/> itself and finds its name in <paramref name="segment"/>.
+    /// </summary>
+    internal static ScopePath ForGlobalCode(GlobalEnvironment global, GlobalLexicalSegment segment)
+    {
+        Debug.Assert(global._outerEnv is null);
+        return new ScopePath(global, end: null, segment) { _injectionEpoch = global._engine._envBindingInjectionEpoch };
+    }
+
+    /// <summary>
+    /// Makes the path of <see cref="ForGlobalCode"/> count again after <see cref="Engine._envBindingInjectionEpoch"/> has
+    /// ended every path. The caller has just found the name in the same segment again.
+    /// </summary>
+    internal void RenewForGlobalCode(Engine engine)
+    {
+        Debug.Assert(_end is null, "a path with links has to be remembered again");
+        _injectionEpoch = engine._envBindingInjectionEpoch;
+    }
 
     /// <summary>
     /// Remembers the chain from <paramref name="start"/> to <paramref name="end"/> in <paramref name="path"/>, which is
-    /// created when the site has none. The caller has just resolved the name from <paramref name="start"/> and found it
-    /// in <paramref name="end"/>, so no environment in between owns it. Returns false, and leaves the path as it is, when
+    /// created when the site has none of its own. The caller has just resolved the name from <paramref name="start"/> and
+    /// found it in <paramref name="end"/>, so no environment in between owns it; <paramref name="holder"/> is
+    /// <paramref name="end"/> or the segment of it that has the name. Returns false, and leaves the path as it is, when
     /// the chain is longer than <see cref="MaxHops"/> or passes an object environment.
     /// </summary>
-    internal static bool TryRemember(ref ScopePath? path, Engine engine, Environment start, Environment end)
+    internal static bool TryRemember(ref ScopePath? path, Engine engine, Environment start, Environment end, Environment holder)
     {
         Environment? next1 = null, next2 = null, next3 = null;
         var current = start;
@@ -96,12 +132,18 @@ internal sealed class ScopePath
             current = outer;
         }
 
-        path ??= new ScopePath(start, end);
+        if (path is null || path._end is null)
+        {
+            // a path without an end is shared with other sites
+            path = new ScopePath(start, end, holder);
+        }
+
         path._start = start;
         path._next1 = next1;
         path._next2 = next2;
         path._next3 = next3;
         path._end = end;
+        path._holder = holder;
         path._injectionEpoch = engine._envBindingInjectionEpoch;
         path.NotePassedEnvironments();
         return true;
@@ -131,7 +173,7 @@ internal sealed class ScopePath
 
     /// <summary>
     /// Whether <paramref name="env"/> is the start of the remembered chain and every link of it is still in place, so that
-    /// <see cref="End"/> holds the name. Answers for up to three hops; a longer chain goes to <see cref="Follow"/>.
+    /// <see cref="Holder"/> holds the name. Answers for up to three hops; a longer chain goes to <see cref="Follow"/>.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal bool IsPinned(Engine engine, Environment env)
@@ -218,12 +260,13 @@ internal sealed class ScopePath
         if (!ReferenceEquals(current, _end))
         {
             // The end holds the name in a slot, so a name injected beside its slots does not matter here.
-            if (current._slotNames is not { } layout || !ReferenceEquals(layout, _end._slotNames))
+            if (current._slotNames is not { } layout || !ReferenceEquals(layout, _end?._slotNames))
             {
                 return null;
             }
 
             _end = current;
+            _holder = current;
         }
 
         _start = env;
@@ -235,7 +278,7 @@ internal sealed class ScopePath
         }
 
         NotePassedEnvironments();
-        return current;
+        return _holder;
     }
 
     /// <summary>

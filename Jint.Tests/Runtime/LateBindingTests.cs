@@ -102,13 +102,13 @@ public class LateBindingTests
     }
 
     /// <summary>
-    /// The debugger adds a name to the scope where the script is paused only through a direct eval. A declaration that it
-    /// evaluates itself is not instantiated, so it writes to the variable that is in scope. No specification covers either,
-    /// but what the script reads when it goes on must not depend on whether it has read the name before.
+    /// The debugger adds a name to the scope where the script is paused only through a direct eval. What it declares itself
+    /// with let or const is gone after the evaluation, and a var writes to the variable that is in scope. No specification
+    /// covers either, but what the script reads when it goes on must not depend on whether it has read the name before.
     /// </summary>
     [TestCase("eval(\"var y = 'debugger'\")", "debugger,debugger,global", TestName = "{m}(eval adds the name to the paused scope)")]
-    [TestCase("let y = 'debugger'", "debugger,debugger,debugger", TestName = "{m}(let adds no name and writes to the global)")]
-    [TestCase("const y = 'debugger'", "debugger,debugger,debugger", TestName = "{m}(const adds no name and writes to the global)")]
+    [TestCase("let y = 'debugger'", "global,global,global", TestName = "{m}(let adds no name)")]
+    [TestCase("const y = 'debugger'", "global,global,global", TestName = "{m}(const adds no name)")]
     [TestCase("var y = 'debugger'", "debugger,debugger,debugger", TestName = "{m}(var adds no name and writes to the global)")]
     [TestCase("y = 'debugger'", "debugger,debugger,debugger", TestName = "{m}(an assignment writes to the global)")]
     public void AWarmSiteSeesWhatTheDebuggerEvaluated(string code, string expected)

@@ -56,6 +56,9 @@ that runs twice; usually nothing throws.
 - **A `_slotNames` array is the layout that read sites are keyed on.** Do not write to one after it is built: a scope with other
   names takes a new array. Add a name to a scope that already exists with a binding method of `DeclarativeEnvironment` and not in its
   `_dictionary`: `AddBinding` then ends the paths that passed the scope while it lacked the name.
+- **What a script declares at its top level with `let`, `const` or `class` has a slot too**, in a `GlobalLexicalSegment` that no
+  chain of environments contains: `SlotLocationCache` compares the global environment and hands out the segment. Such a binding
+  never owns a string, because the host and later scripts read it. A segment is never resized; each script adds its own.
 - **A lane that enqueues its own `PromiseReaction` wraps the continuation in `PromiseOperations.MakeJobCallback`**, or a host's
   `JobCallbacks` hook misses it.
 - **Re-raise a throw completion with `Throw.JavaScriptException(engine, value, in completion)`.** It marks the exception. Without the
@@ -64,6 +67,7 @@ that runs twice; usually nothing throws.
   `Jint/ReferencedGlobalsCollector.cs` as well, or a host that installs only the listed globals leaves one out.
 - **A new cache of handler trees resets at `HandlerTreeCacheCeiling` and is emptied by `DiscardInterpreterCaches`**, unless a suspended
   frame finds its state through it.
-- **A warmed read site keeps its last receiver alive**, with the prototypes up to the member. It lets go when it caches another
-  receiver, or when the host calls `DiscardInterpreterCaches`.
+- **A warmed read site keeps the prototypes up to the member alive.** It also keeps its last receiver, unless the shape can stand
+  for it: the receiver is in shape mode, and its chain has only ordinary objects and built-in prototypes. The site lets go when it
+  caches another receiver of the same kind, or when the host calls `DiscardInterpreterCaches`.
 - **A leak test needs one `Prepared<Script>` run twice.** The caches fill from the second run on.

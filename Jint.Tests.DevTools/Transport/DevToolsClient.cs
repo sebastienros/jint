@@ -109,21 +109,24 @@ internal sealed class DevToolsClient : IAsyncDisposable
         await _socket.SendAsync(new byte[] { 1, 2, 3 }, WebSocketMessageType.Binary, endOfMessage: true, sending.Token).ConfigureAwait(false);
     }
 
-    /// <summary>Waits until the server has closed the connection.</summary>
+    /// <summary>Waits until the server has closed the connection, and answers the status it closed with.</summary>
+    /// <remarks>
+    /// It waits for the reader to end rather than watching <see cref="WebSocket.State"/>. The socket changes to
+    /// <see cref="WebSocketState.CloseReceived"/> before it has read the status out of the close frame, so
+    /// another thread that sees the state can still find <see cref="WebSocket.CloseStatus"/> empty.
+    /// </remarks>
     internal async Task<WebSocketCloseStatus?> WaitForCloseAsync()
     {
-        var deadline = DateTime.UtcNow + Bound;
-        while (DateTime.UtcNow < deadline)
+        try
         {
-            if (_socket.State is WebSocketState.Closed or WebSocketState.CloseReceived or WebSocketState.Aborted)
-            {
-                return _socket.CloseStatus;
-            }
-
-            await Task.Delay(20).ConfigureAwait(false);
+            await _reader!.WaitAsync(Bound).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            throw new TimeoutException("the server did not close the connection");
         }
 
-        throw new TimeoutException("the server did not close the connection");
+        return _socket.CloseStatus;
     }
 
     /// <summary>

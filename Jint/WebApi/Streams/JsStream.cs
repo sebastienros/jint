@@ -35,6 +35,9 @@ internal interface IStreamLockHolder
 /// call of a source, a sink or a transformer therefore goes between <see cref="BeginWait"/> and <see cref="EndWaitUpon"/>.
 /// Waits overlap: a transform stream can be cancelled while a chunk is still being transformed.
 /// </para>
+/// <para>
+/// A transferred stream counts as waiting until it has ended, see <see cref="HasOpenChannel"/>.
+/// </para>
 /// </remarks>
 internal abstract class JsStream : ObjectInstance
 {
@@ -60,8 +63,28 @@ internal abstract class JsStream : ObjectInstance
     /// <summary>The operation of the engine the stream is locked by, or <see langword="null"/>.</summary>
     protected abstract IStreamLockHolder? LockHolder { get; }
 
+    /// <summary>
+    /// Whether the stream is one end of a message channel that is still open, because it was transferred
+    /// (<see cref="CrossRealmTransform"/>). The channel belongs to the evaluation cycle and is closed with it, so nothing
+    /// that is sent through the stream would arrive after that.
+    /// </summary>
+    internal bool HasOpenChannel
+    {
+        get;
+        set
+        {
+            field = value;
+            UpdateEntry();
+        }
+    }
+
     /// <summary>Whether the stream waits for its source or its sink in a way that matters to whoever uses it.</summary>
-    internal virtual bool HasPendingWork => _waits > 0;
+    internal virtual bool HasPendingWork => _waits > 0 || HasOpenChannel;
+
+    /// <summary>
+    /// Whether the end of the evaluation cycle errors the stream. The two sides of a transform stream wait for each other.
+    /// </summary>
+    internal bool EndsWithCycle => Transform?.HasPendingWork ?? HasPendingWork;
 
     /// <summary>
     /// Says that the stream is about to call its source, its sink or its transformer. Before the call and not after it,
@@ -117,7 +140,7 @@ internal abstract class JsStream : ObjectInstance
     /// <summary>Enters the stream with the engine or takes it out. Also for a change of <see cref="LockHolder"/>.</summary>
     protected void UpdateEntry()
     {
-        if (_waits > 0 || LockHolder is not null)
+        if (_waits > 0 || HasOpenChannel || LockHolder is not null)
         {
             _entry ??= Engine.WaitingStreams.Add(this);
         }
@@ -134,14 +157,14 @@ internal abstract class JsStream : ObjectInstance
     {
         LockHolder?.EndWithCycle(error);
 
-        if (Transform?.HasPendingWork ?? HasPendingWork)
+        if (EndsWithCycle)
         {
             Abandon(error);
         }
 
-        // The reactions that would end the waits were dropped.
+        // The reactions that would end the waits were dropped, and the channel is closed. This also updates the entry.
         _waits = 0;
-        UpdateEntry();
+        HasOpenChannel = false;
     }
 
     /// <summary>

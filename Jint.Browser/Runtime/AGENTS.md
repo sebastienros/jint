@@ -42,7 +42,8 @@ parser driver in [Parsing](Parsing/AGENTS.md), the box model in [box-model.md](.
   `alert()` without a receiver, so a `Method` has no engine to ask and throws, although `window.alert()` works. Test both
   forms.
 - Named access (`<div id=x>` as `x`) sits below `Window.prototype`, so only a name that nothing else owns asks the
-  document. Do not answer it from the global: every global read would pay.
+  document. Do not answer it from the global: every global read would pay. The object lists none of its names and refuses
+  every define and delete, as Web IDL says.
 - `event` and `customElements` are own properties of the global. `document` and `location` cannot be replaced, and
   assigning `location` navigates.
 - Do not add a property to a shaped prototype. It loses its shape and its caches. Own properties are right for a single
