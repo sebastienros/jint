@@ -599,6 +599,19 @@ internal sealed class PageRuntime : Jint.WebApi.IEnvironmentSettingsProvider
         return null;
     }
 
+    /// <summary>
+    /// Whether <paramref name="document"/> is
+    /// <a href="https://html.spec.whatwg.org/multipage/document-sequences.html#fully-active">fully active</a>: it is the
+    /// active document of the page's browsing context or of one below it. A document of <c>DOMParser</c> or
+    /// <c>createHTMLDocument</c> never is, and one that a navigation replaced is not any more.
+    /// </summary>
+    /// <remarks>
+    /// HTML also asks whether the document that contains the frame is fully active. This follows the browsing contexts only,
+    /// and removing a frame does not end its context, so the document of a removed frame still counts as fully active.
+    /// </remarks>
+    internal static bool IsFullyActive(Engine engine, Document? document)
+        => FindBrowsingContext(engine, document) is not null;
+
     /// <summary>The page runtime of <paramref name="node"/>'s node document, when it is the displayed one.</summary>
     internal static PageRuntime? Find(Engine engine, Node node)
         => Find(engine, node as Document ?? node.OwnerDocument);

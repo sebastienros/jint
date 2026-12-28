@@ -252,6 +252,13 @@ internal sealed class BrowserEventRealm
     /// <summary>Adds one recorded default action.</summary>
     internal void Record(PendingActivation activation) => (_pending ??= []).Add(activation);
 
+    /// <summary>
+    /// The forms whose <i>firing submission events</i> flag is set
+    /// (https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#form-submission-algorithm). A set here and
+    /// no field on the form, because only a submission that is running has the flag.
+    /// </summary>
+    internal HashSet<Element> FormsFiringSubmissionEvents { get; } = new(ReferenceEqualityComparer.Instance);
+
     /// <summary>The events-bridge state of <paramref name="engine"/>, created on first use.</summary>
     internal static BrowserEventRealm Of(Engine engine)
     {

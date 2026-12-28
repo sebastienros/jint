@@ -43,6 +43,8 @@ attributes) is changed by the algorithm that also fires the events, not by a raw
 ## Forms
 
 - `FormSubmission` ends where a canceled `submit` returns. `Runtime/FormSubmitter` does the rest.
+- Two flags stop a form from submitting inside its own submission: *firing submission events* covers validation and
+  `submit`, *constructing entry list* covers `formdata`. `form.submit()` looks at the second only.
 - Validation comes before `submit`, and `form.submit()` skips both. Ask `willValidate` before `validity`: it excludes
   buttons and disabled controls.
 - Use `HtmlFormOwner.ControlsOf(form)` for submission and validation. `form.elements` leaves out image inputs.
