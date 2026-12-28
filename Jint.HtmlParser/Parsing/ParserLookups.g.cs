@@ -1545,7 +1545,7 @@ internal static class SelectorElementLookup
 
 internal static class SelectorPseudoClassLookup
 {
-    internal const int Count = 43;
+    internal const int Count = 45;
 
     internal static PredicateKind? Match(ReadOnlySpan<char> input)
     {
@@ -1708,6 +1708,11 @@ internal static class SelectorPseudoClassLookup
                         if (Read4(input, 4) == 0x006900720077002DUL && Read2(input, 8) == 0x00650074U) return PredicateKind.ReadWrite;
                         break;
                     }
+                    case 0x0072006500730075UL:
+                    {
+                        if (Read4(input, 4) == 0x006C00610076002DUL && Read2(input, 8) == 0x00640069U) return PredicateKind.UserValid;
+                        break;
+                    }
                     case 0x0073007200690066UL:
                     {
                         if (Read4(input, 4) == 0x0069006C002D0074UL && Read2(input, 8) == 0x0065006EU) return PredicateKind.PseudoElement;
@@ -1818,6 +1823,11 @@ internal static class SelectorPseudoClassLookup
             case 0x006F0070006F0070UL:
             {
                 if (Read4(input, 4) == 0x002D007200650076UL && Read4(input, 8) == 0x006E00650070006FUL) return PredicateKind.PopoverOpen;
+                break;
+            }
+            case 0x0072006500730075UL:
+            {
+                if (Read4(input, 4) == 0x0076006E0069002DUL && Read4(input, 8) == 0x00640069006C0061UL) return PredicateKind.UserInvalid;
                 break;
             }
             case 0x0073007200690066UL:

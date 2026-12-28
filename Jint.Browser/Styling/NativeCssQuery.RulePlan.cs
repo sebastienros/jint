@@ -425,6 +425,8 @@ internal sealed partial class NativeCssQuery
                                 case PredicateKind.Optional:
                                 case PredicateKind.Valid:
                                 case PredicateKind.Invalid:
+                                case PredicateKind.UserValid:
+                                case PredicateKind.UserInvalid:
                                 case PredicateKind.InRange:
                                 case PredicateKind.OutOfRange:
                                 case PredicateKind.ReadOnly:
@@ -530,6 +532,7 @@ internal sealed partial class NativeCssQuery
                                     or PredicateKind.Default or PredicateKind.Enabled or PredicateKind.Disabled
                                     or PredicateKind.Required or PredicateKind.Optional
                                     or PredicateKind.Valid or PredicateKind.Invalid
+                                    or PredicateKind.UserValid or PredicateKind.UserInvalid
                                     or PredicateKind.InRange or PredicateKind.OutOfRange
                                     or PredicateKind.ReadOnly or PredicateKind.ReadWrite
                                     or PredicateKind.PlaceholderShown or PredicateKind.Open or PredicateKind.Closed

@@ -58,6 +58,18 @@ internal sealed class HtmlElementState
         ? _textArea ??= new HtmlTextAreaState(Element) : null;
     internal HtmlTextAreaState? ExistingTextArea => _textArea;
 
+    // https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#user-validity: an input, a textarea and a
+    // select have it, each in its own state. Reading it creates none.
+    internal bool UserValidity
+        => _inputValue?.UserValidity ?? _textArea?.UserValidity ?? _select?.UserValidity ?? false;
+
+    internal void SetUserValidity(Action<int>? checkpoint, CancellationToken token)
+    {
+        GetInputValueState(checkpoint, token)?.SetUserValidity(true);
+        TextArea?.SetUserValidity(true);
+        GetSelectState(checkpoint, token)?.SetUserValidity(true);
+    }
+
     internal bool SelectedContentDisabled { get; set; }
 
     // HTML §6.12's popover visibility state and opened in popover mode, which HtmlPopoverState sets and

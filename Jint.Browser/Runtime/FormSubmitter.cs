@@ -50,9 +50,31 @@ internal static class FormSubmitter
 
     private static void Navigate(PageRuntime runtime, Element form, Element? submitter)
     {
+        // The entry list comes first, whatever the method and the action are: a listener of `formdata` can still change both.
+        // It can also take the form out of the page, so the algorithm asks once more.
+        var entries = ConstructEntryList(runtime, form, submitter);
+        if (entries is null || Events.FormSubmission.CannotNavigate(runtime.Dom, form))
+        {
+            return;
+        }
+
         var work = new DomReadWork(runtime.Dom.NativeReadCheckpoint, runtime.Dom.CancellationToken);
         work.Check();
         string? Attribute(Element? element, string name) => element is null ? null : work.Attribute(element, name);
+
+        var rawMethod = Attribute(submitter, "formmethod") ?? Attribute(form, "method");
+        var method = work.EqualAsciiIgnoreCase(rawMethod, "post") ? "post"
+            : work.EqualAsciiIgnoreCase(rawMethod, "dialog") ? "dialog" : "get";
+
+        if (string.Equals(method, "dialog", StringComparison.Ordinal))
+        {
+            runtime.Recorder.Add(
+                PageErrorKind.ReportedError,
+                "A form was submitted with method='dialog', and closing a <dialog> that way is not implemented in this version.",
+                "form");
+            return;
+        }
+
         var action = Attribute(submitter, "formaction") ?? Attribute(form, "action");
         if (string.IsNullOrEmpty(action))
         {
@@ -71,26 +93,7 @@ internal static class FormSubmitter
             return;
         }
 
-        var rawMethod = Attribute(submitter, "formmethod") ?? Attribute(form, "method");
-        var method = work.EqualAsciiIgnoreCase(rawMethod, "post") ? "post"
-            : work.EqualAsciiIgnoreCase(rawMethod, "dialog") ? "dialog" : "get";
         var enctype = Normalize(Attribute(submitter, "formenctype") ?? Attribute(form, "enctype"));
-
-        if (string.Equals(method, "dialog", StringComparison.Ordinal))
-        {
-            runtime.Recorder.Add(
-                PageErrorKind.ReportedError,
-                "A form was submitted with method='dialog', and <dialog> is not implemented in this version.",
-                "form");
-            return;
-        }
-
-        // A listener of `formdata` can take the form out of the page, so the algorithm asks once more.
-        var entries = ConstructEntryList(runtime, form, submitter);
-        if (entries is null || Events.FormSubmission.CannotNavigate(runtime.Dom, form))
-        {
-            return;
-        }
 
         var frameTarget = WindowOpen.Target(runtime, form, Attribute(submitter, "formtarget") ?? Attribute(form, "target"));
         var (noopener, noreferrer) = WindowOpen.Relationship(form, frameTarget);

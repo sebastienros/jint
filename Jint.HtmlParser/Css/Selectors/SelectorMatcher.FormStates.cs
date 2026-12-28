@@ -42,6 +42,13 @@ internal static partial class SelectorMatcher
         // HTML defines :read-only for all other HTML elements. A foreign noneditable
         // element is not made read-only by negating its editing-capability fact.
         if (kind == PredicateKind.ReadOnly && element.NamespaceUri != Namespaces.Html) return false;
+        // https://html.spec.whatwg.org/multipage/semantics-other.html#selector-user-valid: the same validity, read only for a
+        // control whose user validity is set.
+        if (kind is PredicateKind.UserValid or PredicateKind.UserInvalid)
+        {
+            return work.Shared.ReadControlFacts(element, SelectorControlFactMask.UserValidity).UserValidity
+                && MatchControlState(kind == PredicateKind.UserValid ? PredicateKind.Valid : PredicateKind.Invalid, element, ref work);
+        }
         var mask = kind switch
         {
             PredicateKind.PlaceholderShown => SelectorControlFactMask.PlaceholderShown,

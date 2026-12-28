@@ -256,7 +256,7 @@ internal struct SelectorMatchWork
             Verify();
             const SelectorControlFactMask all = SelectorControlFactMask.DefaultSubmit | SelectorControlFactMask.PlaceholderShown |
                 SelectorControlFactMask.ReadWrite | SelectorControlFactMask.Validity | SelectorControlFactMask.Range |
-                SelectorControlFactMask.Directionality;
+                SelectorControlFactMask.Directionality | SelectorControlFactMask.UserValidity;
             if ((requested & ~all) != 0) throw new ArgumentOutOfRangeException(nameof(requested));
             Step();
             var cached = default((SelectorControlFactMask Mask, SelectorControlFacts Facts));
@@ -281,7 +281,8 @@ internal struct SelectorMatchWork
                 (missing & SelectorControlFactMask.ReadWrite) != 0 ? fresh.ReadWrite : cached.Facts.ReadWrite,
                 (missing & SelectorControlFactMask.Validity) != 0 ? fresh.Validity : cached.Facts.Validity,
                 (missing & SelectorControlFactMask.Range) != 0 ? fresh.Range : cached.Facts.Range,
-                (missing & SelectorControlFactMask.Directionality) != 0 ? fresh.RightToLeft : cached.Facts.RightToLeft);
+                (missing & SelectorControlFactMask.Directionality) != 0 ? fresh.RightToLeft : cached.Facts.RightToLeft,
+                (missing & SelectorControlFactMask.UserValidity) != 0 ? fresh.UserValidity : cached.Facts.UserValidity);
             _controlCache ??= new(ReferenceEqualityComparer.Instance);
             _controlCache[element] = (cached.Mask | requested, facts);
             Verify();

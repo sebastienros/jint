@@ -85,7 +85,7 @@ internal static class TextEditing
         _valuesAtFocus.Remove(element);
         if (changed)
         {
-            FireChange(dom, element);
+            CommitUserChange(dom, element);
         }
     }
 
@@ -103,7 +103,7 @@ internal static class TextEditing
         // Re-armed rather than removed, because the control is still focused and the next edit has to be able
         // to fire a second change.
         _valuesAtFocus.AddOrUpdate(element, new EditSnapshot(ValueOf(dom, element)));
-        FireChange(dom, element);
+        CommitUserChange(dom, element);
     }
 
     /// <summary>
@@ -421,8 +421,19 @@ internal static class TextEditing
         return changed;
     }
 
-    private static void FireChange(DomRealm dom, Element element)
-        => ActivationBehaviors.Fire(dom.WrapNode(element), "change", bubbles: true, composed: false);
+    /// <summary>
+    /// https://html.spec.whatwg.org/multipage/input.html#common-input-element-events: "any time the user commits the
+    /// change", the control's user validity becomes true and <c>change</c> fires.
+    /// </summary>
+    internal static void CommitUserChange(DomRealm dom, Element element)
+    {
+        using (dom.MutateLayout())
+        {
+            element.GetHtmlState()!.SetUserValidity(dom.NativeReadCheckpoint, dom.CancellationToken);
+        }
+
+        ActivationBehaviors.Fire(dom.WrapNode(element), "change", bubbles: true, composed: false);
+    }
 
     private static string ValueOf(DomRealm dom, Element element) => element switch
     {

@@ -71,6 +71,8 @@ internal sealed class BrowserSelectorControlFacts : ISelectorControlFacts
                 facts = facts with { Range = Range(element) };
             if ((missing & SelectorControlFactMask.Directionality) != 0)
                 facts = facts with { RightToLeft = HtmlDirectionality.Of(element, _browserWork) == "rtl" };
+            if ((missing & SelectorControlFactMask.UserValidity) != 0)
+                facts = facts with { UserValidity = element.ExistingHtmlState?.UserValidity == true };
             _browserWork.Check();
             Verify(element);
             _work.VerifyRead();
