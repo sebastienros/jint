@@ -423,11 +423,13 @@ internal sealed class ReadableStreamPipe : IStreamLockHolder
 
         void DoTheRest()
         {
-            StreamPromises.UponPromise(
+            // Before the action: a sink's close() or abort() and a source's cancel() can end the cycle, and the pipe with it.
+            var registration = _engine.CaptureEventLoopRegistration();
+            PromiseOperations.PerformPromiseThen(
                 _engine,
                 action(),
-                _ => Finalize(isError, error),
-                newError => Finalize(isError: true, newError));
+                new VoidPromiseContinuation(_ => Finalize(isError, error), newError => Finalize(isError: true, newError)),
+                registration);
         }
     }
 

@@ -238,10 +238,21 @@ internal static class PromiseOperations
     /// https://tc39.es/ecma262/#await
     /// </summary>
     internal static void PerformPromiseThen(Engine engine, JsPromise promise, IPromiseContinuation continuation)
+        => PerformPromiseThen(engine, promise, continuation, engine.CaptureEventLoopRegistration());
+
+    /// <summary>
+    /// The same for steps that follow a call to script or to the host, with what was captured before the call. The call can
+    /// end the evaluation cycle and return: what the steps are for has then ended with that cycle, and so do they.
+    /// </summary>
+    internal static void PerformPromiseThen(
+        Engine engine,
+        JsPromise promise,
+        IPromiseContinuation continuation,
+        EventLoopRegistration registration)
     {
         // Steps 3-6's HostMakeJobCallback, for the spec's unobservable Await closures and their kin.
         var jobCallback = MakeJobCallback(engine, continuation);
-        PerformPromiseThen(engine, promise, new ContinuationReaction(jobCallback, engine.CaptureEventLoopRegistration()));
+        PerformPromiseThen(engine, promise, new ContinuationReaction(jobCallback, registration));
     }
 
     /// <summary>

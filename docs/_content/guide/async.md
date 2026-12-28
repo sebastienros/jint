@@ -86,7 +86,7 @@ A web stream that a script keeps across a restore or an exceeded `LimitMemory`:
 - fails every use with an `AbortError` when it was waiting for its source or its sink, or was part of a pipe or of the upload
   of a `fetch`
 
-A promise that `cancel()` or `abort()` returned before can stay pending.
+A promise that script got before can stay pending when it came from `cancel()`, from `abort()` or from `next()` of an iterator.
 
 ## Let a script wait for your code
 

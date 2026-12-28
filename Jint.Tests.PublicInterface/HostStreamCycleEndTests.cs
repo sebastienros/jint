@@ -446,7 +446,19 @@ public class HostStreamCycleEndTests(HostStreamCycleEndTests.CycleEnd end)
         "kept.source = kept.idleSource(); kept.pipe = kept.source.pipeTo(new WritableStream({ write: endCycle })); kept.controller.enqueue('a');",
         "kept.tell('pipe', kept.pipe); kept.log.push('locked: ' + kept.source.locked);",
         "pipe: AbortError", "locked: false")]
-    public void ACycleCanEndInsideASinkOfTheHost(string begin, string use, params string[] log)
+    [TestCase(
+        "kept.pipe = new ReadableStream({ start(c) { c.close(); } }).pipeTo(new WritableStream({ close: endCycle }));",
+        "kept.tell('pipe', kept.pipe);",
+        "pipe: AbortError")]
+    [TestCase(
+        "kept.pipe = new ReadableStream({ start(c) { c.error('broken'); } }).pipeTo(new WritableStream({ abort: endCycle }));",
+        "kept.tell('pipe', kept.pipe);",
+        "pipe: AbortError")]
+    [TestCase(
+        "kept.pipe = new ReadableStream({ cancel: endCycle }).pipeTo(new WritableStream({ start(c) { c.error('broken'); } }));",
+        "kept.tell('pipe', kept.pipe);",
+        "pipe: AbortError")]
+    public void ACycleCanEndInsideASourceOrSinkOfTheHost(string begin, string use, params string[] log)
     {
         var engine = CreateEngine();
         GlobalSnapshot? snapshot = null;

@@ -301,7 +301,7 @@ public class WaitingStreamTests
         };
         const source = () => ({
             type: pick(2) ? 'bytes' : undefined,
-            start(c) { controllers.push(c); return answer(); }, pull: orEndCycle(), cancel: answer,
+            start(c) { controllers.push(c); return answer(); }, pull: orEndCycle(), cancel: orEndCycle(),
         });
         const orEndCycle = () => pick(8) ? answer : endCycle;
         const sink = () => ({

@@ -68,18 +68,19 @@ internal abstract class JsStream : ObjectInstance
     /// because the cycle can end inside.
     /// </summary>
     /// <returns>What <see cref="EndWaitUpon"/> has to be given: the cycle the wait belongs to.</returns>
-    internal int BeginWait()
+    internal EventLoopRegistration BeginWait()
     {
         _waits++;
         UpdateEntry();
-        return Engine.EventLoopGeneration;
+        return Engine.CaptureEventLoopRegistration();
     }
 
     /// <summary>
-    /// "Upon fulfillment of" and "upon rejection of" the promise of that call, which is also the end of the wait.
+    /// "Upon fulfillment of" and "upon rejection of" the promise of that call, which is also the end of the wait. Neither
+    /// happens when the cycle has ended inside the call: <see cref="EndWithCycle"/> has settled what the call was for.
     /// </summary>
-    internal void EndWaitUpon(int wait, JsPromise promise, Action<JsValue> onFulfilled, Action<JsValue> onRejected)
-        => PromiseOperations.PerformPromiseThen(Engine, promise, new WaitContinuation(this, wait, onFulfilled, onRejected));
+    internal void EndWaitUpon(EventLoopRegistration wait, JsPromise promise, Action<JsValue> onFulfilled, Action<JsValue> onRejected)
+        => PromiseOperations.PerformPromiseThen(Engine, promise, new WaitContinuation(this, onFulfilled, onRejected), wait);
 
     /// <summary>
     /// "Let startResult be the result of performing startAlgorithm. (This might throw an exception.) Let startPromise be a
@@ -100,27 +101,17 @@ internal abstract class JsStream : ObjectInstance
         }
         catch
         {
-            TryEndWait(wait);
+            EndWait();
             throw;
         }
 
         EndWaitUpon(wait, promise, onFulfilled, onRejected);
     }
 
-    /// <summary>
-    /// Ends one wait, unless its cycle has ended, which can also happen inside a call that then returns normally:
-    /// <see cref="EndWithCycle"/> has settled what the call was for.
-    /// </summary>
-    private bool TryEndWait(int wait)
+    private void EndWait()
     {
-        if (Engine.HasCycleEnded(wait))
-        {
-            return false;
-        }
-
         _waits--;
         UpdateEntry();
-        return true;
     }
 
     /// <summary>Enters the stream with the engine or takes it out. Also for a change of <see cref="LockHolder"/>.</summary>
@@ -173,16 +164,15 @@ internal abstract class JsStream : ObjectInstance
     /// <summary><see cref="Abandon"/> for this stream alone.</summary>
     internal abstract void AbandonSide(JsValue error);
 
-    private sealed class WaitContinuation(JsStream stream, int wait, Action<JsValue> onFulfilled, Action<JsValue> onRejected)
+    private sealed class WaitContinuation(JsStream stream, Action<JsValue> onFulfilled, Action<JsValue> onRejected)
         : IPromiseContinuation
     {
         public void Invoke(Engine engine, JsValue value, ReactionType type)
         {
-            if (stream.TryEndWait(wait))
-            {
-                var handler = type == ReactionType.Fulfill ? onFulfilled : onRejected;
-                handler(value);
-            }
+            stream.EndWait();
+
+            var handler = type == ReactionType.Fulfill ? onFulfilled : onRejected;
+            handler(value);
         }
     }
 }
