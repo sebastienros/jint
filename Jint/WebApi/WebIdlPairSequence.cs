@@ -46,9 +46,9 @@ internal static class WebIdlPairSequence
                 pairs.Add(ConvertPair(realm, element, convert, notASequence));
             }
         }
-        catch
+        catch (Exception e)
         {
-            outer.CloseIfNotDone(CompletionType.Throw);
+            outer.CloseIfNotDone(e);
             throw;
         }
 
@@ -92,9 +92,9 @@ internal static class WebIdlPairSequence
                 }
             }
         }
-        catch
+        catch (Exception e)
         {
-            inner.CloseIfNotDone(CompletionType.Throw);
+            inner.CloseIfNotDone(e);
             throw;
         }
 

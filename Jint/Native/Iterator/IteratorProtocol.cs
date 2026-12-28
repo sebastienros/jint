@@ -39,11 +39,11 @@ internal abstract class IteratorProtocol
                 ProcessItem(args, currentValue);
             }
         }
-        catch
+        catch (Exception e)
         {
             // Only ProcessItem is the caller's own abrupt completion; a failure inside the step has
             // set the record's [[Done]] and must propagate unclosed (IteratorStepValue).
-            _iterator.CloseIfNotDone(CompletionType.Throw);
+            _iterator.CloseIfNotDone(e);
             throw;
         }
         finally
@@ -97,11 +97,11 @@ internal abstract class IteratorProtocol
                 invoker.Call(target, k, v);
             } while (true);
         }
-        catch
+        catch (Exception e)
         {
             // Steps 2.c/2.e/2.g/2.i close; step 2.a's own abrupt completion does not, and [[Done]] is
             // what tells the two apart on every iteration, not just the first.
-            iterable.CloseIfNotDone(CompletionType.Throw);
+            iterable.CloseIfNotDone(e);
             throw;
         }
         finally

@@ -1057,11 +1057,11 @@ internal sealed partial class MathInstance : BuiltinShapeObject
             }
 
         }
-        catch
+        catch (Exception e)
         {
             // "Return ? IteratorClose(iteratorRecord, error)". An iterator that ran out is not closed, which a script's
             // `return` on %ArrayIteratorPrototype% would otherwise see (sebastienros/jint#4406).
-            iteratorRecord.CloseIfNotDone(CompletionType.Throw);
+            iteratorRecord.CloseIfNotDone(e);
             throw;
         }
 

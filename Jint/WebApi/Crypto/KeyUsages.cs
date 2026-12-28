@@ -77,9 +77,9 @@ internal static class KeyUsages
                 usages |= usage;
             }
         }
-        catch
+        catch (Exception e)
         {
-            iterator.CloseIfNotDone(CompletionType.Throw);
+            iterator.CloseIfNotDone(e);
             throw;
         }
 

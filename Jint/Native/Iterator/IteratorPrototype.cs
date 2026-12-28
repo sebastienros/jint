@@ -473,9 +473,9 @@ internal partial class IteratorPrototype : Prototype
         {
             mapperCallable = GetCallable(mapper);
         }
-        catch
+        catch (Exception e)
         {
-            IteratorClose(o, CompletionType.Throw);
+            IteratorInstance.IteratorClose(o, e);
             throw;
         }
 
@@ -487,45 +487,6 @@ internal partial class IteratorPrototype : Prototype
     }
 
     private static IteratorInstance.ObjectIterator GetIteratorDirect(ObjectInstance objectInstance) => new(objectInstance);
-
-    /// <summary>
-    /// https://tc39.es/ecma262/#sec-iteratorclose
-    /// Close an iterator by calling its return() method directly (without reading next).
-    /// Used when validation fails before GetIteratorDirect is called.
-    /// </summary>
-    private static void IteratorClose(ObjectInstance obj, CompletionType completionType)
-    {
-        // Step 4 - "If completion is a throw completion, return ? completion" - is reached before
-        // innerResult is inspected, so nothing raised while closing may replace the error that
-        // triggered the close. That covers the GetMethod in step 2 as much as the call in step 3.c:
-        // a throwing "return" accessor, or a "return" that is present but not callable, must leave
-        // the original TypeError/RangeError/coercion error standing. Never an exception that ends the run, though: a
-        // constraint that trips inside "return" is no completion of the script's, and propagates
-        // (Throw.MustPropagateHostException), as IteratorInstance's IteratorClose lets it.
-        ICallable? returnMethod;
-        try
-        {
-            returnMethod = obj.GetMethod(CommonProperties.Return);
-        }
-        catch (Exception e) when (completionType == CompletionType.Throw && !Throw.MustPropagateHostException(e))
-        {
-            return;
-        }
-
-        if (returnMethod is null)
-        {
-            return;
-        }
-
-        try
-        {
-            returnMethod.Call(obj, Arguments.Empty);
-        }
-        catch (Exception e) when (completionType == CompletionType.Throw && !Throw.MustPropagateHostException(e))
-        {
-            // Ignore errors from return when completion is throw
-        }
-    }
 
     /// <summary>
     /// https://tc39.es/ecma262/#sec-iterator.prototype.filter
@@ -547,9 +508,9 @@ internal partial class IteratorPrototype : Prototype
         {
             predicateCallable = GetCallable(predicate);
         }
-        catch
+        catch (Exception e)
         {
-            IteratorClose(o, CompletionType.Throw);
+            IteratorInstance.IteratorClose(o, e);
             throw;
         }
 
@@ -584,16 +545,16 @@ internal partial class IteratorPrototype : Prototype
         {
             numLimit = TypeConverter.ToNumber(limit);
         }
-        catch
+        catch (Exception e)
         {
-            IteratorClose(o, CompletionType.Throw);
+            IteratorInstance.IteratorClose(o, e);
             throw;
         }
 
         // 6. If numLimit is NaN, close the iterator and throw a RangeError exception.
         if (double.IsNaN(numLimit))
         {
-            IteratorClose(o, CompletionType.Throw);
+            IteratorInstance.IteratorClose(o, CompletionType.Throw);
             Throw.RangeError(_realm, "NaN must be positive");
             return Undefined;
         }
@@ -602,7 +563,7 @@ internal partial class IteratorPrototype : Prototype
         //    RangeError exception. Infinity stays valid and means an unbounded limit.
         if (double.IsFinite(numLimit) && numLimit > NumberConstructor.MaxSafeInteger)
         {
-            IteratorClose(o, CompletionType.Throw);
+            IteratorInstance.IteratorClose(o, CompletionType.Throw);
             Throw.RangeError(_realm, $"{TypeConverter.ToString(numLimit)} exceeds the maximum safe integer");
             return Undefined;
         }
@@ -613,7 +574,7 @@ internal partial class IteratorPrototype : Prototype
         // 9. If integerLimit < 0, close the iterator and throw a RangeError exception.
         if (integerLimit < 0)
         {
-            IteratorClose(o, CompletionType.Throw);
+            IteratorInstance.IteratorClose(o, CompletionType.Throw);
             Throw.RangeError(_realm, $"{TypeConverter.ToString(integerLimit)} must be positive");
             return Undefined;
         }
@@ -650,16 +611,16 @@ internal partial class IteratorPrototype : Prototype
         {
             numLimit = TypeConverter.ToNumber(limit);
         }
-        catch
+        catch (Exception e)
         {
-            IteratorClose(o, CompletionType.Throw);
+            IteratorInstance.IteratorClose(o, e);
             throw;
         }
 
         // 6. If numLimit is NaN, close the iterator and throw a RangeError exception.
         if (double.IsNaN(numLimit))
         {
-            IteratorClose(o, CompletionType.Throw);
+            IteratorInstance.IteratorClose(o, CompletionType.Throw);
             Throw.RangeError(_realm, "NaN must be positive");
             return Undefined;
         }
@@ -668,7 +629,7 @@ internal partial class IteratorPrototype : Prototype
         //    RangeError exception. Infinity stays valid and means an unbounded limit.
         if (double.IsFinite(numLimit) && numLimit > NumberConstructor.MaxSafeInteger)
         {
-            IteratorClose(o, CompletionType.Throw);
+            IteratorInstance.IteratorClose(o, CompletionType.Throw);
             Throw.RangeError(_realm, $"{TypeConverter.ToString(numLimit)} exceeds the maximum safe integer");
             return Undefined;
         }
@@ -679,7 +640,7 @@ internal partial class IteratorPrototype : Prototype
         // 9. If integerLimit < 0, close the iterator and throw a RangeError exception.
         if (integerLimit < 0)
         {
-            IteratorClose(o, CompletionType.Throw);
+            IteratorInstance.IteratorClose(o, CompletionType.Throw);
             Throw.RangeError(_realm, $"{TypeConverter.ToString(integerLimit)} must be positive");
             return Undefined;
         }
@@ -742,7 +703,7 @@ internal partial class IteratorPrototype : Prototype
         {
             if (undersized is not JsString mode)
             {
-                IteratorClose(o, CompletionType.Throw);
+                IteratorInstance.IteratorClose(o, CompletionType.Throw);
                 Throw.TypeError(_realm, "undersized must be either \"only-full\" or \"allow-partial\"");
                 return Undefined;
             }
@@ -755,7 +716,7 @@ internal partial class IteratorPrototype : Prototype
                     allowPartial = true;
                     break;
                 default:
-                    IteratorClose(o, CompletionType.Throw);
+                    IteratorInstance.IteratorClose(o, CompletionType.Throw);
                     Throw.TypeError(_realm, "undersized must be either \"only-full\" or \"allow-partial\"");
                     return Undefined;
             }
@@ -783,7 +744,7 @@ internal partial class IteratorPrototype : Prototype
         // 5. If size is not an integral Number, close the iterator and throw a TypeError exception.
         if (size is not JsNumber number || !TypeConverter.IsIntegralNumber(number._value))
         {
-            IteratorClose(o, CompletionType.Throw);
+            IteratorInstance.IteratorClose(o, CompletionType.Throw);
             Throw.TypeError(_realm, $"{parameterName} must be an integral Number");
             return 0;
         }
@@ -793,7 +754,7 @@ internal partial class IteratorPrototype : Prototype
         var value = number._value;
         if (value < 1 || value > uint.MaxValue)
         {
-            IteratorClose(o, CompletionType.Throw);
+            IteratorInstance.IteratorClose(o, CompletionType.Throw);
             Throw.RangeError(_realm, $"{parameterName} must be in the inclusive interval from 1 to 2**32 - 1");
             return 0;
         }
@@ -821,9 +782,9 @@ internal partial class IteratorPrototype : Prototype
         {
             mapperCallable = GetCallable(mapper);
         }
-        catch
+        catch (Exception e)
         {
-            IteratorClose(o, CompletionType.Throw);
+            IteratorInstance.IteratorClose(o, e);
             throw;
         }
 
@@ -854,9 +815,9 @@ internal partial class IteratorPrototype : Prototype
         {
             reducer = GetCallable(arguments.At(0));
         }
-        catch
+        catch (Exception e)
         {
-            IteratorClose(o, CompletionType.Throw);
+            IteratorInstance.IteratorClose(o, e);
             throw;
         }
 
@@ -902,9 +863,9 @@ internal partial class IteratorPrototype : Prototype
                 counter++;
                 _engine.CheckConstraintsPeriodically();
             }
-            catch
+            catch (Exception e)
             {
-                iterated.Close(CompletionType.Throw);
+                iterated.Close(e);
                 throw;
             }
         }
@@ -949,9 +910,9 @@ internal partial class IteratorPrototype : Prototype
 
                     builder.Add(value);
                 }
-                catch
+                catch (Exception e)
                 {
-                    iterated.Close(CompletionType.Throw);
+                    iterated.Close(e);
                     throw;
                 }
             }
@@ -982,9 +943,9 @@ internal partial class IteratorPrototype : Prototype
         {
             procedureCallable = GetCallable(procedure);
         }
-        catch
+        catch (Exception e)
         {
-            IteratorClose(o, CompletionType.Throw);
+            IteratorInstance.IteratorClose(o, e);
             throw;
         }
 
@@ -1004,9 +965,9 @@ internal partial class IteratorPrototype : Prototype
                 counter++;
                 _engine.CheckConstraintsPeriodically();
             }
-            catch
+            catch (Exception e)
             {
-                iterated.Close(CompletionType.Throw);
+                iterated.Close(e);
                 throw;
             }
         }
@@ -1032,9 +993,9 @@ internal partial class IteratorPrototype : Prototype
         {
             predicateCallable = GetCallable(predicate);
         }
-        catch
+        catch (Exception e)
         {
-            IteratorClose(o, CompletionType.Throw);
+            IteratorInstance.IteratorClose(o, e);
             throw;
         }
 
@@ -1056,9 +1017,9 @@ internal partial class IteratorPrototype : Prototype
                 counter++;
                 _engine.CheckConstraintsPeriodically();
             }
-            catch
+            catch (Exception e)
             {
-                iterated.Close(CompletionType.Throw);
+                iterated.Close(e);
                 throw;
             }
 
@@ -1103,7 +1064,7 @@ internal partial class IteratorPrototype : Prototype
             if (skippedElements is not JsNumber number
                 || (!double.IsInfinity(number._value) && !TypeConverter.IsIntegralNumber(number._value)))
             {
-                IteratorClose(o, CompletionType.Throw);
+                IteratorInstance.IteratorClose(o, CompletionType.Throw);
                 Throw.TypeError(_realm, "skippedElements must be an integral Number or +/-Infinity");
                 return Undefined;
             }
@@ -1116,7 +1077,7 @@ internal partial class IteratorPrototype : Prototype
         //    since -0 < -0 is false; -Infinity does not.
         if (toSkip < 0)
         {
-            IteratorClose(o, CompletionType.Throw);
+            IteratorInstance.IteratorClose(o, CompletionType.Throw);
             Throw.RangeError(_realm, "skippedElements must not be negative");
             return Undefined;
         }
@@ -1125,7 +1086,7 @@ internal partial class IteratorPrototype : Prototype
         //    RangeError exception. +Infinity is exempt and simply skips every element.
         if (double.IsFinite(toSkip) && toSkip > NumberConstructor.MaxSafeInteger)
         {
-            IteratorClose(o, CompletionType.Throw);
+            IteratorInstance.IteratorClose(o, CompletionType.Throw);
             Throw.RangeError(_realm, $"{TypeConverter.ToString(toSkip)} exceeds the maximum safe integer");
             return Undefined;
         }
@@ -1161,9 +1122,9 @@ internal partial class IteratorPrototype : Prototype
                     _engine.CheckConstraintsPeriodically();
                 }
             }
-            catch
+            catch (Exception e)
             {
-                iterated.Close(CompletionType.Throw);
+                iterated.Close(e);
                 throw;
             }
 
@@ -1199,9 +1160,9 @@ internal partial class IteratorPrototype : Prototype
         {
             predicateCallable = GetCallable(predicate);
         }
-        catch
+        catch (Exception e)
         {
-            IteratorClose(o, CompletionType.Throw);
+            IteratorInstance.IteratorClose(o, e);
             throw;
         }
 
@@ -1223,9 +1184,9 @@ internal partial class IteratorPrototype : Prototype
                 counter++;
                 _engine.CheckConstraintsPeriodically();
             }
-            catch
+            catch (Exception e)
             {
-                iterated.Close(CompletionType.Throw);
+                iterated.Close(e);
                 throw;
             }
 
@@ -1259,9 +1220,9 @@ internal partial class IteratorPrototype : Prototype
         {
             predicateCallable = GetCallable(predicate);
         }
-        catch
+        catch (Exception e)
         {
-            IteratorClose(o, CompletionType.Throw);
+            IteratorInstance.IteratorClose(o, e);
             throw;
         }
 
@@ -1283,9 +1244,9 @@ internal partial class IteratorPrototype : Prototype
                 counter++;
                 _engine.CheckConstraintsPeriodically();
             }
-            catch
+            catch (Exception e)
             {
-                iterated.Close(CompletionType.Throw);
+                iterated.Close(e);
                 throw;
             }
 
@@ -1328,9 +1289,9 @@ internal partial class IteratorPrototype : Prototype
             {
                 sep = TypeConverter.ToString(separator);
             }
-            catch
+            catch (Exception e)
             {
-                IteratorClose(o, CompletionType.Throw);
+                IteratorInstance.IteratorClose(o, e);
                 throw;
             }
         }
@@ -1371,9 +1332,9 @@ internal partial class IteratorPrototype : Prototype
 
                 _engine.CheckConstraintsPeriodically();
             }
-            catch
+            catch (Exception e)
             {
-                iterated.Close(CompletionType.Throw);
+                iterated.Close(e);
                 throw;
             }
         }

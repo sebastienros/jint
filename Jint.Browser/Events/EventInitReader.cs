@@ -421,9 +421,9 @@ internal static class EventInitReader
                 touches.Add(touch);
             }
         }
-        catch
+        catch (Exception e)
         {
-            iterator.CloseIfNotDone(CompletionType.Throw);
+            iterator.CloseIfNotDone(e);
             throw;
         }
 

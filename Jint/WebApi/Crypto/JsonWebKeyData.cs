@@ -265,9 +265,9 @@ internal sealed class JsonWebKeyData
                 result.Add(TypeConverter.ToString(element));
             }
         }
-        catch
+        catch (Exception e)
         {
-            iterator.CloseIfNotDone(CompletionType.Throw);
+            iterator.CloseIfNotDone(e);
             throw;
         }
 

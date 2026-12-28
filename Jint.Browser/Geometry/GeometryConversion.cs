@@ -171,11 +171,11 @@ internal static class GeometryConversion
                     values.Add(TypeConverter.ToNumber(item));
                 }
             }
-            catch
+            catch (Exception e)
             {
                 // An element whose conversion threw closes the iterator; a step that threw left the record done
                 // (sebastienros/jint#4431).
-                iterator.CloseIfNotDone(CompletionType.Throw);
+                iterator.CloseIfNotDone(e);
                 throw;
             }
 

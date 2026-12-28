@@ -34,10 +34,12 @@ Governs `Jint/Native/`: what the ECMAScript specification defines. Objects and p
 
 ### Closing an iterator after a throw
 
-- **Call `IteratorInstance.Close(CompletionType.Throw)` and put no `catch` around it.** It drops what `return` throws by itself. What
-  still comes out is a limit or a cancellation that ends the run, and a `catch` would switch that limit off.
-- **A close written by hand adds `&& !Throw.MustPropagateHostException(e)` to its filter**, for the same reason.
-  `HostIteratorCloseConstraintTests` covers both.
+- **In a `catch` that rethrows, close with `Close(e)` or `CloseIfNotDone(e)`, and put no `catch` around it.** It drops the errors that
+  script could catch by itself. What still comes out is for the host: a limit, a cancellation or the exception of a host function. A
+  `catch` would hide it. When `e` is for the host already, only a limit takes its place, which is why the close has to know `e`.
+- **When you throw the error after the close, call `Close(CompletionType.Throw)`.**
+- **A close written by hand has `IteratorInstance.CloseDiscards` as its filter**, for the same reason.
+  `HostIteratorCloseConstraintTests` covers both; add your site there.
 
 ### `MaxArraySize`
 

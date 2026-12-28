@@ -361,7 +361,7 @@ internal sealed partial class DestructuringPatternAssignmentExpression : JintExp
         // iterator with a normal completion and a throw with a throw completion, unless it is already done
         // (DestructuringAssignmentEvaluation / BindingInitialization: "If iteratorRecord.[[Done]] is false, return
         // ? IteratorClose(iteratorRecord, result)").
-        var completionType = CompletionType.Normal;
+        Exception? leaving = null;
         var done = false;
         uint i = 0;
         try
@@ -505,16 +505,16 @@ internal sealed partial class DestructuringPatternAssignmentExpression : JintExp
                 }
             }
         }
-        catch
+        catch (Exception e)
         {
-            completionType = CompletionType.Throw;
+            leaving = e;
             throw;
         }
         finally
         {
             if (!done && iterator is not null)
             {
-                iterator.Close(completionType);
+                iterator.CloseAfter(CompletionType.Normal, leaving);
             }
         }
 

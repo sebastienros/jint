@@ -9,7 +9,7 @@ namespace Jint.Native.Iterator;
 /// close raises once what <c>return</c> answered has settled (<see cref="AsyncIteratorCloseError"/>), and the whole
 /// operation for a built-in, which has no frame to suspend and awaits through a promise reaction instead
 /// (<see cref="AsyncIteratorClose(CompletionType, Action{JsValue})"/>). Steps 3 to 4.c are
-/// <see cref="TryStartAsyncClose(out JsValue)"/>, and the native release once the answer settles is
+/// <see cref="TryStartAsyncClose(CompletionType, out JsValue)"/>, and the native release once the answer settles is
 /// <see cref="CloseNativeStateAfterReturn"/>.
 /// </summary>
 internal abstract partial class IteratorInstance
@@ -53,12 +53,11 @@ internal abstract partial class IteratorInstance
     /// <paramref name="onClosed"/> receives the error the close raises, or null when the completion stands, and runs at
     /// once when there is nothing to await: no <c>return</c> (step 4.b), or reading, calling or awaiting it threw.
     /// <para>
-    /// A <see cref="JavaScriptException"/> from starting the close is innerResult's throw completion. Under a throw
-    /// completion a host exception is discarded with it, as <see cref="Close"/> discards one then, but never one that
-    /// ends the run (<see cref="Throw.MustPropagateHostException"/>): a constraint that trips inside <c>return</c> still
-    /// stops the engine. Under any other completion a host exception, such as a host's <c>Dispose</c> throwing in the
-    /// native release, is what the close raises when the engine's interop exception handler converts it
-    /// (<see cref="TryConvertHostException"/>), and otherwise propagates as it is.
+    /// A <see cref="ThrowCompletion"/> from starting the close is innerResult's. A host exception, of a function that
+    /// <c>return</c> calls or of a host's <c>Dispose</c> in the native release, becomes one when the engine's interop
+    /// exception handler converts it (<see cref="TryConvertHostException"/>), and otherwise propagates as it is, under a
+    /// throw completion too (<see cref="CloseDiscards"/>). So does what ends the run
+    /// (<see cref="Throw.MustPropagateHostException"/>): a constraint that trips inside <c>return</c> stops the engine.
     /// </para>
     /// <para>
     /// A built-in iterator's native state goes as the other asynchronous closes release it: at once without a
@@ -76,11 +75,11 @@ internal abstract partial class IteratorInstance
         JsValue innerResult;
         try
         {
-            hasReturn = TryStartAsyncClose(out innerResult);
+            hasReturn = TryStartAsyncClose(completion, out innerResult);
         }
         catch (Exception e) when (e is JavaScriptException || !Throw.MustPropagateHostException(e))
         {
-            if (!TryGetCloseError(engine, realm, completion, e, out var error))
+            if (!TryGetCloseError(engine, realm, e, out var error))
             {
                 throw;
             }
@@ -106,7 +105,7 @@ internal abstract partial class IteratorInstance
         catch (Exception e) when (e is JavaScriptException || !Throw.MustPropagateHostException(e))
         {
             CloseNativeStateAfterReturn(CompletionType.Throw);
-            if (!TryGetCloseError(engine, realm, completion, e, out var error))
+            if (!TryGetCloseError(engine, realm, e, out var error))
             {
                 throw;
             }
@@ -120,21 +119,15 @@ internal abstract partial class IteratorInstance
 
     /// <summary>
     /// The value an exception out of one of the close's own steps stands for, as innerResult's throw completion: a
-    /// JavaScript error (<see cref="ThrowCompletion"/>); nothing that matters under a throw completion, which wins anyway; and
-    /// otherwise a host exception's conversion (<see cref="TryConvertHostException"/>). False when the engine's interop
-    /// exception handler declines it, and the caller lets it propagate.
+    /// JavaScript error (<see cref="ThrowCompletion"/>), or a host exception's conversion
+    /// (<see cref="TryConvertHostException"/>). False when the engine's interop exception handler declines it, and the
+    /// caller lets it propagate.
     /// </summary>
-    private static bool TryGetCloseError(Engine engine, Realm realm, CompletionType completion, Exception exception, out JsValue error)
+    private static bool TryGetCloseError(Engine engine, Realm realm, Exception exception, out JsValue error)
     {
         if (ThrowCompletion.Is(exception))
         {
             error = ThrowCompletion.ValueOf(exception, realm);
-            return true;
-        }
-
-        if (completion == CompletionType.Throw)
-        {
-            error = Undefined;
             return true;
         }
 

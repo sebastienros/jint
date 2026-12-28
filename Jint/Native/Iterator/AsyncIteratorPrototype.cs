@@ -96,41 +96,6 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
     private static IteratorInstance.ObjectIterator GetIteratorDirect(ObjectInstance objectInstance) => new(objectInstance);
 
     /// <summary>
-    /// https://tc39.es/ecma262/#sec-iteratorclose
-    /// Close an iterator by calling its return() method directly.
-    /// </summary>
-    private static void IteratorClose(ObjectInstance obj, CompletionType completionType)
-    {
-        // See the identical helper on IteratorPrototype: step 4 runs before innerResult is
-        // inspected, so neither the GetMethod of step 2 nor the call of step 3.c may replace the
-        // error that triggered the close - but an exception that ends the run, a constraint that
-        // tripped inside "return", is no such error and propagates (Throw.MustPropagateHostException).
-        ICallable? returnMethod;
-        try
-        {
-            returnMethod = obj.GetMethod(CommonProperties.Return);
-        }
-        catch (Exception e) when (completionType == CompletionType.Throw && !Throw.MustPropagateHostException(e))
-        {
-            return;
-        }
-
-        if (returnMethod is null)
-        {
-            return;
-        }
-
-        try
-        {
-            returnMethod.Call(obj, Arguments.Empty);
-        }
-        catch (Exception e) when (completionType == CompletionType.Throw && !Throw.MustPropagateHostException(e))
-        {
-            // Ignore errors from return when completion is throw
-        }
-    }
-
-    /// <summary>
     /// Validates thisObject is an ObjectInstance and extracts a callable argument.
     /// Closes the iterator on validation failure.
     /// </summary>
@@ -147,9 +112,9 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
         {
             callable = GetCallable(arg);
         }
-        catch
+        catch (Exception e)
         {
-            IteratorClose(o, CompletionType.Throw);
+            IteratorInstance.IteratorClose(o, e);
             throw;
         }
 
@@ -174,15 +139,15 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
         {
             numLimit = TypeConverter.ToNumber(arg);
         }
-        catch
+        catch (Exception e)
         {
-            IteratorClose(o, CompletionType.Throw);
+            IteratorInstance.IteratorClose(o, e);
             throw;
         }
 
         if (double.IsNaN(numLimit))
         {
-            IteratorClose(o, CompletionType.Throw);
+            IteratorInstance.IteratorClose(o, CompletionType.Throw);
             Throw.RangeError(_realm, "NaN must be positive");
             limit = 0;
             return null!;
@@ -193,7 +158,7 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
         // no AsyncIterator directory, so nothing upstream pins this - the two validators agreeing does.
         if (double.IsFinite(numLimit) && numLimit > NumberConstructor.MaxSafeInteger)
         {
-            IteratorClose(o, CompletionType.Throw);
+            IteratorInstance.IteratorClose(o, CompletionType.Throw);
             Throw.RangeError(_realm, $"{TypeConverter.ToString(numLimit)} exceeds the maximum safe integer");
             limit = 0;
             return null!;
@@ -203,7 +168,7 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
 
         if (integerLimit < 0)
         {
-            IteratorClose(o, CompletionType.Throw);
+            IteratorInstance.IteratorClose(o, CompletionType.Throw);
             Throw.RangeError(_realm, $"{TypeConverter.ToString(integerLimit)} must be positive");
             limit = 0;
             return null!;
@@ -555,8 +520,23 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void StopCollectionPastMaxArraySize(IteratorInstance.ObjectIterator iterated, int count)
     {
-        iterated.AsyncIteratorClose(CompletionType.Throw, static _ => { });
-        ArrayInstance.ThrowMaximumArraySizeReachedException(_engine, (ulong) count + 1);
+        try
+        {
+            ArrayInstance.ThrowMaximumArraySizeReachedException(_engine, (ulong) count + 1);
+        }
+        catch (Exception e)
+        {
+            try
+            {
+                iterated.AsyncIteratorClose(CompletionType.Throw, static _ => { });
+            }
+            catch (Exception raised) when (IteratorInstance.CloseKeeps(e, raised))
+            {
+                // The limit is what the host has to see.
+            }
+
+            throw;
+        }
     }
 
     [JsFunction]

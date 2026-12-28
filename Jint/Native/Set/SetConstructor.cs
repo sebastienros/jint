@@ -62,11 +62,11 @@ public sealed partial class SetConstructor : Constructor
                     _engine.CheckAmortizedConstraintsAfterNativeStep();
                 } while (true);
             }
-            catch
+            catch (Exception e)
             {
                 // Step 8.d closes for the adder's own abrupt completion (step 8.c); step 8.a's does
                 // not, and [[Done]] is what tells the two apart on every iteration, not just the first.
-                iterable.CloseIfNotDone(CompletionType.Throw);
+                iterable.CloseIfNotDone(e);
                 throw;
             }
         }

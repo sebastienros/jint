@@ -259,11 +259,11 @@ internal sealed partial class IteratorConstructor : Constructor
                 iters.Add(GetIteratorFlattenable(value, StringHandlingType.RejectStrings, out _));
             }
         }
-        catch
+        catch (Exception e)
         {
             // IfAbruptCloseIterators over [inputIter, ...iters], in reverse. A step that threw left inputIter done.
-            CloseIteratorsReverse(iters);
-            iterablesIterator.CloseIfNotDone(CompletionType.Throw);
+            CloseIteratorsReverse(iters, e);
+            iterablesIterator.CloseIfNotDone(e);
             throw;
         }
 
@@ -289,9 +289,9 @@ internal sealed partial class IteratorConstructor : Constructor
                 }
                 paddingIterator = new IteratorInstance.ObjectIterator(iterObj);
             }
-            catch
+            catch (Exception e)
             {
-                CloseIteratorsReverse(iters);
+                CloseIteratorsReverse(iters, e);
                 throw;
             }
         }
@@ -313,10 +313,10 @@ internal sealed partial class IteratorConstructor : Constructor
                 // If padding iterator wasn't exhausted, close it
                 paddingIterator.CloseIfNotDone(CompletionType.Normal);
             }
-            catch
+            catch (Exception e)
             {
                 // Whether a step or the close threw, close all collected iters
-                CloseIteratorsReverse(iters);
+                CloseIteratorsReverse(iters, e);
                 throw;
             }
         }
@@ -417,9 +417,9 @@ internal sealed partial class IteratorConstructor : Constructor
                 _engine.CheckConstraintsPeriodically();
                 probe = iterablesObj.ProbeOwnPropertyChecked(key);
             }
-            catch
+            catch (Exception e)
             {
-                CloseIteratorsReverse(iters);
+                CloseIteratorsReverse(iters, e);
                 throw;
             }
 
@@ -433,9 +433,9 @@ internal sealed partial class IteratorConstructor : Constructor
             {
                 value = iterablesObj.Get(key);
             }
-            catch
+            catch (Exception e)
             {
-                CloseIteratorsReverse(iters);
+                CloseIteratorsReverse(iters, e);
                 throw;
             }
 
@@ -451,9 +451,9 @@ internal sealed partial class IteratorConstructor : Constructor
                 iters.Add(iterator);
                 keysList.Add(key);
             }
-            catch
+            catch (Exception e)
             {
-                CloseIteratorsReverse(iters);
+                CloseIteratorsReverse(iters, e);
                 throw;
             }
         }
@@ -473,9 +473,9 @@ internal sealed partial class IteratorConstructor : Constructor
                     paddingValues[i] = paddingObj.Get(key);
                 }
             }
-            catch
+            catch (Exception e)
             {
-                CloseIteratorsReverse(iters);
+                CloseIteratorsReverse(iters, e);
                 throw;
             }
         }
@@ -520,15 +520,14 @@ internal sealed partial class IteratorConstructor : Constructor
 
     /// <summary>
     /// https://tc39.es/ecma262/#sec-ifabruptcloseiterators: IteratorCloseAll(<paramref name="iters"/>, completion) for
-    /// the throw completion every caller is leaving with, so each IteratorClose discards what its <c>return</c> raises
-    /// (https://tc39.es/ecma262/#sec-iteratorclose step 5) and the throw stands. What a close still propagates ends the
-    /// run, a constraint that tripped inside <c>return</c> among them, and is not caught here.
+    /// the exception every caller is leaving with. What a close still propagates
+    /// (<see cref="IteratorInstance.Close(Exception)"/>) is for the host and is not caught here.
     /// </summary>
-    private static void CloseIteratorsReverse(List<IteratorInstance.ObjectIterator> iters)
+    private static void CloseIteratorsReverse(List<IteratorInstance.ObjectIterator> iters, Exception leaving)
     {
         for (var i = iters.Count - 1; i >= 0; i--)
         {
-            iters[i].Close(CompletionType.Throw);
+            iters[i].Close(leaving);
         }
     }
 }

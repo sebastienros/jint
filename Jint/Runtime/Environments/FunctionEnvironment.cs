@@ -447,10 +447,10 @@ internal sealed class FunctionEnvironment : DeclarativeEnvironment
                 SetFunctionParameter(context, element, value, 0, initiallyEmpty);
             }
         }
-        catch
+        catch (Exception e)
         {
             // A step that threw left the record done, and is not closed.
-            iterator.CloseIfNotDone(CompletionType.Throw);
+            iterator.CloseIfNotDone(e);
             throw;
         }
 

@@ -192,11 +192,11 @@ internal sealed class JsCanvasContext : ObjectInstance
                 values.Add(TypeConverter.ToNumber(value));
             }
         }
-        catch
+        catch (Exception e)
         {
             // A failed conversion closes the iterator. A step that threw left the record done, so
             // CloseIfNotDone closes nothing then (sebastienros/jint#4431).
-            iterator.CloseIfNotDone(CompletionType.Throw);
+            iterator.CloseIfNotDone(e);
             throw;
         }
         foreach (var value in values)

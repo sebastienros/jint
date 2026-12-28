@@ -112,9 +112,9 @@ internal static class CacheAddAll
                 infos.Add(CacheOperations.ResolveRequestInfo(value, optional: false)!);
             }
         }
-        catch
+        catch (Exception e)
         {
-            iterator.CloseIfNotDone(CompletionType.Throw);
+            iterator.CloseIfNotDone(e);
             throw;
         }
 

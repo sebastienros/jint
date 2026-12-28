@@ -365,11 +365,11 @@ internal sealed class JsIntersectionObserver : ObjectInstance
                     thresholds.Add(Threshold(realm, item));
                 }
             }
-            catch
+            catch (Exception e)
             {
                 // A threshold whose conversion threw closes the iterator; a step that threw left the record done
                 // (sebastienros/jint#4431).
-                iterator.CloseIfNotDone(CompletionType.Throw);
+                iterator.CloseIfNotDone(e);
                 throw;
             }
         }

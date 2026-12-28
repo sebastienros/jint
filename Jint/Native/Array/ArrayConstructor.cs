@@ -127,11 +127,11 @@ public sealed partial class ArrayConstructor : Constructor
                     builder.Add(jsValue);
                 }
             }
-            catch
+            catch (Exception e)
             {
                 // Only the mapper is the caller's own abrupt completion; a failure inside the step
                 // has set the record's [[Done]] and must propagate unclosed (IteratorStepValue).
-                iterator.CloseIfNotDone(CompletionType.Throw);
+                iterator.CloseIfNotDone(e);
                 throw;
             }
 

@@ -154,7 +154,7 @@ internal sealed partial class DestructuringPatternAssignmentExpression
 
         // "If iteratorRecord.[[Done]] is false, return ? IteratorClose(iteratorRecord, result)": a normal completion
         // and an abrupt one both close the iterator, a suspension does not, since the pattern is not over.
-        var completionType = CompletionType.Normal;
+        Exception? leaving = null;
         var close = true;
         try
         {
@@ -281,7 +281,7 @@ internal sealed partial class DestructuringPatternAssignmentExpression
                 suspendable!.Data.Clear(pattern);
             }
         }
-        catch (Exception exception) when (LeavingOnException(suspendable, pattern, resumed, exception, out completionType))
+        catch (Exception exception) when (LeavingOnException(suspendable, pattern, resumed, exception, out leaving))
         {
             // Unreachable: the filter always declines.
             throw;
@@ -290,7 +290,7 @@ internal sealed partial class DestructuringPatternAssignmentExpression
         {
             if (close && !done)
             {
-                iterator.Close(completionType);
+                iterator.CloseAfter(CompletionType.Normal, leaving);
             }
         }
 
@@ -583,10 +583,9 @@ internal sealed partial class DestructuringPatternAssignmentExpression
 
     /// <summary>
     /// Exception filter for the resumable lane. An exception that leaves the pattern ends it, so the entry a resume
-    /// read is removed; and the iterator is closed with a return completion when the exception is the
-    /// <see cref="GeneratorReturnException"/> a <c>yield</c> inside the pattern raised for a <c>return()</c>, with a
-    /// throw completion otherwise (https://tc39.es/ecma262/#sec-iteratorclose: a failing <c>return()</c> replaces
-    /// a return completion and is swallowed by a throw one). Declining, as
+    /// read is removed; and the iterator is closed with the exception (<see cref="IteratorInstance.Close(Exception)"/>),
+    /// which may be the <see cref="GeneratorReturnException"/> a <c>yield</c> inside the pattern raised for a
+    /// <c>return()</c>. Declining, as
     /// <c>JintForInForOfStatement.LeavingOnException</c> does, keeps the frame out of the second pass.
     /// </summary>
     private static bool LeavingOnException(
@@ -594,9 +593,9 @@ internal sealed partial class DestructuringPatternAssignmentExpression
         DestructuringPattern pattern,
         bool resumed,
         Exception exception,
-        out CompletionType completionType)
+        out Exception leaving)
     {
-        completionType = exception is GeneratorReturnException ? CompletionType.Return : CompletionType.Throw;
+        leaving = exception;
         if (resumed)
         {
             suspendable!.Data.Clear(pattern);

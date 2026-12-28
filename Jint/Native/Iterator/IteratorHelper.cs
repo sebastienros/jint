@@ -58,7 +58,7 @@ internal abstract class IteratorHelper : ObjectInstance
             State = GeneratorState.SuspendedYield;
             return CreateIteratorResult(result.Value, done: false);
         }
-        catch
+        catch (Exception e)
         {
             // IfAbruptCloseIterator covers the mapper/predicate call, not the step that fed it, and
             // only applies while the underlying record is still open. Exhausted says it is not: the
@@ -73,7 +73,7 @@ internal abstract class IteratorHelper : ObjectInstance
                 if (!Exhausted)
                 {
                     Exhausted = true;
-                    CloseIterator(CompletionType.Throw);
+                    Iterated.Close(e);
                 }
             }
             finally
@@ -540,10 +540,10 @@ internal sealed class FlatMapIterator : IteratorHelper
             {
                 _innerIterator.Close(CompletionType.Return);
             }
-            catch when (!Exhausted)
+            catch (Exception e) when (!Exhausted)
             {
                 Exhausted = true;
-                CloseIterator(CompletionType.Throw);
+                Iterated.Close(e);
                 throw;
             }
         }
@@ -727,10 +727,10 @@ internal sealed class ConcatIterator : ObjectInstance
                 _currentIterator = new IteratorInstance.ObjectIterator(iterObj);
             }
         }
-        catch
+        catch (Exception e)
         {
             _state = GeneratorState.Completed;
-            _currentIterator?.Close(CompletionType.Throw);
+            _currentIterator?.Close(e);
             throw;
         }
     }
@@ -849,7 +849,7 @@ internal sealed class ZipIterator : ObjectInstance
             _state = GeneratorState.SuspendedYield;
             return CreateIteratorResult(result.Value, done: false);
         }
-        catch
+        catch (Exception e)
         {
             // IteratorCloseAll(openIters, the throw completion) for whatever leaves the step - a member's `next` that
             // threw, the TypeError of a strict length mismatch, or an exception that ends the run, a constraint that
@@ -865,7 +865,7 @@ internal sealed class ZipIterator : ObjectInstance
             // re-entrant return() closed the members itself, under this loop.
             try
             {
-                CloseAllIterators(CompletionType.Throw);
+                CloseAllIterators(CompletionType.Throw, e);
             }
             finally
             {
@@ -1073,7 +1073,11 @@ internal sealed class ZipIterator : ObjectInstance
         return Undefined;
     }
 
-    private void CloseAllIterators(CompletionType completionType)
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-iteratorcloseall over what is still open. <paramref name="leaving"/> is the exception
+    /// that closes them, when one does.
+    /// </summary>
+    private void CloseAllIterators(CompletionType completionType, Exception? leaving = null)
     {
         // Per IteratorCloseAll spec:
         // 1. For each iterator in reverse, call IteratorClose
@@ -1090,20 +1094,27 @@ internal sealed class ZipIterator : ObjectInstance
                 continue;
             }
 
-            // No longer open before it is closed. A constraint that trips inside its `return` propagates from here
+            // No longer open before it is closed. What no script can catch propagates from its `return` through here
             // (below), and Next's catch then closes what is still open: an iterator still held here would be closed a
             // second time there.
             _iters[i] = null;
 
             try
             {
-                openIter.Close(isThrowCompletion ? CompletionType.Throw : CompletionType.Normal);
+                if (leaving is not null)
+                {
+                    openIter.Close(leaving);
+                }
+                else
+                {
+                    openIter.Close(isThrowCompletion ? CompletionType.Throw : CompletionType.Normal);
+                }
             }
-            catch (Exception ex) when (!Throw.MustPropagateHostException(ex))
+            catch (Exception ex) when (ThrowCompletion.Is(ex))
             {
                 // Per IteratorClose step 5: if completion is throw, ignore new exceptions
-                // Otherwise, capture the first exception. One that ends the run - a constraint that tripped inside a
-                // `return` - is neither: it propagates at once.
+                // Otherwise, capture the first exception. A constraint that tripped inside a `return`, or the exception
+                // of a host function, is neither: it propagates at once.
                 if (!isThrowCompletion && caughtException is null)
                 {
                     caughtException = ex;

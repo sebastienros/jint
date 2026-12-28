@@ -233,11 +233,11 @@ internal sealed class JsMutationObserver : ObjectInstance, IDisposable
                 names.Add(TypeConverter.ToString(item));
             }
         }
-        catch
+        catch (Exception e)
         {
             // A name whose conversion threw closes the iterator; a step that threw left the record done
             // (sebastienros/jint#4431).
-            iterator.CloseIfNotDone(CompletionType.Throw);
+            iterator.CloseIfNotDone(e);
             throw;
         }
 

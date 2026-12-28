@@ -296,11 +296,11 @@ internal sealed class JsNotification : JsEventTarget
                     pattern.Add(TypeConverter.ToUint32(item));
                 }
             }
-            catch
+            catch (Exception e)
             {
                 // An entry whose conversion threw closes the iterator; a step that threw left the record done
                 // (sebastienros/jint#4431).
-                iterator.CloseIfNotDone(CompletionType.Throw);
+                iterator.CloseIfNotDone(e);
                 throw;
             }
 
@@ -332,9 +332,9 @@ internal sealed class JsNotification : JsEventTarget
                 count++;
             }
         }
-        catch
+        catch (Exception e)
         {
-            iterator.CloseIfNotDone(CompletionType.Throw);
+            iterator.CloseIfNotDone(e);
             throw;
         }
 

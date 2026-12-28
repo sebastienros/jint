@@ -148,11 +148,11 @@ internal static class NavigatorUserAgentData
                 hints.Add(TypeConverter.ToString(item));
             }
         }
-        catch
+        catch (Exception e)
         {
             // A hint whose conversion threw closes the iterator; a step that threw left the record done
             // (sebastienros/jint#4431).
-            iterator.CloseIfNotDone(CompletionType.Throw);
+            iterator.CloseIfNotDone(e);
             throw;
         }
 
