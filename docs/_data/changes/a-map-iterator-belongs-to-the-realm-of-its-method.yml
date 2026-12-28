@@ -1,0 +1,4 @@
+page: language
+kind: fix
+title: "A Map, Set or typed array iterator belongs to the realm of its method"
+refs: [5236]
