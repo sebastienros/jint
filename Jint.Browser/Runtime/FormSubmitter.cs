@@ -124,14 +124,15 @@ internal static class FormSubmitter
             return;
         }
 
-        // Null, which keeps the returnValue of the dialog, when nothing submitted the form or the button has no value.
+        // Null, which keeps the returnValue of the dialog, when no submit button submitted the form or the button has no value.
+        // A listener of the submission can have changed the type of the submitter.
         string? result = null;
         if (submitter is { LocalName: "input" } && HtmlInputTypes.Parse(work.Attribute(submitter, "type")) == HtmlInputType.Image)
         {
             var (x, y) = Events.BrowserEventRealm.Of(runtime.Engine).SelectedImageCoordinate(submitter);
             result = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{x},{y}");
         }
-        else if (submitter is not null)
+        else if (submitter is not null && Events.BrowserFormDefaults.IsSubmitButton(submitter, work))
         {
             result = work.Attribute(submitter, "value");
         }

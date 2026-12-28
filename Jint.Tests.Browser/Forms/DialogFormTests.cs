@@ -26,6 +26,10 @@ public sealed class DialogFormTests
     // The method of the button counts before the one of the form.
     [TestCase("<button id=b value=yes formmethod=dialog></button>", "form.method = 'get'; b.click()", Closed + "yes")]
     [TestCase("<button id=b value=yes></button>", "form.addEventListener('formdata', () => b.value = 'later'); b.click()", Closed + "later")]
+    // The submitter gives its value only while it is a submit button, which a listener can end.
+    [TestCase("<button id=b value=yes></button>", "form.addEventListener('formdata', () => b.type = 'button'); b.click()", Closed + "before")]
+    [TestCase("<input id=b type=submit value=yes>", "form.addEventListener('formdata', () => b.type = 'text'); b.click()", Closed + "before")]
+    [TestCase("<input id=b type=image value=no>", "form.addEventListener('formdata', () => b.type = 'button'); b.click()", Closed + "before")]
     // Nothing is closed when the submission is canceled, when it fails validation, or when the dialog is not open.
     [TestCase("<button id=b value=yes></button>", "form.addEventListener('submit', e => e.preventDefault()); b.click()", "submit|open|before")]
     [TestCase("<input required><button id=b value=yes></button>", "b.click()", "|open|before")]
