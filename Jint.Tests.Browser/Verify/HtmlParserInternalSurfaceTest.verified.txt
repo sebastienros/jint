@@ -215,7 +215,6 @@ internal Jint.HtmlParser.Css.Selectors.SelectorControlFacts
     set_Range
     set_ReadWrite
     set_RightToLeft
-    set_UserValidity
     set_Validity
 internal Jint.HtmlParser.Css.Selectors.SelectorControlRange
 internal Jint.HtmlParser.Css.Selectors.SelectorControlValidity
@@ -370,7 +369,6 @@ internal Jint.HtmlParser.HtmlElementState
     get_InputValue
     get_Script
     get_TextArea
-    get_UserValidity
 internal Jint.HtmlParser.HtmlFormAssociationState
     Owner (field)
     OwnerRevision (field)
@@ -427,7 +425,6 @@ internal Jint.HtmlParser.HtmlInputValueState
     SetSelectionEnd
     SetSelectionRange
     SetSelectionStart
-    SetUserValidity
     SetValue
     SetValueAsDate
     SetValueAsNumber
@@ -729,7 +726,6 @@ public Jint.HtmlParser.Element
     get_AttributeSpan
     get_ExistingAttributeStructureIdentity
     get_ExistingCheckedState
-    get_ExistingHtmlState
     get_FormAssociationState
     get_IsValue
 public Jint.HtmlParser.MutationRecord

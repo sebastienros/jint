@@ -63,11 +63,11 @@ internal sealed class HtmlElementState
     internal bool UserValidity
         => _inputValue?.UserValidity ?? _textArea?.UserValidity ?? _select?.UserValidity ?? false;
 
-    internal void SetUserValidity(Action<int>? checkpoint, CancellationToken token)
+    internal void SetUserValidity(bool value, Action<int>? checkpoint, CancellationToken token)
     {
-        GetInputValueState(checkpoint, token)?.SetUserValidity(true);
-        TextArea?.SetUserValidity(true);
-        GetSelectState(checkpoint, token)?.SetUserValidity(true);
+        GetInputValueState(checkpoint, token)?.SetUserValidity(value);
+        TextArea?.SetUserValidity(value);
+        GetSelectState(checkpoint, token)?.SetUserValidity(value);
     }
 
     internal bool SelectedContentDisabled { get; set; }

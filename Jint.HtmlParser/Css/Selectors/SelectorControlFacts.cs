@@ -10,8 +10,7 @@ internal enum SelectorControlFactMask
     ReadWrite = 4,
     Validity = 8,
     Range = 16,
-    Directionality = 32,
-    UserValidity = 64
+    Directionality = 32
 }
 
 internal enum SelectorControlValidity { NotApplicable, Valid, Invalid }
@@ -25,8 +24,7 @@ internal readonly record struct SelectorControlFacts(
     bool ReadWrite = false,
     SelectorControlValidity Validity = SelectorControlValidity.NotApplicable,
     SelectorControlRange Range = SelectorControlRange.NotApplicable,
-    bool RightToLeft = false,
-    bool UserValidity = false);
+    bool RightToLeft = false);
 
 // Invocation-local host facts. Implementations charge traversal/helper work to the supplied read,
 // observe additional documents before reading them, and never publish work/adapters onto nodes or programs.

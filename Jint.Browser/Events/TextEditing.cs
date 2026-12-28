@@ -438,7 +438,7 @@ internal static class TextEditing
     internal static void SetUserValidity(DomRealm dom, Element element)
     {
         using var mutation = dom.MutateLayout();
-        element.GetHtmlState()?.SetUserValidity(dom.NativeReadCheckpoint, dom.CancellationToken);
+        element.GetHtmlState()?.SetUserValidity(true, dom.NativeReadCheckpoint, dom.CancellationToken);
     }
 
     private static string ValueOf(DomRealm dom, Element element) => element switch

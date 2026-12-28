@@ -29,7 +29,7 @@ internal static class BrowserFormReset
             {
                 // The native state has no value for a file input: FileTransferRealm.ResetForm empties its list.
                 case "input" when HtmlInputTypes.Get(control) == HtmlInputType.File:
-                    control.GetHtmlState()!.GetInputValueState(realm.NativeReadCheckpoint, realm.CancellationToken)!.SetUserValidity(false);
+                    control.GetHtmlState()!.SetUserValidity(false, realm.NativeReadCheckpoint, realm.CancellationToken);
                     break;
                 case "input":
                     control.GetHtmlState()!.GetInputValueState(realm.NativeReadCheckpoint, realm.CancellationToken)!.ResetValue(realm.NativeReadCheckpoint, realm.CancellationToken);

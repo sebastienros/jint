@@ -46,7 +46,7 @@ internal static partial class SelectorMatcher
         // control whose user validity is set.
         if (kind is PredicateKind.UserValid or PredicateKind.UserInvalid)
         {
-            return work.Shared.ReadControlFacts(element, SelectorControlFactMask.UserValidity).UserValidity
+            return element.ExistingHtmlState?.UserValidity == true
                 && MatchControlState(kind == PredicateKind.UserValid ? PredicateKind.Valid : PredicateKind.Invalid, element, ref work);
         }
         var mask = kind switch
