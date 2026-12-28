@@ -70,10 +70,9 @@ public abstract class StorageProvider
     /// order does not change while the store does not.
     /// </para>
     /// <para>
-    /// The engine reads the list immediately and never retains it, so returning a live view of the store's
-    /// own key list is fine; no script can run between the call and the copy. It must contain no duplicates
-    /// and no <see langword="null"/>, and it must agree with <see cref="GetItem"/>: a key it lists must
-    /// resolve to a value, and a key it omits must not.
+    /// The engine is done with the list before script runs again, so returning a live view of the store's
+    /// own key list is fine. It must contain no duplicates and no <see langword="null"/>, and it must agree
+    /// with <see cref="GetItem"/>: a key it lists must resolve to a value, and a key it omits must not.
     /// </para>
     /// </remarks>
     public abstract IReadOnlyList<string> Keys { get; }

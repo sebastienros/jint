@@ -313,10 +313,12 @@ internal sealed class JsStorage : ObjectInstance
             return base.GetOwnPropertyKeys(types);
         }
 
-        var names = Provider.Keys;
-        var keys = new List<JsValue>(names.Count + 1);
+        // Step 3 filters the supported names, so all are taken before the first visibility check: with a Proxy among the
+        // prototypes that check runs script, which can change the store and with it a live view of its keys.
+        string[] names = [.. Provider.Keys];
+        var keys = new List<JsValue>(names.Length + 1);
 
-        for (var i = 0; i < names.Count; i++)
+        for (var i = 0; i < names.Length; i++)
         {
             if (i > 0 && i % Engine.ConstraintCheckInterval == 0)
             {
