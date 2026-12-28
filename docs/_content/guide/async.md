@@ -46,7 +46,8 @@ that the interrupted code had to settle, such as that of an `async` function, is
 
 Script gets the error already in the same call, and goes on with the limits of that call, when your own function:
 
-- catches the exception, so that the call goes on
+- catches the exception, so that the call goes on. The error comes when the script has ended that called your function.
+  Until then the engine keeps about 4 KB for each exception, which adds up in a function that catches many in a loop
 - waits for a promise while the exception is on its way, for example in a `finally`
 
 `engine.Tasks.PromiseRejectionTracker` does not report a promise that waited for the interrupted code when the exception

@@ -70,6 +70,40 @@ public class HostInterruptionOrderTests
         _log.Should().Equal("The promise job was interrupted.");
     }
 
+    /// <summary>
+    /// A callback on a thread of its own gets its turn when the wait ends, which is before the loop closes its iterator.
+    /// </summary>
+    [TestCase("waitFor(pending);")]
+    [TestCase("evaluate('waitFor(pending)');")]
+    public void AReactionWaitsForTheEndOfTheInterruptedCallThatACallbackRunsIn(string wait)
+    {
+        var engine = CreateEngine();
+        Action callback = null!;
+        Thread thread = null!;
+        engine.SetValue("waitFor", new Action<JsValue>(static promise => promise.UnwrapIfPromise()));
+        engine.SetValue("keep", new Action<Action>(function => callback = function));
+        engine.SetValue("callOnAnotherThread", new Action(() =>
+        {
+            thread = new Thread(() => callback()) { IsBackground = true };
+            thread.Start();
+            SpinWait.SpinUntil(() => (thread.ThreadState & ThreadState.WaitSleepJoin) != 0, TestBudgets.WedgeCeiling)
+                .Should().BeTrue("the callback waits for its turn");
+        }));
+
+        Caught.Exception(() => engine.Execute($$"""
+            const pending = new Promise(() => { });
+            for (const x of iterator(() => evaluate("record('closed')"))) {
+                Promise.resolve().then(() => { keep(() => record('callback')); callOnAnotherThread(); hit(); });
+                {{wait}}
+            }
+            """)).ShouldBeTheInterruption(Interruption.HostException);
+        thread.Join(TestBudgets.WedgeCeiling).Should().BeTrue();
+        _log.Should().Equal("callback", "closed");
+
+        engine.Execute("0");
+        _log.Should().Equal("callback", "closed", "The promise job was interrupted.");
+    }
+
     /// <summary>The promise is rejected already when script adds the reaction.</summary>
     [Test]
     public void AReactionThatIsAddedOnTheWayOutWaitsAsWell()

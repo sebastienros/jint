@@ -66,7 +66,7 @@ internal sealed class Interruption
     /// <para>
     /// A filter runs before the <c>finally</c> blocks further in, and one of a host function can throw an exception that
     /// takes the place of this one. If script catches that, the <c>try</c> ends as if nothing had happened. So set
-    /// <paramref name="interruption"/> to <see langword="null"/> at the end of the <c>try</c>.
+    /// <paramref name="interruption"/> to <see langword="null"/> on every way out of the <c>try</c> without an exception.
     /// </para>
     /// <para>
     /// Script can nest such code as deep as it likes, and both other ways do not survive that. A <c>throw;</c> in the

@@ -77,8 +77,9 @@ A stack overflow ends the process. No `catch` sees it, and a test run dies inste
   so the error overflows the stack on its way up. Clean up in a `finally`. When that has to know the exception, `Interruption.Note` is
   the filter that tells it.
 - **What a filter noted need not happen.** It runs before the `finally` blocks further in, and one of a host function can replace the
-  exception with an error that script catches. So a filter changes nothing but a local, and the end of the `try` clears that again.
-  `HostReplacedInterruptionTests` has a case for each such `try`; add yours.
+  exception with an error that script catches. So a filter changes nothing but a local, and every way out of the `try` without an
+  exception clears that again, a `return` too. Add a case to `HostReplacedInterruptionTests`, and see it fail without that line. The
+  `LeavingOnException` filters of `for-of` and of the patterns still change more than a local.
 - **Record an exception and throw it after the handler only where few levels do it**, as `WrappedFunction.Call` does. Each level copies
   the stack trace, which took 1 GB at 1,000 levels. `HostInterruptionStackTests` measures stack and memory; add your recursion.
 

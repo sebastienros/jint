@@ -28,7 +28,20 @@ public class HostReplacedInterruptionTests
         new("async function", "show((async () => { await null; act(); return 5; })());"),
         new("async function that awaits again", "show((async () => { await null; act(); await null; return 5; })());"),
         new("then", "show(Promise.resolve(1).then(() => { act(); return 5; }));"),
+        new("then of a subclass", """
+            class Sub extends Promise {
+                constructor(executor) {
+                    super((resolve, reject) => executor(resolve, e => { record('rejects with ' + e); reject(e); }));
+                }
+            }
+            show(Sub.resolve(1).then(() => { act(); return 5; }));
+            """),
         new("then method", "show(Promise.resolve({ then(resolve) { act(); resolve(5); } }));"),
+        new("then method that resolves later", """
+            let later;
+            show(Promise.resolve({ then(resolve) { act(); later = resolve; } }));
+            Promise.resolve().then(() => { }).then(() => later(5));
+            """),
         new("then getter", "show(new Promise(resolve => resolve({ get then() { act(); } })).then(() => 5));"),
         new("disposal", "show((async () => { await using r = { [Symbol.asyncDispose]() { act(); } }; return 5; })());"),
         new("disposal after an await", """
@@ -75,6 +88,12 @@ public class HostReplacedInterruptionTests
             show(g.next()); show(g.next());
             """),
         new("async generator, return of a delegate of the host", """
+            const g = (async function* () { yield* numbers; })();
+            show(g.next()); show(g.return(5)); show(g.next());
+            """),
+
+        new("async generator, return of a delegate of the host with a result", """
+            Object.getPrototypeOf(numbers[Symbol.iterator]()).return = value => ({ value, done: true });
             const g = (async function* () { yield* numbers; })();
             show(g.next()); show(g.return(5)); show(g.next());
             """),

@@ -726,11 +726,7 @@ public sealed partial class Engine : IDisposable
         // finish - so closing while still holding the thread would wedge the two against each other. Every
         // other caller of ResumeHostCall reaches it from a suspension that already released the thread; this
         // one has to do it here, which is the whole difference between a window and a suspension.
-        var depth = _ownerDepth;
-        _ownerDepth = 0;
-        _ownerToken = null;
-        Volatile.Write(ref _ownerThreadId, 0);
-        Volatile.Read(ref _ownershipReleased)?.Set();
+        var depth = YieldThreadToCallbacks();
 
         // The window suspends no memory segment of its own - it never yields the thread - so it hands back
         // the state it was opened with, which leaves that accounting exactly as it found it.
@@ -799,7 +795,6 @@ public sealed partial class Engine : IDisposable
             Throw.InvalidOperationException(ConcurrentUseMessage);
         }
 
-        var depth = _ownerDepth;
         var previousReentryThreadId = Volatile.Read(ref _hostReentryThreadId);
         var previousTransferredMemoryState = Volatile.Read(ref _transferredMemoryState);
         MemoryLimitConstraint.OperationState? memoryState = null;
@@ -808,11 +803,7 @@ public sealed partial class Engine : IDisposable
             out memoryState,
             out memorySegment) == true;
         Volatile.Write(ref _transferredMemoryState, memoryState);
-        Volatile.Write(ref _hostReentryThreadId, System.Environment.CurrentManagedThreadId);
-        _ownerDepth = 0;
-        _ownerToken = null;
-        Volatile.Write(ref _ownerThreadId, 0);
-        Volatile.Read(ref _ownershipReleased)?.Set();
+        var depth = YieldThreadToCallbacks();
         return new HostCallSuspension(
             this,
             owner,
@@ -823,6 +814,22 @@ public sealed partial class Engine : IDisposable
             hasMemorySegment,
             memorySegment,
             previousTransferredMemoryState);
+    }
+
+    /// <summary>
+    /// Lets callbacks take their turns, and says that they do so inside the call of this thread, which goes on afterwards
+    /// (<see cref="_hostReentryThreadId"/>).
+    /// </summary>
+    /// <returns>The depth that this thread had.</returns>
+    private int YieldThreadToCallbacks()
+    {
+        var depth = _ownerDepth;
+        Volatile.Write(ref _hostReentryThreadId, System.Environment.CurrentManagedThreadId);
+        _ownerDepth = 0;
+        _ownerToken = null;
+        Volatile.Write(ref _ownerThreadId, 0);
+        Volatile.Read(ref _ownershipReleased)?.Set();
+        return depth;
     }
 
     /// <summary>
@@ -1133,7 +1140,7 @@ public sealed partial class Engine : IDisposable
             _ownerToken = null;
             if (_hostReentryThreadId == 0)
             {
-                // Otherwise this is a callback of a host function, whose caller goes on (SuspendHostCallForCallbacks).
+                // Otherwise this is a callback inside a call that goes on (YieldThreadToCallbacks).
                 EndInterruptions(since: 0);
             }
 
