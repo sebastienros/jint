@@ -24,7 +24,7 @@ internal sealed class AsyncFunctionConstructor : Constructor
 
     protected internal override JsValue Call(JsValue thisObject, JsCallArguments arguments)
     {
-        return Construct(arguments, thisObject);
+        return Construct(arguments, this);
     }
 
     public override ObjectInstance Construct(JsCallArguments arguments, JsValue newTarget)

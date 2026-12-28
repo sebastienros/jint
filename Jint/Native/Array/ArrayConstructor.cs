@@ -720,7 +720,7 @@ public sealed partial class ArrayConstructor : Constructor
 
     protected internal override JsValue Call(JsValue thisObject, JsCallArguments arguments)
     {
-        return Construct(arguments, thisObject);
+        return Construct(arguments, this);
     }
 
     public JsArray Construct(JsCallArguments arguments)

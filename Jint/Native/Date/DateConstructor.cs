@@ -107,7 +107,7 @@ internal sealed partial class DateConstructor : Constructor
 
     protected internal override JsValue Call(JsValue thisObject, JsCallArguments arguments)
     {
-        return PrototypeObject.ToString(Construct(Arguments.Empty, thisObject));
+        return PrototypeObject.ToString(Construct(Arguments.Empty, this));
     }
 
     /// <summary>
