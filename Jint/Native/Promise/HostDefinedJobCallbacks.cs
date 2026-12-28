@@ -116,5 +116,10 @@ internal sealed class HostDefinedReactionHandlers : IPromiseContinuation
         {
             _capability?.Reject(ThrowCompletion.ValueOf(e, ((ObjectInstance) handler).CreationRealm));
         }
+        catch (Exception e) when (_capability is not null)
+        {
+            _capability.RejectInterrupted(PromiseOperations.InterruptedBy(e, ((ObjectInstance) handler).CreationRealm));
+            throw;
+        }
     }
 }

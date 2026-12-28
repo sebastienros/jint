@@ -3701,6 +3701,12 @@ public sealed partial class Engine : IDisposable
     }
 
     /// <summary>
+    /// How many errors of <see cref="Native.Error.ErrorInstance.CreateInterruption"/> there are. A promise notes the number
+    /// when it is made, which tells later whether the host got the exception while the promise was already there.
+    /// </summary>
+    internal int _interruptions;
+
+    /// <summary>
     /// HTML's <i>about-to-be-notified rejected promises</i> list, with the promises owing a
     /// <c>rejectionhandled</c> notification in it too — <see cref="JsPromise.RejectionNotification"/> is
     /// what tells the two apart. Null until this engine's first unhandled rejection, which is every engine

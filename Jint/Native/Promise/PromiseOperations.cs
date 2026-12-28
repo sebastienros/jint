@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using Jint.Native.Error;
 using Jint.Native.Object;
 using Jint.Runtime;
 
@@ -54,6 +55,11 @@ internal static class PromiseOperations
                 // but we need to handle it gracefully
                 promiseCapability?.Reject(ThrowCompletion.ValueOf(e, ((ObjectInstance) callable).CreationRealm));
             }
+            catch (Exception e) when (promiseCapability is not null)
+            {
+                promiseCapability.RejectInterrupted(InterruptedBy(e, ((ObjectInstance) callable).CreationRealm));
+                throw;
+            }
         }
         else
         {
@@ -73,6 +79,13 @@ internal static class PromiseOperations
             }
         }
     }
+
+    /// <summary>
+    /// The reason to reject the promise with that a job had to settle and that <paramref name="exception"/>, which is no
+    /// throw completion, has ended. The caller lets the exception go on to the host.
+    /// </summary>
+    internal static JsValue InterruptedBy(Exception exception, Realm realm)
+        => ErrorInstance.CreateInterruption(realm, "The promise job was interrupted.", exception);
 
     // https://tc39.es/ecma262/#sec-newpromiseresolvethenablejob
     // The abstract operation NewPromiseResolveThenableJob takes arguments promiseToResolve, thenable, and then. It performs the following steps when called:
@@ -113,6 +126,11 @@ internal static class PromiseOperations
                 {
                     error = ThrowCompletion.ValueOf(e, ((ObjectInstance) thenMethod).CreationRealm);
                 }
+                catch (Exception e)
+                {
+                    reject.Call(JsValue.Undefined, [InterruptedBy(e, promise.Realm)]);
+                    throw;
+                }
                 finally
                 {
                     hooks.Exit(engine, token);
@@ -138,6 +156,11 @@ internal static class PromiseOperations
             catch (Exception e) when (ThrowCompletion.Is(e))
             {
                 reject.Call(JsValue.Undefined, [ThrowCompletion.ValueOf(e, ((ObjectInstance) thenMethod).CreationRealm)]);
+            }
+            catch (Exception e)
+            {
+                reject.Call(JsValue.Undefined, [InterruptedBy(e, promise.Realm)]);
+                throw;
             }
         };
     }

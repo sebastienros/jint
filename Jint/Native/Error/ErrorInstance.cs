@@ -13,9 +13,9 @@ internal sealed record ClrErrorContext(
     string? ResolutionMemberName,
     Exception? ClrException,
     object? ModuleErrorPolicyToken,
-    bool InterruptedModule)
+    int Interruption)
 {
-    internal static readonly ClrErrorContext None = new(null, null, null, null, false);
+    internal static readonly ClrErrorContext None = new(null, null, null, null, 0);
 }
 
 /// <summary>
@@ -122,14 +122,30 @@ public class ErrorInstance : ObjectInstance
     }
 
     /// <summary>
-    /// Whether this is the error that a module keeps after <see cref="ClrException"/> has interrupted its evaluation.
-    /// It is a flag and names no module, so script that keeps the error does not keep the module.
+    /// The number of the interruption this error stands for (<see cref="CreateInterruption"/>), or 0. It names nothing that
+    /// was interrupted, so script that keeps the error keeps only the exception.
     /// </summary>
-    internal bool InterruptedModule => _clrContext?.InterruptedModule == true;
+    internal int Interruption => _clrContext?.Interruption ?? 0;
 
-    internal void SetModuleInterruption(Exception clrException)
+    /// <summary>
+    /// The error for whoever waits for something that an exception ended which is no throw completion: a limit, a
+    /// cancellation, or an exception of a host function that script may not catch.
+    /// </summary>
+    /// <remarks>
+    /// The specification has no such end. The exception goes on to the host, and what it ended is settled as after a
+    /// <c>throw</c>, because otherwise the next one to wait for it would wait for ever. Script can catch this error only in a
+    /// later job. Such a job runs with or without it, and with new limits when it belongs to a new call.
+    /// </remarks>
+    internal static ErrorInstance CreateInterruption(Realm realm, string message, Exception exception)
     {
-        _clrContext = (_clrContext ?? ClrErrorContext.None) with { ClrException = clrException, InterruptedModule = true };
+        var constructor = realm.Intrinsics.Error;
+        var engine = constructor.Engine;
+
+        // Not Throw.CreateClrError: it runs the decorator of the host, whose own exception would replace this one.
+        var error = (ErrorInstance) constructor.Construct(
+            engine.Options.Interop.ExposeDetailedExceptionMessages ? $"{message} {exception.Message}" : message);
+        error._clrContext = ClrErrorContext.None with { ClrException = exception, Interruption = ++engine._interruptions };
+        return error;
     }
 
     internal void SetModuleErrorPolicyToken(object token)

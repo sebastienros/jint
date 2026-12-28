@@ -1,4 +1,5 @@
 using System.Threading;
+using Jint.Native.Error;
 using Jint.Native.Object;
 using Jint.Native.Promise;
 using Jint.Runtime;
@@ -59,6 +60,17 @@ internal sealed class JsPromise : ObjectInstance
     /// </summary>
     internal bool PromiseIsHandled { get; set; }
 
+    /// <summary><see cref="Engine._interruptions"/> when this promise was made.</summary>
+    private readonly int _interruptionsBefore;
+
+    /// <summary>
+    /// Whether this promise is rejected because of an exception that the host has got while the promise was already there.
+    /// Such a rejection counts as handled, or the host would hear of one failure twice. A promise that is made later and
+    /// rejected with the same error is reported as any other: no exception tells the host that this one has failed.
+    /// </summary>
+    internal bool RejectedByInterruption
+        => State == PromiseState.Rejected && Value is ErrorInstance error && error.Interruption > _interruptionsBefore;
+
     /// <summary>
     /// Which of HTML's two rejection-notification lists this promise is in, for
     /// <see cref="Engine.NotifyAboutRejectedPromises"/>.
@@ -81,6 +93,7 @@ internal sealed class JsPromise : ObjectInstance
     internal JsPromise(Engine engine, Realm realm) : base(engine)
     {
         Realm = realm;
+        _interruptionsBefore = engine._interruptions;
     }
 
     /// <summary>
@@ -160,6 +173,12 @@ internal sealed class JsPromise : ObjectInstance
         {
             return RejectPromise(ThrowCompletion.ValueOf(e, Realm));
         }
+        catch (Exception e)
+        {
+            // Nothing else would settle it: whoever called has used up its resolving functions.
+            RejectPromise(PromiseOperations.InterruptedBy(e, Realm));
+            throw;
+        }
 
         if (thenProp is not ICallable thenMethod)
         {
@@ -215,6 +234,7 @@ internal sealed class JsPromise : ObjectInstance
         _completedEvent?.Set();
 
         // 7. If promise.[[PromiseIsHandled]] is false, perform HostPromiseRejectionTracker(promise, "reject").
+        PromiseIsHandled |= RejectedByInterruption;
         if (!PromiseIsHandled)
         {
             _engine._host.HostPromiseRejectionTracker(this, PromiseRejectionOperation.Reject);

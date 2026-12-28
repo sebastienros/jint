@@ -1,8 +1,10 @@
+using Jint.Native.Error;
 using Jint.Native.Promise;
 using Jint.Runtime;
 using Jint.Runtime.Environments;
 using Jint.Runtime.Interpreter;
 using Jint.Runtime.Interpreter.Expressions;
+using Jint.Runtime.Modules;
 
 namespace Jint.Native.AsyncFunction;
 
@@ -107,6 +109,24 @@ internal sealed class AsyncFunctionInstance : ISuspendable, IPromiseContinuation
         _resumeValue = value;
         _resumeWithThrow = type == ReactionType.Reject;
         JintAwaitExpression.AsyncFunctionResume(engine, this);
+    }
+
+    /// <summary>
+    /// Ends the body, or the disposal of its resources, after an exception that is no throw completion: see
+    /// <see cref="ErrorInstance.CreateInterruption"/>. The caller lets the exception go on to the host.
+    /// </summary>
+    internal void EndInterrupted(Exception exception)
+    {
+        _state = AsyncFunctionState.Completed;
+
+        // A module is told itself, so that the next import finds it failed, also before another job has run.
+        if (_savedContext.ScriptOrModule is SourceTextModuleRecord module && module.HasBody(this))
+        {
+            module.EndInterruptedEvaluation(exception);
+            return;
+        }
+
+        _capability.Reject(ErrorInstance.CreateInterruption(_savedContext.Realm, "The async function was interrupted.", exception));
     }
 }
 

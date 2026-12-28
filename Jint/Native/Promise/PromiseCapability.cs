@@ -127,4 +127,20 @@ internal sealed class PromiseCapability
 
         _reject!.Call(JsValue.Undefined, reason);
     }
+
+    /// <summary>
+    /// <see cref="Reject"/> with an <see cref="Error.ErrorInstance.CreateInterruption">error of an interruption</see>, while
+    /// the exception is on its way to the host. No script may run then, and the functions of another constructor than
+    /// <c>%Promise%</c> can be script, so they are called in a job of their own.
+    /// </summary>
+    internal void RejectInterrupted(JsValue error)
+    {
+        if (_promise is not null)
+        {
+            Reject(error);
+            return;
+        }
+
+        _engine.AddToEventLoop(() => Reject(error), EventLoopJobKind.Microtask);
+    }
 }

@@ -38,13 +38,13 @@ internal static class DisposeResourcesHelper
         Environment env,
         Completion initial,
         Action<Completion> continueWith,
-        Action<Exception>? onInterrupted = null)
+        Action<Exception> onInterrupted)
     {
         try
         {
             Drive(engine, realm.Intrinsics.Promise, env.BeginDisposeResources(initial, realm), continueWith, env.ContinueDisposeResources, onInterrupted);
         }
-        catch (Exception e) when (onInterrupted is not null)
+        catch (Exception e)
         {
             onInterrupted(e);
             throw;
@@ -56,9 +56,11 @@ internal static class DisposeResourcesHelper
         Realm realm,
         DisposeCapability capability,
         Completion initial,
-        Action<Completion> continueWith)
+        Action<Completion> continueWith,
+        Action<Exception> onInterrupted)
     {
-        Drive(engine, realm.Intrinsics.Promise, capability.BeginDispose(initial, realm), continueWith, capability.ContinueDispose);
+        // An exception of the first step ends the call that began the disposal, so nobody has its promise.
+        Drive(engine, realm.Intrinsics.Promise, capability.BeginDispose(initial, realm), continueWith, capability.ContinueDispose, onInterrupted);
     }
 
     private static void Drive(
@@ -67,7 +69,7 @@ internal static class DisposeResourcesHelper
         DisposeStepResult step,
         Action<Completion> continueWith,
         Func<JsValue, bool, DisposeStepResult> continueDispose,
-        Action<Exception>? onInterrupted = null)
+        Action<Exception> onInterrupted)
     {
         while (!step.IsDone)
         {
@@ -96,7 +98,7 @@ internal static class DisposeResourcesHelper
             {
                 Drive(engine, promiseConstructor, continueDispose(args.At(0), rejected), continueWith, continueDispose, onInterrupted);
             }
-            catch (Exception e) when (onInterrupted is not null)
+            catch (Exception e)
             {
                 onInterrupted(e);
                 throw;

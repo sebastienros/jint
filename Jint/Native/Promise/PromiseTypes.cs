@@ -2,7 +2,10 @@ using Jint.Runtime;
 
 namespace Jint.Native.Promise;
 
-internal enum PromiseState
+/// <summary>
+/// The [[PromiseState]] of a promise. A byte, so that it fits beside the other small fields of <see cref="JsPromise"/>.
+/// </summary>
+internal enum PromiseState : byte
 {
     Pending,
     Fulfilled,

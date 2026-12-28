@@ -552,13 +552,9 @@ internal class SourceTextModuleRecord : CyclicModuleRecord
     }
 
     /// <summary>
-    /// What has to hear of an exception that is no throw completion and ends the body that <paramref name="instance"/>
-    /// runs: the module, when it is a module's body. The promise of an async function stays pending then.
+    /// Whether <paramref name="instance"/> runs the body of this module, and not an async function in it.
     /// </summary>
-    internal static Action<Exception>? InterruptionHandlerOf(AsyncFunctionInstance instance)
-        => instance._savedContext.ScriptOrModule is SourceTextModuleRecord module && ReferenceEquals(module._tlaAsyncInstance, instance)
-            ? module.EndInterruptedEvaluation
-            : null;
+    internal bool HasBody(AsyncFunctionInstance instance) => ReferenceEquals(_tlaAsyncInstance, instance);
 
     private static void SettleTla(PromiseCapability capability, Completion final)
     {

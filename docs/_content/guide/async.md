@@ -35,6 +35,17 @@ Put the `try` around the `await`: script errors, parsing errors, limits and reje
 the task. A rejected promise gives a `PromiseRejectedException`. Only wrong use throws at the call itself, such as
 an `InvalidOperationException` because the engine is in use.
 
+A [limit](constraints.md) or an exception of your own function, which the script cannot catch, ends the call. A promise
+that the interrupted code had to settle, such as that of an `async` function, is rejected:
+
+| Who waits for it | Fails with |
+| --- | --- |
+| The interrupted call | The exception itself |
+| Your code in a later call | `PromiseRejectedException`. `JintException.TryGetClrException` returns the exception |
+| Script | An `Error`, in the next call. Script that catches it goes on there, with new limits |
+
+`engine.Tasks.PromiseRejectionTracker` does not report these promises, because you have already got the exception.
+
 ## Cancel a call
 
 A cancelled call fails with an `OperationCanceledException`. If the token is cancelled before the call, no script

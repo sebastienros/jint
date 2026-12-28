@@ -3,7 +3,6 @@ using Jint.Native.AsyncFunction;
 using Jint.Native.AsyncGenerator;
 using Jint.Native.Disposable;
 using Jint.Native.Promise;
-using Jint.Runtime.Modules;
 using Environment = Jint.Runtime.Environments.Environment;
 
 namespace Jint.Runtime.Interpreter.Expressions;
@@ -275,7 +274,7 @@ internal sealed class JintAwaitExpression : JintExpression
             // the entered frame: the execution-context depth gates the host-boundary constraint
             // checks, and a leaked frame would satisfy the gate forever
             engine.LeaveExecutionContext();
-            SourceTextModuleRecord.InterruptionHandlerOf(asyncInstance)?.Invoke(e);
+            asyncInstance.EndInterrupted(e);
             throw;
         }
         finally
@@ -319,7 +318,7 @@ internal sealed class JintAwaitExpression : JintExpression
                     Leave();
                     SettleAsyncResumeCompletion(asyncInstance, final);
                 },
-                SourceTextModuleRecord.InterruptionHandlerOf(asyncInstance));
+                asyncInstance.EndInterrupted);
         }
         finally
         {

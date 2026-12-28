@@ -792,7 +792,7 @@ internal sealed class JintYieldExpression : JintExpression
             if (resolvedResult is not ObjectInstance resultObj)
             {
                 var error = engine.Realm.Intrinsics.TypeError.Construct("Iterator result is not an object");
-                ReleaseAfterForwardedResumption(asyncGenerator, delegationResumeType, CompletionType.Throw);
+                ReleaseAfterForwardedResumption(asyncGenerator, delegationResumeType, CompletionType.Throw, promiseCapability);
                 asyncGenerator.ThrowAfterDelegation(error, promiseCapability);
                 return JsValue.Undefined;
             }
@@ -807,23 +807,23 @@ internal sealed class JintYieldExpression : JintExpression
             }
             catch (Exception e) when (ThrowCompletion.Is(e))
             {
-                ReleaseAfterForwardedResumption(asyncGenerator, delegationResumeType, CompletionType.Throw);
+                ReleaseAfterForwardedResumption(asyncGenerator, delegationResumeType, CompletionType.Throw, promiseCapability);
                 asyncGenerator.ThrowAfterDelegation(ThrowCompletion.ValueOf(e, engine.Realm), promiseCapability);
                 return JsValue.Undefined;
             }
-            catch
+            catch (Exception e)
             {
                 // A constraint that tripped or a host exception, which no script can catch: it leaves the job as it is,
-                // and the delegation it ends still owes the release, and is forgotten.
-                ReleaseAfterForwardedResumption(asyncGenerator, delegationResumeType, CompletionType.Throw);
-                asyncGenerator.EndDelegation();
+                // and the generator it ends still owes the release.
+                ReleaseAfterForwardedResumption(asyncGenerator, delegationResumeType, CompletionType.Throw, promiseCapability);
+                asyncGenerator.EndInterrupted(e, promiseCapability);
                 throw;
             }
 
             if (done)
             {
                 // Delegation complete - clean up and resume the outer generator with the final value
-                ReleaseAfterForwardedResumption(asyncGenerator, delegationResumeType, CompletionType.Normal);
+                ReleaseAfterForwardedResumption(asyncGenerator, delegationResumeType, CompletionType.Normal, promiseCapability);
                 asyncGenerator.ClearDelegationIterator();
 
                 if (delegationResumeType == CompletionType.Return)
@@ -855,7 +855,7 @@ internal sealed class JintYieldExpression : JintExpression
         var onRejected = ClrFunction.CreateBuiltIn(engine, "", (_, args) =>
         {
             // The delegate failed: `? Await(innerResult)` is abrupt, and the throw is the yield*'s own
-            ReleaseAfterForwardedResumption(asyncGenerator, delegationResumeType, CompletionType.Throw);
+            ReleaseAfterForwardedResumption(asyncGenerator, delegationResumeType, CompletionType.Throw, promiseCapability);
             asyncGenerator.ThrowAfterDelegation(args.At(0), promiseCapability);
             return JsValue.Undefined;
         }, 1, Runtime.Descriptors.PropertyFlag.Configurable);
@@ -942,11 +942,33 @@ internal sealed class JintYieldExpression : JintExpression
     private static void ReleaseAfterForwardedResumption(
         AsyncGeneratorInstance asyncGenerator,
         CompletionType delegationResumeType,
-        CompletionType leaving)
+        CompletionType leaving,
+        PromiseCapability? promiseCapability)
     {
-        if (delegationResumeType != CompletionType.Normal)
+        if (delegationResumeType != CompletionType.Normal && asyncGenerator._delegatingIterator is { } iterator)
         {
-            asyncGenerator._delegatingIterator?.CloseNativeStateAfterReturn(leaving);
+            ReleaseInJob(asyncGenerator, iterator, leaving, promiseCapability);
+        }
+    }
+
+    /// <summary>
+    /// <see cref="IteratorInstance.CloseNativeStateAfterReturn"/> in a job that then resumes the generator. An exception of
+    /// the host's <c>Dispose</c> that is no throw completion ends the job, and so the generator.
+    /// </summary>
+    private static void ReleaseInJob(
+        AsyncGeneratorInstance asyncGenerator,
+        IteratorInstance iterator,
+        CompletionType leaving,
+        PromiseCapability? promiseCapability)
+    {
+        try
+        {
+            iterator.CloseNativeStateAfterReturn(leaving);
+        }
+        catch (Exception e) when (!ThrowCompletion.Is(e))
+        {
+            asyncGenerator.EndInterrupted(e, promiseCapability);
+            throw;
         }
     }
 
@@ -1088,7 +1110,7 @@ internal sealed class JintYieldExpression : JintExpression
         public void Invoke(Engine engine, JsValue value, ReactionType type)
         {
             // The return has settled, so the native state goes now; a throw leaves the yield* whatever it settled to.
-            _iteratorRecord.CloseNativeStateAfterReturn(CompletionType.Throw);
+            ReleaseInJob(_asyncGenerator, _iteratorRecord, CompletionType.Throw, _capability);
 
             // The close's completion is a normal one, so whatever it raises is what the yield* throws; only a close that
             // completes leaves the TypeError for the missing `throw`.
