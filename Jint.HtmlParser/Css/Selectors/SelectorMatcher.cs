@@ -160,7 +160,8 @@ internal static partial class SelectorMatcher
         PredicateKind.Is or PredicateKind.Where or PredicateKind.Not or PredicateKind.Has =>
             predicate.Arguments is not null,
         PredicateKind.Default or PredicateKind.PlaceholderShown or PredicateKind.ReadOnly or PredicateKind.ReadWrite or
-        PredicateKind.Valid or PredicateKind.Invalid or PredicateKind.InRange or PredicateKind.OutOfRange or PredicateKind.Dir =>
+        PredicateKind.Valid or PredicateKind.Invalid or PredicateKind.UserValid or PredicateKind.UserInvalid or
+        PredicateKind.InRange or PredicateKind.OutOfRange or PredicateKind.Dir =>
             hasControlFacts && predicate.Arguments is null,
         PredicateKind.Slotted => true,
         PredicateKind.Host => true,
@@ -250,6 +251,8 @@ internal static partial class SelectorMatcher
             case PredicateKind.ReadWrite:
             case PredicateKind.Valid:
             case PredicateKind.Invalid:
+            case PredicateKind.UserValid:
+            case PredicateKind.UserInvalid:
             case PredicateKind.InRange:
             case PredicateKind.OutOfRange:
                 return MatchControlState(predicate.Kind, element, ref work);

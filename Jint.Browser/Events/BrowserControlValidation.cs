@@ -121,13 +121,28 @@ internal static class BrowserControlValidation
         };
     }
 
+    /// <summary>
+    /// checkValidity() of a control, and reportValidity() as well:
+    /// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#dom-cva-reportvalidity. The two differ in what a
+    /// user is told when no listener cancels the event, and there is nobody to tell here.
+    /// </summary>
     internal static bool CheckValidity(DomRealm realm, Element element)
     {
-        if (!WillValidate(realm, element) || Read(realm, element).IsValid) return true;
+        if (SatisfiesConstraints(realm, element)) return true;
+        FireInvalid(realm, element);
+        return false;
+    }
+
+    /// <summary>Whether <paramref name="element"/> passes, which a control that is never validated always does.</summary>
+    internal static bool SatisfiesConstraints(DomRealm realm, Element element)
+        => !WillValidate(realm, element) || Read(realm, element).IsValid;
+
+    /// <summary>The event that a control hears when it fails, alone or in the validation of its form.</summary>
+    internal static void FireInvalid(DomRealm realm, Element element)
+    {
         var invalid = realm.OwningRealm.Intrinsics.Event.CreateTrustedEvent(
             JsString.Create("invalid"), new EventInit(Bubbles: false, Cancelable: true, Composed: false));
         realm.WrapNode(element).DispatchEvent(invalid);
-        return false;
     }
 
     private static DomReadWork Work(DomRealm realm)

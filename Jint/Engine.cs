@@ -726,11 +726,7 @@ public sealed partial class Engine : IDisposable
         // finish - so closing while still holding the thread would wedge the two against each other. Every
         // other caller of ResumeHostCall reaches it from a suspension that already released the thread; this
         // one has to do it here, which is the whole difference between a window and a suspension.
-        var depth = _ownerDepth;
-        _ownerDepth = 0;
-        _ownerToken = null;
-        Volatile.Write(ref _ownerThreadId, 0);
-        Volatile.Read(ref _ownershipReleased)?.Set();
+        var depth = YieldThreadToCallbacks();
 
         // The window suspends no memory segment of its own - it never yields the thread - so it hands back
         // the state it was opened with, which leaves that accounting exactly as it found it.
@@ -799,7 +795,6 @@ public sealed partial class Engine : IDisposable
             Throw.InvalidOperationException(ConcurrentUseMessage);
         }
 
-        var depth = _ownerDepth;
         var previousReentryThreadId = Volatile.Read(ref _hostReentryThreadId);
         var previousTransferredMemoryState = Volatile.Read(ref _transferredMemoryState);
         MemoryLimitConstraint.OperationState? memoryState = null;
@@ -808,11 +803,7 @@ public sealed partial class Engine : IDisposable
             out memoryState,
             out memorySegment) == true;
         Volatile.Write(ref _transferredMemoryState, memoryState);
-        Volatile.Write(ref _hostReentryThreadId, System.Environment.CurrentManagedThreadId);
-        _ownerDepth = 0;
-        _ownerToken = null;
-        Volatile.Write(ref _ownerThreadId, 0);
-        Volatile.Read(ref _ownershipReleased)?.Set();
+        var depth = YieldThreadToCallbacks();
         return new HostCallSuspension(
             this,
             owner,
@@ -823,6 +814,22 @@ public sealed partial class Engine : IDisposable
             hasMemorySegment,
             memorySegment,
             previousTransferredMemoryState);
+    }
+
+    /// <summary>
+    /// Lets callbacks take their turns, and says that they do so inside the call of this thread, which goes on afterwards
+    /// (<see cref="_hostReentryThreadId"/>).
+    /// </summary>
+    /// <returns>The depth that this thread had.</returns>
+    private int YieldThreadToCallbacks()
+    {
+        var depth = _ownerDepth;
+        Volatile.Write(ref _hostReentryThreadId, System.Environment.CurrentManagedThreadId);
+        _ownerDepth = 0;
+        _ownerToken = null;
+        Volatile.Write(ref _ownerThreadId, 0);
+        Volatile.Read(ref _ownershipReleased)?.Set();
+        return depth;
     }
 
     /// <summary>
@@ -1131,6 +1138,12 @@ public sealed partial class Engine : IDisposable
         if (--_ownerDepth == 0)
         {
             _ownerToken = null;
+            if (_hostReentryThreadId == 0)
+            {
+                // Otherwise this is a callback inside a call that goes on (YieldThreadToCallbacks).
+                EndInterruptions(since: 0);
+            }
+
             Volatile.Write(ref _ownerThreadId, 0);
             Volatile.Read(ref _ownershipReleased)?.Set();
         }
@@ -2874,6 +2887,10 @@ public sealed partial class Engine : IDisposable
     /// <returns>Whatever the teardown threw, or <see langword="null"/>.</returns>
     internal Exception? AbortMemoryLimitedOperation(string message)
     {
+#if NET8_0_OR_GREATER
+        using var held = HoldForCycleEnd();
+#endif
+
         Exception? cleanupFailure = null;
         try
         {
@@ -3097,6 +3114,7 @@ public sealed partial class Engine : IDisposable
         // not clear the whole stack (which desynced the outer run's balanced pops and truncated its
         // subsequently captured stack traces).
         var callStackDepthOnEntry = CallStack.Count;
+        var interruptionsOnEntry = _interruptionCount;
         try
         {
             var script = scriptRecord.EcmaScriptCode;
@@ -3164,7 +3182,7 @@ public sealed partial class Engine : IDisposable
             var completionValue = result.GetValueOrDefault();
 
             // TODO what about callstack and thrown exceptions?
-            RunAvailableContinuations();
+            RunAvailableContinuationsSince(interruptionsOnEntry);
 
             return completionValue;
         }
@@ -3206,7 +3224,7 @@ public sealed partial class Engine : IDisposable
             _prototype = Realm.Intrinsics.Promise.PrototypeObject
         };
 
-        var (resolve, reject) = promise.CreateResolvingFunctions();
+        var resolvingFunctions = new PromiseCapability(this, promise);
 
         // The cycle this promise belongs to, read here on the engine thread. The settle below may run
         // arbitrarily later on a background thread, and stamping the job with the generation captured now
@@ -3215,7 +3233,7 @@ public sealed partial class Engine : IDisposable
         // fire-and-forget Task across a restore rather than settling it into the restored globals.
         var registration = CaptureEventLoopRegistration();
 
-        Action<object?> SettleWith(Function settle, Func<Engine, object?, JsValue> convert) => value =>
+        Action<object?> SettleWith(JsValue settle, Func<Engine, object?, JsValue> convert) => value =>
         {
             // Both halves go on the event loop: the conversion as much as the call. The settle may be
             // invoked from a background thread (a Task.ContinueWith callback, an HTTP completion), and
@@ -3223,8 +3241,9 @@ public sealed partial class Engine : IDisposable
             // race the enqueue exists to avoid.
             AddToEventLoop(() =>
             {
-                using var realm = PromiseOperations.EnterJobRealm(this, settle);
-                settle.Call(JsValue.Undefined, [convert(this, value)]);
+                var function = (ICallable) settle;
+                using var realm = PromiseOperations.EnterJobRealm(this, function);
+                function.Call(JsValue.Undefined, convert(this, value));
             }, registration, EventLoopJobKind.Task);
 
             // Signal the CompletedEvent so that UnwrapIfPromise knows there's work to process.
@@ -3244,8 +3263,8 @@ public sealed partial class Engine : IDisposable
 
         return new ManualPromise(
             promise,
-            SettleWith(resolve, JsValue.FromObject),
-            SettleWith(reject, Throw.CreateRejectionReason));
+            SettleWith(resolvingFunctions.ResolveObj, JsValue.FromObject),
+            SettleWith(resolvingFunctions.RejectObj, Throw.CreateRejectionReason));
     }
 
     /// <summary>
@@ -3342,7 +3361,15 @@ public sealed partial class Engine : IDisposable
     internal void AddToEventLoop(PromiseReaction reaction, ReactionType type, JsValue value)
     {
         if (IsRetired) return;
-        _eventLoop.Enqueue(new EventLoopJob(reaction, type, value));
+        var job = new EventLoopJob(reaction, type, value);
+        if (type == ReactionType.Reject
+            && _interruptions is { Count: > 0 } interruptions
+            && Interruption.TryHoldBack(interruptions, value, in job))
+        {
+            return;
+        }
+
+        _eventLoop.Enqueue(in job);
     }
 
     /// <summary>
@@ -3452,6 +3479,10 @@ public sealed partial class Engine : IDisposable
         {
             return;
         }
+
+#if NET8_0_OR_GREATER
+        using var held = HoldForCycleEnd();
+#endif
 
         try
         {
@@ -3700,6 +3731,20 @@ public sealed partial class Engine : IDisposable
 #endif
     }
 
+    /// <summary>How many <see cref="Interruption">interruptions</see> there have been.</summary>
+    internal int _interruptionCount;
+
+    /// <summary>Those whose exception can still be on its way to the host, the oldest first.</summary>
+    internal List<Interruption>? _interruptions;
+
+    /// <summary>
+    /// Says that something has ended as usual that began when there had been <paramref name="since"/> interruptions. No later
+    /// one is still on its way through it, so what those hold back goes into the queue.
+    /// </summary>
+    /// <returns>Whether there is a job more in the queue.</returns>
+    internal bool EndInterruptions(int since)
+        => _interruptions is { Count: > 0 } && Interruption.EndSince(this, since);
+
     /// <summary>
     /// HTML's <i>about-to-be-notified rejected promises</i> list, with the promises owing a
     /// <c>rejectionhandled</c> notification in it too — <see cref="JsPromise.RejectionNotification"/> is
@@ -3738,6 +3783,16 @@ public sealed partial class Engine : IDisposable
 
         using var ownership = EnterHostCall();
         _eventLoop.RunAvailableContinuations(this, allowTaskDrain: allowTaskDrain);
+    }
+
+    /// <summary>
+    /// <see cref="RunAvailableContinuations"/> at the end of something that began when there had been
+    /// <paramref name="interruptions"/> of them, with what the later ones hold back (<see cref="EndInterruptions"/>).
+    /// </summary>
+    internal void RunAvailableContinuationsSince(int interruptions)
+    {
+        EndInterruptions(interruptions);
+        RunAvailableContinuations();
     }
 
     /// <summary>
@@ -3969,6 +4024,13 @@ public sealed partial class Engine : IDisposable
                 if (isSettled(state))
                 {
                     break;
+                }
+
+                // A host function that waits before the interrupted call is over. What it waits for can depend on what an
+                // interruption holds back, and that would not come as long as it waits.
+                if (!_eventLoop.IsRunningJob && EndInterruptions(since: 0))
+                {
+                    continue;
                 }
 
                 if (!TryGetDrainWaitInterval(deadline, DrainPollInterval, out var waitInterval))
@@ -6349,6 +6411,9 @@ public sealed partial class Engine : IDisposable
     private void DisposeCore()
     {
         using var ownership = EnterHostCall();
+#if NET8_0_OR_GREATER
+        using var held = HoldForCycleEnd();
+#endif
 
         AbandonAtomicsAsyncWaiters();
 

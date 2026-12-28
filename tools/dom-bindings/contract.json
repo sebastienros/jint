@@ -9014,6 +9014,14 @@
           "Origin": "HTML §6.12.1 PopoverTargetAttributes (element reflection)"
         },
         {
+          "DomName": "reportValidity",
+          "Kind": 0,
+          "Body": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLButtonElement.reportValidity\");\nreturn global::Jint.Browser.Dom.DomConvert.Bool(global::Jint.Browser.Events.BrowserControlValidation.CheckValidity(self.Realm, self.Target));",
+          "SetterBody": null,
+          "Length": 0,
+          "Origin": "hand-written"
+        },
+        {
           "DomName": "setCustomValidity",
           "Kind": 0,
           "Body": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLButtonElement.setCustomValidity\");\nglobal::Jint.Browser.Events.BrowserControlValidation.SetCustomValidity(self.Target, global::Jint.Browser.Dom.DomConvert.RequiredText(args, 0, \"HTMLButtonElement.setCustomValidity\")); return global::Jint.Native.JsValue.Undefined;",
@@ -9549,6 +9557,14 @@
           "SetterBody": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLFieldSetElement.name\");\nreturn global::Jint.Browser.Dom.DomReflected.HTMLFieldSetElementName.Set(self.Realm, self.Target, args);",
           "Length": 0,
           "Origin": "native HTML reflected attribute"
+        },
+        {
+          "DomName": "reportValidity",
+          "Kind": 0,
+          "Body": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLFieldSetElement.reportValidity\");\nreturn global::Jint.Browser.Dom.DomConvert.Bool(global::Jint.Browser.Events.BrowserControlValidation.CheckValidity(self.Realm, self.Target));",
+          "SetterBody": null,
+          "Length": 0,
+          "Origin": "hand-written"
         },
         {
           "DomName": "setCustomValidity",
@@ -10576,6 +10592,14 @@
           "Origin": "native HTML reflected attribute"
         },
         {
+          "DomName": "reportValidity",
+          "Kind": 0,
+          "Body": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLInputElement.reportValidity\");\nreturn global::Jint.Browser.Dom.DomConvert.Bool(global::Jint.Browser.Events.BrowserControlValidation.CheckValidity(self.Realm, self.Target));",
+          "SetterBody": null,
+          "Length": 0,
+          "Origin": "hand-written"
+        },
+        {
           "DomName": "required",
           "Kind": 1,
           "Body": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLInputElement.required\");\nreturn global::Jint.Browser.Dom.DomReflected.HTMLInputElementRequired.Get(self.Realm, self.Target);",
@@ -10638,6 +10662,14 @@
           "SetterBody": null,
           "Length": 2,
           "Origin": "IHtmlInputElement.Select"
+        },
+        {
+          "DomName": "showPicker",
+          "Kind": 0,
+          "Body": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLInputElement.showPicker\");\nreturn global::Jint.Browser.Events.BrowserPickers.ShowPicker(self.Realm, self.Target, \"HTMLInputElement.showPicker\");",
+          "SetterBody": null,
+          "Length": 0,
+          "Origin": "hand-written"
         },
         {
           "DomName": "size",
@@ -11784,6 +11816,14 @@
           "Origin": "native HTML reflected attribute"
         },
         {
+          "DomName": "reportValidity",
+          "Kind": 0,
+          "Body": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLObjectElement.reportValidity\");\nreturn global::Jint.Browser.Dom.DomConvert.Bool(global::Jint.Browser.Events.BrowserControlValidation.CheckValidity(self.Realm, self.Target));",
+          "SetterBody": null,
+          "Length": 0,
+          "Origin": "hand-written"
+        },
+        {
           "DomName": "setCustomValidity",
           "Kind": 0,
           "Body": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLObjectElement.setCustomValidity\");\nglobal::Jint.Browser.Events.BrowserControlValidation.SetCustomValidity(self.Target, global::Jint.Browser.Dom.DomConvert.RequiredText(args, 0, \"HTMLObjectElement.setCustomValidity\")); return global::Jint.Native.JsValue.Undefined;",
@@ -12101,6 +12141,14 @@
           "SetterBody": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLOutputElement.name\");\nreturn global::Jint.Browser.Dom.DomReflected.HTMLOutputElementName.Set(self.Realm, self.Target, args);",
           "Length": 0,
           "Origin": "native HTML reflected attribute"
+        },
+        {
+          "DomName": "reportValidity",
+          "Kind": 0,
+          "Body": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLOutputElement.reportValidity\");\nreturn global::Jint.Browser.Dom.DomConvert.Bool(global::Jint.Browser.Events.BrowserControlValidation.CheckValidity(self.Realm, self.Target));",
+          "SetterBody": null,
+          "Length": 0,
+          "Origin": "hand-written"
         },
         {
           "DomName": "setCustomValidity",
@@ -12598,6 +12646,14 @@
           "Origin": "IHtmlSelectElement.RemoveOptionAt"
         },
         {
+          "DomName": "reportValidity",
+          "Kind": 0,
+          "Body": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLSelectElement.reportValidity\");\nreturn global::Jint.Browser.Dom.DomConvert.Bool(global::Jint.Browser.Events.BrowserControlValidation.CheckValidity(self.Realm, self.Target));",
+          "SetterBody": null,
+          "Length": 0,
+          "Origin": "hand-written"
+        },
+        {
           "DomName": "required",
           "Kind": 1,
           "Body": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLSelectElement.required\");\nreturn global::Jint.Browser.Dom.DomReflected.HTMLSelectElementRequired.Get(self.Realm, self.Target);",
@@ -12628,6 +12684,14 @@
           "SetterBody": null,
           "Length": 1,
           "Origin": "IValidation.SetCustomValidity"
+        },
+        {
+          "DomName": "showPicker",
+          "Kind": 0,
+          "Body": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLSelectElement.showPicker\");\nreturn global::Jint.Browser.Events.BrowserPickers.ShowPicker(self.Realm, self.Target, \"HTMLSelectElement.showPicker\");",
+          "SetterBody": null,
+          "Length": 0,
+          "Origin": "hand-written"
         },
         {
           "DomName": "size",
@@ -13643,6 +13707,14 @@
           "SetterBody": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLTextAreaElement.readOnly\");\nreturn global::Jint.Browser.Dom.DomReflected.HTMLTextAreaElementReadOnly.Set(self.Realm, self.Target, args);",
           "Length": 0,
           "Origin": "IHtmlTextAreaElement.IsReadOnly"
+        },
+        {
+          "DomName": "reportValidity",
+          "Kind": 0,
+          "Body": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLTextAreaElement.reportValidity\");\nreturn global::Jint.Browser.Dom.DomConvert.Bool(global::Jint.Browser.Events.BrowserControlValidation.CheckValidity(self.Realm, self.Target));",
+          "SetterBody": null,
+          "Length": 0,
+          "Origin": "hand-written"
         },
         {
           "DomName": "required",

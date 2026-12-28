@@ -34,7 +34,8 @@ Only the last two have a limit by default. In the three `Limit…` methods, zero
 of the type means no limit.
 
 A script cannot catch these exceptions. One case is different: with `CatchClrExceptions`, it can catch the timeout of a
-promise that a host function waits for.
+promise that a host function waits for. Script that waits for a promise of the interrupted code gets
+[an error in the next call](async.md#handle-failures).
 
 Exceeding `LimitMemory` ends more than the call: the engine drops everything it has pending, also from earlier calls that
 succeeded. Its timers, workers and module loads, and every `then` and `await` that has not run yet, are gone. A call that

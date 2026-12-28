@@ -28,13 +28,16 @@ namespace Jint.Tests.PublicInterface;
 /// </remarks>
 public class WebApiTransferableStreamTests
 {
-    private static Engine TransferEngine() => new(options => options.UseWebApis(
-        WebApiFeatures.Streams | WebApiFeatures.Messaging | WebApiFeatures.StructuredClone));
+    private static Engine TransferEngine(Action<Options>? configure = null) => new(options =>
+    {
+        options.UseWebApis(WebApiFeatures.Streams | WebApiFeatures.Messaging | WebApiFeatures.StructuredClone);
+        configure?.Invoke(options);
+    });
 
     /// <summary>Two engines with an entangled port each, and a <c>log</c> array on both.</summary>
-    private static (Engine Host, Engine Worker) ConnectedPair()
+    private static (Engine Host, Engine Worker) ConnectedPair(Action<Options>? configureHost = null)
     {
-        var host = TransferEngine();
+        var host = TransferEngine(configureHost);
         var worker = TransferEngine();
 
         var pair = host.WebApi.CreateMessagePortPair(worker);
@@ -465,11 +468,8 @@ public class WebApiTransferableStreamTests
         // The receiving engine's cycle ends, which closes its ports — including the one the stream travels on.
         worker.Advanced.RestoreGlobalSnapshot(snapshot);
 
-        // The sender notices at its next write, which is the first moment it has anything to say. Until then
-        // it is parked on a read, costing nothing.
-        Log(host).Should().Be("");
-        host.Execute("controller.enqueue('too late');");
-
+        // The sender is told, although it has nothing to send.
+        host.Tasks.ProcessTasks();
         Log(host).Should().Be("source cancelled: TypeError");
 
         // And nothing is left running against the side that has gone: the source is not pulled again however
@@ -535,8 +535,336 @@ public class WebApiTransferableStreamTests
 
         worker.Dispose();
 
-        host.Execute("controller.enqueue('nobody there');");
+        host.Tasks.ProcessTasks();
         host.Evaluate("log.join(',')").AsString().Should().Be("source cancelled: TypeError");
     }
+
+    // ---------------------------------------------------------------- the end that was not restored is told at once
+
+    /// <summary>What ends the evaluation cycle of one of the two engines, or the engine.</summary>
+    public enum End
+    {
+        Restore,
+        Dispose,
+        Retire,
+    }
+
+    private static void EndCycle(Engine engine, End end)
+    {
+        switch (end)
+        {
+            case End.Restore:
+                engine.Advanced.RestoreGlobalSnapshot(engine.Advanced.CaptureGlobalSnapshot());
+                break;
+            case End.Dispose:
+                engine.Dispose();
+                break;
+            default:
+                engine.Advanced.Retire();
+                break;
+        }
+    }
+
+    /// <summary>
+    /// The script that transfers a stream from the host to the worker, what the worker does with it before the other end is
+    /// lost, and what the engine that goes on writes down without running any more script.
+    /// </summary>
+    private static IEnumerable<TestCaseData> LostChannels()
+    {
+        const string Source = """
+            var controller;
+            var stream = new ReadableStream({
+              start(c) { controller = c; },
+              cancel(reason) { log.push('source cancelled: ' + reason.name); }
+            });
+            """;
+        const string Sink = """
+            var stream = new WritableStream({
+              write() { return new Promise(() => {}); },
+              abort(reason) { log.push('sink aborted: ' + reason.name); }
+            });
+            """;
+
+        foreach (var end in new[] { End.Restore, End.Dispose, End.Retire })
+        {
+            yield return Case("AReadThatWaits", Source, "tell('read', stream.getReader().read());", true, "read: TypeError");
+            yield return Case("AnIdleReader", Source, "tell('closed', stream.getReader().closed);", true, "closed: TypeError");
+            yield return Case("TheSourceOfAReadable", Source, "stream.getReader().read();", false, "source cancelled: TypeError");
+            yield return Case("TheSourceOfAnIdleReadable", Source, "", false, "source cancelled: TypeError");
+            yield return Case(
+                "AWriteThatWaits",
+                Sink,
+                "var writer = stream.getWriter(); writer.write('a').then(() => { tell('write', writer.write('b')); tell('closed', writer.closed); });",
+                true,
+                "write: TypeError,closed: TypeError");
+            yield return Case("AnIdleWriter", Sink, "tell('closed', stream.getWriter().closed);", true, "closed: TypeError");
+            yield return Case("TheSinkOfAnIdleWritable", Sink, "", false, "sink aborted: TypeError");
+
+            TestCaseData Case(string name, string transfer, string use, bool hostEnds, string log)
+                => new TestCaseData(transfer, use, hostEnds, end, log).SetArgDisplayNames(name, end.ToString());
+        }
+    }
+
+    [TestCaseSource(nameof(LostChannels))]
+    public void TheOtherEndIsToldAtOnce(string transfer, string use, bool hostEnds, End end, string log)
+    {
+        var (host, worker) = ConnectedPair();
+        TellPromises(worker);
+        worker.Execute($$"""port.onmessage = e => { const stream = e.data; {{use}} };""");
+        host.Execute(transfer + "port.postMessage(stream, [stream]);");
+        PumpBoth(host, worker, 6);
+
+        EndCycle(hostEnds ? host : worker, end);
+
+        var goesOn = hostEnds ? worker : host;
+        LogLength(goesOn).Should().Be(0);
+        goesOn.Tasks.ProcessTasks();
+        Log(goesOn).Should().Be(log);
+    }
+
+    /// <summary>A chunk that was sent before the end is still delivered, and the read after it is told of the end.</summary>
+    [Test]
+    public void AChunkOnItsWayArrivesBeforeTheEnd()
+    {
+        var (host, worker) = ConnectedPair();
+        TellPromises(worker);
+        worker.Execute("port.onmessage = e => { var reader = e.data.getReader(); tell('first', reader.read()); tell('second', reader.read()); };");
+        host.Execute("var controller; var stream = new ReadableStream({ start(c) { controller = c; } }); port.postMessage(stream, [stream]);");
+        PumpBoth(host, worker, 6);
+        host.Execute("controller.enqueue('a');");
+
+        EndCycle(host, End.Restore);
+
+        LogLength(worker).Should().Be(0);
+        worker.Tasks.ProcessTasks();
+        Log(worker).Should().Be("first: a,second: TypeError");
+    }
+
+    /// <summary>
+    /// A chunk that has arrived and that nobody has read yet stays readable, as after a close. The stream fails when the last
+    /// one is taken, and not only when somebody reads again.
+    /// </summary>
+    [Test]
+    public void AChunkThatHasArrivedStaysReadable(
+        [Values(ReadGivenUp, "tell('first', reader.read()); tell('second', reader.read());")] string use,
+        [Values] End end,
+        [Values] bool readsBeforeTheNotice)
+    {
+        var (host, worker) = PairWithAChunkAhead(use);
+        var next = use == ReadGivenUp ? "c0" : "c2";
+
+        EndCycle(host, end);
+
+        // Nothing else may touch the worker here: whatever runs script there delivers the notice as well.
+        if (!readsBeforeTheNotice)
+        {
+            worker.Tasks.ProcessTasks();
+        }
+
+        worker.Execute("log = []; reader.releaseLock(); reader = stream.getReader(); tell('next', reader.read()); tell('closed', reader.closed);");
+        Log(worker).Should().Be($"next: {next},closed: TypeError");
+    }
+
+    /// <summary>The same for a pipe, which has to write that chunk before it aborts its destination.</summary>
+    [Test]
+    public void AChunkThatHasArrivedGoesThroughAPipe()
+    {
+        var (host, worker) = PairWithAChunkAhead(ReadGivenUp);
+
+        EndCycle(host, End.Restore);
+
+        worker.Tasks.ProcessTasks();
+        worker.Execute("""
+            reader.releaseLock();
+            tell('pipe', stream.pipeTo(new WritableStream({
+              write(chunk) { log.push('wrote ' + chunk); },
+              abort(reason) { log.push('aborted: ' + reason.name); }
+            })));
+            """);
+        Log(worker).Should().Be("wrote c0,aborted: TypeError,pipe: TypeError");
+    }
+
+    /// <summary>The same for a tee, which has to pass that chunk on to both of its branches.</summary>
+    [Test]
+    public void AChunkThatHasArrivedReachesBothBranchesOfATee([Values] End end)
+    {
+        var (host, worker) = PairWithAChunkAhead(ReadGivenUp);
+
+        EndCycle(host, end);
+
+        worker.Tasks.ProcessTasks();
+        worker.Execute("""
+            reader.releaseLock();
+            const [a, b] = stream.tee().map(branch => branch.getReader());
+            tell('a1', a.read());
+            tell('b1', b.read());
+            tell('a2', a.read());
+            tell('b2', b.read());
+            """);
+        Log(worker).Should().Be("a1: c0,b1: c0,a2: TypeError,b2: TypeError");
+    }
+
+    private const string ReadGivenUp = "reader.read().catch(() => {}); reader.releaseLock();";
+
+    /// <summary>
+    /// Two engines, and in the worker a <c>stream</c> in which a chunk waits after <paramref name="use"/> of its <c>reader</c>.
+    /// </summary>
+    private static (Engine Host, Engine Worker) PairWithAChunkAhead(string use)
+    {
+        var (host, worker) = ConnectedPair();
+        TellPromises(worker);
+        worker.Execute("var stream, reader; port.onmessage = e => { stream = e.data; reader = stream.getReader(); };");
+        host.Execute("var count = 0; var stream = new ReadableStream({ pull(c) { c.enqueue('c' + count++); } }); port.postMessage(stream, [stream]);");
+        PumpBoth(host, worker, 6);
+        worker.Execute(use);
+        PumpBoth(host, worker, 6);
+        return (host, worker);
+    }
+
+    /// <summary>
+    /// The engine lists its ports weakly, and only what ends with the cycle holds the source here. A collection that comes
+    /// while the cycle ends must not take the port, or the other end waits for ever.
+    /// </summary>
+    [TestCase("held.push(controller);", End.Restore)]
+    [TestCase("setTimeout(() => controller.close(), 1e6);", End.Restore)]
+    [TestCase("setTimeout(() => controller.close(), 1e6);", End.Retire)]
+    public void ACollectionWhileTheCycleEndsLosesNoNotice(string hold, End end)
+    {
+        var collection = new CollectionAtCycleEnd();
+        var (host, worker) = ConnectedPair(options =>
+        {
+            options.UseWebApis(WebApiFeatures.Timers);
+            collection.Install(options);
+        });
+        var snapshot = host.Advanced.CaptureGlobalSnapshot();
+        TellPromises(worker);
+        worker.Execute("port.onmessage = e => { tell('read', e.data.getReader().read()); };");
+        host.Execute($$"""
+            var held = [];
+            for (let i = 0; i < 10; i++) {
+              let controller;
+              const stream = new ReadableStream({ start(c) { controller = c; } });
+              port.postMessage(stream, [stream]);
+              {{hold}}
+            }
+            """);
+        PumpBoth(host, worker, 60);
+        host.Execute(CollectionAtCycleEnd.Begin);
+
+        // The caches of the interpreter, and the last jobs that have run, can keep an end alive that nothing else holds.
+        foreach (var engine in new[] { host, worker })
+        {
+            for (var i = 0; i < 200; i++)
+            {
+                engine.Tasks.Post(static () => { });
+            }
+
+            engine.Tasks.ProcessTasks();
+            engine.Advanced.DiscardInterpreterCaches();
+        }
+
+        collection.ExpectNow();
+        if (end == End.Restore)
+        {
+            host.Advanced.RestoreGlobalSnapshot(snapshot);
+        }
+        else
+        {
+            EndCycle(host, end);
+        }
+
+        collection.HasRun.Should().BeTrue();
+        worker.Tasks.ProcessTasks();
+        Log(worker).Should().Be(string.Join(',', Enumerable.Repeat("read: TypeError", 10)));
+    }
+
+    /// <summary>The notice is a task, so script that already runs can write before it. That chunk goes nowhere.</summary>
+    [Test]
+    public void AWriteBeforeTheNoticeFails()
+    {
+        var (host, worker) = ConnectedPair();
+        TellPromises(worker);
+        worker.Execute("var writer; port.onmessage = e => { writer = e.data.getWriter(); };");
+        host.Execute("var stream = new WritableStream(); port.postMessage(stream, [stream]);");
+        PumpBoth(host, worker, 6);
+
+        EndCycle(host, End.Restore);
+
+        worker.Execute("tell('write', writer.write('a')); tell('next', writer.write('b')); tell('closed', writer.closed);");
+        Log(worker).Should().Be("write: TypeError,next: TypeError,closed: TypeError");
+    }
+
+    /// <summary>An engine in the middle passed the stream on, so both of its ports close with its cycle.</summary>
+    [Test]
+    public void BothNeighboursOfAnEngineInTheMiddleAreTold()
+    {
+        var (host, worker) = ConnectedPair();
+        var last = TransferEngine();
+        var pair = worker.WebApi.CreateMessagePortPair(last);
+        worker.SetValue("next", pair.Local);
+        last.SetValue("port", pair.Remote);
+        last.Execute("var log = [];");
+        TellPromises(last);
+
+        last.Execute("port.onmessage = e => { tell('read', e.data.getReader().read()); };");
+        worker.Execute("port.onmessage = e => { next.postMessage(e.data, [e.data]); };");
+        host.Execute("var stream = new ReadableStream({ cancel(reason) { log.push('source cancelled: ' + reason.name); } }); port.postMessage(stream, [stream]);");
+        for (var i = 0; i < 6; i++)
+        {
+            PumpBoth(host, worker, 1);
+            last.Tasks.ProcessTasks();
+        }
+
+        EndCycle(worker, End.Restore);
+
+        host.Tasks.ProcessTasks();
+        last.Tasks.ProcessTasks();
+        Log(host).Should().Be("source cancelled: TypeError");
+        Log(last).Should().Be("read: TypeError");
+    }
+
+    /// <summary>The stream itself is still on its way when one of the engines is restored.</summary>
+    [Test]
+    public void AStreamOnItsWayIsToldToo([Values] bool hostEnds)
+    {
+        var (host, worker) = ConnectedPair();
+        TellPromises(worker);
+        worker.Execute("port.onmessage = e => { tell('closed', e.data.getReader().closed); };");
+        host.Execute("var stream = new ReadableStream({ cancel(reason) { log.push('source cancelled: ' + reason.name); } }); port.postMessage(stream, [stream]);");
+
+        EndCycle(hostEnds ? host : worker, End.Restore);
+
+        var goesOn = hostEnds ? worker : host;
+        PumpBoth(host, worker, 4);
+        Log(goesOn).Should().Be(hostEnds ? "closed: TypeError" : "source cancelled: TypeError");
+    }
+
+    /// <summary>
+    /// The engine that goes on blocks its own thread in a wait, and nothing but the restore on the other thread can end that.
+    /// </summary>
+    [Test]
+    public async Task AnEngineThatWaitsOnItsOwnThreadIsWoken()
+    {
+        var (host, worker) = ConnectedPair();
+        worker.Execute("var arrived; port.onmessage = e => { arrived = e.data.getReader(); };");
+        host.Execute("var stream = new ReadableStream(); port.postMessage(stream, [stream]);");
+        PumpBoth(host, worker, 6);
+
+        var read = worker.Evaluate("arrived.read().then(() => 'read', e => e.name)");
+        var outcome = "";
+        var wait = DedicatedThread.RunAsync(() => outcome = read.UnwrapIfPromise(TimeSpan.FromSeconds(10)).AsString());
+
+        EndCycle(host, End.Restore);
+
+        await wait;
+        outcome.Should().Be("TypeError");
+    }
+
+    /// <summary><c>tell</c> writes down how a promise settles. A promise that stays pending leaves no line.</summary>
+    private static void TellPromises(Engine engine) => engine.Execute("""
+        function tell(name, promise) {
+          promise.then(r => { log.push(name + ': ' + (r && 'done' in r ? (r.done ? 'done' : r.value) : 'ok')); }, e => { log.push(name + ': ' + e.name); });
+        }
+        """);
 }
 #endif

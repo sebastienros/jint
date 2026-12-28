@@ -1,8 +1,12 @@
+using Jint.Native.Object;
 using Jint.Runtime;
 
 namespace Jint.Native.Promise;
 
-internal enum PromiseState
+/// <summary>
+/// The [[PromiseState]] of a promise. A byte, so that it fits beside the other small fields of <see cref="JsPromise"/>.
+/// </summary>
+internal enum PromiseState : byte
 {
     Pending,
     Fulfilled,
@@ -40,6 +44,11 @@ internal abstract class PromiseReaction(EventLoopRegistration registration)
     /// The job of https://tc39.es/ecma262/#sec-newpromisereactionjob, for the record of the given <paramref name="type"/>.
     /// </summary>
     internal abstract void Run(Engine engine, ReactionType type, JsValue value);
+
+    /// <summary>
+    /// Adds the promises to <paramref name="waiting"/> that wait for this reaction to a promise that is pending.
+    /// </summary>
+    internal abstract void AddWaiting(List<JsPromise> waiting);
 }
 
 /// <summary>
@@ -57,6 +66,15 @@ internal sealed class PendingThenReaction(
 
     internal override void Run(Engine engine, ReactionType type, JsValue value)
         => PromiseOperations.RunReactionJob(engine, _capability, type == ReactionType.Fulfill ? _onFulfilled : _onRejected, type, value);
+
+    internal override void AddWaiting(List<JsPromise> waiting)
+    {
+        _capability?.AddWaiting(waiting);
+
+        // Either can be the only one that tells: Promise.any passes its resolve function and a function of its own.
+        PromiseCapability.Of(_onFulfilled)?.AddWaiting(waiting);
+        PromiseCapability.Of(_onRejected)?.AddWaiting(waiting);
+    }
 }
 
 /// <summary>
@@ -72,6 +90,11 @@ internal sealed class SettledThenReaction(
 
     internal override void Run(Engine engine, ReactionType type, JsValue value)
         => PromiseOperations.RunReactionJob(engine, _capability, _handler, type, value);
+
+    internal override void AddWaiting(List<JsPromise> waiting)
+    {
+        // No promise has this one in its list: it goes straight to the queue.
+    }
 }
 
 /// <summary>
@@ -96,6 +119,86 @@ internal sealed class ContinuationReaction(
         {
         }
     }
+
+    internal override void AddWaiting(List<JsPromise> waiting) => _continuation.AddWaiting(waiting);
+}
+
+/// <summary>
+/// The job of https://tc39.es/ecma262/#sec-newpromiseresolvethenablejob. An object and no closure, so that an
+/// <see cref="Interruption"/> finds the promises in the queue that wait for another one.
+/// </summary>
+internal class PromiseResolveThenableJob(Engine engine, JsPromise promise, ObjectInstance thenable, ICallable thenMethod)
+{
+    /// <summary>promiseToResolve, which <see cref="Thenable"/> settles.</summary>
+    internal readonly JsPromise Promise = promise;
+
+    internal readonly ObjectInstance Thenable = thenable;
+
+    protected readonly Engine _engine = engine;
+    private readonly ICallable _thenMethod = thenMethod;
+
+    // 1. Let job be a new Job Abstract Closure with no parameters that captures promiseToResolve, thenable, and then and
+    //    performs the following steps when called:
+    //  a. Let resolvingFunctions be CreateResolvingFunctions(promiseToResolve).
+    //  b. Let thenCallResult be HostCallJobCallback(then, thenable, « resolvingFunctions.[[Resolve]], resolvingFunctions.[[Reject]] »).
+    //  c. If thenCallResult is an abrupt completion, then
+    //      i. Let status be Call(resolvingFunctions.[[Reject]], undefined, « thenCallResult.[[Value]] »).
+    //      ii. Return Completion(status).
+    //  d. Return Completion(thenCallResult).
+    internal void Run()
+    {
+        using var realm = PromiseOperations.EnterJobRealm(_engine, _thenMethod);
+        var resolvingFunctions = new PromiseCapability(_engine, Promise);
+        Exception? interruption = null;
+        try
+        {
+            CallThen(resolvingFunctions.ResolveObj, resolvingFunctions.RejectObj);
+            interruption = null;
+        }
+        catch (Exception e) when (ThrowCompletion.Is(e, out interruption))
+        {
+            resolvingFunctions.Reject(ThrowCompletion.ValueOf(e, ((ObjectInstance) _thenMethod).CreationRealm));
+        }
+        finally
+        {
+            if (interruption is not null)
+            {
+                resolvingFunctions.RejectInterrupted(interruption, Promise.Realm, Interruption.OfJob);
+            }
+        }
+    }
+
+    /// <summary>https://tc39.es/ecma262/#sec-hostcalljobcallback</summary>
+    protected virtual void CallThen(JsValue resolve, JsValue reject) => _thenMethod.Call(Thenable, resolve, reject);
+}
+
+/// <summary>
+/// The job of a <c>then</c> whose HostMakeJobCallback captured host state. Only the call sits inside the hooks, as in the
+/// spec.
+/// </summary>
+internal sealed class HostDefinedThenableJob(
+    Engine engine,
+    JsPromise promise,
+    ObjectInstance thenable,
+    ICallable thenMethod,
+    JobCallbackHooks hooks,
+    object hostDefined) : PromiseResolveThenableJob(engine, promise, thenable, thenMethod)
+{
+    private readonly JobCallbackHooks _hooks = hooks;
+    private readonly object _hostDefined = hostDefined;
+
+    protected override void CallThen(JsValue resolve, JsValue reject)
+    {
+        var token = _hooks.Enter(_engine, _hostDefined);
+        try
+        {
+            base.CallThen(resolve, reject);
+        }
+        finally
+        {
+            _hooks.Exit(_engine, token);
+        }
+    }
 }
 
 /// <summary>
@@ -105,15 +208,10 @@ internal sealed class ContinuationReaction(
 /// or name/length descriptors need to be materialized per reaction. Reactions carrying a
 /// continuation never have a result capability.
 /// </summary>
-internal interface IPromiseContinuation
+internal interface IPromiseContinuation : IPromiseWaiter
 {
     void Invoke(Engine engine, JsValue value, ReactionType type);
 }
-
-internal sealed record ResolvingFunctions(
-    Function.Function Resolve,
-    Function.Function Reject
-);
 
 /// <summary>
 /// The handle <see cref="Engine.TaskOperations.RegisterPromise"/> returns: a JavaScript promise plus the

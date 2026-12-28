@@ -40,8 +40,8 @@ public class EngineLessErrorWebApiTests
     // https://streams.spec.whatwg.org/#abstract-opdef-packandpostmessagehandlingerror
     [TestCase("(() => { const s = new ReadableStream({ start(c) { c.enqueue(boomGetter('a')); } }); return structuredClone(s, { transfer: [s] }).getReader().read(); })()", RejectedTypeError)]
     [TestCase("(() => { const s = new ReadableStream({ start(c) { c.error(boomGetter('a')); } }); return structuredClone(s, { transfer: [s] }).getReader().read(); })()", RejectedTypeError)]
-    // https://streams.spec.whatwg.org/#abstract-opdef-crossrealmtransformsenderror: nobody hears of an error that cannot be sent.
-    [TestCase("(() => { const s = new ReadableStream({ start(c) { c.error({ get a() { throw boomGetter('b'); } }); } }); return structuredClone(s, { transfer: [s] }).getReader().read(); })()", "pending")]
+    // https://streams.spec.whatwg.org/#abstract-opdef-crossrealmtransformsenderror: of an error that cannot be sent, the other end hears only that the channel is lost.
+    [TestCase("(() => { const s = new ReadableStream({ start(c) { c.error({ get a() { throw boomGetter('b'); } }); } }); return structuredClone(s, { transfer: [s] }).getReader().read(); })()", RejectedTypeError)]
     // https://streams.spec.whatwg.org/#ws-abort: without a diagnostics sink a listener's exception comes out of the dispatch.
     [TestCase("(() => { const s = new WritableStream({ start(c) { c.signal.addEventListener('abort', boom); } }); return s.abort(); })()", RejectedTypeError)]
     [TestCase("(() => { const s = new WritableStream({ start(c) { c.signal.addEventListener('abort', boom); } }); return s.getWriter().abort(); })()", RejectedTypeError)]

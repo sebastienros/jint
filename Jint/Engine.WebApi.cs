@@ -97,6 +97,23 @@ public partial class Engine
     internal WeakRegistry<JsStream> WaitingStreams => _waitingStreams ??= new WeakRegistry<JsStream>();
 
     /// <summary>
+    /// Holds the message ports and the streams that the end of the cycle has to reach, until the result is disposed. The
+    /// engine lists them weakly, so begin before anything of the cycle is let go, whether globals, jobs, timers or waits, and
+    /// end after <see cref="EndEvaluationCycle"/>. A collection could otherwise take a port before it is closed, and the stream
+    /// at its other end would never hear of the end.
+    /// </summary>
+    internal CycleEndHold HoldForCycleEnd() => new(_waitingStreams?.GetLive(), _webApi?.GetLiveMessagePorts());
+
+    internal readonly struct CycleEndHold(List<JsStream>? streams, List<JsMessagePort>? ports) : IDisposable
+    {
+        public void Dispose()
+        {
+            GC.KeepAlive(streams);
+            GC.KeepAlive(ports);
+        }
+    }
+
+    /// <summary>
     /// Errors every stream that waits for work the ended cycle has dropped, see <see cref="JsStream"/>. Called once the
     /// next cycle has begun, so that the reactions this triggers are dropped too and no script runs.
     /// </summary>
@@ -757,6 +774,9 @@ internal sealed class WebApiEngineState
     internal void RegisterMessagePort(JsMessagePort port)
         => (_messagePorts ??= new WeakRegistry<JsMessagePort>(static candidate => candidate.IsInert)).Add(port);
 
+    /// <summary>The ports for <see cref="Engine.HoldForCycleEnd"/>.</summary>
+    internal List<JsMessagePort>? GetLiveMessagePorts() => _messagePorts?.GetLive();
+
     /// <summary>
     /// Closes every port this engine still has, which is what ends the channels the cycle being torn down
     /// created. Closing rather than forgetting, for the reason <see cref="ResetTransientState"/> gives.
@@ -1203,7 +1223,8 @@ internal sealed class WebApiEngineState
     /// side, unbound and waiting for a deserialization that can now never happen while its own peer goes on
     /// posting into it. Closing the port drains the queue and ends every side stranded in it, transitively.
     /// The peer is deliberately <i>not</i> closed: disentangling is one-sided, and a peer on another engine is
-    /// in a cycle of its own that this restore has no business ending.
+    /// in a cycle of its own that this restore has no business ending. A transferred stream at that end is told that
+    /// its channel is lost, see <c>JsMessagePort.ChannelLostHandler</c>.
     /// The three File and Performance stores go for the reason the listeners do. A registered
     /// <c>PerformanceObserver</c> and a <c>FileReader</c> read in flight are both callbacks closing over the
     /// ended cycle, and a <c>blob:</c> URL is a string only that cycle's script could still be holding — so
