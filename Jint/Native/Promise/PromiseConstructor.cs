@@ -516,7 +516,7 @@ internal sealed partial class PromiseConstructor : Constructor
     // This helper methods executes the first 6 steps in the specs belonging to static Promise methods like all, any etc.
     // If it returns false, that means it has an error and it is already rejected
     // If it returns true, the logic specific to the calling function should continue executing
-    private bool TryGetPromiseCapabilityAndIterator(JsValue thisObject, JsCallArguments arguments, string callerName, out PromiseCapability capability, out ICallable promiseResolve, out IteratorInstance iterator)
+    private bool TryGetPromiseCapabilityAndIterator(JsValue thisObject, JsCallArguments arguments, string callerName, out PromiseCapability capability, out ICallable promiseResolve, out IteratorRecord iterator)
     {
         if (!thisObject.IsObject())
         {
@@ -536,7 +536,7 @@ internal sealed partial class PromiseConstructor : Constructor
         {
             capability.Reject(ThrowCompletion.ValueOf(e, _realm));
             promiseResolve = null!;
-            iterator = null!;
+            iterator = default;
             return false;
         }
 
@@ -558,7 +558,7 @@ internal sealed partial class PromiseConstructor : Constructor
         catch (Exception e) when (ThrowCompletion.Is(e))
         {
             capability.Reject(ThrowCompletion.ValueOf(e, _realm));
-            iterator = null!;
+            iterator = default;
             return false;
         }
 

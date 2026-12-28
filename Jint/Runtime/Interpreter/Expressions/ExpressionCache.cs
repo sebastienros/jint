@@ -363,7 +363,7 @@ internal sealed class ExpressionCache
         public ArraySpreadProtocol(
             Engine engine,
             List<JsValue> instance,
-            IteratorInstance iterator) : base(engine, iterator, 0)
+            IteratorRecord iterator) : base(engine, iterator, 0)
         {
             _instance = instance;
         }
@@ -389,7 +389,7 @@ internal sealed class ExpressionCache
         public BoundedArraySpreadProtocol(
             Engine engine,
             List<JsValue> instance,
-            IteratorInstance iterator) : base(engine, iterator, 0)
+            IteratorRecord iterator) : base(engine, iterator, 0)
         {
             _engine = engine;
             _instance = instance;

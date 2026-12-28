@@ -286,7 +286,7 @@ internal sealed class JintYieldExpression : JintExpression
     {
         var engine = context.Engine;
         var generatorKind = engine.ExecutionContext.GetGeneratorKind();
-        var iterator = value.GetIterator(engine.Realm, generatorKind);
+        var iterator = value.GetIterator(engine.Realm, generatorKind).Iterator;
 
         // Step 7.a.i calls the record's [[NextMethod]], which GetIteratorFromMethod
         // (https://tc39.es/ecma262/#sec-getiteratorfrommethod) read off the iterator once. An ObjectIterator holds what
