@@ -4373,55 +4373,7 @@ internal static class TemporalHelpers
     /// </summary>
     private static BigInteger RoundTimeDurationToIncrement(Realm realm, BigInteger d, BigInteger increment, string roundingMode)
     {
-        var quotient = BigInteger.DivRem(d, increment, out var remainder);
-        var isNegative = d < 0;
-
-        BigInteger rounded;
-        switch (roundingMode)
-        {
-            case "ceil":
-                rounded = remainder > 0 ? quotient + 1 : quotient;
-                break;
-            case "floor":
-                rounded = remainder < 0 ? quotient - 1 : quotient;
-                break;
-            case "trunc":
-                rounded = quotient;
-                break;
-            case "expand":
-                rounded = remainder != 0 ? (isNegative ? quotient - 1 : quotient + 1) : quotient;
-                break;
-            case "halfExpand":
-                var halfIncrement = increment / 2;
-                rounded = BigInteger.Abs(remainder) >= halfIncrement ? (isNegative ? quotient - 1 : quotient + 1) : quotient;
-                break;
-            case "halfTrunc":
-                rounded = BigInteger.Abs(remainder) > increment / 2 ? (isNegative ? quotient - 1 : quotient + 1) : quotient;
-                break;
-            case "halfCeil":
-                rounded = remainder >= increment / 2 ? quotient + 1 : quotient;
-                break;
-            case "halfFloor":
-                rounded = remainder > increment / 2 || (remainder == increment / 2 && isNegative) ? quotient + 1 : quotient;
-                break;
-            case "halfEven":
-                var half = increment / 2;
-                if (BigInteger.Abs(remainder) == half)
-                {
-                    rounded = quotient % 2 == 0 ? quotient : (isNegative ? quotient - 1 : quotient + 1);
-                }
-                else
-                {
-                    rounded = BigInteger.Abs(remainder) > half ? (isNegative ? quotient - 1 : quotient + 1) : quotient;
-                }
-
-                break;
-            default:
-                rounded = quotient;
-                break;
-        }
-
-        var result = rounded * increment;
+        var result = RoundBigIntegerToIncrement(d, increment, roundingMode);
         if (BigInteger.Abs(result) > MaxTimeDuration)
         {
             Throw.RangeError(realm, "Time duration out of range");
