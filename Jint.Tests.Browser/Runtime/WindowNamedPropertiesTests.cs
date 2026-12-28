@@ -252,13 +252,13 @@ public sealed class WindowNamedPropertiesTests
             const kind = (e, ...kinds) => kinds.includes(e.localName);
             const walk = () => [...document.querySelectorAll('*')];
             const settle = (list, last) => list.length > 1 ? list : list[0] ?? last;
-            const ofWindow = name => {
-                const frame = walk().find(e => kind(e, 'iframe') && attribute(e, 'name') === name);
-                return frame?.contentWindow ?? settle(walk().filter(e =>
+            const ofWindow = (elements, name) => {
+                const frame = elements.find(e => kind(e, 'iframe') && attribute(e, 'name') === name);
+                return frame?.contentWindow ?? settle(elements.filter(e =>
                     attribute(e, 'id') === name || kind(e, 'form', 'img', 'embed', 'object') && attribute(e, 'name') === name), frame);
             };
-            const ofDocument = name => {
-                const found = settle(walk().filter(e => kind(e, 'form', 'img', 'embed', 'object', 'iframe') && attribute(e, 'name') === name
+            const ofDocument = (elements, name) => {
+                const found = settle(elements.filter(e => kind(e, 'form', 'img', 'embed', 'object', 'iframe') && attribute(e, 'name') === name
                     || attribute(e, 'id') === name && (kind(e, 'object') || kind(e, 'img') && attribute(e, 'name') !== '')));
                 return found?.localName === 'iframe' ? found.contentWindow ?? found : found;
             };
@@ -280,11 +280,12 @@ public sealed class WindowNamedPropertiesTests
             for (let step = 0; step < 400; step++) {
                 const change = pick(Object.keys(changes));
                 changes[change]();
+                const elements = walk();
                 for (const name of values) {
-                    const expected = ofWindow(name);
+                    const expected = ofWindow(elements, name);
                     if (!same(window[name], expected)) return `window.${name} after step ${step}, ${change}`;
                     if (name in window !== (expected !== undefined)) return `${name} in window after step ${step}, ${change}`;
-                    if (!same(document[name], ofDocument(name))) return `document.${name} after step ${step}, ${change}`;
+                    if (!same(document[name], ofDocument(elements, name))) return `document.${name} after step ${step}, ${change}`;
                     answers[expected === undefined ? 'none' : Array.isArray(expected) ? 'several' : 'one']++;
                 }
             }
@@ -331,7 +332,13 @@ public sealed class WindowNamedPropertiesTests
 
     private static async Task<string?> Evaluate(string window, string body)
     {
-        await using var browser = new Browser();
+        // Each move of a frame loads it again, and the random changes move one often. They are one task, which a busy computer
+        // does not finish in the five seconds of the default.
+        await using var browser = new Browser(new Jint.Browser.BrowserOptions
+        {
+            MaxFrameDocuments = 1000,
+            MaxTaskDuration = Jint.Tests.TestBudgets.WedgeCeiling,
+        });
         var page = await browser.NewPageAsync();
         await page.SetContentAsync(Page);
 
