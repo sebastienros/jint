@@ -227,23 +227,33 @@ internal static class DomNodeMembers
         return false;
     }
 
-    private static bool IsBefore(Node first, Node second)
+    /// <summary>
+    /// Whether <paramref name="first"/> comes before <paramref name="second"/> in
+    /// <a href="https://dom.spec.whatwg.org/#concept-shadow-including-tree-order">shadow-including tree order</a>, which for
+    /// two nodes of one tree is the tree order. Both have the same shadow-including root.
+    /// </summary>
+    internal static bool IsBefore(Node first, Node second)
     {
         var path = new HashSet<Node>();
-        for (Node? current = first; current is not null; current = current.ParentNode) path.Add(current);
+        for (Node? current = first; current is not null; current = Parent(current)) path.Add(current);
+        if (path.Contains(second)) return false; // first is below second, so follows its ancestor.
         var branch = second;
-        while (branch.ParentNode is { } parent && !path.Contains(parent)) branch = parent;
-        var common = branch.ParentNode;
-        if (common is null) return false; // first is below second, so follows its ancestor.
+        while (Parent(branch) is { } parent && !path.Contains(parent)) branch = parent;
+        var common = Parent(branch);
         if (ReferenceEquals(first, common)) return true;
         var firstBranch = first;
-        while (!ReferenceEquals(firstBranch.ParentNode, common)) firstBranch = firstBranch.ParentNode!;
-        for (var child = common.FirstChild; child is not null; child = child.NextSibling)
+        while (Parent(firstBranch) is { } parent && !ReferenceEquals(parent, common)) firstBranch = parent;
+        // The shadow root of an element comes before its children.
+        if (firstBranch is ShadowRoot) return true;
+        if (branch is ShadowRoot) return false;
+        for (var child = common?.FirstChild; child is not null; child = child.NextSibling)
         {
             if (ReferenceEquals(child, firstBranch)) return true;
             if (ReferenceEquals(child, branch)) return false;
         }
         throw new InvalidOperationException("Nodes with the same root have no common branch.");
+
+        static Node? Parent(Node node) => node.ParentNode ?? (node as ShadowRoot)?.Host;
     }
 
     // DOM §4.4's locate-a-namespace/prefix algorithms use an Attr's owner element for

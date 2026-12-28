@@ -277,22 +277,8 @@ internal static class WindowInstaller
 
     private static JsObjectShape BuildFrameWindowShape()
     {
-        var builder = JsObjectShape.CreateBuiltInBuilder().PerRealmSlot("constructor").ToStringTag("Window")
-            .PerRealmSlot("getComputedStyle", static prototype =>
-            {
-                var engine = prototype.Engine;
-                var realm = prototype.CreationRealm;
-                var dom = DomRealm.Of(engine, realm);
-                return ClrFunction.CreateBuiltIn(engine, realm, "getComputedStyle", (_, arguments) =>
-                    GetComputedStyle(RuntimeOf(engine, "getComputedStyle"), dom, arguments), 1);
-            }, enumerable: true)
-            .PerRealmSlot("postMessage", static prototype =>
-            {
-                var engine = prototype.Engine;
-                var realm = prototype.CreationRealm;
-                return ClrFunction.CreateBuiltIn(engine, realm, "postMessage", (_, arguments) =>
-                    PostMessage(RuntimeOf(engine, "postMessage"), realm, arguments), 1);
-            }, enumerable: true);
+        var builder = JsObjectShape.CreateBuiltInBuilder().PerRealmSlot("constructor").ToStringTag("Window");
+        AddOperationsOfEveryWindow(builder);
         foreach (var type in _eventHandlers)
         {
             var handler = new EventHandlerAccessor(type);
@@ -460,23 +446,8 @@ internal static class WindowInstaller
             }), enumerable: true)
             .PerRealmSlot("matchMedia", Operation("matchMedia", 1, static (runtime, args) =>
                 new JsMediaQueryList(runtime, GetMediaQueryListPrototype(runtime), TypeConverter.ToString(args.At(0)))), enumerable: true)
-            .PerRealmSlot("getComputedStyle", Operation("getComputedStyle", 1, GetComputedStyle), enumerable: true)
-            .PerRealmSlot("requestAnimationFrame", Operation("requestAnimationFrame", 1, static (runtime, args) =>
-            {
-                if (args.At(0) is not ICallable callback)
-                {
-                    Throw.TypeError(runtime.Engine.Realm, "Failed to execute 'requestAnimationFrame' on 'Window': parameter 1 is not of type 'Function'.");
-                    return JsValue.Undefined;
-                }
-
-                return JsNumber.Create(runtime.AnimationFrames.Request(callback));
-            }), enumerable: true)
-            .PerRealmSlot("cancelAnimationFrame", Operation("cancelAnimationFrame", 1, static (runtime, args) =>
-            {
-                runtime.AnimationFrames.Cancel(TypeConverter.ToInt32(args.At(0)));
-                return JsValue.Undefined;
-            }), enumerable: true)
-            .PerRealmSlot("postMessage", Operation("postMessage", 1, PostMessage), enumerable: true);
+;
+        AddOperationsOfEveryWindow(builder);
 
         foreach (var type in _eventHandlers)
         {
@@ -486,6 +457,26 @@ internal static class WindowInstaller
 
         return builder.Build();
     }
+
+    /// <summary>The operations that the window of a frame has too, each for the window that it is an operation of.</summary>
+    private static void AddOperationsOfEveryWindow(JsObjectShape.Builder builder) => builder
+        .PerRealmSlot("getComputedStyle", Operation("getComputedStyle", 1, GetComputedStyle), enumerable: true)
+        .PerRealmSlot("requestAnimationFrame", Operation("requestAnimationFrame", 1, static (runtime, window, args) =>
+        {
+            if (args.At(0) is not ICallable callback)
+            {
+                Throw.TypeError(window.OwningRealm, "Failed to execute 'requestAnimationFrame' on 'Window': parameter 1 is not of type 'Function'.");
+                return JsValue.Undefined;
+            }
+
+            return JsNumber.Create(runtime.AnimationFrames.Request(window, callback));
+        }), enumerable: true)
+        .PerRealmSlot("cancelAnimationFrame", Operation("cancelAnimationFrame", 1, static (runtime, window, args) =>
+        {
+            runtime.AnimationFrames.Cancel(window, TypeConverter.ToInt32(args.At(0)));
+            return JsValue.Undefined;
+        }), enumerable: true)
+        .PerRealmSlot("postMessage", Operation("postMessage", 1, PostMessage), enumerable: true);
 
     /// <summary>
     /// The <c>MediaQueryList</c> interface. <c>addListener</c> and <c>removeListener</c> are the aliases a
@@ -538,11 +529,15 @@ internal static class WindowInstaller
     /// engine, made on first read of the slot, carries the engine instead.
     /// </remarks>
     private static Func<ObjectInstance, JsValue> Operation(string name, int length, Func<PageRuntime, JsValue[], JsValue> body)
+        => Operation(name, length, (runtime, _, arguments) => body(runtime, arguments));
+
+    /// <summary>The same for an operation of every window, which is told the window that it belongs to.</summary>
+    private static Func<ObjectInstance, JsValue> Operation(string name, int length, Func<PageRuntime, DomRealm, JsValue[], JsValue> body)
         => prototype =>
         {
             var engine = prototype.Engine;
-            var realm = prototype.Engine._mainRealm;
-            return ClrFunction.CreateBuiltIn(engine, realm, name, (_, arguments) => body(RuntimeOf(engine, name), arguments), length);
+            var window = DomRealm.Of(engine, prototype.CreationRealm);
+            return ClrFunction.CreateBuiltIn(engine, window.OwningRealm, name, (_, arguments) => body(RuntimeOf(engine, name), window, arguments), length);
         };
 
     /// <summary>The page behind an engine, or a <c>TypeError</c> when the engine is not a page's.</summary>
@@ -595,9 +590,6 @@ internal static class WindowInstaller
         return y.IsUndefined() ? (absolute ? fallback : 0) : TypeConverter.ToNumber(y);
     }
 
-    private static JsValue GetComputedStyle(PageRuntime runtime, JsValue[] arguments)
-        => GetComputedStyle(runtime, runtime.Dom, arguments);
-
     // CSSOM §7: the returned declaration belongs to the operation's realm. Its live read
     // chooses the element's actual document and browsing context rather than principal geometry.
     private static JsValue GetComputedStyle(PageRuntime runtime, DomRealm dom, JsValue[] arguments)
@@ -627,18 +619,15 @@ internal static class WindowInstaller
         return null;
     }
 
-    private static JsValue PostMessage(PageRuntime runtime, JsValue[] arguments)
-        => PostMessage(runtime, runtime.Engine._mainRealm, arguments);
-
     // https://html.spec.whatwg.org/multipage/web-messaging.html#window-post-message-steps
-    private static JsValue PostMessage(PageRuntime runtime, Realm targetRealm, JsValue[] arguments)
+    private static JsValue PostMessage(PageRuntime runtime, DomRealm target, JsValue[] arguments)
     {
+        var targetRealm = target.OwningRealm;
         var engine = runtime.Engine;
         var sender = DomRealm.Of(engine, engine.Realm);
         var source = engine.Realm.GlobalObject;
         var sourceOrigin = DomDocumentMetadata.CreatorOrigin(sender);
         var (expectedOrigin, transfers) = ReadMessageOptions(runtime, engine.Realm, sourceOrigin, arguments);
-        var target = DomRealm.Of(engine, targetRealm);
 
         var record = new StructuredSerializer(engine, engine.Realm).Serialize(arguments[0], transfers);
 
