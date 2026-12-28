@@ -55,6 +55,51 @@ public sealed class DomIndexedNodeTests
     }
 
     [Test]
+    public void AFormAndASelectIterateTheirIndexedProperties()
+    {
+        using var fixture = DomTestFixture.Create(Page);
+
+        // https://webidl.spec.whatwg.org/#js-iterable — both interfaces have an indexed getter and a length.
+        fixture.Text("(() => { let names = ''; for (const c of document.getElementById('f')) names += c.name + ','; return names; })()")
+            .Should().Be("username,password,");
+        fixture.Text("[...document.getElementById('s')].map(o => o.value).join(',')").Should().Be("a,b");
+        fixture.Text("(() => { const [first] = document.getElementById('s'); return first.value; })()").Should().Be("a");
+
+        // The iterator is the prototype's, so an element that is neither has none.
+        fixture.Bool("HTMLSelectElement.prototype.hasOwnProperty(Symbol.iterator)").Should().BeTrue();
+        fixture.Bool("HTMLFormElement.prototype.hasOwnProperty(Symbol.iterator)").Should().BeTrue();
+        fixture.Bool("Symbol.iterator in document.getElementById('u')").Should().BeFalse();
+    }
+
+    [Test]
+    public void IteratingASelectSeesAnOptionThatIsAddedMeanwhile()
+    {
+        using var fixture = DomTestFixture.Create(Page);
+
+        fixture.Text("""
+            (() => {
+              const select = document.getElementById('s'), seen = [];
+              for (const option of select) {
+                seen.push(option.value);
+                if (seen.length === 1) select.add(new Option('C', 'c'));
+              }
+              return seen.join(',');
+            })()
+            """).Should().Be("a,b,c");
+    }
+
+    [Test]
+    public void IteratingAFormReadsALengthThatAControlHides()
+    {
+        using var fixture = DomTestFixture.Create("<form id='f'><input name='length'><input name='other'></form>");
+
+        // %Array.prototype.values% reads `length`, and a form is [LegacyOverrideBuiltIns]: the control answers,
+        // and an element converts to NaN, which is no items. The elements collection is not affected.
+        fixture.Number("[...document.getElementById('f')].length").Should().Be(0);
+        fixture.Number("[...document.getElementById('f').elements].length").Should().Be(2);
+    }
+
+    [Test]
     public void TheProjectedPropertiesAreCoherentWithEveryWayOfAskingAboutThem()
     {
         using var fixture = DomTestFixture.Create(Page);

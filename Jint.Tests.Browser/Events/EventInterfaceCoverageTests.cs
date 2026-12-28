@@ -248,6 +248,8 @@ public sealed class EventInterfaceCoverageTests
               const empty = new TouchEvent('touchend');
               let refused = '';
               try { new TouchEvent('touchstart', { touches: [{}] }); } catch (err) { refused = err.constructor.name; }
+              let withoutIndex = '';
+              try { e.touches.item(); } catch (err) { withoutIndex = err.constructor.name; }
               return [
                 e.touches.length, e.touches[0] === one, e.touches[1] === two, e.touches[2],
                 e.touches.item(0) === one, e.touches.item(5),
@@ -256,11 +258,11 @@ public sealed class EventInterfaceCoverageTests
                 Object.getOwnPropertyDescriptor(TouchList.prototype, 'length') !== undefined,
                 e.ctrlKey, e.shiftKey, e.altKey, e.metaKey,
                 empty.touches.length, empty.type,
-                refused
+                refused, withoutIndex
               ].map(String).join(',');
             })()
             """)).Should().Be(
-            "2,true,true,undefined,true,null,1,1,true,10+20,true,true,true,false,false,0,touchend,TypeError");
+            "2,true,true,undefined,true,null,1,1,true,10+20,true,true,true,false,false,0,touchend,TypeError,TypeError");
     }
 
     /// <summary>

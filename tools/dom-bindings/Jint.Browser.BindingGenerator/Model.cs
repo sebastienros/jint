@@ -74,6 +74,17 @@ internal sealed class InterfaceModel
     /// <summary>The generated <c>DomCollectionAccessor</c> class body, or <see langword="null"/>.</summary>
     internal string? AccessorClass { get; set; }
 
+    /// <summary>
+    /// Whether this interface is where an indexed property getter is <em>declared</em>, which is what
+    /// https://webidl.spec.whatwg.org/#js-iterable hangs <c>@@iterator</c> off. The getter is the
+    /// <c>TryGetIndex</c> of the interface's own accessor class, whatever wraps the instances: a form and a
+    /// select are nodes. An interface that merely inherits the getter has no accessor class of its own and
+    /// inherits the iterator too — a browser answers <c>false</c> for
+    /// <c>HTMLFormControlsCollection.prototype.hasOwnProperty(Symbol.iterator)</c>.
+    /// </summary>
+    internal bool DeclaresIndexedGetter
+        => AccessorClass?.Contains(" override bool TryGetIndex(", StringComparison.Ordinal) == true;
+
     /// <summary>The C# expression naming this interface's accessor singleton, or <see langword="null"/>.</summary>
     internal string? AccessorReference { get; set; }
 
