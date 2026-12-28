@@ -1,3 +1,4 @@
+using System.Reflection;
 using Jint.Browser.Dom;
 using Jint.Native;
 using Jint.Native.Object;
@@ -126,6 +127,31 @@ public sealed class WebIdlPropertyAttributeTests
         }
 
         violations.Should().BeEmpty();
+    }
+
+    [Test]
+    public void AnInterfaceHasTheArrayIteratorExactlyWhereItDeclaresAnIndexedGetter()
+    {
+        using var fixture = DomTestFixture.Create("<div></div>");
+        var realm = DomRealm.Of(fixture.Engine);
+        var arrayValues = fixture.Evaluate("Array.prototype.values");
+
+        foreach (var definition in Declared())
+        {
+            var declares = SupportsIndexedProperties(definition)
+                && (definition.Parent is not { } parent || !SupportsIndexedProperties(parent));
+            var iterator = realm.PrototypeOf(definition).GetOwnProperty(GlobalSymbolRegistry.Iterator);
+
+            // https://webidl.spec.whatwg.org/#js-iterable
+            ReferenceEquals(iterator.Value, arrayValues).Should().Be(declares, "of {0}.prototype", definition.Name);
+        }
+
+        // Read from the accessor's type and not from the contract, which is where the generator reads it.
+        static bool SupportsIndexedProperties(DomInterfaceDefinition definition)
+            => definition.WrapperKind is DomWrapperKind.HtmlCollection or DomWrapperKind.HtmlAllCollection
+                || definition.CollectionAccessor?.GetType()
+                    .GetMethod(nameof(DomCollectionAccessor.TryGetIndex), BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .DeclaringType is { } declaring && declaring != typeof(DomCollectionAccessor);
     }
 
     [Test]

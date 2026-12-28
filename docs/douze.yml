@@ -38,14 +38,14 @@ steps:
       data: { markdown: false }
   markdown:        { needs: twins, uses: markdown }
   headings:        { needs: markdown, uses: headings, with: { anchors: true } }
-  highlight:       { needs: headings, uses: highlight, with: { themes: [github-light, github-dark], stylesheet: assets/code.css, aliases: { "c#": csharp, "C#": csharp, "CSharp": csharp } } }
+  highlight:       { needs: headings, uses: highlight, with: { themes: [github-light, github-dark], stylesheet: assets/code.css } }
 
   theme-nav-html:  { inputs: _includes/theme/theme_nav.json, needs: [site-data, collections], uses: liquid, with: { encode: html } }
   theme-nav:       { needs: theme-nav-html, uses: data, match: "**/theme_nav.json", with: { scope: site, root: _includes/theme } }
   layout:          { needs: [highlight, theme-nav], uses: layout }
 
   links:           { needs: layout, uses: links, with: { base-path: true } }
-  redirects:       { needs: layout, uses: redirects, with: { data: _data/redirects.yml, template: redirect.html } }
+  redirects:       { needs: layout, uses: redirects, with: { data: _data/redirects.yml } }
   theme-nav-check: { inputs: _includes/theme/theme_nav.html, needs: [site-data, collections], uses: liquid }
   theme-nav-links: { needs: theme-nav-check, uses: links }
   check-links:     { needs: [links, theme-nav-links, redirects], uses: check-links }
@@ -60,4 +60,7 @@ steps:
   runtime:         { inputs: "_content/playground-runtime/**", uses: permalink, with: { root: _content }, match: "**" }
   runtime-write:   { needs: runtime, uses: write }
 
-  write:           { needs: [links, search, redirects, sitemap], uses: write }
+  # The editor of the playground: CodeMirror, whose packages package-lock.json names.
+  editor:          { inputs: "_scripts/*.js", uses: bundle, with: { entry: _scripts/editor.js, root: _scripts, output: assets/playground, packages: package-lock.json } }
+
+  write:           { needs: [links, search, redirects, sitemap, editor], uses: write }

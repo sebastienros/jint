@@ -38,6 +38,7 @@ internal static class FileTransferInstaller
     private static readonly JsObjectShape _dataTransferItemList = JsObjectShape.CreateBuiltInBuilder()
         .ToStringTag("DataTransferItemList")
         .PerRealmSlot("constructor", enumerable: false)
+        .PerRealmSlot(GlobalSymbolRegistry.Iterator, DomIterator.ArrayValues)
         .Method("add", static (t, args) => JsDataTransferItemList.Brand(t, "add").Add(args), length: 1)
         .Method("clear", static (t, _) => JsDataTransferItemList.Brand(t, "clear").Clear())
         .Method("remove", static (t, args) => JsDataTransferItemList.Brand(t, "remove").Remove(args), length: 1)

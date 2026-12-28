@@ -5,7 +5,8 @@ using Jint.Runtime.Descriptors;
 namespace Jint.Native.Error;
 
 /// <summary>
-/// http://www.ecma-international.org/ecma-262/5.1/#sec-15.11.4
+/// %Error.prototype%, https://tc39.es/ecma262/#sec-properties-of-the-error-prototype-object. The other error prototypes
+/// are <see cref="NativeErrorPrototype"/>.
 /// </summary>
 [JsObject(UseShape = true)]
 internal sealed partial class ErrorPrototype : ErrorInstance
@@ -35,20 +36,7 @@ internal sealed partial class ErrorPrototype : ErrorInstance
         _prototype = prototype;
     }
 
-    protected override void Initialize()
-    {
-        CreateProperties_Generated();
-
-        // The "stack" accessor is an own property of the intrinsic %Error.prototype% only; the
-        // NativeError prototypes (TypeError.prototype, RangeError.prototype, ...) inherit it through
-        // the prototype chain. The source generator adds it to every ErrorPrototype instance, so
-        // remove it from the non-root prototypes — those whose [[Prototype]] is itself an ErrorPrototype
-        // (i.e. %Error.prototype%), whereas the root's [[Prototype]] is %Object.prototype%.
-        if (_prototype is ErrorPrototype)
-        {
-            RemoveOwnProperty(CommonProperties.Stack);
-        }
-    }
+    protected override void Initialize() => CreateProperties_Generated();
 
     /// <summary>
     /// https://tc39.es/proposal-error-stacks/#sec-get-error.prototype-stack
@@ -135,15 +123,26 @@ internal sealed partial class ErrorPrototype : ErrorInstance
         }
     }
 
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-error.prototype.tostring
+    /// </summary>
     [JsFunction]
-    public JsValue ToString(JsValue thisObject)
+    private JsValue ToString(JsValue thisObject)
     {
-        var o = thisObject as ObjectInstance;
-        if (o is null)
+        if (thisObject is not ObjectInstance o)
         {
             Throw.TypeError(_realm, $"Method Error.prototype.toString called on incompatible receiver {thisObject}");
+            return Undefined;
         }
 
+        return ToErrorString(o);
+    }
+
+    /// <summary>
+    /// Steps 3 to 10 of https://tc39.es/ecma262/#sec-error.prototype.tostring.
+    /// </summary>
+    internal static string ToErrorString(ObjectInstance o)
+    {
         // Steps 3 and 5 are Get(O, "name") and Get(O, "message"), so the receiver is O — not %Error.prototype%.
         // It only matters when the property resolves to an accessor somewhere up the chain, which no ordinary
         // error has but a WebIDL-shaped one (DOMException, whose attributes are prototype accessors that

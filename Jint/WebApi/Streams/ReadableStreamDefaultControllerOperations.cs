@@ -36,13 +36,14 @@ internal static class ReadableStreamDefaultControllerOperations
         }
 
         controller.Pulling = true;
+        var wait = controller.Stream.BeginWait();
 
         // The algorithm is cleared only once the stream is closed or errored, and both of those make
         // ShouldCallPull answer false, so it is still present here.
         var pullPromise = controller.PullAlgorithm!();
 
-        StreamPromises.UponPromise(
-            controller.Engine,
+        controller.Stream.EndWaitUpon(
+            wait,
             pullPromise,
             _ =>
             {

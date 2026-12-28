@@ -12,7 +12,11 @@ internal sealed record ClrErrorContext(
     Type? ResolutionType,
     string? ResolutionMemberName,
     Exception? ClrException,
-    object? ModuleErrorPolicyToken);
+    object? ModuleErrorPolicyToken,
+    bool InterruptedModule)
+{
+    internal static readonly ClrErrorContext None = new(null, null, null, null, false);
+}
 
 /// <summary>
 /// Marks an object that carries the specification's <c>[[ErrorData]]</c> internal slot, which is the brand
@@ -105,11 +109,7 @@ public class ErrorInstance : ObjectInstance
     /// </remarks>
     internal void SetClrResolutionInfo(Type clrType, string? memberName)
     {
-        _clrContext = new ClrErrorContext(
-            clrType,
-            memberName,
-            _clrContext?.ClrException,
-            _clrContext?.ModuleErrorPolicyToken);
+        _clrContext = (_clrContext ?? ClrErrorContext.None) with { ResolutionType = clrType, ResolutionMemberName = memberName };
     }
 
     /// <summary>
@@ -118,22 +118,23 @@ public class ErrorInstance : ObjectInstance
     /// </summary>
     internal void SetClrException(Exception clrException)
     {
-        var existing = _clrContext;
-        _clrContext = new ClrErrorContext(
-            existing?.ResolutionType,
-            existing?.ResolutionMemberName,
-            clrException,
-            existing?.ModuleErrorPolicyToken);
+        _clrContext = (_clrContext ?? ClrErrorContext.None) with { ClrException = clrException };
+    }
+
+    /// <summary>
+    /// Whether this is the error that a module keeps after <see cref="ClrException"/> has interrupted its evaluation.
+    /// It is a flag and names no module, so script that keeps the error does not keep the module.
+    /// </summary>
+    internal bool InterruptedModule => _clrContext?.InterruptedModule == true;
+
+    internal void SetModuleInterruption(Exception clrException)
+    {
+        _clrContext = (_clrContext ?? ClrErrorContext.None) with { ClrException = clrException, InterruptedModule = true };
     }
 
     internal void SetModuleErrorPolicyToken(object token)
     {
-        var existing = _clrContext;
-        _clrContext = new ClrErrorContext(
-            existing?.ResolutionType,
-            existing?.ResolutionMemberName,
-            existing?.ClrException,
-            token);
+        _clrContext = (_clrContext ?? ClrErrorContext.None) with { ModuleErrorPolicyToken = token };
     }
 
     /// <summary>
@@ -150,6 +151,6 @@ public class ErrorInstance : ObjectInstance
 
     public override string ToString()
     {
-        return Engine.Realm.Intrinsics.Error.PrototypeObject.ToString(this).ToObject()?.ToString() ?? "";
+        return ErrorPrototype.ToErrorString(this);
     }
 }

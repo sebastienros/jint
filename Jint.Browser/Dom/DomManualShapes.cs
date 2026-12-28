@@ -32,7 +32,7 @@ internal static class DomManualShapes
                 static (thisObj, args) =>
                 {
                     var self = Receiver(thisObj, "HTMLCollection.item");
-                    return self.Item(DomConvert.OptionalUInt32(args, 0, 0));
+                    return self.Item(DomConvert.RequiredUInt32(args, 0, "HTMLCollection.item"));
                 },
                 length: 1)
             .Method(

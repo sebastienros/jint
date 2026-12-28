@@ -37,7 +37,7 @@ namespace Jint.WebApi.Streams;
 /// <c>HostStreamCopyOptions.PreventCancel</c> says otherwise.
 /// </para>
 /// </remarks>
-internal sealed class HostStreamCopy : HostStreamBridge
+internal sealed class HostStreamCopy : HostStreamBridge, IStreamLockHolder
 {
     private readonly HostStreamCopyOperation _operation;
     private readonly PromiseCapability _capability;
@@ -95,7 +95,7 @@ internal sealed class HostStreamCopy : HostStreamBridge
 
         try
         {
-            copy._reader = ReadableStreamOperations.AcquireDefaultReader(source);
+            copy._reader = ReadableStreamOperations.AcquireDefaultReader(source, holder: copy);
         }
         catch (JavaScriptException exception)
         {
@@ -426,6 +426,21 @@ internal sealed class HostStreamCopy : HostStreamBridge
         // be pushed here; what does have to happen is that the token registration lets go, and that a job
         // enqueued before the fence went up cannot start another read if it somehow runs.
         Settle();
+    }
+
+    /// <summary>
+    /// The source's half of the same end: <see cref="Abandon"/> has let go of the destination. The source is errored
+    /// instead of cancelled, as for a pipe, and only when <c>PreventCancel</c> leaves that to the copy.
+    /// </summary>
+    public void EndWithCycle(JsValue error)
+    {
+        if (!_preventCancel)
+        {
+            _reader!.Stream!.Abandon(error);
+        }
+
+        ReleaseReader();
+        _capability.Reject(error);
     }
 
     /// <summary>

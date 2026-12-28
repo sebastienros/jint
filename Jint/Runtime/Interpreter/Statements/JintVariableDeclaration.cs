@@ -403,7 +403,7 @@ internal sealed class JintVariableDeclaration : JintStatement<VariableDeclaratio
 
     /// <summary>
     /// Fast slot-assignment path for <c>var x = expr</c> inside non-suspendable frames: resolves
-    /// hop-0 slotted environments by <see cref="DeclarativeEnvironment._slotNames"/> layout identity
+    /// hop-0 slotted environments by <see cref="Environment._slotNames"/> layout identity
     /// (hitting across fresh/recursive activations with zero allocations), and falls back to
     /// <see cref="SlotLocationCache"/> when the <c>var</c> is hoisted past a nested lexical block.
     /// Re-checks mutability and initialization live after evaluating the initializer, mirroring

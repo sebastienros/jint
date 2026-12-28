@@ -237,6 +237,30 @@ public sealed class DomCollectionTests
         fixture.Text("(() => { const [first] = document.querySelector('#s').options; return first.value; })()").Should().Be("a");
     }
 
+    [TestCase("document.forms")]
+    [TestCase("document.querySelector('#f').children")]
+    [TestCase("document.querySelector('#f').elements")]
+    [TestCase("document.querySelector('#s').options")]
+    [TestCase("document.querySelector('#s')")]
+    [TestCase("document.querySelectorAll('input')")]
+    [TestCase("document.querySelector('#f').childNodes")]
+    [TestCase("document.querySelector('#d').classList")]
+    [TestCase("document.querySelector('#d').attributes")]
+    [TestCase("document.querySelector('#d').style")]
+    [TestCase("document.styleSheets")]
+    public void ItemRequiresItsIndexAndConvertsIt(string list)
+    {
+        using var fixture = DomTestFixture.Create(Page);
+        fixture.Execute("document.querySelector('#d').style.color = 'red';");
+
+        // https://webidl.spec.whatwg.org/#dfn-create-operation-function — the index of item() is not optional, so no
+        // argument is a TypeError, while an undefined that is passed converts to 0.
+        fixture.Text($"(() => {{ try {{ {list}.item(); return 'accepted'; }} catch (e) {{ return e.name; }} }})()").Should().Be("TypeError");
+        fixture.Bool($"{list}.item(undefined) === {list}.item(0)").Should().BeTrue();
+        fixture.Bool($"{list}.item(0) === ({list}[0] ?? null)").Should().BeTrue();
+        fixture.Number($"{list}.item.length").Should().Be(1);
+    }
+
     [Test]
     public void ASelectsOptionsAreAnHtmlCollectionOfOptions()
     {

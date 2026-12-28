@@ -148,10 +148,14 @@ internal sealed class JsStorage : ObjectInstance
     /// question, but a <c>Proxy</c> spliced in with <c>Object.setPrototypeOf</c> sees its <c>has</c> trap
     /// rather than one <c>getOwnPropertyDescriptor</c> trap per level.
     /// </para>
+    /// <para>
+    /// The getter is <c>getItem</c>, and it runs after the algorithm. So a name whose entry such a trap removed is still
+    /// visible, and its <paramref name="value"/> is <see langword="null"/>.
+    /// </para>
     /// </remarks>
-    private bool TryGetVisibleNamedProperty(JsValue key, out string value)
+    private bool TryGetVisibleNamedProperty(JsValue key, out string? value)
     {
-        value = null!;
+        value = null;
 
         if (key is not JsString name)
         {
@@ -180,9 +184,15 @@ internal sealed class JsStorage : ObjectInstance
             return false;
         }
 
-        if (prototype is not null && prototype.HasProperty(key))
+        if (prototype is not null)
         {
-            return false;
+            if (prototype.HasProperty(key))
+            {
+                return false;
+            }
+
+            // The traps of a proxy may have changed the entry since step 1 asked for it.
+            stored = Provider.GetItem(name.ToString());
         }
 
         value = stored;
@@ -199,7 +209,7 @@ internal sealed class JsStorage : ObjectInstance
         var key = TypeConverter.ToPropertyKey(property);
         if (TryGetVisibleNamedProperty(key, out var value))
         {
-            return new PropertyDescriptor(JsString.Create(value), NamedPropertyFlags);
+            return new PropertyDescriptor(value is null ? Null : JsString.Create(value), NamedPropertyFlags);
         }
 
         return base.GetOwnProperty(key);
@@ -313,10 +323,12 @@ internal sealed class JsStorage : ObjectInstance
             return base.GetOwnPropertyKeys(types);
         }
 
-        var names = Provider.Keys;
-        var keys = new List<JsValue>(names.Count + 1);
+        // Step 3 filters the supported names, so all are taken before the first visibility check: with a Proxy among the
+        // prototypes that check runs script, which can change the store and with it a live view of its keys.
+        string[] names = [.. Provider.Keys];
+        var keys = new List<JsValue>(names.Length + 1);
 
-        for (var i = 0; i < names.Count; i++)
+        for (var i = 0; i < names.Length; i++)
         {
             if (i > 0 && i % Engine.ConstraintCheckInterval == 0)
             {

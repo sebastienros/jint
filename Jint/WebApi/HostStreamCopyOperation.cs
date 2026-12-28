@@ -67,8 +67,8 @@ public sealed class HostStreamCopyOperation
     /// <remarks>
     /// The promise is marked as handled when the copy starts, because this operation — not the promise — is
     /// the channel a host reads the outcome from, and a copy nobody attached a handler to must not read as an
-    /// unhandled rejection. A copy the engine abandoned (see <see cref="IsCompleted"/>) leaves it pending: the reads
-    /// and writes that would settle it were dropped.
+    /// unhandled rejection. A copy that ended with its evaluation cycle (see <see cref="IsCompleted"/>) rejects it with
+    /// an <c>AbortError</c> <c>DOMException</c>. When the engine was retired, it stays pending.
     /// </remarks>
     public JsValue Promise { get; }
 

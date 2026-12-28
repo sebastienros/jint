@@ -124,8 +124,8 @@ public abstract class JintException : Exception
     /// delegate, a reflected member, a proxy trap — and turned into a JavaScript error because
     /// <see cref="Jint.Options.InteropOptions.ExceptionHandler"/> asked for it to be catchable by the script,
     /// or that made a <see cref="System.Threading.Tasks.Task"/> given to the script fail, or that the host passed to
-    /// <see cref="Jint.Native.Promise.ManualPromise.Reject"/>, returns that exception, with its message, .NET stack trace
-    /// and inner chain intact.
+    /// <see cref="Jint.Native.Promise.ManualPromise.Reject"/>, or that interrupted a module which is imported again, returns
+    /// that exception, with its message, .NET stack trace and inner chain intact.
     /// <para>
     /// The exception of a value that does not convert to the member it is written to is always turned into one.
     /// </para>

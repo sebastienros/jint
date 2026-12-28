@@ -24,33 +24,15 @@ namespace Jint.WebApi.Streams;
 /// rejection arriving from a reader that has since been replaced belongs to the old lock and is ignored.
 /// </para>
 /// </remarks>
-internal sealed class ReadableByteStreamTee
+internal sealed class ReadableByteStreamTee : StreamTee
 {
-    private readonly Engine _engine;
-    private readonly Realm _realm;
-    private readonly JsReadableStream _stream;
-    private readonly PromiseCapability _cancelCapability;
-
-    private JsReadableStreamReader _reader;
-    private bool _reading;
     private bool _readAgainForBranch1;
     private bool _readAgainForBranch2;
-    private bool _canceled1;
-    private bool _canceled2;
-    private JsValue _reason1 = JsValue.Undefined;
-    private JsValue _reason2 = JsValue.Undefined;
-    private JsReadableStream _branch1 = null!;
-    private JsReadableStream _branch2 = null!;
     private JsReadableByteStreamController _controller1 = null!;
     private JsReadableByteStreamController _controller2 = null!;
 
-    private ReadableByteStreamTee(JsReadableStream stream)
+    private ReadableByteStreamTee(JsReadableStream stream) : base(stream)
     {
-        _engine = stream.Engine;
-        _realm = stream.Realm;
-        _stream = stream;
-        _reader = ReadableStreamOperations.AcquireDefaultReader(stream);
-        _cancelCapability = StreamPromises.NewPromise(_engine, _realm);
     }
 
     /// <summary>
@@ -60,43 +42,16 @@ internal sealed class ReadableByteStreamTee
     {
         var tee = new ReadableByteStreamTee(stream);
 
-        tee._branch1 = ReadableStreamOperations.CreateReadableByteStream(
-            tee._engine, tee._realm, static () => JsValue.Undefined, tee.Pull1Algorithm, tee.Cancel1Algorithm);
+        tee.SetBranches(
+            ReadableStreamOperations.CreateReadableByteStream(
+                tee._engine, tee._realm, static () => JsValue.Undefined, tee.Pull1Algorithm, tee.Cancel1Algorithm),
+            ReadableStreamOperations.CreateReadableByteStream(
+                tee._engine, tee._realm, static () => JsValue.Undefined, tee.Pull2Algorithm, tee.Cancel2Algorithm));
 
-        tee._branch2 = ReadableStreamOperations.CreateReadableByteStream(
-            tee._engine, tee._realm, static () => JsValue.Undefined, tee.Pull2Algorithm, tee.Cancel2Algorithm);
-
-        tee._controller1 = (JsReadableByteStreamController) tee._branch1.Controller;
-        tee._controller2 = (JsReadableByteStreamController) tee._branch2.Controller;
-
-        tee.ForwardReaderError(tee._reader);
+        tee._controller1 = tee._branch1.ByteController;
+        tee._controller2 = tee._branch2.ByteController;
 
         return (tee._branch1, tee._branch2);
-    }
-
-    /// <summary>
-    /// An error in the original reaches both branches through the reader's closed promise, which is the only
-    /// channel that reports an error arriving while no read is outstanding.
-    /// </summary>
-    private void ForwardReaderError(JsReadableStreamReader thisReader)
-    {
-        StreamPromises.UponRejection(_engine, thisReader.ClosedPromise, error =>
-        {
-            // A rejection from a reader that has since been swapped out belongs to a lock nobody holds any
-            // more, and says nothing about the stream.
-            if (thisReader != _reader)
-            {
-                return;
-            }
-
-            ReadableByteStreamControllerOperations.Error(_controller1, error);
-            ReadableByteStreamControllerOperations.Error(_controller2, error);
-
-            if (!_canceled1 || !_canceled2)
-            {
-                _cancelCapability.Resolve(JsValue.Undefined);
-            }
-        });
     }
 
     private void PullWithDefaultReader()
@@ -104,7 +59,7 @@ internal sealed class ReadableByteStreamTee
         if (_reader is JsReadableStreamBYOBReader byobReader)
         {
             ReadableStreamOperations.BYOBReaderRelease(byobReader);
-            _reader = ReadableStreamOperations.AcquireDefaultReader(_stream);
+            _reader = ReadableStreamOperations.AcquireDefaultReader(_stream, holder: this);
             ForwardReaderError(_reader);
         }
 
@@ -116,7 +71,7 @@ internal sealed class ReadableByteStreamTee
         if (_reader is JsReadableStreamDefaultReader defaultReader)
         {
             ReadableStreamOperations.DefaultReaderRelease(defaultReader);
-            _reader = ReadableStreamOperations.AcquireBYOBReader(_stream);
+            _reader = ReadableStreamOperations.AcquireBYOBReader(_stream, holder: this);
             ForwardReaderError(_reader);
         }
 
@@ -165,38 +120,6 @@ internal sealed class ReadableByteStreamTee
         }
 
         return StreamPromises.ResolvedWithUndefined(_engine, _realm);
-    }
-
-    private JsPromise Cancel1Algorithm(JsValue reason)
-    {
-        _canceled1 = true;
-        _reason1 = reason;
-
-        if (_canceled2)
-        {
-            ResolveCancelPromiseWithComposite();
-        }
-
-        return StreamPromises.PromiseOf(_cancelCapability);
-    }
-
-    private JsPromise Cancel2Algorithm(JsValue reason)
-    {
-        _canceled2 = true;
-        _reason2 = reason;
-
-        if (_canceled1)
-        {
-            ResolveCancelPromiseWithComposite();
-        }
-
-        return StreamPromises.PromiseOf(_cancelCapability);
-    }
-
-    private void ResolveCancelPromiseWithComposite()
-    {
-        var compositeReason = new JsArray(_engine, [_reason1, _reason2]);
-        _cancelCapability.Resolve(ReadableStreamOperations.Cancel(_stream, compositeReason));
     }
 
     /// <summary>
@@ -328,11 +251,7 @@ internal sealed class ReadableByteStreamTee
             }
         }
 
-        internal override void ErrorSteps(JsValue error)
-        {
-            // Nothing else: the branches are errored through the reader's closed promise instead.
-            _tee._reading = false;
-        }
+        internal override void ErrorSteps(JsValue error) => _tee.OnReadFailed(error);
     }
 
     /// <summary>
@@ -425,10 +344,7 @@ internal sealed class ReadableByteStreamTee
             }
         }
 
-        internal override void ErrorSteps(JsValue error)
-        {
-            _tee._reading = false;
-        }
+        internal override void ErrorSteps(JsValue error) => _tee.OnReadFailed(error);
     }
 }
 #endif

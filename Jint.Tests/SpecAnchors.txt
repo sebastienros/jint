@@ -155,6 +155,7 @@ ecma262 sec-async-functions-abstract-operations-async-function-start
 ecma262 sec-async-module-execution-fulfilled
 ecma262 sec-async-module-execution-rejected
 ecma262 sec-asyncblockstart
+ecma262 sec-asyncdisposablestack.prototype.adopt
 ecma262 sec-asyncdisposablestack.prototype.disposeAsync
 ecma262 sec-asyncdisposablestack.prototype.move
 ecma262 sec-asyncfromsynciteratorcontinuation
@@ -280,6 +281,8 @@ ecma262 sec-date.prototype.toutcstring
 ecma262 sec-date.utc
 ecma262 sec-datestring
 ecma262 sec-declarative-environment-records
+ecma262 sec-declarative-environment-records-getbindingvalue-n-s
+ecma262 sec-declarative-environment-records-setmutablebinding-n-v-s
 ecma262 sec-decode
 ecma262 sec-decodeuricomponent-encodeduricomponent
 ecma262 sec-definefield
@@ -287,6 +290,7 @@ ecma262 sec-definemethodproperty
 ecma262 sec-deletepropertyorthrow
 ecma262 sec-detacharraybuffer
 ecma262 sec-directive-prologues-and-the-use-strict-directive
+ecma262 sec-disposablestack.prototype.adopt
 ecma262 sec-disposablestack.prototype.dispose
 ecma262 sec-disposablestack.prototype.move
 ecma262 sec-disposeresources
@@ -664,10 +668,12 @@ ecma262 sec-properties-of-the-bigint-constructor
 ecma262 sec-properties-of-the-bigint-prototype-object
 ecma262 sec-properties-of-the-dataview-prototype-object
 ecma262 sec-properties-of-the-date-prototype-object
+ecma262 sec-properties-of-the-error-constructor
 ecma262 sec-properties-of-the-error-prototype-object
 ecma262 sec-properties-of-the-finalization-registry-prototype-object
 ecma262 sec-properties-of-the-function-prototype-object
 ecma262 sec-properties-of-the-generatorfunction-prototype-object
+ecma262 sec-properties-of-the-nativeerror-constructors
 ecma262 sec-properties-of-the-nativeerror-prototype-objects
 ecma262 sec-properties-of-the-number-prototype-object
 ecma262 sec-properties-of-the-sharedarraybuffer-prototype-object
@@ -1119,6 +1125,7 @@ ecma402 sec-segments-objects
 ecma402 sec-setnumberformatdigitoptions
 ecma402 sec-textdirectionoflocale
 ecma402 sec-the-intl-collator-constructor
+ecma402 sec-timezonesoflocale
 ecma402 sec-tointlmathematicalvalue
 ecma402 sec-tolocaltime
 ecma402 sec-torawfixed

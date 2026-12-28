@@ -72,7 +72,7 @@ namespace Jint.WebApi.Fetch;
 /// would deadlock whenever the caller <i>is</i> that thread. The asynchronous members all work.
 /// </para>
 /// </remarks>
-internal sealed class FetchRequestBodyStream : ReadRequest
+internal sealed class FetchRequestBodyStream : ReadRequest, IStreamLockHolder
 {
     private readonly Engine _engine;
     private readonly EventLoopRegistration _registration;
@@ -108,7 +108,7 @@ internal sealed class FetchRequestBodyStream : ReadRequest
 
         // The fetch takes the body: the stream is locked and disturbed from here on, exactly as a buffered
         // upload's full read left it. The caller has already ruled out an unusable body.
-        _reader = ReadableStreamOperations.AcquireDefaultReader(stream);
+        _reader = ReadableStreamOperations.AcquireDefaultReader(stream, holder: this);
 
         Content = new RequestBodyContent(this);
     }
@@ -138,6 +138,16 @@ internal sealed class FetchRequestBodyStream : ReadRequest
             "The request body stream ended because the fetch was abandoned."));
 
         StopProducing();
+    }
+
+    /// <summary>
+    /// The stream's half of <see cref="Abandon"/> when the evaluation cycle has ended: errors what was not sent, and lets go
+    /// of the stream.
+    /// </summary>
+    public void EndWithCycle(JsValue error)
+    {
+        _reader.Stream!.Abandon(error);
+        ReadableStreamOperations.DefaultReaderRelease(_reader);
     }
 
     /// <summary>

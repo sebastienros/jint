@@ -166,8 +166,7 @@ internal static class ReadableStreamOperations
 
         reader.ClosedCapability.Resolve(JsValue.Undefined);
 
-        // Every outstanding read() resolves with { value: undefined, done: true }. The list is emptied
-        // before the steps run, because a close step may start a fresh read. A BYOB reader's pending
+        // Every outstanding read() resolves with { value: undefined, done: true }. A BYOB reader's pending
         // read-into requests are deliberately not touched here: they are answered by the byte controller,
         // which has a buffer to hand back, or by ReadableStreamCancel, which has not.
         if (reader is not JsReadableStreamDefaultReader defaultReader)
@@ -175,10 +174,9 @@ internal static class ReadableStreamOperations
             return;
         }
 
-        var readRequests = defaultReader.ReadRequests;
-        while (readRequests.Count > 0)
+        foreach (var readRequest in TakeAll(defaultReader.ReadRequests))
         {
-            readRequests.Dequeue().CloseSteps();
+            readRequest.CloseSteps();
         }
     }
 
@@ -280,11 +278,17 @@ internal static class ReadableStreamOperations
     /// <summary>
     /// https://streams.spec.whatwg.org/#acquire-readable-stream-reader
     /// </summary>
-    internal static JsReadableStreamDefaultReader AcquireDefaultReader(JsReadableStream stream)
+    /// <param name="stream">The stream to lock.</param>
+    /// <param name="holder">
+    /// The operation that acquires the reader and has something to do when its evaluation cycle ends, or
+    /// <see langword="null"/>.
+    /// </param>
+    internal static JsReadableStreamDefaultReader AcquireDefaultReader(JsReadableStream stream, IStreamLockHolder? holder = null)
     {
         var reader = new JsReadableStreamDefaultReader(stream.Engine, stream.Realm)
         {
             _prototype = stream.Realm.Intrinsics.ReadableStreamDefaultReader.PrototypeObject,
+            Holder = holder,
         };
 
         SetUpDefaultReader(reader, stream);
@@ -294,11 +298,13 @@ internal static class ReadableStreamOperations
     /// <summary>
     /// https://streams.spec.whatwg.org/#acquire-readable-stream-byob-reader
     /// </summary>
-    internal static JsReadableStreamBYOBReader AcquireBYOBReader(JsReadableStream stream)
+    /// <inheritdoc cref="AcquireDefaultReader" path="/param"/>
+    internal static JsReadableStreamBYOBReader AcquireBYOBReader(JsReadableStream stream, IStreamLockHolder? holder = null)
     {
         var reader = new JsReadableStreamBYOBReader(stream.Engine, stream.Realm)
         {
             _prototype = stream.Realm.Intrinsics.ReadableStreamBYOBReader.PrototypeObject,
+            Holder = holder,
         };
 
         SetUpBYOBReader(reader, stream);
@@ -466,11 +472,21 @@ internal static class ReadableStreamOperations
     /// </summary>
     private static void DefaultReaderErrorReadRequests(JsReadableStreamDefaultReader reader, JsValue error)
     {
-        var readRequests = reader.ReadRequests;
-        while (readRequests.Count > 0)
+        foreach (var readRequest in TakeAll(reader.ReadRequests))
         {
-            readRequests.Dequeue().ErrorSteps(error);
+            readRequest.ErrorSteps(error);
         }
+    }
+
+    /// <summary>
+    /// "Set reader.[[readRequests]] to a new empty list", before the steps of any request run: they can release the reader,
+    /// which errors the requests that are still in the list, or start a fresh read.
+    /// </summary>
+    private static T[] TakeAll<T>(Queue<T> requests)
+    {
+        var all = requests.ToArray();
+        requests.Clear();
+        return all;
     }
 
     /// <summary>
@@ -488,10 +504,9 @@ internal static class ReadableStreamOperations
     /// </summary>
     private static void BYOBReaderErrorReadIntoRequests(JsReadableStreamBYOBReader reader, JsValue error)
     {
-        var readIntoRequests = reader.ReadIntoRequests;
-        while (readIntoRequests.Count > 0)
+        foreach (var readIntoRequest in TakeAll(reader.ReadIntoRequests))
         {
-            readIntoRequests.Dequeue().ErrorSteps(error);
+            readIntoRequest.ErrorSteps(error);
         }
     }
 
@@ -507,9 +522,6 @@ internal static class ReadableStreamOperations
         double highWaterMark,
         Func<JsValue, double> sizeAlgorithm)
     {
-        var engine = stream.Engine;
-        var realm = stream.Realm;
-
         controller.Stream = stream;
         controller.Queue.Reset();
         controller.Started = false;
@@ -522,15 +534,8 @@ internal static class ReadableStreamOperations
         controller.CancelAlgorithm = cancelAlgorithm;
         stream.Controller = controller;
 
-        // "Let startResult be the result of performing startAlgorithm. (This might throw an exception.)" —
-        // the start callback's return type is `any`, so an exception it raises is not converted to a
-        // rejection and propagates out of the ReadableStream constructor.
-        var startResult = startAlgorithm();
-        var startPromise = StreamPromises.ResolvedWith(engine, realm, startResult);
-
-        StreamPromises.UponPromise(
-            engine,
-            startPromise,
+        stream.Start(
+            startAlgorithm,
             _ =>
             {
                 controller.Started = true;

@@ -73,6 +73,20 @@ waiting in a top-level `await` runs again from its beginning; modules that had f
 
 See [Async and promises](async.md) for failures and cancellation.
 
+## When a module fails
+
+A module runs once. If it throws, every later import of it fails with the same error, and so does a module that imports it.
+
+A [limit](constraints.md) or an exception of your own function, which the script cannot catch, ends the module in the same way:
+
+| Import | Fails with |
+| --- | --- |
+| The first one | The exception itself |
+| Later ones | `JavaScriptException`, or `PromiseRejectedException` from `ImportAsync` and `StartImport`. `JintException.TryGetClrException` returns the first exception |
+
+To run such a module again, restore a [global snapshot](performance.md#choose-the-right-lifetime) or use a new engine. After a
+restore, a module that threw by itself keeps its error.
+
 ## Limit a module graph
 
 Nothing is limited by default. For code you do not trust, set these options of `Options.Modules`:

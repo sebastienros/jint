@@ -1,5 +1,8 @@
 #nullable enable
 
+using Jint.Native;
+using Jint.Runtime.Interop;
+
 namespace Jint.Tests.Runtime;
 
 /// <summary>
@@ -68,6 +71,34 @@ public class FunctionBodyDisposalTests
     public void EachResourceIsDisposedOnceAndBeforeTheCallerContinues(string script, string expected)
     {
         Log(script).Should().Be(expected);
+    }
+
+    /// <summary>
+    /// <see href="https://tc39.es/ecma262/#sec-asyncblockstart">AsyncBlockStart</see> disposes the resources before it
+    /// leaves the context of the function. While the disposal awaits, other jobs do not run in that context. A function
+    /// of the host has no context of its own, so it sees the one it is called in.
+    /// </summary>
+    [Test]
+    public void AnAsyncFunctionStartsToDisposeInItsOwnContextAndLeavesItWithTheJob(
+        [Values("", "await 0; ")] string wait,
+        [Values("", " throw 1;")] string end)
+    {
+        var engine = new Engine();
+        var insideTheFunction = new List<bool>();
+        engine.Execute("const never = new Promise(() => { });");
+        engine.SetValue("observe", new ClrFunction(engine, "observe", (_, _) =>
+        {
+            insideTheFunction.Add(engine.ExecutionContext.AsyncFunction is not null);
+            return engine.Evaluate("never");
+        }));
+
+        engine.Execute($$"""
+            (async () => { {{wait}}await using r = { [Symbol.asyncDispose]: observe };{{end}} })();
+            Promise.resolve().then(() => { }).then(() => { }).then(observe);
+            """);
+
+        insideTheFunction.Should().Equal(true, false);
+        engine.ExecutionContext.AsyncFunction.Should().BeNull();
     }
 
     [TestCase("function f() { using r = resource('r'); { const x = 1; deep(20) } } f()")]

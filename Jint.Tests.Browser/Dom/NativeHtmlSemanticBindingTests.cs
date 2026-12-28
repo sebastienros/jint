@@ -81,7 +81,8 @@ public sealed class NativeHtmlSemanticBindingTests
 
     /// <summary>
     /// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#autofill-processing-model: one model for the
-    /// three controls. The attribute keeps what script wrote, and only the getter answers the value of the model.
+    /// three controls. The attribute keeps what script wrote, and only the getter answers the value of the model, which is
+    /// in lower case throughout as in the browsers: https://github.com/whatwg/html/issues/13028.
     /// </summary>
     [TestCase("input", "on", "on")]
     [TestCase("select", "on", "on")]
@@ -95,6 +96,9 @@ public sealed class NativeHtmlSemanticBindingTests
     [TestCase("textarea", "home  tel", "home tel")]
     [TestCase("textarea", "HOME street-address", "")]
     [TestCase("textarea", "username\twebauthn", "username webauthn")]
+    [TestCase("input", " Given-Name\t", "given-name")]
+    [TestCase("select", "Billing COUNTRY", "billing country")]
+    [TestCase("textarea", "UserName WebAuthn", "username webauthn")]
     public void TheAutofillModelCoversEveryControlThatHasIt(string control, string written, string expected)
     {
         using var dom = DomTestFixture.Create("");

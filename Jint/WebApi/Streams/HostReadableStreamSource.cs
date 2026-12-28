@@ -106,10 +106,7 @@ internal sealed class HostReadableStreamSource : HostStreamBridge
 
         if (!TryBeginOperation(out var registration))
         {
-            // Only reachable for a bridge a restore has abandoned: a cancelled or closed stream is no longer
-            // readable, and the controller does not pull one. The cycle this promise belongs to has ended,
-            // so nothing will observe how it settles.
-            capability.Resolve(JsValue.Undefined);
+            capability.Reject(ReleasedError());
             return promise;
         }
 
