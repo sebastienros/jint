@@ -1098,7 +1098,7 @@ internal sealed partial class ParserDriver : IDisposable
                 FinishFrame(element);
                 // A listener can have removed the frame or given it another document.
                 completed &= DomBrowsingContext.OfFrame(element)?.Active is not { } child
-                    || FrameWindows.DocumentRealm(_runtime, child).LoadCompleted;
+                    || !DomDocumentState.Of(child).IsInitialAboutBlank && FrameWindows.DocumentRealm(_runtime, child).LoadCompleted;
             }
         }
         return completed;
@@ -1106,7 +1106,8 @@ internal sealed partial class ParserDriver : IDisposable
 
     private void FinishFrame(Element frame)
     {
-        if (!ShadowTree.IsConnected(frame, _cancellationToken) || DomBrowsingContext.OfFrame(frame)?.Active is not { } document) return;
+        if (!ShadowTree.IsConnected(frame, _cancellationToken) || DomBrowsingContext.OfFrame(frame)?.Active is not { } document ||
+            DomDocumentState.Of(document).IsInitialAboutBlank) return;
         var dom = FrameWindows.DocumentRealm(_runtime, document);
         if (dom.LoadCompleted || ModulesFor(document)?.PendingScripts > 0) return;
         var container = DomBrowsingContext.Of(document)?.Parent?.FrameElement;

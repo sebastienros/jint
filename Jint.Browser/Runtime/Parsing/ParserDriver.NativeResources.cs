@@ -848,8 +848,10 @@ internal sealed partial class ParserDriver
                 unreadable = true;
                 Report(PageErrorKind.ReportedError, message, requested);
             }
-            var fetched = FetchBytes(requested, frame, "frame document", PageRequestKind.Frame,
-                mayPump: !_runtime.Engine.IsEvaluationInProgress, Failed);
+            // Under a running script the fetch blocks, and nobody could see the document in between.
+            var mayPump = !_runtime.Engine.IsEvaluationInProgress;
+            if (mayPump && DomBrowsingContext.OfFrame(frame)?.Active is null) ShowInitialDocument();
+            var fetched = FetchBytes(requested, frame, "frame document", PageRequestKind.Frame, mayPump, Failed);
             // Nothing failed and nothing came: the page is being left. Or the wait ran a task that navigated the
             // frame again, and the newer navigation has its document already.
             if (fetched is null && !unreadable || !ReferenceEquals(source.FrameNavigation, navigation)) return;
@@ -868,18 +870,9 @@ internal sealed partial class ParserDriver
                 }
             }
         }
-        var document = new Document(DomContentType.IsXml(contentType) ? DocumentKind.Xml : DocumentKind.Html,
-            contentType, new CustomElementRegistryIdentity(isScoped: false));
-        DomDocumentMetadata.Initialize(document, sandboxedOrigin || unreadable ? DomDocumentOrigin.Opaque()
-            : DomDocumentOrigin.InheritsCreator(url) ? creatorOrigin : DomDocumentOrigin.FromUrl(url), lastModified);
+        var document = Create(url);
+        DomDocumentState.Of(document).ReadyState = "loading";
         ApplyDefaultStyle(document, defaultStyle);
-        var metadata = DomDocumentState.Of(document);
-        metadata.Url = url;
-        metadata.Referrer = creatorUrl;
-        metadata.ReadyState = "loading";
-        metadata.HasSandboxedOrigin = sandboxedOrigin;
-        metadata.ScriptsBlockedBySandbox = scriptsBlockedBySandbox;
-        if (DomDocumentOrigin.InheritsCreator(url)) metadata.AboutBaseUrl = creatorBaseUrl;
         if (DomBrowsingContext.OfFrame(frame) is { } context)
         {
             if (context.Active is { } previous) RetireDocumentWatches(previous);
@@ -896,6 +889,32 @@ internal sealed partial class ParserDriver
         dom.CreationRealmOf(document);
         dom.AssociateTemplateContents(document);
         QueueResourceEvent(frame, "load", afterParse: true);
+
+        Document Create(string address)
+        {
+            var created = new Document(DomContentType.IsXml(contentType) ? DocumentKind.Xml : DocumentKind.Html,
+                contentType, new CustomElementRegistryIdentity(isScoped: false));
+            DomDocumentMetadata.Initialize(created, sandboxedOrigin || unreadable ? DomDocumentOrigin.Opaque()
+                : DomDocumentOrigin.InheritsCreator(address) ? creatorOrigin : DomDocumentOrigin.FromUrl(address), lastModified);
+            var metadata = DomDocumentState.Of(created);
+            metadata.Url = address;
+            metadata.Referrer = creatorUrl;
+            metadata.HasSandboxedOrigin = sandboxedOrigin;
+            metadata.ScriptsBlockedBySandbox = scriptsBlockedBySandbox;
+            if (DomDocumentOrigin.InheritsCreator(address)) metadata.AboutBaseUrl = creatorBaseUrl;
+            return created;
+        }
+
+        // The fetch can run tasks, and they find the document that a frame has from its insertion on. Its realm is made when
+        // a script asks for it. https://html.spec.whatwg.org/multipage/document-sequences.html#create-a-new-child-navigable
+        void ShowInitialDocument()
+        {
+            var blank = Create("about:blank");
+            DomDocumentState.Of(blank).IsInitialAboutBlank = true;
+            Accessibility.ContentDom.ParseInto(blank, "", cancellationToken: _cancellationToken);
+            WatchDocument(blank);
+            _ = new DomBrowsingContext(blank, creatorContext, frame);
+        }
     }
 
     // https://html.spec.whatwg.org/multipage/origin.html#sandboxed-origin-browsing-context-flag

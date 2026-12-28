@@ -123,7 +123,7 @@ internal static class FrameWindows
         }
 
         using var scope = new RealmScope(runtime.Engine, realm);
-        dom.ReadyState = "loading";
+        dom.ReadyState = DomDocumentState.Of(document).ReadyState;
         WindowInstaller.InstallFrame(runtime, dom, document);
         Own(window, "window", window);
         Own(window, "self", window);
