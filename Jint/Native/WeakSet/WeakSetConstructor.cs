@@ -1,4 +1,5 @@
 using Jint.Native.Function;
+using Jint.Native.Iterator;
 using Jint.Native.Object;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
@@ -74,11 +75,12 @@ internal sealed class WeakSetConstructor : Constructor
                 Throw.TypeError(_realm, "add must be callable");
             }
 
-            if (!arg1.TryGetIteratorFromRead(_realm, iteratorMethod, out var iterable))
+            if (!arg1.TryGetIteratorFromRead(_realm, iteratorMethod, out var iterator))
             {
                 Throw.TypeError(_realm, "The value is not iterable");
             }
 
+            var iterable = new IteratorRecord(iterator);
             try
             {
                 var args = new JsValue[1];

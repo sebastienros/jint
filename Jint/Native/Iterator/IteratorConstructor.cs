@@ -247,7 +247,7 @@ internal sealed partial class IteratorConstructor : Constructor
         // 8-14. Create iterators from the iterables array
         // Per spec: iterate and call GetIteratorFlattenable for each element immediately
         var iters = new List<IteratorInstance.ObjectIterator>();
-        var iterablesIterator = iterablesObj.GetIterator(_realm);
+        var iterablesIterator = iterablesObj.GetIterator(_realm).Iterator;
         var inputIterClosed = false;
 
         try
