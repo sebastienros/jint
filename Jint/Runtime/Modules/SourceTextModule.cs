@@ -247,6 +247,11 @@ internal class SourceTextModule : CyclicModule
         var env = JintEnvironment.NewModuleEnvironment(_engine, realm.GlobalEnv);
         _environment = env;
 
+        // Left by an evaluation that was abandoned, when the module starts over.
+        _importMeta = null;
+        _tlaStatementList = null;
+        _tlaAsyncInstance = null;
+
         if (_importEntries != null)
         {
             for (var i = 0; i < _importEntries.Count; i++)
