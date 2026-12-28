@@ -327,6 +327,125 @@ public class AnnexBBlockFunctionTests
         engine.Evaluate("try { eval('{ function k() {} } throw 1'); } catch {} { function l() {} } typeof k + typeof l").AsString().Should().Be("functionfunction");
     }
 
+    /// <summary>
+    /// The copy is an assignment to a variable of the global object. When the variable is gone by then, an assignment adds
+    /// it again, but not to an object that is not extensible, and sloppy code goes on without an error
+    /// (https://tc39.es/ecma262/#sec-object-environment-records-setmutablebinding-n-v-s). An assignment that a script
+    /// writes takes the same way when its right side deletes the variable.
+    /// </summary>
+    [TestCase("gone = (delete globalThis.gone, Object.preventExtensions(globalThis), 2);", TestName = "{m}(assignment)")]
+    [TestCase("gone += (delete globalThis.gone, Object.preventExtensions(globalThis), 2);", TestName = "{m}(compound assignment)")]
+    [TestCase("(function () { gone = (delete globalThis.gone, Object.preventExtensions(globalThis), 2); })();", TestName = "{m}(assignment in a function)")]
+    [TestCase("delete globalThis.gone; Object.preventExtensions(globalThis); gone = 2;", TestName = "{m}(gone before the assignment)")]
+    public void AVariableThatIsGoneIsNotAddedToAGlobalObjectThatIsNotExtensible(string script)
+    {
+        EvaluateBothWays("globalThis.gone = 1; " + script + " String('gone' in globalThis)").Should().Be("false");
+    }
+
+    /// <summary>
+    /// The decision is made for each run and kept on the engine, not on the script: a prepared script that runs again, on
+    /// the same engine or on another one, copies its function each time.
+    /// </summary>
+    [TestCase("{ function f() { return 'copied'; } }", TestName = "{m}(block)")]
+    [TestCase("if (true) function f() { return 'copied'; }", TestName = "{m}(if)")]
+    [TestCase("switch (1) { case 1: function f() { return 'copied'; } }", TestName = "{m}(switch)")]
+    [TestCase("eval(\"{ function f() { return 'copied'; } }\");", TestName = "{m}(eval)")]
+    public void APreparedScriptCopiesItsFunctionInEachRun(string declaration)
+    {
+        var prepared = Engine.PrepareScript("var f = 'not copied'; " + declaration + " typeof f === 'function' ? f() : f");
+        var first = new Engine();
+        var second = new Engine();
+
+        first.Evaluate(prepared).AsString().Should().Be("copied");
+        first.Evaluate(prepared).AsString().Should().Be("copied", "the script runs again on the engine");
+        second.Evaluate(prepared).AsString().Should().Be("copied", "another engine runs it");
+        first.Evaluate(prepared).AsString().Should().Be("copied", "the first engine runs it once more");
+    }
+
+    [Test]
+    public void APreparedScriptThatRunsInsideItselfCopiesItsFunctionInBothRuns()
+    {
+        var prepared = Engine.PrepareScript("""
+            var depth = (globalThis.depth || 0) + 1, f = 'not copied';
+            if (depth === 1) { again(); f = 'not copied'; }
+            { function f() { return 'copied'; } }
+            typeof f === 'function' ? f() : f
+            """);
+        var engine = new Engine();
+        var other = new Engine();
+        string inner = null;
+        engine.SetValue("again", new Action(() => inner = engine.Evaluate(prepared).AsString() + ", " + other.Evaluate(prepared)));
+        other.SetValue("again", new Action(() => { }));
+
+        engine.Evaluate(prepared).AsString().Should().Be("copied");
+        inner.Should().Be("copied, copied");
+    }
+
+    /// <summary>
+    /// A host function that runs another script before the running code reaches its block function replaces the decision
+    /// for as long as that script runs, however it ends. The function <c>outer</c> is still copied afterwards, and
+    /// <c>blocked</c>, which is not copied in the outer code, does not become so because the other script copies a
+    /// function of that name. What that script did not reach is never copied.
+    /// </summary>
+    [Test]
+    public void AScriptThatAHostFunctionRunsLeavesTheDecisionOfTheRunningCodeAlone(
+        [Values(
+            "{ function outer() { return 'inner'; } } { function blocked() { return 'inner'; } }",
+            "{ function outer() { return 'inner'; } } { function blocked() { return 'inner'; } } throw 'inner'; { function never() {} }",
+            "let taken; { function never() {} }",
+            "'use strict'; { function never() {} }",
+            "var nothing;")] string inner,
+        [Values("script", "eval", "function", "eval in a function")] string code,
+        [Values] bool hostCatches)
+    {
+        var engine = new Engine();
+        engine.Execute("let taken;");
+        engine.SetValue("run", new Action(() =>
+        {
+            if (hostCatches)
+            {
+                Caught.Exception(() => engine.Execute(inner));
+            }
+            else
+            {
+                engine.Execute(inner);
+            }
+        }));
+
+        const string Outer = """
+            try { run(); } catch (e) { }
+            { function outer() { return 'outer'; } }
+            { let blocked = 1; { function blocked() { return 'outer'; } } }
+            [typeof outer === 'function' ? outer() : 'not copied', typeof blocked === 'function' ? blocked() : 'not copied', typeof never].join();
+            """;
+        engine.SetValue("source", Outer);
+        var result = engine.Evaluate(code switch
+        {
+            "script" => Outer,
+            "eval" => "eval(source)",
+            "function" => "(function () { " + Outer.Replace("[typeof outer", "return [typeof outer") + " })()",
+            _ => "(function () { return eval(source); })()",
+        });
+
+        result.AsString().Should().Be("outer," + (inner.Contains("blocked") ? "inner" : "not copied") + ",undefined");
+        engine._annexBFunctionDeclarations.Should().BeNull("no code runs any more");
+    }
+
+    [Test]
+    public void AHostExceptionThatEndsBothScriptsLeavesNoDecisionBehind()
+    {
+        var engine = new Engine();
+        var exception = new InvalidOperationException("the host's own");
+        engine.SetValue("run", new Action(() => engine.Execute("{ function inner() {} } stop(); { function never() {} }")));
+        engine.SetValue("stop", new Action(() => throw exception));
+
+        Caught.Exception(() => engine.Execute("run(); { function outer() {} }")).Should().BeSameAs(exception);
+
+        engine._annexBFunctionDeclarations.Should().BeNull();
+        engine.Evaluate("{ function next() {} } [typeof inner, typeof never, typeof outer, typeof next].join()").AsString()
+            .Should().Be("function,undefined,undefined,function");
+    }
+
     private static string EvaluateBothWays(string script)
     {
         var fromSource = new Engine().Evaluate(script).AsString();
