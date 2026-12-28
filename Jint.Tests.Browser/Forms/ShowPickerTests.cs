@@ -54,6 +54,23 @@ public sealed class ShowPickerTests
         fixture.Page.Errors.Should().BeEmpty();
     }
 
+    // Nothing in a document that no window shows is being rendered.
+    [Test]
+    public async Task ASelectInADocumentThatIsNotShownHasNoPicker()
+    {
+        await using var fixture = await LoopbackPage.CreateAsync();
+        await fixture.Page.SetContentAsync("<p>");
+
+        (await fixture.Page.EvaluateAsync<string>("""
+            (() => {
+                const other = document.implementation.createHTMLDocument('');
+                other.body.innerHTML = '<select><option>A</select>';
+                try { return String(other.querySelector('select').showPicker()); } catch (e) { return e.name; }
+            })()
+            """)).Should().Be("NotSupportedError");
+        fixture.Page.Errors.Should().BeEmpty();
+    }
+
     // The activation behavior of a file input and showPicker() run one algorithm, so a client hears of both.
     [TestCase("click()")]
     [TestCase("showPicker()")]

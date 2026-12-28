@@ -506,6 +506,12 @@ internal static class FocusController
     /// </remarks>
     internal static bool HasBox(DomRealm dom, Element element)
     {
+        // A document that no window shows has no boxes, although the cascade answers for it.
+        if (!PageRuntime.IsFullyActive(dom.Engine, element.OwnerDocument))
+        {
+            return false;
+        }
+
         for (Node? node = element; node is not null; node = FlatParent(node))
         {
             dom.CancellationToken.ThrowIfCancellationRequested();
