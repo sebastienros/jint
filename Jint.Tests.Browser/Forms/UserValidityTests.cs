@@ -138,9 +138,9 @@ public sealed class UserValidityTests
 
     // The text of HTML has no such step (https://github.com/whatwg/html/issues/13297), but the engines do it and
     // css/selectors/user-invalid.html of web-platform-tests expects it.
-    [TestCase("checkbox", "#t", "invalid")]
-    [TestCase("checkbox", "#label", "invalid")]
-    [TestCase("radio", "#t", "valid")]
+    [TestCase("checkbox", "#t", "input invalid,change invalid|invalid none")]
+    [TestCase("checkbox", "#label", "input invalid,change invalid|invalid none")]
+    [TestCase("radio", "#t", "|valid none")]
     public async Task AClickOfAUserOnACheckboxOrRadioButtonSetsItBeforeTheEvents(string type, string target, string second)
     {
         await using var fixture = await ClickPageAsync(type);
@@ -148,7 +148,7 @@ public sealed class UserValidityTests
         await fixture.Page.ClickAsync(target);
         (await fixture.Page.EvaluateAsync<string>("take()")).Should().Be("input valid,change valid|valid none");
         await fixture.Page.ClickAsync(target);
-        (await fixture.Page.EvaluateAsync<string>("take()")).Should().Be($"input {second},change {second}|{second} none");
+        (await fixture.Page.EvaluateAsync<string>("take()")).Should().Be(second);
         fixture.Page.Errors.Should().BeEmpty();
     }
 
