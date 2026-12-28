@@ -1,0 +1,4 @@
+page: language
+kind: fix
+title: "`eval` refuses a function with the name of a `let` around it"
+refs: [5240]
