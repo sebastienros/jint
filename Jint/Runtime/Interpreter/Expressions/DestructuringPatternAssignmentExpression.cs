@@ -105,9 +105,9 @@ internal sealed partial class DestructuringPatternAssignmentExpression : JintExp
     /// and IteratorBindingInitialization (https://tc39.es/ecma262/#sec-runtime-semantics-iteratorbindinginitialization)
     /// is wrapped in: an iterator that has already reported done is never stepped again, and the
     /// element takes <c>undefined</c> instead. Every abrupt completion — the <c>next</c> call, the
-    /// <c>done</c> read behind <see cref="IteratorInstance.TryIteratorStep"/>, or the <c>value</c>
-    /// read — sets <paramref name="done"/>, so the caller's <c>finally</c> does not close an
-    /// iterator the spec already considers done.
+    /// <c>done</c> read or the <c>value</c> read, all behind <see cref="IteratorInstance.TryStepValue"/> —
+    /// sets <paramref name="done"/>, so the caller's <c>finally</c> does not close an iterator the spec
+    /// already considers done.
     /// </summary>
     private static JsValue StepValue(IteratorInstance it, ref bool done)
     {
@@ -118,13 +118,13 @@ internal sealed partial class DestructuringPatternAssignmentExpression : JintExp
 
         try
         {
-            if (!it.TryIteratorStep(out var result))
+            if (!it.TryStepValue(out var value))
             {
                 done = true;
                 return JsValue.Undefined;
             }
 
-            return result.Get(CommonProperties.Value);
+            return value;
         }
         catch
         {
@@ -438,16 +438,14 @@ internal sealed partial class DestructuringPatternAssignmentExpression : JintExp
                                 engine.Constraints.Check();
                             }
 
-                            JsValue value;
+                            JsValue? value;
                             try
                             {
-                                if (!iterator.TryIteratorStep(out var item))
+                                if (!iterator.TryStepValue(out value))
                                 {
                                     done = true;
                                     break;
                                 }
-
-                                value = item.Get(CommonProperties.Value);
                             }
                             catch
                             {

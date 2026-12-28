@@ -29,56 +29,10 @@ internal sealed partial class SetIteratorPrototype : IteratorPrototype
     [JsFunction(Name = "next", CaptureField = nameof(_originalNextFunction))]
     private JsValue NextHandler(JsValue thisObject) => Next(thisObject, IteratorBrand.Set);
 
-    internal IteratorInstance ConstructEntryIterator(JsSet set)
-    {
-        var instance = new SetIterator(Engine, set, keyAndValue: true);
-        return instance;
-    }
+    internal IteratorInstance ConstructEntryIterator(JsSet set) => Construct(set, KeyedCollectionIteratorKind.KeyAndValue);
 
-    internal IteratorInstance ConstructValueIterator(JsSet set)
-    {
-        var instance = new SetIterator(Engine, set, keyAndValue: false);
-        return instance;
-    }
+    internal IteratorInstance ConstructValueIterator(JsSet set) => Construct(set, KeyedCollectionIteratorKind.Key);
 
-    /// <summary>
-    /// The closure of https://tc39.es/ecma262/#sec-createsetiterator, which walks [[SetData]] by index
-    /// and re-reads its length after every yield. <see cref="KeyedCollectionCursor"/> is that index:
-    /// deleted entries are tombstones, so a mutation between two steps cannot move the resume point.
-    /// </summary>
-    private sealed class SetIterator : IteratorInstance
-    {
-        private readonly KeyedCollectionData _data;
-        private readonly bool _keyAndValue;
-        private KeyedCollectionCursor _cursor;
-        private bool _done;
-
-        public SetIterator(Engine engine, JsSet set, bool keyAndValue) : base(engine, IteratorBrand.Set)
-        {
-            _prototype = engine.Realm.Intrinsics.SetIteratorPrototype;
-            _data = set._data;
-            _keyAndValue = keyAndValue;
-        }
-
-        public override bool TryIteratorStep(out ObjectInstance nextItem)
-        {
-            if (!_done)
-            {
-                var slot = _data.Next(ref _cursor);
-                if (slot >= 0)
-                {
-                    var value = _data.KeyAt(slot)!;
-                    nextItem = _keyAndValue
-                        ? IteratorResult.CreateKeyValueIteratorPosition(_engine, value, value)
-                        : IteratorResult.CreateValueIteratorPosition(_engine, value);
-                    return true;
-                }
-
-                _done = true;
-            }
-
-            nextItem = IteratorResult.CreateKeyValueIteratorPosition(_engine);
-            return false;
-        }
-    }
+    private KeyedCollectionIterator Construct(JsSet set, KeyedCollectionIteratorKind kind)
+        => new(_engine, set._data, kind, prototype: this, IteratorBrand.Set);
 }

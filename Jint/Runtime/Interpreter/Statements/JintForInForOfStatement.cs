@@ -654,9 +654,9 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
                 }
                 else
                 {
-                    // Sync iteration; TryStepValue skips the per-step IteratorResult for
-                    // iterators that can (for-in keys) and is the same TryIteratorStep +
-                    // Get(value) sequence for everything else.
+                    // Sync iteration; TryStepValue skips the per-step IteratorResult for iterators that
+                    // can (for-in keys, the values of an array, and every step over a Map, a Set, a string
+                    // or a typed array) and is the same TryIteratorStep + Get(value) sequence for the rest.
                     if (!iteratorRecord.TryStepValue(out var steppedValue))
                     {
                         // step 8.e: "If done is true, return iterationResult" — no close. An

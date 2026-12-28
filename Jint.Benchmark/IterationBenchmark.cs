@@ -4,9 +4,10 @@ using Jint.Native;
 namespace Jint.Benchmark;
 
 /// <summary>
-/// Exercises the iterator-result hot path (for-of, spread, destructuring, Map/Set iteration). Each step of a
-/// native iterator builds an IteratorResult; the value/done are read via Get(). Used to measure the inline
-/// value/done storage that avoids two PropertyDescriptor allocations per step.
+/// Exercises the native iterator step (for-of, spread, destructuring, Map/Set/string iteration). A step hands
+/// its value to the consumer directly (IteratorInstance.TryStepValue), so it builds no IteratorResult. An entry
+/// step of a Map builds its pair. Only a call of <c>next</c> builds the IteratorResult that it answers, which
+/// <see cref="MapEntriesNext"/> measures.
 ///
 /// <para>The rows over 1,000 elements measure the iteration alone: each has one warm engine, and the
 /// collection is built with it. <see cref="MapIteration"/> also measures a new engine and the filling of its
@@ -27,6 +28,9 @@ public class IterationBenchmark
     private IsolatedScript _stringIteration;
     private IsolatedScript _mapEntriesDestructure;
     private IsolatedScript _mapValuesIteration;
+    private IsolatedScript _mapEntriesNext;
+    private IsolatedScript _typedArrayIteration;
+    private IsolatedScript _setDestructure;
 
     public IterationBenchmark()
     {
@@ -44,7 +48,7 @@ public class IterationBenchmark
     }
 
     /// <summary>
-    /// Builds the row's engine with <paramref name="fixture"/>, and warms it with one <c>for-of</c> loop that
+    /// Builds the row's engine with <paramref name="fixture"/>, and warms it with one loop that
     /// must leave <paramref name="expected"/> in <c>s</c>.
     /// </summary>
     private static IsolatedScript WarmLoop(string fixture, string head, string body, int expected) => IsolatedScript.Warm(
@@ -62,10 +66,12 @@ public class IterationBenchmark
     public void Setup()
     {
         const string MapFixture = "var map = new Map(); for (var i = 0; i < 1000; i++) { map.set(i, i); }";
+        const string SetFixture = "var set = new Set(); for (var i = 0; i < 1000; i++) { set.add(i); }";
 
-        _setIteration = WarmLoop(
-            "var set = new Set(); for (var i = 0; i < 1000; i++) { set.add(i); }",
-            "const x of set", "s += x;", expected: 499500);
+        _setIteration = WarmLoop(SetFixture, "const x of set", "s += x;", expected: 499500);
+
+        // 1,000 patterns of two elements each, which leave the rest of the set alone.
+        _setDestructure = WarmLoop(SetFixture, "var i = 0; i < 1000; i++", "const [a, b] = set; s += a + b;", expected: 1000);
 
         _stringIteration = WarmLoop(
             "var text = 'abcdefghij'.repeat(100);",
@@ -73,6 +79,13 @@ public class IterationBenchmark
 
         _mapEntriesDestructure = WarmLoop(MapFixture, "const [k, v] of map", "s += v;", expected: 499500);
         _mapValuesIteration = WarmLoop(MapFixture, "const v of map.values()", "s += v;", expected: 499500);
+        _mapEntriesNext = WarmLoop(
+            MapFixture,
+            "let it = map.entries(), step = it.next(); !step.done; step = it.next()", "s += step.value[1];", expected: 499500);
+
+        _typedArrayIteration = WarmLoop(
+            "var typed = new Int32Array(1000); for (var i = 0; i < 1000; i++) { typed[i] = i; }",
+            "const x of typed", "s += x;", expected: 499500);
     }
 
     [Benchmark]
@@ -98,4 +111,13 @@ public class IterationBenchmark
 
     [Benchmark]
     public JsValue MapValuesIteration() => _mapValuesIteration.Run();
+
+    [Benchmark]
+    public JsValue MapEntriesNext() => _mapEntriesNext.Run();
+
+    [Benchmark]
+    public JsValue TypedArrayIteration() => _typedArrayIteration.Run();
+
+    [Benchmark]
+    public JsValue SetDestructure() => _setDestructure.Run();
 }

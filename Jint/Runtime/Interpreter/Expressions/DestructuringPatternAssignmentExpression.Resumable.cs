@@ -526,16 +526,14 @@ internal sealed partial class DestructuringPatternAssignmentExpression
                 engine.Constraints.Check();
             }
 
-            JsValue value;
+            JsValue? value;
             try
             {
-                if (!iterator.TryIteratorStep(out var item))
+                if (!iterator.TryStepValue(out value))
                 {
                     done = true;
                     break;
                 }
-
-                value = item.Get(CommonProperties.Value);
             }
             catch
             {
