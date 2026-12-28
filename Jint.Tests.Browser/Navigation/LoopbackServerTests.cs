@@ -1,3 +1,5 @@
+using System.Net.Http;
+
 namespace Jint.Tests.Browser.Navigation;
 
 /// <summary>
@@ -24,5 +26,29 @@ public sealed class LoopbackServerTests
         var again = server.Dispose;
 
         again.Should().NotThrow();
+    }
+
+    /// <summary>A held response sends its headers at once, and the rest of its body when the test releases it.</summary>
+    [Test]
+    public async Task AHeldResponseSendsTheRestOfItsBodyWhenItIsReleased()
+    {
+        using var server = new LoopbackServer();
+        var hold = new ResponseHold();
+        server.Map("/held", _ => LoopbackResponse.Text("now, later").HeldBy(hold, sent: 3));
+
+        using var client = new HttpClient { Timeout = TestBudgets.WedgeCeiling };
+        using var response = await client.GetAsync(server.Url("/held"), HttpCompletionOption.ResponseHeadersRead);
+        using var body = new StreamReader(await response.Content.ReadAsStreamAsync());
+
+        var start = new char[3];
+        await body.ReadBlockAsync(start).AsTask().WaitAsync(TestBudgets.WedgeCeiling);
+        new string(start).Should().Be("now");
+
+        await hold.Reached.WaitAsync(TestBudgets.WedgeCeiling);
+        var rest = body.ReadToEndAsync();
+        rest.IsCompleted.Should().BeFalse("the test has not released the response yet");
+
+        hold.Release();
+        (await rest.WaitAsync(TestBudgets.WedgeCeiling)).Should().Be(", later");
     }
 }
