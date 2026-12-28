@@ -376,6 +376,10 @@ internal sealed class HoistingScope
 
             var effectiveLexicalNames = currentScopeLexicalNames ?? enclosingLexicalNames;
 
+            // The functions of this block join the names for the scopes inside it only: a block may declare one
+            // function twice, and then each of the two declarations is copied to the variable.
+            var nestedLexicalNames = effectiveLexicalNames;
+
             // https://tc39.es/ecma262/#sec-module-semantics-static-semantics-lexicallyscopeddeclarations
             // Only a direct child of the module, or an export wrapping one, is a module item; a top-level block or `for` head is not.
             // Outside a module the module-item question cannot arise, so the root test is the whole answer.
@@ -457,15 +461,13 @@ internal sealed class HoistingScope
                                 // are not nested scopes and should not block each other.
                                 if (node.Type is not NodeType.IfStatement)
                                 {
-                                    if (effectiveLexicalNames is null)
+                                    if (ReferenceEquals(nestedLexicalNames, effectiveLexicalNames))
                                     {
-                                        effectiveLexicalNames = new HashSet<string>(StringComparer.Ordinal);
+                                        nestedLexicalNames = null;
+                                        EnsureSet(ref nestedLexicalNames, effectiveLexicalNames);
                                     }
-                                    else if (ReferenceEquals(effectiveLexicalNames, enclosingLexicalNames))
-                                    {
-                                        effectiveLexicalNames = new HashSet<string>(enclosingLexicalNames, StringComparer.Ordinal);
-                                    }
-                                    effectiveLexicalNames.Add(fnName);
+
+                                    nestedLexicalNames!.Add(fnName);
                                 }
                             }
                         }
@@ -519,11 +521,11 @@ internal sealed class HoistingScope
                 // above can see through it (labels nest, so an already-set host wins).
                 if (childType == NodeType.LabeledStatement)
                 {
-                    Visit(childNode, node, childNesting, effectiveLexicalNames, labelHost ?? node, labelHost is not null ? labelHostParent : parent);
+                    Visit(childNode, node, childNesting, nestedLexicalNames, labelHost ?? node, labelHost is not null ? labelHostParent : parent);
                 }
                 else
                 {
-                    Visit(childNode, node, childNesting, effectiveLexicalNames);
+                    Visit(childNode, node, childNesting, nestedLexicalNames);
                 }
             }
 

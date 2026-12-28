@@ -64,7 +64,7 @@ internal sealed class JintFunctionDeclarationStatement : JintStatement<FunctionD
 
         var varEnv = executionContext.VariableEnvironment;
         var blockEnv = executionContext.LexicalEnvironment;
-        if (ReferenceEquals(varEnv, blockEnv) || !IsAliasEligible(engine, in executionContext, _statement, _name, varEnv, blockEnv))
+        if (ReferenceEquals(varEnv, blockEnv) || !IsAliasEligible(engine, in executionContext, _statement))
         {
             return;
         }
@@ -75,81 +75,19 @@ internal sealed class JintFunctionDeclarationStatement : JintStatement<FunctionD
     }
 
     /// <summary>
-    /// Whether the instantiation that preceded this evaluation decided the alias was creatable. The
-    /// three arms mirror the three amendments: function code, script/global-eval code, and a sloppy
-    /// direct eval inside a function. Shared with the declaration that is the body of an <c>if</c> statement
-    /// (<see cref="JintIfStatement"/>), for which <paramref name="blockEnv"/> is the implicit block's environment.
+    /// Whether the instantiation of the running code decided that <paramref name="declaration"/> is copied to a
+    /// variable. The answer belongs to the declaration and not to its name: functions of one name in blocks of
+    /// different depth can differ. It also stays the same while the code runs. A variable that was deleted before the
+    /// function is evaluated comes back with the copy
+    /// (<see href="https://tc39.es/ecma262/#sec-object-environment-records-setmutablebinding-n-v-s"/>). Shared with the
+    /// declaration that is the body of an <c>if</c> statement (<see cref="JintIfStatement"/>).
     /// </summary>
-    internal static bool IsAliasEligible(
-        Engine engine,
-        in ExecutionContext executionContext,
-        FunctionDeclaration declaration,
-        Key name,
-        Environment varEnv,
-        Environment blockEnv)
+    internal static bool IsAliasEligible(Engine engine, in ExecutionContext executionContext, FunctionDeclaration declaration)
     {
-        if (executionContext.Function is { _functionDefinition: { } funcDef })
-        {
-            // FunctionDeclarationInstantiation settled this once per declaration node. Keying on the
-            // node rather than the name matters: same-named declarations at different block levels
-            // are not interchangeable.
-            return funcDef.Initialize().AnnexBFunctionDeclarations?.Contains(declaration) == true;
-        }
+        var copied = executionContext.Function is { _functionDefinition: { } definition }
+            ? definition.Initialize().AnnexBFunctionDeclarations
+            : engine._annexBFunctionDeclarations;
 
-        if (varEnv is GlobalEnvironment globalEnv)
-        {
-            // Script or global-scope eval: Global/EvalDeclarationInstantiation created the global var
-            // binding exactly when the name was definable and not lexically declared.
-            return !globalEnv.HasLexicalDeclaration(name) && globalEnv.HasOwnBinding(name);
-        }
-
-        // Sloppy direct eval inside a function. Two conditions, and only the engine has both.
-        //
-        // The static one - "replacing the FunctionDeclaration with a VariableStatement ... would not
-        // produce any Early Errors for body" - is what excludes, say, a declaration under a
-        // DESTRUCTURED catch parameter of the same name, which B.3.4's exemption does not cover. It is
-        // decided once for the eval body by HoistingScope, and reaches here through the engine because
-        // a block statement has no other route back to the eval that is running it.
-        var candidates = engine._evalAnnexBFunctions;
-        if (candidates is null)
-        {
-            return false;
-        }
-
-        var eligible = false;
-        for (var i = 0; i < candidates.Count; i++)
-        {
-            if (ReferenceEquals(candidates[i], declaration))
-            {
-                eligible = true;
-                break;
-            }
-        }
-
-        if (!eligible)
-        {
-            return false;
-        }
-
-        // The dynamic one is EvalDeclarationInstantiation's bindingExists walk: an environment between
-        // the eval's own and the variable environment that already binds the name blocks the alias.
-        // Object environment records (a `with` scope) and catch environments are skipped, per the same
-        // amendment and B.3.4. Note this is deliberately NOT a test for the binding EDI may itself have
-        // created in varEnv: eval-introduced var bindings are deletable, and `delete f` before the
-        // block runs must not turn the alias off.
-        for (var env = blockEnv._outerEnv; env is not null && !ReferenceEquals(env, varEnv); env = env._outerEnv)
-        {
-            if (env is ObjectEnvironment or DeclarativeEnvironment { _catchEnvironment: true })
-            {
-                continue;
-            }
-
-            if (env.HasBinding(name))
-            {
-                return false;
-            }
-        }
-
-        return true;
+        return copied is not null && copied.Contains(declaration);
     }
 }

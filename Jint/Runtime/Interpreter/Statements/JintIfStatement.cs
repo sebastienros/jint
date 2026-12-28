@@ -131,7 +131,7 @@ internal sealed class JintIfStatement : JintStatement<IfStatement>
             blockEnv.InitializeBinding(fn, fo, DisposeHint.Normal);
 
             // Copy to var scope if AnnexB-eligible
-            if (JintFunctionDeclarationStatement.IsAliasEligible(engine, in executionContext, funcDecl, fn, varEnv, blockEnv))
+            if (JintFunctionDeclarationStatement.IsAliasEligible(engine, in executionContext, funcDecl))
             {
                 varEnv.SetMutableBinding(fn, fo, strict: false);
             }

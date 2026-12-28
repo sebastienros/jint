@@ -102,27 +102,6 @@ internal sealed class GlobalEnvironment : Environment
         return _global._prototype?.HasProperty(name) == true;
     }
 
-    /// <summary>
-    /// The AnnexB block-function copy check re-derives "GlobalDeclarationInstantiation created a
-    /// global var binding for F" (https://tc39.es/ecma262/#sec-web-compat-globaldeclarationinstantiation),
-    /// which is an own-property fact; <see cref="HasBinding(Key)"/> is spec-shaped and also sees
-    /// names inherited from the global's prototype, which must not trigger the copy.
-    /// </summary>
-    internal bool HasOwnBinding(Key name)
-    {
-        if (_declarativeRecord.HasBinding(name))
-        {
-            return true;
-        }
-
-        if (_globalObject is not null)
-        {
-            return _globalObject.HasOwnProperty(name);
-        }
-
-        return _global.HasOwnProperty(JsString.Create(name.Name));
-    }
-
     internal override bool TryGetBinding(BindingName name, bool strict, [NotNullWhen(true)] out JsValue? value)
     {
         if (_declarativeRecord._dictionary is not null && _declarativeRecord.TryGetBinding(name, strict, out value))

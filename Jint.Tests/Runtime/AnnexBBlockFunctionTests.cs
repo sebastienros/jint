@@ -230,4 +230,107 @@ public class AnnexBBlockFunctionTests
         engine.Evaluate("(function(){ { function* f(){} } return typeof f; })()").AsString().Should().Be("undefined");
         engine.Evaluate("(function(){ { async function f(){} } return typeof f; })()").AsString().Should().Be("undefined");
     }
+
+    /// <summary>
+    /// GlobalDeclarationInstantiation and EvalDeclarationInstantiation decide which functions are copied before the code
+    /// runs. The copy then puts back a variable that the code has deleted, as SetMutableBinding of an object environment
+    /// does (https://tc39.es/ecma262/#sec-object-environment-records-setmutablebinding-n-v-s). Node 26 gives the same values.
+    /// </summary>
+    [TestCase("(0, eval)('delete f; { function f() {} } typeof f')", "function", TestName = "{m}(block, indirect eval)")]
+    [TestCase("(0, eval)('delete f; if (true) function f() {} typeof f')", "function", TestName = "{m}(if, indirect eval)")]
+    [TestCase("eval('delete f; { function f() {} } typeof f')", "function", TestName = "{m}(block, direct eval)")]
+    [TestCase("eval('delete f; if (true) function f() {} typeof f')", "function", TestName = "{m}(if, direct eval)")]
+    [TestCase("eval('delete f; switch (1) { case 1: function f() {} } typeof f')", "function", TestName = "{m}(case clause)")]
+    [TestCase("eval('{ function f() {} } typeof f')", "function", TestName = "{m}(block, nothing deleted)")]
+    [TestCase("eval('if (true) function f() {} typeof f')", "function", TestName = "{m}(if, nothing deleted)")]
+    [TestCase("globalThis.f = 1; eval('delete f; { function f() {} } typeof f')", "function", TestName = "{m}(a property that was there before)")]
+    [TestCase("eval('delete f; { function f() {} }'); JSON.stringify(Object.getOwnPropertyDescriptor(globalThis, 'f'))", """{"writable":true,"enumerable":true,"configurable":true}""", TestName = "{m}(the attributes)")]
+    [TestCase("var out = []; for (var i = 0; i < 4; i++) { (0, eval)('delete f; out.push(typeof f); { function f() {} } out.push(typeof f);'); } out.join()", "undefined,function,undefined,function,undefined,function,undefined,function", TestName = "{m}(one source several times)")]
+    [TestCase("var out = []; eval('for (var i = 0; i < 2; i++) { delete f; out.push(typeof f); { function f() {} } out.push(typeof f); }'); out.join()", "undefined,function,undefined,function", TestName = "{m}(in a loop)")]
+    [TestCase("eval(\"delete g; eval('{ function f() {} }'); { function g() {} } typeof f + typeof g\")", "functionfunction", TestName = "{m}(after a nested eval)")]
+    [TestCase("var seen = []; Object.defineProperty(Object.prototype, 'f', { configurable: true, get() {}, set(v) { seen.push(typeof v); } }); eval('delete f; { function f() {} }'); seen.join() + ',' + Object.hasOwn(globalThis, 'f')", "function,false", TestName = "{m}(an inherited setter takes the function)")]
+    [TestCase("eval('delete f; Object.preventExtensions(globalThis); { function f() {} }'); String('f' in globalThis)", "false", TestName = "{m}(but not on a global object that takes no properties)")]
+    public void TheCopyPutsBackAGlobalVariableThatWasDeleted(string script, string expected)
+    {
+        EvaluateBothWays(script).Should().Be(expected);
+    }
+
+    [TestCase("delete f; { function f() {} } typeof f", TestName = "{m}(block)")]
+    [TestCase("delete f; if (true) function f() {} typeof f", TestName = "{m}(if)")]
+    public void TheCopyPutsBackAGlobalPropertyThatAScriptDeleted(string script)
+    {
+        var engine = new Engine();
+        var prepared = Engine.PrepareScript(script);
+        for (var round = 0; round < 3; round++)
+        {
+            engine.SetValue("f", 1);
+            engine.Evaluate(prepared).AsString().Should().Be("function", $"round {round}");
+        }
+    }
+
+    /// <summary>
+    /// The other side of the same decision: a function whose place no variable statement could take, or that eval code
+    /// declares under a scope with its name, is not copied, although a global variable of that name exists.
+    /// </summary>
+    [TestCase("var f = 'v'; { let f = 1; { function f() {} } } typeof f", "string", TestName = "{m}(under a let)")]
+    [TestCase("var f = 'v'; { let f = 1; if (true) function f() {} } typeof f", "string", TestName = "{m}(if, under a let)")]
+    [TestCase("var f = 'v'; try { throw { f: 1 }; } catch ({ f }) { { function f() {} } } typeof f", "string", TestName = "{m}(under a destructured catch parameter)")]
+    [TestCase("var f = 'v'; try { throw 1; } catch (f) { { function f() {} } } typeof f", "function", TestName = "{m}(a simple catch parameter does not count)")]
+    [TestCase("var f = 'v'; eval('{ let f = 1; { function f() {} } }'); typeof f", "string", TestName = "{m}(under a let of the eval code)")]
+    [TestCase("var f = 'v'; eval('let f = 1; { function f() {} }'); typeof f", "string", TestName = "{m}(under a top-level let of the eval code)")]
+    [TestCase("eval('let f = 1; { function f() {} }'); String('f' in globalThis)", "false", TestName = "{m}(and no variable is created)")]
+    [TestCase("var f = 'v'; { let f = 1; eval('{ function f() {} }'); } typeof f", "string", TestName = "{m}(eval under a let)")]
+    [TestCase("var f = 'v'; { let f = 1; eval('if (true) function f() {}'); } typeof f", "string", TestName = "{m}(if in eval, under a let)")]
+    [TestCase("{ let f = 1; eval('{ function f() {} }'); } String('f' in globalThis)", "false", TestName = "{m}(eval under a let creates no variable)")]
+    [TestCase("(function () { { let f = 1; eval('{ function f() {} }'); } try { return f; } catch (e) { return e.name; } })()", "ReferenceError", TestName = "{m}(eval under a let in a function creates no variable)")]
+    [TestCase("var f = 'v'; { let f = 1; (0, eval)('{ function f() {} }'); } typeof f", "function", TestName = "{m}(an indirect eval does not see the let)")]
+    [TestCase("var f = 'v'; try { throw 1; } catch (f) { eval('{ function f() {} }'); } typeof f", "function", TestName = "{m}(eval in a catch clause)")]
+    [TestCase("with ({ f: 1 }) { eval('{ function f() {} }'); } typeof f", "function", TestName = "{m}(eval in a with)")]
+    public void AFunctionThatIsNoVariableDoesNotOverwriteTheGlobalOne(string script, string expected)
+    {
+        EvaluateBothWays(script).Should().Be(expected);
+    }
+
+    /// <summary>
+    /// The outer block declares the name lexically, so the inner function could not be a variable statement either. V8
+    /// copies it all the same and answers 2.
+    /// </summary>
+    [TestCase("{ function f() { return 1; } { function f() { return 2; } } } String(f())", TestName = "{m}(script)")]
+    [TestCase("eval('{ function f() { return 1; } { function f() { return 2; } } } String(f())')", TestName = "{m}(eval)")]
+    [TestCase("(function () { { function f() { return 1; } { function f() { return 2; } } } return String(f()); })()", TestName = "{m}(function)")]
+    public void AFunctionInABlockOfAFunctionOfItsNameIsNotCopied(string script)
+    {
+        EvaluateBothWays(script).Should().Be("1");
+    }
+
+    [TestCase("{ function f() {} f = 5; function f() {} } typeof f", TestName = "{m}(script)")]
+    [TestCase("eval('{ function f() {} f = 5; function f() {} } typeof f')", TestName = "{m}(eval)")]
+    [TestCase("(function () { { function f() {} f = 5; function f() {} } return typeof f; })()", TestName = "{m}(function)")]
+    [TestCase("(function () { return eval('{ function f() {} f = 5; function f() {} } typeof f'); })()", TestName = "{m}(eval in a function)")]
+    public void EachOfTwoDeclarationsInOneBlockIsCopied(string script)
+    {
+        // Two functions of one name are allowed in a sloppy block. The second one copies what the block has by then.
+        EvaluateBothWays(script).Should().Be("number");
+    }
+
+    [Test]
+    public void TheDecisionBelongsToTheCodeThatRuns()
+    {
+        var engine = new Engine();
+        engine.SetValue("nested", new Action(() => engine.Execute("{ function inner() {} }")));
+
+        // What a host callback, a nested eval or a shadow realm runs in between has its own functions.
+        engine.Evaluate("nested(); { function f() {} } typeof f + typeof inner").AsString().Should().Be("functionfunction");
+        engine.Evaluate("eval('{ function g() {} }'); { function h() {} } typeof g + typeof h").AsString().Should().Be("functionfunction");
+        engine.Evaluate("var r = new ShadowRealm().evaluate('delete i; { function i() {} } typeof i'); { function j() {} } r + typeof j + typeof i")
+            .AsString().Should().Be("functionfunctionundefined");
+        engine.Evaluate("try { eval('{ function k() {} } throw 1'); } catch {} { function l() {} } typeof k + typeof l").AsString().Should().Be("functionfunction");
+    }
+
+    private static string EvaluateBothWays(string script)
+    {
+        var fromSource = new Engine().Evaluate(script).AsString();
+        new Engine().Evaluate(Engine.PrepareScript(script)).AsString().Should().Be(fromSource);
+        return fromSource;
+    }
 }
