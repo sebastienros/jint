@@ -293,6 +293,7 @@ public class HostInterruptionStackTests
         Shape.Of("setter of a converted object", "host.Take({ Run: once(() => descend(n - 1)) });"),
         Shape.Of("constructor of a converted object", "whenCreated(once(() => descend(n - 1))); host.Take({ });"),
         Shape.Of("constructor of a struct", "whenCreated(once(() => descend(n - 1))); new Value();"),
+        Shape.Of("constructor of a struct that is made from an object", "whenCreated(once(() => descend(n - 1))); host.Place({ });"),
         Shape.Of("length of a collection", "counted(once(() => descend(n - 1))).length;"),
         Shape.Of("dictionary, get", "entries('TryGetValue', once(() => descend(n - 1))).x;"),
         Shape.Of("dictionary, has", "'x' in entries('ContainsKey', once(() => descend(n - 1)));"),
@@ -512,6 +513,7 @@ public class HostInterruptionStackTests
         public void Generic<T>(T _, Action x) => x();
         public static void RunStatic(Action x) => x();
         public void Take(Converted _) { }
+        public void Place(Spot _) { }
 
         public static int operator +(Host left, Host _) => left.Value;
     }
@@ -535,6 +537,14 @@ public class HostInterruptionStackTests
     public readonly struct Value
     {
         public Value() => Converted.Created?.Invoke();
+    }
+
+    /// <summary>The engine makes one from an object of the script, because it has a member to set.</summary>
+    public struct Spot
+    {
+        public Spot() => Converted.Created?.Invoke();
+
+        public int X { get; set; }
     }
 
     /// <summary>The engine asks an <see cref="ICollection"/> itself, and one that is only generic through reflection.</summary>

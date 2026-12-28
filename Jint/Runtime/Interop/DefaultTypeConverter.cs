@@ -435,23 +435,20 @@ public class DefaultTypeConverter : ClrTypeConverter
         }
 
         var typeDescriptor = TypeDescriptor.Get(valueType);
-        if (typeDescriptor.IsStringKeyedGenericDictionary && !IsNumberBoolCharOrEnum(type))
+        if (typeDescriptor.IsStringKeyedGenericDictionary && !TypeDescriptor.IsStructWithoutPlaceForAnEntry(type))
         {
-            // public empty constructor required
-            var constructors = type.GetConstructors();
-            // value types
-            if (type.IsValueType && constructors.Length > 0)
+            object obj;
+            if (type.IsValueType)
             {
-                problemMessage = $"No valid constructors found for {type}";
-                return false;
+                // A struct always has its default, also beside the constructors with parameters that it declares.
+                obj = HostException.CreateStruct(_engine, type);
             }
-
-            var constructorParameters = Array.Empty<object>();
-
-            // reference types - return null if no valid constructor is found
-            ConstructorInfo? constructor = null;
-            if (!type.IsValueType)
+            else
             {
+                // a class needs a constructor that can be called without arguments
+                var constructors = type.GetConstructors();
+                var constructorParameters = Array.Empty<object>();
+                ConstructorInfo? constructor = null;
                 foreach (var candidate in constructors)
                 {
                     if (candidate.GetParameters().Length == 0 && candidate.IsPublic)
@@ -480,20 +477,8 @@ public class DefaultTypeConverter : ClrTypeConverter
                     problemMessage = $"No valid constructors found for type {type}";
                     return false;
                 }
-            }
 
-            object obj;
-            try
-            {
-                // a value type that gets here has no constructor, so no code of the host runs for it
-                obj = constructor is null
-                    ? Activator.CreateInstance(type)!
-                    : HostException.Invoke(_engine, constructor, target: null, constructorParameters)!;
-            }
-            catch (TargetInvocationException exception)
-            {
-                HostException.EndCall(_engine, exception);
-                return false;
+                obj = HostException.Create(_engine, constructor, constructorParameters);
             }
 
             // Check if the target type is also a string-keyed dictionary (e.g. Dictionary<string, object>).
@@ -618,8 +603,10 @@ public class DefaultTypeConverter : ClrTypeConverter
         // A probe (overload scoring asks TryConvert of every candidate it has no rule for, #4337) must not pay a
         // first-chance exception for a conversion Convert.ChangeType is certain to refuse, so take the very path the
         // catch below takes, minus the throw. A caller that asked for the exception to propagate still gets it from
-        // ChangeType itself.
-        if (!propagateException && InteropHelper.ChangeTypeMustFail(value, type, formatProvider))
+        // ChangeType itself, but not for an object: ChangeType would only say that it is not convertible, and the host
+        // should read which type refused it.
+        var refusesObject = typeDescriptor.IsStringKeyedGenericDictionary;
+        if ((refusesObject || !propagateException) && InteropHelper.ChangeTypeMustFail(value, type, formatProvider))
         {
             if (TryCastWithOperators(_engine, value, type, valueType, out var cast))
             {
@@ -627,7 +614,10 @@ public class DefaultTypeConverter : ClrTypeConverter
                 return true;
             }
 
-            problemMessage = "Convert.ChangeType cannot convert the value to the target type.";
+            // a probe asks for no reason
+            problemMessage = refusesObject && propagateException
+                ? $"An object cannot be converted to {type}, {WhyNoEntryFits(type)}"
+                : "Convert.ChangeType cannot convert the value to the target type.";
             return false;
         }
 
@@ -658,20 +648,16 @@ public class DefaultTypeConverter : ClrTypeConverter
         return false;
     }
 
-    /// <summary>
-    /// Whether the type is a single value with no members to set. Building one from the entries of an object would give
-    /// its default for every object.
-    /// </summary>
-    private static bool IsNumberBoolCharOrEnum(Type type)
+    private static string WhyNoEntryFits(Type type)
     {
-#if SUPPORTS_HALF
-        if (type == typeof(Half))
+        if (type.IsByRefLike)
         {
-            return true;
+            return "which is a ref struct and cannot be boxed";
         }
-#endif
 
-        return type.IsPrimitive || type.IsEnum || type == typeof(decimal);
+        return TypeDescriptor.IsValueTuple(type)
+            ? "a tuple, whose elements have no names at run time"
+            : "which has no member to set";
     }
 
     private static bool EnumTryParse(Type enumType, string? value, [NotNullWhen(true)] out object? result)

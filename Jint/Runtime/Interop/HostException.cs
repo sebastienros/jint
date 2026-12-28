@@ -76,6 +76,33 @@ internal static class HostException
         => InvokeCore(engine, method, target, arguments);
 
     /// <summary>
+    /// The object that a constructor of the host makes. What the constructor throws ends the call, see <see cref="EndCall"/>.
+    /// </summary>
+    internal static object Create(Engine engine, ConstructorInfo constructor, object?[] arguments)
+    {
+        try
+        {
+            return Invoke(engine, constructor, target: null, arguments)!;
+        }
+        catch (TargetInvocationException exception)
+        {
+            EndCall(engine, exception);
+            return null!;
+        }
+    }
+
+    /// <summary>
+    /// The value of a struct that is made without arguments: from its own constructor without parameters, which is code of
+    /// the host, or else its default.
+    /// </summary>
+    internal static object CreateStruct(
+        Engine engine,
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] Type type)
+        => type.GetConstructor([]) is { } constructor
+            ? Create(engine, constructor, [])
+            : Activator.CreateInstance(type)!;
+
+    /// <summary>
     /// <see cref="Invoke"/> for a member of a dictionary or a collection, with the filter
     /// <see cref="NeedsWrapper(Exception)"/>.
     /// </summary>
