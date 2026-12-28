@@ -21,12 +21,12 @@ internal sealed class AggregateErrorConstructor : Constructor
         : base(engine, realm, _name)
     {
         _prototype = errorConstructor;
-        PrototypeObject = new AggregateErrorPrototype(engine, realm, this, errorConstructor.PrototypeObject);
+        PrototypeObject = new NativeErrorPrototype(engine, realm, this, errorConstructor.PrototypeObject, _name);
         _length = new PropertyDescriptor(JsNumber.PositiveTwo, PropertyFlag.Configurable);
         _prototypeDescriptor = new PropertyDescriptor(PrototypeObject, PropertyFlag.AllForbidden);
     }
 
-    private AggregateErrorPrototype PrototypeObject { get; }
+    private NativeErrorPrototype PrototypeObject { get; }
 
     protected internal override JsValue Call(JsValue thisObject, JsCallArguments arguments)
     {
