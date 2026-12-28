@@ -81,33 +81,17 @@ internal sealed partial class MapIteratorPrototype : IteratorPrototype
 
         public override bool TryIteratorStep(out ObjectInstance nextItem)
         {
-            if (!TryAdvance(out var slot))
-            {
-                nextItem = IteratorResult.CreateKeyValueIteratorPosition(_engine);
-                return false;
-            }
-
-            nextItem = _kind switch
-            {
-                MapIteratorKind.Key => IteratorResult.CreateValueIteratorPosition(_engine, _data.KeyAt(slot)!),
-                MapIteratorKind.Value => IteratorResult.CreateValueIteratorPosition(_engine, _data.ValueAt(slot)),
-                _ => IteratorResult.CreateKeyValueIteratorPosition(_engine, _data.KeyAt(slot)!, _data.ValueAt(slot)),
-            };
-            return true;
+            var stepped = TryStepValue(out var value);
+            nextItem = IteratorResult.CreateValueIteratorPosition(_engine, value, JsBoolean.Create(!stepped));
+            return stepped;
         }
 
         /// <summary>
-        /// %MapIteratorPrototype%.next (https://tc39.es/ecma262/#sec-%mapiteratorprototype%.next) for a consumer that
-        /// takes the value and never sees the result object: the step of <see cref="TryIteratorStep"/> without it. An
-        /// entry step keeps the wrapping path.
+        /// %MapIteratorPrototype%.next (https://tc39.es/ecma262/#sec-%mapiteratorprototype%.next), without the result
+        /// object that only a caller of <c>next</c> sees.
         /// </summary>
         internal override bool TryStepValue([NotNullWhen(true)] out JsValue? value)
         {
-            if (_kind == MapIteratorKind.KeyAndValue)
-            {
-                return base.TryStepValue(out value);
-            }
-
             if (!TryAdvance(out var slot))
             {
                 value = null;
@@ -116,7 +100,12 @@ internal sealed partial class MapIteratorPrototype : IteratorPrototype
 
             // A function of the host can answer a C# null where it owes a value, and a script can store it. No key can be
             // one: the lookup refuses it.
-            value = _kind == MapIteratorKind.Key ? _data.KeyAt(slot)! : _data.ValueAt(slot) ?? Undefined;
+            value = _kind switch
+            {
+                MapIteratorKind.Key => _data.KeyAt(slot)!,
+                MapIteratorKind.Value => _data.ValueAt(slot) ?? Undefined,
+                _ => new JsArray(_engine, [_data.KeyAt(slot)!, _data.ValueAt(slot)]),
+            };
             return true;
         }
     }

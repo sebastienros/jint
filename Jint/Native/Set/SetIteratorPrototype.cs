@@ -57,38 +57,25 @@ internal sealed partial class SetIteratorPrototype : IteratorPrototype
 
         public override bool TryIteratorStep(out ObjectInstance nextItem)
         {
-            if (!TryAdvance(out var slot))
-            {
-                nextItem = IteratorResult.CreateKeyValueIteratorPosition(_engine);
-                return false;
-            }
-
-            var value = _data.KeyAt(slot)!;
-            nextItem = _keyAndValue
-                ? IteratorResult.CreateKeyValueIteratorPosition(_engine, value, value)
-                : IteratorResult.CreateValueIteratorPosition(_engine, value);
-            return true;
+            var stepped = TryStepValue(out var value);
+            nextItem = IteratorResult.CreateValueIteratorPosition(_engine, value, JsBoolean.Create(!stepped));
+            return stepped;
         }
 
         /// <summary>
-        /// %SetIteratorPrototype%.next (https://tc39.es/ecma262/#sec-%setiteratorprototype%.next) for a consumer that
-        /// takes the value and never sees the result object: the step of <see cref="TryIteratorStep"/> without it. An
-        /// entry step keeps the wrapping path.
+        /// %SetIteratorPrototype%.next (https://tc39.es/ecma262/#sec-%setiteratorprototype%.next), without the result
+        /// object that only a caller of <c>next</c> sees.
         /// </summary>
         internal override bool TryStepValue([NotNullWhen(true)] out JsValue? value)
         {
-            if (_keyAndValue)
-            {
-                return base.TryStepValue(out value);
-            }
-
             if (!TryAdvance(out var slot))
             {
                 value = null;
                 return false;
             }
 
-            value = _data.KeyAt(slot)!;
+            var element = _data.KeyAt(slot)!;
+            value = _keyAndValue ? new JsArray(_engine, [element, element]) : element;
             return true;
         }
     }

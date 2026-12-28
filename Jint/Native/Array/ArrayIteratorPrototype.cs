@@ -186,71 +186,46 @@ internal sealed partial class ArrayIteratorPrototype : IteratorPrototype
 
         public override bool TryIteratorStep(out ObjectInstance nextItem)
         {
-            if (!TryClaimIndex(out var index))
-            {
-                nextItem = IteratorResult.CreateKeyValueIteratorPosition(_engine);
-                return false;
-            }
-
-            nextItem = _kind switch
-            {
-                ArrayIteratorType.Key => IteratorResult.CreateValueIteratorPosition(_engine, JsNumber.Create(index)),
-                ArrayIteratorType.Value => IteratorResult.CreateValueIteratorPosition(_engine, GetElement(index)),
-                _ => IteratorResult.CreateKeyValueIteratorPosition(_engine, JsNumber.Create(index), GetElement(index))
-            };
-            return true;
+            var stepped = TryStepValue(out var value);
+            nextItem = IteratorResult.CreateValueIteratorPosition(_engine, value, JsBoolean.Create(!stepped));
+            return stepped;
         }
 
         /// <summary>
-        /// %ArrayIteratorPrototype%.next (https://tc39.es/ecma262/#sec-%arrayiteratorprototype%.next) for a consumer that
-        /// takes the value and never sees the result object: the step of <see cref="TryIteratorStep"/> without it. An
-        /// entry step keeps the wrapping path.
+        /// %ArrayIteratorPrototype%.next (https://tc39.es/ecma262/#sec-%arrayiteratorprototype%.next), without the result
+        /// object that only a caller of <c>next</c> sees.
         /// </summary>
         internal override bool TryStepValue([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out JsValue? value)
         {
-            if (_kind == ArrayIteratorType.KeyAndValue)
-            {
-                return base.TryStepValue(out value);
-            }
-
-            if (!TryClaimIndex(out var index))
-            {
-                value = null;
-                return false;
-            }
-
-            value = _kind == ArrayIteratorType.Key ? JsNumber.Create(index) : GetElement(index);
-            return true;
-        }
-
-        /// <summary>
-        /// Steps 5-11 of https://tc39.es/ecma262/#sec-%arrayiteratorprototype%.next: whether the array still has an index
-        /// to visit, which this step then owns.
-        /// </summary>
-        private bool TryClaimIndex(out ulong index)
-        {
-            // step 6: the index is read before the length, whose getter on an array-like can call next on this
-            // iterator; this step answers the index it read
-            index = _position;
-
             // step 5: once a step has run off the end, [[IteratedArrayLike]] is undefined and a further `next` answers
             // { value: undefined, done: true } first. Nothing here may observe the array after that: no
             // ValidateTypedArray (which would raise a TypeError for a buffer detached in the meantime) and no `length`
             // read on an array-like.
             if (_closed)
             {
+                value = null;
                 return false;
             }
 
-            if (index < GetLength())
+            // step 6: the index is read before the length, whose getter on an array-like can call next on this
+            // iterator; this step answers the index it read
+            var index = _position;
+            if (index >= GetLength())
             {
-                // step 11: stored before the element is read, so a getter that calls next takes the following index
-                _position = index + 1;
-                return true;
+                _closed = true;
+                value = null;
+                return false;
             }
 
-            _closed = true;
-            return false;
+            // step 11: stored before the element is read, so a getter that calls next takes the following index
+            _position = index + 1;
+            value = _kind switch
+            {
+                ArrayIteratorType.Key => JsNumber.Create(index),
+                ArrayIteratorType.Value => GetElement(index),
+                _ => new JsArray(_engine, [JsNumber.Create(index), GetElement(index)])
+            };
+            return true;
         }
 
         private ulong GetLength()

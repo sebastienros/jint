@@ -1,5 +1,6 @@
 #nullable enable
 
+using Jint.Native;
 using Jint.Native.Iterator;
 using Jint.Runtime;
 using Jint.Runtime.Interop;
@@ -450,6 +451,37 @@ public class NativeIteratorStepTests
     public void AStepOfOneValueAllocatesNothing(string source)
     {
         AllocatedPerStep(source, static iterator => iterator.TryStepValue(out _)).Should().Be(0);
+    }
+
+    /// <summary>
+    /// A step that yields an entry allocates the pair the script asked for, and nothing around it.
+    /// </summary>
+    [TestCase("new Set(numbers).entries()")]
+    [TestCase("new Map(numbers.map(x => [x, x])).entries()")]
+    [TestCase("new Uint16Array(numbers).entries()")]
+    [TestCase("Array.prototype.entries.call({ length: numbers.length })")]
+    public void AStepOfAnEntryAllocatesOnlyThePair(string source)
+    {
+        AllocatedPerStep(source, static iterator => iterator.TryStepValue(out _)).Should().Be(PairSize());
+
+        static double PairSize()
+        {
+            const int Pairs = 1000;
+            var engine = new Engine();
+            Build(engine);
+
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            Build(engine);
+            return (double) (GC.GetAllocatedBytesForCurrentThread() - before) / Pairs;
+
+            static void Build(Engine engine)
+            {
+                for (var i = 0; i < Pairs; i++)
+                {
+                    _ = new JsArray(engine, [JsNumber.Create(i), JsNumber.Create(i)]);
+                }
+            }
+        }
     }
 
     /// <summary>

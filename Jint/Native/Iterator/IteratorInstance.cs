@@ -689,14 +689,9 @@ internal abstract partial class IteratorInstance : ObjectInstance
 
         public override bool TryIteratorStep(out ObjectInstance nextItem)
         {
-            if (TryStepValue(out var value))
-            {
-                nextItem = IteratorResult.CreateValueIteratorPosition(_engine, value);
-                return true;
-            }
-
-            nextItem = IteratorResult.CreateKeyValueIteratorPosition(_engine);
-            return false;
+            var stepped = TryStepValue(out var value);
+            nextItem = IteratorResult.CreateValueIteratorPosition(_engine, value, JsBoolean.Create(!stepped));
+            return stepped;
         }
 
         /// <summary>

@@ -4,9 +4,9 @@ using Jint.Native;
 namespace Jint.Benchmark;
 
 /// <summary>
-/// Exercises the native iterator step (for-of, spread, destructuring, Map/Set/string iteration). A step that
-/// yields one value hands it to the consumer directly (IteratorInstance.TryStepValue). An entry step of a Map
-/// builds its pair and an IteratorResult, whose value/done are stored inline and read via Get().
+/// Exercises the native iterator step (for-of, spread, destructuring, Map/Set/string iteration). A step hands
+/// its value to the consumer directly (IteratorInstance.TryStepValue), so it builds no IteratorResult. An entry
+/// step of a Map builds its pair.
 ///
 /// <para>The rows over 1,000 elements measure the iteration alone: each has one warm engine, and the
 /// collection is built with it. <see cref="MapIteration"/> also measures a new engine and the filling of its
