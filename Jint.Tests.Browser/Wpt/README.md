@@ -31,6 +31,7 @@ vendored here yet. Its plugin is [`tools/wpt-scoreboard/`](../../tools/wpt-score
 | `dom/lists/` | 5 | 0 | 189 | 1 |
 | `dom/traversal/` | 13 | 0 | 52 | 0 |
 | `dom/ranges/` | 17 | 0 | 84 | 0 |
+| `html/browsers/the-window-object/named-access-on-the-window-object/` | 14 | 0 | 44 | 4 |
 | `html/dom/` | 15 | 0 | 56,745 | 2 |
 | `html/dom/documents/dom-tree-accessors/` | 14 | 0 | 87 | 3 |
 | `html/infrastructure/common-dom-interfaces/collections/` | 1 | 0 | 41 | 0 |
@@ -48,8 +49,9 @@ vendored here yet. Its plugin is [`tools/wpt-scoreboard/`](../../tools/wpt-score
 | `domxpath/` | 25 | 0 | 100 | 28 |
 | `domparsing/` | 27 | 0 | 405 | 244 |
 | `css/geometry/` | 26 | 0 | 827 | 35 |
+| `webidl/ecmascript-binding/` | 1 | 1 | 15 | 3 |
 | `webidl/ecmascript-binding/legacy-platform-object/` | 4 | 0 | 23 | 0 |
-| **total** | **507** | **15** | **68,507** | **388** |
+| **total** | **522** | **16** | **68,566** | **395** |
 
 *Measured on Windows.* **Documents** are `.html` files in this repository; **Synthesized** are the
 `<name>.any.html` wrappers `WptServerWrappers` manufactures for a suite's `.any.js` files, which are bytes
@@ -348,6 +350,24 @@ standard keeps the upper case, which an editor of it calls a bug: the *Autofill 
 **Three documents of the form suite report nothing.** Each submits a form in or into a child frame, which moves the
 whole page here: the two `form-action-submission*.html` documents, and one test of `form-requestsubmit.html`. What the
 others of that document ask, `Events/FormSubmissionReentrancyTests` asks too.
+
+## What the prototype chain of the window says
+
+`webidl/ecmascript-binding/` has two files directly in it. `global-immutable-prototype.any.js` asks every object from the
+global up to `Object.prototype` whether it takes another prototype, and none does.
+`window-named-properties-object.html` calls each internal method of
+[the object that names the elements](https://webidl.spec.whatwg.org/#named-properties-object), in a frame.
+
+**The three tests that fail there have one subject: a key that is an index.** HTML has `window[0]` on the `WindowProxy`.
+There is none here, so the object below `Window.prototype` answers the frame at an index, which a read through the window
+cannot tell. It is in the *Names of the window* row of [`Dom/divergences.md`](../../Jint.Browser/Dom/divergences.md).
+
+`html/browsers/the-window-object/named-access-on-the-window-object/` asks which element a name of
+the window gives. In two of its tests a script inside a frame sets `window.name`, which is ignored there. Two more expect
+that object to answer an element whose name the window or `Window.prototype` has too, where
+[Web IDL](https://webidl.spec.whatwg.org/#dfn-named-property-visibility) hides it. The engines do the opposite of that
+text: Chrome 162, Firefox 164 and Safari 259 preview pass both tests on wpt.fyi. Only a read of `Window.prototype.x`, or of
+the object below it, can tell the difference.
 
 ## What the DOM corpus says about this browser
 

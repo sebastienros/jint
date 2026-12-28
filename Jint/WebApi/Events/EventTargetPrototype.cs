@@ -38,6 +38,12 @@ internal sealed partial class EventTargetPrototype : Prototype
         _constructor = constructor;
     }
 
+    /// <summary>
+    /// A <c>[Global]</c> interface inherits from <c>EventTarget</c>, so the prototype cannot be replaced:
+    /// https://webidl.spec.whatwg.org/#interface-prototype-object
+    /// </summary>
+    internal override bool SetPrototypeOf(JsValue value) => SetImmutablePrototype(value);
+
     protected override void Initialize()
     {
         CreateProperties_Generated();

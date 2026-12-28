@@ -878,6 +878,8 @@ public class WptTestRunner
         ["console/console-log-symbol.any.js"] = 1,
         ["console/console-namespace-object-class-string.any.js"] = 4,
         ["console/console-tests-historical.any.js"] = 3,
+
+        ["webidl/ecmascript-binding/global-immutable-prototype.any.js"] = 2,
     };
 
     /// <summary>
@@ -1324,6 +1326,12 @@ public class WptTestRunner
         new("fetch/api/basic/request-headers-nonascii.any.js",
             "Non-ascii bytes in request headers", WptDivergence.NeedsPermissiveHeaderTransport),
 
+        // ---- webidl/ ----
+
+        // Only the global of a [Global] interface has a prototype that cannot be replaced, and the global of a plain
+        // engine implements none. The browser lane runs the same file over a window, where it passes.
+        new("webidl/ecmascript-binding/global-immutable-prototype.any.js", "Setting to a different prototype", WptDivergence.NeedsWindowGlobal),
+
         // ---- xhr/ ----
 
         // Six rows of one file, all the same rule: `open(…, false)` then a `responseType` is an
@@ -1589,6 +1597,8 @@ public class WptTestRunner
 
     public static IEnumerable<object[]> ConsoleSuiteFiles() => Cases("console");
 
+    public static IEnumerable<object[]> WebIdlSuiteFiles() => Cases("webidl/ecmascript-binding");
+
     [TestCaseSource(nameof(UrlSuiteFiles))]
     public void RunsTheUrlSuite(string file) => RunSuiteFile(file);
 
@@ -1726,6 +1736,9 @@ public class WptTestRunner
 
     [TestCaseSource(nameof(ConsoleSuiteFiles))]
     public void RunsTheConsoleSuite(string file) => RunSuiteFile(file);
+
+    [TestCaseSource(nameof(WebIdlSuiteFiles))]
+    public void RunsTheWebIdlSuite(string file) => RunSuiteFile(file);
 
     /// <summary>
     /// The inventory check: what is vendored, what is run, and what is deliberately absent must all agree.
