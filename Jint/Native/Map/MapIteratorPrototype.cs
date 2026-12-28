@@ -104,7 +104,7 @@ internal sealed partial class MapIteratorPrototype : IteratorPrototype
             {
                 MapIteratorKind.Key => _data.KeyAt(slot)!,
                 MapIteratorKind.Value => _data.ValueAt(slot) ?? Undefined,
-                _ => new JsArray(_engine, [_data.KeyAt(slot)!, _data.ValueAt(slot)]),
+                _ => new JsArray(_engine, [_data.KeyAt(slot)!, _data.ValueAt(slot) ?? Undefined]),
             };
             return true;
         }

@@ -243,12 +243,13 @@ public class NativeIteratorStepTests
     /// can hold it, and an element of a typed array and a character of a string are never one.
     /// </summary>
     [TestCase("const c = new Map(); c.set(1, hostNull());", "c.values()")]
+    [TestCase("const c = new Map(); setNull(c, 1);", "c.values()")]
+    [TestCase("const c = new Set([hostNull()]);", "c.values()")]
     [TestCase("const c = { length: 1, get 0() { return hostNull(); } };", "Array.prototype.values.call(c)")]
     [TestCase("const c = [,]; Object.defineProperty(Array.prototype, 0, { get: hostNull });", "c.values()")]
     public void ANullOfTheHostIsReadAsUndefined(string setup, string source)
     {
-        var engine = new Engine();
-        engine.SetValue("hostNull", new ClrFunction(engine, "hostNull", static (_, _) => null!));
+        var engine = EngineWithNullsOfTheHost();
 
         engine.Evaluate($$"""
             (function () {
@@ -273,6 +274,85 @@ public class NativeIteratorStepTests
             """).AsString().Should().Be(
                 "next undefined, forOf undefined, spread undefined, from undefined, pattern undefined, patternRest undefined, "
                 + "parameter undefined, suspendedPattern undefined, suspendedRest undefined, ");
+    }
+
+    /// <summary>
+    /// An entry is CreateArrayFromList(« key, value ») (https://tc39.es/ecma262/#sec-createmapiterator), so it has both of
+    /// its elements: a C# <c>null</c> of the host is <c>undefined</c> in it, and not a hole.
+    /// </summary>
+    [TestCase("const c = new Map(); c.set(0, hostNull());", "c.entries()")]
+    [TestCase("const c = new Map(); setNull(c, 0);", "c.entries()")]
+    [TestCase("const c = new Set([hostNull()]);", "c.entries()")]
+    [TestCase("const c = { length: 1, get 0() { return hostNull(); } };", "Array.prototype.entries.call(c)")]
+    [TestCase("const c = [,]; Object.defineProperty(Array.prototype, 0, { get: hostNull });", "c.entries()")]
+    public void AnEntryOfANullOfTheHostHasNoHole(string setup, string source)
+    {
+        var engine = EngineWithNullsOfTheHost();
+
+        engine.Evaluate($$"""
+            (function () {
+                {{setup}}
+                let seen = '';
+                const see = function (name, pair) { seen += name + ' ' + Object.keys(pair) + ' ' + typeof pair[1] + ', '; };
+                see('next', {{source}}.next().value);
+                for (const pair of {{source}}) { see('forOf', pair); }
+                see('spread', [...{{source}}][0]);
+                see('from', Array.from({{source}})[0]);
+                const [a] = {{source}}; see('pattern', a);
+                for (const [, value] of {{source}}) { seen += 'destructured ' + typeof value + ', '; }
+                for (const [, value = 'default'] of {{source}}) { seen += value; }
+                return seen;
+            })()
+            """).AsString().Should().Be(
+                "next 0,1 undefined, forOf 0,1 undefined, spread 0,1 undefined, from 0,1 undefined, pattern 0,1 undefined, "
+                + "destructured undefined, default");
+    }
+
+    /// <summary>
+    /// C# code that enumerates an array skips its holes, so with one the host would get the key alone.
+    /// </summary>
+    [Test]
+    public void TheHostEnumeratesBothElementsOfAnEntryOfItsNull()
+    {
+        var engine = EngineWithNullsOfTheHost();
+
+        var pair = (JsArray) engine.Evaluate("const c = new Map(); c.set('key', hostNull()); [...c][0]");
+
+        pair.ToList().Should().Equal(JsString.Create("key"), JsValue.Undefined);
+    }
+
+    /// <summary>
+    /// A C# <c>null</c> marks a deleted entry of a Map and a Set, so it cannot become a key: the lookup refuses it, and
+    /// the collection stays as it was.
+    /// </summary>
+    [TestCase("new Set()", "c.add(hostNull())")]
+    [TestCase("new Set()", "addNull(c)")]
+    [TestCase("new Map()", "c.set(hostNull(), 1)")]
+    public void ANullOfTheHostCannotBecomeAKey(string collection, string store)
+    {
+        var engine = EngineWithNullsOfTheHost();
+        engine.Execute($"const c = {collection};");
+
+        Caught.Exception(() => engine.Execute(store)).Should().BeOfType<ArgumentNullException>();
+
+        engine.Evaluate("c.size + ' ' + [...c].length").AsString().Should().Be("0 0");
+    }
+
+    private static Engine EngineWithNullsOfTheHost()
+    {
+        var engine = new Engine();
+        engine.SetValue("hostNull", new ClrFunction(engine, "hostNull", static (_, _) => null!));
+        engine.SetValue("setNull", new ClrFunction(engine, "setNull", static (_, arguments) =>
+        {
+            ((JsMap) arguments[0]).Set(arguments[1], null!);
+            return JsValue.Undefined;
+        }));
+        engine.SetValue("addNull", new ClrFunction(engine, "addNull", static (_, arguments) =>
+        {
+            ((JsSet) arguments[0]).Add(null!);
+            return JsValue.Undefined;
+        }));
+        return engine;
     }
 
     private static readonly (string Setup, string Iterator, string Grow)[] Iterators =
