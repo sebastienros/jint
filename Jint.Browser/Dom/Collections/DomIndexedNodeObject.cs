@@ -123,8 +123,11 @@ internal sealed class DomIndexedNodeObject : DomNodeObject
         }
 
         // Step 2.2.1. The interface is [LegacyOverrideBuiltIns], so an own property that hides the name does not help:
-        // form.late = 2 is refused too once a control has the name, and the property keeps its value.
-        if (TryGetName(property, out var name) && _accessor.HasSupportedName(DomRealm, DomTarget, name))
+        // form.late = 2 is refused too once a control has the name, and the property keeps its value. Step 2 leaves out an
+        // unforgeable property such as document.location, which is an ordinary one here.
+        if (TryGetName(property, out var name)
+            && !_accessor.IsUnforgeable(name)
+            && _accessor.HasSupportedName(DomRealm, DomTarget, name))
         {
             return false;
         }

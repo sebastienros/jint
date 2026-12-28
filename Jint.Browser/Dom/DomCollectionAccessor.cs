@@ -76,6 +76,13 @@ internal abstract class DomCollectionAccessor
     internal virtual bool HasSupportedName(DomRealm realm, object target, string name) => false;
 
     /// <summary>
+    /// Whether <paramref name="name"/> is an
+    /// <a href="https://webidl.spec.whatwg.org/#dfn-unforgeable-property-name">unforgeable property name</a>, which an element of
+    /// that name takes nothing from. Only asked by <see cref="Collections.DomIndexedNodeObject"/>.
+    /// </summary>
+    internal virtual bool IsUnforgeable(string name) => false;
+
+    /// <summary>
     /// Whether the supported property names enumerate. WebIDL's
     /// <a href="https://webidl.spec.whatwg.org/#LegacyUnenumerableNamedProperties">[LegacyUnenumerableNamedProperties]</a>
     /// answers <see langword="false"/>, and every named getter in the generated surface but those of

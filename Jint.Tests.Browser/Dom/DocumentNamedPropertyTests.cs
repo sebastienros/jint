@@ -163,12 +163,13 @@ public sealed class DocumentNamedPropertyTests
                 return [
                     document.location === location, d.enumerable, d.configurable, d.get.name, d.set.name, d.set.length,
                     'location' in Document.prototype, d.get === e.get && d.set === e.set,
-                    delete document.location, Reflect.defineProperty(document, 'location', { value: 1 }), document.location === location,
+                    delete document.location, Reflect.defineProperty(document, 'location', { value: 1 }),
+                    Reflect.defineProperty(document, 'location', {}), document.location === location,
                     made.location, attempt(() => { made.location = '/x'; }), attempt(() => d.get.call({})),
                     Object.keys(document).join('+'),
                 ].join();
             })()
-            """)).Should().Be("true,true,false,get location,set location,1,false,true,false,false,true,,TypeError,TypeError,other+location");
+            """)).Should().Be("true,true,false,get location,set location,1,false,true,false,false,true,true,,TypeError,TypeError,other+location");
         page.Errors.Should().BeEmpty();
     }
 

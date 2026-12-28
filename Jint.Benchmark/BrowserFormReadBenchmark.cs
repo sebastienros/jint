@@ -17,8 +17,10 @@ namespace Jint.Benchmark;
 /// control, so that each read follows a change of the tree; an answer that is remembered only until the next mutation
 /// is of no use to it. <see cref="FormAppendNamed"/> gives each of those controls a name that the page has not seen, also
 /// not in an earlier run of the row, so that whatever the form remembers about its names has to grow with every append.
-/// <see cref="SelectValue"/> does the same as the first two for a select. <see cref="DocumentNodeType"/> and
-/// <see cref="DocumentCreateElement"/> read an accessor and call a method of the document.
+/// <see cref="SpanAppend"/> is <see cref="FormAppend"/> with elements that no form owns and that give the document no name:
+/// what a page pays for each element it adds once a script has read a member of the document.
+/// <see cref="SelectValue"/> reads an inherited accessor of a select. <see cref="DocumentNodeType"/> and
+/// <see cref="DocumentCreateElement"/> read an inherited accessor and an inherited method of the document.
 /// <see cref="DocumentNamedForm"/> is the one row that reads a name an element gives. <see cref="DivNodeType"/>
 /// is the control: the same accessor on an element without such properties, in the same document.
 /// </para>
@@ -59,14 +61,16 @@ public class BrowserFormReadBenchmark
     private static readonly string DocumentNamedFormScript = Read("document.login.nodeType", NamedPasses);
     private static readonly string DivNodeTypeScript = Read("div.nodeType");
 
-    private static readonly string FormAppendScript = Append("");
-    private static readonly string FormAppendNamedScript = Append("input.name = 'added' + added++;");
+    private static readonly string FormAppendScript = Append("input");
+    private static readonly string FormAppendNamedScript = Append("input", "element.name = 'added' + added++;");
+    private static readonly string SpanAppendScript = Append("span");
 
     private Browser.Browser _browser = null!;
     private Page _formNodeType = null!;
     private Page _formElements = null!;
     private Page _formAppend = null!;
     private Page _formAppendNamed = null!;
+    private Page _spanAppend = null!;
     private Page _selectValue = null!;
     private Page _documentNodeType = null!;
     private Page _documentCreateElement = null!;
@@ -82,6 +86,7 @@ public class BrowserFormReadBenchmark
         _formElements = await CreatePageAsync(FormElementsScript);
         _formAppend = await CreatePageAsync(FormAppendScript);
         _formAppendNamed = await CreatePageAsync(FormAppendNamedScript);
+        _spanAppend = await CreatePageAsync(SpanAppendScript);
         _selectValue = await CreatePageAsync(SelectValueScript);
         _documentNodeType = await CreatePageAsync(DocumentNodeTypeScript);
         _documentCreateElement = await CreatePageAsync(DocumentCreateElementScript);
@@ -129,12 +134,12 @@ public class BrowserFormReadBenchmark
         })()
         """;
 
-    private static string Append(string prepare) => $$"""
+    private static string Append(string tag, string prepare = "") => $$"""
         (function () {
             for (var i = 0; i < {{AppendPasses}}; i++) {
-                var input = document.createElement('input');
+                var element = document.createElement('{{tag}}');
                 {{prepare}}
-                form.appendChild(input);
+                form.appendChild(element);
             }
             var total = form.children.length;
             for (var i = 0; i < {{AppendPasses}}; i++) {
@@ -155,6 +160,9 @@ public class BrowserFormReadBenchmark
 
     [Benchmark]
     public Task<double> FormAppendNamed() => _formAppendNamed.EvaluateAsync<double>(FormAppendNamedScript);
+
+    [Benchmark]
+    public Task<double> SpanAppend() => _spanAppend.EvaluateAsync<double>(SpanAppendScript);
 
     [Benchmark]
     public Task<double> SelectValue() => _selectValue.EvaluateAsync<double>(SelectValueScript);

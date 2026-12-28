@@ -214,15 +214,29 @@ internal static class HtmlFormAssociation
         }
     }
 
-    // Every insertion reaches this; a parsed leaf that is neither associated nor known to an index
+    // Every insertion reaches this; a parsed leaf that is neither associated nor known to the form index
     // returns from the inlined guard without paying the index walk's frame.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void Inserted(Node node)
     {
         HtmlDisabledness.DirectChildChanged(node, node.ParentNode);
-        if (!MayContainAssociated(node) && !IsLeafOfAnIndex(node))
+        if (!MayContainAssociated(node))
         {
-            return;
+            if (node is not Element leaf || node.OwnerDocument is not { } document)
+            {
+                return;
+            }
+
+            // No form can own this leaf, so all it can give is a name of the document, and that needs no climb to the root.
+            if (document.SupportedNames is not null && HtmlSupportedNames.CanNameDocument(leaf))
+            {
+                HtmlSupportedNames.Include(leaf);
+            }
+
+            if (!document.HasFormIndex || leaf.GetAttributeNodeNS(null, "id") is null)
+            {
+                return;
+            }
         }
 
         InsertedCore(node);
@@ -272,10 +286,6 @@ internal static class HtmlFormAssociation
                 HtmlSupportedNames.Include(element);
             }
         }
-        else if (node is Element leaf)
-        {
-            HtmlSupportedNames.Include(leaf);
-        }
 
         if (index is not null && hasIds)
         {
@@ -299,12 +309,6 @@ internal static class HtmlFormAssociation
     private static bool MayContainAssociated(Node node)
         => node.FirstChild is not null || node is Element element &&
             (HtmlFormState.IsFormAssociated(element) || element.AttachedShadowRoot is not null);
-
-    // A leaf that no form can own and that a form reference or a name of the document can still mean.
-    private static bool IsLeafOfAnIndex(Node node)
-        => node.OwnerDocument is { } document && node is Element element &&
-            (document.HasFormIndex && element.GetAttributeNodeNS(null, "id") is not null ||
-             document.SupportedNames is not null && HtmlSupportedNames.CanNameDocument(element));
 
     private static bool MayAffectForms(Node node)
         => MayContainAssociated(node) || node is Element element &&

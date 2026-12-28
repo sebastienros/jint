@@ -165,6 +165,7 @@ internal sealed class DomAccessorDocument : DomCollectionAccessor
 {
     internal static readonly DomAccessorDocument Instance = new();
     internal override bool HasIndexedGetter => false;
+    internal override bool IsUnforgeable(string name) => name == "location";
     internal override bool HasNamedGetter => true;
     internal override global::System.Collections.Generic.IReadOnlyList<string> SupportedNames(DomRealm realm, object target)
         => global::Jint.Browser.Dom.Collections.DomDocumentNames.Supported(realm, (global::Jint.HtmlParser.Document) target);
