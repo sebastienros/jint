@@ -97,7 +97,7 @@ internal static class FormSubmission
     /// </summary>
     internal static void SubmitWithoutEvent(DomRealm realm, Element form, Element? submitter)
     {
-        // Also after the event: a listener can take the form out of the document.
+        // Also after the event: a listener can take the form out of the page.
         if (CannotNavigate(realm, form))
         {
             return;
@@ -233,10 +233,13 @@ internal static class FormSubmission
     }
 
     /// <summary>
-    /// https://html.spec.whatwg.org/multipage/links.html#cannot-navigate, for a form: one that is in no document does not
-    /// submit. Whether the document itself is active is for the navigation to say.
+    /// https://html.spec.whatwg.org/multipage/links.html#cannot-navigate, for a form: one that is in no document, or in one
+    /// that is not fully active, does not submit. The submission algorithm asks again after each event it fires.
     /// </summary>
-    private static bool CannotNavigate(DomRealm realm, Element form) => !ShadowTree.IsConnected(form, realm.CancellationToken);
+    /// <remarks>An engine without a page shows no document, and a submission there is only recorded.</remarks>
+    internal static bool CannotNavigate(DomRealm realm, Element form)
+        => !ShadowTree.IsConnected(form, realm.CancellationToken)
+            || PageRuntime.Find(realm.Engine) is not null && !PageRuntime.IsFullyActive(realm.Engine, form.OwnerDocument);
 
     /// <summary>
     /// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#constructing-the-form-data-set

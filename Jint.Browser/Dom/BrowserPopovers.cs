@@ -265,7 +265,7 @@ internal static class BrowserPopovers
 
         string? refusal = null;
         if (!expectedToBeShowing && !IsConnected(element)) refusal = "the popover is not connected.";
-        else if (!expectedToBeShowing && !IsFullyActive(realm, element.OwnerDocument)) refusal = "the popover's document is not fully active.";
+        else if (!expectedToBeShowing && !PageRuntime.IsFullyActive(realm.Engine, element.OwnerDocument)) refusal = "the popover's document is not fully active.";
         else if (expectedDocument is not null && !ReferenceEquals(element.OwnerDocument, expectedDocument)) refusal = "the popover moved to another document.";
 
         if (refusal is null) return true;
@@ -560,9 +560,6 @@ internal static class BrowserPopovers
 
     private static Element? FocusedElementOf(DomRealm realm, Document document)
         => BrowserEventRealm.Of(realm.Engine).FocusedElement is { } focused && ReferenceEquals(focused.OwnerDocument, document) ? focused : null;
-
-    private static bool IsFullyActive(DomRealm realm, Document? document)
-        => document is not null && PageRuntime.FindBrowsingContext(realm.Engine, document) is not null;
 
     private static bool IsConnected(Node node)
     {

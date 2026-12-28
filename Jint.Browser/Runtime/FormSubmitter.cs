@@ -85,8 +85,9 @@ internal static class FormSubmitter
             return;
         }
 
+        // A listener of `formdata` can take the form out of the page, so the algorithm asks once more.
         var entries = ConstructEntryList(runtime, form, submitter);
-        if (entries is null)
+        if (entries is null || Events.FormSubmission.CannotNavigate(runtime.Dom, form))
         {
             return;
         }
