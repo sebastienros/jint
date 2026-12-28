@@ -1,6 +1,7 @@
 #if NET8_0_OR_GREATER
 using Jint;
 using Jint.Native;
+using Jint.Native.Object;
 
 namespace Jint.Tests.PublicInterface;
 
@@ -19,6 +20,8 @@ public class WebApiStructuredCloneTests
 
         public int Count { get; set; } = 1;
     }
+
+    private sealed class HostSession(Engine engine) : ObjectInstance(engine);
 
     [Test]
     public void ADefaultEngineHasNoStructuredClone()
@@ -96,6 +99,17 @@ public class WebApiStructuredCloneTests
             })()").AsString();
 
         result.Should().Be("DataCloneError/true/25");
+    }
+
+    [Test]
+    public void RefusesAnObjectOfAHostsOwnType()
+    {
+        var engine = new Engine(options => options.UseWebApis(WebApiFeatures.StructuredClone));
+
+        engine.SetValue("session", new HostSession(engine));
+
+        // Jint cannot know what state the type keeps, so it does not hand out a clone that has lost it.
+        engine.Evaluate("try { structuredClone(session); } catch (e) { e.name; }").AsString().Should().Be("DataCloneError");
     }
 
     [Test]

@@ -1018,6 +1018,119 @@ public class StructuredCloneTests
         engine.Evaluate("clone.p === clone.q").AsBoolean().Should().BeTrue();
     }
 
+    // ---------------------------------------------------------------- other built-ins without an internal slot
+
+    [TestCase("Error.prototype")]
+    [TestCase("TypeError.prototype")]
+    [TestCase("AggregateError.prototype")]
+    [TestCase("Map.prototype")]
+    [TestCase("Object.getPrototypeOf(Int8Array.prototype)")]
+    [TestCase("Object.getPrototypeOf([][Symbol.iterator]())")]
+    [TestCase("Object.getPrototypeOf(function* () {}).prototype")]
+    [TestCase("Object.getPrototypeOf(async function* () {}).prototype")]
+    [TestCase("(function Foo() {}).prototype")]
+    [TestCase("Math")]
+    [TestCase("Temporal.Now")]
+    public void ClonesABuiltInWithoutAnInternalSlotAsAPlainObject(string expression)
+    {
+        var engine = WebEngine();
+
+        engine.Execute($"var source = {expression}; var clone = structuredClone({{ first: source, second: source }});");
+
+        engine.Evaluate("Object.getPrototypeOf(clone.first) === Object.prototype").AsBoolean().Should().BeTrue();
+        engine.Evaluate("Object.prototype.toString.call(clone.first)").AsString().Should().Be("[object Object]");
+
+        // None of its own properties is enumerable, so the clone has none.
+        engine.Evaluate("Reflect.ownKeys(clone.first).length").AsNumber().Should().Be(0);
+
+        engine.Evaluate("clone.first !== source && clone.first === clone.second").AsBoolean().Should().BeTrue();
+    }
+
+    [Test]
+    public void ClonesEveryPrototypeAndNamespaceOfTheLanguageByWhatItIs()
+    {
+        var engine = WebEngine();
+
+        // The two exceptions are the web interfaces of this engine. ReadsTheEnumerableMembersOfAnInterfacePrototype
+        // has them.
+        engine.Execute(@"
+            function describe(value) {
+                try {
+                    const clone = structuredClone(value);
+                    const proto = Object.getPrototypeOf(clone);
+                    return proto === Object.prototype ? 'plain ' + Reflect.ownKeys(clone).length : proto.constructor.name;
+                } catch (e) { return e.name; }
+            }
+
+            var plain = 0;
+            var others = [];
+            for (const holder of [globalThis, Intl, Temporal]) {
+                for (const name of Object.getOwnPropertyNames(holder)) {
+                    if (name === 'globalThis' || name === 'DOMException' || name === 'QuotaExceededError' || !/^[A-Z]/.test(name)) continue;
+                    const value = holder[name];
+                    const subject = typeof value === 'function' ? value.prototype : value;
+                    if (typeof subject !== 'object' && typeof subject !== 'function') continue;
+                    const result = describe(subject);
+                    if (result === 'plain 0') plain++; else others.push(name + ': ' + result);
+                }
+            }");
+
+        engine.Evaluate("others.sort().join()").AsString().Should().Be(
+            "Array: Array,Boolean: Boolean,Function: DataCloneError,Number: Number,String: String");
+        engine.Evaluate("plain").AsNumber().Should().BeGreaterThan(50);
+    }
+
+    [TestCase("Error.prototype")]
+    [TestCase("Map.prototype")]
+    [TestCase("JSON")]
+    [TestCase("(function Foo() {}).prototype")]
+    public void CarriesWhatAScriptAddedToABuiltIn(string expression)
+    {
+        var engine = WebEngine();
+
+        engine.Execute($"var source = {expression}; source.extra = {{ list: [1, 2] }}; var clone = structuredClone(source);");
+
+        engine.Evaluate("JSON.stringify(clone)").AsString().Should().Be("""{"extra":{"list":[1,2]}}""");
+        engine.Evaluate("clone.extra !== source.extra").AsBoolean().Should().BeTrue();
+
+        // An enumerable function makes the object uncloneable, like any other object.
+        engine.Execute("source.helper = function() {};");
+        Err(engine, "structuredClone(source)").Should().Be("DataCloneError");
+    }
+
+    [TestCase("[{ a: 1 }][Symbol.iterator]()")]
+    [TestCase("new Set([{ a: 1 }]).values()")]
+    [TestCase("(function* () { yield { a: 1 }; })()")]
+    public void ClonesAnIteratorResult(string iterator)
+    {
+        var engine = WebEngine();
+
+        engine.Execute($@"
+            var iterator = {iterator};
+            var source = iterator.next();
+            var clone = structuredClone(source);
+            var last = structuredClone(iterator.next());");
+
+        engine.Evaluate("JSON.stringify(clone)").AsString().Should().Be("""{"value":{"a":1},"done":false}""");
+        engine.Evaluate("clone.value !== source.value").AsBoolean().Should().BeTrue();
+        engine.Evaluate("'value' in last && last.value === undefined && last.done").AsBoolean().Should().BeTrue();
+    }
+
+    [Test]
+    public void ReadsTheEnumerableMembersOfAnInterfacePrototype()
+    {
+        // An interface prototype object is an ordinary object whose attributes and operations are enumerable, so
+        // the walk reads its getters, and they refuse an object that is no instance.
+        var engine = FileEngine();
+
+        Err(engine, "structuredClone(DOMException.prototype)").Should().Be("TypeError");
+        Err(engine, "structuredClone(QuotaExceededError.prototype)").Should().Be("TypeError");
+
+        // Without its enumerable members there is nothing left to refuse.
+        engine.Execute("for (const key of Object.keys(Blob.prototype)) delete Blob.prototype[key];");
+        engine.Evaluate("Reflect.ownKeys(structuredClone(Blob.prototype)).length").AsNumber().Should().Be(0);
+    }
+
     // ---------------------------------------------------------------- refusals
 
     [TestCase("function() {}")]
@@ -1030,6 +1143,12 @@ public class StructuredCloneTests
     [TestCase("Promise.resolve(1)")]
     [TestCase("new Map()[Symbol.iterator]()")]
     [TestCase("(function* () {})()")]
+    [TestCase("Function.prototype")]
+    [TestCase("(function() { return arguments; })()")]
+    [TestCase("(function() { 'use strict'; return arguments; })()")]
+    [TestCase("JSON.rawJSON('1')")]
+    [TestCase("new Intl.Locale('en')")]
+    [TestCase("globalThis")]
     public void RefusesAnUncloneableObject(string expression)
     {
         var engine = WebEngine();
