@@ -30,7 +30,7 @@ namespace Jint.Runtime.Environments;
 /// says about the environments it passes stays true.
 /// </para>
 /// <para>
-/// An environment without a layout, such as a block that declares a function, is recognised by identity alone. An object
+/// An environment without a layout, such as the one of a <c>switch</c>, is recognised by identity alone. An object
 /// environment (<c>with</c>) is never on a path: its names can change at any time, and asking for one can run a proxy
 /// trap. Identity is compared for every link and not only for the first one, because a pooled environment is attached
 /// under another outer one when it is used again.
@@ -43,6 +43,11 @@ namespace Jint.Runtime.Environments;
 /// can come before it in the global environment. Only a restored snapshot takes it away, which ends every path.
 /// </para>
 /// <para>
+/// A path has as many links as there are scopes between, however many. Three are fields, because chains are one to three
+/// deep in most code and <see cref="IsPinned"/> compares those inline. Code that a bundler has nested goes deeper: the
+/// further links are in an array that only the path of such a site has.
+/// </para>
+/// <para>
 /// A path belongs to one read site of one engine, which updates it in place, so a site allocates one at most. The
 /// exception is a site that runs in the global environment itself, as the statements of a script do. It passes nothing,
 /// so its path has no links and no end, and is the same for all sites that find their name in one segment: they share it
@@ -52,13 +57,13 @@ namespace Jint.Runtime.Environments;
 /// </remarks>
 internal sealed class ScopePath
 {
-    // Chains are one to three deep in real code. A site further away than this resolves in full on every read.
-    internal const int MaxHops = 4;
-
     private Environment _start;
     private Environment? _next1;
     private Environment? _next2;
     private Environment? _next3;
+
+    // The links after _next3, up to the first null.
+    private Environment?[]? _further;
 
     // Null for the path of a site in the global environment itself: that has no outer environment, so the comparison of
     // IsPinned holds for it as it is.
@@ -103,11 +108,12 @@ internal sealed class ScopePath
     /// created when the site has none of its own. The caller has just resolved the name from <paramref name="start"/> and
     /// found it in <paramref name="end"/>, so no environment in between owns it; <paramref name="holder"/> is
     /// <paramref name="end"/> or the segment of it that has the name. Returns false, and leaves the path as it is, when
-    /// the chain is longer than <see cref="MaxHops"/> or passes an object environment.
+    /// the chain passes an object environment.
     /// </summary>
     internal static bool TryRemember(ref ScopePath? path, Engine engine, Environment start, Environment end, Environment holder)
     {
         Environment? next1 = null, next2 = null, next3 = null;
+        var further = 0;
         var current = start;
         for (var hops = 1; ; hops++)
         {
@@ -126,7 +132,7 @@ internal sealed class ScopePath
                 case 1: next1 = outer; break;
                 case 2: next2 = outer; break;
                 case 3: next3 = outer; break;
-                default: return false;
+                default: further++; break;
             }
 
             current = outer;
@@ -146,11 +152,41 @@ internal sealed class ScopePath
         path._holder = holder;
         path._injectionEpoch = engine._envBindingInjectionEpoch;
         path.NotePassedEnvironments();
+        if (further > 0 || path._further is not null)
+        {
+            path.RememberFurther(further);
+        }
+
         return true;
     }
 
     /// <summary>
-    /// Tells the environments between the site and the end that a path now relies on the names they do not have.
+    /// Remembers the <paramref name="count"/> environments after the third link. An array that is long enough is used again,
+    /// because the code of one eval source runs at different depths.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void RememberFurther(int count)
+    {
+        var further = _further;
+        if (further is null || further.Length < count)
+        {
+            _further = further = new Environment?[count];
+        }
+
+        var current = _next3;
+        for (var i = 0; i < count; i++)
+        {
+            current = current!._outerEnv!;
+            further[i] = current;
+            Unsafe.As<DeclarativeEnvironment>(current)._isOnScopePath = true;
+        }
+
+        System.Array.Clear(further, count, further.Length - count);
+    }
+
+    /// <summary>
+    /// Tells the environments between the site and the end that a path now relies on the names they do not have. Those after
+    /// the third link are told where they are remembered.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void NotePassedEnvironments()
@@ -173,7 +209,7 @@ internal sealed class ScopePath
 
     /// <summary>
     /// Whether <paramref name="env"/> is the start of the remembered chain and every link of it is still in place, so that
-    /// <see cref="Holder"/> holds the name. Answers for up to three hops; a longer chain goes to <see cref="Follow"/>.
+    /// <see cref="Holder"/> holds the name. Answers for up to three scopes; a longer chain goes to <see cref="Follow"/>.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal bool IsPinned(Engine engine, Environment env)
@@ -248,6 +284,10 @@ internal sealed class ScopePath
                     }
 
                     current = next3._outerEnv;
+                    if (_further is not null)
+                    {
+                        current = FollowFurther(current);
+                    }
                 }
             }
         }
@@ -269,6 +309,16 @@ internal sealed class ScopePath
             _holder = current;
         }
 
+        if (next3 is not null
+            && ReferenceEquals(next3, _next3)
+            && ReferenceEquals(next2, _next2)
+            && ReferenceEquals(next1, _next1)
+            && ReferenceEquals(env, _start))
+        {
+            // the same activation again, which IsPinned does not recognise at this length
+            return _holder;
+        }
+
         _start = env;
         if (next1 is not null)
         {
@@ -279,6 +329,37 @@ internal sealed class ScopePath
 
         NotePassedEnvironments();
         return _holder;
+    }
+
+    /// <summary>
+    /// The environment after the links that follow the third one, or null when the chain from <paramref name="current"/> does
+    /// not have their layouts.
+    /// </summary>
+    /// <remarks>
+    /// A link moves to the new environment as soon as that one is recognised, also when a later one is not: what a link says
+    /// is that an environment lacks the name, and that is true for each on its own.
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private Environment? FollowFurther(Environment? current)
+    {
+        var further = _further!;
+        for (var i = 0; i < further.Length && further[i] is { } link; i++)
+        {
+            if (!ReferenceEquals(current, link))
+            {
+                if (current is null || !HasNamesOf(current, link))
+                {
+                    return null;
+                }
+
+                further[i] = current;
+                Unsafe.As<DeclarativeEnvironment>(current)._isOnScopePath = true;
+            }
+
+            current = current._outerEnv;
+        }
+
+        return current;
     }
 
     /// <summary>

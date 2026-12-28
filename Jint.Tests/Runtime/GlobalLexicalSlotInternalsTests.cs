@@ -166,11 +166,11 @@ public class GlobalLexicalSlotInternalsTests
     }
 
     /// <summary>
-    /// A site that has no path to the global environment keeps no location. With one, each of its reads would try the path in
-    /// vain before it walks the chain, and try to remember it again after.
+    /// A path passes any number of scopes, but not the object of a <c>with</c> statement. A site inside one keeps no location:
+    /// with one, each of its reads would try the path in vain before it walks the chain, and try to remember it again after.
     /// </summary>
     [Test]
-    public void ASiteWithoutAPathToTheGlobalEnvironmentStopsTrying([Range(1, ScopePath.MaxHops + 2)] int hops, [Values] bool insideWith, [Values] bool byRead)
+    public void ASiteWithoutAPathToTheGlobalEnvironmentStopsTrying([Range(1, 8)] int hops, [Values] bool insideWith, [Values] bool byRead)
     {
         var engine = new Engine();
         engine.Execute("let w = 0, x = 1;");
@@ -185,7 +185,7 @@ public class GlobalLexicalSlotInternalsTests
                 : NewScope(engine, env, "a");
         }
 
-        var hasPath = hops <= ScopePath.MaxHops && !insideWith;
+        var hasPath = !insideWith;
         var cache = new SlotLocationCache();
         for (var round = 0; round < 3; round++)
         {

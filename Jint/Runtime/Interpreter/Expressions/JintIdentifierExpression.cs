@@ -347,8 +347,8 @@ internal sealed class JintIdentifierExpression : JintExpression
 
     /// <summary>
     /// Whether <paramref name="cachedGlobalEnv"/> is on the chain from <paramref name="env"/> with no binding of the name in
-    /// front of it: by the remembered path, which a fresh activation of the same function follows too, or by a bounded
-    /// walk that asks every environment, and remembers the chain when it succeeds.
+    /// front of it: by the remembered path, which a fresh activation of the same function follows too, or by a walk that
+    /// asks every environment, and remembers the chain when it succeeds.
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private bool CanReachGlobalFromNestedScope(Engine engine, Environment env, GlobalEnvironment cachedGlobalEnv)
@@ -365,7 +365,7 @@ internal sealed class JintIdentifierExpression : JintExpression
 
         var key = _identifier.Key;
         var search = env;
-        for (var hops = 0; hops < ScopePath.MaxHops; hops++)
+        while (true)
         {
             if (search is not DeclarativeEnvironment declarative || declarative.HasBinding(key))
             {
@@ -380,8 +380,6 @@ internal sealed class JintIdentifierExpression : JintExpression
 
             search = declarative._outerEnv;
         }
-
-        return false;
     }
 
     /// <summary>

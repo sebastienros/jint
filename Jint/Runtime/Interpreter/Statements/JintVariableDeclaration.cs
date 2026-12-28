@@ -371,7 +371,8 @@ internal sealed class JintVariableDeclaration : JintStatement<VariableDeclaratio
     private JsValue? InitializeLexicalBindingSlow(EvaluationContext context, Engine engine, ResolvedDeclaration declaration)
     {
         // A script's top level: the binding is in the slots of the script's segment. It is looked up once, before the
-        // initializer runs, as ResolveBinding does; what that runs cannot move it.
+        // initializer runs, as ResolveBinding does; what that runs cannot move it, because RestoreGlobalSnapshot, the only
+        // thing that takes a segment away, refuses to run during an evaluation.
         if (declaration.CanUseSlotLane
             && engine.ExecutionContext.LexicalEnvironment is GlobalEnvironment global
             && global._declarativeRecord.TryFind(declaration.LeftIdentifierExpression!.Identifier.Key, out var segment, out var slot))

@@ -62,7 +62,8 @@ internal readonly struct Binding
     }
 
     /// <summary>
-    /// What a <c>let</c>, <c>const</c> or <c>class</c> declaration creates: a binding in its temporal dead zone.
+    /// What a <c>let</c>, <c>const</c> or <c>class</c> declaration creates, and a function declaration in a block: a binding in
+    /// its temporal dead zone.
     /// </summary>
     internal static Binding ForLexicalDeclaration(bool isConstant, bool isGlobal)
     {

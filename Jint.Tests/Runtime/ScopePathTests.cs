@@ -4,8 +4,8 @@ namespace Jint.Tests.Runtime;
 /// Identifier reads remember where a slot-stored binding was found by the layout of the environments on the
 /// way (<c>ScopePath</c>), so fresh activations of the same function reuse the location. These pin the cases
 /// where the layout alone would describe the wrong binding. The injection cases do not reach a path today —
-/// a direct eval anywhere in a function keeps it, and every scope it encloses, off fixed slots — so they pin
-/// the behaviour the injection mark guarantees whatever the slot-eligibility rules become.
+/// a direct eval anywhere in a function keeps the function off fixed slots, and adds its names there and not to
+/// a block — so they pin the behaviour the injection mark guarantees whatever the slot-eligibility rules become.
 /// </summary>
 public class ScopePathTests
 {
