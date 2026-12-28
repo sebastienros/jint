@@ -5789,11 +5789,22 @@ public sealed partial class Engine : IDisposable
             callerVariables._hasInjectedBindings = true;
         }
 
-        if (!strict && hoistingScope._variablesDeclarations != null)
+        var functionDeclarations = hoistingScope._functionDeclarations;
+        if (!strict && (hoistingScope._variablesDeclarations != null || functionDeclarations != null))
         {
             void ThrowDuplicateBindingError(Key name) => Throw.SyntaxError(realm, $"Identifier '{name}' has already been declared");
 
             var varNames = script.GetVarNames(hoistingScope);
+            if (functionDeclarations != null)
+            {
+                // The VarDeclaredNames of the specification have the functions as well. The scope shares its list.
+                varNames = new List<Key>(varNames);
+                foreach (var declaration in functionDeclarations)
+                {
+                    varNames.Add(declaration.Id!.Name);
+                }
+            }
+
             if (varEnvRec is GlobalEnvironment globalEnvironmentRecord)
             {
                 for (var i = 0; i < varNames.Count; i++)
@@ -5872,7 +5883,6 @@ public sealed partial class Engine : IDisposable
 
         script.AllPrivateIdentifiersValid(realm, privateIdentifiers);
 
-        var functionDeclarations = hoistingScope._functionDeclarations;
         LinkedList<JintFunctionDefinition>? functionsToInitialize = null;
         HashSet<Key>? declaredFunctionNames = null;
 
