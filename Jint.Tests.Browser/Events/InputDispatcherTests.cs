@@ -542,6 +542,32 @@ public sealed class InputDispatcherTests
         }
     }
 
+    // Focus rests on an element that Tab does not reach, so its place in the tree decides and not one in the order (the "DOM"
+    // selection mechanism of https://html.spec.whatwg.org/multipage/interaction.html#sequential-focus-navigation).
+    [TestCase("<details open id=d><summary id=s>s</summary><input id=at></details>", "at.focus(); d.open = false", "s", "after")]
+    [TestCase("<button id=s>s</button><button id=at>x</button>", "at.focus(); at.style.display = 'none'", "s", "after")]
+    [TestCase("<div id=at tabindex=-1><button id=inside>x</button></div>", "at.focus()", "first", "inside")]
+    [TestCase("<div id=at tabindex=-1><button id=inside>x</button></div>", "at.focus(); inside.disabled = true", "first", "after")]
+    [TestCase("<button id=at>x</button><button id=late tabindex=5>x</button>", "at.focus(); at.hidden = true", "first", "late")]
+    [TestCase("<iframe srcdoc='<button>x</button>'></iframe>", "frames[0].document.querySelector('button').focus()", "first", "after")]
+    [TestCase("<iframe tabindex=-1 srcdoc='<button>x</button>'></iframe>", "frames[0].document.querySelector('button').focus()", "first", "after")]
+    [TestCase("<div><template shadowrootmode=open><button id=at>x</button></template></div>",
+        "document.querySelector('div').shadowRoot.getElementById('at').focus()", "first", "after")]
+    [TestCase("<div id=host tabindex=0><template shadowrootmode=open><button id=at>x</button></template></div>",
+        "host.shadowRoot.getElementById('at').focus()", "host", "after")]
+    public async Task TabGoesOnFromThePlaceOfAFocusedElementThatIsNotInTheOrder(string markup, string focus, string before, string after)
+    {
+        await using var browser = new Browser();
+        var page = await browser.NewPageAsync();
+        foreach (var (modifiers, expected) in new[] { (global::Jint.Browser.KeyModifiers.None, after), (global::Jint.Browser.KeyModifiers.Shift, before) })
+        {
+            await page.SetContentAsync($"<button id=first>x</button>{markup}<button id=after>x</button><button id=last>x</button>");
+            await page.EvaluateAsync($"(() => {{ {focus} }})()");
+            await page.PressAsync("Tab", modifiers);
+            (await page.EvaluateAsync<string>("document.activeElement.id")).Should().Be(expected, modifiers.ToString());
+        }
+    }
+
     [Test]
     public async Task ShiftTabSkipsControlsThatAreNotRendered()
     {

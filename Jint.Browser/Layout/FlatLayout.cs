@@ -179,7 +179,7 @@ internal sealed class FlatLayout
         // The summary for the details is its first summary child; any other summary is content like the rest.
         => element.ParentNode is Element { NamespaceUri: Namespaces.Html, LocalName: "details" } details
             && !details.HasAttribute("open")
-            && !ReferenceEquals(Events.ActivationBehaviors.FirstSummaryOf(details), element);
+            && !(element is { NamespaceUri: Namespaces.Html, LocalName: "summary" } && Events.ActivationBehaviors.IsSummaryForItsParentDetails(element));
 
     /// <summary>The box of <paramref name="element"/> in document coordinates, or <see langword="null"/>.</summary>
     internal FlatBox? DocumentBoxOf(Element element)

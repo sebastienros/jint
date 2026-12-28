@@ -54,16 +54,17 @@ public sealed class ShowPickerTests
         fixture.Page.Errors.Should().BeEmpty();
     }
 
-    // Nothing in a document that no window shows is being rendered.
-    [Test]
-    public async Task ASelectInADocumentThatIsNotShownHasNoPicker()
+    // A document without a browsing context is not laid out, so nothing in it has a box.
+    [TestCase("document.implementation.createHTMLDocument('')")]
+    [TestCase("(frame => { const inner = frame.contentDocument; frame.remove(); return inner; })(document.body.appendChild(document.createElement('iframe')))")]
+    public async Task ASelectInADocumentThatIsNotShownHasNoPicker(string document)
     {
         await using var fixture = await LoopbackPage.CreateAsync();
         await fixture.Page.SetContentAsync("<p>");
 
-        (await fixture.Page.EvaluateAsync<string>("""
+        (await fixture.Page.EvaluateAsync<string>($$"""
             (() => {
-                const other = document.implementation.createHTMLDocument('');
+                const other = {{document}};
                 other.body.innerHTML = '<select><option>A</select>';
                 try { return String(other.querySelector('select').showPicker()); } catch (e) { return e.name; }
             })()

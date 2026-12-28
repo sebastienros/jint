@@ -801,6 +801,11 @@ internal static class FocusController
     /// in tree order. Only elements that are <see cref="IsBeingRendered(DomRealm, Element)">being rendered</see> take part.
     /// </para>
     /// <para>
+    /// A focused element can be none of these: its <c>&lt;details&gt;</c> closed, or its <c>tabindex</c> is negative. The
+    /// nearest one after or before it in tree order is next then, which HTML calls the "DOM" selection mechanism. For focus
+    /// in a frame or in a shadow tree, whose elements the order does not hold, the element that shows it is the place.
+    /// </para>
+    /// <para>
     /// Past either end it answers <see langword="null"/>, which is HTML's "the user agent may transfer focus
     /// to its own controls": Chromium takes focus out of the document there, leaving <c>activeElement</c> at
     /// the body, and only the next <kbd>Tab</kbd> wraps round to the first element — which is what starting
@@ -815,15 +820,81 @@ internal static class FocusController
             return null;
         }
 
-        var index = from is null ? -1 : order.FindIndex(e => ReferenceEquals(e, from));
-
-        if (index < 0)
+        var start = from is null ? null : ShownBy(dom, document, from);
+        if (start is null)
         {
             return backwards ? order[^1] : order[0];
         }
 
+        var inShadowTree = !ReferenceEquals(start, from) && ReferenceEquals(from!.OwnerDocument, document);
+        var index = order.FindIndex(e => ReferenceEquals(e, start));
+
+        // The host of a shadow tree comes before what is in it.
+        if (index >= 0 && inShadowTree && backwards)
+        {
+            return start;
+        }
+
+        if (index < 0)
+        {
+            return NearestInTree(dom, document, start, order, backwards);
+        }
+
         var next = backwards ? index - 1 : index + 1;
         return (uint) next < (uint) order.Count ? order[next] : null;
+    }
+
+    // The element of the document's own tree that is, or shows, the focused one: the host of its shadow tree, or its frame.
+    private static Element? ShownBy(DomRealm dom, Document document, Element focused)
+    {
+        for (var element = focused; element is not null;)
+        {
+            switch (ShadowTree.GetRoot(element, composed: false, dom.CancellationToken))
+            {
+                case ShadowRoot shadow:
+                    element = shadow.Host;
+                    break;
+                case Document root when ReferenceEquals(root, document):
+                    return element;
+                case Document root:
+                    element = FrameWindows.ElementOf(root);
+                    break;
+                default:
+                    return null;
+            }
+        }
+
+        return null;
+    }
+
+    private static Element? NearestInTree(DomRealm dom, Document document, Element start, List<Element> order, bool backwards)
+    {
+        var suitable = new HashSet<Element>(order, ReferenceEqualityComparer.Instance);
+        Element? before = null;
+        var passed = false;
+        foreach (var element in NodeTraversal.DescendantElements(document, () => dom.NativeReadCheckpoint(256), dom.CancellationToken))
+        {
+            if (ReferenceEquals(element, start))
+            {
+                if (backwards)
+                {
+                    return before;
+                }
+
+                passed = true;
+            }
+            else if (suitable.Contains(element))
+            {
+                if (passed)
+                {
+                    return element;
+                }
+
+                before = element;
+            }
+        }
+
+        return null;
     }
 
     private static List<Element> TabOrder(DomRealm dom, Document document)
