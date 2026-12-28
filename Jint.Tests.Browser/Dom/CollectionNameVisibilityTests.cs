@@ -11,20 +11,20 @@ namespace Jint.Tests.Browser.Dom;
 [TestFixture("document.all")]
 public sealed class CollectionNameVisibilityTests(string collection)
 {
-    /// <summary>One element per collection, which all of them find by its id.</summary>
-    private DomTestFixture Create(string id)
+    /// <summary>An element for each id, which every collection finds by it. <c>element</c> is the first one.</summary>
+    private DomTestFixture Create(params string[] ids)
     {
         var tag = collection.Contains("span", StringComparison.Ordinal) ? "span"
             : collection.Contains("options", StringComparison.Ordinal) ? "option" : "input";
-        var element = $"<{tag} id={id}></{tag}>";
+        var elements = string.Concat(ids.Select(id => $"<{tag} id={id}></{tag}>"));
         var dom = DomTestFixture.Create(tag switch
         {
-            "option" => $"<select id=s>{element}</select>",
-            "input" => $"<form id=f>{element}</form>",
-            _ => element,
+            "option" => $"<select id=s>{elements}</select>",
+            "input" => $"<form id=f>{elements}</form>",
+            _ => elements,
         });
         dom.Execute($$"""
-            var list = {{collection}}, element = document.getElementById('{{id}}');
+            var list = {{collection}}, element = document.getElementById('{{ids[0]}}');
             var listed = name => Object.getOwnPropertyNames(list).includes(name);
             """);
         return dom;
@@ -114,5 +114,80 @@ public sealed class CollectionNameVisibilityTests(string collection)
 
         dom.Text("[Object.hasOwn(list, 'missing'), asked.size, list.late === element, [...asked].join('+')].join()").Should().Be("false,0,true,late");
         dom.Text("asked.clear(); leave = true; [list.late, [...asked].join('+')].map(String).join()").Should().Be("undefined,late");
+    }
+
+    private const string RemoveIt = "document.getElementById(name).remove()";
+    private const string MoveIt = "parent.append(document.getElementById(name))";
+    private const string AddOne = "parent.append(Object.assign(element.cloneNode(), { id: 'added' + calls }))";
+
+    /// <summary>
+    /// A proxy among the prototypes, whose trap changes the tree when it is asked about one of the elements. It stops after
+    /// 50 calls, so that a walk that meets what the trap adds fails the test and does not hang it.
+    /// </summary>
+    private static void ChangeTheTreeInATrap(DomTestFixture dom, string change) => dom.Execute($$"""
+        var parent = element.parentNode, calls = 0;
+        Object.setPrototypeOf(list, new Proxy(Object.create(null), {
+            getOwnPropertyDescriptor(target, name) {
+                if (document.getElementById(name)?.localName === element.localName && ++calls <= 50) {{change}};
+                return undefined;
+            }
+        }));
+        """);
+
+    /// <summary>
+    /// https://webidl.spec.whatwg.org/#legacy-platform-object-ownpropertykeys, step 3 filters the supported names. The filter
+    /// can run script, so it comes after the walk that collects them.
+    /// </summary>
+    [TestCase(RemoveIt)]
+    [TestCase(MoveIt)]
+    [TestCase(AddOne)]
+    public void ATrapThatChangesTheTreeDoesNotChangeTheListOfTheKeys(string change)
+    {
+        if (change == RemoveIt && Jint.Runtime.HostContractVerification.Enabled)
+        {
+            Assert.Ignore("Verification reads each listed name again, and the trap has removed its element.");
+        }
+
+        using var dom = Create("a", "b", "c");
+        dom.Execute("var before = Reflect.ownKeys(list).join();");
+        ChangeTheTreeInATrap(dom, change);
+
+        dom.Execute("var after = Reflect.ownKeys(list).join();");
+
+        dom.Text("after").Should().Be(dom.Text("before")).And.EndWith("a,b,c");
+        dom.Number("calls").Should().BeGreaterThanOrEqualTo(3);
+    }
+
+    /// <summary>Step 1 of the visibility algorithm: a name that is not supported any more when its turn comes is not visible.</summary>
+    [Test]
+    public void ANameThatAnEarlierTrapTookAwayIsNotListed()
+    {
+        using var dom = Create("a", "b", "c");
+        ChangeTheTreeInATrap(dom, "document.getElementById('b')?.remove()");
+
+        dom.Bool("var keys = Reflect.ownKeys(list); keys.includes('a') && !keys.includes('b') && keys.includes('c')").Should().BeTrue();
+    }
+
+    /// <summary>The questions about one name ask the prototypes between two walks and not inside one.</summary>
+    [TestCase(RemoveIt, "undefined,false,false,undefined,true,false")]
+    [TestCase(MoveIt, "element,true,true,element,false,false")]
+    [TestCase(AddOne, "element,true,true,element,false,false")]
+    public void ATrapThatChangesTheTreeDoesNotDisturbAReadOfAName(string change, string expected)
+    {
+        string[] questions =
+        [
+            "list[name] && 'element'", "name in list", "Object.hasOwn(list, name)",
+            "Object.getOwnPropertyDescriptor(list, name)?.value && 'element'", "Reflect.deleteProperty(list, name)",
+            "Reflect.defineProperty(list, name, { value: 1, configurable: true })",
+        ];
+
+        var answers = questions.Select(question =>
+        {
+            using var dom = Create("a", "b", "c");
+            ChangeTheTreeInATrap(dom, change);
+            return dom.Text($"var name = 'b'; String({question})");
+        });
+
+        string.Join(',', answers).Should().Be(expected);
     }
 }

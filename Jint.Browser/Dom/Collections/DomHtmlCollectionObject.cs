@@ -123,7 +123,7 @@ internal sealed class DomHtmlCollectionObject<T> : DomCollectionBase where T : N
     {
         get
         {
-            _names = VisibleNames();
+            _names = VisibleAmong(SupportedNames());
             return _names.Count;
         }
     }
@@ -195,7 +195,7 @@ internal sealed class DomHtmlCollectionObject<T> : DomCollectionBase where T : N
     /// candidate, so listing the names of a collection of <i>n</i> named elements cost O(n²) comparisons and
     /// 2n allocations. The list is still what carries the order, which is the one thing the set cannot.
     /// </remarks>
-    private List<string> VisibleNames()
+    private List<string> SupportedNames()
     {
         var names = new List<string>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -226,8 +226,7 @@ internal sealed class DomHtmlCollectionObject<T> : DomCollectionBase where T : N
                 // [[OwnPropertyKeys]] and why ArrayLikeObject refuses to advertise one. namedItem still finds
                 // it. Without this, <div id="0"> made Object.keys() of a collection raise under
                 // host-contract verification, and listed a key that read as the element at index 0 without.
-                && ArrayInstance.ParseArrayIndex(candidate!) == uint.MaxValue
-                && IsVisible(candidate!))
+                && ArrayInstance.ParseArrayIndex(candidate!) == uint.MaxValue)
             {
                 names.Add(candidate!);
             }

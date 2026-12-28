@@ -143,17 +143,7 @@ internal sealed class DomCollectionObject : DomCollectionBase
             }
 
             // The accessor owns unique, case-filtered supported names. Do not re-filter or de-duplicate them here.
-            var names = _accessor.SupportedNames(DomRealm, DomTarget);
-            var visible = new List<string>(names.Count);
-            foreach (var name in names)
-            {
-                if (IsVisible(name))
-                {
-                    visible.Add(name);
-                }
-            }
-
-            _names = visible;
+            _names = VisibleAmong(_accessor.SupportedNames(DomRealm, DomTarget));
             return _names.Count;
         }
     }

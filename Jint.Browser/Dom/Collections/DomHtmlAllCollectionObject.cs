@@ -86,7 +86,7 @@ internal sealed class DomHtmlAllCollectionObject : DomCollectionBase, ICallable
     {
         get
         {
-            _names = VisibleNames();
+            _names = VisibleAmong(SupportedNames());
             return _names.Count;
         }
     }
@@ -251,11 +251,11 @@ internal sealed class DomHtmlAllCollectionObject : DomCollectionBase, ICallable
         => element.NamespaceUri == Namespaces.Html && _allNamed.Contains(element.LocalName);
 
     /// <remarks>
-    /// The duplicate check is a set for the reason <c>DomHtmlCollectionObject.VisibleNames</c> gives: the
+    /// The duplicate check is a set for the reason <c>DomHtmlCollectionObject.SupportedNames</c> gives: the
     /// <c>Contains</c> overload taking a comparer is LINQ's, linear and one enumerator per candidate, and
     /// <c>document.all</c> is the collection with the most of them.
     /// </remarks>
-    private List<string> VisibleNames()
+    private List<string> SupportedNames()
     {
         var names = new List<string>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -283,8 +283,7 @@ internal sealed class DomHtmlAllCollectionObject : DomCollectionBase, ICallable
                 // A supported name that spells a canonical array index is unreachable as a property — the
                 // indexed half answers first and stops — so WebIDL leaves it out of [[OwnPropertyKeys]] and
                 // ArrayLikeObject refuses to advertise it. namedItem still finds it.
-                || ArrayInstance.ParseArrayIndex(candidate!) != uint.MaxValue
-                || !IsVisible(candidate!))
+                || ArrayInstance.ParseArrayIndex(candidate!) != uint.MaxValue)
             {
                 return;
             }

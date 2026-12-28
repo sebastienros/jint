@@ -64,15 +64,9 @@ internal abstract class DomCollectionBase : ArrayLikeObject, IDomWrapper, INamed
     /// No interface served by this class is <c>[LegacyOverrideBuiltIns]</c>, so a member of the prototype chain hides a
     /// name. The operations, such as <c>namedItem</c>, do not come through here.
     /// </summary>
-    /// <remarks>
-    /// Step 1 asks whether the name is supported, which can be a walk over the tree, and every read of a member such as
-    /// <c>item</c> gets here first. So the prototypes answer before it. Only a proxy among them can tell the order, and then
-    /// it is the one of the algorithm.
-    /// </remarks>
     protected override bool TryGetNamedValue(string name, out JsValue value)
     {
-        if (IsHidden(name, askProxies: false, out var metProxy)
-            || metProxy && (!HasSupportedName(name) || IsHidden(name, askProxies: true, out _)))
+        if (!IsVisible(name))
         {
             value = JsValue.Undefined;
             return false;
@@ -89,8 +83,36 @@ internal abstract class DomCollectionBase : ArrayLikeObject, IDomWrapper, INamed
 
     bool INamedPropertySupport.HasSupportedName(string name) => HasSupportedName(name);
 
-    /// <summary>Whether a supported name is visible, for the list of the keys.</summary>
-    private protected bool IsVisible(string name) => !IsHidden(name, askProxies: true, out _);
+    /// <summary>
+    /// The names among <paramref name="supported"/> that are visible, for
+    /// https://webidl.spec.whatwg.org/#legacy-platform-object-ownpropertykeys, step 3. The caller collects them first: this
+    /// runs the traps of a proxy among the prototypes, and a trap can change the tree that a walk is in.
+    /// </summary>
+    private protected List<string> VisibleAmong(IReadOnlyList<string> supported)
+    {
+        var visible = new List<string>(supported.Count);
+        foreach (var name in supported)
+        {
+            if (IsVisible(name))
+            {
+                visible.Add(name);
+            }
+        }
+
+        return visible;
+    }
+
+    /// <summary>
+    /// The visibility algorithm, except that without a proxy it answers true for a name that is not supported.
+    /// </summary>
+    /// <remarks>
+    /// Step 1 asks whether the name is supported, which can be a walk over the tree, and every read of a member such as
+    /// <c>item</c> gets here first. So the prototypes answer before it. Only a proxy among them can tell the order, and then
+    /// it is the one of the algorithm.
+    /// </remarks>
+    private bool IsVisible(string name)
+        => !IsHidden(name, askProxies: false, out var metProxy)
+            && (!metProxy || HasSupportedName(name) && !IsHidden(name, askProxies: true, out _));
 
     /// <summary>Steps 2 and 5 of the visibility algorithm: an own property or one of a prototype hides the name.</summary>
     private bool IsHidden(string name, bool askProxies, out bool metProxy)
