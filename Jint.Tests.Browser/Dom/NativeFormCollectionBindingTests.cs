@@ -152,11 +152,11 @@ public sealed class NativeFormCollectionBindingTests
     }
 
     [Test]
-    public void DuplicateControlNamesProduceFreshLiveRadioListsWithNativeCheckedness()
+    public void DuplicateControlNamesProduceOneLiveRadioListWithNativeCheckedness()
     {
         using var dom = DomTestFixture.Create("<form id=f><input id=a name=g type=radio value=a checked><input id=b name=g type=radio value=b><input id=c name=g></form>");
         dom.Execute("var f=document.getElementById('f'), a=document.getElementById('a'), b=document.getElementById('b'), c=document.getElementById('c'), group=f.elements.namedItem('g');");
-        dom.Bool("group instanceof RadioNodeList && group instanceof NodeList && group!==f.elements.namedItem('g') && group.length===3 && group[0]===a && group.value==='a'").Should().BeTrue();
+        dom.Bool("group instanceof RadioNodeList && group instanceof NodeList && group===f.elements.namedItem('g') && group.length===3 && group[0]===a && group.value==='a'").Should().BeTrue();
         dom.Execute("group.value='b';");
         dom.Bool("b.checked && !a.checked && group.value==='b'").Should().BeTrue();
         dom.Execute("c.name='other'; a.remove();");

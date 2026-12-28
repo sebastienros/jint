@@ -227,10 +227,10 @@ public sealed class NodeViewSlotTests
     /// </summary>
     /// <remarks>
     /// Deliberately read-only: the script adds no property to the node's wrapper or to a view's, and sets the
-    /// class with <c>setAttribute</c>. An own property added to a wrapper, and <c>className</c> set on a node,
-    /// each keep the native node reachable for the life of the engine whether or not any view was read, which
-    /// is the engine's and not the views' doing, and it is measured the same on code that keeps the views in
-    /// tables.
+    /// class with <c>setAttribute</c>. After an own property is added to a wrapper, or <c>className</c> is set on
+    /// a node, the native node stays reachable until later assignments reuse the entry of the engine's
+    /// <c>ReferencePool</c> that names it; the pool holds at most ten. That is the engine's and not the views'
+    /// doing, whether or not any view was read, and it is measured the same on code that keeps the views in tables.
     /// </remarks>
     [Test]
     public async Task ADetachedNodeWithItsViewsAndWrappersIsCollected()

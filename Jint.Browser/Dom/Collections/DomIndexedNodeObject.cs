@@ -64,9 +64,7 @@ internal sealed class DomIndexedNodeObject : DomNodeObject
             // interface's. An interface with an indexed setter has no names here, so the setter decides for all it answers.
             var flags = _accessor.HasIndexedSetter ? PropertyFlag.ConfigurableEnumerableWritable
                 : enumerable ? PropertyFlag.NonWritable : PropertyFlag.OnlyConfigurable;
-            return value is DomCollectionBase
-                ? new FreshListDescriptor(value, flags)
-                : new PropertyDescriptor(value, flags);
+            return new PropertyDescriptor(value, flags);
         }
 
         return own;
@@ -275,20 +273,5 @@ internal sealed class DomIndexedNodeObject : DomNodeObject
 
         index = (uint) value;
         return true;
-    }
-
-    /// <summary>
-    /// The list of the controls that share a name. The named getter of a form answers a new one on each read
-    /// (https://html.spec.whatwg.org/multipage/forms.html#dom-form-nameditem), and
-    /// <see cref="PropertyFlag.CustomJsValue"/> tells the host-contract verifier that two reads may differ.
-    /// </summary>
-    private sealed class FreshListDescriptor(JsValue list, PropertyFlag flags)
-        : PropertyDescriptor(list, flags | PropertyFlag.CustomJsValue)
-    {
-        protected internal override JsValue? CustomValue
-        {
-            get => _value;
-            set => _value = value;
-        }
     }
 }
