@@ -120,6 +120,51 @@ public class WebApiStorageTests
         provider.Read("fromScript").Should().Be("hello");
     }
 
+    /// <summary>
+    /// Whether a key is visible is asked of the prototypes, and a proxy among them runs script that can change the store.
+    /// https://webidl.spec.whatwg.org/#legacy-platform-object-ownpropertykeys filters the names that were supported at the
+    /// start, and drops one that is gone when its turn comes.
+    /// </summary>
+    [TestCase("remove(key)", "a,b,c,d")]
+    [TestCase("if (key === 'c') remove('a')", "a,b,c,d")]
+    [TestCase("if (key === 'a') remove('c')", "a,b,d")]
+    [TestCase("if (added < 100) set('new' + added++, '1')", "a,b,c,d")]
+    public void TheKeysAreCollectedBeforeAProxyInTheChainIsAsked(string trap, string expected)
+    {
+        // A host's provider and the default one, which both hand out a live view of their keys.
+        var engine = new Engine(options => options.UseStorage(new DictionaryStorageProvider()));
+
+        foreach (var storage in new[] { "localStorage", "sessionStorage" })
+        {
+            engine.Evaluate($$"""
+                (() => {
+                    const set = Storage.prototype.setItem.bind({{storage}});
+                    const remove = Storage.prototype.removeItem.bind({{storage}});
+                    let added = 0;
+                    for (const key of 'abcd') set(key, '1');
+                    Object.setPrototypeOf({{storage}}, new Proxy({}, { has(target, key) { {{trap}}; return false; } }));
+                    return Object.getOwnPropertyNames({{storage}}).join(',');
+                })()
+                """).AsString().Should().Be(expected, storage);
+        }
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void KeyReadsTheStoreAfterItsArgumentIsConverted(bool copiesKeys)
+    {
+        var engine = new Engine(options => options.UseStorage(new DictionaryStorageProvider(copiesKeys)));
+
+        // The conversion of an argument runs before the steps of the method, whatever kind of list the provider returns.
+        engine.Evaluate("""
+            (() => {
+                localStorage.setItem('a', '1');
+                localStorage.setItem('b', '2');
+                return localStorage.key({ valueOf() { localStorage.removeItem('a'); return 0; } });
+            })()
+            """).AsString().Should().Be("b");
+    }
+
     [Test]
     public void AProviderThatRefusesAWriteRaisesACatchableQuotaExceededError()
     {
@@ -351,9 +396,10 @@ public class WebApiStorageTests
     }
 
     /// <summary>
-    /// The shape a host writes: a store of its own, reachable from the host as well as from script.
+    /// The shape a host writes: a store of its own, reachable from the host as well as from script. Its keys are a live
+    /// view, or a copy for each call.
     /// </summary>
-    private sealed class DictionaryStorageProvider : StorageProvider
+    private sealed class DictionaryStorageProvider(bool copiesKeys = false) : StorageProvider
     {
         private readonly List<string> _order = [];
         private readonly Dictionary<string, string> _values = new(StringComparer.Ordinal);
@@ -362,7 +408,7 @@ public class WebApiStorageTests
 
         internal string? Read(string key) => GetItem(key);
 
-        public override IReadOnlyList<string> Keys => _order;
+        public override IReadOnlyList<string> Keys => copiesKeys ? _order.ToArray() : _order;
 
         public override string? GetItem(string key) => _values.TryGetValue(key, out var value) ? value : null;
 

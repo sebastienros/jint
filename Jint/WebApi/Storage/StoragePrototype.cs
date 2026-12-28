@@ -83,10 +83,12 @@ internal sealed partial class StoragePrototype : Prototype
         var storage = Brand(thisObject);
         RequireArguments(argCount, 1, "key");
 
+        // The conversion can run script that changes the store, so it comes before the keys are read.
+        var position = TypeConverter.ToUint32(index);
+
         // Steps 1 and 2 read the same list: the size it is compared against is the size of the very list the
         // key is then taken from, so the two cannot disagree even if the host's store is changing.
         var keys = storage.Provider.Keys;
-        var position = TypeConverter.ToUint32(index);
 
         return position >= (uint) keys.Count ? Null : JsString.Create(keys[(int) position]);
     }
