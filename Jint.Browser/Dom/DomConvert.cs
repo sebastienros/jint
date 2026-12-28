@@ -97,12 +97,12 @@ internal static class DomConvert
     /// Both refusals are <c>TypeError</c>s with Chromium's text. <paramref name="operation"/> is its prefix (<c>Failed
     /// to construct 'TouchEvent'</c>); a dictionary member also names <paramref name="member"/> and
     /// <paramref name="dictionary"/>. The caller converts each element as it steps with
-    /// <see cref="Native.Iterator.IteratorInstance.TryIteratorStepValue"/>, and closes with
-    /// <see cref="Native.Iterator.IteratorInstance.CloseIfNotDone"/> in a <c>catch</c> around the loop, so that only an
+    /// <see cref="Native.Iterator.IteratorRecord.TryIteratorStepValue"/>, and closes with
+    /// <see cref="Native.Iterator.IteratorRecord.CloseIfNotDone"/> in a <c>catch</c> around the loop, so that only an
     /// element that fails to convert closes the iterator (sebastienros/jint#4431; the rule is in
     /// <c>Jint/WebApi/AGENTS.md</c>, "When a sequence conversion closes its iterator").
     /// </remarks>
-    internal static Native.Iterator.IteratorInstance SequenceIterator(
+    internal static Native.Iterator.IteratorRecord SequenceIterator(
         Realm realm,
         JsValue value,
         string operation,
@@ -112,13 +112,13 @@ internal static class DomConvert
         if (value is not ObjectInstance instance)
         {
             NotASequence(realm, operation, member, dictionary, "The provided value cannot be converted to a sequence.");
-            return null!;
+            return default;
         }
 
         if (instance.GetMethod(Native.Symbol.GlobalSymbolRegistry.Iterator) is not { } method)
         {
             NotASequence(realm, operation, member, dictionary, "The object must have a callable @@iterator property.");
-            return null!;
+            return default;
         }
 
         return value.GetIterator(realm, method: method);
