@@ -1,5 +1,6 @@
 #if NET8_0_OR_GREATER
 using Jint.Native;
+using Jint.Native.Global;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
 using Jint.Runtime.Interop;
@@ -63,13 +64,13 @@ internal sealed class TimerFunctions
     /// https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#dom-settimeout
     /// </summary>
     internal ClrFunction SetTimeout =>
-        _setTimeout ??= Operation("setTimeout", 1, (_, arguments) => Set(arguments, repeat: false));
+        _setTimeout ??= Operation("setTimeout", 1, (thisObject, arguments) => Set(thisObject, arguments, repeat: false));
 
     /// <summary>
     /// https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#dom-setinterval
     /// </summary>
     internal ClrFunction SetInterval =>
-        _setInterval ??= Operation("setInterval", 1, (_, arguments) => Set(arguments, repeat: true));
+        _setInterval ??= Operation("setInterval", 1, (thisObject, arguments) => Set(thisObject, arguments, repeat: true));
 
     /// <summary>
     /// https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#dom-cleartimeout
@@ -102,9 +103,10 @@ internal sealed class TimerFunctions
 
     /// <summary>
     /// The timer initialization steps, https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#timer-initialisation-steps,
-    /// shared by <c>setTimeout</c> and <c>setInterval</c>.
+    /// shared by <c>setTimeout</c> and <c>setInterval</c>. They run "given this": the timer belongs to the window that the
+    /// function is called on, and ends with that one.
     /// </summary>
-    private JsValue Set(JsCallArguments arguments, bool repeat)
+    private JsValue Set(JsValue thisObject, JsCallArguments arguments, bool repeat)
     {
         var name = repeat ? "setInterval" : "setTimeout";
 
@@ -147,7 +149,7 @@ internal sealed class TimerFunctions
 
         var entry = new TimerEntry(
             _timers,
-            _realm,
+            GlobalObject.RealmOfReceiver(thisObject, _realm),
             callback,
             extraArguments,
             delay,

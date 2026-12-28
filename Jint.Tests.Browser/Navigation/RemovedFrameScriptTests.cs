@@ -44,6 +44,27 @@ public sealed class RemovedFrameScriptTests
             frame.remove();
             """)).Should().Be("ran");
 
+    // The steps take the window from `this` (https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#dom-settimeout).
+    // A library that finds setTimeout wrapped borrows the one of a frame, binds it to the page and removes the frame.
+    [Test]
+    public async Task AFunctionOfARemovedFrameServesTheWindowItIsCalledOn(
+        [Values("setTimeout", "setInterval")] string name,
+        [Values("native.bind(window)", "f => native.call(window, f)", "f => { window.borrowed = native; return window.borrowed(f); }")] string borrow)
+        => (await RunAsync($$"""
+            const native = view.{{name}}, borrowed = {{borrow}};
+            const before = borrowed(() => { heard.push('before'); clearInterval(before); });
+            frame.remove();
+            const after = borrowed(() => { heard.push('after'); clearInterval(after); });
+            """)).Should().Be("before,after");
+
+    [Test]
+    public async Task AFunctionOfThePageThatIsCalledOnAFrameEndsWithTheFrame(
+        [Values("setTimeout", "setInterval")] string name, [Values] bool leaves)
+        => (await RunAsync($$"""
+            const id = {{name}}.call(view, () => { heard.push('ran'); clearInterval(id); });
+            {{(leaves ? "frame.remove();" : "")}}
+            """)).Should().Be(leaves ? "" : "ran");
+
     // The page has one timer for all of its animation frames, and one for its resize observers. A script of the frame can be
     // the one that starts it.
     [TestCase("parent.requestAnimationFrame(() => heard.push('frame'))", "requestAnimationFrame(() => heard.push('page'))")]
