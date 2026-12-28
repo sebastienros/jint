@@ -29,7 +29,7 @@ internal static class BrowserPickers
             return DomFailures.Refuse(realm, member, DomExceptionNames.InvalidState, "The element is disabled or read-only.");
         }
 
-        if (control.LocalName == "select" && !FocusController.IsBeingRendered(realm, control))
+        if (control.LocalName == "select" && !FocusController.HasBox(realm, control))
         {
             return DomFailures.Refuse(realm, member, DomExceptionNames.NotSupported, "The element is not being rendered.");
         }

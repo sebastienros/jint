@@ -494,7 +494,31 @@ internal static class FocusController
     /// </remarks>
     internal static bool IsBeingRendered(DomRealm dom, Element element) => IsBeingRenderedCore(dom, element, work: null);
 
-    private static bool IsBeingRenderedCore(DomRealm dom, Element element, DomReadWork? work)
+    /// <summary>
+    /// Whether CSS gives <paramref name="element"/> a box, which is all that
+    /// https://html.spec.whatwg.org/multipage/rendering.html#being-rendered asks. <c>visibility</c> hides a box and keeps it,
+    /// so such an element has one, although it is no focusable area. The content of a closed <c>details</c> has none in this
+    /// model (<see cref="FlatLayout.IsClosedDetailsContent"/>).
+    /// </summary>
+    /// <remarks>
+    /// <c>LayoutMembers.IsCheckVisible</c> asks for the box as well, but knows only the document that the page shows. This
+    /// answers in the document of a frame too.
+    /// </remarks>
+    internal static bool HasBox(DomRealm dom, Element element)
+    {
+        for (Node? node = element; node is not null; node = FlatParent(node))
+        {
+            dom.CancellationToken.ThrowIfCancellationRequested();
+            if (node is Element current && FlatLayout.IsClosedDetailsContent(current))
+            {
+                return false;
+            }
+        }
+
+        return IsBeingRenderedCore(dom, element, work: null, boxOnly: true);
+    }
+
+    private static bool IsBeingRenderedCore(DomRealm dom, Element element, DomReadWork? work, bool boxOnly = false)
     {
         if (element.OwnerDocument is not { } document)
         {
@@ -522,7 +546,7 @@ internal static class FocusController
         if (display is null || visibility is null)
         {
             // Cascade unavailable for this element; fall back to full RenderingQuery inline path.
-            return new RenderingQuery(dom, work, scope: null).IsRendered(element);
+            return new RenderingQuery(dom, work, scope: null).IsRendered(element, boxOnly);
         }
 
         var isHtml = element.NamespaceUri == Namespaces.Html;
@@ -532,8 +556,8 @@ internal static class FocusController
             return false;
         }
 
-        if (string.Equals(visibility, "hidden", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(visibility, "collapse", StringComparison.OrdinalIgnoreCase))
+        if (!boxOnly && (string.Equals(visibility, "hidden", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(visibility, "collapse", StringComparison.OrdinalIgnoreCase)))
         {
             return false;
         }
@@ -570,7 +594,7 @@ internal static class FocusController
                 var ancestorDisplay = CssCascade.ValueOf(traversal.Of(ancestor), "display");
                 if (ancestorDisplay is null)
                 {
-                    return new RenderingQuery(dom, work, scope: null).IsRendered(element);
+                    return new RenderingQuery(dom, work, scope: null).IsRendered(element, boxOnly);
                 }
 
                 if (string.Equals(ancestorDisplay, "none", StringComparison.OrdinalIgnoreCase))
@@ -603,7 +627,7 @@ internal static class FocusController
         /// </remarks>
         private readonly record struct Container(bool Rendered, string? Visibility);
 
-        internal bool IsRendered(Element element)
+        internal bool IsRendered(Element element, bool boxOnly = false)
         {
             if (element.OwnerDocument is not { } document)
             {
@@ -629,7 +653,7 @@ internal static class FocusController
                 return false;
             }
 
-            return !IsHiddenVisibility(visibility ?? container.Visibility);
+            return boxOnly || !IsHiddenVisibility(visibility ?? container.Visibility);
         }
 
         private Container ContainerOf(Node? parent)

@@ -21,7 +21,16 @@ public sealed class ShowPickerTests
     [TestCase("<input id=c type=color readonly>", "undefined")]
     [TestCase("<input id=c type=range readonly>", "undefined")]
     [TestCase("<select id=c readonly><option>A</select>", "undefined")]
-    // Only a select has to be rendered, and that is asked after its mutability.
+    // Only a select has to be rendered, and that is asked after its mutability. Rendered means that it has a box, which
+    // visibility does not take away: https://html.spec.whatwg.org/multipage/rendering.html#being-rendered.
+    [TestCase("<select id=c style='visibility:hidden'><option>A</select>", "undefined")]
+    [TestCase("<div style='visibility:hidden'><select id=c><option>A</select></div>", "undefined")]
+    [TestCase("<select id=c style='visibility:collapse'><option>A</select>", "undefined")]
+    [TestCase("<div style='display:contents'><select id=c><option>A</select></div>", "undefined")]
+    [TestCase("<details open><select id=c><option>A</select></details>", "undefined")]
+    [TestCase("<select id=c style='display:contents'><option>A</select>", "NotSupportedError")]
+    [TestCase("<details><p><select id=c><option>A</select></details>", "NotSupportedError")]
+    [TestCase("<div hidden=until-found><select id=c><option>A</select></div>", "NotSupportedError")]
     [TestCase("<select id=c style='display:none'><option>A</select>", "NotSupportedError")]
     [TestCase("<div hidden><select id=c><option>A</select></div>", "NotSupportedError")]
     [TestCase("<select id=c style='display:none' disabled><option>A</select>", "InvalidStateError")]
@@ -55,6 +64,23 @@ public sealed class ShowPickerTests
         await fixture.Page.EvaluateAsync("document.getElementById('c')." + call);
 
         fixture.Page.Errors.Should().ContainSingle(static error => error.Message.Contains("file chooser"));
+    }
+
+    [TestCase("", "undefined")]
+    [TestCase("visibility:hidden", "undefined")]
+    [TestCase("display:none", "NotSupportedError")]
+    public async Task ASelectInAFrameIsAskedInItsOwnDocument(string style, string expected)
+    {
+        await using var fixture = await LoopbackPage.CreateAsync();
+        await fixture.Page.SetContentAsync("<iframe id=f></iframe>");
+
+        (await fixture.Page.EvaluateAsync<string>($$"""
+            (() => {
+                const inner = document.getElementById('f').contentDocument;
+                inner.body.innerHTML = '<select style="{{style}}"><option>A</select>';
+                try { return String(inner.querySelector('select').showPicker()); } catch (e) { return e.name; }
+            })()
+            """)).Should().Be(expected);
     }
 
     [Test]
