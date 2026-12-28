@@ -447,8 +447,7 @@ internal static class WindowInstaller
                 return dialog.Accepted ? JsString.Create(dialog.PromptText) : JsValue.Null;
             }), enumerable: true)
             .PerRealmSlot("matchMedia", Operation("matchMedia", 1, static (runtime, args) =>
-                new JsMediaQueryList(runtime, GetMediaQueryListPrototype(runtime), TypeConverter.ToString(args.At(0)))), enumerable: true)
-;
+                new JsMediaQueryList(runtime, GetMediaQueryListPrototype(runtime), TypeConverter.ToString(args.At(0)))), enumerable: true);
         AddOperationsOfEveryWindow(builder);
 
         foreach (var type in _eventHandlers)

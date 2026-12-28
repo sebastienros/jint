@@ -51,6 +51,84 @@ public sealed class ModuleInsertionTests
         (await fixture.Page.EvaluateAsync<string>("heard[0] + '|' + heard.slice(1).sort()")).Should().Be("inserted|module,timer");
     }
 
+    // https://html.spec.whatwg.org/multipage/scripting.html#list-of-scripts-that-will-execute-in-order-as-soon-as-possible
+    [Test]
+    public async Task ScriptsThatAreNotAsyncRunInTheOrderOfTheirInsertion(
+        [Values("inline module", "module", "classic")] string second,
+        [Values("evaluated", "timer")] string script)
+    {
+        await using var fixture = await SlowModuleAsync();
+        await fixture.Page.EvaluateAsync($$"""
+            const insert = () => {
+                add('module', '/slow.js');
+                add({{second switch { "inline module" => "'module', null, `heard.push('second')`", "module" => "'module', '/second.js'", _ => "'', '/second.js'" }}});
+                add('module', null, `heard.push('third')`);
+            };
+            {{(script == "timer" ? "setTimeout(insert, 0)" : "insert()")}};
+            setTimeout(release, 50);
+            """);
+
+        (await fixture.Page.WaitForAsync("heard.length === 3", Jint.Tests.TestBudgets.WedgeCeiling)).Should().BeTrue();
+        (await fixture.Page.EvaluateAsync<string>("heard.join()")).Should().Be("slow,second,third");
+        fixture.Page.Errors.Should().BeEmpty();
+    }
+
+    [Test]
+    public async Task AModuleThatFailsLetsTheNextOneRun()
+    {
+        await using var fixture = await SlowModuleAsync();
+        await fixture.Page.EvaluateAsync("add('module', '/missing.js'); add('module', null, `heard.push('second')`)");
+        (await fixture.Page.WaitForAsync("heard.length === 1", Jint.Tests.TestBudgets.WedgeCeiling)).Should().BeTrue();
+    }
+
+    // The slow one gets its answer only when the other one has run.
+    [Test]
+    public async Task AnAsyncModuleDoesNotWaitForTheOneBefore([Values(true, false)] bool first)
+    {
+        await using var fixture = await SlowModuleAsync();
+        await fixture.Page.EvaluateAsync($$"""
+            add('module', '/slow.js', '', {{(first ? "true" : "false")}});
+            add('module', null, `heard.push('second'); release()`, {{(first ? "false" : "true")}});
+            """);
+
+        (await fixture.Page.WaitForAsync("heard.length === 2", Jint.Tests.TestBudgets.WedgeCeiling)).Should().BeTrue();
+        (await fixture.Page.EvaluateAsync<string>("heard.join()")).Should().Be("second,slow");
+        fixture.Page.Errors.Should().BeEmpty();
+    }
+
+    /// <summary>A page with <c>add(type, src, text, async)</c>, and <c>/slow.js</c> that is held until <c>release()</c>.</summary>
+    private static async Task<LoopbackPage> SlowModuleAsync()
+    {
+        var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fixture = await LoopbackPage.CreateAsync(server => server
+            .MapHtml("/", """
+                <body><script>
+                    globalThis.heard = [];
+                    globalThis.release = () => fetch('/release');
+                    globalThis.add = (type, src, text, async = false) => {
+                        const script = document.createElement('script');
+                        script.type = type;
+                        script.async = async;
+                        if (src) script.src = src; else script.textContent = text;
+                        document.body.append(script);
+                    };
+                </script>
+                """)
+            .Map("/release", _ => { released.TrySetResult(); return LoopbackResponse.Html(""); })
+            .Map("/second.js", static _ => LoopbackResponse.Script("heard.push('second')"))
+            .Map("/slow.js", _ => new LoopbackResponse
+            {
+                Body = "heard.push('slow')",
+                WriteBodyAsync = async (stream, token) =>
+                {
+                    await released.Task.WaitAsync(token);
+                    await stream.WriteAsync("heard.push('slow')"u8.ToArray(), token);
+                },
+            }.With("Content-Type", "text/javascript")));
+        await fixture.Page.NavigateAsync(fixture.Url("/"));
+        return fixture;
+    }
+
     // The load of the frame waits for its module, and the page hears it after the script.
     [Test]
     public async Task AFrameWithAModuleLoadsAfterTheScriptThatInsertedIt()

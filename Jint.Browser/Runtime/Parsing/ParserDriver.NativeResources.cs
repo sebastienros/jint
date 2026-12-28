@@ -1019,12 +1019,47 @@ internal sealed partial class ParserDriver
         }
         if (type == NativeScriptType.Module)
         {
-            if (ModulesFor(script.OwnerDocument!) is { } modules) RunModule(modules, script);
+            if (ModulesFor(script.OwnerDocument!) is not { } modules) return;
+            if (IsAsync()) RunModule(modules, script);
+            else RunInOrder(modules, completed => RunModule(modules, script, completed));
             return;
         }
         if (Attribute(script, "nomodule") is not null) return;
         if (src is null) RunNativeClassic(script, null);
         else if (src.Length == 0) FireAt(script, "error");
-        else if (FetchScriptSource(script, mayPump: false) is { } body) RunNativeClassic(script, body);
+        else if (!IsAsync() && ModulesFor(script.OwnerDocument!) is { InOrder.Count: > 0 } before)
+            RunInOrder(before, completed => { RunExternal(); completed(); });
+        else RunExternal();
+
+        bool IsAsync() => flags.ForceAsync || Attribute(script, "async") is not null;
+
+        void RunExternal()
+        {
+            if (FetchScriptSource(script, mayPump: false) is { } body) RunNativeClassic(script, body);
+        }
+    }
+
+    // Only a module can end later than its insertion, so a classic script waits here only behind one.
+    private static void RunInOrder(PageModuleScriptLoader loader, Action<Action> run)
+    {
+        loader.InOrder.Enqueue(run);
+        if (loader.InOrder.Count == 1) RunNext();
+
+        void RunNext()
+        {
+            while (loader.InOrder.TryPeek(out var next))
+            {
+                var returned = false;
+                var completed = false;
+                next(() =>
+                {
+                    completed = true;
+                    loader.InOrder.Dequeue();
+                    if (returned) RunNext();
+                });
+                returned = true;
+                if (!completed) return;
+            }
+        }
     }
 }
