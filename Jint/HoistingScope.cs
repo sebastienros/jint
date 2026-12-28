@@ -396,9 +396,10 @@ internal sealed class HoistingScope
                         // B.3.2/B.3.3: Collect block-level function declarations for AnnexB hoisting
                         // Only regular function declarations get AnnexB treatment (not generators, async, or async generators),
                         // and only where a VariableStatement in their place would be no early error: not when a scope around
-                        // their block declares the name. The block itself does not count, since it may declare one function
-                        // twice, and nothing else that it declares can have the name. A function that is the body of an `if`
-                        // is in a block of its own.
+                        // their block declares the name. The block itself does not count: nothing else that it declares can
+                        // have the name, except a second function. By the wording of B.3.2 neither of two such functions would
+                        // be copied, because a VariableStatement in place of either is an early error beside the other. The
+                        // engines copy both, and so does this. A function that is the body of an `if` is in a block of its own.
                         var funcDecl = (FunctionDeclaration) childNode;
                         var aroundBlock = host.Type == NodeType.IfStatement ? scope : scope!.Outer;
                         if (!funcDecl.Generator && !funcDecl.Async && aroundBlock?.Declares(funcDecl.Id!.Name) != true)

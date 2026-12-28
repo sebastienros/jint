@@ -1,4 +1,4 @@
 page: language
 kind: fix
-title: "Block functions reach global variables only where the specification copies them"
+title: "Block functions become variables exactly where the specification says"
 refs: [5220]
