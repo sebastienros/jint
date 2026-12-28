@@ -125,8 +125,8 @@ public sealed class RadioNodeListIdentityTests
 
     /// <summary>The form owns the table, and neither the table nor a list in it keeps the form.</summary>
     /// <remarks>
-    /// The script assigns no property of the form. An assignment such as <c>innerHTML</c> keeps the node for the life of the
-    /// engine, whether or not a list was read: <see cref="NodeViewSlotTests"/>.
+    /// The script assigns no property of the form. The engine's <c>ReferencePool</c> keeps the object of an assignment such as
+    /// <c>innerHTML</c> until later assignments reuse the entry, whether or not a list was read.
     /// </remarks>
     [Test]
     public async Task ADroppedFormIsCollectedWithItsLists()
