@@ -863,6 +863,44 @@ public class GarbageCollectionTests
     }
 
     /// <summary>
+    /// A warmed read of an inherited or absent member remembers the layout of an object in shape mode and not the
+    /// object. An object that has a property dictionary is still remembered: it is the control.
+    /// </summary>
+    [TestCase("o.method()", false)]
+    [TestCase("o.getter", false)]
+    [TestCase("o.absent", false)]
+    [TestCase("o.method()", true)]
+    [TestCase("o.getter", true)]
+    public void AWarmedInheritedReadKeepsOnlyAnObjectWithADictionaryAlive(string read, bool dictionary)
+    {
+        var engine = new Engine();
+        engine.Execute($$"""
+            class Leaf { constructor() { this.a = 1; } method() { return 1; } get getter() { return 1; } }
+            for (var w = 0; w < 40; w++) new Leaf();
+            function read(o) { return {{read}}; }
+            function run() { var o = new Leaf(); {{(dictionary ? "delete o.a;" : "")}} read(o); read(o); return o; }
+            """);
+
+        var reference = ReadAndForget(engine);
+
+        GC.Collect(2, GCCollectionMode.Forced, blocking: true);
+        GC.WaitForPendingFinalizers();
+        GC.Collect(2, GCCollectionMode.Forced, blocking: true);
+
+        reference.IsAlive.Should().Be(dictionary);
+        GC.KeepAlive(engine);
+
+        // NoInlining so nothing stays stack-rooted in this frame across the GC.Collect calls.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static WeakReference ReadAndForget(Engine engine)
+        {
+            var reference = new WeakReference(engine.Evaluate("run()"));
+            engine.Evaluate("(function (a, b, c) { return a; })(1, 2, 3)"); // takes the places a finished call leaves behind
+            return reference;
+        }
+    }
+
+    /// <summary>
     /// A warmed call site keeping its last callee is a documented, bounded cost of the two monomorphic
     /// call caches — one live callee per site, and a <c>ScriptFunction</c> drags its closure environment
     /// along. It has to stay bounded to the sites those caches can actually serve. Five arguments is more

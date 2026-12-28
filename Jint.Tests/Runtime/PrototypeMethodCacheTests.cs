@@ -707,8 +707,9 @@ public class PrototypeMethodCacheTests
 
     /// <summary>
     /// A name absent from the whole chain answers <c>undefined</c> every time, and starts resolving the
-    /// moment something on the chain declares it. The read is served by the same walk that looks for an
-    /// entry, so this is the path where an absent name must not be mistaken for a cacheable outcome.
+    /// moment something on the chain declares it. The first object of a class has a property dictionary, and for
+    /// such a receiver absence is not cached. <see cref="ShapeKeyedPrototypeCacheTests"/> has the receivers for
+    /// which it is.
     /// </summary>
     [Test]
     public void ANameAbsentFromAWholeChainAnswersUndefinedUntilTheChainDeclaresIt()
