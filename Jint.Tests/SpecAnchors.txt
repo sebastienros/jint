@@ -409,6 +409,8 @@ ecma262 sec-getviewvalue
 ecma262 sec-global-environment-records
 ecma262 sec-global-environment-records-createimmutablebinding-n-s
 ecma262 sec-global-environment-records-createmutablebinding-n-d
+ecma262 sec-global-environment-records-deletebinding-n
+ecma262 sec-global-environment-records-getbindingvalue-n-s
 ecma262 sec-global-environment-records-hasbinding-n
 ecma262 sec-global-environment-records-setmutablebinding-n-v-s
 ecma262 sec-globaldeclarationinstantiation
@@ -774,6 +776,7 @@ ecma262 sec-runtime-semantics-repeatmatcher-abstract-operation
 ecma262 sec-runtime-semantics-restdestructuringassignmentevaluation
 ecma262 sec-runtime-semantics-scriptevaluation
 ecma262 sec-samevalue
+ecma262 sec-scripts-static-semantics-early-errors
 ecma262 sec-serializejsonarray
 ecma262 sec-serializejsonobject
 ecma262 sec-serializejsonproperty
