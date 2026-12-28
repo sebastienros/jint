@@ -135,6 +135,32 @@ public sealed class ModuleInsertionTests
         }
     }
 
+    // The slow module gets no answer before the load, so nothing but the removal can end the wait of the page for the three.
+    [Test]
+    public async Task AFrameThatIsRemovedTakesItsWaitingScriptsWithIt()
+    {
+        await using var fixture = await SlowModuleAsync(static options => options.SubresourceTimeout = Jint.Tests.TestBudgets.WedgeCeiling,
+            "<body>" + Add + "<iframe srcdoc=\"<body>" + Add + """
+                <script>add('module', '/slow.js'); add('module', null, `heard.push('second')`); add('', '/second.js'); heard.push('end')</script>"></iframe>
+                <script>
+                    onload = () => heard.push('load');
+                    const look = setInterval(() => {
+                        if (!heard.includes('end')) return;
+                        clearInterval(look);
+                        document.querySelector('iframe').remove();
+                        heard.push('removed');
+                    }, 5);
+                </script>
+                """);
+        (await fixture.Page.WaitForAsync("heard.includes('load')", Jint.Tests.TestBudgets.WedgeCeiling)).Should().BeTrue();
+        (await fixture.Page.EvaluateAsync<string>("heard.join()")).Should().Be("end,removed,load");
+
+        await fixture.Page.EvaluateAsync("release()");
+        (await fixture.Page.WaitForIdleAsync(Jint.Tests.TestBudgets.WedgeCeiling)).Should().BeTrue();
+        (await fixture.Page.EvaluateAsync<string>("heard.join()")).Should().NotContain("second");
+        fixture.Page.Errors.Should().BeEmpty();
+    }
+
     // The slow one gets its answer only when the other one has run.
     [Test]
     public async Task AnAsyncModuleDoesNotWaitForTheOneBefore([Values(true, false)] bool first)

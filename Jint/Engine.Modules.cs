@@ -993,7 +993,9 @@ public partial class Engine
         /// <param name="referencingModuleLocation">The module that <paramref name="specifier"/> is relative to.</param>
         /// <param name="evaluationPending">
         /// What to call when the module has started and waits at a top-level <c>await</c>. A module that ends without a wait only
-        /// settles the promise.
+        /// settles the promise. The call comes inside the job that started the module and inside the <c>try</c> of
+        /// <c>Host.LinkAndEvaluateForDynamicImport</c>, so it must not run script: a <see cref="JavaScriptException"/> from it would
+        /// reject the import.
         /// </param>
         internal ModuleImportOperation StartImport(string specifier, string? referencingModuleLocation, Action? evaluationPending)
         {
