@@ -678,7 +678,7 @@ internal sealed class MethodDescriptor
         }
         catch (TargetInvocationException exception)
         {
-            Throw.MeaningfulException(engine, exception);
+            HostException.EndCall(engine, exception);
             return false;
         }
     }

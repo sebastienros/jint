@@ -914,7 +914,7 @@ internal abstract class JintBinaryExpression : JintExpression
                     {
                         // MethodDescriptor.TryCall has already unwrapped the invoke, so `e` is the host's own
                         // exception and its InnerException is that exception's cause.
-                        Throw.MeaningfulException(engine, e);
+                        HostException.EndCall(engine, e);
                         result = null;
                         return false;
                     }

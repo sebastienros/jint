@@ -798,7 +798,7 @@ internal abstract class ArrayOperations : IEnumerable<JsValue>
             }
             catch (TargetInvocationException exception)
             {
-                Throw.MeaningfulException(_target.Engine, exception);
+                HostException.EndCall(_target.Engine, exception);
                 return JsValue.Undefined;
             }
         }

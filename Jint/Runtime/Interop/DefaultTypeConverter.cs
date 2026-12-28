@@ -492,7 +492,7 @@ public class DefaultTypeConverter : ClrTypeConverter
             }
             catch (TargetInvocationException exception)
             {
-                Throw.MeaningfulException(_engine, exception);
+                HostException.EndCall(_engine, exception);
                 return false;
             }
 
@@ -603,7 +603,7 @@ public class DefaultTypeConverter : ClrTypeConverter
                             // The setter threw, which is an exception of the host like one of a method it exposes. It
                             // ends the call although scoring may be what asks: another overload would take the object
                             // too, as names it does not know are ignored, and hide the exception from the host.
-                            Throw.MeaningfulException(converter._engine, exception);
+                            HostException.EndCall(converter._engine, exception);
                         }
                     }
 
