@@ -132,6 +132,8 @@ public sealed class UserValidityTests
         await fixture.Page.FocusAsync("#last");
         await fixture.Page.FillAsync("#date", "2026-12-28");
         await fixture.Page.SelectAsync("#list", "two");
+        // The choice of an option queues its events.
+        (await fixture.Page.WaitForIdleAsync(Jint.Tests.TestBudgets.WedgeCeiling)).Should().BeTrue();
         (await Read()).Should().Be("text,area,date|enter,list");
         fixture.Page.Errors.Should().BeEmpty();
     }

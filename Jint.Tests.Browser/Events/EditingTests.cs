@@ -334,6 +334,8 @@ public sealed class EditingTests
 
         if (choice.Length != 0) await page.SelectAsync("#t", choice);
         else await page.EvaluateAsync("t.value = 'three'");
+        // The choice of an option queues its events.
+        (await page.WaitForIdleAsync(Jint.Tests.TestBudgets.WedgeCeiling)).Should().BeTrue();
         (await page.EvaluateAsync<bool>("document.activeElement === t")).Should().BeTrue();
         await page.EvaluateAsync("t.blur()");
         (await page.EvaluateAsync<string>("changes.join()")).Should().Be(expected);
