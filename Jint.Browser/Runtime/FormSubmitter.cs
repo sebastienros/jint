@@ -68,10 +68,7 @@ internal static class FormSubmitter
 
         if (string.Equals(method, "dialog", StringComparison.Ordinal))
         {
-            runtime.Recorder.Add(
-                PageErrorKind.ReportedError,
-                "A form was submitted with method='dialog', and closing a <dialog> that way is not implemented in this version.",
-                "form");
+            CloseDialog(runtime, form, submitter, work);
             return;
         }
 
@@ -105,6 +102,42 @@ internal static class FormSubmitter
         }
 
         SubmitAsPost(runtime, target, entries, enctype, submitter ?? form, frameTarget, noopener, noreferrer);
+    }
+
+    /// <summary>
+    /// The dialog method of
+    /// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#form-submission-algorithm: the nearest ancestor
+    /// dialog closes with the coordinate of an image button, or with the value of another one. A form that is in no dialog does
+    /// nothing.
+    /// </summary>
+    private static void CloseDialog(PageRuntime runtime, Element form, Element? submitter, DomReadWork work)
+    {
+        var ancestor = form.ParentNode;
+        while (ancestor is not null and not Element { NamespaceUri: Namespaces.Html, LocalName: "dialog" })
+        {
+            work.Step();
+            ancestor = ancestor.ParentNode;
+        }
+
+        if (ancestor is not Element dialog)
+        {
+            return;
+        }
+
+        // Null, which keeps the returnValue of the dialog, when nothing submitted the form or the button has no value.
+        string? result = null;
+        if (submitter is { LocalName: "input" } && HtmlInputTypes.Parse(work.Attribute(submitter, "type")) == HtmlInputType.Image)
+        {
+            var (x, y) = Events.BrowserEventRealm.Of(runtime.Engine).SelectedImageCoordinate(submitter);
+            result = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{x},{y}");
+        }
+        else if (submitter is not null)
+        {
+            result = work.Attribute(submitter, "value");
+        }
+
+        using var mutation = runtime.Dom.MutateLayout();
+        BrowserDialogState.Of(runtime.Dom, dialog).Close(runtime.Dom, result, work);
     }
 
     /// <summary>
