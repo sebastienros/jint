@@ -1880,8 +1880,8 @@ internal sealed class JintMemberExpression : JintExpression
     /// Whether <paramref name="link"/> is of a type that is known to keep every own property in the engine, so that its
     /// version moves when one of this name comes or goes. It is asked before an entry is recorded that other objects
     /// than the present receiver will use. It is stricter than <see cref="ObjectInstance.VersionWitnessesOwnProperty"/>,
-    /// which refuses an object by its flags: a storage object answers stored keys and a form element the names of its
-    /// controls, and neither has a flag that says so.
+    /// which trusts every type that does not say otherwise by a flag: a type that forgets the flag would here give its
+    /// stale answer to every object of the layout, and not to one receiver.
     /// </summary>
     private static bool KeepsOwnPropertiesInEngine(ObjectInstance link, JsString property)
         => (link is JsObject or Prototype || Function.IsDefaultPrototypeObject(link))
