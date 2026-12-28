@@ -615,8 +615,10 @@ public class DefaultTypeConverter : ClrTypeConverter
         // A probe (overload scoring asks TryConvert of every candidate it has no rule for, #4337) must not pay a
         // first-chance exception for a conversion Convert.ChangeType is certain to refuse, so take the very path the
         // catch below takes, minus the throw. A caller that asked for the exception to propagate still gets it from
-        // ChangeType itself.
-        if (!propagateException && InteropHelper.ChangeTypeMustFail(value, type, formatProvider))
+        // ChangeType itself, but not for an object: ChangeType would only say that it is not convertible, and the host
+        // should read which type refused it.
+        var refusesObject = typeDescriptor.IsStringKeyedGenericDictionary;
+        if ((refusesObject || !propagateException) && InteropHelper.ChangeTypeMustFail(value, type, formatProvider))
         {
             if (TryCastWithOperators(value, type, valueType, out var cast))
             {
@@ -624,7 +626,9 @@ public class DefaultTypeConverter : ClrTypeConverter
                 return true;
             }
 
-            problemMessage = "Convert.ChangeType cannot convert the value to the target type.";
+            problemMessage = refusesObject
+                ? $"An object cannot be converted to {type}, which has no member to set"
+                : "Convert.ChangeType cannot convert the value to the target type.";
             return false;
         }
 

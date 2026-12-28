@@ -321,6 +321,12 @@ public class HostObjectArgumentTests
 
         public List<Token> Tokens { get; } = [Token.Create("first")];
 
+        public DateTime Time { get; set; }
+
+        public int Number { get; set; }
+
+        public DayOfWeek Day { get; set; }
+
         public string Take(Token token) => "token " + token.Text;
 
         public string TakeAll(Token[] tokens) => "tokens " + tokens.Length;
@@ -390,6 +396,19 @@ public class HostObjectArgumentTests
         engine.Evaluate($"try {{ {script}; 'done' }} catch (e) {{ e.name }}").AsString().Should().Be("TypeError");
         engine.Evaluate("host.Current.Text + host.Tokens.length + host.Tokens[0].Text").AsString().Should().Be("current1first");
         Token.Shared.Should().BeNull();
+    }
+
+    [TestCase("host.Current = {}", nameof(Token))]
+    [TestCase("host.Time = {}", nameof(DateTime))]
+    [TestCase("host.Number = {}", nameof(Int32))]
+    [TestCase("host.Day = {}", nameof(DayOfWeek))]
+    public void TheHostReadsWhichTypeRefusedTheObject(string script, string type)
+    {
+        var exception = Invoking(() => NewStructEngine().Execute(script)).Should().ThrowExactly<JavaScriptException>().Which;
+
+        JintException.TryGetClrException(exception, out var reason).Should().BeTrue();
+        reason.Should().BeOfType<InvalidCastException>().Which.Message.Should().StartWith("An object cannot be converted to ").And.Contain(type);
+        exception.Message.Should().NotContain(type);
     }
 
     [TestCase("host.Take(token)", "token own")]
