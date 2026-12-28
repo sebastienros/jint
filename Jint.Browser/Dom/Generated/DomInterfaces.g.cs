@@ -926,7 +926,8 @@ internal static partial class DomInterfaces
             Node,
             rootsAtEventTarget: true,
             hasInterfaceObject: true,
-            DomWrapperKind.Node));
+            DomWrapperKind.IndexedNode,
+            collectionAccessor: DomAccessorDocument.Instance));
 
         DocumentFragment = Add(new DomInterfaceDefinition(
             "DocumentFragment",
@@ -1155,7 +1156,8 @@ internal static partial class DomInterfaces
             Document,
             rootsAtEventTarget: true,
             hasInterfaceObject: true,
-            DomWrapperKind.Node));
+            DomWrapperKind.IndexedNode,
+            collectionAccessor: DomAccessorDocument.Instance));
 
         HTMLEmbedElement = Add(new DomInterfaceDefinition(
             "HTMLEmbedElement",

@@ -2,7 +2,6 @@
 
 using System.Collections;
 using System.Runtime.CompilerServices;
-using Jint.Runtime;
 
 namespace Jint.Collections;
 
@@ -82,30 +81,6 @@ internal sealed class ListDictionary<TValue> : DictionaryBase<TValue>, IEnumerab
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get => _count;
-    }
-
-    public bool Add(Key key, TValue value, bool tryAdd = false)
-    {
-        DictionaryNode last = null;
-        DictionaryNode node;
-        var checkExistingKeys = _checkExistingKeys;
-        for (node = _head; node != null; node = node.Next)
-        {
-            var oldKey = node.Key;
-            if (checkExistingKeys && oldKey == key)
-            {
-                if (tryAdd)
-                {
-                    return false;
-                }
-                Throw.ArgumentException();
-            }
-
-            last = node;
-        }
-
-        AddNode(key, value, last);
-        return true;
     }
 
     /// <summary>

@@ -1286,8 +1286,9 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
     {
         if (!CanUseFastAccess)
         {
+            // A getter of the host can answer a C# null, which is undefined here.
             TryGetFromPrototypeChain(index, askPresence: false, out var value);
-            return value;
+            return value ?? Undefined;
         }
 
         // Reading a hole walks the prototype chain, but when nothing relevant has changed (no exotic

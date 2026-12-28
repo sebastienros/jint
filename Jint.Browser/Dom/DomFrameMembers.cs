@@ -49,7 +49,8 @@ internal static class DomFrameMembers
             return JsValue.Null;
         }
 
-        Attach(realm, frame, nested);
+        // The document gets its own realm before it gets a wrapper, whichever member reached it first.
+        if (PageRuntime.Find(realm.Engine) is { } runtime) FrameWindows.DocumentRealm(runtime, nested);
         return realm.WrapNodeValue(nested);
     }
 
@@ -69,15 +70,6 @@ internal static class DomFrameMembers
     /// property the corpus actually tests and the reason a frame gets an object at all.
     /// </para>
     /// </remarks>
-    /// <summary>Gives the frame's document its <c>defaultView</c>, whichever member reached it first.</summary>
-    private static void Attach(DomRealm realm, Element frame, Document document)
-    {
-        if (PageRuntime.Find(realm.Engine) is { } runtime)
-        {
-            FrameWindows.AttachDefaultView(runtime, document);
-        }
-    }
-
     internal static JsValue ContentWindow(DomRealm realm, Element frame)
     {
         if (ContentDocument(realm, frame).IsNull() || PageRuntime.Find(realm.Engine) is not { } runtime)

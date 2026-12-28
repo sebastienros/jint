@@ -302,7 +302,8 @@ public sealed partial class Page : IAsyncDisposable
     /// <para>
     /// A value whose graph is cyclic cannot be converted, and <c>window</c> is the obvious one: it is its own
     /// <c>window</c>, <c>self</c>, <c>top</c> and <c>parent</c>, so converting it is the <c>TypeError</c> that
-    /// <c>JSON.stringify(window)</c> is in a browser. Project what you need — <c>document.title</c>,
+    /// <c>JSON.stringify(window)</c> is in a browser. So is <c>document</c> in a page with a named frame, because
+    /// <c>document.frameName</c> is the window of that frame. Project what you need — <c>document.title</c>,
     /// <c>location.href</c> — rather than the object that holds it.
     /// </para>
     /// <para>

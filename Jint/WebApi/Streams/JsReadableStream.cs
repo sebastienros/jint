@@ -1,6 +1,5 @@
 #if NET8_0_OR_GREATER
 using Jint.Native;
-using Jint.Native.Object;
 using Jint.Runtime;
 
 namespace Jint.WebApi.Streams;
@@ -36,21 +35,15 @@ internal enum ReadableStreamState
 /// constructed with <c>type: "bytes"</c>, a <see cref="JsReadableByteStreamController"/>.
 /// </para>
 /// </remarks>
-internal sealed class JsReadableStream : ObjectInstance
+internal sealed class JsReadableStream : JsStream
 {
     /// <summary>
     /// https://streams.spec.whatwg.org/#initialize-readable-stream — the whole of it: the state starts
     /// "<c>readable</c>", the reader and stored error start undefined, and the stream starts undisturbed.
     /// </summary>
-    internal JsReadableStream(Engine engine, Realm realm) : base(engine, ObjectClass.Object)
+    internal JsReadableStream(Engine engine, Realm realm) : base(engine, realm)
     {
-        Realm = realm;
     }
-
-    /// <summary>
-    /// The realm the stream was created in, which is the realm every promise it hands out belongs to.
-    /// </summary>
-    internal Realm Realm { get; }
 
     /// <summary>https://streams.spec.whatwg.org/#readablestream-state</summary>
     internal ReadableStreamState State { get; set; } = ReadableStreamState.Readable;
@@ -81,7 +74,15 @@ internal sealed class JsReadableStream : ObjectInstance
     /// https://streams.spec.whatwg.org/#readablestream-reader — the reader the stream is locked to, or
     /// <see langword="null"/> when it is not locked.
     /// </summary>
-    internal JsReadableStreamReader? Reader { get; set; }
+    internal JsReadableStreamReader? Reader
+    {
+        get;
+        set
+        {
+            field = value;
+            UpdateEntry();
+        }
+    }
 
     /// <summary>
     /// https://streams.spec.whatwg.org/#readablestream-controller. Assigned by
@@ -107,5 +108,26 @@ internal sealed class JsReadableStream : ObjectInstance
     /// safe; the same rule as <see cref="DefaultController"/>, on the other side of the pair.
     /// </summary>
     internal JsReadableByteStreamController ByteController => (JsReadableByteStreamController) Controller;
+
+    /// <inheritdoc />
+    protected override IStreamLockHolder? LockHolder => Reader?.Holder;
+
+    /// <inheritdoc />
+    /// <remarks>After <c>close()</c> the source has nothing more to give, so what it still does is of no interest.</remarks>
+    internal override bool HasPendingWork
+        => base.HasPendingWork && State == ReadableStreamState.Readable && !Controller.CloseRequested;
+
+    /// <summary>The tee this stream is a branch of, or <see langword="null"/>.</summary>
+    internal StreamTee? Tee { get; set; }
+
+    /// <inheritdoc />
+    internal override void AbandonSide(JsValue error)
+    {
+        if (State == ReadableStreamState.Readable)
+        {
+            Controller.Error(error);
+            Tee?.OnBranchAbandoned(this, error);
+        }
+    }
 }
 #endif

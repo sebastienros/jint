@@ -26,7 +26,7 @@ internal sealed class VoidPromiseContinuation : IPromiseContinuation
     private readonly Action<JsValue>? _onRejected;
     private readonly IPromiseWaiter? _waiter;
 
-    internal VoidPromiseContinuation(Action<JsValue>? onFulfilled, Action<JsValue>? onRejected, IPromiseWaiter? waiter)
+    internal VoidPromiseContinuation(Action<JsValue>? onFulfilled, Action<JsValue>? onRejected, IPromiseWaiter? waiter = null)
     {
         _onFulfilled = onFulfilled;
         _onRejected = onRejected;

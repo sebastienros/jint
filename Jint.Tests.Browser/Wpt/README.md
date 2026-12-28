@@ -32,6 +32,7 @@ vendored here yet. Its plugin is [`tools/wpt-scoreboard/`](../../tools/wpt-score
 | `dom/traversal/` | 13 | 0 | 52 | 0 |
 | `dom/ranges/` | 17 | 0 | 84 | 0 |
 | `html/dom/` | 15 | 0 | 56,745 | 2 |
+| `html/dom/documents/dom-tree-accessors/` | 14 | 0 | 87 | 3 |
 | `html/infrastructure/common-dom-interfaces/collections/` | 1 | 0 | 41 | 0 |
 | `html/obsolete/requirements-for-implementations/other-elements-attributes-and-apis/` | 1 | 0 | 2 | 0 |
 | `html/webappapis/scripting/events/` | 12 | 0 | 51 | 0 |
@@ -48,7 +49,7 @@ vendored here yet. Its plugin is [`tools/wpt-scoreboard/`](../../tools/wpt-score
 | `domparsing/` | 27 | 0 | 405 | 244 |
 | `css/geometry/` | 26 | 0 | 827 | 35 |
 | `webidl/ecmascript-binding/legacy-platform-object/` | 4 | 0 | 23 | 0 |
-| **total** | **493** | **15** | **68,420** | **385** |
+| **total** | **507** | **15** | **68,507** | **388** |
 
 *Measured on Windows.* **Documents** are `.html` files in this repository; **Synthesized** are the
 `<name>.any.html` wrappers `WptServerWrappers` manufactures for a suite's `.any.js` files, which are bytes
@@ -380,6 +381,7 @@ table needs to be regenerated.
 | ---: | ---: | --- |
 | 10 | 1 | **Ill-formed XML fixture assertions.** Native HTML PI parsing passes. The remaining exclusions require preservation of a PI from an XML document with no document element, where DOMParser must instead return a parsererror document. Patterns exclude only the PI-dependent assertions, not name-validation checks that also pass on an element. <!-- cause: a member of a DOM interface the bindings do not have --> |
 | 8 | 1 | **The pinned Selectors 3 `:empty` expectation excludes whitespace-only elements.** [Selectors 4](https://drafts.csswg.org/selectors/#the-empty-pseudo) explicitly includes them. The native matcher follows that rule; `::slotted`, language matching and namespace-wildcard attribute matching now pass. <!-- cause: the Selectors-API table and selector-only element states --> |
+| 3 | 1 | **An `embed` or `object` inside another one names the document.** The pinned `nameditem-names.html` expects that it does not. [HTML](https://html.spec.whatwg.org/multipage/dom.html#dom-document-nameditem-filter) dropped that condition four days after the pin, and upstream dropped the three tests with it, so they are `AssertsWhatNothingRequires`. <!-- cause: an embed or object inside another one --> |
 | 2 | 2 | **One assertion each or one small family per document.** These cover conversion order, import/clone identity, attribute selection and ordering, element-name identity, node equality and `accessKeyLabel`; each pattern is kept separate where neighboring rows pass. <!-- cause: one assertion each --> |
 | 1 | 1 | **Remaining frame interfaces and registry access.** Native frame identity, adoption and CDATA branding now pass. The remaining exclusions cover the missing `TextEvent` interface and a custom-element registry accessed across an adopted container's realms. <!-- cause: a frame that runs script --> |
 | 1 | 1 | **Two refusals the bindings do not make.** `insertBefore` with a second argument that is not a node, `null` or `undefined` must be a `TypeError`, and replacing with a document or a doctype must be a `HierarchyRequestError`. Both are about *insertion*; they sat with the name-creation rows because one pull request named them together, and [#3950](https://github.com/sebastienros/jint/issues/3950) emptied everything else out from under them. <!-- cause: two refusals the bindings do not make --> |
@@ -579,7 +581,7 @@ different from the engine lane's. **Almost every row is a document that cannot p
 — a harness `ERROR` or `TIMEOUT` — which is what puts it there rather than in the exclusion table: a harness
 error covers the whole file and no per-test exclusion can name it. The rest are the globs upstream's own
 markers and this lane's directory rule earn, and the helper files of documents nothing here runs. They fall
-into thirty-two groups; the counts are rows rather than files, since several are globs. Ninety of
+into thirty-three groups; the counts are rows rather than files, since several are globs. Ninety of
 the rows belong to the six DOM suites, which is what a corpus about every member of every node interface
 costs: half of them are one member reached at file scope. **One more answer is not in this table at
 all**: `WptBrowserExclusions.FrameBodies` names the documents that are vendored and served and never run,
@@ -609,7 +611,8 @@ which is what a fixture sitting beside the cases that load it needs — see belo
 | an XML document | 6 | `.xhtml`, `.xht`, `.svg` and the three `.xml` fixture globs. A page here parses XML now, and these are still absent for the half that did not move: a `<script>` in an XML document does not run, so none of them could load `testharness.js` |
 | the WebIDL conformance harness, again | 2 | `html/dom/idlharness.https.html`, and one that needs an `RTCPeerConnection` |
 | HTML's reflection suite, the two files that are not the suite | 2 | [#3770](https://github.com/sebastienros/jint/issues/3770); all ten `reflection-*.html` documents are cases now, so what is left out is `reflection-original.html`, the same suite in the aggregating spelling, and the attribute table of a `.tentative.` document nothing here runs |
-| a DOM crash test or reftest | 5 | none loads `testharness.js` |
+| a DOM crash test or reftest | 6 | none loads `testharness.js` |
+| an accessor of `document` that is not its named getter | 3 | three globs over `html/dom/documents/dom-tree-accessors/`: `title`, `head`, `images` and the rest, which nobody has vendored yet |
 | a helper document beside its test | 4 | three frames and a fragment; a document under a suite would have to be a case, and the fourth answer is the frame-bodies table below |
 | a DOM frame that runs script | 14 | sourced frames now have documents, realms and classic scripts ([#3771](https://github.com/sebastienros/jint/issues/3771)); each row still needs re-examination against empty-frame initialization and remaining child services. Three have had it: the selector documents are cases |
 | a member reached at file scope | 30 | `createCDATASection` (31 documents, 24 of them `dom/ranges/`, through `dom/common.js`), `createDocument` (5) and `setAttributeNode` (1) |

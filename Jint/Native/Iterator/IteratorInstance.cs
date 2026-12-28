@@ -244,7 +244,9 @@ internal abstract partial class IteratorInstance : ObjectInstance
 
     /// <summary>
     /// Steps the iterator and hands back the value directly, letting concrete iterators skip
-    /// the per-step IteratorResult object when nothing user-visible needs it (for-in keys).
+    /// the per-step IteratorResult object when nothing user-visible needs it. For a built-in iterator nothing
+    /// does: its <c>next</c> answers a fresh object with two data properties, which only a caller of <c>next</c>
+    /// sees, and it is its own record only when <see cref="ToIteratorRecord"/> found that <c>next</c> in place.
     /// The default wraps <see cref="TryIteratorStep"/> with exactly the read the for-in/of
     /// loop used to perform, so behavior is unchanged for every other iterator.
     /// </summary>
@@ -687,20 +689,44 @@ internal abstract partial class IteratorInstance : ObjectInstance
 
         public override bool TryIteratorStep(out ObjectInstance nextItem)
         {
+            var value = Step();
+            if (value is null)
+            {
+                nextItem = IteratorResult.CreateKeyValueIteratorPosition(_engine);
+                return false;
+            }
+
+            nextItem = IteratorResult.CreateValueIteratorPosition(_engine, value);
+            return true;
+        }
+
+        /// <summary>
+        /// The same step without the result object, which only a caller of <c>next</c> sees.
+        /// </summary>
+        internal override bool TryStepValue([NotNullWhen(true)] out JsValue? value)
+        {
+            value = Step();
+            return value is not null;
+        }
+
+        /// <summary>
+        /// One step of %StringIteratorPrototype%.next (https://tc39.es/ecma262/#sec-%stringiteratorprototype%.next): the next
+        /// code point, or <see langword="null"/> once the iterator is finished.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private JsString? Step()
+        {
             var s = _string;
             var position = _position;
             if ((uint) position < (uint) s.Length)
             {
-                // A finished iterator stays finished: the position only grows, so a later step lands here again.
                 var codeUnitCount = StringPrototype.CodePointAt(s, position).CodeUnitCount;
                 _position = position + codeUnitCount;
-                var value = codeUnitCount == 1 ? JsString.Create(s[position]) : JsString.Create(s.Substring(position, 2));
-                nextItem = IteratorResult.CreateValueIteratorPosition(_engine, value);
-                return true;
+                return codeUnitCount == 1 ? JsString.Create(s[position]) : JsString.Create(s.Substring(position, 2));
             }
 
-            nextItem = IteratorResult.CreateKeyValueIteratorPosition(_engine);
-            return false;
+            // A finished iterator stays finished: the position only grows, so a later step lands here again.
+            return null;
         }
     }
 

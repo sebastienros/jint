@@ -35,6 +35,9 @@ internal sealed class JsWritableStreamDefaultWriter : ObjectInstance
     /// </summary>
     internal JsWritableStream? Stream { get; set; }
 
+    /// <inheritdoc cref="JsReadableStreamReader.Holder" />
+    internal IStreamLockHolder? Holder { get; init; }
+
     /// <summary>https://streams.spec.whatwg.org/#writablestreamdefaultwriter-closedpromise</summary>
     internal PromiseCapability ClosedCapability { get; set; } = null!;
 

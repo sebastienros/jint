@@ -4,7 +4,11 @@ using Jint.Native;
 using Jint.Native.Array;
 using Jint.Native.ArrayBuffer;
 using Jint.Native.Error;
+using Jint.Native.Function;
+using Jint.Native.Intl;
+using Jint.Native.Iterator;
 using Jint.Native.Object;
+using Jint.Native.Temporal;
 using Jint.Native.TypedArray;
 using Jint.Runtime;
 using Jint.WebApi.DomException;
@@ -292,8 +296,8 @@ internal sealed class StructuredSerializer
 
             // Step 17. The one deep arm that is not a container: `cause` is sub-serialized, so the record is
             // registered in the memory map first (step 25 before step 26) and an error that is its own cause
-            // terminates.
-            case ErrorInstance error:
+            // terminates. %Error.prototype% has no [[ErrorData]] and goes on to step 24.
+            case ErrorInstance error and not ErrorPrototype:
                 {
                     var errorName = ErrorNameFor(error.Get(CommonProperties.Name));
                     var errorMessage = ReadOwnDataMessage(error);
@@ -326,19 +330,9 @@ internal sealed class StructuredSerializer
                     return SerializedValue.FromObject(target);
                 }
 
-            // Step 24: an ordinary object. Jint recognizes one by construction rather than by asking whether
-            // it has "any internal slot other than [[Prototype]]": JsObject is the type every ordinary object
-            // reaches — object literals, `new Foo()`, Object.create, JSON.parse output, and the host-facing
-            // JsObject.Create / CreateFromEntries factories. See ThrowUncloneable for what that costs.
-            //
-            // ObjectPrototype is step 23's one carve-out, not a special case of Jint's: %Object.prototype% is
-            // an immutable prototype exotic object, and step 23 refuses "an exotic object [that] is not the
-            // %Object.prototype% intrinsic object associated with ANY realm" — so it reaches step 24 like any
-            // ordinary object, and step 24's own note says the result "will be an empty object (not an
-            // immutable prototype exotic object)". The type test IS that predicate rather than an identity
-            // check standing in for it: ObjectPrototype is sealed and Intrinsics builds exactly one per realm,
-            // so `is ObjectPrototype` is true of every realm's %Object.prototype% and of nothing else.
-            case JsObject or ObjectPrototype:
+            // Step 24. For %Object.prototype% its note says that the result "will be an empty object (not an
+            // immutable prototype exotic object)".
+            case var _ when IsPlainObject(source):
                 {
                     var target = new SerializedPlainObject();
                     _memory[source] = target;
@@ -372,6 +366,33 @@ internal sealed class StructuredSerializer
         Types.BigInt => SerializedValue.FromBigInt(((JsBigInt) value)._value),
         _ => SerializedValue.FromString(value.ToString()),
     };
+
+    /// <summary>
+    /// Whether the value passes steps 20 to 23: it is no platform object, is not callable, has no internal slot
+    /// that a clone would lose, and is not exotic, except for <c>%Object.prototype%</c> of any realm.
+    /// </summary>
+    /// <remarks>
+    /// Jint cannot list the internal slots of an object, so this names the types that have none, and
+    /// <see cref="ThrowUncloneable"/> refuses every other. A type that is missing here is refused; it does not
+    /// become a clone that has silently lost its state. That is also the answer for the types of a host.
+    /// </remarks>
+    private static bool IsPlainObject(ObjectInstance value)
+    {
+        return value is
+                   // What a script or JsObject.Create makes.
+                   JsObject
+                   // The prototypes of the built-in classes, and the interface prototype objects of the web APIs:
+                   // these implement no interface, so https://webidl.spec.whatwg.org/#dfn-platform-object does
+                   // not cover them. The prototypes of Array, Function and the primitive wrappers are not here:
+                   // each is an object of its own class.
+                   or Prototype or ErrorPrototype
+                   // The namespaces, such as Math, JSON and console, and the prototypes of the generators.
+                   or BuiltinShapeObject or IntlInstance or TemporalInstance
+                   // What next() of a built-in iterator returns.
+                   or IteratorResult
+               // The `prototype` of a function.
+               || Function.IsDefaultPrototypeObject(value);
+    }
 
     /// <summary>
     /// EnumerableOwnProperties(value, key) — the own <i>string</i> keys whose property is enumerable, snapshot
@@ -774,16 +795,10 @@ internal sealed class StructuredSerializer
             ThrowDataCloneError("A function could not be cloned");
         }
 
-        // Steps 20, 22 and 23. Jint cannot enumerate an object's internal slots, so the refusal is decided
-        // the other way round: everything the steps above recognize is serialized, and anything else is
-        // refused. That is the conservative direction — it never produces a clone that has silently lost the
-        // state its source carried, and it is what keeps a host's own ObjectInstance subclass and every
-        // platform object Jint has yet to declare [Serializable] refused rather than silently flattened —
-        // but it is stricter than a browser for two shapes with no internal slot of their own that Jint
-        // nevertheless does not build as an ordinary object: a namespace object (Math, JSON, console) and an
-        // unmapped arguments object. Cloning either is refused where a browser would answer with a plain
-        // object. (%Object.prototype% used to be a third; the ordinary arm above now recognizes it, which is
-        // what step 23's carve-out asks for.)
+        // Steps 20, 22 and 23: everything that no arm above took, see IsPlainObject. Two that look like plain
+        // objects belong here. An arguments object has a [[ParameterMap]], also when it is not mapped:
+        // https://tc39.es/ecma262/#sec-createunmappedargumentsobject. And the global object stands for a
+        // Window or a WorkerGlobalScope, which are platform objects.
         var description = value switch
         {
             JsProxy => "A Proxy",

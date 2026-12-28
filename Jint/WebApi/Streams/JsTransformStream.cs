@@ -51,6 +51,9 @@ internal sealed class JsTransformStream : ObjectInstance
     /// </summary>
     internal PromiseCapability? BackpressureChangeCapability { get; set; }
 
+    /// <summary>Whether one of the two sides waits, for the transformer or for the other side.</summary>
+    internal bool HasPendingWork => Readable.HasPendingWork || Writable.HasPendingWork;
+
     /// <inheritdoc cref="JsReadableStream.Detached" />
     /// <remarks>
     /// A transform stream that arrived through a transfer has neither <see cref="Controller"/> nor

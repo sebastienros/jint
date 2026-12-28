@@ -204,8 +204,9 @@ internal abstract class HostStreamBridge
     /// <remarks>
     /// The host's stream is closed at once rather than merely forgotten — the generation fence already stops
     /// a chunk reaching the restored engine, but forgetting the bridge would hold a file handle open until a
-    /// finalizer noticed. Whatever promise the stream had outstanding stays pending forever, which is the
-    /// contract every completion registered before a restore has.
+    /// finalizer noticed. The WHATWG stream is errored afterwards if it was waiting for the bridge
+    /// (<see cref="JsStream.EndWithCycle"/>), and otherwise by the next read or write, see
+    /// <see cref="ReleasedError"/>.
     /// </remarks>
     internal virtual void Abandon()
     {
@@ -214,6 +215,15 @@ internal abstract class HostStreamBridge
             ReleaseHostStream();
         }
     }
+
+    /// <summary>
+    /// What a read, a write or a close fails with once <see cref="TryBeginOperation"/> refuses it. Only a bridge that was
+    /// abandoned gets there: the standard's own machinery asks nothing of a stream that is closed, closing or errored.
+    /// </summary>
+    protected JsValue ReleasedError()
+        => Realm.Intrinsics.TypeError.Construct(Engine.IsRetired
+            ? "The host stream was released because the engine was retired."
+            : $"The host stream was released: {Engine.EventLoop.LastCycleEnd?.Description}.");
 
     /// <summary>
     /// Queues the engine-thread half of an I/O completion, carrying what its operation captured when it

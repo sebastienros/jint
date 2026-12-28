@@ -94,6 +94,15 @@ A handler must not throw, run script or restore a snapshot: each restore raises 
 To start work again, a handler calls `engine.Tasks.Post`, unless the engine was retired. It does so each time: one call that
 exceeds `LimitMemory` can raise the event more than once, and each one drops what was posted before.
 
+A web stream that a script keeps across a restore or an exceeded `LimitMemory`:
+
+- stays usable when it was idle and a script made it
+- fails every use when your code made it from a CLR stream, because that one is closed
+- fails every use with an `AbortError` when it was waiting for its source or its sink, or was part of a pipe or of the upload
+  of a `fetch`
+
+A promise that script got before can stay pending when it came from `cancel()`, from `abort()` or from `next()` of an iterator.
+
 ## Let a script wait for your code
 
 ```mermaid title="A script waits for your code"

@@ -8,28 +8,39 @@ namespace Jint.Browser.Dom.Collections;
 
 /// <summary>
 /// The wrapper for a node whose interface also supports indexed or named properties: <c>form[0]</c>,
-/// <c>form.username</c>, <c>select[0]</c>.
+/// <c>form.username</c>, <c>select[0]</c>, <c>document.login</c>.
 /// </summary>
 /// <remarks>
 /// <para>
 /// <b>Why it is a node wrapper with a projection rather than a collection.</b> A node's wrapper is what the
-/// engine's tree-dispatch lane keys on, and the wrapper cache keeps exactly one per node, so a form cannot be
+/// engine's tree-dispatch lane keys on, and the wrapper cache keeps exactly one per node, so none of these can be
 /// an <c>ArrayLikeObject</c> without ceasing to be an <c>EventTarget</c> the dispatcher can walk. The
 /// projection therefore rides on top, as Web IDL's legacy platform object
 /// (https://webidl.spec.whatwg.org/#js-legacy-platform-objects): one override for each of its internal methods, and
 /// all of them read the same generated <see cref="DomCollectionAccessor"/>.
 /// </para>
 /// <para>
-/// <b>The order is index, own property, name, prototype.</b> A form is <c>[LegacyOverrideBuiltIns]</c>, so its names
-/// come before the members it inherits. A property that script gave it comes before both: a control that is added
-/// after <c>form.late = 1</c> stays hidden until <c>delete form.late</c>. A select has no names.
+/// <b>The order is index, own property, name, prototype.</b> A form and a document are
+/// <c>[LegacyOverrideBuiltIns]</c>, so their names come before the members they inherit. A property of their own comes
+/// before both: a control that is added after <c>form.late = 1</c> stays hidden until <c>delete form.late</c>, and no
+/// element hides <c>document.location</c>, which each document owns (<see cref="DomDocumentMembers.DefineLocation"/>). A
+/// select has no names, and a document no indices.
 /// </para>
 /// <para>
-/// <b>Every read asks this object first.</b> A control or an option that appears moves no version of the
-/// engine, so the constructor declares <see cref="PropertyAccessSemantics.Ordinary"/>: the member caches then
+/// <b>Every read of a form or a select asks this object first.</b> An element or an option that appears moves no version
+/// of the engine, so the constructor declares <see cref="PropertyAccessSemantics.Ordinary"/>: the member caches then
 /// probe this object before they answer an inherited member, and refuse it as a link of a cached prototype
-/// chain. For a select the probe is a look at the key. For a form it is a lookup in the names of its controls
-/// (<see cref="DomFormControlsCollection.Matching"/>); only a name found there walks the tree the form is in.
+/// chain. For a select the probe is a look at the key. For a form it is a lookup in the names that its
+/// elements gave it (<see cref="HtmlSupportedNames"/>); only a name found there walks the tree.
+/// </para>
+/// <para>
+/// <b>A read of a document asks only for what the caches do not know.</b> Scripts read its members all the time, so
+/// <see cref="Document.NameSignal"/> moves the version of its wrapper when an element may give it a name, and until then
+/// the caches keep the answer that a name is absent. A name that is there is asked for on every read, because nothing
+/// signals that it is gone. When the document is the prototype of another object the same follows from
+/// <see cref="InternalTypes.OwnValueHook"/>, which keeps an object out of every cached chain.
+/// </para>
+/// <para>
 /// An index of a form is read-only and configurable, which is what Web IDL gives a supported index with no setter, so
 /// <c>[[Set]]</c> refuses an assignment to <c>form[0]</c>. A select has the setter: <c>select[0] = option</c> replaces an
 /// option, and the options collection of the select does the same (<see cref="DomSelectMembers.SetIndexed"/>).
@@ -52,7 +63,31 @@ internal sealed class DomIndexedNodeObject : DomNodeObject
         _accessor = accessor;
 
         // The base class states its flags itself, for the plain nodes, whose own properties the engine stores.
-        SetPropertyAccessSemantics(PropertyAccessSemantics.Ordinary);
+        _type |= InternalTypes.OwnValueHook;
+        if (node is not Document document || !TryFollowNames(document))
+        {
+            SetPropertyAccessSemantics(PropertyAccessSemantics.Ordinary);
+        }
+    }
+
+    // A document has one signal, so a second engine that wraps it asks on every read.
+    private bool TryFollowNames(Document document)
+    {
+        if (document.NameSignal is not null)
+        {
+            return false;
+        }
+
+        // Weak: a host retaining a document must not retain a disposed engine through its signal.
+        var self = new WeakReference<DomIndexedNodeObject>(this);
+        document.NameSignal = () =>
+        {
+            if (self.TryGetTarget(out var wrapper))
+            {
+                unchecked { wrapper._propertiesVersion++; }
+            }
+        };
+        return true;
     }
 
     public override PropertyDescriptor GetOwnProperty(JsValue property)
@@ -68,6 +103,22 @@ internal sealed class DomIndexedNodeObject : DomNodeObject
         }
 
         return own;
+    }
+
+    protected internal override bool TryGetOwnPropertyValue(JsValue property, JsValue receiver, out JsValue value)
+    {
+        if (TryProject(property, out value, out _, out var own))
+        {
+            return true;
+        }
+
+        if (ReferenceEquals(own, PropertyDescriptor.Undefined))
+        {
+            return false;
+        }
+
+        value = UnwrapJsValue(own, receiver);
+        return true;
     }
 
     protected internal override OwnPropertyProbe ProbeOwnProperty(JsValue property)
@@ -121,8 +172,11 @@ internal sealed class DomIndexedNodeObject : DomNodeObject
         }
 
         // Step 2.2.1. The interface is [LegacyOverrideBuiltIns], so an own property that hides the name does not help:
-        // form.late = 2 is refused too once a control has the name, and the property keeps its value.
-        if (TryGetName(property, out var name) && _accessor.HasSupportedName(DomRealm, DomTarget, name))
+        // form.late = 2 is refused too once a control has the name, and the property keeps its value. Step 2 leaves out an
+        // unforgeable property such as document.location, which is an ordinary one here.
+        if (TryGetName(property, out var name)
+            && !_accessor.IsUnforgeable(name)
+            && _accessor.HasSupportedName(DomRealm, DomTarget, name))
         {
             return false;
         }
@@ -180,7 +234,7 @@ internal sealed class DomIndexedNodeObject : DomNodeObject
         {
             // Only a visible name is listed here. One that an own property hides is in the list of the base.
             var key = JsString.Create(name);
-            if (!IsArrayIndex(name, out _) && !HasStoredProperty(key))
+            if (!IsIndex(name, out _) && !HasStoredProperty(key))
             {
                 indices.Add(key);
             }
@@ -221,10 +275,10 @@ internal sealed class DomIndexedNodeObject : DomNodeObject
     private bool HasStoredProperty(JsValue property)
         => !ReferenceEquals(base.GetOwnProperty(property), PropertyDescriptor.Undefined);
 
-    private static bool TryGetIndex(JsValue property, out uint index)
+    private bool TryGetIndex(JsValue property, out uint index)
     {
         index = 0;
-        return property.IsString() && IsArrayIndex(property.ToString(), out index);
+        return property.IsString() && IsIndex(property.ToString(), out index);
     }
 
     /// <summary>Whether <paramref name="property"/> is a key that the named getter of the interface can be asked for.</summary>
@@ -237,15 +291,16 @@ internal sealed class DomIndexedNodeObject : DomNodeObject
         }
 
         name = property.ToString();
-        return !IsArrayIndex(name, out _);
+        return !IsIndex(name, out _);
     }
 
     /// <summary>
     /// https://webidl.spec.whatwg.org/#dfn-supported-property-indices - an index is ECMAScript's array
     /// index: a canonical numeric string below 2^32-1. Anything else is a <em>name</em>, which is what keeps
-    /// <c>form['01']</c> and <c>form['-1']</c> out of the indexed half.
+    /// <c>form['01']</c> and <c>form['-1']</c> out of the indexed half. An interface without an indexed getter has
+    /// only names.
     /// </summary>
-    private static bool IsArrayIndex(string key, out uint index)
+    private bool IsIndex(string key, out uint index)
     {
         index = 0;
 
@@ -266,7 +321,7 @@ internal sealed class DomIndexedNodeObject : DomNodeObject
             value = (value * 10) + (uint) (digit - '0');
         }
 
-        if (value >= uint.MaxValue)
+        if (value >= uint.MaxValue || !_accessor.HasIndexedGetter)
         {
             return false;
         }

@@ -1,6 +1,8 @@
 #nullable enable
 
 using System.Reflection;
+using Jint.Browser.Accessibility;
+using Jint.Browser.Dom;
 using Jint.Native;
 using Jint.Native.Object;
 
@@ -10,7 +12,7 @@ using Browser = global::Jint.Browser.Browser;
 
 /// <summary>
 /// Reads of names that the document supplies: the controls of a form, the options of a select, the attributes of an
-/// element, the elements a window names. A change of the document adds or removes such a name without a write that the
+/// element, the elements a window or the document itself names. A change of the document adds or removes such a name without a write that the
 /// engine sees, so a site that has read an inherited member of that name has to notice by itself.
 /// https://webidl.spec.whatwg.org/#legacy-platform-object-getownproperty
 /// </summary>
@@ -19,6 +21,7 @@ public sealed class DocumentNameReadCacheTests
     private const string Form = "const form = document.getElementById('f'); const i = document.getElementById('i') ?? document.createElement('input');";
     private const string Select = "const select = document.getElementById('s'); const o = document.createElement('option');";
     private const string Div = "const div = document.getElementById('d');";
+    private const string Doc = "const target = document, e = document.querySelector('#e');";
 
     // A form is [LegacyOverrideBuiltIns]: its names hide the members of its prototypes.
     [TestCase("<form id=f></form>", Form + "const target = form;", "submit",
@@ -40,6 +43,43 @@ public sealed class DocumentNameReadCacheTests
         "i.remove();", "HTMLFormElement.prototype.submit", TestName = "A control named like a method is removed")]
     [TestCase("<select id=s></select>", Select + "HTMLSelectElement.prototype[0] = 'inherited'; const target = select;", "0",
         "select.append(o);", "o", TestName = "A select gets its first option")]
+
+    // A document is [LegacyOverrideBuiltIns] as well.
+    [TestCase("<form id=e></form>", Doc, "readyState",
+        "e.name = 'readyState';", "e", TestName = "A form gets the name of a member of the document")]
+    [TestCase("<img id=e>", Doc, "e",
+        "e.name = 'other';", "e", TestName = "An image gets a name, and with it its id becomes one")]
+    [TestCase("<img id=e name=other>", Doc, "e",
+        "e.name = '';", "undefined", TestName = "An image loses its name, and with it its id is none any more")]
+    [TestCase("<object></object>", Doc, "links",
+        "document.querySelector('object').id = 'links';", "document.querySelector('object')", TestName = "An object gets the id of a member of the document")]
+    [TestCase("<iframe hidden></iframe>", Doc, "late",
+        "document.querySelector('iframe').name = 'late';", "document.querySelector('iframe').contentWindow", TestName = "A frame gets a name")]
+    [TestCase("", Doc + "const form = document.createElement('form'); form.name = 'links';", "links",
+        "document.body.append(form);", "form", TestName = "A form without a child is appended")]
+    [TestCase("", Doc + "const embed = document.createElement('embed'), div = document.createElement('div'); div.append(document.createElement('p'), embed); embed.name = 'late';", "late",
+        "document.body.append(div);", "embed", TestName = "A named embed is appended inside another element")]
+    [TestCase("", Doc, "late",
+        "document.body.innerHTML = '<div><b><form name=late></form></b></div>';", "document.forms[0]", TestName = "A form arrives in markup")]
+    [TestCase("<img id=e>", Doc, "late",
+        "const a = document.createAttribute('name'); a.value = 'late'; e.setAttributeNode(a);", "e", TestName = "An image gets an attribute node for a name")]
+    [TestCase("", Doc + "const made = document.implementation.createHTMLDocument(''); made.body.innerHTML = '<form name=late></form>';", "late",
+        "document.body.append(made.forms[0]);", "document.forms[0]", TestName = "A named form comes from another document")]
+    [TestCase("<form id=e name=links></form>", Doc, "links",
+        "e.remove();", "Reflect.get(Document.prototype, 'links', document)", TestName = "A form named like a member of the document is removed")]
+    [TestCase("<form id=e name=late></form><img name=late>", Doc, "late",
+        "e.remove();", "document.images[0]", TestName = "A shared name of the document is left to one element")]
+    [TestCase("<form id=e></form>", "const target = Object.create(document), e = document.querySelector('#e');", "write",
+        "e.name = 'write';", "e", TestName = "A document in the chain gets the name of a method")]
+    [TestCase("<form id=e name=late></form>", "const target = Object.create(document), e = document.querySelector('#e');", "late",
+        "e.remove();", "undefined", TestName = "A document in the chain loses a name")]
+
+    // The document keeps the names of elements that left, up to a limit.
+    [TestCase("<form id=e name=links></form>", Doc + "document.other; e.remove();", "links",
+        "document.body.append(e);", "e", TestName = "A form named like a member of the document returns")]
+    [TestCase("<form id=e></form><img id=i>", Doc, "links",
+        "const i = document.querySelector('#i'); for (let n = 0; n < 1000; n++) i.name = 'n' + n; e.name = 'links';", "e",
+        TestName = "A form gets the name of a member of the document after many other names")]
 
     // The parser gives a form in a table controls that stand outside it, and they keep it while it is moved.
     [TestCase("<table><form id=f><tr><td><input id=i name=submit></td></tr></form></table>",
@@ -149,6 +189,73 @@ public sealed class DocumentNameReadCacheTests
             """)).Should().Be("2,2,2,true");
     }
 
+    /// <summary>Scripts read members of the document all the time, so a warmed read asks for no name.</summary>
+    [Test]
+    public void AWarmedReadOfAMemberOfTheDocumentAsksForNoName()
+    {
+        using var dom = DomTestFixture.Create("<form name=login></form>");
+        dom.Execute("var read = () => document.nodeType;");
+        for (var i = 0; i < 4; i++) dom.Number("read()").Should().Be(9);
+        dom.Text("document.login.localName").Should().Be("form");
+
+        // A read that asks for a name builds the names again.
+        dom.Document.SupportedNames.Should().NotBeNull();
+        dom.Document.SupportedNames = null;
+        dom.Number("read()").Should().Be(9);
+        dom.Document.SupportedNames.Should().BeNull();
+    }
+
+    /// <summary>A walk of the tree asks the constraints of the host, so they tell whether a read made one.</summary>
+    [Test]
+    public void AReadOfANameWalksTheTreeOnlyAfterAChange()
+    {
+        var checks = new CheckCounter();
+        using var engine = new Engine(options => options.UseWebApis().AddConstraint(checks));
+        var document = ContentDom.Parse("<form name=login></form>");
+        DomBindings.Install(engine);
+        engine.SetValue("document", DomBindings.Wrap(engine, document));
+        engine.Execute("var read = () => document.login;");
+        engine.Evaluate("read()");
+
+        var repeated = Checks();
+        Checks().Should().Be(repeated);
+        Jint.HtmlParser.NodeTraversal.DescendantElements(document, default).First().SetAttribute("class", "changed");
+        Checks().Should().BeGreaterThan(repeated);
+        Checks().Should().Be(repeated);
+
+        int Checks()
+        {
+            var before = checks.Count;
+            engine.Evaluate("read()").IsObject().Should().BeTrue();
+            return checks.Count - before;
+        }
+    }
+
+    private sealed class CheckCounter : Constraint
+    {
+        internal int Count { get; private set; }
+        public override void Check() => Count++;
+        public override void Reset() { }
+    }
+
+    [Test]
+    public void TwoEnginesThatWrapOneDocumentBothSeeTheChange()
+    {
+        using var first = DomTestFixture.Create("<form></form>");
+        using var second = new Engine(options => options.UseWebApis());
+        DomBindings.Install(second);
+        second.SetValue("document", DomBindings.Wrap(second, first.Document));
+        Engine[] engines = [first.Engine, second];
+        foreach (var engine in engines)
+        {
+            engine.Execute("var read = () => document.late;");
+            for (var i = 0; i < 4; i++) engine.Evaluate("read()").IsUndefined().Should().BeTrue();
+        }
+
+        first.Execute("document.forms[0].name = 'late';");
+        foreach (var engine in engines) engine.Evaluate("read() === document.forms[0]").AsBoolean().Should().BeTrue();
+    }
+
     /// <summary>
     /// A wrapper that answers names of its own has to tell the member caches, which otherwise take its version as proof
     /// that no name has appeared. A new override fails here until somebody has decided how it tells them.
@@ -168,7 +275,8 @@ public sealed class DocumentNameReadCacheTests
             .Order(StringComparer.Ordinal);
 
         overriders.Should().Equal(
-            // Declares PropertyAccessSemantics.Ordinary, so it is asked on every read.
+            // Declares PropertyAccessSemantics.Ordinary, so it is asked on every read. For a document each name that joins
+            // moves the version instead, and one that is there is never cached.
             "Jint.Browser.Dom.Collections.DomIndexedNodeObject",
             // Overrides Get, so the engine derives Exotic and caches nothing.
             "Jint.Browser.Runtime.CrossPageObject");

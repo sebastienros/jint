@@ -64,6 +64,7 @@ that runs twice; usually nothing throws.
   `Jint/ReferencedGlobalsCollector.cs` as well, or a host that installs only the listed globals leaves one out.
 - **A new cache of handler trees resets at `HandlerTreeCacheCeiling` and is emptied by `DiscardInterpreterCaches`**, unless a suspended
   frame finds its state through it.
-- **A warmed read site keeps its last receiver alive**, with the prototypes up to the member. It lets go when it caches another
-  receiver, or when the host calls `DiscardInterpreterCaches`.
+- **A warmed read site keeps the prototypes up to the member alive.** It also keeps its last receiver, unless the shape can stand
+  for it: the receiver is in shape mode, and its chain has only ordinary objects and built-in prototypes. The site lets go when it
+  caches another receiver of the same kind, or when the host calls `DiscardInterpreterCaches`.
 - **A leak test needs one `Prepared<Script>` run twice.** The caches fill from the second run on.

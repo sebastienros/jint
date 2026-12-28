@@ -34,11 +34,11 @@ namespace Jint.WebApi.Streams;
 /// pipe does not depend on the <c>abort</c> event reaching any script.
 /// </para>
 /// <para>
-/// A pipe belongs to the evaluation cycle it started in. The streams and the signal can outlive that cycle, and a
-/// chunk or an abort of a later one still arrives here, but it must not reach the old destination.
+/// A pipe ends with the evaluation cycle it started in (<see cref="EndWithCycle"/>). The streams and the signal can outlive
+/// that cycle, and a chunk or an abort of a later one must not reach the old destination.
 /// </para>
 /// </remarks>
-internal sealed class ReadableStreamPipe
+internal sealed class ReadableStreamPipe : IStreamLockHolder
 {
     private readonly Engine _engine;
     private readonly Realm _realm;
@@ -51,7 +51,6 @@ internal sealed class ReadableStreamPipe
     private readonly JsReadableStreamDefaultReader _reader;
     private readonly JsWritableStreamDefaultWriter _writer;
     private readonly PromiseCapability _capability;
-    private readonly int _generation;
 
     private bool _shuttingDown;
     private JsPromise _currentWrite;
@@ -67,7 +66,6 @@ internal sealed class ReadableStreamPipe
     {
         _engine = source.Engine;
         _realm = source.Realm;
-        _generation = _engine.EventLoopGeneration;
         _source = source;
         _destination = destination;
         _preventClose = preventClose;
@@ -75,8 +73,8 @@ internal sealed class ReadableStreamPipe
         _preventCancel = preventCancel;
         _signal = signal;
 
-        _reader = ReadableStreamOperations.AcquireDefaultReader(source);
-        _writer = WritableStreamOperations.AcquireDefaultWriter(destination);
+        _reader = ReadableStreamOperations.AcquireDefaultReader(source, holder: this);
+        _writer = WritableStreamOperations.AcquireDefaultWriter(destination, holder: this);
         source.Disturbed = true;
 
         _capability = StreamPromises.NewPromise(_engine, _realm);
@@ -259,11 +257,6 @@ internal sealed class ReadableStreamPipe
     /// </summary>
     private void Abort()
     {
-        if (_engine.HasCycleEnded(_generation))
-        {
-            return;
-        }
-
         var error = _signal!.Reason;
         var actions = new List<Func<JsPromise>>(2);
 
@@ -430,11 +423,13 @@ internal sealed class ReadableStreamPipe
 
         void DoTheRest()
         {
-            StreamPromises.UponPromise(
+            // Before the action: a sink's close() or abort() and a source's cancel() can end the cycle, and the pipe with it.
+            var registration = _engine.CaptureEventLoopRegistration();
+            PromiseOperations.PerformPromiseThen(
                 _engine,
                 action(),
-                _ => Finalize(isError, error),
-                newError => Finalize(isError: true, newError));
+                new VoidPromiseContinuation(_ => Finalize(isError, error), newError => Finalize(isError: true, newError)),
+                registration);
         }
     }
 
@@ -485,6 +480,25 @@ internal sealed class ReadableStreamPipe
     }
 
     /// <summary>
+    /// Shuts the pipe down as an aborted signal would, with the same say of <c>preventAbort</c> and <c>preventCancel</c>.
+    /// The two streams are errored instead of aborted and cancelled, which would call script of the ended cycle.
+    /// </summary>
+    public void EndWithCycle(JsValue error)
+    {
+        if (!_preventAbort)
+        {
+            _destination.Abandon(error);
+        }
+
+        if (!_preventCancel)
+        {
+            _source.Abandon(error);
+        }
+
+        Finalize(isError: true, error);
+    }
+
+    /// <summary>
     /// The read request one pipe step makes: a chunk starts a write and lets the loop go round again, a
     /// close ends the loop, and an error ends it abruptly — though the error itself is reported through the
     /// propagation rules above, not through here.
@@ -529,9 +543,6 @@ internal sealed class ReadableStreamPipe
         {
             var pipe = _pipe;
 
-            // The cycle is the pipe's, and the budget is that of whoever produced the chunk.
-            var registration = new EventLoopRegistration(pipe._generation, pipe._engine.CaptureMemoryLimitState());
-
             pipe._engine.AddToEventLoop(() =>
             {
                 if (pipe._writer.Stream is null)
@@ -556,7 +567,7 @@ internal sealed class ReadableStreamPipe
                     onRejected: static _ => JsValue.Undefined);
 
                 _readCapability.Resolve(JsBoolean.False);
-            }, registration, EventLoopJobKind.Task);
+            }, EventLoopJobKind.Task);
         }
 
         internal override void CloseSteps() => _readCapability.Resolve(JsBoolean.True);

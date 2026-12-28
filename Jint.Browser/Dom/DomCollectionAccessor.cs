@@ -21,7 +21,7 @@ internal abstract class DomCollectionAccessor
 {
     /// <summary>
     /// The collection's current element count. Re-read on every operation, so a live view is live. The
-    /// default is for an interface with a named getter and nothing indexed — <c>DOMStringMap</c>.
+    /// default is for an interface with a named getter and nothing indexed — <c>DOMStringMap</c>, <c>Document</c>.
     /// </summary>
     internal virtual uint Length(DomRealm realm, object target) => 0;
 
@@ -34,6 +34,12 @@ internal abstract class DomCollectionAccessor
         value = JsValue.Undefined;
         return false;
     }
+
+    /// <summary>
+    /// Whether this interface has an indexed property getter. Without one an index is a name like any other:
+    /// <c>document[42]</c> finds <c>&lt;form name=42&gt;</c>. Only asked by <see cref="Collections.DomIndexedNodeObject"/>.
+    /// </summary>
+    internal virtual bool HasIndexedGetter => true;
 
     /// <summary>Whether this interface has an indexed property setter, which makes its indices writable.</summary>
     internal virtual bool HasIndexedSetter => false;
@@ -70,11 +76,18 @@ internal abstract class DomCollectionAccessor
     internal virtual bool HasSupportedName(DomRealm realm, object target, string name) => false;
 
     /// <summary>
+    /// Whether <paramref name="name"/> is an
+    /// <a href="https://webidl.spec.whatwg.org/#dfn-unforgeable-property-name">unforgeable property name</a>, which an element of
+    /// that name takes nothing from. Only asked by <see cref="Collections.DomIndexedNodeObject"/>.
+    /// </summary>
+    internal virtual bool IsUnforgeable(string name) => false;
+
+    /// <summary>
     /// Whether the supported property names enumerate. WebIDL's
     /// <a href="https://webidl.spec.whatwg.org/#LegacyUnenumerableNamedProperties">[LegacyUnenumerableNamedProperties]</a>
-    /// answers <see langword="false"/>, and every named getter in the generated surface but
-    /// <c>DOMStringMap</c>'s carries it — <c>NamedNodeMap</c>, <c>HTMLCollection</c> and <c>HTMLFormElement</c> do in their own
-    /// specifications. The names still exist for <c>in</c> and <c>hasOwnProperty</c>; they are simply not
+    /// answers <see langword="false"/>, and every named getter in the generated surface but those of
+    /// <c>DOMStringMap</c> and <c>Document</c> carries it — <c>NamedNodeMap</c>, <c>HTMLCollection</c> and
+    /// <c>HTMLFormElement</c> do in their own specifications. The names still exist for <c>in</c> and <c>hasOwnProperty</c>; they are simply not
     /// listed by <c>Object.keys</c> or <c>for..in</c>.
     /// </summary>
     internal virtual bool AreNamesEnumerable => true;

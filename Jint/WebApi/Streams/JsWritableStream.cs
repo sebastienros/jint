@@ -1,6 +1,5 @@
 #if NET8_0_OR_GREATER
 using Jint.Native;
-using Jint.Native.Object;
 using Jint.Native.Promise;
 using Jint.Runtime;
 
@@ -60,19 +59,15 @@ internal sealed class PendingAbortRequest
 /// moves into <see cref="InFlightWriteRequest"/> while the sink is processing it, which is what keeps an
 /// error from rejecting a write the sink has already accepted.
 /// </remarks>
-internal sealed class JsWritableStream : ObjectInstance
+internal sealed class JsWritableStream : JsStream
 {
     /// <summary>
     /// https://streams.spec.whatwg.org/#initialize-writable-stream — the whole of it: the state starts
     /// "<c>writable</c>", every request slot starts undefined and backpressure starts false.
     /// </summary>
-    internal JsWritableStream(Engine engine, Realm realm) : base(engine, ObjectClass.Object)
+    internal JsWritableStream(Engine engine, Realm realm) : base(engine, realm)
     {
-        Realm = realm;
     }
-
-    /// <summary>The realm the stream was created in, which owns every promise it hands out.</summary>
-    internal Realm Realm { get; }
 
     /// <summary>https://streams.spec.whatwg.org/#writablestream-state</summary>
     internal WritableStreamState State { get; set; } = WritableStreamState.Writable;
@@ -84,7 +79,15 @@ internal sealed class JsWritableStream : ObjectInstance
     internal JsValue StoredError { get; set; } = Undefined;
 
     /// <summary>https://streams.spec.whatwg.org/#writablestream-writer</summary>
-    internal JsWritableStreamDefaultWriter? Writer { get; set; }
+    internal JsWritableStreamDefaultWriter? Writer
+    {
+        get;
+        set
+        {
+            field = value;
+            UpdateEntry();
+        }
+    }
 
     /// <summary>
     /// https://streams.spec.whatwg.org/#writablestream-controller. Assigned by
@@ -112,5 +115,11 @@ internal sealed class JsWritableStream : ObjectInstance
 
     /// <inheritdoc cref="JsReadableStream.Detached" />
     internal bool Detached { get; set; }
+
+    /// <inheritdoc />
+    protected override IStreamLockHolder? LockHolder => Writer?.Holder;
+
+    /// <inheritdoc />
+    internal override void AbandonSide(JsValue error) => WritableStreamOperations.Abandon(this, error);
 }
 #endif

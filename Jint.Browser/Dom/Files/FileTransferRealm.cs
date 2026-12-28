@@ -15,8 +15,6 @@ internal sealed class FileTransferRealm
 
     private readonly Engine _engine;
     private readonly ConditionalWeakTable<Element, InputFileState> _inputFiles = new();
-    private ObjectInstance? _fileListPrototype;
-    private HostInterfaceObject? _fileListInterface;
     private ObjectInstance? _dataTransferPrototype;
     private HostInterfaceObject? _dataTransferInterface;
     private ObjectInstance? _dataTransferItemListPrototype;
@@ -35,26 +33,6 @@ internal sealed class FileTransferRealm
 
     internal static FileTransferRealm Of(Engine engine)
         => _realms.GetValue(engine, static e => new FileTransferRealm(e));
-
-    internal HostInterfaceObject FileListInterface
-    {
-        get
-        {
-            if (_fileListInterface is null)
-            {
-                _fileListPrototype = FileTransferInstaller.Instantiate(
-                    _engine,
-                    FileTransferInstaller.FileListShape,
-                    "FileList",
-                    length: 0,
-                    construct: null,
-                    out var interfaceObject);
-                _fileListInterface = interfaceObject;
-            }
-
-            return _fileListInterface;
-        }
-    }
 
     internal HostInterfaceObject DataTransferInterface
     {
@@ -123,11 +101,7 @@ internal sealed class FileTransferRealm
         }
     }
 
-    internal JsFileList NewFileList()
-    {
-        _ = FileListInterface;
-        return new JsFileList(_engine, _fileListPrototype!);
-    }
+    internal JsFileList NewFileList() => new(DomRealm.Of(_engine));
 
     internal JsDataTransferItemList NewItemList(JsDataTransfer owner, JsFileList files)
     {

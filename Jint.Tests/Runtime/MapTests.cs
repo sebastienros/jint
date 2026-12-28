@@ -102,4 +102,15 @@ public class MapTests
         engine.Evaluate("!iterator.hasOwnProperty(Symbol.iterator)").AsBoolean().Should().BeTrue();
         engine.Evaluate("iterator[Symbol.iterator]() === iterator").AsBoolean().Should().BeTrue();
     }
+
+    // https://tc39.es/proposal-array-grouping/#sec-map.groupby
+    // Two keys are the same group when SameValue says so, and NaN is the same value as NaN.
+    [TestCase("[1, 2, 3], () => NaN", "[[null,[1,2,3]]]")]
+    [TestCase("[1, 2, 3, 4], x => x % 2 ? NaN : 0", "[[null,[1,3]],[0,[2,4]]]")]
+    [TestCase("[1, 2, 3], x => x % 2 ? -0 : 0", "[[0,[1,2,3]]]")]
+    [TestCase("['1', 1, '1'], x => x", "[[\"1\",[\"1\",\"1\"]],[1,[1]]]")]
+    public void GroupByKeepsEveryValueOfAKey(string arguments, string expected)
+    {
+        new Engine().Evaluate($"JSON.stringify([...Map.groupBy({arguments})])").AsString().Should().Be(expected);
+    }
 }

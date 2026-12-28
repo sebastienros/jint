@@ -255,6 +255,7 @@ public sealed class FormNamedPropertyTests
     /// to freeze or to seal it changes nothing on the way. A freeze that went on would define each index without a value,
     /// which removes an option from an object that has an indexed setter.
     /// </summary>
+    [TestCase("document", TestName = "Document stays extensible")]
     [TestCase("document.getElementById('f')", TestName = "HTMLFormElement stays extensible")]
     [TestCase("document.getElementById('s')", TestName = "HTMLSelectElement stays extensible")]
     [TestCase("document.getElementById('s').options", TestName = "HTMLOptionsCollection stays extensible")]
@@ -295,6 +296,7 @@ public sealed class FormNamedPropertyTests
     /// Whether the names of an object enumerate is a matter of its interface:
     /// https://webidl.spec.whatwg.org/#LegacyUnenumerableNamedProperties.
     /// </summary>
+    [TestCase("document", "pic", true, TestName = "Document")]
     [TestCase("document.getElementById('f')", "late", false, TestName = "HTMLFormElement")]
     [TestCase("document.getElementById('f').elements", "late", false, TestName = "HTMLFormControlsCollection")]
     [TestCase("document.getElementsByTagName('input')", "late", false, TestName = "HTMLCollection")]
@@ -307,7 +309,7 @@ public sealed class FormNamedPropertyTests
     {
         await using var browser = new Browser();
         var page = await browser.NewPageAsync();
-        await page.SetContentAsync("<!doctype html><form id=f><input name=late></form><select id=s><option id=o></select><div id=d late data-late></div>");
+        await page.SetContentAsync("<!doctype html><form id=f><input name=late></form><select id=s><option id=o></select><div id=d late data-late></div><img name=pic>");
 
         (await page.EvaluateAsync<string>($$"""
             (() => {

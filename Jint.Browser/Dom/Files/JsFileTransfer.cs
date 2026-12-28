@@ -12,13 +12,20 @@ namespace Jint.Browser.Dom.Files;
 internal sealed class JsFileList : ArrayLikeObject
 {
     private readonly List<JsFile> _files = [];
+    private readonly DomRealm _realm;
 
-    internal JsFileList(Engine engine, ObjectInstance prototype) : base(engine)
+    internal JsFileList(DomRealm realm) : base(realm.Engine)
     {
-        Prototype = prototype;
+        _realm = realm;
+        Prototype = realm.PrototypeOf(DomInterfaces.FileList);
     }
 
     public override uint Length => (uint) _files.Count;
+
+    /// <summary>The WebIDL <c>length</c> attribute is supplied by the interface prototype.</summary>
+    protected override bool OwnsLength => false;
+
+    protected override ObjectInstance? PristineLengthGetter => _realm.PristineLengthGetterOf(DomInterfaces.FileList);
 
     public override bool TryGetIndex(uint index, out JsValue value)
     {
@@ -56,35 +63,7 @@ internal sealed class JsFileList : ArrayLikeObject
         }
     }
 
-    internal JsValue Item(JsValue[] arguments)
-    {
-        var index = DomConvert.RequiredUInt32(arguments, 0, "FileList.item");
-        return TryGetIndex(index, out var value) ? value : JsValue.Null;
-    }
-
-    internal static JsFileList Brand(JsValue thisObject, string member)
-    {
-        if (thisObject is JsFileList files)
-        {
-            return files;
-        }
-
-        IllegalInvocation(thisObject, "FileList", member);
-        return null!;
-    }
-
     public override string ToString() => "[object FileList]";
-
-    internal static void IllegalInvocation(JsValue thisObject, string interfaceName, string member)
-    {
-        var message = "Failed to execute '" + member + "' on '" + interfaceName + "': Illegal invocation";
-        if (thisObject is ObjectInstance instance)
-        {
-            Throw.TypeError(instance.Engine.Realm, message);
-        }
-
-        Throw.TypeErrorNoEngine(message);
-    }
 }
 
 /// <summary>A read/write drag data store created by <c>new DataTransfer()</c>.</summary>
@@ -280,8 +259,19 @@ internal sealed class JsDataTransfer : ObjectInstance
             return transfer;
         }
 
-        JsFileList.IllegalInvocation(thisObject, "DataTransfer", member);
+        IllegalInvocation(thisObject, "DataTransfer", member);
         return null!;
+    }
+
+    internal static void IllegalInvocation(JsValue thisObject, string interfaceName, string member)
+    {
+        var message = "Failed to execute '" + member + "' on '" + interfaceName + "': Illegal invocation";
+        if (thisObject is ObjectInstance instance)
+        {
+            Throw.TypeError(instance.Engine.Realm, message);
+        }
+
+        Throw.TypeErrorNoEngine(message);
     }
 
     public override string ToString() => "[object DataTransfer]";
@@ -309,6 +299,9 @@ internal sealed class JsDataTransferItemList : ArrayLikeObject
     }
 
     public override uint Length => (uint) _items.Count;
+
+    /// <summary>The WebIDL <c>length</c> attribute is supplied by the interface prototype.</summary>
+    protected override bool OwnsLength => false;
 
     public override bool TryGetIndex(uint index, out JsValue value)
     {
@@ -449,7 +442,7 @@ internal sealed class JsDataTransferItemList : ArrayLikeObject
             return items;
         }
 
-        JsFileList.IllegalInvocation(thisObject, "DataTransferItemList", member);
+        JsDataTransfer.IllegalInvocation(thisObject, "DataTransferItemList", member);
         return null!;
     }
 
@@ -534,7 +527,7 @@ internal sealed class JsDataTransferItem : ObjectInstance
             return item;
         }
 
-        JsFileList.IllegalInvocation(thisObject, "DataTransferItem", member);
+        JsDataTransfer.IllegalInvocation(thisObject, "DataTransferItem", member);
         return null!;
     }
 
