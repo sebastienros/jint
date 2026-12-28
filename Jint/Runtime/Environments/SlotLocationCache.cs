@@ -12,13 +12,15 @@ namespace Jint.Runtime.Environments;
 /// <para>
 /// The layout is the key, not an environment. Every call of a function, and every fresh iteration of a loop, makes an
 /// environment with the same <see cref="Environment._slotNames"/> array, so a site that found its binding once finds it
-/// in all of them, with one compare for the current environment. A hit cannot be a wrong one:
+/// in all of them. It remembers the environment too, only to be faster when the same activation comes back, for example
+/// in a loop (<see cref="IsCurrent"/>). A hit cannot be a wrong one:
 /// </para>
 /// <list type="bullet">
 /// <item>The index of a name is its position in the array, which nothing writes after it is built, and an environment's
 /// slots are made from the same list. So two environments with one array have the same names in the same slots.</item>
-/// <item>The environment comes from the current scope chain, never from the cache, or is one that the path has just
-/// found on it. So it belongs to the running engine and to the running activation.</item>
+/// <item>The environment is always one of the current scope chain: a remembered one counts only when it is the current
+/// environment itself, or when the path has just found it on the chain. So it belongs to the running engine and to the
+/// running activation.</item>
 /// <item>The current environment is the innermost one, so nothing can shadow a name it holds. A name that a direct eval
 /// or Annex B adds to it goes beside its slots, and a slot is always looked at first. What lies between the reader and
 /// an outer environment is what <see cref="ScopePath"/> proves.</item>
@@ -38,6 +40,9 @@ internal struct SlotLocationCache
 {
     // An environment with this layout holds the binding at _slotIndex. Null until the site has found a slot.
     private Key[]? _layout;
+
+    // The environment of that layout which was the current one when the site last found its slot there, or null.
+    private DeclarativeEnvironment? _current;
 
     // How to reach an environment of that layout which is not the current one. Null while the site needed none.
     private ScopePath? _path;
@@ -69,12 +74,19 @@ internal struct SlotLocationCache
         out DeclarativeEnvironment slotEnv,
         out int slotIndex)
     {
+        if (IsCurrent(env))
+        {
+            slotEnv = _current!;
+            slotIndex = _slotIndex;
+            return true;
+        }
+
         DeclarativeEnvironment? holder;
         if (_layout is not null)
         {
             // Out of line only when neither the current environment nor the remembered chain has the binding. A closure
             // that reads an outer variable does so in every statement, so the remembered chain is worth its place here.
-            holder = FindPinned(engine, env);
+            holder = FindElsewhere(engine, env);
             if (holder is not null)
             {
                 slotEnv = holder;
@@ -103,18 +115,48 @@ internal struct SlotLocationCache
     /// last, else null. Only for a site that <see cref="HasLocation"/>.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal readonly DeclarativeEnvironment? FindPinned(Engine engine, Environment env)
+    internal DeclarativeEnvironment? FindPinned(Engine engine, Environment env)
     {
-        if (ReferenceEquals(env._slotNames, _layout))
+        if (IsCurrent(env))
         {
-            // only a declarative environment has slots
-            return Unsafe.As<DeclarativeEnvironment>(env);
+            return _current;
         }
 
+        return FindElsewhere(engine, env);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="env"/> is the environment in which the site found its slot the last time: one load and one
+    /// compare for a site that runs again in the same activation.
+    /// </summary>
+    /// <remarks>
+    /// Branch on the answer, and then read the slot through <see cref="_current"/> and not through <paramref name="env"/>,
+    /// which is the same object. The processor predicts the branch, so it reads the slot while the current environment is
+    /// still being loaded through the execution context. Read through <paramref name="env"/>, the slot and everything
+    /// computed from it wait for those loads, which made a loop over <c>if (i % 2 == 0)</c> 12% slower. A conditional
+    /// expression that selects one of the two waits as well, because the JIT may compile it without a branch.
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private readonly bool IsCurrent(Environment env) => ReferenceEquals(env, _current);
+
+    /// <summary>
+    /// The part of <see cref="FindPinned"/> for a site that did not run in <paramref name="env"/> the last time.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private DeclarativeEnvironment? FindElsewhere(Engine engine, Environment env)
+    {
         var path = _path;
         if (path is not null && path.IsPinned(engine, env))
         {
             return Unsafe.As<DeclarativeEnvironment>(path.End);
+        }
+
+        if (ReferenceEquals(env._slotNames, _layout))
+        {
+            // A new activation. Only a declarative environment has slots.
+            var current = Unsafe.As<DeclarativeEnvironment>(env);
+            _current = current;
+            return current;
         }
 
         return null;
@@ -146,11 +188,18 @@ internal struct SlotLocationCache
             {
                 _path = null;
             }
+
+            _current = null;
         }
-        else if (!ReferenceEquals(_layout, layout))
+        else
         {
-            // The index is that of the new layout, so a path that ends at the old one must not be followed again.
-            _path = null;
+            if (!ReferenceEquals(_layout, layout))
+            {
+                // The index is that of the new layout, so a path that ends at the old one must not be followed again.
+                _path = null;
+            }
+
+            _current = holder;
         }
 
         _layout = layout;
