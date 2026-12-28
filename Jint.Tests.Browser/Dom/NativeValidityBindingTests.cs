@@ -19,6 +19,29 @@ public sealed class NativeValidityBindingTests
         dom.Bool("v.valid && !v.customError").Should().BeTrue();
     }
 
+    // https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#dom-cva-reportvalidity. A fieldset, an object
+    // and an output have the members too, and are never validated.
+    [TestCase("input", true)]
+    [TestCase("select", true)]
+    [TestCase("textarea", true)]
+    [TestCase("button", true)]
+    [TestCase("fieldset", false)]
+    [TestCase("object", false)]
+    [TestCase("output", false)]
+    public void ReportValidityFiresAndAnswersAsCheckValidityDoes(string name, bool validated)
+    {
+        using var dom = DomTestFixture.Create("<p>");
+        dom.Execute($$"""
+            var control = document.createElement('{{name}}'), heard = [];
+            control.addEventListener('invalid', e => { heard.push([e.cancelable, e.bubbles, e.isTrusted].join(':')); e.preventDefault(); });
+            var run = () => { heard = []; return [control.reportValidity(), control.checkValidity(), ...heard].join('|'); };
+            control.setCustomValidity('no');
+            """);
+        dom.Text("run()").Should().Be(validated ? "false|false|true:false:true|true:false:true" : "true|true");
+        dom.Execute("control.setCustomValidity('');");
+        dom.Text("run()").Should().Be("true|true");
+    }
+
     [Test]
     public void CheckValidityUsesTheOwnersInvalidEventAlgorithm()
     {

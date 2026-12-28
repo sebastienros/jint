@@ -278,14 +278,8 @@ internal static class ActivationBehaviors
 
                 return;
 
-            case "file":
-                realm.ActivationHost.OpenFileChooser(realm, input);
-                return;
-
-            // "Show the picker, if applicable" for a control whose picker is the platform's — a colour well, a
-            // calendar, a time spinner. There is no platform here and no value to pick with, so the behaviour
-            // is honestly nothing rather than a guessed value.
             default:
+                BrowserPickers.ShowIfApplicable(realm, input);
                 return;
         }
 
