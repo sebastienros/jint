@@ -42,7 +42,7 @@ and navigation are in [Runtime](../AGENTS.md).
   `PreparationTimeDocument`). Keep no copy: a moved or cloned script would run twice.
 - Simpler than in a browser, on purpose: external `defer` and `async` scripts are fetched one after the other and run after
   the parse, in document order. Modules follow them. The first import map counts. A later one is reported.
-- A module load started inside an engine job completes through its promise. Do not pump inside that job.
+- A module load started inside an engine job or by a running script completes through its promise. Do not pump there.
 - The end of a load, in this order: `interactive`, deferred scripts, upgrades, modules, `DOMContentLoaded`, frames and
   resource events, `complete`, `load`, `pageshow`.
 - A custom element from the parser is upgraded after its insertion, when the session yields `CustomElementReactions`. It is

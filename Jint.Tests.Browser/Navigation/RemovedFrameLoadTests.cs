@@ -40,14 +40,12 @@ public sealed class RemovedFrameLoadTests
             document.body.append(outerFrame);
             """)).Should().Be(expected);
 
-    // The module of the inner frame never ends, and the outer document waits for it until it is gone. It starts in a job,
-    // because a module that starts under a script holds that script up.
+    // The module of the inner frame never ends, and the outer document waits for it until it is gone.
     [TestCase("nested.remove()")]
     [TestCase("nested.srcdoc = ''")]
     [TestCase("nested.parentNode.textContent = ''")]
     public async Task ADocumentLoadsWhenAFrameWithAPendingModuleIsGone(string leave)
         => (await RunAsync($$"""
-            await null;
             const outerFrame = document.createElement('iframe');
             outerFrame.onload = () => heard.push('outer element');
             outerFrame.srcdoc = `<script>onload = () => parent.heard.push('outer load')</` + `script><iframe srcdoc="{{Module}}"></iframe>`;

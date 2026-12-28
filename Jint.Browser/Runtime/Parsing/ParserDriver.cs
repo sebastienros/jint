@@ -1233,7 +1233,7 @@ internal sealed partial class ParserDriver : IDisposable
             }
         }
 
-        if (_runtime.Engine.Tasks.IsRunningJob)
+        if (!MayPumpForModules)
         {
             RunNext(0);
             return;
@@ -1302,6 +1302,13 @@ internal sealed partial class ParserDriver : IDisposable
 
         return map;
     }
+
+    /// <summary>
+    /// Whether a wait for a module may run the tasks of the page. A frame navigation or an insertion can itself be a job, and
+    /// the queued completions of a module run only after it. Under a running script the tasks would run in the middle of that
+    /// script.
+    /// </summary>
+    private bool MayPumpForModules => !_runtime.Engine.Tasks.IsRunningJob && !_runtime.Engine.IsEvaluationInProgress;
 
     private void RunModule(PageModuleScriptLoader loader, Element script, Action? completed = null)
     {
@@ -1375,9 +1382,7 @@ internal sealed partial class ParserDriver : IDisposable
             return;
         }
 
-        // A frame navigation or dynamic insertion can itself be a job. Its load must return before
-        // queued module completions can run; recursively pumping that job would strand the graph.
-        if (_runtime.Engine.Tasks.IsRunningJob)
+        if (!MayPumpForModules)
         {
             AwaitModule(loader, script, specifier, operation, completed);
             return;
