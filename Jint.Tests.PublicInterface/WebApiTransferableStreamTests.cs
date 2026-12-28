@@ -1,6 +1,7 @@
 #if NET8_0_OR_GREATER
 #nullable enable
 
+using System.Runtime.CompilerServices;
 using System.Threading;
 using Jint;
 using Jint.WebApi;
@@ -751,17 +752,7 @@ public class WebApiTransferableStreamTests
         PumpBoth(host, worker, 60);
         host.Execute(CollectionAtCycleEnd.Begin);
 
-        // The caches of the interpreter, and the last jobs that have run, can keep an end alive that nothing else holds.
-        foreach (var engine in new[] { host, worker })
-        {
-            for (var i = 0; i < 200; i++)
-            {
-                engine.Tasks.Post(static () => { });
-            }
-
-            engine.Tasks.ProcessTasks();
-            engine.Advanced.DiscardInterpreterCaches();
-        }
+        LetGo(host, worker);
 
         collection.ExpectNow();
         if (end == End.Restore)
@@ -776,6 +767,244 @@ public class WebApiTransferableStreamTests
         collection.HasRun.Should().BeTrue();
         worker.Tasks.ProcessTasks();
         Log(worker).Should().Be(string.Join(',', Enumerable.Repeat("read: TypeError", 10)));
+    }
+
+    /// <summary>
+    /// Nothing in either engine refers to the stream, and the promise that somebody waits for does not lead to it. A collection
+    /// long before the end still takes nothing.
+    /// </summary>
+    [Test]
+    public void AWaitIsToldAlsoAfterACollection(
+        [Values(
+            "e.data.getReader().read()",
+            "(async () => { for await (const chunk of e.data) { log.push(chunk); } })()",
+            "e.data.tee()[0].getReader().read()",
+            "e.data.pipeTo(new WritableStream())",
+            WriteThatWaits)] string wait,
+        [Values] End end)
+    {
+        var (host, worker) = ConnectedPair();
+        TellPromises(worker);
+        worker.Execute($$"""port.onmessage = e => { tell('wait', {{wait}}); };""");
+        TransferTen(host, wait == WriteThatWaits ? StuckSink : "new ReadableStream()");
+        PumpBoth(host, worker, 60);
+
+        Collect(host, worker);
+        EndCycle(host, end);
+
+        worker.Tasks.ProcessTasks();
+        Log(worker).Should().Be(string.Join(',', Enumerable.Repeat("wait: TypeError", 10)));
+    }
+
+    /// <summary>
+    /// The engine in the middle has given the stream away again. Nobody waits there, so it holds nothing, and the read at the far
+    /// end has to keep both channels.
+    /// </summary>
+    [Test]
+    public void AReadKeepsAStreamThatWasTransferredTwice()
+    {
+        var (host, middle, third) = ConnectedThree();
+        TellPromises(third);
+        middle.Execute("port.onmessage = e => { next.postMessage(e.data, [e.data]); };");
+        third.Execute("port.onmessage = e => { tell('read', e.data.getReader().read()); };");
+        TransferTen(host, "new ReadableStream()");
+        PumpAll(host, middle, third);
+
+        Collect(host, middle, third);
+        EndCycle(host, End.Restore);
+
+        PumpAll(host, middle, third);
+        Log(third).Should().Be(string.Join(',', Enumerable.Repeat("read: TypeError", 10)));
+    }
+
+    /// <summary>
+    /// The engine in the middle has written before it gives the stream away. The pipe of the transfer has the lock then, but
+    /// script still waits for its own writes, and only for those. Of the two writes of the third engine, the pipe is what waits
+    /// for the last one.
+    /// </summary>
+    [TestCase(StuckSink, "", 10)]
+    [TestCase("new WritableStream()", "", 0)]
+    [TestCase(SinkThatTakesThree, "const writer = e.data.getWriter(); writer.write('d'); writer.write('e');", 0)]
+    public void AWriteFromBeforeATransferKeepsTheStream(string stream, string use, int kept)
+    {
+        var streams = new List<WeakReference>();
+        var (host, middle, third) = ConnectedThree();
+        middle.SetValue("watch", new Action<Jint.Native.JsValue>(value => streams.Add(new WeakReference(value))));
+        TellPromises(middle);
+        middle.Execute("""
+            port.onmessage = e => {
+              watch(e.data);
+              const writer = e.data.getWriter();
+              for (const chunk of ['a', 'b', 'c']) { tell(chunk, writer.write(chunk)); }
+              writer.releaseLock();
+              next.postMessage(e.data, [e.data]);
+            };
+            """);
+
+        // A stream that is not received stays alive in the queue of the port.
+        third.Execute($$"""port.onmessage = e => { {{use}} };""");
+
+        // As in OnlyAWaitKeepsAStream, the ten in the middle count.
+        for (var i = 0; i < 3; i++)
+        {
+            TransferTen(host, stream);
+        }
+
+        PumpAll(host, middle, third);
+        streams.Should().HaveCount(30);
+        streams = streams.GetRange(10, 10);
+
+        Collect(host, middle, third);
+        streams.Count(static reference => reference.IsAlive).Should().Be(kept);
+
+        EndCycle(host, End.Restore);
+        PumpAll(host, middle, third);
+        Log(middle).Split(',').Count(static line => line == "c: TypeError").Should().Be(kept * 3);
+        Collect(host, middle, third);
+        streams.Count(static reference => reference.IsAlive).Should().Be(0);
+        GC.KeepAlive(host);
+        GC.KeepAlive(middle);
+        GC.KeepAlive(third);
+    }
+
+    private static (Engine Host, Engine Middle, Engine Third) ConnectedThree()
+    {
+        var (host, middle) = ConnectedPair();
+        var (third, _) = ConnectedPair();
+        var pair = middle.WebApi.CreateMessagePortPair(third);
+        middle.SetValue("next", pair.Local);
+        third.SetValue("port", pair.Remote);
+        return (host, middle, third);
+    }
+
+    private static void PumpAll(Engine host, Engine middle, Engine third)
+    {
+        for (var i = 0; i < 60; i++)
+        {
+            host.Tasks.ProcessTasks();
+            PumpBoth(middle, third, 1);
+        }
+    }
+
+    /// <summary>The second one waits, because the sink never takes the first.</summary>
+    private const string WriteThatWaits =
+        "(async () => { const writer = e.data.getWriter(); await writer.write('a'); await writer.write('b'); })()";
+
+    private const string StuckSink = "new WritableStream({ write() { return new Promise(() => {}); } })";
+
+    private const string SinkThatTakesThree =
+        "(() => { let n = 0; return new WritableStream({ write() { return ++n > 3 ? new Promise(() => {}) : undefined; } }); })()";
+
+    private const string Endless = "new ReadableStream({ pull(c) { c.enqueue('a'); } })";
+
+    /// <summary>
+    /// Only a read or a write that waits keeps a stream. The pipe of the transfer does not, although it always has a chunk that
+    /// waits, or a read.
+    /// </summary>
+    [TestCase("new ReadableStream()", "e.data.getReader().read();", 10)]
+    [TestCase("new ReadableStream()", "e.data.getReader();", 0)]
+    [TestCase("new ReadableStream()", "const reader = e.data.getReader(); reader.read().catch(() => {}); reader.releaseLock();", 0)]
+    [TestCase(Endless, "", 0)]
+    [TestCase(Endless, "e.data.getReader().read();", 0)]
+    [TestCase("new ReadableStream()", "e.data.getReader().closed.catch(() => {});", 0)]
+    [TestCase(StuckSink, WriteThatWaits, 10)]
+    [TestCase(StuckSink, "", 0)]
+    [TestCase("new WritableStream()", "e.data.getWriter().write('a');", 0)]
+    public void OnlyAWaitKeepsAStream(string stream, string use, int kept)
+    {
+        var streams = new List<WeakReference>();
+        var (host, worker) = ConnectedPair();
+        worker.SetValue("watch", new Action<Jint.Native.JsValue>(value => streams.Add(new WeakReference(value))));
+        worker.Execute($$"""port.onmessage = e => { watch(e.data); {{use}} };""");
+
+        // An expression remembers the last object it has read from, and the end is told in reverse order. So the ten that count
+        // are in the middle.
+        for (var i = 0; i < 3; i++)
+        {
+            TransferTen(host, stream);
+        }
+
+        PumpBoth(host, worker, 60);
+        streams.Should().HaveCount(30);
+        streams = streams.GetRange(10, 10);
+
+        Collect(host, worker);
+        streams.Count(static reference => reference.IsAlive).Should().Be(kept);
+
+        // The end of either cycle ends the wait.
+        EndCycle(kept == 0 ? worker : host, End.Restore);
+        worker.Tasks.ProcessTasks();
+        Collect(host, worker);
+        streams.Count(static reference => reference.IsAlive).Should().Be(0);
+        GC.KeepAlive(host);
+        GC.KeepAlive(worker);
+    }
+
+    /// <summary>
+    /// A stream that has not been received waits in the queue of an ordinary port. Only the globals hold that one, and a
+    /// collection comes after the restore has let go of them.
+    /// </summary>
+    [Test]
+    public void ACollectionWhileTheCycleEndsLosesNoStreamOnItsWay()
+    {
+        var collection = new CollectionAtCycleEnd();
+        var (host, worker) = ConnectedPair(collection.Install);
+        var snapshot = host.Advanced.CaptureGlobalSnapshot();
+        ConnectOnce(host, worker);
+        worker.Execute("""
+            var stream = new ReadableStream({ cancel(reason) { log.push('source cancelled: ' + reason.name); } });
+            other.postMessage(stream, [stream]);
+            other = null;
+            """);
+        host.Execute(CollectionAtCycleEnd.Begin);
+        LetGo(host, worker);
+
+        collection.ExpectNow();
+        host.Advanced.RestoreGlobalSnapshot(snapshot);
+
+        collection.HasRun.Should().BeTrue();
+        worker.Tasks.ProcessTasks();
+        Log(worker).Should().Be("source cancelled: TypeError");
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ConnectOnce(Engine host, Engine worker)
+    {
+        var pair = host.WebApi.CreateMessagePortPair(worker);
+        host.SetValue("other", pair.Local);
+        worker.SetValue("other", pair.Remote);
+    }
+
+    private static void TransferTen(Engine host, string stream) => host.Execute($$"""
+        for (let i = 0; i < 10; i++) {
+          const stream = {{stream}};
+          port.postMessage(stream, [stream]);
+        }
+        """);
+
+    private static void Collect(params Engine[] engines)
+    {
+        LetGo(engines);
+        GC.Collect(2, GCCollectionMode.Forced, blocking: true);
+        GC.WaitForPendingFinalizers();
+        GC.Collect(2, GCCollectionMode.Forced, blocking: true);
+    }
+
+    /// <summary>
+    /// The caches of the interpreter, and the last jobs that have run, can keep an end alive that nothing else holds.
+    /// </summary>
+    private static void LetGo(params Engine[] engines)
+    {
+        foreach (var engine in engines)
+        {
+            for (var i = 0; i < 200; i++)
+            {
+                engine.Tasks.Post(static () => { });
+            }
+
+            engine.Tasks.ProcessTasks();
+            engine.Advanced.DiscardInterpreterCaches();
+        }
     }
 
     /// <summary>The notice is a task, so script that already runs can write before it. That chunk goes nowhere.</summary>

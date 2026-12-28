@@ -54,8 +54,9 @@ namespace Jint.WebApi.Streams;
 /// (<see cref="CrossRealmTransformSendError"/>). The standard has no step for that end, so a read there would wait for ever.
 /// </para>
 /// <para>
-/// What no notice reaches is a stream that nothing refers to any more in either engine. It can be collected with both of its
-/// ports before the cycle ends, although a read waits for it.
+/// A stream that a read or a write waits for is kept by its engine until that is settled, and its port keeps the one at the
+/// other end (<see cref="JsStream"/>). Any other stream can be collected, with both ports, once nothing in either engine refers
+/// to it. Nobody is told then, not even somebody who waits for <c>closed</c>.
 /// </para>
 /// <para>
 /// The notice carries nothing: closing a side only queues a job on the engine of the other end, as a message does, and
@@ -118,6 +119,9 @@ internal static class CrossRealmTransform
             if (type.Equals(_chunkType))
             {
                 ReadableStreamDefaultControllerOperations.Enqueue(controller, value);
+
+                // Nobody waits any more when that was the chunk for the last read.
+                stream.UpdateEntry();
                 return;
             }
 

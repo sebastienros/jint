@@ -52,6 +52,27 @@ internal sealed class ReadableStreamPipe : IStreamLockHolder
     private readonly JsWritableStreamDefaultWriter _writer;
     private readonly PromiseCapability _capability;
 
+    /// <summary>Whether the steps of a transfer started the pipe, so that nobody has its promise.</summary>
+    private readonly bool _servesTransfer;
+
+    /// <summary>What script asked of the destination before the transfer took the lock. It can still wait for the answer.</summary>
+    private JsPromise? _requestBeforeTransfer;
+
+    /// <summary>Whether nobody waits for what the pipe reads or writes, nor for anything that is answered before that.</summary>
+    internal bool IsUnobserved
+    {
+        get
+        {
+            // The pipe can live long, and script can have put anything on the promise.
+            if (_requestBeforeTransfer is { State: not PromiseState.Pending })
+            {
+                _requestBeforeTransfer = null;
+            }
+
+            return _servesTransfer && _requestBeforeTransfer is null;
+        }
+    }
+
     private bool _shuttingDown;
     private JsPromise _currentWrite;
     private Action? _abortAlgorithm;
@@ -62,7 +83,8 @@ internal sealed class ReadableStreamPipe : IStreamLockHolder
         bool preventClose,
         bool preventAbort,
         bool preventCancel,
-        JsAbortSignal? signal)
+        JsAbortSignal? signal,
+        bool servesTransfer)
     {
         _engine = source.Engine;
         _realm = source.Realm;
@@ -72,6 +94,10 @@ internal sealed class ReadableStreamPipe : IStreamLockHolder
         _preventAbort = preventAbort;
         _preventCancel = preventCancel;
         _signal = signal;
+
+        // Before the streams are locked, because they ask then whether somebody waits for them.
+        _servesTransfer = servesTransfer;
+        _requestBeforeTransfer = servesTransfer ? destination.LastRequest : null;
 
         _reader = ReadableStreamOperations.AcquireDefaultReader(source, holder: this);
         _writer = WritableStreamOperations.AcquireDefaultWriter(destination, holder: this);
@@ -92,9 +118,28 @@ internal sealed class ReadableStreamPipe : IStreamLockHolder
         bool preventCancel,
         JsAbortSignal? signal)
     {
-        var pipe = new ReadableStreamPipe(source, destination, preventClose, preventAbort, preventCancel, signal);
+        var pipe = new ReadableStreamPipe(source, destination, preventClose, preventAbort, preventCancel, signal, servesTransfer: false);
         pipe.Start();
         return StreamPromises.PromiseOf(pipe._capability);
+    }
+
+    /// <summary>
+    /// Starts the pipe between a stream that is transferred and the end of its channel, https://streams.spec.whatwg.org/#rs-transfer
+    /// and https://streams.spec.whatwg.org/#ws-transfer. Nothing observes its promise, because the stream is gone from this realm's
+    /// point of view, so it is marked handled rather than left to the rejection tracker.
+    /// </summary>
+    internal static void PipeForTransfer(JsReadableStream source, JsWritableStream destination)
+    {
+        var pipe = new ReadableStreamPipe(
+            source,
+            destination,
+            preventClose: false,
+            preventAbort: false,
+            preventCancel: false,
+            signal: null,
+            servesTransfer: true);
+        StreamPromises.MarkHandled(StreamPromises.PromiseOf(pipe._capability));
+        pipe.Start();
     }
 
     /// <summary>

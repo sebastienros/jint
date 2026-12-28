@@ -117,6 +117,10 @@ internal sealed class JsReadableStream : JsStream
     internal override bool HasPendingWork
         => base.HasPendingWork && State == ReadableStreamState.Readable && !Controller.CloseRequested;
 
+    /// <inheritdoc />
+    /// <remarks>The pull of a read does not say it: a channel ends that one at once.</remarks>
+    private protected override bool HasPendingRequest => Reader is JsReadableStreamDefaultReader { ReadRequests.Count: > 0 };
+
     /// <summary>The tee this stream is a branch of, or <see langword="null"/>.</summary>
     internal StreamTee? Tee { get; set; }
 

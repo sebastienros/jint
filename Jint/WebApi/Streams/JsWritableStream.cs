@@ -110,6 +110,28 @@ internal sealed class JsWritableStream : JsStream
     /// <summary>https://streams.spec.whatwg.org/#writablestream-writerequests</summary>
     internal Queue<PromiseCapability> WriteRequests { get; } = new();
 
+    /// <summary>
+    /// The promise of the request that is answered last of all that wait now, or <see langword="null"/>. The writes are
+    /// answered in their order, then a close, and an abort answers what is left.
+    /// </summary>
+    internal JsPromise? LastRequest
+    {
+        get
+        {
+            var last = PendingAbortRequest?.Capability ?? CloseRequest ?? InFlightCloseRequest;
+            if (last is null)
+            {
+                last = InFlightWriteRequest;
+                foreach (var request in WriteRequests)
+                {
+                    last = request;
+                }
+            }
+
+            return last is null ? null : StreamPromises.PromiseOf(last);
+        }
+    }
+
     /// <summary>https://streams.spec.whatwg.org/#writablestream-backpressure</summary>
     internal bool Backpressure { get; set; }
 

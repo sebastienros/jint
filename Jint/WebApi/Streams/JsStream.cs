@@ -78,6 +78,17 @@ internal abstract class JsStream : ObjectInstance
         }
     }
 
+    /// <summary>
+    /// Whether somebody waits for what the other end of the open channel does next. The promise they have does not lead to the
+    /// stream, so the engine has to keep the stream, and with it both ports of the channel, until the promise is settled.
+    /// Nobody waits for the pipe that a transfer starts, although it reads or writes all the time.
+    /// </summary>
+    private bool WaitsForChannel
+        => HasOpenChannel && HasPendingRequest && LockHolder is not ReadableStreamPipe { IsUnobserved: true };
+
+    /// <summary>Whether a read or a write of the stream has not been answered.</summary>
+    private protected virtual bool HasPendingRequest => _waits > 0;
+
     /// <summary>Whether the stream waits for its source or its sink in a way that matters to whoever uses it.</summary>
     internal virtual bool HasPendingWork => _waits > 0 || HasOpenChannel;
 
@@ -140,11 +151,12 @@ internal abstract class JsStream : ObjectInstance
     }
 
     /// <summary>Enters the stream with the engine or takes it out. Also for a change of <see cref="LockHolder"/>.</summary>
-    protected void UpdateEntry()
+    internal void UpdateEntry()
     {
         if (_waits > 0 || HasOpenChannel || LockHolder is not null)
         {
             _entry ??= Engine.WaitingStreams.Add(this);
+            _entry.Held = WaitsForChannel ? this : null;
         }
         else if (_entry is not null)
         {
