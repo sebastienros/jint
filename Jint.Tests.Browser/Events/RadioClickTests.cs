@@ -38,6 +38,24 @@ public sealed class RadioClickTests
         fixture.Page.Errors.Should().BeEmpty();
     }
 
+    // Only a button that is checked before the click and still is after its listeners stays silent.
+    [TestCase("let on = a.checked; a.addEventListener('click', () => a.checked = on = !on)",
+        "click a,input a,change a||a", "click a,input a,change a|a|a")]
+    [TestCase("a.addEventListener('click', () => { b.checked = true; a.checked = true; })", "click a|a|", "click a|a|")]
+    [TestCase("a.addEventListener('click', () => a.checked = false)", "click a,input a,change a||a", "click a,input a,change a||a")]
+    [TestCase("a.addEventListener('click', () => b.checked = true)", "click a,input a,change a|b|a", "click a,input a,change a|b|a")]
+    public async Task AListenerOfTheClickCanUncheckTheButton(string script, string first, string second)
+    {
+        await using var fixture = await LoadAsync();
+        await fixture.Page.EvaluateAsync(script);
+
+        await fixture.Page.ClickAsync("#a");
+        (await fixture.Page.EvaluateAsync<string>("take()")).Should().Be(first);
+        await fixture.Page.ClickAsync("#a");
+        (await fixture.Page.EvaluateAsync<string>("take()")).Should().Be(second);
+        fixture.Page.Errors.Should().BeEmpty();
+    }
+
     // A canceled click puts the group back, so the next one that goes through is measured against that.
     [Test]
     public async Task ACanceledClickLeavesTheGroupAsItWas()

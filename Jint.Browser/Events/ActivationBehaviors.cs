@@ -259,9 +259,12 @@ internal static class ActivationBehaviors
                 _snapshots.TryGetValue(wrapper, out var snapshot);
                 _snapshots.Remove(wrapper);
 
-                // The text of HTML fires the two events at a radio button that was checked before the click as well. No
-                // engine does, and radio-click-events.html of web-platform-tests asks for the click alone.
-                if (IsConnected(input) && !ReferenceEquals(snapshot?.PreviouslyChecked, input))
+                // The text of HTML fires the two events at a radio button in any case. A button that is checked before the
+                // click and still is after its listeners fires neither, as in the engines and as radio-click-events.html of
+                // web-platform-tests asks.
+                var staysChecked = snapshot is { IsCheckbox: false } && ReferenceEquals(snapshot.PreviouslyChecked, input) &&
+                    HtmlCheckableState.Get(input, wrapper.DomRealm.NativeReadCheckpoint, wrapper.DomRealm.CancellationToken)!.Checked;
+                if (IsConnected(input) && !staysChecked)
                 {
                     // Not in the text of HTML (https://github.com/whatwg/html/issues/13297), but in every engine: the click
                     // of a user is their word on the control, as a committed change is on a text field.
