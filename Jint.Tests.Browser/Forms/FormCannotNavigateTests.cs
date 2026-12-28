@@ -43,6 +43,8 @@ public sealed class FormCannotNavigateTests
     [TestCase("form.addEventListener('formdata', () => { form.remove(); document.body.append(form); }); form.requestSubmit()")]
     [TestCase("other.body.append(form); document.body.append(form); form.requestSubmit()")]
     [TestCase("const host = document.createElement('div'); document.body.append(host); host.attachShadow({ mode: 'closed' }).append(form); form.requestSubmit()")]
+    // A browser navigates the frame here and not the page. Child-frame navigation is unsupported (Wpt/README.md), so the
+    // submission moves the page. What the case shows is that the document of a frame is fully active.
     [TestCase("const frame = document.createElement('iframe'); document.body.append(frame); frame.contentDocument.body.append(form); form.requestSubmit()")]
     public async Task AFormInADocumentOfThePageNavigates(string script)
         => (await SubmitAsync(script)).Should().Be("submit,formdata,navigate");
