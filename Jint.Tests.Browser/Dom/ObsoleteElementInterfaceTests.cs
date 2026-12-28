@@ -231,19 +231,17 @@ public sealed class ObsoleteElementInterfaceTests
     }
 
     /// <summary>
-    /// <c>HTMLFrameElement.contentDocument</c> and <c>contentWindow</c> are deliberately absent: the page
-    /// runtime fetches no <c>&lt;frame&gt;</c>, so both could only ever answer <c>null</c>, and the former DOM integration's
-    /// own <c>ContentDocument</c> is on an internal class no public interface reaches. This pins the gap so
-    /// that supplying it later is a visible change rather than a silent one.
+    /// https://html.spec.whatwg.org/multipage/obsolete.html#htmlframeelement: a <c>frame</c> that is in no document has
+    /// neither. <c>Navigation/FramesetTests</c> has the ones that are.
     /// </summary>
     [Test]
-    public void TheFrameSContentMembersAreNotDeclared()
+    public void TheContentMembersOfAFrameOutsideADocumentAnswerNull()
     {
         Answer("""
             ['contentDocument', 'contentWindow'].map(function (name) {
-              return String(name in document.createElement('frame'));
+              return (name in HTMLFrameElement.prototype) + ' ' + document.createElement('frame')[name];
             }).join('|')
-            """).Should().Be("false|false");
+            """).Should().Be("true null|true null");
     }
 
     /// <summary>

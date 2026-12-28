@@ -78,7 +78,7 @@ internal static class FrameWindows
         if (!PageRuntime.IsFullyActive(runtime.Engine, document)) yield break;
         foreach (var element in NodeTraversal.DescendantElements(document, CancellationToken.None))
         {
-            if (element is { NamespaceUri: Namespaces.Html, LocalName: "iframe" or "frame" } &&
+            if (DomFrameMembers.IsFrame(element) &&
                 DomBrowsingContext.OfFrame(element)?.Active is not null)
                 yield return element;
         }

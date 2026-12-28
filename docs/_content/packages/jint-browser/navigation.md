@@ -63,6 +63,9 @@ An iframe whose document cannot be fetched or shown still fires `load`, as in a 
 `contentDocument` is null, and `Page.Errors` says what failed. An error status such as 404 is not a
 failure: the frame shows the document the server sent with it.
 
+A `frame` of a `frameset` loads the document of its `src` in the same way. Each one counts for
+`BrowserOptions.MaxFrameDocuments`.
+
 ## History
 
 ```csharp

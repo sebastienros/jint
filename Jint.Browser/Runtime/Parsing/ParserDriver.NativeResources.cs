@@ -494,7 +494,7 @@ internal sealed partial class ParserDriver
                 RetireResourceWatch(watch);
             if (node is Element element)
             {
-                if (element is { LocalName: "iframe", NamespaceUri: Namespaces.Html }) DestroyChildNavigable(element);
+                if (DomFrameMembers.IsFrame(element)) DestroyChildNavigable(element);
                 if (seen is not null && (element.LocalName == "style" && element.NamespaceUri is Namespaces.Html or Namespaces.Svg ||
                     element is { LocalName: "link", NamespaceUri: Namespaces.Html }))
                 {
@@ -563,7 +563,7 @@ internal sealed partial class ParserDriver
             case "link":
                 LoadStyleSheet(element);
                 return;
-            case "iframe":
+            case "iframe" or "frame":
                 if (_drain.Draining)
                 {
                     if (element.OwnerDocument is { } document && DomBrowsingContext.Of(document) is { } context &&
@@ -781,11 +781,14 @@ internal sealed partial class ParserDriver
         var creatorOrigin = DomDocumentState.Of(owner).Origin;
         var creatorUrl = DomDocumentState.Of(owner).Url;
         var creatorBaseUrl = BaseUrlOf(owner);
-        var sandboxedOrigin = DomDocumentState.Of(owner).HasSandboxedOrigin || HasSandboxedOrigin(frame);
-        var scriptsBlockedBySandbox = DomDocumentState.Of(owner).ScriptsBlockedBySandbox
-            || Attribute(frame, "sandbox") is not null;
+        // A frame of a frameset has a src only.
+        // https://html.spec.whatwg.org/multipage/obsolete.html#process-the-frame-attributes
+        var isIframe = frame.LocalName == "iframe";
+        var sandbox = isIframe ? Attribute(frame, "sandbox") : null;
+        var sandboxedOrigin = DomDocumentState.Of(owner).HasSandboxedOrigin || HasSandboxedOrigin(sandbox);
+        var scriptsBlockedBySandbox = DomDocumentState.Of(owner).ScriptsBlockedBySandbox || sandbox is not null;
         // location.reload() of a srcdoc document names about:srcdoc, whose markup is the attribute's.
-        var srcdoc = navigationUrl is null || DomDocumentOrigin.MatchesAboutSrcdoc(navigationUrl) ? Attribute(frame, "srcdoc") : null;
+        var srcdoc = isIframe && (navigationUrl is null || DomDocumentOrigin.MatchesAboutSrcdoc(navigationUrl)) ? Attribute(frame, "srcdoc") : null;
         var src = Attribute(frame, "src");
         var url = navigationUrl ?? (srcdoc is not null ? "about:srcdoc"
             : string.IsNullOrEmpty(src) ? "about:blank" : PageUrl.Resolve(src, creatorBaseUrl));
@@ -918,9 +921,8 @@ internal sealed partial class ParserDriver
     }
 
     // https://html.spec.whatwg.org/multipage/origin.html#sandboxed-origin-browsing-context-flag
-    private bool HasSandboxedOrigin(Element frame)
+    private bool HasSandboxedOrigin(string? sandbox)
     {
-        var sandbox = Attribute(frame, "sandbox");
         if (sandbox is null) return false;
         var start = 0;
         for (var i = 0; i <= sandbox.Length; i++)

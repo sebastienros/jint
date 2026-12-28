@@ -247,13 +247,13 @@ public sealed class WindowNamedPropertiesTests
             const other = document.implementation.createHTMLDocument();
             const inside = [...document.querySelectorAll('main, section')];
             const places = [...inside, ...inside, ...inside, shadow, document.createElement('div'), other.body];
-            const nodes = ['form', 'form', 'img', 'img', 'embed', 'object', 'iframe', 'div', 'div', 'a'].map(k => document.createElement(k));
+            const nodes = ['form', 'form', 'img', 'img', 'embed', 'object', 'iframe', 'frame', 'div', 'div', 'a'].map(k => document.createElement(k));
             const attribute = (e, n) => e.getAttribute(n) ?? '';
             const kind = (e, ...kinds) => kinds.includes(e.localName);
             const walk = () => [...document.querySelectorAll('*')];
             const settle = (list, last) => list.length > 1 ? list : list[0] ?? last;
             const ofWindow = (elements, name) => {
-                const frame = elements.find(e => kind(e, 'iframe') && attribute(e, 'name') === name);
+                const frame = elements.find(e => kind(e, 'iframe', 'frame') && attribute(e, 'name') === name);
                 return frame?.contentWindow ?? settle(elements.filter(e =>
                     attribute(e, 'id') === name || kind(e, 'form', 'img', 'embed', 'object') && attribute(e, 'name') === name), frame);
             };
@@ -296,14 +296,14 @@ public sealed class WindowNamedPropertiesTests
     /// <summary>
     /// The <c>name</c> of four kinds of element names the window, beside that of a frame. HTML had <c>a</c> and <c>area</c>
     /// among them until whatwg/html commit 9c20952, and <c>frameset</c> until 8f4e97a; Chromium, Firefox and WebKit answer the
-    /// same four. A <c>frame</c> loads no document here, so it has no window to answer.
+    /// same four.
     /// </summary>
     [TestCase("embed", "element")]
     [TestCase("form", "element")]
     [TestCase("img", "element")]
     [TestCase("object", "element")]
     [TestCase("iframe", "window")]
-    [TestCase("frame", "element")]
+    [TestCase("frame", "window")]
     [TestCase("a", "nothing")]
     [TestCase("area", "nothing")]
     [TestCase("frameset", "nothing")]
