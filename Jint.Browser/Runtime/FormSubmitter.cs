@@ -136,8 +136,10 @@ internal static class FormSubmitter
             result = work.Attribute(submitter, "value");
         }
 
-        using var mutation = runtime.Dom.MutateLayout();
-        BrowserDialogState.Of(runtime.Dom, dialog).Close(runtime.Dom, result, work);
+        // The events of the dialog belong to its own window, which is that of a frame when the form is in one.
+        var realm = runtime.Dom.CreationRealmOf(dialog);
+        using var mutation = realm.MutateLayout();
+        BrowserDialogState.Of(realm, dialog).Close(realm, result, work);
     }
 
     /// <summary>

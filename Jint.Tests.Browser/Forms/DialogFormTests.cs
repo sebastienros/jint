@@ -48,6 +48,26 @@ public sealed class DialogFormTests
             <form id=form method=dialog><button id=b value=yes></button><dialog id=dialog open></dialog></form>
             """, "b.click()")).Should().Be("submit,formdata|open|before");
 
+    // An event is an object of the window that its target belongs to, whichever way the dialog closes.
+    [TestCase("view.b.click()")]
+    [TestCase("view.dialog.close()")]
+    public async Task TheEventsOfADialogInAFrameBelongToTheWindowOfTheFrame(string close)
+    {
+        await using var fixture = await LoopbackPage.CreateAsync();
+        await fixture.Page.SetContentAsync("<iframe srcdoc='<dialog id=dialog open><form method=dialog><button id=b></button></form></dialog>'></iframe>");
+        await fixture.Page.EvaluateAsync($$"""
+            const heard = [], view = document.querySelector('iframe').contentWindow;
+            for (const [type, name] of [['beforetoggle', 'ToggleEvent'], ['toggle', 'ToggleEvent'], ['close', 'Event']])
+                view.dialog.addEventListener(type, e => heard.push(type, e instanceof view[name]));
+            {{close}};
+            """);
+
+        // `toggle` and `close` are queued.
+        await fixture.Page.WaitForIdleAsync(Jint.Tests.TestBudgets.WedgeCeiling);
+        (await fixture.Page.EvaluateAsync<string>("heard.join()")).Should().Be("beforetoggle,true,toggle,true,close,true");
+        fixture.Page.Errors.Should().BeEmpty();
+    }
+
     [Test]
     public async Task AClickOnAnImageButtonGivesItsCoordinate()
     {
