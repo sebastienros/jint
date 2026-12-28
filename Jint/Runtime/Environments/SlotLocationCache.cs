@@ -42,6 +42,7 @@ internal struct SlotLocationCache
     private Key[]? _layout;
 
     // The environment of that layout which was the current one when the site last found its slot there, or null.
+    // It keeps that activation and its values alive until the site finds its slot in a later one or resolves its name again.
     private DeclarativeEnvironment? _current;
 
     // How to reach an environment of that layout which is not the current one. Null while the site needed none.
