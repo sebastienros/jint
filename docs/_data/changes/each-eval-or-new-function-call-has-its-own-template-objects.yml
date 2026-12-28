@@ -1,4 +1,5 @@
 page: language
 kind: fix
 title: "Each `eval` or `new Function` call has its own template objects"
+also: "the next 4.x"
 refs: [5169]
