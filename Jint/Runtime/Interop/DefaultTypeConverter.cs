@@ -437,20 +437,13 @@ public class DefaultTypeConverter : ClrTypeConverter
         var typeDescriptor = TypeDescriptor.Get(valueType);
         if (typeDescriptor.IsStringKeyedGenericDictionary && !TypeDescriptor.IsStructWithoutPlaceForAnEntry(type))
         {
-            // public empty constructor required
-            var constructors = type.GetConstructors();
-            // value types
-            if (type.IsValueType && constructors.Length > 0)
-            {
-                problemMessage = $"No valid constructors found for {type}";
-                return false;
-            }
-
             var constructorParameters = Array.Empty<object>();
 
-            // reference types - return null if no valid constructor is found
+            // A class needs a constructor that can be called without arguments. A struct always has its default, also
+            // beside the constructors that it declares.
             if (!type.IsValueType)
             {
+                var constructors = type.GetConstructors();
                 var found = false;
                 foreach (var constructor in constructors)
                 {

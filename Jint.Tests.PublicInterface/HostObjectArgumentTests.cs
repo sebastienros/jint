@@ -308,6 +308,59 @@ public class HostObjectArgumentTests
         IDictionaryEnumerator IDictionary.GetEnumerator() => All.GetEnumerator();
     }
 
+    public struct Point
+    {
+        public int X;
+
+        public int Y;
+
+        public Point(int x, int y)
+        {
+            X = x;
+            Y = y;
+        }
+    }
+
+    public record struct Area(int Width, int Height);
+
+    public readonly record struct Money(decimal Amount, string? Currency);
+
+    public struct Started
+    {
+        public Started()
+        {
+            From = 7;
+            To = 8;
+        }
+
+        public int From { get; set; }
+
+        public int To { get; set; }
+    }
+
+    public struct Labelled
+    {
+        public Labelled(int id) => Id = id;
+
+        public int Id { get; }
+
+        public string? Label { get; set; }
+    }
+
+    public readonly struct Moment
+    {
+        public Moment(int hour) => Hour = hour;
+
+        public int Hour { get; }
+    }
+
+    public ref struct Window
+    {
+        public int Start;
+
+        public Window(int start) => Start = start;
+    }
+
     public sealed class TokenHolder
     {
         public TokenHolder(Token token) => Text = token.Text;
@@ -350,6 +403,42 @@ public class HostObjectArgumentTests
         public string Choose(Token token) => "token";
 
         public string Choose(Entity entity) => "entity " + entity.Id;
+
+        public Point Position { get; set; }
+
+        public string Move(Point point) => $"{point.X}, {point.Y}";
+
+        public string MoveAll(Point[] points) => string.Join("; ", points.Select(Move));
+
+        public string MoveOptional(Point? point) => point is null ? "none" : Move(point.Value);
+
+        public string TakeArea(Area area) => $"{area.Width} x {area.Height}";
+
+        public string TakeMoney(Money money) => $"{money.Amount} {money.Currency}";
+
+        public string TakeStarted(Started started) => $"{started.From} to {started.To}";
+
+        public string TakeLabelled(Labelled labelled) => $"{labelled.Id} {labelled.Label}";
+
+        public string TakeMoment(Moment moment) => "hour " + moment.Hour;
+
+        public string TakeWindow(Window window) => "window " + window.Start;
+
+        public string Place(Point point) => "point " + Move(point);
+
+        public string Place(object value) => "object";
+
+        public string Put(Point point) => "point " + Move(point);
+
+        public string Put(string text) => "text " + text;
+
+        public string Mark(Moment moment) => "moment";
+
+        public string Mark(Entity entity) => "entity " + entity.Id;
+
+        public string Name(Labelled labelled) => "labelled " + labelled.Label;
+
+        public string Name(Entity entity) => "entity " + entity.Id;
     }
 
     private static Engine NewStructEngine(bool catchClrExceptions = false)
@@ -381,6 +470,8 @@ public class HostObjectArgumentTests
             "host.TakeRest(token, {})",
             "host.TakeOptional({})",
             "host.TakeEmpty({})",
+            "host.TakeMoment({ hour: 5 })",
+            "host.TakeWindow({ start: 5 })",
             "host.Current = {}",
             "host.Tokens[0] = {}",
             "host.Tokens.push({})",
@@ -435,6 +526,48 @@ public class HostObjectArgumentTests
     public void AnObjectStillFillsAStructThatTakesItsEntries(string script, string expected)
     {
         NewStructEngine().Evaluate(script).AsString().Should().Be(expected);
+    }
+
+    /// <summary>
+    /// A struct has its default also beside the constructors that it declares, so they do not keep an object from
+    /// filling it.
+    /// </summary>
+    [TestCase("host.Move({ x: 1, y: 2 })", "1, 2")]
+    [TestCase("host.Move({ X: 1 })", "1, 0")]
+    [TestCase("host.Move({})", "0, 0")]
+    [TestCase("host.MoveAll([{ x: 1 }, { y: 2 }])", "1, 0; 0, 2")]
+    [TestCase("host.MoveOptional({ x: 1, y: 2 })", "1, 2")]
+    [TestCase("host.Position = { x: 1, y: 2 }; host.Position.X + ', ' + host.Position.Y", "1, 2")]
+    [TestCase("host.TakeArea({ width: 2, height: 3 })", "2 x 3")]
+    [TestCase("host.TakeMoney({ amount: 4, currency: 'EUR' })", "4 EUR")]
+    [TestCase("host.TakeLabelled({ label: 'x' })", "0 x")]
+    [TestCase("host.Place({ x: 1 })", "object")]
+    [TestCase("host.Put({ x: 1 })", "point 1, 0")]
+    [TestCase("host.Mark({ id: 5 })", "entity 5")]
+    public void AnObjectFillsAStructThatDeclaresAConstructor(string script, string expected)
+    {
+        NewStructEngine().Evaluate(script).AsString().Should().Be(expected);
+    }
+
+    [Test]
+    public void TheConstructorWithoutParametersGivesTheOtherMembersTheirValues()
+    {
+        NewStructEngine().Evaluate("host.TakeStarted({ from: 1 })").AsString().Should().Be("1 to 8");
+    }
+
+    [TestCase("host.Move({ x: 'one' })")]
+    [TestCase("host.Move({ x: {} })")]
+    [TestCase("host.TakeLabelled({ id: 5 })")]
+    [TestCase("host.Position = { x: 'one' }")]
+    public void AnEntryThatDoesNotFitRefusesTheObjectForAStructWithAConstructor(string script)
+    {
+        NewStructEngine().Evaluate($"try {{ {script}; 'done' }} catch (e) {{ e.name }}").AsString().Should().Be("TypeError");
+    }
+
+    [Test]
+    public void AnEntryThatDoesNotFitLeavesTheObjectToAnotherOverload()
+    {
+        NewStructEngine().Evaluate("host.Name({ id: 5 })").AsString().Should().Be("entity 5");
     }
 
     [Test]

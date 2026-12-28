@@ -215,10 +215,10 @@ internal sealed class TypeDescriptor
         [DynamicallyAccessedMembers(InteropHelper.DefaultDynamicallyAccessedMemberTypes)] Type type,
         TypeDescriptor descriptor)
     {
-        if (type.IsPrimitive || type.IsEnum)
+        if (type.IsPrimitive || type.IsEnum || type.IsByRefLike)
         {
-            // Answered without a look at the members: a primitive has none to set, and the value of an enum is a public
-            // field.
+            // Answered without a look at the members: a primitive has none to set, the value of an enum is a public
+            // field, and a ref struct cannot be boxed, so no argument can carry one.
             return false;
         }
 
