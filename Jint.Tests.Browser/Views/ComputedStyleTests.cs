@@ -164,7 +164,7 @@ public sealed class ComputedStyleTests
 
         var computed = "getComputedStyle(document.getElementById('by-id'))";
 
-        (await page.EvaluateAsync<string>(computed + ".getPropertyValue('font-weight')")).Should().Be("bold");
+        (await page.EvaluateAsync<string>(computed + ".getPropertyValue('font-weight')")).Should().Be("700");
         (await page.EvaluateAsync<string>("document.styleSheets[0].cssRules[1].style.fontWeight")).Should().Be("bold");
         (await page.EvaluateAsync<string>(computed + ".getPropertyValue('text-align')")).Should().Be("center");
         (await page.EvaluateAsync<string>(computed + ".color")).Should().Contain("0, 128, 0");
@@ -604,7 +604,7 @@ public sealed class ComputedStyleTests
 
         (await page.EvaluateAsync<string>("document.getElementById('p').getAttribute('style')")).Should().Contain("font-weight");
         (await page.EvaluateAsync<string>("document.getElementById('p').style.fontWeight")).Should().Be("bold");
-        (await page.EvaluateAsync<string>("getComputedStyle(document.getElementById('p')).getPropertyValue('font-weight')")).Should().Be("bold");
+        (await page.EvaluateAsync<string>("getComputedStyle(document.getElementById('p')).getPropertyValue('font-weight')")).Should().Be("700");
     }
 
     // https://github.com/sebastienros/jint/issues/4594: the ::before/::after cascade answers from the rules whose

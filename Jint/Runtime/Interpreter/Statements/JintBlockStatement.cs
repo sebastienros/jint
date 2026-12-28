@@ -418,20 +418,7 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
                 if (eligible && totalBindings is > 0 and <= 16
                     && !JintFunctionDefinition.EnvironmentEscapeAstVisitor.MayEscape(blockStatement))
                 {
-                    var slotNames = new Key[totalBindings];
-                    var slotTemplates = new Binding[totalBindings];
-                    var idx = 0;
-                    foreach (var decl in declarationCache.Declarations)
-                    {
-                        foreach (var bn in decl.BoundNames)
-                        {
-                            slotNames[idx] = bn;
-                            slotTemplates[idx] = decl.IsConstantDeclaration
-                                ? new Binding(null!, canBeDeleted: false, mutable: false, strict: true)
-                                : new Binding(null!, canBeDeleted: false, mutable: true, strict: false);
-                            idx++;
-                        }
-                    }
+                    DeclarationCacheBuilder.BuildSlots(Declarations, totalBindings, isGlobal: false, out var slotNames, out var slotTemplates);
                     SlotNames = slotNames;
                     SlotTemplates = slotTemplates;
                     AllBodySlotsInitBeforeUse = ComputeAllSlotsInitializedBeforeUse(blockStatement, slotNames);

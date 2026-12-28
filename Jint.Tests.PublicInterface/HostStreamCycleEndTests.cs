@@ -40,6 +40,7 @@ public class HostStreamCycleEndTests(HostStreamCycleEndTests.CycleEnd end)
             value => { kept.log.push(name + ': ' + (value && 'done' in value ? value.done ? 'done' : value.value : 'ok')); },
             error => { kept.log.push(name + ': ' + (error?.name ?? error)); });
         kept.never = () => new Promise(() => {});
+        kept.transfer = stream => structuredClone(stream, { transfer: [stream] });
         kept.idleSource = () => new ReadableStream({
             start(c) { kept.controller = c; },
             cancel() { kept.log.push('source cancelled'); },
@@ -197,6 +198,51 @@ public class HostStreamCycleEndTests(HostStreamCycleEndTests.CycleEnd end)
             $"write: {Abandoned}");
     }
 
+    /// <summary>The channel of a transferred stream belongs to its cycle, so the stream ends with it even when it is idle.</summary>
+    private static IEnumerable<TestCaseData> TransferredStreams()
+    {
+        yield return Case(
+            "IdleSink",
+            "kept.stream = kept.transfer(kept.sink(() => {}));",
+            // An errored stream refuses a close with a TypeError, and `closed` tells the reason.
+            "kept.tell('close', kept.stream.close()); kept.tell('closed', kept.stream.getWriter().closed);",
+            "close: TypeError", $"closed: {Abandoned}");
+        yield return Case(
+            "SinkWithAWriter",
+            "kept.writer = kept.transfer(kept.sink(() => {})).getWriter();",
+            "kept.tell('closed', kept.writer.closed); kept.tell('ready', kept.writer.ready); kept.tell('write', kept.writer.write('a'));",
+            $"closed: {Abandoned}", $"ready: {Abandoned}", $"write: {Abandoned}");
+        yield return Case(
+            "SinkThatTakesNoMore",
+            """
+            kept.writer = kept.transfer(kept.sink(kept.never)).getWriter();
+            kept.writes = ['a', 'b', 'c'].map(chunk => kept.writer.write(chunk));
+            kept.close = kept.writer.close();
+            """,
+            "kept.tell('last', kept.writes[2]); kept.tell('close', kept.close);",
+            $"last: {Abandoned}", $"close: {Abandoned}");
+        yield return Case(
+            "IdleSource",
+            "kept.reader = kept.transfer(kept.idleSource()).getReader();",
+            "kept.tell('closed', kept.reader.closed); kept.tell('read', kept.reader.read());",
+            $"closed: {Abandoned}", $"read: {Abandoned}");
+        yield return Case(
+            "SourceWithAReadOfTheEndedCycle",
+            "kept.read = kept.transfer(kept.idleSource()).getReader().read();",
+            "kept.tell('read', kept.read);",
+            $"read: {Abandoned}");
+        yield return Case(
+            "Transform",
+            "kept.stream = kept.transfer(new TransformStream()); kept.read = kept.stream.readable.getReader().read();",
+            "kept.tell('read', kept.read); kept.tell('closed', kept.stream.writable.getWriter().closed);",
+            $"read: {Abandoned}", $"closed: {Abandoned}");
+        yield return Case(
+            "SourceThatIsTeed",
+            "kept.branches = kept.transfer(kept.idleSource()).tee(); kept.read = kept.branches[0].getReader().read();",
+            "kept.tell('first', kept.read); kept.tell('second', kept.branches[1].getReader().closed);",
+            $"first: {Abandoned}", $"second: {Abandoned}");
+    }
+
     private static IEnumerable<TestCaseData> Pipes()
     {
         const string ReadAndWrite = """
@@ -335,6 +381,20 @@ public class HostStreamCycleEndTests(HostStreamCycleEndTests.CycleEnd end)
             "kept.iterator = kept.idleSource()[Symbol.asyncIterator](); kept.iterator.next(); kept.controller.close(); fail();",
             "kept.tell('next', kept.iterator.next());",
             "next: done");
+        yield return Case(
+            "TransferredSourceThatHasEnded",
+            """
+            kept.reader = kept.transfer(new ReadableStream({ start(c) { c.enqueue('a'); c.close(); } })).getReader();
+            kept.first = kept.reader.read();
+            kept.second = kept.reader.read();
+            """,
+            "kept.tell('first', kept.first); kept.tell('second', kept.second); kept.tell('closed', kept.reader.closed); kept.tell('next', kept.reader.read());",
+            "first: a", "second: done", "closed: ok", "next: done");
+        yield return Case(
+            "TransferredSinkThatHasEnded",
+            "kept.writer = kept.transfer(kept.sink(() => {})).getWriter(); kept.writer.close();",
+            "kept.tell('closed', kept.writer.closed);",
+            "sink closed", "closed: ok");
     }
 
     private static TestCaseData Case(string name, string begin, string use, params string[] log)
@@ -342,6 +402,10 @@ public class HostStreamCycleEndTests(HostStreamCycleEndTests.CycleEnd end)
 
     [TestCaseSource(nameof(PendingWork))]
     public void AStreamThatWaitedForItsSourceOrSinkIsErrored(string begin, string use, string[] log)
+        => Run(begin, use).Should().BeEquivalentTo(log);
+
+    [TestCaseSource(nameof(TransferredStreams))]
+    public void ATransferredStreamIsErrored(string begin, string use, string[] log)
         => Run(begin, use).Should().BeEquivalentTo(log);
 
     [TestCaseSource(nameof(Pipes))]
@@ -484,22 +548,51 @@ public class HostStreamCycleEndTests(HostStreamCycleEndTests.CycleEnd end)
 
     /// <summary>
     /// A tee that lost nothing goes on, and that includes an error of the original: the reaction that carried it to the
-    /// branches ended with the cycle.
+    /// branches ended with the cycle. A branch is told at once, not only when it is read.
     /// </summary>
+    [Test]
+    public void AnErrorOfALaterCycleReachesTheBranchesOfATee(
+        [Values("{}", "{ type: 'bytes' }")] string source,
+        [Values("closed", "read()")] string wait,
+        [Values(1, 2)] int cycles)
+    {
+        var engine = CreateEngine();
+        EndCycleAfter(engine, $$"""
+            kept.source = new ReadableStream({ ...{{source}}, start(c) { kept.controller = c; } });
+            kept.branches = kept.source.tee();
+            """);
+        for (var i = 1; i < cycles; i++)
+        {
+            EndCycleAfter(engine, "");
+        }
+
+        Use(engine, $$"""
+            kept.tell('first', kept.branches[0].getReader().{{wait}});
+            kept.tell('second', kept.branches[1].getReader().{{wait}});
+            kept.controller.error(new RangeError());
+            """).Should().BeEquivalentTo("first: RangeError", "second: RangeError");
+    }
+
+    /// <summary>The original has failed, and the reaction that tells the branches is dropped before it runs.</summary>
     [TestCase("{}")]
     [TestCase("{ type: 'bytes' }")]
-    public void AnErrorOfTheNextCycleReachesTheBranchesOfATee(string source)
+    public void AnErrorOfTheEndedCycleReachesTheBranchesOfATee(string source)
         => Run(
             $$"""
             kept.source = new ReadableStream({ ...{{source}}, start(c) { kept.controller = c; } });
             kept.branches = kept.source.tee();
+            (async () => { for (let i = 0; i < 20; i++) { await null; } kept.controller.error(new RangeError()); fail(); })();
             """,
-            """
-            kept.tell('first', kept.branches[0].getReader().read());
-            kept.tell('second', kept.branches[1].getReader().read());
-            kept.controller.error(new RangeError());
-            """)
-            .Should().BeEquivalentTo("first: RangeError", "second: RangeError");
+            "kept.branches.forEach(branch => kept.tell('closed', branch.getReader().closed));")
+            .Should().BeEquivalentTo("closed: RangeError", "closed: RangeError");
+
+    /// <summary>Nobody has read a branch, so no read of the original fails that could tell them.</summary>
+    [Test]
+    public void TheBranchesOfATeeAreErroredWithTheirOriginal()
+        => Run(
+            "kept.branches = new ReadableStream({ type: 'bytes', pull: kept.never }, { highWaterMark: 1 }).tee();",
+            "kept.branches.forEach(branch => kept.tell('closed', branch.getReader().closed));")
+            .Should().BeEquivalentTo($"closed: {Abandoned}", $"closed: {Abandoned}");
 
     /// <summary>The limit ends the cycle while the engine is inside the source, before its promise exists.</summary>
     [TestCase("start() { allocate(); allocate(); }", "")]
@@ -554,7 +647,7 @@ public class HostStreamCycleEndTests(HostStreamCycleEndTests.CycleEnd end)
     {
         var engine = new Engine(options =>
         {
-            options.UseWebApis(WebApiFeatures.Streams).LimitMemory(3_500_000);
+            options.UseWebApis(WebApiFeatures.Streams | WebApiFeatures.StructuredClone).LimitMemory(3_500_000);
             configure?.Invoke(options);
         });
         engine.SetValue("allocate", new Action(static () => GC.KeepAlive(new byte[2_000_000])));
@@ -593,6 +686,11 @@ public class HostStreamCycleEndTests(HostStreamCycleEndTests.CycleEnd end)
     {
         EndCycleAfter(engine, begin);
 
+        return Use(engine, use);
+    }
+
+    private static string[] Use(Engine engine, string use)
+    {
         engine.Execute(use);
         engine.Tasks.ProcessTasks();
 

@@ -404,7 +404,8 @@ public sealed class GlobalSnapshot
     private readonly SymbolState[] _symbols;
     private readonly ObjectInstance? _prototype;
     private readonly bool _extensible;
-    private readonly LexicalBinding[] _lexicalBindings;
+    // from the last segment to the first
+    private readonly LexicalSegmentState[] _lexicalSegments;
 
     private GlobalSnapshot(
         Engine engine,
@@ -415,7 +416,7 @@ public sealed class GlobalSnapshot
         SymbolState[] symbols,
         ObjectInstance? prototype,
         bool extensible,
-        LexicalBinding[] lexicalBindings)
+        LexicalSegmentState[] lexicalSegments)
     {
         Engine = engine;
         _global = global;
@@ -425,7 +426,7 @@ public sealed class GlobalSnapshot
         _symbols = symbols;
         _prototype = prototype;
         _extensible = extensible;
-        _lexicalBindings = lexicalBindings;
+        _lexicalSegments = lexicalSegments;
     }
 
     internal Engine Engine { get; }
@@ -468,7 +469,7 @@ public sealed class GlobalSnapshot
             CaptureSymbols(global._symbols),
             global._prototype,
             global.Extensible,
-            CaptureLexicalBindings(globalEnv._declarativeRecord));
+            CaptureLexicalSegments(globalEnv._declarativeRecord));
     }
 
     /// <summary>
@@ -598,30 +599,17 @@ public sealed class GlobalSnapshot
         return captured;
     }
 
-    private static LexicalBinding[] CaptureLexicalBindings(GlobalEnvironment.GlobalDeclarativeEnvironment declarativeRecord)
+    private static LexicalSegmentState[] CaptureLexicalSegments(GlobalDeclarativeEnvironment declarativeRecord)
     {
-        // Fixed-slot binding storage is only ever installed on function environments; the global
-        // declarative record is dictionary-only, which is what makes the rebuild below complete.
-        Debug.Assert(declarativeRecord._slots is null, "the global declarative record must not use fixed-slot binding storage");
-
-        var dictionary = declarativeRecord._dictionary;
-        var count = dictionary?.Count ?? 0;
-        if (count == 0)
+        var captured = new List<LexicalSegmentState>();
+        for (var segment = declarativeRecord.LastSegment; segment is not null; segment = segment.Previous)
         {
-            return [];
+            // A copy of the bindings as they are, which reads no value. That is enough because no binding of the global
+            // record owns a string (BindingFlags.NeverOwnsString), so nothing extends one behind the snapshot.
+            captured.Add(new LexicalSegmentState(segment, (Binding[]) segment._slots!.Clone()));
         }
 
-        var captured = new LexicalBinding[count];
-        var i = 0;
-        foreach (var pair in dictionary!)
-        {
-            // A copy of the binding struct, which bypasses Binding.Value: detached, so a string the binding owned
-            // could not be extended in place behind the snapshot. The global record never owns one (the += lane
-            // excludes it), so this is the defensive half of that rule.
-            captured[i++] = new LexicalBinding(pair.Key, pair.Value.Detach());
-        }
-
-        return captured;
+        return captured.Count == 0 ? [] : captured.ToArray();
     }
 
     internal void Restore()
@@ -777,29 +765,17 @@ public sealed class GlobalSnapshot
 
     private void RestoreLexicalDeclarations()
     {
-        var declarativeRecord = _globalEnv._declarativeRecord;
+        // The common case by far: nothing lexical existed at capture time, so every top-level
+        // let/const/class the evaluation declared goes away and the same script can declare them
+        // again. No public API can do this, which is the blocker this feature exists for.
+        var segments = _lexicalSegments;
+        _globalEnv._declarativeRecord.Reset(segments.Length == 0 ? null : segments[0].Segment);
 
-        // Top-level `using` / `await using` at global scope registers its resources here; they belong to
-        // the evaluation being discarded, not to the captured surface.
-        declarativeRecord.ClearDisposeCapability();
-
-        var bindings = _lexicalBindings;
-        if (bindings.Length == 0)
+        // What was captured keeps its segments and gets its values back in place.
+        foreach (var state in segments)
         {
-            // The common case by far: nothing lexical existed at capture time, so every top-level
-            // let/const/class the evaluation declared goes away and the same script can declare them
-            // again. No public API can do this, which is the blocker this feature exists for.
-            declarativeRecord.Clear();
-            return;
+            state.Bindings.AsSpan().CopyTo(state.Segment._slots);
         }
-
-        var rebuilt = new HybridDictionary<Binding>(bindings.Length, checkExistingKeys: true);
-        foreach (var binding in bindings)
-        {
-            rebuilt[binding.Name] = binding.Value;
-        }
-
-        declarativeRecord._dictionary = rebuilt;
     }
 
     /// <summary>
@@ -894,5 +870,5 @@ public sealed class GlobalSnapshot
     private readonly record struct SymbolState(JsSymbol Symbol, DescriptorState State);
 
     [StructLayout(LayoutKind.Auto)]
-    private readonly record struct LexicalBinding(Key Name, Binding Value);
+    private readonly record struct LexicalSegmentState(GlobalLexicalSegment Segment, Binding[] Bindings);
 }

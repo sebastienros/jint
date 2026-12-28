@@ -45,8 +45,9 @@ cite MDN.
   registration and is dropped. A callback that is no job, such as an abort algorithm, asks `Engine.HasCycleEnded` itself.
 - **A stream that waits for its source or its sink when the cycle ends is errored, an idle one stays usable** (`JsStream`,
   `HostStreamCycleEndTests`). The engine knows only the streams that wait, so call an algorithm of a source, a sink or a
-  transformer between `BeginWait` and `EndWaitUpon`. A new operation of the engine that locks a stream passes itself as the
-  `IStreamLockHolder` when it acquires the reader or writer, and lets go of the stream in `EndWithCycle`.
+  transformer between `BeginWait` and `EndWaitUpon`. A transferred stream counts as waiting until it has ended. A new
+  operation of the engine that locks a stream passes itself as the `IStreamLockHolder` when it acquires the reader or
+  writer, and lets go of the stream in `EndWithCycle`.
 - **`Atomics.waitAsync` deadlines are checked once per pump pass**, not only when the queue is empty: a script that polls never
   empties it (`AtomicsWaitAsyncPumpTests`). They exist on every target framework, so they are not in `WebApiEngineState`.
 - **`WebApiFeatures.IndexedDb` gives tasks and microtasks separate queues** from the moment it is enabled, not from the first use

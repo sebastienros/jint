@@ -419,7 +419,7 @@ public class BuiltInIteratorGetIteratorTests
         bool Native()
         {
             var instance = (IteratorInstance) engine.Evaluate("fresh()");
-            return ReferenceEquals(instance.GetIterator(engine.Realm), instance);
+            return ReferenceEquals(instance.GetIterator(engine.Realm).Iterator, instance);
         }
 
         Native().Should().BeTrue();
@@ -455,7 +455,7 @@ public class BuiltInIteratorGetIteratorTests
             var nextDescriptor = Object.getOwnPropertyDescriptor(P, 'next');
             """);
 
-        bool Native() => JsString.Create("ab").GetIterator(engine.Realm) is IteratorInstance.StringIterator;
+        bool Native() => JsString.Create("ab").GetIterator(engine.Realm).Iterator is IteratorInstance.StringIterator;
 
         Native().Should().BeTrue();
         engine.Execute("P.next = function () { return { done: true }; };");

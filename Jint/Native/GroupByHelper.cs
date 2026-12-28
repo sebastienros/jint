@@ -32,7 +32,7 @@ internal static class GroupByHelper
             Engine engine,
             Realm realm,
             Dictionary<JsValue, JsArray> result,
-            IteratorInstance iterator,
+            IteratorRecord iterator,
             ICallable callable,
             bool mapMode) : base(engine, iterator, 0)
         {

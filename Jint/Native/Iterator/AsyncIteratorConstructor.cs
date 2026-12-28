@@ -124,7 +124,7 @@ internal sealed partial class AsyncIteratorConstructor : Constructor
             // the wrapper's return can release its native state. The wrapper's own record reads its `next`, as
             // CreateAsyncFromSyncIterator's ! Get does.
             var syncIteratorRecord = obj.GetIterator(realm, GeneratorKind.Sync, syncIteratorMethod);
-            return new IteratorInstance.ObjectIterator(new AsyncFromSyncIterator(engine, realm, syncIteratorRecord));
+            return new IteratorInstance.ObjectIterator(new AsyncFromSyncIterator(engine, realm, syncIteratorRecord.Iterator));
         }
 
         return new IteratorInstance.ObjectIterator(obj);

@@ -301,17 +301,18 @@ internal sealed partial class IteratorConstructor : Constructor
         if (paddingIterator != null)
         {
             paddingValues = new JsValue[iters.Count];
+            var paddingRecord = new IteratorRecord(paddingIterator);
             try
             {
                 for (var i = 0; i < paddingValues.Length; i++)
                 {
-                    paddingValues[i] = !paddingIterator.Done && paddingIterator.TryIteratorStepValue(out var padding)
+                    paddingValues[i] = !paddingRecord.Done && paddingRecord.TryIteratorStepValue(out var padding)
                         ? padding
                         : Undefined;
                 }
 
                 // If padding iterator wasn't exhausted, close it
-                paddingIterator.CloseIfNotDone(CompletionType.Normal);
+                paddingRecord.CloseIfNotDone(CompletionType.Normal);
             }
             catch
             {

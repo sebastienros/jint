@@ -362,7 +362,7 @@ public sealed class BrowserOptions
     /// </para>
     /// <para>
     /// <b>Every frame document counts</b>, <c>srcdoc</c> and <c>about:blank</c> included, although neither is
-    /// fetched.
+    /// fetched. A frame that a page moves or puts back loads its document again, and that one counts too.
     /// </para>
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">The value is negative.</exception>

@@ -225,8 +225,9 @@ public abstract class NamedPropertyObject : ObjectInstance, INamedProjection
 
     /// <summary>
     /// Whether the object has a Web IDL named property setter. A define of a name that <see cref="IsNameWritable"/> claims
-    /// then runs <see cref="TrySetNamedValue"/>, as an assignment does. Internal, because every other projection refuses
-    /// the define, which hosts rely on.
+    /// then runs <see cref="TrySetNamedValue"/>, as an assignment does, and an assignment for another receiver does not see
+    /// the names. Internal, because every other projection refuses the define and answers such an assignment from its
+    /// names, which hosts rely on.
     /// </summary>
     internal virtual bool HasNameSetter => false;
 
@@ -353,7 +354,11 @@ public abstract class NamedPropertyObject : ObjectInstance, INamedProjection
             return NamedProjection.Write(this, name, value);
         }
 
-        return base.Set(property, value, receiver);
+        // https://webidl.spec.whatwg.org/#legacy-platform-object-set, step 2: the names are ignored for another receiver, so
+        // the assignment goes on to a setter or a read-only property that the prototypes have.
+        return HasNameSetter
+            ? OrdinarySetWithOwnDescriptor(property, value, receiver, base.GetOwnProperty(property))
+            : base.Set(property, value, receiver);
     }
 
     /// <summary>

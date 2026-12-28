@@ -247,14 +247,14 @@ public sealed partial class ArrayConstructor : Constructor
         if (usingAsyncIterator is not null)
         {
             // Use async iterator directly - GetIterator with Async hint handles the wrapping
-            iterator = asyncItems.GetIterator(_realm, GeneratorKind.Async, usingAsyncIterator);
+            iterator = asyncItems.GetIterator(_realm, GeneratorKind.Async, usingAsyncIterator).Iterator;
         }
         else
         {
             // CreateAsyncFromSyncIterator, https://tc39.es/ecma262/#sec-createasyncfromsynciterator: the record around
             // the wrapper, whose [[NextMethod]] is the wrapper's own `next`.
             var syncIterator = asyncItems.GetIterator(_realm, GeneratorKind.Sync, usingSyncIterator!);
-            iterator = new IteratorInstance.ObjectIterator(new AsyncFromSyncIterator(_engine, _realm, syncIterator));
+            iterator = new IteratorInstance.ObjectIterator(new AsyncFromSyncIterator(_engine, _realm, syncIterator.Iterator));
         }
 
         // If iteratorRecord is not undefined: If IsConstructor(C), let A be ? Construct(C), else ! ArrayCreate(0).
@@ -622,7 +622,7 @@ public sealed partial class ArrayConstructor : Constructor
             Engine engine,
             JsValue thisArg,
             ObjectInstance instance,
-            IteratorInstance iterator,
+            IteratorRecord iterator,
             ICallable? callable) : base(engine, iterator, 2)
         {
             _thisArg = thisArg;

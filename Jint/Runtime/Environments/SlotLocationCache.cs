@@ -35,6 +35,17 @@ namespace Jint.Runtime.Environments;
 /// against the current chain. A site whose binding turns out not to be in a slot (a global, a binding in a dictionary or
 /// of a <c>with</c> object) stops trying, so that it does not walk the chain on every evaluation.
 /// </para>
+/// <para>
+/// What a script declares with <c>let</c>, <c>const</c> or <c>class</c> has a slot too, in a
+/// <see cref="GlobalLexicalSegment"/>. The segment is not on the chain, the global environment is, so the path compares
+/// the one and hands out the other. This also holds for a site that runs in the global environment itself, which
+/// therefore uses a path where a site in a function uses <see cref="IsCurrent"/>.
+/// </para>
+/// <para>
+/// Such a name is out of reach for a site that stands too deep for a <see cref="ScopePath"/>, or inside a <c>with</c>
+/// statement. The place of a site in the source decides that, so the site does not try again: it has no location, and
+/// each read is one walk of the chain (<see cref="IsGlobalOutOfReach"/>).
+/// </para>
 /// </remarks>
 internal struct SlotLocationCache
 {
@@ -49,12 +60,19 @@ internal struct SlotLocationCache
     private ScopePath? _path;
     private int _slotIndex;
     private bool _disabled;
+    private bool _isGlobalOutOfReach;
 
     /// <summary>
     /// Whether the site has found its binding in a slot before. A caller with another lane for bindings that have no
     /// slot asks this first, so that such a binding costs it one test.
     /// </summary>
     internal readonly bool HasLocation => _layout is not null;
+
+    /// <summary>
+    /// Whether the site has found its name in the global environment at the end of a chain that no <see cref="ScopePath"/>
+    /// can describe. Remembering where the global environment has the name cannot help such a site.
+    /// </summary>
+    internal readonly bool IsGlobalOutOfReach => _isGlobalOutOfReach;
 
     /// <summary>
     /// The slot of the binding in the environment that <see cref="FindPinned"/>, <see cref="Follow"/> or
@@ -149,7 +167,7 @@ internal struct SlotLocationCache
         var path = _path;
         if (path is not null && path.IsPinned(engine, env))
         {
-            return Unsafe.As<DeclarativeEnvironment>(path.End);
+            return Unsafe.As<DeclarativeEnvironment>(path.Holder);
         }
 
         if (ReferenceEquals(env._slotNames, _layout))
@@ -170,7 +188,7 @@ internal struct SlotLocationCache
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal readonly DeclarativeEnvironment? Follow(Engine engine, Environment env)
     {
-        // A path of this cache ends at an environment with slots, and only a declarative environment has those.
+        // A path of this cache leads to an environment with slots, and only a declarative environment has those.
         return Unsafe.As<DeclarativeEnvironment?>(_path?.Follow(engine, env));
     }
 
@@ -179,17 +197,41 @@ internal struct SlotLocationCache
     /// <paramref name="slotIndex"/>, with no environment in between that owns it.
     /// </summary>
     internal void Remember(Engine engine, Environment env, DeclarativeEnvironment holder, int slotIndex)
+        => Remember(engine, env, holder, holder, slotIndex);
+
+    /// <summary>
+    /// <see cref="Remember(Engine, Environment, DeclarativeEnvironment, int)"/> for a name that a script has declared in
+    /// <paramref name="global"/>, which has it in <paramref name="segment"/>.
+    /// </summary>
+    internal void Remember(Engine engine, Environment env, GlobalEnvironment global, GlobalLexicalSegment segment, int slotIndex)
+        => Remember(engine, env, end: global, segment, slotIndex);
+
+    private void Remember(Engine engine, Environment env, Environment end, DeclarativeEnvironment holder, int slotIndex)
     {
         Debug.Assert(holder._slotNames is not null && (uint) slotIndex < (uint) holder._slotNames.Length);
 
         var layout = holder._slotNames;
-        if (!ReferenceEquals(env, holder))
+        if (!ReferenceEquals(env, end))
         {
-            if (!ScopePath.TryRemember(ref _path, engine, env, holder) && !ReferenceEquals(_layout, layout))
+            if (!ScopePath.TryRemember(ref _path, engine, env, end, holder))
             {
-                _path = null;
+                if (!ReferenceEquals(end, holder))
+                {
+                    GiveUpOnGlobal();
+                    return;
+                }
+
+                if (!ReferenceEquals(_layout, layout))
+                {
+                    _path = null;
+                }
             }
 
+            _current = null;
+        }
+        else if (!ReferenceEquals(end, holder))
+        {
+            _path = Unsafe.As<GlobalLexicalSegment>(holder).PathInGlobalCode(Unsafe.As<GlobalEnvironment>(end));
             _current = null;
         }
         else
@@ -207,6 +249,19 @@ internal struct SlotLocationCache
         _slotIndex = slotIndex;
     }
 
+    /// <summary>
+    /// Leaves the site without a location, so that neither a read nor a lane looks for a slot before it walks the chain. One
+    /// eval source can run at several depths: a site of it can still find a local of a function later, and remembers that.
+    /// </summary>
+    private void GiveUpOnGlobal()
+    {
+        _layout = null;
+        _path = null;
+        _current = null;
+        _disabled = true;
+        _isGlobalOutOfReach = true;
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     private DeclarativeEnvironment? ResolveOutOfLine(Engine engine, Environment env, Environment.BindingName name)
     {
@@ -220,12 +275,23 @@ internal struct SlotLocationCache
 
     private DeclarativeEnvironment? ResolveAndRemember(Engine engine, Environment env, Environment.BindingName name)
     {
-        // Ask only declarative environments: their HasBinding is pure (a slot scan and a dictionary probe). Asking an
-        // object environment can be observed (proxy traps, Symbol.unscopables getters), its object may shadow the name at
-        // any time, and a global binding never has a slot. So a site that reaches another kind of environment before its
-        // binding can never use this cache.
-        for (var record = env; record is DeclarativeEnvironment declarative; record = record._outerEnv)
+        // Ask only declarative environments, and the global one for what scripts have declared: that is pure (a slot scan
+        // and a dictionary probe). Asking an object environment can be observed (proxy traps, Symbol.unscopables
+        // getters), its object may shadow the name at any time, and a property of the global object never has a slot. So a
+        // site that reaches one of those before its binding can never use this cache.
+        for (var record = env; record is not null; record = record._outerEnv)
         {
+            if (record is not DeclarativeEnvironment declarative)
+            {
+                if (record is GlobalEnvironment global && global._declarativeRecord.TryFind(name.Key, out var segment, out var slot))
+                {
+                    Remember(engine, env, global, segment, slot);
+                    return _isGlobalOutOfReach ? null : segment;
+                }
+
+                break;
+            }
+
             if (declarative.HasBinding(name.Key))
             {
                 var index = declarative.FindSlotIndex(name.Key);

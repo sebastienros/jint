@@ -56,10 +56,7 @@ public sealed partial class ObjectPrototype : Prototype
         return Undefined;
     }
 
-    internal override bool SetPrototypeOf(JsValue value)
-    {
-        return SameValue(value, _prototype ?? Null);
-    }
+    internal override bool SetPrototypeOf(JsValue value) => SetImmutablePrototype(value);
 
     public override bool DefineOwnProperty(JsValue property, PropertyDescriptor desc)
     {
