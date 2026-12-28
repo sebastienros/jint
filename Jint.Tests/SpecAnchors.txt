@@ -243,6 +243,7 @@ ecma262 sec-createresolvingfunctions
 ecma262 sec-createsetiterator
 ecma262 sec-createsharedbytedatablock
 ecma262 sec-createstringiterator
+ecma262 sec-createunmappedargumentsobject
 ecma262 sec-cyclic-module-records
 ecma262 sec-dataview-constructor
 ecma262 sec-date

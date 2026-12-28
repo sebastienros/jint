@@ -1,6 +1,11 @@
 #if NET8_0_OR_GREATER
 #nullable enable
 
+using System.Reflection;
+using Jint.Native;
+using Jint.Native.Intl;
+using Jint.Native.Object;
+using Jint.Native.Temporal;
 using Jint.Runtime;
 
 namespace Jint.Tests.Runtime.WebApi;
@@ -1018,6 +1023,241 @@ public class StructuredCloneTests
         engine.Evaluate("clone.p === clone.q").AsBoolean().Should().BeTrue();
     }
 
+    // ---------------------------------------------------------------- other built-ins without an internal slot
+
+    [TestCase("Error.prototype")]
+    [TestCase("TypeError.prototype")]
+    [TestCase("AggregateError.prototype")]
+    [TestCase("Map.prototype")]
+    [TestCase("Object.getPrototypeOf(Int8Array.prototype)")]
+    [TestCase("Object.getPrototypeOf([][Symbol.iterator]())")]
+    [TestCase("Object.getPrototypeOf(function* () {}).prototype")]
+    [TestCase("Object.getPrototypeOf(async function* () {}).prototype")]
+    [TestCase("(function Foo() {}).prototype")]
+    [TestCase("Math")]
+    [TestCase("Temporal.Now")]
+    public void ClonesABuiltInWithoutAnInternalSlotAsAPlainObject(string expression)
+    {
+        var engine = WebEngine();
+
+        engine.Execute($"var source = {expression}; var clone = structuredClone({{ first: source, second: source }});");
+
+        engine.Evaluate("Object.getPrototypeOf(clone.first) === Object.prototype").AsBoolean().Should().BeTrue();
+        engine.Evaluate("Object.prototype.toString.call(clone.first)").AsString().Should().Be("[object Object]");
+
+        // None of its own properties is enumerable, so the clone has none.
+        engine.Evaluate("Reflect.ownKeys(clone.first).length").AsNumber().Should().Be(0);
+
+        engine.Evaluate("clone.first !== source && clone.first === clone.second").AsBoolean().Should().BeTrue();
+    }
+
+    [Test]
+    public void ClonesEveryPrototypeAndNamespaceOfTheLanguageByWhatItIs()
+    {
+        var engine = WebEngine();
+
+        // The two exceptions are the web interfaces of this engine. ReadsTheEnumerableMembersOfAnInterfacePrototype
+        // has them.
+        engine.Execute(@"
+            function describe(value) {
+                try {
+                    const clone = structuredClone(value);
+                    const proto = Object.getPrototypeOf(clone);
+                    return proto === Object.prototype ? 'plain ' + Reflect.ownKeys(clone).length : proto.constructor.name;
+                } catch (e) { return e.name; }
+            }
+
+            var plain = 0;
+            var others = [];
+            for (const holder of [globalThis, Intl, Temporal]) {
+                for (const name of Object.getOwnPropertyNames(holder)) {
+                    if (name === 'globalThis' || name === 'DOMException' || name === 'QuotaExceededError' || !/^[A-Z]/.test(name)) continue;
+                    const value = holder[name];
+                    const subject = typeof value === 'function' ? value.prototype : value;
+                    if (typeof subject !== 'object' && typeof subject !== 'function') continue;
+                    const result = describe(subject);
+                    if (result === 'plain 0') plain++; else others.push(name + ': ' + result);
+                }
+            }");
+
+        engine.Evaluate("others.sort().join()").AsString().Should().Be(
+            "Array: Array,Boolean: Boolean,Function: DataCloneError,Number: Number,String: String");
+        engine.Evaluate("plain").AsNumber().Should().BeGreaterThan(50);
+    }
+
+    /// <summary>
+    /// The serializer takes these base types as a whole, because none of their types has an internal slot. State needs
+    /// a field, so a new field fails here until somebody has decided what it holds. If it stands for an internal slot,
+    /// the clone would lose it, and <c>StructuredSerializer.IsPlainObject</c> has to leave the type out.
+    /// </summary>
+    [Test]
+    public void NoTypeThatClonesAsAPlainObjectHoldsAnInternalSlot()
+    {
+        string[] otherBuiltIns =
+        [
+            "AsyncGeneratorFunctionPrototype._prototypeObject",
+            "AsyncGeneratorPrototype._constructor",
+            "ConsoleInstance._traceFunction",
+            "EventPrototype._isTrustedDescriptor",
+            "EventPrototype._isTrustedGetter",
+            "GeneratorFunctionPrototype._prototypeObject",
+            "GeneratorPrototype._constructor",
+            "HeadersPrototype._iteratorPrototype",
+            "IteratorHelperPrototype._iteratorPrototype",
+            "IteratorPrototype._originalIteratorFunction",
+            "IteratorPrototype._originalNextFunction",
+            "RegExpPrototype._defaultExec",
+            "RegExpPrototype._execFunction",
+            "UrlSearchParamsPrototype._iteratorPrototype",
+            "WeakSetPrototype.<OriginalAddFunction>k__BackingField",
+        ];
+
+        // Which built-in the object is, or a service of the engine.
+        string[] fixedAtCreation =
+        [
+            "DatePrototype._timeSystem",
+            "IteratorPrototype._brand",
+            "NativeErrorPrototype._name",
+            "TypedArrayPrototype._bytesPerElement",
+        ];
+
+        string[] caches =
+        [
+            "IntlInstance._supportedTimeZones",
+            "IteratorPrototype._inheritsNoReturnMethod",
+            "IteratorPrototype._iteratorMethodDescriptor",
+            "IteratorPrototype._iteratorMethodHolder",
+            "IteratorPrototype._iteratorMethodHolderVersion",
+            "IteratorPrototype._iteratorMethodPrototype",
+            "IteratorPrototype._iteratorMethodVersion",
+            "IteratorPrototype._nextDescriptor",
+            "IteratorPrototype._nextDescriptorVersion",
+            "IteratorPrototype._returnLookupGrandparent",
+            "IteratorPrototype._returnLookupGrandparentVersion",
+            "IteratorPrototype._returnLookupParent",
+            "IteratorPrototype._returnLookupParentVersion",
+            "IteratorPrototype._returnLookupVersion",
+            "ObjectPrototype._objectChangeFlags",
+            "PromisePrototype._constructorDescriptor",
+            "PromisePrototype._constructorDescriptorVersion",
+            "RegExpPrototype._builtInPropertiesVersion",
+            "RegExpPrototype._execDescriptor",
+            "RegExpPrototype._execDescriptorVersion",
+            "RegExpPrototype._spansBuffer",
+        ];
+
+        // State that no standard keeps in an internal slot: https://console.spec.whatwg.org/#count-map, and the
+        // generator behind Math.random.
+        string[] stateWithoutASlot =
+        [
+            "ConsoleInstance._counts",
+            "ConsoleInstance._groupDepth",
+            "ConsoleInstance._timers",
+            "MathInstance._random",
+        ];
+
+        Type[] roots = [typeof(Prototype), typeof(BuiltinShapeObject), typeof(IntlInstance), typeof(TemporalInstance)];
+
+        var fields = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var type in typeof(Engine).Assembly.GetTypes().Where(t => Array.Exists(roots, r => r.IsAssignableFrom(t))))
+        {
+            for (var declaring = type; declaring != typeof(ObjectInstance); declaring = declaring.BaseType!)
+            {
+                foreach (var field in declaring.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+                {
+                    // Every built-in knows its realm and its constructor, and a shaped one keeps its properties here.
+                    if (field.FieldType != typeof(Realm)
+                        && !typeof(Constructor).IsAssignableFrom(field.FieldType)
+                        && field.Name is not ("_builtinDescriptors" or "__builtinDescriptors"))
+                    {
+                        fields.Add($"{declaring.Name}.{field.Name}");
+                    }
+                }
+            }
+        }
+
+        string[] reviewed = [.. otherBuiltIns, .. fixedAtCreation, .. caches, .. stateWithoutASlot];
+        fields.Should().BeEquivalentTo(reviewed);
+    }
+
+    [TestCase("Boolean.prototype", "[object Boolean]", "false")]
+    [TestCase("Number.prototype", "[object Number]", "0")]
+    [TestCase("String.prototype", "[object String]", "")]
+    [TestCase("Array.prototype", "[object Array]", "")]
+    public void ClonesAPrototypeThatIsAnObjectOfItsClassAsThatClass(string expression, string tag, string text)
+    {
+        var engine = WebEngine();
+
+        engine.Execute($"var clone = structuredClone({expression});");
+
+        engine.Evaluate("Object.prototype.toString.call(clone)").AsString().Should().Be(tag);
+        engine.Evaluate("String(clone)").AsString().Should().Be(text);
+        engine.Evaluate($"clone !== {expression} && Object.getPrototypeOf(clone) === {expression}").AsBoolean().Should().BeTrue();
+    }
+
+    [TestCase("Error.prototype")]
+    [TestCase("Map.prototype")]
+    [TestCase("JSON")]
+    [TestCase("(function Foo() {}).prototype")]
+    public void CarriesWhatAScriptAddedToABuiltIn(string expression)
+    {
+        var engine = WebEngine();
+
+        engine.Execute($"var source = {expression}; source.extra = {{ list: [1, 2] }}; var clone = structuredClone(source);");
+
+        engine.Evaluate("JSON.stringify(clone)").AsString().Should().Be("""{"extra":{"list":[1,2]}}""");
+        engine.Evaluate("clone.extra !== source.extra").AsBoolean().Should().BeTrue();
+
+        // An enumerable function makes the object uncloneable, like any other object.
+        engine.Execute("source.helper = function() {};");
+        Err(engine, "structuredClone(source)").Should().Be("DataCloneError");
+    }
+
+    [TestCase("[{ a: 1 }][Symbol.iterator]()")]
+    [TestCase("new Set([{ a: 1 }]).values()")]
+    [TestCase("(function* () { yield { a: 1 }; })()")]
+    public void ClonesAnIteratorResult(string iterator)
+    {
+        var engine = WebEngine();
+
+        engine.Execute($@"
+            var iterator = {iterator};
+            var source = iterator.next();
+            var clone = structuredClone(source);
+            var last = structuredClone(iterator.next());");
+
+        engine.Evaluate("JSON.stringify(clone)").AsString().Should().Be("""{"value":{"a":1},"done":false}""");
+        engine.Evaluate("clone.value !== source.value").AsBoolean().Should().BeTrue();
+        engine.Evaluate("'value' in last && last.value === undefined && last.done").AsBoolean().Should().BeTrue();
+    }
+
+    [Test]
+    public void ReadsTheEnumerableMembersOfAnInterfacePrototype()
+    {
+        // An interface prototype object is an ordinary object whose attributes and operations are enumerable, so
+        // the walk reads its getters, and they refuse an object that is no instance.
+        var engine = FileEngine();
+
+        Err(engine, "structuredClone(DOMException.prototype)").Should().Be("TypeError");
+        Err(engine, "structuredClone(QuotaExceededError.prototype)").Should().Be("TypeError");
+
+        // Without its enumerable members there is nothing left to refuse.
+        engine.Execute("for (const key of Object.keys(Blob.prototype)) delete Blob.prototype[key];");
+        engine.Evaluate("Reflect.ownKeys(structuredClone(Blob.prototype)).length").AsNumber().Should().Be(0);
+    }
+
+    [TestCase("console")]
+    [TestCase("EventTarget.prototype")]
+    public void RefusesTheEnumerableFunctionsOfANamespaceAndOfAnInterfacePrototype(string expression)
+    {
+        var engine = new Engine(options => options.UseWebApis(
+            WebApiFeatures.StructuredClone | WebApiFeatures.Console | WebApiFeatures.Events));
+
+        // The message tells that the walk came to a function, and that the object itself was not refused.
+        engine.Evaluate($"try {{ structuredClone({expression}); }} catch (e) {{ e.name + ': ' + e.message; }}")
+            .AsString().Should().Be("DataCloneError: A function could not be cloned");
+    }
+
     // ---------------------------------------------------------------- refusals
 
     [TestCase("function() {}")]
@@ -1030,6 +1270,12 @@ public class StructuredCloneTests
     [TestCase("Promise.resolve(1)")]
     [TestCase("new Map()[Symbol.iterator]()")]
     [TestCase("(function* () {})()")]
+    [TestCase("Function.prototype")]
+    [TestCase("(function() { return arguments; })()")]
+    [TestCase("(function() { 'use strict'; return arguments; })()")]
+    [TestCase("JSON.rawJSON('1')")]
+    [TestCase("new Intl.Locale('en')")]
+    [TestCase("globalThis")]
     public void RefusesAnUncloneableObject(string expression)
     {
         var engine = WebEngine();
