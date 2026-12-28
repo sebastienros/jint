@@ -594,6 +594,12 @@ internal sealed class PageRuntime : Jint.WebApi.IEnvironmentSettingsProvider
             {
                 return runtime;
             }
+
+            // A frame counts only while the document that holds its element is the active one of the context above.
+            if (context.Parent?.Active is not { } container || !ReferenceEquals(context.FrameElement?.OwnerDocument, container))
+            {
+                return null;
+            }
         }
 
         return null;
@@ -602,13 +608,10 @@ internal sealed class PageRuntime : Jint.WebApi.IEnvironmentSettingsProvider
     /// <summary>
     /// Whether <paramref name="document"/> is
     /// <a href="https://html.spec.whatwg.org/multipage/document-sequences.html#fully-active">fully active</a>: it is the
-    /// active document of the page's browsing context or of one below it. A document of <c>DOMParser</c> or
-    /// <c>createHTMLDocument</c> never is, and one that a navigation replaced is not any more.
+    /// active document of the page's browsing context, or of a frame whose container document is fully active. A document of
+    /// <c>DOMParser</c> or <c>createHTMLDocument</c> never is, and one that a navigation replaced, or whose frame was removed,
+    /// is not any more.
     /// </summary>
-    /// <remarks>
-    /// HTML also asks whether the document that contains the frame is fully active. This follows the browsing contexts only,
-    /// and removing a frame does not end its context, so the document of a removed frame still counts as fully active.
-    /// </remarks>
     internal static bool IsFullyActive(Engine engine, Document? document)
         => FindBrowsingContext(engine, document) is not null;
 

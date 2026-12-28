@@ -63,7 +63,10 @@ and navigation are in [Runtime](../AGENTS.md).
   the difference from another origin's document. `Page.Errors` names the cause.
 - An error status is a document and is shown. A URL such as `mailto:` leaves the frame as it is.
 - Read the creator's origin, base URL and sandbox flags before the fetch. A pump can change the owner.
-- After the wait, commit nothing if the frame has navigated again.
+- After the wait, commit nothing if the frame has navigated again or has left its document.
+- **A frame that leaves its document loses its browsing context** (`DestroyChildNavigable`), so nothing in it is fully active
+  any more. A frame that comes back, or only moves, loads its document again. Two removals leave no record in time: one out
+  of a document that is itself gone (`FrameOwner`), and one by a task that runs while the drain waits for a style sheet.
 - Scripts of the same origin run in the child's `RealmScope`, with its own global and constructors (`FrameWindows`). A
   replaced document keeps the realm it was made in. A `sandbox` attribute stops the frame's scripts, whatever it allows.
 - The first load of a child ends before the window's `load`.
