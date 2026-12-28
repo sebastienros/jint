@@ -271,6 +271,8 @@ internal static class StreamPromises
                 _capability.Reject(ThrowCompletion.ValueOf(e, PromiseOf(_capability).Realm));
             }
         }
+
+        public void AddWaiting(List<JsPromise> waiting) => _capability.AddWaiting(waiting);
     }
 }
 #endif

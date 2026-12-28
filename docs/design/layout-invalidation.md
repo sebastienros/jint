@@ -139,7 +139,7 @@ writing. Saturation declines reuse. `Version` and the measurement retention abov
 | --- | --- |
 | Tree shape, `:empty`, `:nth-*`, `:has()`, sibling combinators, slot assignment | `Document.MutationStamp`, advanced synchronously by every native tree write (a write inside a detached subtree advances it too) |
 | Attributes, `class`, `id`, `lang`, `dir`, `href` (`:link`, `:any-link`), `:enabled`/`:disabled`, `:required`, `:read-only`/`:read-write`, `:default`, `:open` | the same stamp |
-| Control state: `:checked`, `:indeterminate`, `:placeholder-shown`, `:in-range`, `:valid`/`:invalid` and the value behind them, option selectedness | the same stamp (`NativeMutationKind.ControlState`) |
+| Control state: `:checked`, `:indeterminate`, `:placeholder-shown`, `:in-range`, `:valid`/`:invalid`, `:user-valid`/`:user-invalid` and the value behind them, option selectedness | the same stamp (`NativeMutationKind.ControlState`) |
 | Custom validity, popover state (`:popover-open`), `designMode`, file-input lists | `BrowserSelectorSemanticRevision`, which `NativeCssQuery` reads from the control-fact factory |
 | Inline declarations, CSSOM rule and declaration edits, `Animation.commitStyles` | `CssMutationStamp` of each demanded block and the process epoch |
 | Sheets, `disabled`, media lists, `<style>` text, `@import`, `<link>` completion | the sheet revision snapshot and the resource stamp |
@@ -147,7 +147,7 @@ writing. Saturation declines reuse. `Version` and the measurement retention abov
 | `:target`, the document URL | the traversal's URL and target witness |
 | Viewport, media type and preferences, and the width and height resolved from them | `PageRuntime.Media` |
 | The displayed document, a frame's active document | the traversal's browsing-context witness |
-| `:defined`, `:state()`, `:modal`, `:fullscreen`, `:user-invalid`, `:local-link` | not supported pseudo-classes: a rule naming one is invalid and no state can reach the cascade |
+| `:defined`, `:state()`, `:modal`, `:fullscreen`, `:local-link` | not supported pseudo-classes: a rule naming one is invalid and no state can reach the cascade |
 
 Supporting one of the last row's pseudo-classes, or adding a writer of state the matcher reads, therefore owes a
 witness in this table, not a mutation scope. `StyleInvalidationTests` reads before and after every row in one script

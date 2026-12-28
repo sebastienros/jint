@@ -1,4 +1,5 @@
 using Jint.Native.Disposable;
+using Jint.Native.Error;
 using Jint.Native.Iterator;
 using Jint.Native.Object;
 using Jint.Native.Promise;
@@ -116,14 +117,22 @@ internal sealed class AsyncGeneratorInstance : ObjectInstance, ISuspendable
         var request = new AsyncGeneratorRequest(completion, promiseCapability);
         _asyncGeneratorQueue.Add(request);
 
-        // If generator is idle and no pending yield/await operation, start processing
-        // _currentPromiseCapability being set indicates a yield/await is in progress
+        AsyncGeneratorResumeNextIfIdle();
+
+        return promiseCapability.PromiseInstance;
+    }
+
+    /// <summary>
+    /// <see cref="AsyncGeneratorResumeNext"/>, unless the generator still works on a request, whose end then goes on with
+    /// the queue. A generator that awaits the operand of a <c>yield</c> is suspended there but not idle:
+    /// <see cref="_currentPromiseCapability"/> tells.
+    /// </summary>
+    private void AsyncGeneratorResumeNextIfIdle()
+    {
         if (_asyncGeneratorState != AsyncGeneratorState.Executing && _currentPromiseCapability is null)
         {
             AsyncGeneratorResumeNext();
         }
-
-        return promiseCapability.PromiseInstance;
     }
 
     /// <summary>
@@ -246,6 +255,33 @@ internal sealed class AsyncGeneratorInstance : ObjectInstance, ISuspendable
     }
 
     /// <summary>
+    /// Ends the generator after an <see cref="Interruption"/>, which goes on to the host. As after a <c>throw</c>, the
+    /// generator is completed, <paramref name="promiseCapability"/> of the request it worked on is rejected, and the
+    /// requests behind that one are answered.
+    /// </summary>
+    internal void EndInterrupted(Exception exception, PromiseCapability? promiseCapability)
+    {
+        EndDelegation();
+        _currentPromiseCapability = null;
+        _asyncGeneratorState = AsyncGeneratorState.Completed;
+        _completedAwaits = null;
+        promiseCapability?.RejectInterrupted(exception, _asyncGeneratorContext.Realm, "The async generator was interrupted.");
+        AsyncGeneratorResumeNextLater(exception);
+    }
+
+    /// <summary>
+    /// <see cref="AsyncGeneratorResumeNextIfIdle"/> in a job of its own, because <paramref name="exception"/> ends this one,
+    /// and an answer can run script. Another call can have put the generator to work on the queue before that job runs.
+    /// </summary>
+    private void AsyncGeneratorResumeNextLater(Exception exception)
+    {
+        if (_asyncGeneratorQueue.Count > 0)
+        {
+            Interruption.Of(_engine, exception).HoldBack(AsyncGeneratorResumeNextIfIdle, _engine.CaptureEventLoopRegistration());
+        }
+    }
+
+    /// <summary>
     /// Resumes execution of the async generator after a for-await-of suspension.
     /// Unlike <see cref="AsyncGeneratorResumeNext"/>, this continues the CURRENT request's
     /// execution rather than processing the next queued request (which would fail because
@@ -281,18 +317,24 @@ internal sealed class AsyncGeneratorInstance : ObjectInstance, ISuspendable
         // it is the generator's realm whose %Promise% it uses.
         JsPromise? promise = null;
         JsValue? error = null;
+        Exception? interruption = null;
         _engine.EnterExecutionContext(in _asyncGeneratorContext);
         try
         {
             promise = PromiseConstructor.ResolveForAwaitToPromise(_engine, value);
+            interruption = null;
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, out interruption))
         {
             error = ThrowCompletion.ValueOf(e, _asyncGeneratorContext.Realm);
         }
         finally
         {
             _engine.LeaveExecutionContext();
+            if (interruption is not null)
+            {
+                EndInterrupted(interruption, promiseCapability);
+            }
         }
 
         if (promise is null)
@@ -335,6 +377,8 @@ internal sealed class AsyncGeneratorInstance : ObjectInstance, ISuspendable
             var completionType = type == ReactionType.Reject ? CompletionType.Throw : CompletionType.Return;
             _generator.ResumeWithAbruptCompletion(completionType, value, _capability);
         }
+
+        public void AddWaiting(List<JsPromise> waiting) => _capability.AddWaiting(waiting);
     }
 
     /// <summary>
@@ -349,13 +393,17 @@ internal sealed class AsyncGeneratorInstance : ObjectInstance, ISuspendable
 
         var context = _engine._evaluationContext;
         Completion result;
+        Exception? interruption = null;
 
         try
         {
             result = _generatorBody.Execute(context);
+            interruption = null;
         }
-        catch (JavaScriptException ex)
+        catch (Exception e) when (ThrowCompletion.Is(e, out interruption))
         {
+            var error = ThrowCompletion.ValueOf(e, genContext.Realm);
+
             // Leave context up front so any async dispose work below runs (and its
             // Promise.then callbacks fire) without the generator's execution context
             // still on the stack — otherwise outer `await`s in the caller would
@@ -364,24 +412,29 @@ internal sealed class AsyncGeneratorInstance : ObjectInstance, ISuspendable
             _engine.LeaveExecutionContext();
             if (!env.HasDisposeResources)
             {
-                SettleResumeRejection(ex.Error, promiseCapability);
+                SettleResumeRejection(error, promiseCapability);
                 return;
             }
             DisposeResourcesHelper.DisposeAndThen(
                 _engine,
                 _asyncGeneratorContext.Realm,
                 env,
-                new Completion(CompletionType.Throw, ex.Error, null!),
-                final => SettleResumeRejection(final.Value, promiseCapability));
+                new Completion(CompletionType.Throw, error, null!),
+                final => SettleResumeRejection(final.Value, promiseCapability),
+                exception => EndInterrupted(exception, promiseCapability),
+                promiseCapability);
             return;
         }
-        catch
+        finally
         {
-            // a raw constraint exception (TimeoutException, ExecutionCanceledException) must not leak
-            // the entered frame: the execution-context depth gates the host-boundary constraint
-            // checks, and a leaked frame would satisfy the gate forever
-            _engine.LeaveExecutionContext();
-            throw;
+            if (interruption is not null)
+            {
+                // a raw constraint exception (TimeoutException, ExecutionCanceledException) must not leak
+                // the entered frame: the execution-context depth gates the host-boundary constraint
+                // checks, and a leaked frame would satisfy the gate forever
+                _engine.LeaveExecutionContext();
+                EndInterrupted(interruption, promiseCapability);
+            }
         }
 
         // Check if suspended at an await expression
@@ -416,7 +469,9 @@ internal sealed class AsyncGeneratorInstance : ObjectInstance, ISuspendable
             return;
         }
         DisposeResourcesHelper.DisposeAndThen(_engine, _asyncGeneratorContext.Realm, lexEnv, result,
-            final => SettleResumeCompletion(final, promiseCapability));
+            final => SettleResumeCompletion(final, promiseCapability),
+            exception => EndInterrupted(exception, promiseCapability),
+            promiseCapability);
     }
 
     private void SettleResumeRejection(JsValue error, PromiseCapability promiseCapability)
@@ -469,7 +524,25 @@ internal sealed class AsyncGeneratorInstance : ObjectInstance, ISuspendable
     internal void AsyncGeneratorResolve(JsValue value, bool done, PromiseCapability promiseCapability)
     {
         var iterResult = IteratorResult.CreateValueIteratorPosition(_engine, value, done ? JsBoolean.True : JsBoolean.False);
-        promiseCapability.Resolve(iterResult);
+        Exception? interruption = null;
+        try
+        {
+            promiseCapability.Resolve(iterResult);
+            interruption = null;
+        }
+        catch (Exception e) when (Interruption.Note(e, out interruption))
+        {
+            throw;
+        }
+        finally
+        {
+            if (interruption is not null)
+            {
+                // A `then` getter on %Object.prototype% was interrupted. That is no fault of the generator, which goes on
+                // with the next request.
+                AsyncGeneratorResumeNextLater(interruption);
+            }
+        }
     }
 
     /// <summary>
@@ -492,16 +565,25 @@ internal sealed class AsyncGeneratorInstance : ObjectInstance, ISuspendable
         // PromiseResolve hands a %Promise% back as it is, where resolving a fresh promise with it cost two more
         // microtasks.
         JsPromise promise;
+        Exception? interruption = null;
         try
         {
             promise = PromiseConstructor.ResolveForAwaitToPromise(_engine, value);
+            interruption = null;
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, out interruption))
         {
             _asyncGeneratorState = AsyncGeneratorState.Completed;
             AsyncGeneratorReject(ThrowCompletion.ValueOf(e, _asyncGeneratorContext.Realm), promiseCapability);
             AsyncGeneratorResumeNext();
             return;
+        }
+        finally
+        {
+            if (interruption is not null)
+            {
+                EndInterrupted(interruption, promiseCapability);
+            }
         }
 
         // Create fulfillment handler
@@ -525,7 +607,7 @@ internal sealed class AsyncGeneratorInstance : ObjectInstance, ISuspendable
         }, 1, PropertyFlag.Configurable);
 
         // Attach handlers
-        PromiseOperations.PerformPromiseThen(_engine, promise, onFulfilled, onRejected, null!);
+        PromiseOperations.PerformPromiseThen(_engine, promise, new StepFunctionsContinuation(onFulfilled, onRejected, promiseCapability));
     }
 
     /// <summary>
@@ -640,7 +722,7 @@ internal sealed class AsyncGeneratorInstance : ObjectInstance, ISuspendable
         }, 1, PropertyFlag.Configurable);
 
         // Attach handlers
-        PromiseOperations.PerformPromiseThen(_engine, promise, onFulfilled, onRejected, null!);
+        PromiseOperations.PerformPromiseThen(_engine, promise, new StepFunctionsContinuation(onFulfilled, onRejected, promiseCapability));
 
         return value;
     }

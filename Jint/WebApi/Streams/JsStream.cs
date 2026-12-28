@@ -197,6 +197,11 @@ internal abstract class JsStream : ObjectInstance
             var handler = type == ReactionType.Fulfill ? onFulfilled : onRejected;
             handler(value);
         }
+
+        public void AddWaiting(List<JsPromise> waiting)
+        {
+            // A stream settles several promises, and which ones depends on what the steps do with it.
+        }
     }
 }
 #endif

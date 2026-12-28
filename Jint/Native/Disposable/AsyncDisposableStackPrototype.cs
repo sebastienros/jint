@@ -1,3 +1,4 @@
+using Jint.Native.Error;
 using Jint.Native.Object;
 using Jint.Native.Promise;
 using Jint.Runtime;
@@ -81,7 +82,9 @@ internal sealed partial class AsyncDisposableStackPrototype : Prototype
                     {
                         capability.Resolve(Undefined);
                     }
-                });
+                },
+                exception => capability.RejectInterrupted(exception, _realm, "The disposal was interrupted."),
+                capability);
         }
         catch (JavaScriptException e)
         {
