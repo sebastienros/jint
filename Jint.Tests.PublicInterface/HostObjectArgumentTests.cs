@@ -1,5 +1,8 @@
 #nullable enable
 
+using System.Collections;
+using System.Dynamic;
+using System.Runtime.InteropServices;
 using Jint.Runtime;
 
 namespace Jint.Tests.PublicInterface;
@@ -192,5 +195,240 @@ public class HostObjectArgumentTests
         exception.Error.Get("name").AsString().Should().Be("TypeError");
         JintException.TryGetClrException(exception, out var reason).Should().BeTrue();
         reason.Should().BeOfType<InvalidOperationException>().Which.Message.Should().Be("guarded 7");
+    }
+
+    public readonly struct Token
+    {
+        private Token(string text) => Text = text;
+
+        public string? Text { get; }
+
+        public static string? Shared { get; set; }
+
+        public static Token Create(string text) => new(text);
+    }
+
+    public struct Empty;
+
+    public struct Extent
+    {
+        public int Width { get; set; }
+
+        public int Height;
+    }
+
+    public struct PrivatelySet
+    {
+        public int Value { get; private set; }
+    }
+
+    public readonly struct ReadOnlyField
+    {
+        public readonly int Value;
+    }
+
+    public readonly struct Converted
+    {
+        private Converted(int count) => Count = count;
+
+        public int Count { get; }
+
+        public static implicit operator Converted(ExpandoObject value) => new(value.Count());
+    }
+
+    /// <summary>
+    /// A struct with no member to set that takes the entries themselves, as a dictionary.
+    /// </summary>
+    public struct Entries : IDictionary<string, object?>, IDictionary
+    {
+        private Dictionary<string, object?>? _entries;
+
+        private Dictionary<string, object?> All => _entries ??= [];
+
+        public override string ToString() => string.Join(", ", All.Select(x => x.Key + " " + x.Value));
+
+        object? IDictionary<string, object?>.this[string key] { get => All[key]; set => All[key] = value; }
+
+        object? IDictionary.this[object key] { get => All[(string) key]; set => All[(string) key] = value; }
+
+        ICollection<string> IDictionary<string, object?>.Keys => All.Keys;
+
+        ICollection IDictionary.Keys => All.Keys;
+
+        ICollection<object?> IDictionary<string, object?>.Values => All.Values;
+
+        ICollection IDictionary.Values => All.Values;
+
+        int ICollection<KeyValuePair<string, object?>>.Count => All.Count;
+
+        int ICollection.Count => All.Count;
+
+        bool ICollection<KeyValuePair<string, object?>>.IsReadOnly => false;
+
+        bool IDictionary.IsReadOnly => false;
+
+        bool IDictionary.IsFixedSize => false;
+
+        bool ICollection.IsSynchronized => false;
+
+        object ICollection.SyncRoot => All;
+
+        void IDictionary<string, object?>.Add(string key, object? value) => All.Add(key, value);
+
+        void ICollection<KeyValuePair<string, object?>>.Add(KeyValuePair<string, object?> item) => All.Add(item.Key, item.Value);
+
+        void IDictionary.Add(object key, object? value) => All.Add((string) key, value);
+
+        void ICollection<KeyValuePair<string, object?>>.Clear() => All.Clear();
+
+        void IDictionary.Clear() => All.Clear();
+
+        bool ICollection<KeyValuePair<string, object?>>.Contains(KeyValuePair<string, object?> item) => All.ContainsKey(item.Key);
+
+        bool IDictionary.Contains(object key) => All.ContainsKey((string) key);
+
+        bool IDictionary<string, object?>.ContainsKey(string key) => All.ContainsKey(key);
+
+        void ICollection<KeyValuePair<string, object?>>.CopyTo(KeyValuePair<string, object?>[] array, int arrayIndex) => throw new NotSupportedException();
+
+        void ICollection.CopyTo(Array array, int index) => throw new NotSupportedException();
+
+        bool IDictionary<string, object?>.Remove(string key) => All.Remove(key);
+
+        bool ICollection<KeyValuePair<string, object?>>.Remove(KeyValuePair<string, object?> item) => All.Remove(item.Key);
+
+        void IDictionary.Remove(object key) => All.Remove((string) key);
+
+        bool IDictionary<string, object?>.TryGetValue(string key, out object? value) => All.TryGetValue(key, out value);
+
+        IEnumerator<KeyValuePair<string, object?>> IEnumerable<KeyValuePair<string, object?>>.GetEnumerator() => All.GetEnumerator();
+
+        IEnumerator IEnumerable.GetEnumerator() => All.GetEnumerator();
+
+        IDictionaryEnumerator IDictionary.GetEnumerator() => All.GetEnumerator();
+    }
+
+    public sealed class TokenHolder
+    {
+        public TokenHolder(Token token) => Text = token.Text;
+
+        public string? Text { get; }
+    }
+
+    public sealed class StructHost
+    {
+        public Token Current { get; set; } = Token.Create("current");
+
+        public List<Token> Tokens { get; } = [Token.Create("first")];
+
+        public string Take(Token token) => "token " + token.Text;
+
+        public string TakeAll(Token[] tokens) => "tokens " + tokens.Length;
+
+        public string TakeRest(params Token[] tokens) => "tokens " + tokens.Length;
+
+        public string TakeOptional(Token? token) => token is null ? "none" : "token " + token.Value.Text;
+
+        public string TakeEmpty(Empty empty) => "empty";
+
+        public string TakeExtent(Extent extent) => $"{extent.Width} x {extent.Height}";
+
+        public string TakePrivatelySet(PrivatelySet value) => "value " + value.Value;
+
+        public string TakeReadOnlyField(ReadOnlyField value) => "value " + value.Value;
+
+        public string TakeConverted(Converted value) => "count " + value.Count;
+
+        public string TakeEntries(Entries entries) => entries.ToString();
+
+        public string Choose(Token token) => "token";
+
+        public string Choose(Entity entity) => "entity " + entity.Id;
+    }
+
+    private static Engine NewStructEngine(bool catchClrExceptions = false)
+    {
+        var engine = NewEngine(catchClrExceptions);
+        engine.SetValue("host", new StructHost());
+        engine.SetValue("token", Token.Create("own"));
+        engine.SetValue("TokenHolder", typeof(TokenHolder));
+        engine.SetValue("takeToken", new Func<Token, string>(static token => "token " + token.Text));
+        engine.SetValue("RuntimeInformation", typeof(RuntimeInformation));
+        engine.SetValue("OSPlatform", typeof(OSPlatform));
+#if NET
+        engine.SetValue("takeJson", new Func<System.Text.Json.JsonElement, string>(static element => element.ValueKind.ToString()));
+#endif
+        return engine;
+    }
+
+    /// <summary>
+    /// The method was called with the default of the struct, which the script never passed.
+    /// </summary>
+    [Test]
+    public void AnObjectForAStructWithNothingToSetIsATypeError(
+        [Values(
+            "host.Take({})",
+            "host.Take({ a: 1 })",
+            "host.Take({ text: 'x' })",
+            "host.Take({ shared: 'x' })",
+            "host.TakeAll([token, {}])",
+            "host.TakeRest(token, {})",
+            "host.TakeOptional({})",
+            "host.TakeEmpty({})",
+            "host.Current = {}",
+            "host.Tokens[0] = {}",
+            "host.Tokens.push({})",
+            "new TokenHolder({})",
+            "takeToken({})",
+#if NET
+            "takeJson({ a: 1 })",
+#endif
+            "RuntimeInformation.IsOSPlatform({ a: 1 })")] string script)
+    {
+        var engine = NewStructEngine();
+
+        engine.Evaluate($"try {{ {script}; 'done' }} catch (e) {{ e.name }}").AsString().Should().Be("TypeError");
+        engine.Evaluate("host.Current.Text + host.Tokens.length + host.Tokens[0].Text").AsString().Should().Be("current1first");
+        Token.Shared.Should().BeNull();
+    }
+
+    [TestCase("host.Take(token)", "token own")]
+    [TestCase("host.TakeAll([token, token])", "tokens 2")]
+    [TestCase("host.TakeRest(token, token)", "tokens 2")]
+    [TestCase("host.TakeOptional(token)", "token own")]
+    [TestCase("host.TakeOptional(null)", "none")]
+    [TestCase("new TokenHolder(token).Text", "own")]
+    [TestCase("host.Current = token; host.Current.Text", "own")]
+    [TestCase("String(RuntimeInformation.IsOSPlatform(OSPlatform.Create('NoSuchPlatform')))", "false")]
+    public void AValueOfSuchAStructIsStillPassed(string script, string expected)
+    {
+        NewStructEngine().Evaluate(script).AsString().Should().Be(expected);
+    }
+
+    [TestCase("host.TakeExtent({ width: 2, height: 3 })", "2 x 3")]
+    [TestCase("host.TakeExtent({ width: 2 })", "2 x 0")]
+    [TestCase("host.TakeExtent({ other: 2 })", "0 x 0")]
+    [TestCase("host.TakeExtent({})", "0 x 0")]
+    [TestCase("host.TakePrivatelySet({ value: 4 })", "value 4")]
+    [TestCase("host.TakeReadOnlyField({ value: 4 })", "value 4")]
+    [TestCase("host.TakeEntries({ a: 1, b: 'x' })", "a 1, b x")]
+    [TestCase("host.TakeEntries({})", "")]
+    public void AnObjectStillFillsAStructThatTakesItsEntries(string script, string expected)
+    {
+        NewStructEngine().Evaluate(script).AsString().Should().Be(expected);
+    }
+
+    [Test]
+    public void AnotherOverloadTakesTheObjectInsteadOfTheStruct()
+    {
+        NewStructEngine().Evaluate("host.Choose({ id: 5 })").AsString().Should().Be("entity 5");
+        NewStructEngine().Evaluate("host.Choose({})").AsString().Should().Be("entity 0");
+        NewStructEngine().Evaluate("host.Choose(token)").AsString().Should().Be("token");
+    }
+
+    [Test]
+    public void AnOperatorOfTheStructConvertsTheObject()
+    {
+        NewStructEngine().Evaluate("host.TakeConverted({ a: 1, b: 2 })").AsString().Should().Be("count 2");
     }
 }
