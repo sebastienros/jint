@@ -451,6 +451,10 @@ public class HostStreamCycleEndTests(HostStreamCycleEndTests.CycleEnd end)
         "kept.tell('pipe', kept.pipe);",
         "pipe: AbortError")]
     [TestCase(
+        "kept.pipe = new ReadableStream({ start(c) { c.enqueue('a'); c.close(); } }).pipeTo(new WritableStream({ close: endCycle }));",
+        "kept.tell('pipe', kept.pipe);",
+        "pipe: AbortError")]
+    [TestCase(
         "kept.pipe = new ReadableStream({ start(c) { c.error('broken'); } }).pipeTo(new WritableStream({ abort: endCycle }));",
         "kept.tell('pipe', kept.pipe);",
         "pipe: AbortError")]
