@@ -468,16 +468,7 @@ internal partial class IteratorPrototype : Prototype
         }
 
         // 3. If IsCallable(mapper) is false, throw a TypeError exception.
-        ICallable mapperCallable;
-        try
-        {
-            mapperCallable = GetCallable(mapper);
-        }
-        catch
-        {
-            IteratorClose(o, CompletionType.Throw);
-            throw;
-        }
+        var mapperCallable = GetCallableOrClose(_realm, o, mapper);
 
         // 4. Let iterated be GetIteratorDirect(O).
         var iterated = GetIteratorDirect(o);
@@ -493,7 +484,7 @@ internal partial class IteratorPrototype : Prototype
     /// Close an iterator by calling its return() method directly (without reading next).
     /// Used when validation fails before GetIteratorDirect is called.
     /// </summary>
-    private static void IteratorClose(ObjectInstance obj, CompletionType completionType)
+    internal static void IteratorClose(ObjectInstance obj, CompletionType completionType)
     {
         // Step 4 - "If completion is a throw completion, return ? completion" - is reached before
         // innerResult is inspected, so nothing raised while closing may replace the error that
@@ -528,6 +519,42 @@ internal partial class IteratorPrototype : Prototype
     }
 
     /// <summary>
+    /// The step "If IsCallable(callback) is false, throw a TypeError exception" of an iterator method, which closes the
+    /// receiver first: IfAbruptCloseIterator (https://tc39.es/ecma262/#sec-ifabruptcloseiterator).
+    /// </summary>
+    internal static ICallable GetCallableOrClose(Realm realm, ObjectInstance obj, JsValue callback)
+    {
+        if (callback is not ICallable)
+        {
+            IteratorClose(obj, CompletionType.Throw);
+        }
+
+        return callback.GetCallable(realm);
+    }
+
+    /// <summary>
+    /// ToNumber(<paramref name="value"/>), which closes the receiver of an iterator method when it throws:
+    /// IfAbruptCloseIterator (https://tc39.es/ecma262/#sec-ifabruptcloseiterator).
+    /// </summary>
+    internal static double ToNumberOrClose(ObjectInstance obj, JsValue value)
+    {
+        var converted = false;
+        try
+        {
+            var number = TypeConverter.ToNumber(value);
+            converted = true;
+            return number;
+        }
+        finally
+        {
+            if (!converted)
+            {
+                IteratorClose(obj, CompletionType.Throw);
+            }
+        }
+    }
+
+    /// <summary>
     /// https://tc39.es/ecma262/#sec-iterator.prototype.filter
     /// </summary>
     [JsFunction]
@@ -542,16 +569,7 @@ internal partial class IteratorPrototype : Prototype
         }
 
         // 3. If IsCallable(predicate) is false, throw a TypeError exception.
-        ICallable predicateCallable;
-        try
-        {
-            predicateCallable = GetCallable(predicate);
-        }
-        catch
-        {
-            IteratorClose(o, CompletionType.Throw);
-            throw;
-        }
+        var predicateCallable = GetCallableOrClose(_realm, o, predicate);
 
         // 4. Let iterated be GetIteratorDirect(O).
         var iterated = GetIteratorDirect(o);
@@ -579,16 +597,7 @@ internal partial class IteratorPrototype : Prototype
         //    GetIteratorDirect and so must read "return" without ever touching "next".
         // 4. Let numLimit be Completion(ToNumber(limit)).
         // 5. IfAbruptCloseIterator(numLimit, iterated).
-        double numLimit;
-        try
-        {
-            numLimit = TypeConverter.ToNumber(limit);
-        }
-        catch
-        {
-            IteratorClose(o, CompletionType.Throw);
-            throw;
-        }
+        var numLimit = ToNumberOrClose(o, limit);
 
         // 6. If numLimit is NaN, close the iterator and throw a RangeError exception.
         if (double.IsNaN(numLimit))
@@ -645,16 +654,7 @@ internal partial class IteratorPrototype : Prototype
         //    GetIteratorDirect and so must read "return" without ever touching "next".
         // 4. Let numLimit be Completion(ToNumber(limit)).
         // 5. IfAbruptCloseIterator(numLimit, iterated).
-        double numLimit;
-        try
-        {
-            numLimit = TypeConverter.ToNumber(limit);
-        }
-        catch
-        {
-            IteratorClose(o, CompletionType.Throw);
-            throw;
-        }
+        var numLimit = ToNumberOrClose(o, limit);
 
         // 6. If numLimit is NaN, close the iterator and throw a RangeError exception.
         if (double.IsNaN(numLimit))
@@ -816,16 +816,7 @@ internal partial class IteratorPrototype : Prototype
         }
 
         // 3. If IsCallable(mapper) is false, throw a TypeError exception.
-        ICallable mapperCallable;
-        try
-        {
-            mapperCallable = GetCallable(mapper);
-        }
-        catch
-        {
-            IteratorClose(o, CompletionType.Throw);
-            throw;
-        }
+        var mapperCallable = GetCallableOrClose(_realm, o, mapper);
 
         // 4. Let iterated be GetIteratorDirect(O).
         var iterated = GetIteratorDirect(o);
@@ -849,16 +840,7 @@ internal partial class IteratorPrototype : Prototype
         }
 
         // 3. If IsCallable(reducer) is false, throw a TypeError exception.
-        ICallable reducer;
-        try
-        {
-            reducer = GetCallable(arguments.At(0));
-        }
-        catch
-        {
-            IteratorClose(o, CompletionType.Throw);
-            throw;
-        }
+        var reducer = GetCallableOrClose(_realm, o, arguments.At(0));
 
         // 4. Let iterated be GetIteratorDirect(O).
         var iterated = GetIteratorDirect(o);
@@ -894,6 +876,7 @@ internal partial class IteratorPrototype : Prototype
             // b. If value is done, return accumulator.
             var value = iteratorResult.Get(CommonProperties.Value);
 
+            var completed = false;
             try
             {
                 // c. Set accumulator to ? Call(reducer, undefined, « accumulator, value, 𝔽(counter) »).
@@ -901,11 +884,14 @@ internal partial class IteratorPrototype : Prototype
                 // d. Set counter to counter + 1.
                 counter++;
                 _engine.CheckConstraintsPeriodically();
+                completed = true;
             }
-            catch
+            finally
             {
-                iterated.Close(CompletionType.Throw);
-                throw;
+                if (!completed)
+                {
+                    iterated.Close(CompletionType.Throw);
+                }
             }
         }
 
@@ -938,6 +924,7 @@ internal partial class IteratorPrototype : Prototype
                 // propagates, so the read stays outside the closing try.
                 var value = iteratorResult.Get(CommonProperties.Value);
 
+                var completed = false;
                 try
                 {
                     _engine.CheckConstraintsPeriodically();
@@ -948,11 +935,14 @@ internal partial class IteratorPrototype : Prototype
                     }
 
                     builder.Add(value);
+                    completed = true;
                 }
-                catch
+                finally
                 {
-                    iterated.Close(CompletionType.Throw);
-                    throw;
+                    if (!completed)
+                    {
+                        iterated.Close(CompletionType.Throw);
+                    }
                 }
             }
 
@@ -977,16 +967,7 @@ internal partial class IteratorPrototype : Prototype
         }
 
         // Validate predicate first, close on failure
-        ICallable procedureCallable;
-        try
-        {
-            procedureCallable = GetCallable(procedure);
-        }
-        catch
-        {
-            IteratorClose(o, CompletionType.Throw);
-            throw;
-        }
+        var procedureCallable = GetCallableOrClose(_realm, o, procedure);
 
         // Then get the iterator
         var iterated = GetIteratorDirect(o);
@@ -998,16 +979,20 @@ internal partial class IteratorPrototype : Prototype
             // propagates, so the read stays outside the closing try.
             var value = iteratorResult.Get(CommonProperties.Value);
 
+            var completed = false;
             try
             {
                 procedureCallable.Call(Undefined, [value, counter]);
                 counter++;
                 _engine.CheckConstraintsPeriodically();
+                completed = true;
             }
-            catch
+            finally
             {
-                iterated.Close(CompletionType.Throw);
-                throw;
+                if (!completed)
+                {
+                    iterated.Close(CompletionType.Throw);
+                }
             }
         }
 
@@ -1027,16 +1012,7 @@ internal partial class IteratorPrototype : Prototype
         }
 
         // Validate predicate first, close on failure
-        ICallable predicateCallable;
-        try
-        {
-            predicateCallable = GetCallable(predicate);
-        }
-        catch
-        {
-            IteratorClose(o, CompletionType.Throw);
-            throw;
-        }
+        var predicateCallable = GetCallableOrClose(_realm, o, predicate);
 
         // Then get the iterator
         var iterated = GetIteratorDirect(o);
@@ -1049,17 +1025,21 @@ internal partial class IteratorPrototype : Prototype
             var value = iteratorResult.Get(CommonProperties.Value);
 
             bool matched;
+            var completed = false;
             try
             {
                 var result = predicateCallable.Call(Undefined, [value, counter]);
                 matched = TypeConverter.ToBoolean(result);
                 counter++;
                 _engine.CheckConstraintsPeriodically();
+                completed = true;
             }
-            catch
+            finally
             {
-                iterated.Close(CompletionType.Throw);
-                throw;
+                if (!completed)
+                {
+                    iterated.Close(CompletionType.Throw);
+                }
             }
 
             if (matched)
@@ -1144,6 +1124,7 @@ internal partial class IteratorPrototype : Prototype
             var value = iteratorResult.Get(CommonProperties.Value);
 
             bool found;
+            var completed = false;
             try
             {
                 if (skipped < toSkip)
@@ -1160,11 +1141,14 @@ internal partial class IteratorPrototype : Prototype
                 {
                     _engine.CheckConstraintsPeriodically();
                 }
+                completed = true;
             }
-            catch
+            finally
             {
-                iterated.Close(CompletionType.Throw);
-                throw;
+                if (!completed)
+                {
+                    iterated.Close(CompletionType.Throw);
+                }
             }
 
             if (found)
@@ -1194,16 +1178,7 @@ internal partial class IteratorPrototype : Prototype
         }
 
         // Validate predicate first, close on failure
-        ICallable predicateCallable;
-        try
-        {
-            predicateCallable = GetCallable(predicate);
-        }
-        catch
-        {
-            IteratorClose(o, CompletionType.Throw);
-            throw;
-        }
+        var predicateCallable = GetCallableOrClose(_realm, o, predicate);
 
         // Then get the iterator
         var iterated = GetIteratorDirect(o);
@@ -1216,17 +1191,21 @@ internal partial class IteratorPrototype : Prototype
             var value = iteratorResult.Get(CommonProperties.Value);
 
             bool satisfied;
+            var completed = false;
             try
             {
                 var result = predicateCallable.Call(Undefined, [value, counter]);
                 satisfied = TypeConverter.ToBoolean(result);
                 counter++;
                 _engine.CheckConstraintsPeriodically();
+                completed = true;
             }
-            catch
+            finally
             {
-                iterated.Close(CompletionType.Throw);
-                throw;
+                if (!completed)
+                {
+                    iterated.Close(CompletionType.Throw);
+                }
             }
 
             if (!satisfied)
@@ -1254,16 +1233,7 @@ internal partial class IteratorPrototype : Prototype
         }
 
         // Validate predicate first, close on failure
-        ICallable predicateCallable;
-        try
-        {
-            predicateCallable = GetCallable(predicate);
-        }
-        catch
-        {
-            IteratorClose(o, CompletionType.Throw);
-            throw;
-        }
+        var predicateCallable = GetCallableOrClose(_realm, o, predicate);
 
         // Then get the iterator
         var iterated = GetIteratorDirect(o);
@@ -1276,17 +1246,21 @@ internal partial class IteratorPrototype : Prototype
             var value = iteratorResult.Get(CommonProperties.Value);
 
             bool matched;
+            var completed = false;
             try
             {
                 var result = predicateCallable.Call(Undefined, [value, counter]);
                 matched = TypeConverter.ToBoolean(result);
                 counter++;
                 _engine.CheckConstraintsPeriodically();
+                completed = true;
             }
-            catch
+            finally
             {
-                iterated.Close(CompletionType.Throw);
-                throw;
+                if (!completed)
+                {
+                    iterated.Close(CompletionType.Throw);
+                }
             }
 
             if (matched)
@@ -1324,14 +1298,18 @@ internal partial class IteratorPrototype : Prototype
         else
         {
             // 4. Else, let sep be Completion(ToString(separator)), closing O if that is abrupt.
+            var converted = false;
             try
             {
                 sep = TypeConverter.ToString(separator);
+                converted = true;
             }
-            catch
+            finally
             {
-                IteratorClose(o, CompletionType.Throw);
-                throw;
+                if (!converted)
+                {
+                    IteratorClose(o, CompletionType.Throw);
+                }
             }
         }
 
@@ -1360,6 +1338,7 @@ internal partial class IteratorPrototype : Prototype
             // d. Set first to false.
             first = false;
 
+            var completed = false;
             try
             {
                 // e. If next is neither undefined nor null, set R to the string-concatenation of R
@@ -1370,11 +1349,14 @@ internal partial class IteratorPrototype : Prototype
                 }
 
                 _engine.CheckConstraintsPeriodically();
+                completed = true;
             }
-            catch
+            finally
             {
-                iterated.Close(CompletionType.Throw);
-                throw;
+                if (!completed)
+                {
+                    iterated.Close(CompletionType.Throw);
+                }
             }
         }
 

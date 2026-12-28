@@ -26,6 +26,7 @@ internal abstract class IteratorProtocol
     {
         var args = _engine._jsValueArrayPool.RentArray(_argCount);
         var done = false;
+        var completed = false;
         try
         {
             while (ShouldContinue)
@@ -38,17 +39,18 @@ internal abstract class IteratorProtocol
 
                 ProcessItem(args, currentValue);
             }
-        }
-        catch
-        {
-            // Only ProcessItem is the caller's own abrupt completion; a failure inside the step has
-            // set the record's [[Done]] and must propagate unclosed (IteratorStepValue).
-            _iterator.CloseIfNotDone(CompletionType.Throw);
-            throw;
+
+            completed = true;
         }
         finally
         {
             _engine._jsValueArrayPool.ReturnArray(args);
+            if (!completed)
+            {
+                // Only ProcessItem is the caller's own abrupt completion; a failure inside the step has
+                // set the record's [[Done]] and must propagate unclosed (IteratorStepValue).
+                _iterator.CloseIfNotDone(CompletionType.Throw);
+            }
         }
 
         IterationEnd();
@@ -97,16 +99,14 @@ internal abstract class IteratorProtocol
                 invoker.Call(target, k, v);
             } while (true);
         }
-        catch
-        {
-            // Steps 2.c/2.e/2.g/2.i close; step 2.a's own abrupt completion does not, and [[Done]] is
-            // what tells the two apart on every iteration, not just the first.
-            iterable.CloseIfNotDone(CompletionType.Throw);
-            throw;
-        }
         finally
         {
             invoker.Return();
+
+            // Steps 2.c/2.e/2.g/2.i close; step 2.a's own abrupt completion does not, and [[Done]] is
+            // what tells the two apart on every iteration, not just the first. A loop that ran to its
+            // end has set it too.
+            iterable.CloseIfNotDone(CompletionType.Throw);
         }
     }
 }

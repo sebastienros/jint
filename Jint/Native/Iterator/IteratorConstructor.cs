@@ -251,6 +251,7 @@ internal sealed partial class IteratorConstructor : Constructor
         var iters = new List<IteratorInstance.ObjectIterator>();
         var iterablesIterator = iterablesObj.GetIterator(_realm);
 
+        var collected = false;
         try
         {
             while (iterablesIterator.TryIteratorStepValue(out var value))
@@ -258,23 +259,29 @@ internal sealed partial class IteratorConstructor : Constructor
                 // GetIteratorFlattenable handles non-objects by throwing TypeError
                 iters.Add(GetIteratorFlattenable(value, StringHandlingType.RejectStrings, out _));
             }
+
+            collected = true;
         }
-        catch
+        finally
         {
-            // IfAbruptCloseIterators over [inputIter, ...iters], in reverse. A step that threw left inputIter done.
-            CloseIteratorsReverse(iters);
-            iterablesIterator.CloseIfNotDone(CompletionType.Throw);
-            throw;
+            if (!collected)
+            {
+                // IfAbruptCloseIterators over [inputIter, ...iters], in reverse. A step that threw left inputIter done.
+                CloseIteratorsReverse(iters);
+                iterablesIterator.CloseIfNotDone(CompletionType.Throw);
+            }
         }
 
-        // Get padding iterator now that we have all iters collected: GetIterator(paddingOption, sync), whose every abrupt
-        // completion - a missing or throwing @@iterator, an answer that is not an object, a throwing `next` read - is
-        // IfAbruptCloseIterators(paddingIter, iters) (https://tc39.es/ecma262/#sec-iterator.zip step 14.b.ii). The catch
-        // below is that close, so the TypeErrors are only thrown here: closing first as well closed every iterator twice.
         if (paddingObj != null)
         {
+            var padded = false;
             try
             {
+                // Get padding iterator now that we have all iters collected: GetIterator(paddingOption, sync), whose every
+                // abrupt completion - a missing or throwing @@iterator, an answer that is not an object, a throwing `next`
+                // read - is IfAbruptCloseIterators(paddingIter, iters) (https://tc39.es/ecma262/#sec-iterator.zip step
+                // 14.b.ii). The finally below is that close, so the TypeErrors are only thrown here: closing first as well
+                // closed every iterator twice.
                 var method = paddingObj.GetMethod(GlobalSymbolRegistry.Iterator);
                 if (method is null)
                 {
@@ -288,21 +295,9 @@ internal sealed partial class IteratorConstructor : Constructor
                     return Undefined;
                 }
                 paddingIterator = new IteratorInstance.ObjectIterator(iterObj);
-            }
-            catch
-            {
-                CloseIteratorsReverse(iters);
-                throw;
-            }
-        }
 
-        // Get padding values if we have a padding iterator
-        // Per spec: read exactly iters.Count values, then close if not exhausted
-        if (paddingIterator != null)
-        {
-            paddingValues = new JsValue[iters.Count];
-            try
-            {
+                // Per spec: read exactly iters.Count values, then close if not exhausted
+                paddingValues = new JsValue[iters.Count];
                 for (var i = 0; i < paddingValues.Length; i++)
                 {
                     paddingValues[i] = !paddingIterator.Done && paddingIterator.TryIteratorStepValue(out var padding)
@@ -312,12 +307,15 @@ internal sealed partial class IteratorConstructor : Constructor
 
                 // If padding iterator wasn't exhausted, close it
                 paddingIterator.CloseIfNotDone(CompletionType.Normal);
+                padded = true;
             }
-            catch
+            finally
             {
-                // Whether a step or the close threw, close all collected iters
-                CloseIteratorsReverse(iters);
-                throw;
+                if (!padded)
+                {
+                    // Whether a step or the close threw, close all collected iters
+                    CloseIteratorsReverse(iters);
+                }
             }
         }
 
@@ -406,77 +404,51 @@ internal sealed partial class IteratorConstructor : Constructor
         var iters = new List<IteratorInstance.ObjectIterator>();
         var keysList = new List<JsValue>();
 
-        foreach (var key in ownKeys)
+        var collected = false;
+        try
         {
-            // existence + enumerability is the whole question; the descriptor was discarded either way.
-            // The probe still fires a proxy's getOwnPropertyDescriptor trap exactly once, so the
-            // iterator-closing guard around it is as necessary as before.
-            OwnPropertyProbe probe;
-            try
+            foreach (var key in ownKeys)
             {
+                // existence + enumerability is the whole question; the descriptor was discarded either way.
+                // The probe still fires a proxy's getOwnPropertyDescriptor trap exactly once, so the
+                // iterator-closing guard around it is as necessary as before.
                 _engine.CheckConstraintsPeriodically();
-                probe = iterablesObj.ProbeOwnPropertyChecked(key);
-            }
-            catch
-            {
-                CloseIteratorsReverse(iters);
-                throw;
-            }
+                if (iterablesObj.ProbeOwnPropertyChecked(key) != OwnPropertyProbe.Enumerable)
+                {
+                    continue;
+                }
 
-            if (probe != OwnPropertyProbe.Enumerable)
-            {
-                continue;
-            }
+                // Per spec, skip undefined values - they are not included in results
+                var value = iterablesObj.Get(key);
+                if (value.IsUndefined())
+                {
+                    continue;
+                }
 
-            JsValue value;
-            try
-            {
-                value = iterablesObj.Get(key);
-            }
-            catch
-            {
-                CloseIteratorsReverse(iters);
-                throw;
-            }
-
-            // Per spec, skip undefined values - they are not included in results
-            if (value.IsUndefined())
-            {
-                continue;
-            }
-
-            try
-            {
-                var iterator = GetIteratorFlattenable(value, StringHandlingType.RejectStrings, out _);
-                iters.Add(iterator);
+                iters.Add(GetIteratorFlattenable(value, StringHandlingType.RejectStrings, out _));
                 keysList.Add(key);
             }
-            catch
-            {
-                CloseIteratorsReverse(iters);
-                throw;
-            }
-        }
 
-        // Get padding values from the padding object if present
-        // Per spec, only call Get (not HasProperty)
-        // If Get throws, close all collected iters
-        if (paddingObj != null)
-        {
-            paddingValues = new JsValue[keysList.Count];
-            try
+            // Get padding values from the padding object if present
+            // Per spec, only call Get (not HasProperty)
+            // If Get throws, close all collected iters
+            if (paddingObj != null)
             {
+                paddingValues = new JsValue[keysList.Count];
                 for (var i = 0; i < keysList.Count; i++)
                 {
                     _engine.CheckConstraintsPeriodically();
-                    var key = keysList[i];
-                    paddingValues[i] = paddingObj.Get(key);
+                    paddingValues[i] = paddingObj.Get(keysList[i]);
                 }
             }
-            catch
+
+            collected = true;
+        }
+        finally
+        {
+            if (!collected)
             {
                 CloseIteratorsReverse(iters);
-                throw;
             }
         }
 

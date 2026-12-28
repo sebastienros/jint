@@ -145,21 +145,14 @@ internal abstract partial class IteratorInstance : ObjectInstance
             CheckConstraintsBetweenSteps();
         }
 
-        try
+        // Done until the step has answered a value. So no exception has to be caught for it.
+        Done = true;
+        if (!TryStepValue(out value))
         {
-            if (!TryStepValue(out value))
-            {
-                // IteratorStep step 5.a: a done result sets [[Done]] as well.
-                Done = true;
-                return false;
-            }
-        }
-        catch
-        {
-            Done = true;
-            throw;
+            return false;
         }
 
+        Done = false;
         return true;
     }
 
@@ -178,21 +171,14 @@ internal abstract partial class IteratorInstance : ObjectInstance
             CheckConstraintsBetweenSteps();
         }
 
-        try
+        // Done until the step has answered a value. So no exception has to be caught for it.
+        Done = true;
+        if (!TryStepWithoutValue())
         {
-            if (!TryStepWithoutValue())
-            {
-                // IteratorStep step 5.a: a done result sets [[Done]] as well.
-                Done = true;
-                return false;
-            }
-        }
-        catch
-        {
-            Done = true;
-            throw;
+            return false;
         }
 
+        Done = false;
         return true;
     }
 
@@ -203,15 +189,19 @@ internal abstract partial class IteratorInstance : ObjectInstance
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void CheckConstraintsBetweenSteps()
     {
+        var passed = false;
         try
         {
             _engine.Constraints.Check();
+            passed = true;
         }
-        catch
+        finally
         {
-            Done = true;
-            Close(CompletionType.Throw);
-            throw;
+            if (!passed)
+            {
+                Done = true;
+                Close(CompletionType.Throw);
+            }
         }
     }
 
@@ -385,6 +375,8 @@ internal abstract partial class IteratorInstance : ObjectInstance
                 JsValue innerResult;
                 try
                 {
+                    // `return` of an iterator helper closes the next iterator, as deep as script has nested them.
+                    iterator.Engine._stackGuard.EnsureNativeStackHeadroom();
                     innerResult = callable.Call(iterator, Arguments.Empty);
                 }
                 catch (Exception e) when (completion == CompletionType.Throw && !Throw.MustPropagateHostException(e))
@@ -495,16 +487,32 @@ internal abstract partial class IteratorInstance : ObjectInstance
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static bool TryStartAsyncClose(ObjectInstance iterator, out JsValue innerResult)
     {
-        // Step 3: Let innerResult be Completion(GetMethod(iterator, "return")).
         ICallable? callable;
+        var started = false;
         try
         {
+            // Step 3: Let innerResult be Completion(GetMethod(iterator, "return")).
             callable = iterator.GetMethod(CommonProperties.Return);
+            innerResult = Undefined;
+
+            if (callable is not null)
+            {
+                // Step 4.c: Set innerResult to Completion(Call(return, iterator)). The caller awaits it, and releases the
+                // native state once it has settled (CloseNativeStateAfterReturn).
+                iterator.Engine._stackGuard.EnsureNativeStackHeadroom();
+                innerResult = callable.Call(iterator, Arguments.Empty);
+            }
+
+            started = true;
         }
-        catch
+        finally
         {
-            ReleaseOnAbruptStart(iterator);
-            throw;
+            if (!started)
+            {
+                // Reading or calling `return` threw, so the close has nothing to await and that throw is what leaves it:
+                // the native state is released at once, told a throw completion, so that a host's Dispose cannot replace it.
+                CloseNatively(iterator, CompletionType.Throw);
+            }
         }
 
         if (callable is null)
@@ -512,30 +520,11 @@ internal abstract partial class IteratorInstance : ObjectInstance
             // Step 4.b: If return is undefined, return ? completion. A built-in iterator still releases its native
             // state, as a sync close does at the same step.
             CloseNatively(iterator, CompletionType.Normal);
-            innerResult = Undefined;
             return false;
-        }
-
-        // Step 4.c: Set innerResult to Completion(Call(return, iterator)). The caller awaits it, and releases the native
-        // state once it has settled (CloseNativeStateAfterReturn).
-        try
-        {
-            innerResult = callable.Call(iterator, Arguments.Empty);
-        }
-        catch
-        {
-            ReleaseOnAbruptStart(iterator);
-            throw;
         }
 
         return true;
     }
-
-    /// <summary>
-    /// Reading or calling <c>return</c> threw, so the close has nothing to await and that throw is what leaves it: the
-    /// native state is released at once, told a throw completion, so that a host's <c>Dispose</c> cannot replace it.
-    /// </summary>
-    private static void ReleaseOnAbruptStart(ObjectInstance iterator) => CloseNatively(iterator, CompletionType.Throw);
 
     /// <summary>
     /// Gets the underlying iterator object instance.
@@ -623,6 +612,9 @@ internal abstract partial class IteratorInstance : ObjectInstance
                 return null!;
             }
 
+            // The step of an iterator helper steps the next iterator, as deep as script has nested them.
+            _engine._stackGuard.EnsureNativeStackHeadroom();
+
             var jsValue = value is not null
                 ? _nextMethod.Call(_target, [value])
                 : _nextMethod.Call(_target, Arguments.Empty);
@@ -652,6 +644,7 @@ internal abstract partial class IteratorInstance : ObjectInstance
                 return null!;
             }
 
+            _engine._stackGuard.EnsureNativeStackHeadroom();
             return _nextMethod.Call(_target, Arguments.Empty);
         }
 
