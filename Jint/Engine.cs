@@ -1368,6 +1368,13 @@ public sealed partial class Engine : IDisposable
     internal int EventLoopGeneration => _eventLoop.Generation;
 
     /// <summary>
+    /// Whether the cycle that work began in has ended. For work that is not a job of its own, so that the event loop
+    /// cannot drop it: a module.
+    /// </summary>
+    /// <param name="generation">The <see cref="EventLoopGeneration"/> the work began in.</param>
+    internal bool HasCycleEnded(int generation) => _eventLoop.Generation != generation;
+
+    /// <summary>
     /// Queues the engine-thread half of an asynchronous module load. Separate from
     /// <see cref="AddToEventLoop(Action, int)"/> only in name, to keep the module loader's one cross-thread
     /// entry point findable.

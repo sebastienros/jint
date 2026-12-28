@@ -29,6 +29,10 @@ public abstract class CyclicModule : Module
     private readonly List<CyclicModule> _asyncParentModules = [];
     private int _asyncEvalOrder;
     private int _pendingAsyncDependencies;
+    private ModuleStatus _status;
+
+    /// <summary>The evaluation cycle of the engine in which the evaluation of this module began.</summary>
+    private int _evaluationGeneration;
 
     internal JsValue _evalResult;
     private SourceLocation _abnormalCompletionLocation;
@@ -38,7 +42,64 @@ public abstract class CyclicModule : Module
         _hasTLA = isAsync;
     }
 
-    internal ModuleStatus Status { get; private set; }
+    /// <summary>
+    /// [[Status]] of https://tc39.es/ecma262/#sec-cyclic-module-records, where an abandoned evaluation counts as one
+    /// that has not begun. So whoever imports the module evaluates it again.
+    /// </summary>
+    internal ModuleStatus Status
+    {
+        get => IsAbandoned ? ModuleStatus.Linked : _status;
+        private set => _status = value;
+    }
+
+    /// <summary>
+    /// Whether the evaluation cycle of the engine ended before the evaluation of this module did, so that nothing will
+    /// ever finish it. The specification has no such state: there, an agent does not drop jobs.
+    /// </summary>
+    /// <remarks>
+    /// A cycle of modules finishes as one. A member whose own body has run is therefore as unfinished as its
+    /// [[CycleRoot]], and stays so while the root, but not yet the member, has been evaluated again.
+    /// </remarks>
+    private bool IsAbandoned
+    {
+        get
+        {
+            if (!_engine.HasCycleEnded(_evaluationGeneration))
+            {
+                return false;
+            }
+
+            if (_status is ModuleStatus.Evaluating or ModuleStatus.EvaluatingAsync)
+            {
+                return true;
+            }
+
+            return _status == ModuleStatus.Evaluated
+                && _cycleRoot is { } root
+                && (root._status != ModuleStatus.Evaluated || root._evaluationGeneration != _evaluationGeneration);
+        }
+    }
+
+    /// <summary>
+    /// Puts a module whose evaluation was abandoned back to where linking left it: with new bindings, and without what
+    /// the abandoned evaluation recorded. In place, because the record is in the registry and in the
+    /// [[LoadedModules]] and import bindings of its importers.
+    /// </summary>
+    private void StartOverIfAbandoned()
+    {
+        if (!IsAbandoned)
+        {
+            return;
+        }
+
+        InitializeEnvironment();
+
+        _cycleRoot = null;
+        _topLevelCapability = null;
+        _asyncParentModules.Clear();
+        _asyncEvaluation = false;
+        _status = ModuleStatus.Linked;
+    }
 
     internal ref readonly SourceLocation AbnormalCompletionLocation => ref _abnormalCompletionLocation;
 
@@ -226,6 +287,9 @@ public abstract class CyclicModule : Module
         {
             module = module._cycleRoot;
         }
+
+        // Before step 5, whose promise nothing would settle.
+        module.StartOverIfAbandoned();
 
         // Step 5: If module.[[TopLevelCapability]] is not empty, return module.[[TopLevelCapability]].[[Promise]].
         // This handles re-entrant calls (e.g., a module importing itself during evaluation).
@@ -423,6 +487,8 @@ public abstract class CyclicModule : Module
             return new Completion(CompletionType.Throw, tooDeep, null!);
         }
 
+        StartOverIfAbandoned();
+
         if (Status is ModuleStatus.EvaluatingAsync or ModuleStatus.Evaluated)
         {
             if (_evalError is null)
@@ -443,6 +509,7 @@ public abstract class CyclicModule : Module
             Throw.InvalidOperationException($"Error while evaluating module: Module is in an invalid state: {Status}");
         }
 
+        _evaluationGeneration = _engine.EventLoopGeneration;
         Status = ModuleStatus.Evaluating;
 
         var moduleIndex = index;
@@ -817,6 +884,11 @@ public abstract class CyclicModule : Module
     /// </summary>
     private static bool IsModuleSCCEvaluated(CyclicModule module)
     {
+        if (module.IsAbandoned)
+        {
+            return false;
+        }
+
         var cycleRoot = module._cycleRoot;
         if (cycleRoot is not null)
         {

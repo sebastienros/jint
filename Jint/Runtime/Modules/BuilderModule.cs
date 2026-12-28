@@ -7,7 +7,7 @@ namespace Jint.Runtime.Modules;
 /// </summary>
 internal sealed class BuilderModule : SourceTextModule
 {
-    private List<KeyValuePair<string, JsValue>> _exportBuilderDeclarations = new();
+    private readonly List<KeyValuePair<string, JsValue>> _exportBuilderDeclarations = new();
 
     internal BuilderModule(Engine engine, Realm realm, in Prepared<AstModule> source, string? location, bool async)
         : base(engine, realm, in source, location, async)
@@ -21,24 +21,19 @@ internal sealed class BuilderModule : SourceTextModule
             Throw.InvalidOperationException("Cannot bind exported values after the environment has been initialized");
         }
 
-        _exportBuilderDeclarations ??= new();
         _exportBuilderDeclarations.Add(new KeyValuePair<string, JsValue>(name, value));
+        _localExportEntries.Add(new ExportEntry(name, null, null, name));
     }
 
     protected override void InitializeEnvironment()
     {
         base.InitializeEnvironment();
 
-        if (_exportBuilderDeclarations != null)
+        // Kept, because a module that starts over gets a new environment.
+        for (var i = 0; i < _exportBuilderDeclarations.Count; i++)
         {
-            for (var i = 0; i < _exportBuilderDeclarations.Count; i++)
-            {
-                var d = _exportBuilderDeclarations[i];
-                _environment.CreateImmutableBindingAndInitialize(d.Key, true, d.Value, DisposeHint.Normal);
-                _localExportEntries.Add(new ExportEntry(d.Key, null, null, d.Key));
-            }
-
-            _exportBuilderDeclarations.Clear();
+            var d = _exportBuilderDeclarations[i];
+            _environment.CreateImmutableBindingAndInitialize(d.Key, true, d.Value, DisposeHint.Normal);
         }
     }
 }
