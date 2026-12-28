@@ -93,7 +93,7 @@ internal static class FrameWindows
         }
         var engine = runtime.Engine;
         var realm = engine._host.CreateRealm();
-        realm._areTasksRunnable = () => PageRuntime.IsFullyActive(engine, document);
+        realm._isFullyActive = () => PageRuntime.IsFullyActive(engine, document);
         WebApiRegistration.InstallInRealm(engine, realm);
         DomBindings.Install(engine, realm);
         BrowserEventRealm.Install(engine, realm);

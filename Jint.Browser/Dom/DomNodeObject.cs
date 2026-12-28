@@ -1,5 +1,6 @@
 using Jint.HtmlParser;
 using Jint.Browser.Events;
+using Jint.Runtime;
 using Jint.WebApi.Events;
 
 namespace Jint.Browser.Dom;
@@ -50,6 +51,10 @@ internal class DomNodeObject : JsEventTarget, IDomWrapper
     }
 
     internal override bool IsNode => true;
+
+    internal override Realm TargetGlobalRealm => (Node is { } node ? node as Document ?? node.OwnerDocument : Attribute?.OwnerDocument) is { } document
+        ? DomRealm.RealmOfDocument(document).OwningRealm
+        : _realm;
 
     internal override bool IsDefaultPassiveTarget => DomTarget switch
     {

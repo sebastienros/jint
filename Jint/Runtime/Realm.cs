@@ -14,12 +14,19 @@ public sealed class Realm
     internal object? _browserEventRealm;
 
     /// <summary>
-    /// Whether a task of this realm is
-    /// <a href="https://html.spec.whatwg.org/multipage/webappapis.html#concept-task-runnable">runnable</a>, or
-    /// <see langword="null"/> when it always is. Only a realm whose document can stop being fully active, while the engine
-    /// goes on, has an answer. A promise job is no such task: HTML runs it without asking.
+    /// Whether the document of this realm's window is
+    /// <a href="https://html.spec.whatwg.org/multipage/document-sequences.html#fully-active">fully active</a>, or
+    /// <see langword="null"/> when it always is. Only a realm whose document can end while the engine goes on has an answer.
     /// </summary>
-    internal Func<bool>? _areTasksRunnable;
+    internal Func<bool>? _isFullyActive;
+
+    /// <summary>
+    /// Whether a task of this realm is
+    /// <a href="https://html.spec.whatwg.org/multipage/webappapis.html#concept-task-runnable">runnable</a> and an event
+    /// reaches its listeners. A realm that answers <see langword="false"/> never answers <see langword="true"/> again. A
+    /// promise job does not ask: HTML runs it anyway.
+    /// </summary>
+    internal bool IsFullyActive => _isFullyActive is null || _isFullyActive();
 
     /// <summary>
     /// The realm's [[TemplateMap]]: the template object canonicalized for each tagged-template Parse Node
