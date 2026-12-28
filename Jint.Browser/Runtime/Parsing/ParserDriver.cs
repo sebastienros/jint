@@ -1493,12 +1493,14 @@ internal sealed partial class ParserDriver : IDisposable
     }
 
     /// <summary>
-    /// Stops waiting for the modules of documents that are not fully active any more, as
-    /// <a href="https://html.spec.whatwg.org/multipage/document-lifecycle.html#abort-a-document">aborting a document</a>
-    /// does.
+    /// Clears the timers of documents that are not fully active any more, as
+    /// <a href="https://html.spec.whatwg.org/multipage/document-lifecycle.html#unloading-document-cleanup-steps">unloading</a> one
+    /// does, and stops waiting for their modules, as
+    /// <a href="https://html.spec.whatwg.org/multipage/document-lifecycle.html#abort-a-document">aborting</a> one does.
     /// </summary>
-    private void EndModuleWaitsOfInactiveDocuments()
+    private void EndWorkOfInactiveDocuments()
     {
+        _runtime.Engine._webApi?.Timers?.CancelOfInactiveRealms();
         if (_pendingModuleWaits.Count == 0) return;
         var ended = _pendingModuleWaits.Where(wait => !PageRuntime.IsFullyActive(_runtime.Engine, wait.Document)).ToList();
         foreach (var wait in ended) wait.Finish!();

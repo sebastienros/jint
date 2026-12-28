@@ -32,6 +32,25 @@ public sealed class RemovedFrameScriptTests
             frame.remove();
             """)).Should().BeEmpty();
 
+    // Removing the frame clears its timers, so the page has nothing left to wait for.
+    [Test]
+    public async Task ThePageIsIdleWithoutTheTimersOfARemovedFrame(
+        [Values("view", "deep")] string window,
+        [Values("frame.remove()", "holder.textContent = ''", "frame.srcdoc = '<p>'")] string leave)
+    {
+        await using var fixture = await LoopbackPage.CreateAsync();
+        await fixture.Page.SetContentAsync("<div id=holder><iframe srcdoc='<iframe></iframe>'></iframe></div>");
+        await fixture.Page.EvaluateAsync($$"""
+            const holder = document.getElementById('holder'), frame = holder.firstChild, view = frame.contentWindow, deep = view[0];
+            {{window}}.setTimeout(() => {}, 1e8);
+            {{window}}.setInterval(() => {}, 1e8);
+            {{window}}.requestIdleCallback(() => {}, { timeout: 1e8 });
+            {{leave}};
+            """);
+
+        (await fixture.Page.WaitForIdleAsync(TimeSpan.FromSeconds(5))).Should().BeTrue();
+    }
+
     [Test]
     public async Task AnIntervalThatRemovesItsFrameRunsOnce()
         => (await RunAsync("""view.eval("setInterval(() => { heard.push('tick'); frameElement.remove(); }, 0)");""")).Should().Be("tick");

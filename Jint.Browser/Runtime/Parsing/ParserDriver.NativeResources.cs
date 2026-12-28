@@ -542,7 +542,7 @@ internal sealed partial class ParserDriver
         if (context.Active is { } document) RetireDocumentWatches(document);
         var container = context.Parent?.FrameElement;
         context.Dispose();
-        EndModuleWaitsOfInactiveDocuments();
+        EndWorkOfInactiveDocuments();
         // The document around it can have waited for this one only. A task, because this can be in the middle of a change to
         // the tree.
         if (container is not null) QueueResourceEvent(container, "load", afterParse: true);
@@ -877,7 +877,7 @@ internal sealed partial class ParserDriver
         {
             if (context.Active is { } previous) RetireDocumentWatches(previous);
             context.Activate(document);
-            EndModuleWaitsOfInactiveDocuments();
+            EndWorkOfInactiveDocuments();
         }
         else context = new DomBrowsingContext(document, creatorContext, frame);
         var dom = FrameWindows.DocumentRealm(_runtime, document);
