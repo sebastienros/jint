@@ -1108,7 +1108,8 @@ internal sealed partial class ParserDriver : IDisposable
         if (!ShadowTree.IsConnected(frame, _cancellationToken) || DomBrowsingContext.OfFrame(frame)?.Active is not { } document ||
             DomDocumentState.Of(document).IsInitialAboutBlank) return;
         var dom = FrameWindows.DocumentRealm(_runtime, document);
-        if (dom.LoadCompleted || ModulesFor(document)?.PendingScripts > 0) return;
+        // An inserted module can end while the parser waits. LoadFrame asks again after the parse.
+        if (dom.LoadCompleted || ModulesFor(document)?.PendingScripts > 0 || _nativeParses.ContainsKey(document)) return;
         var container = DomBrowsingContext.Of(document)?.Parent?.FrameElement;
         if (CanRunFrame(document))
         {
@@ -1226,7 +1227,8 @@ internal sealed partial class ParserDriver : IDisposable
                 continue;
             }
 
-            if (type == NativeScriptType.Module)
+            // One that a script inserted runs in the order of the insertions.
+            if (type == NativeScriptType.Module && !(_resourceSources.TryGetValue(script, out var source) && source.RunsInOrder))
             {
                 modules.Add(script);
             }
@@ -1309,7 +1311,7 @@ internal sealed partial class ParserDriver : IDisposable
     /// </summary>
     private bool MayPumpForModules => !_runtime.Engine.Tasks.IsRunningJob && !_runtime.Engine.IsEvaluationInProgress;
 
-    private void RunModule(PageModuleScriptLoader loader, Element script, Action? completed = null)
+    private void RunModule(PageModuleScriptLoader loader, Element script, Action? completed = null, Action? evaluationPending = null)
     {
         var document = script.OwnerDocument!;
         if (IsFrameDocument(document))
@@ -1363,7 +1365,7 @@ internal sealed partial class ParserDriver : IDisposable
             {
                 RecoverNativeMutationNotifications();
                 using var deferred = _runtime.Engine.Tasks.DeferTaskDrain();
-                operation = _runtime.Engine.Modules.StartImport(specifier);
+                operation = _runtime.Engine.Modules.StartImport(specifier, referencingModuleLocation: null, evaluationPending);
             }
         }
         catch (Exception exception) when (PageBudget.IsBudgetFailure(exception))
@@ -1463,15 +1465,22 @@ internal sealed partial class ParserDriver : IDisposable
             {
                 if (_disposed || _cancellationToken.IsCancellationRequested) return;
                 using var scope = new RealmScope(engine, realm);
-                if (!PageRuntime.IsFullyActive(engine, document)) return;
-                if (timedOut)
+                try
                 {
-                    Report(PageErrorKind.ScriptError, "The module script '" + specifier + "' did not finish loading within "
-                        + _timeout.TotalSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture) + " seconds.", specifier);
-                    FireAt(script, "error");
+                    if (!PageRuntime.IsFullyActive(engine, document)) return;
+                    if (timedOut)
+                    {
+                        Report(PageErrorKind.ScriptError, "The module script '" + specifier + "' did not finish loading within "
+                            + _timeout.TotalSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture) + " seconds.", specifier);
+                        FireAt(script, "error");
+                    }
+                    else CompleteModule(script, specifier, operation);
                 }
-                else CompleteModule(script, specifier, operation);
-                completed?.Invoke();
+                finally
+                {
+                    // A limit can stop the handler of the script.
+                    completed?.Invoke();
+                }
             }
             finally
             {

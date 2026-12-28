@@ -81,6 +81,60 @@ public sealed class ModuleInsertionTests
         (await fixture.Page.WaitForAsync("heard.length === 1", Jint.Tests.TestBudgets.WedgeCeiling)).Should().BeTrue();
     }
 
+    // A limit that stops a handler of a script is the end of that script, and the next one is run.
+    [TestCase("add('module', '/second.js'); document.body.lastChild.onload = () => { for (;;); }", "second,third,fourth")]
+    [TestCase("add('module', '/missing.js'); document.body.lastChild.onerror = () => { for (;;); }", "third,fourth")]
+    [TestCase("add('module', null, `heard.push('first')`); add('', '/second.js'); document.body.lastChild.onload = () => { for (;;); }", "first,second,third,fourth")]
+    public async Task AHandlerThatALimitStopsLetsTheNextScriptRun(string stopped, string heard)
+    {
+        await using var fixture = await SlowModuleAsync(static options => options.MaxTaskDuration = TimeSpan.FromSeconds(1));
+        // The handler runs in the loop of the page, or in a look of the wait, which then gets the failure of the limit.
+        await fixture.Page.EvaluateAsync("setTimeout(() => { " + stopped + "; add('module', null, `heard.push('third')`); }, 50)");
+        var third = () => fixture.Page.WaitForAsync("heard.includes('third')", TimeSpan.FromSeconds(20));
+        var stop = await Caught.ExceptionAsync(third);
+        if (stop is not null) await third();
+        await fixture.Page.EvaluateAsync("add('module', null, `heard.push('fourth')`)");
+        await fixture.Page.WaitForAsync("heard.includes('fourth')", TimeSpan.FromSeconds(20));
+
+        (await fixture.Page.EvaluateAsync<string>("heard.join()")).Should().Be(heard);
+        (stop is TimeoutException || fixture.Page.Errors.Any(static error => error.Kind == global::Jint.Browser.PageErrorKind.BudgetExceeded))
+            .Should().BeTrue("the limit stopped the handler");
+    }
+
+    // HTML starts a module and goes on, also when it waits at an await of its own.
+    [Test]
+    public async Task AModuleThatWaitsAtAnAwaitLetsTheNextOneRun()
+    {
+        await using var fixture = await SlowModuleAsync();
+        await fixture.Page.EvaluateAsync("""
+            add('module', null, `await new Promise(resolve => globalThis.go = resolve); heard.push('first')`);
+            add('module', null, `heard.push('second'); go()`);
+            """);
+        (await fixture.Page.WaitForAsync("heard.length === 2", Jint.Tests.TestBudgets.WedgeCeiling)).Should().BeTrue();
+        (await fixture.Page.EvaluateAsync<string>("heard.join()")).Should().Be("second,first");
+        fixture.Page.Errors.Should().BeEmpty();
+    }
+
+    // The scripts of the list are not among the modules that run at the end of the parse, and the load waits for them. No timer
+    // runs before the parse has ended, or waits for a script of its own.
+    [TestCase("add('module', '/slow.js'); add('module', '/second.js'); add('module', null, `heard.push('third')`); setTimeout(release, 50);", "",
+        "end,slow,second,third,load")]
+    [TestCase("add('module', '/slow.js'); add('', '/second.js'); setTimeout(release, 50);", "",
+        "end,slow,second,load")]
+    [TestCase("add('module', null, `heard.push('module')`); setTimeout(release, 50);", "<script src=/slow.js></script><script>heard.push('parsed')</script>",
+        "end,module,slow,parsed,load")]
+    public async Task ScriptsThatAParsedScriptInsertsRunInOrderBeforeTheLoad(string insert, string rest, string heard)
+    {
+        foreach (var frame in new[] { false, true })
+        {
+            var markup = "<body>" + Add + "<script>onload = () => heard.push('load'); " + insert + " heard.push('end')</script>" + rest;
+            await using var fixture = await SlowModuleAsync(markup: frame ? "<body><iframe srcdoc=\"" + markup + "\"></iframe>" : markup);
+            (await fixture.Page.WaitForAsync("top.heard.includes('load')", Jint.Tests.TestBudgets.WedgeCeiling)).Should().BeTrue();
+            (await fixture.Page.EvaluateAsync<string>("top.heard.join()")).Should().Be(heard, "of the order in {0}", frame ? "a frame" : "a page");
+            fixture.Page.Errors.Should().BeEmpty();
+        }
+    }
+
     // The slow one gets its answer only when the other one has run.
     [Test]
     public async Task AnAsyncModuleDoesNotWaitForTheOneBefore([Values(true, false)] bool first)
@@ -96,24 +150,26 @@ public sealed class ModuleInsertionTests
         fixture.Page.Errors.Should().BeEmpty();
     }
 
+    private const string Add = """
+        <script>
+            globalThis.heard = top.heard ??= [];
+            globalThis.release = () => fetch('/release');
+            globalThis.add = (type, src, text, async = false) => {
+                const script = document.createElement('script');
+                script.type = type;
+                script.async = async;
+                if (src) script.src = src; else script.textContent = text;
+                document.body.append(script);
+            };
+        </script>
+        """;
+
     /// <summary>A page with <c>add(type, src, text, async)</c>, and <c>/slow.js</c> that is held until <c>release()</c>.</summary>
-    private static async Task<LoopbackPage> SlowModuleAsync()
+    private static async Task<LoopbackPage> SlowModuleAsync(Action<global::Jint.Browser.BrowserOptions>? configure = null, string markup = "<body>" + Add)
     {
         var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var fixture = await LoopbackPage.CreateAsync(server => server
-            .MapHtml("/", """
-                <body><script>
-                    globalThis.heard = [];
-                    globalThis.release = () => fetch('/release');
-                    globalThis.add = (type, src, text, async = false) => {
-                        const script = document.createElement('script');
-                        script.type = type;
-                        script.async = async;
-                        if (src) script.src = src; else script.textContent = text;
-                        document.body.append(script);
-                    };
-                </script>
-                """)
+            .MapHtml("/", markup)
             .Map("/release", _ => { released.TrySetResult(); return LoopbackResponse.Html(""); })
             .Map("/second.js", static _ => LoopbackResponse.Script("heard.push('second')"))
             .Map("/slow.js", _ => new LoopbackResponse
@@ -124,7 +180,7 @@ public sealed class ModuleInsertionTests
                     await released.Task.WaitAsync(token);
                     await stream.WriteAsync("heard.push('slow')"u8.ToArray(), token);
                 },
-            }.With("Content-Type", "text/javascript")));
+            }.With("Content-Type", "text/javascript")), configureBrowser: configure);
         await fixture.Page.NavigateAsync(fixture.Url("/"));
         return fixture;
     }

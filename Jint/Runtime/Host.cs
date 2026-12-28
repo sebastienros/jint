@@ -213,7 +213,8 @@ public class Host
         ModuleRecord module,
         ModuleRequest moduleRequest,
         PromiseCapability payload,
-        ModuleLoadBudget budget)
+        ModuleLoadBudget budget,
+        Action? evaluationPending)
     {
         // Step 3 of https://tc39.es/proposal-source-phase-imports/#sec-ContinueDynamicImport: a source-phase
         // import settles here and goes no further — the module is never linked or evaluated. It resolves with
@@ -242,7 +243,7 @@ public class Host
 
         var linkAndEvaluate = ClrFunction.CreateBuiltIn(Engine, "", (thisObj, args) =>
         {
-            LinkAndEvaluateForDynamicImport(module, moduleRequest, payload);
+            LinkAndEvaluateForDynamicImport(module, moduleRequest, payload, evaluationPending);
             return JsValue.Undefined;
         }, 0, PropertyFlag.Configurable);
 
@@ -261,7 +262,7 @@ public class Host
 
         if (loadResult is not JsPromise loadPromise)
         {
-            LinkAndEvaluateForDynamicImport(module, moduleRequest, payload);
+            LinkAndEvaluateForDynamicImport(module, moduleRequest, payload, evaluationPending);
             return;
         }
 
@@ -272,7 +273,8 @@ public class Host
     /// The <c>linkAndEvaluateClosure</c> of
     /// <see href="https://tc39.es/ecma262/#sec-ContinueDynamicImport">ContinueDynamicImport</see>.
     /// </summary>
-    private void LinkAndEvaluateForDynamicImport(ModuleRecord moduleRecord, ModuleRequest moduleRequest, PromiseCapability payload)
+    private void LinkAndEvaluateForDynamicImport(ModuleRecord moduleRecord, ModuleRequest moduleRequest, PromiseCapability payload,
+        Action? evaluationPending)
     {
         try
         {
@@ -337,6 +339,7 @@ public class Host
 
                 PromiseOperations.PerformPromiseThen(Engine, evaluatePromise,
                     onEvalFulfilled, onEvalRejected, resultCapability: null!);
+                evaluationPending?.Invoke();
             }
         }
         catch (JavaScriptException ex)

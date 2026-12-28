@@ -51,6 +51,7 @@ internal sealed partial class ParserDriver
         internal Node? StyleRequestRoot;
         internal bool StyleLoaded;
         internal bool ModuleStarted;
+        internal bool RunsInOrder;
         internal MutationSubscription? ScriptSubscription;
     }
 
@@ -1021,14 +1022,14 @@ internal sealed partial class ParserDriver
         {
             if (ModulesFor(script.OwnerDocument!) is not { } modules) return;
             if (IsAsync()) RunModule(modules, script);
-            else RunInOrder(modules, completed => RunModule(modules, script, completed));
+            else RunInOrder(modules, script, ended => RunModule(modules, script, ended, evaluationPending: ended));
             return;
         }
         if (Attribute(script, "nomodule") is not null) return;
         if (src is null) RunNativeClassic(script, null);
         else if (src.Length == 0) FireAt(script, "error");
         else if (!IsAsync() && ModulesFor(script.OwnerDocument!) is { InOrder.Count: > 0 } before)
-            RunInOrder(before, completed => { RunExternal(); completed(); });
+            RunInOrder(before, script, ended => { RunExternal(); ended(); });
         else RunExternal();
 
         bool IsAsync() => flags.ForceAsync || Attribute(script, "async") is not null;
@@ -1039,26 +1040,36 @@ internal sealed partial class ParserDriver
         }
     }
 
-    // Only a module can end later than its insertion, so a classic script waits here only behind one.
-    private static void RunInOrder(PageModuleScriptLoader loader, Action<Action> run)
+    // Only a module can end later than its insertion, so a classic script waits here only behind one. A script delays the load
+    // until it leaves the list, and it leaves the list however it ends. The next one gets a task of its own, because the failure
+    // of a limit can be on its way to the page loop then.
+    private void RunInOrder(PageModuleScriptLoader loader, Element script, Action<Action> run)
     {
-        loader.InOrder.Enqueue(run);
-        if (loader.InOrder.Count == 1) RunNext();
+        var document = script.OwnerDocument!;
+        _resourceSources.GetValue(script, static _ => new ResourceSource()).RunsInOrder = true;
+        loader.PendingScripts++;
+        BeginResourceDelay();
+        loader.InOrder.Enqueue(Run);
+        if (loader.InOrder.Count == 1) Run();
 
-        void RunNext()
+        void Run()
         {
-            while (loader.InOrder.TryPeek(out var next))
+            var ended = false;
+            try { run(End); }
+            catch { End(); throw; }
+
+            void End()
             {
-                var returned = false;
-                var completed = false;
-                next(() =>
-                {
-                    completed = true;
-                    loader.InOrder.Dequeue();
-                    if (returned) RunNext();
-                });
-                returned = true;
-                if (!completed) return;
+                if (ended) return;
+                ended = true;
+                loader.InOrder.Dequeue();
+                loader.PendingScripts--;
+                EndResourceDelay();
+                if (_disposed || _cancellationToken.IsCancellationRequested) return;
+                if (loader.InOrder.TryPeek(out var next)) _runtime.Engine.Tasks.Post(next);
+                // The load of a frame can have waited only for this script. While it parses, LoadFrame does this at the end.
+                else if (IsFrameDocument(document) && !_nativeParses.ContainsKey(document))
+                    _runtime.Engine.Tasks.Post(() => { if (FrameWindows.ElementOf(document) is { } frame) FinishFrame(frame); });
             }
         }
     }
