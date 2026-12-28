@@ -123,7 +123,6 @@ internal sealed partial class ParserDriver : IDisposable
         _resourceWatchReferences.Clear();
         _pendingStyleCompletions.Clear();
         ClearNativeRecovery();
-        _resourceRecords.Clear();
         _candidateShadowHosts.Clear();
     }
 

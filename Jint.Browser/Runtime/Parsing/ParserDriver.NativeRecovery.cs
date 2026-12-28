@@ -9,16 +9,60 @@ internal sealed partial class ParserDriver
 {
     private readonly Queue<Document> _pendingNativeDocuments = new();
     private readonly HashSet<Document> _pendingNativeDocumentSet = new(ReferenceEqualityComparer.Instance);
-    private ResourceEnvelope? _activeResourceRecord;
-    private int _activeMetaCursor;
-    private bool _drainingResourceRecords;
-    private bool _recoveringNativeNotifications;
+    private ResourceDrain _drain = new(interrupted: null);
 
     internal bool HasPendingNativeRecovery => !_disposed &&
-        (_pendingNativeDocuments.Count != 0 || _activeResourceRecord is not null || _resourceRecords.Count != 0 || _pendingFrameDocuments.Count != 0 || HasPendingCssImportRecovery);
+        (_pendingNativeDocuments.Count != 0 || _drain.Active is not null || _drain.Records.Count != 0 || _pendingFrameDocuments.Count != 0 || HasPendingCssImportRecovery);
 
+    // MetaCursor counts the facts of the record that a drain before this one has handled.
     [StructLayout(LayoutKind.Auto)]
-    private readonly record struct ResourceEnvelope(ResourceWatch Watch, MutationRecord Record, bool ImageDelegated);
+    private readonly record struct ResourceEnvelope(ResourceWatch Watch, MutationRecord Record, bool ImageDelegated, int MetaCursor = 0);
+
+    /// <summary>
+    /// The records that wait and how far their delivery is. There is one, and one more for each time that frames load in
+    /// the middle of a delivery (<see cref="LoadFramesDuringDrain"/>).
+    /// </summary>
+    private sealed class ResourceDrain(ResourceDrain? interrupted)
+    {
+        internal ResourceDrain? Interrupted { get; } = interrupted;
+        internal readonly Queue<ResourceEnvelope> Records = new();
+        internal ResourceEnvelope? Active;
+        internal int MetaCursor;
+        internal bool Draining;
+        internal bool Recovering;
+        internal List<Node>? Removed;
+
+        internal bool TryActivate(out ResourceEnvelope entry)
+        {
+            if (Active is { } active) { entry = active; return true; }
+            if (!Records.TryDequeue(out entry)) return false;
+            Active = entry;
+            MetaCursor = entry.MetaCursor;
+            return true;
+        }
+
+        internal void Complete()
+        {
+            Active = null;
+            MetaCursor = 0;
+        }
+
+        /// <summary>Hands what a limit left here to the drain that goes on.</summary>
+        internal void MoveRecordsTo(ResourceDrain target)
+        {
+            if (Active is { } active) target.Records.Enqueue(active with { MetaCursor = MetaCursor });
+            Complete();
+            while (Records.TryDequeue(out var entry)) target.Records.Enqueue(entry);
+        }
+
+        internal void Clear()
+        {
+            if (Active is { } active) ClearCapturedDocuments(active);
+            foreach (var entry in Records) ClearCapturedDocuments(entry);
+            Complete();
+            Records.Clear();
+        }
+    }
 
     private void EnlistNativeNotifications(Document document)
     {
@@ -27,14 +71,32 @@ internal sealed partial class ParserDriver
 
     /// <summary>
     /// Recovers at the start of a task or of a page request, which may come while the parse of a frame waits for a
-    /// script. The frames behind that one load now, so that the turn finds their documents.
+    /// script or a style sheet. The frames behind that one load now, so that the turn finds their documents.
     /// </summary>
     internal void RecoverAtTurnStart()
     {
         var waiting = _firstWaitingFrame;
         _firstWaitingFrame = null;
-        try { RecoverNativeMutationNotifications(); }
+        try
+        {
+            RecoverNativeMutationNotifications();
+            if (waiting is not null && (_drain.Draining || _drain.Recovering)) LoadFramesDuringDrain();
+        }
         finally { RestoreWaitingFrames(waiting); }
+    }
+
+    // A style sheet is fetched in the middle of a drain. The parse of a frame delivers records of its own, so it gets a drain
+    // of its own, and the one that waits finds its state as it left it.
+    private void LoadFramesDuringDrain()
+    {
+        var interrupted = _drain;
+        _drain = new ResourceDrain(interrupted);
+        try { PumpPendingFrameDocuments(); }
+        finally
+        {
+            _drain.MoveRecordsTo(interrupted);
+            _drain = interrupted;
+        }
     }
 
     /// <summary>
@@ -48,8 +110,9 @@ internal sealed partial class ParserDriver
     /// <summary>Recovers native scheduling only on a healthy, already budgeted page entry.</summary>
     internal void RecoverNativeMutationNotifications()
     {
-        if (!HasPendingNativeRecovery || _recoveringNativeNotifications) return;
-        _recoveringNativeNotifications = true;
+        if (!HasPendingNativeRecovery || _drain.Recovering) return;
+        var drain = _drain;
+        drain.Recovering = true;
         try
         {
             while (_pendingNativeDocuments.TryPeek(out var document))
@@ -65,28 +128,16 @@ internal sealed partial class ParserDriver
             DrainResourceRecords();
             RecoverCssImportNotifications();
         }
-        finally { _recoveringNativeNotifications = false; }
+        finally { drain.Recovering = false; }
         PumpPendingFrameDocuments();
-    }
-
-    private bool TryActivateResourceRecord(out ResourceEnvelope entry)
-    {
-        if (_activeResourceRecord is { } active) { entry = active; return true; }
-        if (!_resourceRecords.TryDequeue(out entry)) return false;
-        _activeResourceRecord = entry;
-        _activeMetaCursor = 0;
-        return true;
     }
 
     private void ClearNativeRecovery()
     {
         foreach (var document in _pendingNativeDocuments) document.ClearPendingMutationNotifications();
-        if (_activeResourceRecord is { } active) ClearCapturedDocuments(active);
-        foreach (var entry in _resourceRecords) ClearCapturedDocuments(entry);
+        for (var drain = _drain; drain is not null; drain = drain.Interrupted) drain.Clear();
         _pendingNativeDocuments.Clear();
         _pendingNativeDocumentSet.Clear();
-        _activeResourceRecord = null;
-        _activeMetaCursor = 0;
         foreach (var pending in _pendingFrameDocuments)
             if (ReferenceEquals(pending.Source.PendingFrame, pending)) pending.Source.PendingFrame = null;
         _pendingFrameDocuments.Clear();

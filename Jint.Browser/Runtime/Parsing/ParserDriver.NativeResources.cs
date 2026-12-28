@@ -15,10 +15,8 @@ internal sealed partial class ParserDriver
     private readonly List<WeakReference<ResourceWatch>> _resourceWatchReferences = [];
     private readonly HashSet<Element> _pendingStyleCompletions = [];
     private readonly ConditionalWeakTable<Element, ResourceSource> _resourceSources = new();
-    private readonly Queue<ResourceEnvelope> _resourceRecords = new();
     private readonly LinkedList<PendingFrameDocument> _pendingFrameDocuments = new();
     private LinkedListNode<PendingFrameDocument>? _firstWaitingFrame;
-    private List<Node>? _removedDuringDrain;
     private readonly List<Element> _candidateShadowHosts = [];
     private readonly HashSet<Element> _inlineStyles = [];
     private readonly HashSet<Element> _changedScripts = [];
@@ -142,9 +140,9 @@ internal sealed partial class ParserDriver
         var delegated = watch.Root is not Element && record.Kind == MutationRecordKind.Attributes &&
             record.Target is Element element && _resourceWatches.TryGetValue(element, out var imageWatch) &&
             imageWatch.Active && ReferenceEquals(imageWatch.Document, watch.Document);
-        if (_drainingResourceRecords && record is { Kind: MutationRecordKind.ChildList, TargetWasConnected: true, RemovedNodes.Count: > 0 })
-            (_removedDuringDrain ??= []).AddRange(record.RemovedNodes);
-        _resourceRecords.Enqueue(new(watch, record, delegated));
+        if (_drain.Draining && record is { Kind: MutationRecordKind.ChildList, TargetWasConnected: true, RemovedNodes.Count: > 0 })
+            (_drain.Removed ??= []).AddRange(record.RemovedNodes);
+        _drain.Records.Enqueue(new(watch, record, delegated));
     }
 
     private void RetireResourceWatch(ResourceWatch watch)
@@ -252,51 +250,52 @@ internal sealed partial class ParserDriver
 
     private void DrainResourceRecords()
     {
-        if (_drainingResourceRecords) { DestroyRemovedFrames(); return; }
-        if (_activeResourceRecord is null && _resourceRecords.Count == 0 && _pendingFrameDocuments.Count == 0) return;
-        _drainingResourceRecords = true;
+        // The drain that a style sheet interrupts is the current one again when its fetch has ended.
+        var drain = _drain;
+        if (drain.Draining) { DestroyRemovedFrames(); return; }
+        if (drain.Active is null && drain.Records.Count == 0 && _pendingFrameDocuments.Count == 0) return;
+        drain.Draining = true;
         try
         {
             // The arrival queue preserves order across ordinary roots and nested page turns.
             var seen = new HashSet<Node>(ReferenceEqualityComparer.Instance);
             var delivered = new HashSet<ResourceWatch>(ReferenceEqualityComparer.Instance);
-            while (TryActivateResourceRecord(out var entry))
+            while (drain.TryActivate(out var entry))
             {
                 var facts = entry.Record.HtmlMetaInsertions;
-                while (_activeMetaCursor < facts.Count)
+                while (drain.MetaCursor < facts.Count)
                 {
                     _runtime.Dom.CancellationToken.ThrowIfCancellationRequested();
                     _runtime.Engine.Constraints.Check();
-                    var fact = facts[_activeMetaCursor];
+                    var fact = facts[drain.MetaCursor];
                     NativeCssStyleSheets.SetDefaultStyle(_runtime.Dom.RealmOfDocument(fact.Document), fact.Document, fact.Content);
                     // The selector fact committed; a later resource walk must not replay it on retry.
-                    _activeMetaCursor++;
+                    drain.MetaCursor++;
                 }
                 ProcessResourceRecord(entry, seen, delivered);
-                _activeResourceRecord = null;
-                _activeMetaCursor = 0;
+                drain.Complete();
             }
         }
         finally
         {
-            _drainingResourceRecords = false;
-            _removedDuringDrain = null;
+            drain.Draining = false;
+            drain.Removed = null;
         }
-        if (!_recoveringNativeNotifications) PumpPendingFrameDocuments();
+        if (!drain.Recovering) PumpPendingFrameDocuments();
     }
 
     // The drain can wait for a style sheet and run tasks meanwhile. The record of a frame that such a task removes stands in
     // the queue behind that style sheet, but the frame is gone for the next line of the task.
     private void DestroyRemovedFrames()
     {
-        if (_removedDuringDrain is not { } removed) return;
-        _removedDuringDrain = null;
+        if (_drain.Removed is not { } removed) return;
+        _drain.Removed = null;
         foreach (var node in removed) DisassociateResourceSubtree(node, node.OwnerDocument!, seen: null);
     }
 
     private void PumpPendingFrameDocuments()
     {
-        if (_pendingFrameDocuments.Count == 0 || _drainingResourceRecords || _recoveringNativeNotifications || _activeResourceRecord is not null) return;
+        if (_pendingFrameDocuments.Count == 0 || _drain.Draining || _drain.Recovering || _drain.Active is not null) return;
         // A child parser must be able to deliver its own resources before running a script. Start
         // frame documents after releasing both recovery owners, never on failure unwind. Preparation
         // retains the front entry until LoadFrame transfers it into a committed navigation.
@@ -564,7 +563,7 @@ internal sealed partial class ParserDriver
                 LoadStyleSheet(element);
                 return;
             case "iframe":
-                if (_drainingResourceRecords)
+                if (_drain.Draining)
                 {
                     if (element.OwnerDocument is { } document && DomBrowsingContext.Of(document) is { } context &&
                         ReferenceEquals(PageRuntime.FindBrowsingContext(_runtime.Engine, document), _runtime))
