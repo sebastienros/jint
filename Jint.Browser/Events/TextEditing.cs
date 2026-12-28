@@ -427,12 +427,18 @@ internal static class TextEditing
     /// </summary>
     internal static void CommitUserChange(DomRealm dom, Element element)
     {
-        using (dom.MutateLayout())
-        {
-            element.GetHtmlState()!.SetUserValidity(dom.NativeReadCheckpoint, dom.CancellationToken);
-        }
-
+        SetUserValidity(dom, element);
         ActivationBehaviors.Fire(dom.WrapNode(element), "change", bubbles: true, composed: false);
+    }
+
+    /// <summary>
+    /// Sets the <a href="https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#user-validity">user validity</a>
+    /// of a control. An element that has none stays as it is.
+    /// </summary>
+    internal static void SetUserValidity(DomRealm dom, Element element)
+    {
+        using var mutation = dom.MutateLayout();
+        element.GetHtmlState()?.SetUserValidity(dom.NativeReadCheckpoint, dom.CancellationToken);
     }
 
     private static string ValueOf(DomRealm dom, Element element) => element switch

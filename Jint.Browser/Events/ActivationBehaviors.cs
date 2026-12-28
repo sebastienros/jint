@@ -260,6 +260,13 @@ internal static class ActivationBehaviors
 
                 if (IsConnected(input))
                 {
+                    // Not in the text of HTML (https://github.com/whatwg/html/issues/13297), but in every engine: the click
+                    // of a user is their word on the control, as a committed change is on a text field.
+                    if (ev.IsTrusted)
+                    {
+                        TextEditing.SetUserValidity(wrapper.DomRealm, input);
+                    }
+
                     FireInputAndChange(wrapper);
                 }
 

@@ -6,7 +6,7 @@ namespace Jint.Tests.Browser.Forms;
 /// The <a href="https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#user-validity">user validity</a> of a
 /// control, which <a href="https://html.spec.whatwg.org/multipage/semantics-other.html#selector-user-valid">:user-valid</a> and
 /// <a href="https://html.spec.whatwg.org/multipage/semantics-other.html#selector-user-invalid">:user-invalid</a> show: a
-/// submission sets it, and so does a change that a user commits.
+/// submission sets it, and so does a change that a user commits. A reset of the form clears it.
 /// </summary>
 public sealed class UserValidityTests
 {
@@ -66,6 +66,47 @@ public sealed class UserValidityTests
             """).Should().Be(Invalid + "|filled");
     }
 
+    // https://html.spec.whatwg.org/multipage/input.html#the-input-element:concept-form-reset-control clears it for every type.
+    [Test]
+    public void AResetClearsItForEveryTypeOfInput()
+    {
+        using var fixture = DomTestFixture.Create("<form id=f></form>");
+        fixture.Text("""
+            (() => {
+                const form = document.getElementById('f');
+                form.addEventListener('submit', e => e.preventDefault());
+                const types = ['text', 'search', 'tel', 'url', 'email', 'password', 'date', 'month', 'week', 'time',
+                    'datetime-local', 'number', 'range', 'color', 'checkbox', 'radio', 'file'];
+                form.innerHTML = types.map(type => `<input type=${type} required>`).join('');
+                const matches = () => Array.from(form.querySelectorAll(':user-invalid, :user-valid'), e => e.type).join();
+                const seen = [matches()];
+                form.requestSubmit(); seen.push(matches() === types.join());
+                form.reset(); seen.push(matches());
+                return seen.join('|');
+            })()
+            """).Should().Be("|true|");
+    }
+
+    [Test]
+    public async Task AResetTakesTheInvalidLookFromAFileInput()
+    {
+        await using var fixture = await LoopbackPage.CreateAsync();
+        await fixture.Page.SetContentAsync("""
+            <style>#t { color: rgb(1, 1, 1) } #t:user-invalid { color: rgb(2, 2, 2); display: none }</style>
+            <form id=f><input id=t type=file required></form>
+            """);
+        (await fixture.Page.EvaluateAsync<string>("""
+            (() => {
+                const form = document.getElementById('f'), t = document.getElementById('t');
+                const read = () => getComputedStyle(t).color.replace(/\D+(\d).*/, '$1') + t.getClientRects().length;
+                const seen = [read()];
+                form.requestSubmit(); seen.push(read());
+                form.reset(); seen.push(read());
+                return seen.join();
+            })()
+            """)).Should().Be("11,20,11");
+    }
+
     [Test]
     public async Task AChangeThatAUserCommitsSetsIt()
     {
@@ -93,6 +134,97 @@ public sealed class UserValidityTests
         await fixture.Page.SelectAsync("#list", "two");
         (await Read()).Should().Be("text,area,date|enter,list");
         fixture.Page.Errors.Should().BeEmpty();
+    }
+
+    // The text of HTML has no such step (https://github.com/whatwg/html/issues/13297), but the engines do it and
+    // css/selectors/user-invalid.html of web-platform-tests expects it.
+    [TestCase("checkbox", "#t", "invalid")]
+    [TestCase("checkbox", "#label", "invalid")]
+    [TestCase("radio", "#t", "valid")]
+    public async Task AClickOfAUserOnACheckboxOrRadioButtonSetsItBeforeTheEvents(string type, string target, string second)
+    {
+        await using var fixture = await ClickPageAsync(type);
+
+        await fixture.Page.ClickAsync(target);
+        (await fixture.Page.EvaluateAsync<string>("take()")).Should().Be("input valid,change valid|valid none");
+        await fixture.Page.ClickAsync(target);
+        (await fixture.Page.EvaluateAsync<string>("take()")).Should().Be($"input {second},change {second}|{second} none");
+        fixture.Page.Errors.Should().BeEmpty();
+    }
+
+    [Test]
+    public async Task TheSpaceKeyOnACheckboxSetsIt()
+    {
+        await using var fixture = await ClickPageAsync("checkbox");
+
+        await fixture.Page.FocusAsync("#t");
+        await fixture.Page.PressAsync(" ");
+        (await fixture.Page.EvaluateAsync<string>("take()")).Should().Be("input valid,change valid|valid none");
+    }
+
+    // Neither a script that clicks or checks, nor a click that a listener cancels, is the user's word on the control.
+    [TestCase("t.click(); t.click()", false)]
+    [TestCase("t.checked = true; t.checked = false", false)]
+    [TestCase("t.addEventListener('click', e => e.preventDefault())", true)]
+    [TestCase("t.addEventListener('click', () => t.remove())", true)]
+    public async Task AnotherClickOnACheckboxDoesNotSetIt(string script, bool click)
+    {
+        await using var fixture = await ClickPageAsync("checkbox");
+
+        await fixture.Page.EvaluateAsync($"(() => {{ const t = document.getElementById('t'); globalThis.kept = t; {script}; }})()");
+        if (click)
+        {
+            await fixture.Page.ClickAsync("#t");
+        }
+
+        (await fixture.Page.EvaluateAsync<string>("take(), state(kept)")).Should().Be("none");
+    }
+
+    [Test]
+    public async Task AClickOnACheckboxMovesTheBoxesBeforeTheEvents()
+    {
+        await using var fixture = await LoopbackPage.CreateAsync();
+        await fixture.Page.SetContentAsync("<style>#t:user-valid + p { display: none }</style><input id=t type=checkbox><p id=p>text</p>");
+        await fixture.Page.EvaluateAsync("""
+            (() => {
+                globalThis.seen = [];
+                for (const type of ['click', 'input', 'change'])
+                    document.getElementById('t').addEventListener(type, () => seen.push(document.getElementById('p').getClientRects().length));
+            })()
+            """);
+        await fixture.Page.ClickAsync("#t");
+        (await fixture.Page.EvaluateAsync<string>("seen.join()")).Should().Be("1,0,0");
+    }
+
+    /// <summary>Two required controls <c>t</c> and <c>o</c>: <c>take()</c> answers what the events of <c>t</c> saw, and both.</summary>
+    private static async Task<LoopbackPage> ClickPageAsync(string type)
+    {
+        var fixture = await LoopbackPage.CreateAsync();
+        await fixture.Page.SetContentAsync($"<label id=label for=t>name</label><input id=t name=n type={type} required><input id=o name=n type={type} required>");
+        await fixture.Page.EvaluateAsync("""
+            (() => {
+                const t = document.getElementById('t'), o = document.getElementById('o');
+                globalThis.heard = [];
+                globalThis.state = e => e.matches(':user-valid') ? 'valid' : e.matches(':user-invalid') ? 'invalid' : 'none';
+                globalThis.take = () => heard.splice(0).join() + '|' + state(t) + ' ' + state(o);
+                for (const type of ['input', 'change']) t.addEventListener(type, () => heard.push(type + ' ' + state(t)));
+            })()
+            """);
+        return fixture;
+    }
+
+    // HTML's focus update steps ask whether the value is another one than at the focus. The engines disagree with that text
+    // (https://github.com/whatwg/html/issues/10013).
+    [Test]
+    public async Task TextThatIsTypedAndDeletedCommitsNothing()
+    {
+        await using var fixture = await LoopbackPage.CreateAsync();
+        await fixture.Page.SetContentAsync("<input id=t required><input id=last>");
+        await fixture.Page.TypeAsync("#t", "a");
+        await fixture.Page.PressAsync("Backspace");
+        await fixture.Page.FocusAsync("#last");
+        (await fixture.Page.EvaluateAsync<string>("document.getElementById('t').value + document.querySelectorAll(':user-invalid, :user-valid').length"))
+            .Should().Be("0");
     }
 
     [Test]

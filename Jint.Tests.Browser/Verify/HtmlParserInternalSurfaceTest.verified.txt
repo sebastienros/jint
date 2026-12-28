@@ -427,6 +427,7 @@ internal Jint.HtmlParser.HtmlInputValueState
     SetSelectionEnd
     SetSelectionRange
     SetSelectionStart
+    SetUserValidity
     SetValue
     SetValueAsDate
     SetValueAsNumber

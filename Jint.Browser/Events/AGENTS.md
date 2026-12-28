@@ -47,8 +47,10 @@ attributes) is changed by the algorithm that also fires the events, not by a raw
   `submit`, *constructing entry list* covers `formdata`. `form.submit()` looks at the second only.
 - Validation comes before `submit`, and `form.submit()` skips both. Ask `willValidate` before `validity`: it excludes
   buttons and disabled controls.
-- A submission sets the user validity of every control before it validates, and so does a change that a user commits
-  (`TextEditing.CommitUserChange`). A script's write, `checkValidity()` and `form.submit()` do not.
+- A submission sets the user validity of every control before it validates. So does a change that a user commits
+  (`TextEditing.CommitUserChange`), and a trusted click on a checkbox or radio button, before `input`. A reset clears it.
+- A script's `click()`, `checkValidity()` and `form.submit()` do not set it, and neither does a script's write, with one
+  exception: a value that script wrote into the focused control counts as an edit on blur, which fires `change` and sets it.
 - The entry list and `formdata` come before the method and the action are read: a listener can change both.
 - Use `HtmlFormOwner.ControlsOf(form)` for submission and validation. `form.elements` leaves out image inputs.
 - **An image button's coordinate is measured by the hit test of the release, before any listener runs**, for a click and

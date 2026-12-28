@@ -87,7 +87,7 @@ internal static class FormSubmission
             customElements: CustomElementRegistry.Of(realm.Engine))];
         foreach (var control in controls)
         {
-            control.GetHtmlState()?.SetUserValidity(realm.NativeReadCheckpoint, realm.CancellationToken);
+            TextEditing.SetUserValidity(realm, control);
         }
     }
 
