@@ -3,6 +3,7 @@ using Jint.Native.AsyncFunction;
 using Jint.Native.AsyncGenerator;
 using Jint.Native.Disposable;
 using Jint.Native.Promise;
+using Jint.Runtime.Modules;
 
 namespace Jint.Runtime.Interpreter.Expressions;
 
@@ -257,9 +258,9 @@ internal sealed class JintAwaitExpression : JintExpression
         {
             var error = ThrowCompletion.ValueOf(e, engine.Realm);
             var env = engine.ExecutionContext.LexicalEnvironment;
+            engine.LeaveExecutionContext();
             if (!env.HasDisposeResources)
             {
-                engine.LeaveExecutionContext();
                 asyncInstance._state = AsyncFunctionState.Completed;
                 asyncInstance._capability.Reject(error);
                 return;
@@ -269,15 +270,17 @@ internal sealed class JintAwaitExpression : JintExpression
                 asyncInstance._savedContext.Realm,
                 env,
                 new Completion(CompletionType.Throw, error, null!),
-                final => SettleAsyncResumeCompletion(engine, asyncInstance, final));
+                final => SettleAsyncResumeCompletion(asyncInstance, final),
+                SourceTextModuleRecord.InterruptionHandlerOf(asyncInstance));
             return;
         }
-        catch
+        catch (Exception e)
         {
             // a raw constraint exception (TimeoutException, ExecutionCanceledException) must not leak
             // the entered frame: the execution-context depth gates the host-boundary constraint
             // checks, and a leaked frame would satisfy the gate forever
             engine.LeaveExecutionContext();
+            SourceTextModuleRecord.InterruptionHandlerOf(asyncInstance)?.Invoke(e);
             throw;
         }
         finally
@@ -291,19 +294,22 @@ internal sealed class JintAwaitExpression : JintExpression
             return;
         }
 
+        // Left before the resources are disposed: that can await, and the frame would stay entered after this job, or
+        // for ever when an exception ends the disposal. The engine would then count as busy.
         var lexEnv = engine.ExecutionContext.LexicalEnvironment;
+        engine.LeaveExecutionContext();
         if (!lexEnv.HasDisposeResources)
         {
-            SettleAsyncResumeCompletion(engine, asyncInstance, result);
+            SettleAsyncResumeCompletion(asyncInstance, result);
             return;
         }
         DisposeResourcesHelper.DisposeAndThen(engine, asyncInstance._savedContext.Realm, lexEnv, result,
-            final => SettleAsyncResumeCompletion(engine, asyncInstance, final));
+            final => SettleAsyncResumeCompletion(asyncInstance, final),
+            SourceTextModuleRecord.InterruptionHandlerOf(asyncInstance));
     }
 
-    private static void SettleAsyncResumeCompletion(Engine engine, AsyncFunctionInstance asyncInstance, Completion final)
+    private static void SettleAsyncResumeCompletion(AsyncFunctionInstance asyncInstance, Completion final)
     {
-        engine.LeaveExecutionContext();
         asyncInstance._state = AsyncFunctionState.Completed;
 
         if (final.Type == CompletionType.Throw)

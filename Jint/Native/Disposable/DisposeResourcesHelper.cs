@@ -23,14 +23,35 @@ namespace Jint.Native.Disposable;
 /// </summary>
 internal static class DisposeResourcesHelper
 {
+    /// <param name="engine">The engine.</param>
+    /// <param name="realm">The realm of the body, see above.</param>
+    /// <param name="env">The environment that holds the resources.</param>
+    /// <param name="initial">The completion of the body.</param>
+    /// <param name="continueWith">Gets the completion of the whole chain.</param>
+    /// <param name="onInterrupted">
+    /// Told of an exception that is no throw completion, such as a limit, before it goes on to the host. It ends the chain,
+    /// so <paramref name="continueWith"/> is never called then.
+    /// </param>
     public static void DisposeAndThen(
         Engine engine,
         Realm realm,
         Environment env,
         Completion initial,
-        Action<Completion> continueWith)
+        Action<Completion> continueWith,
+        Action<Exception>? onInterrupted = null)
     {
-        Drive(engine, realm.Intrinsics.Promise, env.BeginDisposeResources(initial, realm), continueWith, env.ContinueDisposeResources);
+        DisposeStepResult first;
+        try
+        {
+            first = env.BeginDisposeResources(initial, realm);
+        }
+        catch (Exception e) when (onInterrupted is not null)
+        {
+            onInterrupted(e);
+            throw;
+        }
+
+        Drive(engine, realm.Intrinsics.Promise, first, continueWith, env.ContinueDisposeResources, onInterrupted);
     }
 
     public static void DisposeAndThen(
@@ -48,7 +69,8 @@ internal static class DisposeResourcesHelper
         PromiseConstructor promiseConstructor,
         DisposeStepResult step,
         Action<Completion> continueWith,
-        Func<JsValue, bool, DisposeStepResult> continueDispose)
+        Func<JsValue, bool, DisposeStepResult> continueDispose,
+        Action<Exception>? onInterrupted = null)
     {
         while (!step.IsDone)
         {
@@ -65,24 +87,27 @@ internal static class DisposeResourcesHelper
                 continue;
             }
 
-            var onFulfilled = ClrFunction.CreateBuiltIn(engine, "", (_, args) =>
-            {
-                var next = continueDispose(args.At(0), false);
-                Drive(engine, promiseConstructor, next, continueWith, continueDispose);
-                return JsValue.Undefined;
-            }, 1, PropertyFlag.Configurable);
-
-            var onRejected = ClrFunction.CreateBuiltIn(engine, "", (_, args) =>
-            {
-                var next = continueDispose(args.At(0), true);
-                Drive(engine, promiseConstructor, next, continueWith, continueDispose);
-                return JsValue.Undefined;
-            }, 1, PropertyFlag.Configurable);
-
-            PromiseOperations.PerformPromiseThen(engine, promise, onFulfilled, onRejected, null!);
-            return; // suspended — onFulfilled/onRejected will continue the drive
+            PromiseOperations.PerformPromiseThen(engine, promise, ContinueOn(rejected: false), ContinueOn(rejected: true), null!);
+            return; // suspended — one of the two will continue the drive
         }
 
         continueWith(step.CompletedResult);
+
+        ClrFunction ContinueOn(bool rejected) => ClrFunction.CreateBuiltIn(engine, "", (_, args) =>
+        {
+            DisposeStepResult next;
+            try
+            {
+                next = continueDispose(args.At(0), rejected);
+            }
+            catch (Exception e) when (onInterrupted is not null)
+            {
+                onInterrupted(e);
+                throw;
+            }
+
+            Drive(engine, promiseConstructor, next, continueWith, continueDispose, onInterrupted);
+            return JsValue.Undefined;
+        }, 1, PropertyFlag.Configurable);
     }
 }

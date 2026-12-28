@@ -689,6 +689,40 @@ public class GlobalSnapshotTests
         engine.Advanced.RestoreGlobalSnapshot(snapshot);
     }
 
+    /// <summary>
+    /// The resources of an async function are disposed once its body has ended, so neither a disposal that is still
+    /// awaited nor one that an exception ended counts as an evaluation in progress.
+    /// </summary>
+    [Test]
+    public void ARestoreIsPossibleWhileTheResourcesOfAnAsyncFunctionAreDisposed(
+        [Values("", "await null; ")] string wait,
+        [Values("", " throw new Error('of script');")] string end)
+    {
+        var engine = new Engine();
+        var snapshot = engine.Advanced.CaptureGlobalSnapshot();
+
+        engine.Execute($"(async () => {{ {wait}await using r = {{ [Symbol.asyncDispose]() {{ return new Promise(() => {{ }}); }} }};{end} }})()");
+
+        engine.Advanced.RestoreGlobalSnapshot(snapshot);
+        engine.Evaluate("typeof r").AsString().Should().Be("undefined");
+    }
+
+    [Test]
+    public void ARestoreIsPossibleAfterAnExceptionEndedTheDisposalOfAnAsyncFunction(
+        [Values("", "await null; ")] string wait,
+        [Values("", " throw new Error('of script');")] string end)
+    {
+        var engine = new Engine();
+        engine.SetValue("fail", new Action(() => throw new NotSupportedException("of the host")));
+        var snapshot = engine.Advanced.CaptureGlobalSnapshot();
+
+        Invoking(() => engine.Execute($"(async () => {{ {wait}using r = {{ [Symbol.dispose]() {{ fail(); }} }};{end} }})()"))
+            .Should().Throw<NotSupportedException>();
+
+        engine.Advanced.RestoreGlobalSnapshot(snapshot);
+        engine.Evaluate("1 + 1").AsNumber().Should().Be(2);
+    }
+
     [Test]
     public void RestoreClearsTheRegExpLegacyStatics()
     {

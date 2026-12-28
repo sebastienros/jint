@@ -299,7 +299,7 @@ public class Host
             }
 
             // Evaluate returns a promise for async (TLA) modules
-            var evaluateResult = moduleRecord.Evaluate();
+            var evaluateResult = EvaluateForDynamicImport(moduleRecord, payload);
             if (evaluateResult is not JsPromise evaluatePromise)
             {
                 // Non-cyclic module - shouldn't happen but handle gracefully
@@ -345,6 +345,28 @@ public class Host
     }
 
     /// <summary>
+    /// Evaluates a module for the <c>import()</c> that settles <paramref name="payload"/>. An exception that interrupts
+    /// the evaluation goes on to the host, and takes the promise of the evaluation with it. The importer gets the error
+    /// that the module keeps, as every later importer does, and a <see cref="ModuleImportOperation"/> that the host polls ends.
+    /// </summary>
+    private static JsValue EvaluateForDynamicImport(ModuleRecord moduleRecord, PromiseCapability payload)
+    {
+        try
+        {
+            return moduleRecord.Evaluate();
+        }
+        catch (Exception) when (moduleRecord is CyclicModuleRecord)
+        {
+            if (((CyclicModuleRecord) moduleRecord).EvaluationError is { } error)
+            {
+                payload.Reject(error);
+            }
+
+            throw;
+        }
+    }
+
+    /// <summary>
     /// Implements the defer-phase branch of
     /// <see href="https://tc39.es/proposal-defer-import-eval/#sec-ContinueDynamicImport">ContinueDynamicImport</see>:
     /// gather async transitive dependencies, await their evaluation, then resolve the payload with the deferred namespace.
@@ -371,7 +393,7 @@ public class Host
 
         foreach (var dep in asyncDeps)
         {
-            if (dep.Evaluate() is not JsPromise depPromise)
+            if (EvaluateForDynamicImport(dep, payload) is not JsPromise depPromise)
             {
                 continue;
             }
