@@ -64,10 +64,6 @@ public sealed class JsSet : ObjectInstance, IEnumerable<JsValue>
         invoker.Return();
     }
 
-    internal ObjectInstance Entries() => _engine.Realm.Intrinsics.SetIteratorPrototype.ConstructEntryIterator(this);
-
-    internal ObjectInstance Values() => _engine.Realm.Intrinsics.SetIteratorPrototype.ConstructValueIterator(this);
-
     public IEnumerator<JsValue> GetEnumerator()
     {
         var enumerator = _data.GetEnumerator();

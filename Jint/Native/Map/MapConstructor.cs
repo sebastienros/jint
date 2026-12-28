@@ -63,7 +63,7 @@ public sealed partial class MapConstructor : Constructor
 
         if (ReferenceEquals(newTarget, this))
         {
-            return new JsMap(_engine, _realm)
+            return new JsMap(_engine)
             {
                 _prototype = PrototypeObject
             };
@@ -72,7 +72,7 @@ public sealed partial class MapConstructor : Constructor
         var map = OrdinaryCreateFromConstructor(
             newTarget,
             static intrinsics => intrinsics.Map.PrototypeObject,
-            static (Engine engine, Realm realm, object? _) => new JsMap(engine, realm));
+            static (Engine engine, Realm _, object? _) => new JsMap(engine));
 
         return map;
     }

@@ -480,11 +480,15 @@ internal sealed partial class SetPrototype : Prototype
             : JsBoolean.False;
     }
 
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-createsetiterator. The iterator takes %SetIteratorPrototype% from the realm
+    /// of this function, which is not always the one of the set or of the code that calls.
+    /// </summary>
     [JsFunction]
     private ObjectInstance Entries(JsValue thisObject)
     {
         var set = AssertSetInstance(thisObject);
-        return set.Entries();
+        return _realm.Intrinsics.SetIteratorPrototype.ConstructEntryIterator(set);
     }
 
     [JsFunction(Length = 1)]
@@ -570,7 +574,7 @@ internal sealed partial class SetPrototype : Prototype
     private ObjectInstance Values(JsValue thisObject)
     {
         var set = AssertSetInstance(thisObject);
-        return set.Values();
+        return _realm.Intrinsics.SetIteratorPrototype.ConstructValueIterator(set);
     }
 
     private JsSet AssertSetInstance(JsValue thisObject, [System.Runtime.CompilerServices.CallerMemberName] string methodName = "")
