@@ -42,7 +42,9 @@ and navigation are in [Runtime](../AGENTS.md).
   `PreparationTimeDocument`). Keep no copy: a moved or cloned script would run twice.
 - Simpler than in a browser, on purpose: external `defer` and `async` scripts are fetched one after the other and run after
   the parse, in document order. Modules follow them. The first import map counts. A later one is reported.
-- A module load started inside an engine job completes through its promise. Do not pump inside that job.
+- A module load started inside an engine job or by a running script completes through its promise. Do not pump there.
+  Inserted scripts with `async = false` run in the order of their insertion, so those after such a module wait (`InOrder`),
+  until it has started or failed. They are not among the modules that run at the end of the parse.
 - The end of a load, in this order: `interactive`, deferred scripts, upgrades, modules, `DOMContentLoaded`, frames and
   resource events, `complete`, `load`, `pageshow`.
 - A custom element from the parser is upgraded after its insertion, when the session yields `CustomElementReactions`. It is
@@ -64,12 +66,22 @@ and navigation are in [Runtime](../AGENTS.md).
 - An error status is a document and is shown. A URL such as `mailto:` leaves the frame as it is.
 - Read the creator's origin, base URL and sandbox flags before the fetch. A pump can change the owner.
 - After the wait, commit nothing if the frame has navigated again or has left its document.
+- **While its first document is fetched, a frame shows an empty `about:blank`** (`IsInitialAboutBlank`), so that a task finds
+  a document in it. It gets no realm until a script asks, no `load`, and does not count against `MaxFrameDocuments`. The
+  document around it waits for the next one. HTML then reuses its window for a document of the same origin. This does not.
 - **A frame that leaves its document loses its browsing context** (`DestroyChildNavigable`), so nothing in it is fully active
   any more. A frame that comes back, or only moves, loads its document again. Two removals leave no record in time: one out
   of a document that is itself gone (`FrameOwner`), and one by a task that runs while the drain waits for a style sheet.
+- In a document that is not fully active no timer, listener, scheduler task or idle callback runs (`Realm.IsFullyActive`).
+  Its promise jobs do, as HTML says.
+  **A timer that serves the whole page is made in `Engine._mainRealm`, not in the running realm**: a script of a frame can be
+  the one that starts it.
 - Scripts of the same origin run in the child's `RealmScope`, with its own global and constructors (`FrameWindows`). A
   replaced document keeps the realm it was made in. A `sandbox` attribute stops the frame's scripts, whatever it allows.
 - The first load of a child ends before the window's `load`.
+- **The frames of one parser step load one after the other. While one parses, those after it wait** (`ParseFrame`), so no
+  task runs before the first has its body. They load as soon as that one waits for a script or a style sheet
+  (`LoadWaitingFrames`), before the pump takes a task, or when a script looks for one.
 
 ## `document.open` and `document.write`
 

@@ -244,13 +244,14 @@ internal static class FormSubmission
     }
 
     /// <summary>
-    /// https://html.spec.whatwg.org/multipage/links.html#cannot-navigate, for a form: one that is in no document, or in one
-    /// that is not fully active, does not submit. The submission algorithm asks again after each event it fires.
+    /// https://html.spec.whatwg.org/multipage/links.html#cannot-navigate: a form or a link that is in no document, or in one
+    /// that is not fully active, does not navigate. An <c>a</c> element needs no document. The submission algorithm asks
+    /// again after each event it fires.
     /// </summary>
     /// <remarks>An engine without a page shows no document, and a submission there is only recorded.</remarks>
-    internal static bool CannotNavigate(DomRealm realm, Element form)
-        => !ShadowTree.IsConnected(form, realm.CancellationToken)
-            || PageRuntime.Find(realm.Engine) is not null && !PageRuntime.IsFullyActive(realm.Engine, form.OwnerDocument);
+    internal static bool CannotNavigate(DomRealm realm, Element element)
+        => element.LocalName != "a" && !ShadowTree.IsConnected(element, realm.CancellationToken)
+            || PageRuntime.Find(realm.Engine) is not null && !PageRuntime.IsFullyActive(realm.Engine, element.OwnerDocument);
 
     /// <summary>
     /// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#constructing-the-form-data-set

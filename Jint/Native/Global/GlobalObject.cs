@@ -30,6 +30,15 @@ public sealed partial class GlobalObject : ObjectInstance
         _realm = realm;
     }
 
+    /// <summary>
+    /// The realm of the window that an operation of a window is called on. A function can be borrowed from another window:
+    /// <c>frame.contentWindow.setTimeout.call(window, f)</c> sets a timer of <c>window</c>. Without a receiver, or with one
+    /// that is no global object, it is the realm that the function comes from
+    /// (https://webidl.spec.whatwg.org/#dfn-create-operation-function).
+    /// </summary>
+    internal static Realm RealmOfReceiver(JsValue thisObject, Realm functionRealm)
+        => thisObject is GlobalObject global ? global._realm : functionRealm;
+
     private bool _hasFixedPrototype;
 
     /// <summary>

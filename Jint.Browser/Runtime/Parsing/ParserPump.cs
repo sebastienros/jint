@@ -18,14 +18,16 @@ internal sealed class ParserPump
     private readonly Engine.TaskOperations _tasks;
     private readonly TimeSpan _idle;
     private readonly CancellationToken _cancellationToken;
+    private readonly Action _beforeWait;
     private readonly Action<Exception> _onPumpError;
 
-    internal ParserPump(Engine engine, TimeSpan idle, Action<Exception> onPumpError, CancellationToken cancellationToken)
+    internal ParserPump(Engine engine, TimeSpan idle, Action beforeWait, Action<Exception> onPumpError, CancellationToken cancellationToken)
     {
         _engine = engine;
         _tasks = engine.Tasks;
         _idle = idle <= TimeSpan.Zero ? TimeSpan.FromMilliseconds(5) : idle;
         _cancellationToken = cancellationToken;
+        _beforeWait = beforeWait;
         _onPumpError = onPumpError;
     }
 
@@ -63,6 +65,21 @@ internal sealed class ParserPump
     /// </remarks>
     internal bool PumpUntil(Func<bool> completed, TimeSpan deadline)
     {
+        if (completed())
+        {
+            return true;
+        }
+
+        // Before the first task is taken: one that has started would wait for what this loads.
+        try
+        {
+            _beforeWait();
+        }
+        catch (Exception exception)
+        {
+            _onPumpError(exception);
+        }
+
         var started = Stopwatch.GetTimestamp();
 
         while (!completed())

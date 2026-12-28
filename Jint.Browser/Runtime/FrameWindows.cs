@@ -26,6 +26,7 @@ internal static class FrameWindows
     /// </summary>
     internal static JsValue For(PageRuntime runtime, Element frame)
     {
+        if (DomBrowsingContext.OfFrame(frame) is null) runtime.Parser?.LoadWaitingFrames();
         if (DomBrowsingContext.OfFrame(frame)?.Active is not { } document
             || frame.OwnerDocument is not { } owner
             || !DomDocumentState.Of(owner).Origin.IsSameOrigin(DomDocumentState.Of(document).Origin))
@@ -50,7 +51,7 @@ internal static class FrameWindows
     internal static bool TryGetAt(PageRuntime runtime, Document document, int index, out JsValue window)
     {
         window = JsValue.Undefined;
-        foreach (var frame in Frames(document))
+        foreach (var frame in Frames(runtime, document))
         {
             if (index-- != 0) continue;
             var found = For(runtime, frame);
@@ -61,16 +62,20 @@ internal static class FrameWindows
     }
 
     /// <summary>The document's child browsing contexts, in native tree order.</summary>
-    internal static int Count(Document? document)
+    internal static int Count(PageRuntime runtime, Document? document)
     {
         if (document is null) return 0;
         var count = 0;
-        foreach (var unused in Frames(document)) count++;
+        foreach (var unused in Frames(runtime, document)) count++;
         return count;
     }
 
-    private static IEnumerable<Element> Frames(Document document)
+    // https://html.spec.whatwg.org/multipage/document-sequences.html#document-tree-child-navigables: a document without a
+    // navigable has none, although the frames in it are still there.
+    private static IEnumerable<Element> Frames(PageRuntime runtime, Document document)
     {
+        runtime.Parser?.LoadWaitingFrames();
+        if (!PageRuntime.IsFullyActive(runtime.Engine, document)) yield break;
         foreach (var element in NodeTraversal.DescendantElements(document, CancellationToken.None))
         {
             if (element is { NamespaceUri: Namespaces.Html, LocalName: "iframe" or "frame" } &&
@@ -87,6 +92,7 @@ internal static class FrameWindows
         }
         var engine = runtime.Engine;
         var realm = engine._host.CreateRealm();
+        realm._isFullyActive = () => PageRuntime.IsFullyActive(engine, document);
         WebApiRegistration.InstallInRealm(engine, realm);
         DomBindings.Install(engine, realm);
         BrowserEventRealm.Install(engine, realm);
@@ -117,17 +123,18 @@ internal static class FrameWindows
         }
 
         using var scope = new RealmScope(runtime.Engine, realm);
-        dom.ReadyState = "loading";
+        dom.ReadyState = DomDocumentState.Of(document).ReadyState;
         WindowInstaller.InstallFrame(runtime, dom, document);
         Own(window, "window", window);
         Own(window, "self", window);
         Own(window, "frames", window);
         Own(window, "document", dom.WrapNodeValue(document));
-        Own(window, "top", runtime.Engine._mainRealm.GlobalObject);
-        Own(window, "parent", DomBrowsingContext.Of(document)?.Parent?.Active is { } parent
-            ? ForDocument(runtime, parent) : runtime.Engine._mainRealm.GlobalObject);
-        Accessor("frameElement", () => runtime.Dom.WrapNodeValue(ElementOf(document)));
-        Accessor("length", () => JsNumber.Create(Count(document)));
+        // The three are null in a window that has no navigable: its frame was removed or shows another document.
+        // https://html.spec.whatwg.org/multipage/nav-history-apis.html#window-navigable
+        Accessor("top", () => Active() is null ? JsValue.Null : runtime.Engine._mainRealm.GlobalObject, PropertyFlag.OnlyEnumerable);
+        Accessor("parent", () => Active() is { } context ? ForDocument(runtime, context.Parent!.Active!) : JsValue.Null);
+        Accessor("frameElement", () => Active() is { } context ? runtime.Dom.WrapNodeValue(context.FrameElement) : JsValue.Null);
+        Accessor("length", () => JsNumber.Create(Count(runtime, document)));
         Accessor("name", () => JsString.Create(ElementOf(document)?.GetAttribute("name") ?? ""));
         Own(window, "origin", JsString.Create(DomDocumentMetadata.Origin(document)));
         var location = Location(runtime, realm, document);
@@ -140,9 +147,12 @@ internal static class FrameWindows
             }, 1), PropertyFlag.OnlyEnumerable));
         return window;
 
-        void Accessor(string name, Func<JsValue> read) => window.DefineOwnPropertyUnchecked(name,
-            new GetSetPropertyDescriptor(ClrFunction.CreateBuiltIn(runtime.Engine, realm, "get " + name, (_, _) => read(), 0),
-                null, PropertyFlag.Configurable | PropertyFlag.Enumerable));
+        DomBrowsingContext? Active()
+            => PageRuntime.IsFullyActive(runtime.Engine, document) ? DomBrowsingContext.Of(document) : null;
+
+        void Accessor(string name, Func<JsValue> read, PropertyFlag flags = PropertyFlag.Configurable | PropertyFlag.Enumerable)
+            => window.DefineOwnPropertyUnchecked(name, new GetSetPropertyDescriptor(
+                ClrFunction.CreateBuiltIn(runtime.Engine, realm, "get " + name, (_, _) => read(), 0), null, flags));
     }
 
     internal static Element? ElementOf(Document document)

@@ -108,9 +108,10 @@ public sealed class NativeCssImportLoadingTests
                 NativeCssStyleSheets.Install(owner.OwnerDocument!, owner, original, fixture.Url("/"), fixture.Url("/"), work);
                 var source = NativeCssStyleSheets.CaptureImportSource(owner.OwnerDocument!, owner, work)!;
                 engine.SetValue("importText", original);
-                var draining = typeof(ParserDriver).GetField("_drainingResourceRecords", BindingFlags.Instance | BindingFlags.NonPublic)!;
-                var previous = (bool) draining.GetValue(driver)!;
-                draining.SetValue(driver, true);
+                var drain = typeof(ParserDriver).GetField("_drain", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(driver)!;
+                var draining = drain.GetType().GetField("Draining", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                var previous = (bool) draining.GetValue(drain)!;
+                draining.SetValue(drain, true);
                 void MutateWhenHeld()
                 {
                     if (!hold.Reached.IsCompleted) { engine.Tasks.Post(MutateWhenHeld); return; }
@@ -131,7 +132,7 @@ public sealed class NativeCssImportLoadingTests
                 }
                 finally
                 {
-                    draining.SetValue(driver, previous);
+                    draining.SetValue(drain, previous);
                     typeof(ParserDriver).GetMethod("DrainResourceRecords", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(driver, null);
                 }
                 return true;

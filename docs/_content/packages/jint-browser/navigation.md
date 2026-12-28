@@ -55,6 +55,10 @@ Same-origin child windows support `location.assign()`, `location.replace()`, `lo
 document are unchanged. Child session history and stable WindowProxy identity across navigation remain
 unsupported; keep the iframe element and read its current `contentWindow` after loading.
 
+An iframe shows an empty `about:blank` document until the document of its `src` arrives, as in a browser.
+That document then comes with a window of its own, so what a script stored on the first `contentWindow` is
+gone.
+
 An iframe whose document cannot be fetched or shown still fires `load`, as in a browser. Its
 `contentDocument` is null, and `Page.Errors` says what failed. An error status such as 404 is not a
 failure: the frame shows the document the server sent with it.

@@ -122,7 +122,7 @@ internal sealed partial class SchedulerPrototype : Prototype
             var state = new SchedulingState(signal, prioritySource, priority ?? SchedulerTaskPriority.UserVisible);
 
             // Steps 9 and 10.
-            var task = new SchedulerTask(scheduler.Tasks, capability, callable, in state, isContinuation: false);
+            var task = new SchedulerTask(scheduler, capability, callable, in state, isContinuation: false);
             task.RegisterAbortSteps();
 
             // Steps 12 to 14: a delay defers the *enqueueing*, so the task takes its enqueue order — and
@@ -177,7 +177,7 @@ internal sealed partial class SchedulerPrototype : Prototype
 
             // Steps 7 to 10: no callback — the task's only step is to resolve the promise — and the queue is
             // the continuation one, whose effective priority is a notch above the task queue beside it.
-            var task = new SchedulerTask(scheduler.Tasks, capability, callback: null, in inherited, isContinuation: true);
+            var task = new SchedulerTask(scheduler, capability, callback: null, in inherited, isContinuation: true);
             task.RegisterAbortSteps();
             scheduler.Tasks.Enqueue(task);
         }
@@ -208,7 +208,7 @@ internal sealed partial class SchedulerPrototype : Prototype
 
         var entry = new TimerEntry(
             timers,
-            _realm,
+            scheduler.Realm,
             new DelayedEnqueue(scheduler.Tasks, task),
             [],
             delay,

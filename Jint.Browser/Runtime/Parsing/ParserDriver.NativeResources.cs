@@ -15,9 +15,8 @@ internal sealed partial class ParserDriver
     private readonly List<WeakReference<ResourceWatch>> _resourceWatchReferences = [];
     private readonly HashSet<Element> _pendingStyleCompletions = [];
     private readonly ConditionalWeakTable<Element, ResourceSource> _resourceSources = new();
-    private readonly Queue<ResourceEnvelope> _resourceRecords = new();
-    private readonly Queue<PendingFrameDocument> _pendingFrameDocuments = new();
-    private List<Node>? _removedDuringDrain;
+    private readonly LinkedList<PendingFrameDocument> _pendingFrameDocuments = new();
+    private LinkedListNode<PendingFrameDocument>? _firstWaitingFrame;
     private readonly List<Element> _candidateShadowHosts = [];
     private readonly HashSet<Element> _inlineStyles = [];
     private readonly HashSet<Element> _changedScripts = [];
@@ -52,6 +51,7 @@ internal sealed partial class ParserDriver
         internal Node? StyleRequestRoot;
         internal bool StyleLoaded;
         internal bool ModuleStarted;
+        internal bool RunsInOrder;
         internal MutationSubscription? ScriptSubscription;
     }
 
@@ -141,9 +141,9 @@ internal sealed partial class ParserDriver
         var delegated = watch.Root is not Element && record.Kind == MutationRecordKind.Attributes &&
             record.Target is Element element && _resourceWatches.TryGetValue(element, out var imageWatch) &&
             imageWatch.Active && ReferenceEquals(imageWatch.Document, watch.Document);
-        if (_drainingResourceRecords && record is { Kind: MutationRecordKind.ChildList, TargetWasConnected: true, RemovedNodes.Count: > 0 })
-            (_removedDuringDrain ??= []).AddRange(record.RemovedNodes);
-        _resourceRecords.Enqueue(new(watch, record, delegated));
+        if (_drain.Draining && record is { Kind: MutationRecordKind.ChildList, TargetWasConnected: true, RemovedNodes.Count: > 0 })
+            (_drain.Removed ??= []).AddRange(record.RemovedNodes);
+        _drain.Records.Enqueue(new(watch, record, delegated));
     }
 
     private void RetireResourceWatch(ResourceWatch watch)
@@ -251,51 +251,52 @@ internal sealed partial class ParserDriver
 
     private void DrainResourceRecords()
     {
-        if (_drainingResourceRecords) { DestroyRemovedFrames(); return; }
-        if (_activeResourceRecord is null && _resourceRecords.Count == 0 && _pendingFrameDocuments.Count == 0) return;
-        _drainingResourceRecords = true;
+        // The drain that a style sheet interrupts is the current one again when its fetch has ended.
+        var drain = _drain;
+        if (drain.Draining) { DestroyRemovedFrames(); return; }
+        if (drain.Active is null && drain.Records.Count == 0 && _pendingFrameDocuments.Count == 0) return;
+        drain.Draining = true;
         try
         {
             // The arrival queue preserves order across ordinary roots and nested page turns.
             var seen = new HashSet<Node>(ReferenceEqualityComparer.Instance);
             var delivered = new HashSet<ResourceWatch>(ReferenceEqualityComparer.Instance);
-            while (TryActivateResourceRecord(out var entry))
+            while (drain.TryActivate(out var entry))
             {
                 var facts = entry.Record.HtmlMetaInsertions;
-                while (_activeMetaCursor < facts.Count)
+                while (drain.MetaCursor < facts.Count)
                 {
                     _runtime.Dom.CancellationToken.ThrowIfCancellationRequested();
                     _runtime.Engine.Constraints.Check();
-                    var fact = facts[_activeMetaCursor];
+                    var fact = facts[drain.MetaCursor];
                     NativeCssStyleSheets.SetDefaultStyle(_runtime.Dom.RealmOfDocument(fact.Document), fact.Document, fact.Content);
                     // The selector fact committed; a later resource walk must not replay it on retry.
-                    _activeMetaCursor++;
+                    drain.MetaCursor++;
                 }
                 ProcessResourceRecord(entry, seen, delivered);
-                _activeResourceRecord = null;
-                _activeMetaCursor = 0;
+                drain.Complete();
             }
         }
         finally
         {
-            _drainingResourceRecords = false;
-            _removedDuringDrain = null;
+            drain.Draining = false;
+            drain.Removed = null;
         }
-        if (!_recoveringNativeNotifications) PumpPendingFrameDocuments();
+        if (!drain.Recovering) PumpPendingFrameDocuments();
     }
 
     // The drain can wait for a style sheet and run tasks meanwhile. The record of a frame that such a task removes stands in
     // the queue behind that style sheet, but the frame is gone for the next line of the task.
     private void DestroyRemovedFrames()
     {
-        if (_removedDuringDrain is not { } removed) return;
-        _removedDuringDrain = null;
+        if (_drain.Removed is not { } removed) return;
+        _drain.Removed = null;
         foreach (var node in removed) DisassociateResourceSubtree(node, node.OwnerDocument!, seen: null);
     }
 
     private void PumpPendingFrameDocuments()
     {
-        if (_pendingFrameDocuments.Count == 0 || _drainingResourceRecords || _recoveringNativeNotifications || _activeResourceRecord is not null) return;
+        if (_pendingFrameDocuments.Count == 0 || _drain.Draining || _drain.Recovering || _drain.Active is not null) return;
         // A child parser must be able to deliver its own resources before running a script. Start
         // frame documents after releasing both recovery owners, never on failure unwind. Preparation
         // retains the front entry until LoadFrame transfers it into a committed navigation.
@@ -304,12 +305,37 @@ internal sealed partial class ParserDriver
             _runtime.Dom.CancellationToken.ThrowIfCancellationRequested();
             _runtime.Engine.Constraints.Check();
             _runtime.Dom.CancellationToken.ThrowIfCancellationRequested();
-            if (!_pendingFrameDocuments.TryPeek(out var pending) || pending.Preparing) return;
+            if (_pendingFrameDocuments.First is not { } first || ReferenceEquals(first, _firstWaitingFrame) || first.Value.Preparing) return;
+            var pending = first.Value;
             if (!CurrentFrameRequest(pending)) { CompleteFrameRequest(pending); continue; }
             pending.Preparing = true;
             try { LoadFrame(pending.Frame, pending); }
             finally { pending.Preparing = false; }
         }
+    }
+
+    // One step of the parser can insert several frames, and they load one after the other. While one of them parses, the
+    // ones after it wait. Their fetch would run tasks before the parser has given this document its body, and their
+    // scripts would run before its own. A frame that this parse inserts goes in front of them.
+    // https://html.spec.whatwg.org/multipage/document-sequences.html#create-a-new-child-navigable
+    private void ParseFrame(Document document, string markup, bool isSrcdoc)
+    {
+        var waiting = _firstWaitingFrame;
+        _firstWaitingFrame = _pendingFrameDocuments.First;
+        try { Parse(document, markup, isSrcdoc); }
+        finally { RestoreWaitingFrames(waiting); }
+    }
+
+    // A wait in between can have loaded the frame that was the first to wait.
+    private void RestoreWaitingFrames(LinkedListNode<PendingFrameDocument>? waiting)
+    {
+        if (waiting is not { List: null }) _firstWaitingFrame = waiting;
+    }
+
+    private void EnqueueFrameDocument(PendingFrameDocument pending)
+    {
+        if (_firstWaitingFrame is null) _pendingFrameDocuments.AddLast(pending);
+        else _pendingFrameDocuments.AddBefore(_firstWaitingFrame, pending);
     }
 
     private bool CurrentFrameRequest(PendingFrameDocument pending)
@@ -320,8 +346,11 @@ internal sealed partial class ParserDriver
 
     private void CompleteFrameRequest(PendingFrameDocument pending)
     {
-        if (_pendingFrameDocuments.TryPeek(out var front) && ReferenceEquals(front, pending))
-            _pendingFrameDocuments.Dequeue();
+        if (_pendingFrameDocuments.First is { } first && ReferenceEquals(first.Value, pending))
+        {
+            if (ReferenceEquals(first, _firstWaitingFrame)) _firstWaitingFrame = first.Next;
+            _pendingFrameDocuments.RemoveFirst();
+        }
         if (ReferenceEquals(pending.Source.PendingFrame, pending)) pending.Source.PendingFrame = null;
         pending.Preparing = false;
     }
@@ -511,7 +540,12 @@ internal sealed partial class ParserDriver
         }
         if (DomBrowsingContext.OfFrame(frame) is not { } context) return;
         if (context.Active is { } document) RetireDocumentWatches(document);
+        var container = context.Parent?.FrameElement;
         context.Dispose();
+        EndWorkOfInactiveDocuments();
+        // The document around it can have waited for this one only. A task, because this can be in the middle of a change to
+        // the tree.
+        if (container is not null) QueueResourceEvent(container, "load", afterParse: true);
     }
 
     private void ProcessResourceElement(Element element)
@@ -530,7 +564,7 @@ internal sealed partial class ParserDriver
                 LoadStyleSheet(element);
                 return;
             case "iframe":
-                if (_drainingResourceRecords)
+                if (_drain.Draining)
                 {
                     if (element.OwnerDocument is { } document && DomBrowsingContext.Of(document) is { } context &&
                         ReferenceEquals(PageRuntime.FindBrowsingContext(_runtime.Engine, document), _runtime))
@@ -540,7 +574,7 @@ internal sealed partial class ParserDriver
                         {
                             var pending = new PendingFrameDocument(element, document, context, source);
                             source.PendingFrame = pending;
-                            _pendingFrameDocuments.Enqueue(pending);
+                            EnqueueFrameDocument(pending);
                         }
                     }
                 }
@@ -814,8 +848,10 @@ internal sealed partial class ParserDriver
                 unreadable = true;
                 Report(PageErrorKind.ReportedError, message, requested);
             }
-            var fetched = FetchBytes(requested, frame, "frame document", PageRequestKind.Frame,
-                mayPump: !_runtime.Engine.IsEvaluationInProgress, Failed);
+            // Under a running script the fetch blocks, and nobody could see the document in between.
+            var mayPump = !_runtime.Engine.IsEvaluationInProgress;
+            if (mayPump && DomBrowsingContext.OfFrame(frame)?.Active is null) ShowInitialDocument();
+            var fetched = FetchBytes(requested, frame, "frame document", PageRequestKind.Frame, mayPump, Failed);
             // Nothing failed and nothing came: the page is being left. Or the wait ran a task that navigated the
             // frame again, and the newer navigation has its document already.
             if (fetched is null && !unreadable || !ReferenceEquals(source.FrameNavigation, navigation)) return;
@@ -834,33 +870,51 @@ internal sealed partial class ParserDriver
                 }
             }
         }
-        var document = new Document(DomContentType.IsXml(contentType) ? DocumentKind.Xml : DocumentKind.Html,
-            contentType, new CustomElementRegistryIdentity(isScoped: false));
-        DomDocumentMetadata.Initialize(document, sandboxedOrigin || unreadable ? DomDocumentOrigin.Opaque()
-            : DomDocumentOrigin.InheritsCreator(url) ? creatorOrigin : DomDocumentOrigin.FromUrl(url), lastModified);
+        var document = Create(url);
+        DomDocumentState.Of(document).ReadyState = "loading";
         ApplyDefaultStyle(document, defaultStyle);
-        var metadata = DomDocumentState.Of(document);
-        metadata.Url = url;
-        metadata.Referrer = creatorUrl;
-        metadata.ReadyState = "loading";
-        metadata.HasSandboxedOrigin = sandboxedOrigin;
-        metadata.ScriptsBlockedBySandbox = scriptsBlockedBySandbox;
-        if (DomDocumentOrigin.InheritsCreator(url)) metadata.AboutBaseUrl = creatorBaseUrl;
         if (DomBrowsingContext.OfFrame(frame) is { } context)
         {
             if (context.Active is { } previous) RetireDocumentWatches(previous);
             context.Activate(document);
+            EndWorkOfInactiveDocuments();
         }
         else context = new DomBrowsingContext(document, creatorContext, frame);
         var dom = FrameWindows.DocumentRealm(_runtime, document);
         dom.AssociateContext(context);
-        Parse(document, markup, isSrcdoc: srcdoc is not null);
+        ParseFrame(document, markup, isSrcdoc: srcdoc is not null);
         // HTML's fragment navigation selects an indicated element from this completed
         // child document, just as FinishLoad does for the principal document.
         DomDocumentState.SelectNavigationTarget(dom, document);
         dom.CreationRealmOf(document);
         dom.AssociateTemplateContents(document);
         QueueResourceEvent(frame, "load", afterParse: true);
+
+        Document Create(string address)
+        {
+            var created = new Document(DomContentType.IsXml(contentType) ? DocumentKind.Xml : DocumentKind.Html,
+                contentType, new CustomElementRegistryIdentity(isScoped: false));
+            DomDocumentMetadata.Initialize(created, sandboxedOrigin || unreadable ? DomDocumentOrigin.Opaque()
+                : DomDocumentOrigin.InheritsCreator(address) ? creatorOrigin : DomDocumentOrigin.FromUrl(address), lastModified);
+            var metadata = DomDocumentState.Of(created);
+            metadata.Url = address;
+            metadata.Referrer = creatorUrl;
+            metadata.HasSandboxedOrigin = sandboxedOrigin;
+            metadata.ScriptsBlockedBySandbox = scriptsBlockedBySandbox;
+            if (DomDocumentOrigin.InheritsCreator(address)) metadata.AboutBaseUrl = creatorBaseUrl;
+            return created;
+        }
+
+        // The fetch can run tasks, and they find the document that a frame has from its insertion on. Its realm is made when
+        // a script asks for it. https://html.spec.whatwg.org/multipage/document-sequences.html#create-a-new-child-navigable
+        void ShowInitialDocument()
+        {
+            var blank = Create("about:blank");
+            DomDocumentState.Of(blank).IsInitialAboutBlank = true;
+            Accessibility.ContentDom.ParseInto(blank, "", cancellationToken: _cancellationToken);
+            WatchDocument(blank);
+            _ = new DomBrowsingContext(blank, creatorContext, frame);
+        }
     }
 
     // https://html.spec.whatwg.org/multipage/origin.html#sandboxed-origin-browsing-context-flag
@@ -966,12 +1020,57 @@ internal sealed partial class ParserDriver
         }
         if (type == NativeScriptType.Module)
         {
-            if (ModulesFor(script.OwnerDocument!) is { } modules) RunModule(modules, script);
+            if (ModulesFor(script.OwnerDocument!) is not { } modules) return;
+            if (IsAsync()) RunModule(modules, script);
+            else RunInOrder(modules, script, ended => RunModule(modules, script, ended, evaluationPending: ended));
             return;
         }
         if (Attribute(script, "nomodule") is not null) return;
         if (src is null) RunNativeClassic(script, null);
         else if (src.Length == 0) FireAt(script, "error");
-        else if (FetchScriptSource(script, mayPump: false) is { } body) RunNativeClassic(script, body);
+        else if (!IsAsync() && ModulesFor(script.OwnerDocument!) is { InOrder.Count: > 0 } before)
+            RunInOrder(before, script, ended => { RunExternal(); ended(); });
+        else RunExternal();
+
+        bool IsAsync() => flags.ForceAsync || Attribute(script, "async") is not null;
+
+        void RunExternal()
+        {
+            if (FetchScriptSource(script, mayPump: false) is { } body) RunNativeClassic(script, body);
+        }
+    }
+
+    // Only a module can end later than its insertion, so a classic script waits here only behind one. A script delays the load
+    // until it leaves the list, and it leaves the list however it ends. The next one gets a task of its own, because the failure
+    // of a limit can be on its way to the page loop then.
+    private void RunInOrder(PageModuleScriptLoader loader, Element script, Action<Action> run)
+    {
+        var document = script.OwnerDocument!;
+        _resourceSources.GetValue(script, static _ => new ResourceSource()).RunsInOrder = true;
+        loader.PendingScripts++;
+        BeginResourceDelay();
+        loader.InOrder.Enqueue(Run);
+        if (loader.InOrder.Count == 1) Run();
+
+        void Run()
+        {
+            var ended = false;
+            try { run(End); }
+            catch { End(); throw; }
+
+            void End()
+            {
+                if (ended) return;
+                ended = true;
+                loader.InOrder.Dequeue();
+                loader.PendingScripts--;
+                EndResourceDelay();
+                if (_disposed || _cancellationToken.IsCancellationRequested) return;
+                if (loader.InOrder.TryPeek(out var next)) _runtime.Engine.Tasks.Post(next);
+                // The load of a frame can have waited only for this script. While it parses, LoadFrame does this at the end.
+                else if (IsFrameDocument(document) && !_nativeParses.ContainsKey(document))
+                    _runtime.Engine.Tasks.Post(() => { if (FrameWindows.ElementOf(document) is { } frame) FinishFrame(frame); });
+            }
+        }
     }
 }
