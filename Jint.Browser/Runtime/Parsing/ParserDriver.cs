@@ -40,7 +40,7 @@ internal sealed partial class ParserDriver : IDisposable
     private int _pendingResourceEvents;
     private TaskCompletionSource? _resourceEventsCompleted;
     private Queue<(Element Element, string Type, bool AfterParse, Func<bool>? IsCurrent)>? _deferredResourceEvents;
-    private readonly HashSet<CancellationTokenSource> _pendingModuleWaits = new();
+    private readonly HashSet<ModuleWait> _pendingModuleWaits = new();
 
     // A supplied position can have an opaque (null) origin; omitted position uses the page default.
     private readonly record struct FetchSource(UrlRecord? Referrer, UrlRecord? Origin);
@@ -117,7 +117,7 @@ internal sealed partial class ParserDriver : IDisposable
         foreach (var weak in _scriptSubscriptions) if (weak.TryGetTarget(out var subscription)) subscription.Dispose();
         _scriptSubscriptions.Clear();
         _changedScripts.Clear();
-        foreach (var wait in _pendingModuleWaits) { wait.Cancel(); wait.Dispose(); }
+        foreach (var wait in _pendingModuleWaits) { wait.Cancellation.Cancel(); wait.Cancellation.Dispose(); }
         _pendingModuleWaits.Clear();
         _resourceWatches.Clear();
         _resourceWatchReferences.Clear();
@@ -1093,10 +1093,12 @@ internal sealed partial class ParserDriver : IDisposable
         var completed = true;
         foreach (var element in NativeElements(document))
         {
-            if (IsHtml(element, "iframe") && DomBrowsingContext.OfFrame(element)?.Active is { } child)
+            if (IsHtml(element, "iframe") && DomBrowsingContext.OfFrame(element)?.Active is not null)
             {
                 FinishFrame(element);
-                completed &= FrameWindows.DocumentRealm(_runtime, child).LoadCompleted;
+                // A listener can have removed the frame or given it another document.
+                completed &= DomBrowsingContext.OfFrame(element)?.Active is not { } child
+                    || FrameWindows.DocumentRealm(_runtime, child).LoadCompleted;
             }
         }
         return completed;
@@ -1107,6 +1109,7 @@ internal sealed partial class ParserDriver : IDisposable
         if (!ShadowTree.IsConnected(frame, _cancellationToken) || DomBrowsingContext.OfFrame(frame)?.Active is not { } document) return;
         var dom = FrameWindows.DocumentRealm(_runtime, document);
         if (dom.LoadCompleted || ModulesFor(document)?.PendingScripts > 0) return;
+        var container = DomBrowsingContext.Of(document)?.Parent?.FrameElement;
         if (CanRunFrame(document))
         {
             FrameWindows.ForDocument(_runtime, document);
@@ -1120,6 +1123,7 @@ internal sealed partial class ParserDriver : IDisposable
             }
             if (!FireFrameLoads(document) || dom.LoadCompleted) return;
             dom.LoadCompleted = true;
+            // The events of a document that is not fully active any more reach nobody (Realm.IsFullyActive).
             SetFrameReadyState(dom, "complete");
             PageEvents.Fire(_runtime, dom.WindowTarget!, "load");
             var shown = dom.OwningRealm.Intrinsics.Event.CreateTrustedEvent(JsString.Create("pageshow"), default);
@@ -1131,9 +1135,9 @@ internal sealed partial class ParserDriver : IDisposable
             if (!FireFrameLoads(document) || dom.LoadCompleted) return;
             dom.LoadCompleted = true;
         }
-        FireAt(frame, "load");
-        if (frame.OwnerDocument is { } parent && FrameWindows.ElementOf(parent) is { } parentFrame)
-            FinishFrame(parentFrame);
+        // The element hears the end of a document that it still shows. The document around it waits for neither.
+        if (ReferenceEquals(DomBrowsingContext.OfFrame(frame)?.Active, document)) FireAt(frame, "load");
+        if (container is not null) FinishFrame(container);
     }
 
     private void SetFrameReadyState(DomRealm dom, string state)
@@ -1381,7 +1385,14 @@ internal sealed partial class ParserDriver : IDisposable
         // The graph loads over the network and settles into the engine's own job queue, so the loop has to
         // give it turns — the same pump a parser-blocking fetch runs, and the reason a page's timers keep
         // firing while its modules load.
-        if (!_pump.PumpUntil(() => operation.IsCompleted, _timeout))
+        var finished = _pump.PumpUntil(() => operation.IsCompleted || !PageRuntime.IsFullyActive(_runtime.Engine, document), _timeout);
+        if (!PageRuntime.IsFullyActive(_runtime.Engine, document))
+        {
+            completed?.Invoke();
+            return;
+        }
+
+        if (!finished)
         {
             Report(
                 PageErrorKind.ScriptError,
@@ -1418,7 +1429,9 @@ internal sealed partial class ParserDriver : IDisposable
         var realm = engine.Realm;
         var settled = false;
         var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_cancellationToken);
-        _pendingModuleWaits.Add(cancellation);
+        var wait = new ModuleWait(document, cancellation);
+        wait.Finish = () => Finish(timedOut: false);
+        _pendingModuleWaits.Add(wait);
         loader.PendingScripts++;
         BeginResourceDelay();
         var finish = ClrFunction.CreateBuiltIn(engine, realm, "", (_, _) =>
@@ -1438,15 +1451,14 @@ internal sealed partial class ParserDriver : IDisposable
         {
             if (settled || _disposed) return;
             settled = true;
-            _pendingModuleWaits.Remove(cancellation);
+            _pendingModuleWaits.Remove(wait);
             cancellation.Cancel();
             cancellation.Dispose();
             try
             {
                 if (_disposed || _cancellationToken.IsCancellationRequested) return;
                 using var scope = new RealmScope(engine, realm);
-                if (IsFrameDocument(document) &&
-                    !ReferenceEquals(DomBrowsingContext.Of(document)?.Active, document)) return;
+                if (!PageRuntime.IsFullyActive(engine, document)) return;
                 if (timedOut)
                 {
                     Report(PageErrorKind.ScriptError, "The module script '" + specifier + "' did not finish loading within "
@@ -1464,6 +1476,26 @@ internal sealed partial class ParserDriver : IDisposable
             if (!_disposed && IsFrameDocument(document) && FrameWindows.ElementOf(document) is { } frame)
                 FinishFrame(frame);
         }
+    }
+
+    /// <summary>A module of <see cref="Document"/> that delays the load until <see cref="Finish"/> runs.</summary>
+    private sealed class ModuleWait(Document document, CancellationTokenSource cancellation)
+    {
+        internal Document Document { get; } = document;
+        internal CancellationTokenSource Cancellation { get; } = cancellation;
+        internal Action? Finish { get; set; }
+    }
+
+    /// <summary>
+    /// Stops waiting for the modules of documents that are not fully active any more, as
+    /// <a href="https://html.spec.whatwg.org/multipage/document-lifecycle.html#abort-a-document">aborting a document</a>
+    /// does.
+    /// </summary>
+    private void EndModuleWaitsOfInactiveDocuments()
+    {
+        if (_pendingModuleWaits.Count == 0) return;
+        var ended = _pendingModuleWaits.Where(wait => !PageRuntime.IsFullyActive(_runtime.Engine, wait.Document)).ToList();
+        foreach (var wait in ended) wait.Finish!();
     }
 
     private static string SafeDescribe(JsValue error)

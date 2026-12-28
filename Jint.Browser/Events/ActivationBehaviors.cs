@@ -131,6 +131,7 @@ internal static class ActivationBehaviors
             {
                 case "a":
                 case "area":
+                    if (FormSubmission.CannotNavigate(wrapper.DomRealm, element)) return;
                     FollowHyperlink(realm, element, Accessibility.ContentDom.Url(element, "href"), element.GetAttributeNS(null, "target"));
                     return;
                 case "button":

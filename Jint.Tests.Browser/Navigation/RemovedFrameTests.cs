@@ -25,6 +25,31 @@ public sealed class RemovedFrameTests
         heard.Should().Be(when switch { "before" => "", "submit" => "submit", _ => "submit,formdata" });
     }
 
+    // https://html.spec.whatwg.org/multipage/links.html#cannot-navigate
+    [Test]
+    public async Task ALinkInTheDocumentOfARemovedFrameDoesNotNavigate(
+        [Values("a", "area")] string name,
+        [Values("frame.remove()", "holder.remove()", "other.body.append(frame)", "frame.srcdoc = 'x'")] string leave)
+        => (await RunAsync($$"""
+            const link = inner.body.appendChild(inner.createElement('{{name}}'));
+            link.href = '/x';
+            link.click();
+            {{leave}};
+            link.click();
+            """)).Should().Be("navigate");
+
+    // A link that is in no tree works for the web's sake, an area does not.
+    [TestCase("document.createElement('a')", "navigate")]
+    [TestCase("document.createElement('area')", "")]
+    [TestCase("other.body.appendChild(other.createElement('a'))", "")]
+    [TestCase("other.createElement('a')", "")]
+    public async Task ALinkNavigatesFromAFullyActiveDocumentOnly(string link, string expected)
+        => (await RunAsync($$"""
+            const link = {{link}};
+            link.href = 'https://example.org/x';
+            link.click();
+            """)).Should().Be(expected);
+
     [Test]
     public async Task APopoverInTheDocumentOfARemovedFrameDoesNotShow([Values("before", "beforetoggle")] string when)
     {
