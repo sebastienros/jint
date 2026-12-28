@@ -105,7 +105,7 @@ internal static class CssLayoutValues
                 // factor" — so one that is, is the basis: `flex: 1 0 0`.
                 else if (Number(items[i], work) && !(numbers == 2 && IsUnitlessZero(items[i])))
                     numbers++;
-                else if (Size(items[i], "flex-basis", work))
+                else if (AcceptsComponent("flex-basis", items[i], work))
                 {
                     bases++;
                     // The two flex numbers must remain adjacent.
@@ -139,7 +139,7 @@ internal static class CssLayoutValues
                 "overflow" or "overflow-x" or "overflow-y" => keyword is "visible" or "hidden" or "clip" or "scroll" or "auto" or "overlay",
                 "z-index" => keyword == "auto" || Math(item) || item.TokenKind == CssTokenKind.Number && item.Token.IsInteger,
                 _ when name.EndsWith("-style", StringComparison.Ordinal) => IsLineStyle(keyword),
-                _ => Size(item, name, work)
+                _ => AcceptsComponent(name, item, work)
             };
             if (!valid) return false;
         }
@@ -215,12 +215,13 @@ internal static class CssLayoutValues
             second is "left" or "right" && justify || second is "self-start" or "self-end" && !content);
     }
 
-    private static bool Size(CssComponentValue item, string name, CssValueWork work)
+    /// <summary>Whether one component is a size that <paramref name="name"/> takes; a shorthand asks it for its longhands too.</summary>
+    internal static bool AcceptsComponent(string name, CssComponentValue item, CssValueWork work)
     {
         var keyword = Keyword(item);
         var margin = name.StartsWith("margin", StringComparison.Ordinal);
         var inset = name is "top" or "right" or "bottom" or "left" or "inset";
-        var dimension = name.Contains("width", StringComparison.Ordinal) || name.Contains("height", StringComparison.Ordinal) || name == "flex-basis";
+        var dimension = name.Contains("width", StringComparison.Ordinal) || name.Contains("height", StringComparison.Ordinal) && name != "line-height" || name == "flex-basis";
         var border = name.StartsWith("border-", StringComparison.Ordinal);
         if (keyword == "auto") return margin || inset || dimension && !border && !name.StartsWith("max-", StringComparison.Ordinal);
         if (keyword == "none") return name.StartsWith("max-", StringComparison.Ordinal);
@@ -228,7 +229,7 @@ internal static class CssLayoutValues
         if (keyword == "content") return name == "flex-basis";
         if (border && keyword is "thin" or "medium" or "thick") return true;
         if (keyword == "normal") return name is "gap" or "row-gap" or "column-gap" or "line-height";
-        if (keyword is "xx-small" or "x-small" or "small" or "medium" or "large" or "x-large" or "xx-large" or "xxx-large" or "smaller" or "larger") return name == "font-size";
+        if (keyword is "xx-small" or "x-small" or "small" or "medium" or "large" or "x-large" or "xx-large" or "xxx-large" or "smaller" or "larger" or "math") return name == "font-size";
         if (item.Kind == CssComponentKind.Function)
         {
             // Math remains declared text: do not evaluate or reject relative/font/container units.

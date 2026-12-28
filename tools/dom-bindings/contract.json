@@ -5678,7 +5678,7 @@
         {
           "DomName": "remove",
           "Kind": 0,
-          "Body": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Node>(thisObj, \"CharacterData.remove\");\nself.Target.ParentNode?.RemoveChild(self.Target); return global::Jint.Native.JsValue.Undefined;",
+          "Body": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Node>(thisObj, \"CharacterData.remove\");\nreturn global::Jint.Browser.Dom.DomChildNodeMembers.Remove(self.Target);",
           "SetterBody": null,
           "Length": 0,
           "Origin": "IChildNode.Remove"
@@ -6931,7 +6931,7 @@
         {
           "DomName": "remove",
           "Kind": 0,
-          "Body": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.DocumentType>(thisObj, \"DocumentType.remove\");\nself.Target.ParentNode?.RemoveChild(self.Target); return global::Jint.Native.JsValue.Undefined;",
+          "Body": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.DocumentType>(thisObj, \"DocumentType.remove\");\nreturn global::Jint.Browser.Dom.DomChildNodeMembers.Remove(self.Target);",
           "SetterBody": null,
           "Length": 0,
           "Origin": "IChildNode.Remove"
@@ -7372,7 +7372,7 @@
         {
           "DomName": "remove",
           "Kind": 0,
-          "Body": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"Element.remove\");\nself.Target.ParentNode?.RemoveChild(self.Target); return global::Jint.Native.JsValue.Undefined;",
+          "Body": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"Element.remove\");\nreturn global::Jint.Browser.Dom.DomChildNodeMembers.Remove(self.Target);",
           "SetterBody": null,
           "Length": 0,
           "Origin": "IChildNode.Remove"
@@ -12640,9 +12640,9 @@
         {
           "DomName": "remove",
           "Kind": 0,
-          "Body": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLSelectElement.remove\");\nreturn global::Jint.Browser.Dom.DomSelectMembers.Remove(self.Realm, self.Target, global::Jint.Browser.Dom.DomConvert.RequiredInt32(args, 0, \"HTMLSelectElement.remove\"));",
+          "Body": "var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, \"HTMLSelectElement.remove\");\nreturn args.Length == 0\n    ? global::Jint.Browser.Dom.DomChildNodeMembers.Remove(self.Target)\n    : global::Jint.Browser.Dom.DomSelectMembers.Remove(self.Realm, self.Target, global::Jint.Browser.Dom.DomConvert.RequiredInt32(args, 0, \"HTMLSelectElement.remove\"));",
           "SetterBody": null,
-          "Length": 1,
+          "Length": 0,
           "Origin": "IHtmlSelectElement.RemoveOptionAt"
         },
         {

@@ -6,6 +6,9 @@ using Jint.Constraints;
 using Jint.Native;
 using Jint.Runtime;
 using Jint.Runtime.Interop;
+#if NET8_0_OR_GREATER
+using Microsoft.Extensions.Time.Testing;
+#endif
 
 namespace Jint.Tests.PublicInterface;
 
@@ -355,20 +358,30 @@ public class HostNativeStepConstraintTests
         closed.Should().Be(1);
     }
 
+#if NET8_0_OR_GREATER
     /// <summary>
-    /// A getter the host reads between two entries runs with the deadline the last entry left behind, so a
-    /// match in it has no budget to be measured against.
+    /// A getter the host reads between two entries has the whole time limit again, however long ago the last
+    /// entry ended. The limit reads a clock that only this test moves, so a machine that stalls cannot use it up.
     /// </summary>
     [Test]
     public void AMatchInAGetterTheHostReadsIsNotMeasuredAgainstTheLastEntrysDeadline()
     {
+        var clock = new FakeTimeProvider();
         var budget = TimeSpan.FromMilliseconds(100);
-        var engine = new Engine(options => options.LimitExecutionTime(budget));
+        var engine = new Engine(options =>
+        {
+            options.Constraints.TimeProvider = clock;
+            options.LimitExecutionTime(budget);
+        });
         var value = engine.Evaluate("({ get matches() { return /a/.test('a'); } })").AsObject();
-        Thread.Sleep(budget + PastAClockTick);
+        clock.Advance(budget + budget);
+
+        // The clock that paces the check is the machine's own.
+        Thread.Sleep(PastAClockTick);
 
         value.Get("matches").AsBoolean().Should().BeTrue();
     }
+#endif
 
     /// <summary>
     /// The continuation of an asynchronous call runs outside the entry too, and a cancellation spans both.

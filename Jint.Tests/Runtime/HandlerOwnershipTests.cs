@@ -44,7 +44,7 @@ public class HandlerOwnershipTests
         function* gen() { yield tag; yield* [1, 2]; }
         async function later() { await null; log.push(tag); }
         var dynamic = new Function('a', 'return a + tag');
-        var strictEval = '"use strict"; let total = 0; for (let i = 0; i < 3; i++) { total += i + tag; } total;';
+        var strictEval = '"use strict"; function add(a, b) { return a + b + tag; } let total = 0; for (let i = 0; i < 3; i++) { total = add(total, i); } total;';
         var results = [];
         for (var round = 0; round < 3; round++) {
             var { a: first = tag, ['b' + round]: second = tag } = { a: tag };

@@ -220,7 +220,11 @@ longhands ([CSS Masking §7.9](https://drafts.csswg.org/css-masking-1/#the-mask)
 `-webkit-mask-composite` and its legacy compositing operators are not supported. The resolved `mask-position`
 turns keywords into percentages and an offset from the right or bottom edge into `100%` minus it (a `calc()`
 for a length), as Chromium does; a math-function offset from those edges keeps declared text, since nothing folds
-it, and `background-position-x`/`-y` still report declared text. Named/generic CSSOM accessors still share one
+it, and `background-position-x`/`-y` still report declared text. `font` sets its seven longhands and resets six more
+([CSS Fonts §2.7](https://drafts.csswg.org/css-fonts-4/#font-prop)). `font-variant` is one longhand here, since its
+sub-properties are not in the catalog, and a `font-stretch` in percent leaves `font` empty. A system font keyword
+(`caption`, `menu`) sets the initial values and the family `system-ui`, because a headless browser has no user
+preferences. Named/generic CSSOM accessors still share one
 store, receiver checks, null removal, readonly computed views and live invalidation.
 CSS.supports checks known/custom names and nonempty values; it is not proof of a value grammar.
 Custom properties inherit raw text; small bounded textual var() substitution supports ordinary values.
@@ -240,7 +244,12 @@ resolve against the box it is of. The exceptions are `font-size` and `line-heigh
 size, and in the resolved value the margins and paddings of an element with a box, which
 [the box model](../Layout/box-model.md) states. An inherited value is absolutized where it was
 declared; the catalog marks only some properties inherited. `font-size`'s absolute keywords use Chromium's table; `monospace`'s
-13px default is not modeled. `transform-origin`/`perspective-origin` resolve keywords and percentages against the
+13px default is not modeled, so `code` and `pre` are 16px where Chromium has 13px. A computed `font-weight` is a number,
+with `bolder` and `lighter` stepping from the inherited one ([CSS Fonts §2.2](https://drafts.csswg.org/css-fonts-4/#font-weight-prop)),
+while `font-stretch` keeps its keyword where Chromium has a percentage. The built-in style sheet has the fonts of
+[HTML §15.3](https://html.spec.whatwg.org/multipage/rendering.html#non-replaced-elements), but not its margins, its
+`vertical-align` or its `text-align`. `<font>` sets no font, and form controls inherit the page's font where Chromium
+gives them 13.3333px Arial, which the standard does not ask for. `transform-origin`/`perspective-origin` resolve keywords and percentages against the
 synthetic box (`Dom/Views/ResolvedOrigin`); a pseudo-element, which has no box, uses its own absolute
 `width`/`height`, and a component that needs a dimension neither supplies keeps the value's text.
 `getComputedStyle(element, '::before' | '::after')` (and the legacy `:before`/`:after`) answers from the

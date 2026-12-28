@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using Jint.HtmlParser.Css.Syntax;
+using Jint.HtmlParser.Css.Values.Properties;
 
 namespace Jint.HtmlParser.Css.Values;
 
@@ -177,63 +178,7 @@ internal static class CssFontFaceValues
     {
         ArgumentNullException.ThrowIfNull(font);
         ArgumentNullException.ThrowIfNull(work);
-        families = [];
-        if (!TryItems(font, work, out var items) || items.Count == 0 || IsWideKeyword(items))
-        {
-            return false;
-        }
-
-        if (items.Count == 1 && Keyword(items[0], "caption", "icon", "menu", "message-box", "small-caption", "status-bar") is not null)
-        {
-            return true;
-        }
-
-        var index = 0;
-        var prefix = 0;
-        while (index < items.Count && prefix < 4 && IsFontPrefix(items[index]))
-        {
-            work.Charge(1);
-            var obliqueAngle = Keyword(items[index], "oblique") is not null && index + 1 < items.Count && Angle(items[index + 1]) is not null;
-            index += obliqueAngle ? 2 : 1;
-            prefix++;
-        }
-
-        if (index >= items.Count || !IsFontSize(items[index]))
-        {
-            return false;
-        }
-
-        index++;
-        if (index < items.Count && items[index] is { Kind: CssComponentKind.Token } slash
-            && slash.Token.Kind == CssTokenKind.Delim && slash.Token.Delimiter == '/')
-        {
-            if (index + 1 >= items.Count || !IsLineHeight(items[index + 1]))
-            {
-                return false;
-            }
-
-            index += 2;
-        }
-
-        if (index >= items.Count)
-        {
-            return false;
-        }
-
-        var names = new List<string>();
-        foreach (var group in SplitOnCommas(items.GetRange(index, items.Count - index)))
-        {
-            work.Charge(1);
-            if (!TryFamilyName(group, out var family))
-            {
-                return false;
-            }
-
-            names.Add(family);
-        }
-
-        families = [.. names];
-        return true;
+        return CssFontShorthand.TryParse(font, work, out _, out families);
     }
 
     /// <summary>
@@ -583,62 +528,11 @@ internal static class CssFontFaceValues
             : null;
     }
 
-    private static bool IsFontPrefix(CssComponentValue item)
-        => Keyword(item, "normal", "italic", "oblique", "small-caps", "bold", "bolder", "lighter",
-               "ultra-condensed", "extra-condensed", "condensed", "semi-condensed", "semi-expanded", "expanded",
-               "extra-expanded", "ultra-expanded") is not null
-           || Number(item) is { Value: >= 1 and <= 1000 };
-
-    private static bool IsFontSize(CssComponentValue item)
-    {
-        if (item.Kind == CssComponentKind.Function)
-        {
-            return IsMathFunction(item.FunctionName);
-        }
-
-        if (item.Kind != CssComponentKind.Token)
-        {
-            return false;
-        }
-
-        return item.Token.Kind switch
-        {
-            CssTokenKind.Dimension => Value(item.Token) >= 0 && IsLengthUnit(item.Token.Unit),
-            CssTokenKind.Percentage => Value(item.Token) >= 0,
-            CssTokenKind.Number => Value(item.Token) == 0,
-            CssTokenKind.Ident => Keyword(item, "xx-small", "x-small", "small", "medium", "large", "x-large", "xx-large",
-                "xxx-large", "larger", "smaller", "math") is not null,
-            _ => false,
-        };
-    }
-
-    private static bool IsLineHeight(CssComponentValue item)
-    {
-        if (item.Kind == CssComponentKind.Function)
-        {
-            return IsMathFunction(item.FunctionName);
-        }
-
-        return item.Kind == CssComponentKind.Token && item.Token.Kind switch
-        {
-            CssTokenKind.Number or CssTokenKind.Percentage => Value(item.Token) >= 0,
-            CssTokenKind.Dimension => Value(item.Token) >= 0 && IsLengthUnit(item.Token.Unit),
-            CssTokenKind.Ident => Keyword(item, "normal") is not null,
-            _ => false,
-        };
-    }
-
-    private static bool IsMathFunction(string name)
-        => IsAscii(name, "calc") || IsAscii(name, "min") || IsAscii(name, "max") || IsAscii(name, "clamp");
-
-    private static bool IsLengthUnit(string unit)
-        => CssUnits.Recognize(unit, new CssValueWork(CancellationToken.None)).Category() == CssUnitCategory.Length;
-
     /// <summary>
     /// https://drafts.csswg.org/css-fonts-4/#family-name-syntax — a string, or a sequence of identifiers
     /// joined by one space. Generic family keywords are names like any other here: they match no face.
     /// </summary>
-    private static bool TryFamilyName(List<CssComponentValue> group, out string family)
+    internal static bool TryFamilyName(List<CssComponentValue> group, out string family)
     {
         family = "";
         if (group.Count == 1 && group[0].Kind == CssComponentKind.Token && group[0].Token.Kind == CssTokenKind.String)

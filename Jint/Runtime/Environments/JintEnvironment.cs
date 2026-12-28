@@ -225,11 +225,22 @@ internal static class JintEnvironment
         if (state is { UseFixedSlots: true })
         {
             env._slotNames = state.SlotNames;
-            // Try to reuse cached slots from the previous call to any instance sharing this State
-            // (cleared arrays hold no engine references, so cross-engine sharing is safe; thread-safe).
-            // Direct-recursive functions never reach here (handled by NewRecursiveFunctionEnvironment).
-            var cached = Interlocked.Exchange(ref state._cachedSlots, null);
-            env._slots = cached ?? new Binding[state.SlotNames!.Length];
+            // Take the cleared array that the previous call to any instance of this definition parked. A construct
+            // call takes it as well, and does not return it. Direct-recursive functions never reach here (handled
+            // by NewRecursiveFunctionEnvironment), and for a function whose environment may escape there is never
+            // one: its calls keep their arrays.
+            var definition = f._functionDefinition!;
+            var slots = definition._parkedSlots;
+            if (slots is null)
+            {
+                slots = new Binding[state.SlotNames!.Length];
+            }
+            else
+            {
+                definition._parkedSlots = null;
+            }
+
+            env._slots = slots;
         }
 
         return env;

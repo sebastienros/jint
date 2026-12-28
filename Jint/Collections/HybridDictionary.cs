@@ -126,19 +126,6 @@ internal sealed class HybridDictionary<TValue> : IEngineDictionary<Key, TValue>,
         currentValue = updater(currentValue, state);
     }
 
-    private bool SwitchToDictionary(Key key, TValue value, bool tryAdd, int capacity = InitialDictionarySize)
-    {
-        SwitchToDictionary(capacity);
-
-        if (tryAdd)
-        {
-            return _dictionary.TryAdd(key, value);
-        }
-
-        _dictionary[key] = value;
-        return true;
-    }
-
     private ref TValue SwitchToDictionary(Key key, int capacity = InitialDictionarySize)
     {
         SwitchToDictionary(capacity);
@@ -179,24 +166,6 @@ internal sealed class HybridDictionary<TValue> : IEngineDictionary<Key, TValue>,
         {
             SwitchToDictionary(capacity);
         }
-    }
-
-
-    public bool TryAdd(Key key, TValue value)
-    {
-        if (_dictionary != null)
-        {
-            return _dictionary.TryAdd(key, value);
-        }
-
-        _list ??= new ListDictionary<TValue>(key, value, _checkExistingKeys);
-
-        if (_list.Count + 1 >= CutoverPoint)
-        {
-            return SwitchToDictionary(key, value, tryAdd: true);
-        }
-
-        return _list.Add(key, value, tryAdd: true);
     }
 
     /// <summary>

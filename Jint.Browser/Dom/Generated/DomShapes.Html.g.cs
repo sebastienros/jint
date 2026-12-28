@@ -5011,9 +5011,11 @@ internal static partial class DomInterfaces
                 global::Jint.Browser.Dom.DomFailures.GuardMutation("HTMLSelectElement.remove", static (thisObj, args) =>
                 {
                     var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, "HTMLSelectElement.remove");
-                    return global::Jint.Browser.Dom.DomSelectMembers.Remove(self.Realm, self.Target, global::Jint.Browser.Dom.DomConvert.RequiredInt32(args, 0, "HTMLSelectElement.remove"));
+                    return args.Length == 0
+                        ? global::Jint.Browser.Dom.DomChildNodeMembers.Remove(self.Target)
+                        : global::Jint.Browser.Dom.DomSelectMembers.Remove(self.Realm, self.Target, global::Jint.Browser.Dom.DomConvert.RequiredInt32(args, 0, "HTMLSelectElement.remove"));
                 }),
-                length: 1)
+                length: 0)
             .Method("reportValidity",
                 global::Jint.Browser.Dom.DomFailures.GuardMutation("HTMLSelectElement.reportValidity", static (thisObj, args) =>
                 {

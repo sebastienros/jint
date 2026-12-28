@@ -23,6 +23,9 @@ internal static class ResolvedLengths
     // The initial font-size, medium (CSS Fonts 4 §2.5: Chromium's default of 16px).
     private const double MediumFontSize = 16;
 
+    // The weight normal computes to (CSS Fonts 4 §2.2).
+    private const double NormalFontWeight = 400;
+
     // Bounds a math expression's nesting, as the textual var() substitution is bounded.
     private const int MaxDepth = 32;
 
@@ -66,10 +69,13 @@ internal static class ResolvedLengths
     {
         var text = property.Text;
         if (name == "font-size") return Serialize(FontSizeOf(style, viewport)) + "px";
+        if (name == "font-weight") return FontWeightOf(style, viewport);
+        // CSS Text 4 §8.1: normal word spacing computes to zero.
+        if (name == "word-spacing" && text.Equals("normal", StringComparison.OrdinalIgnoreCase)) return "0px";
         if (containingWidth is not null && text.Equals("auto", StringComparison.OrdinalIgnoreCase)) return "0px";
-        // font's size and line height are relative to the parent's font, not this element's: it keeps its text.
-        if (name.StartsWith("--", StringComparison.Ordinal) || name is "content" or "font" or "font-family" or "quotes" or
-            "grid-template-areas" || !HasDigit(text)) return text;
+        // A font's size and weight resolve without a digit too: bold large serif.
+        if (name.StartsWith("--", StringComparison.Ordinal) || name is "content" or "font-family" or "quotes" or
+            "grid-template-areas" || name != "font" && !HasDigit(text)) return text;
         if (CssPropertyRegistry.Find(name) is { Longhands.Count: > 0 } shorthand)
         {
             var entries = new CssDeclaration[shorthand.Longhands.Count];
@@ -82,7 +88,7 @@ internal static class ResolvedLengths
                 changed |= !string.Equals(value, longhand.Text, StringComparison.Ordinal);
                 entries[i] = new(longhand.Name, value, false, default);
             }
-            return changed ? CssDeclarationBlock.ShorthandValue(entries, shorthand, style.Work) : text;
+            return changed ? CssDeclarationBlock.ShorthandValue(entries, shorthand, style.Work, computed: true) : text;
         }
         // An inherited computed value was absolutized where it was declared (CSS Cascade 5 §7.2).
         var declaring = style;
@@ -93,9 +99,11 @@ internal static class ResolvedLengths
             property = parent.GetNormalizedProperty(name);
         }
         // CSS Inline 3 §4.3: a line-height percentage computes against the element's own font-size.
-        return Absolutize(property.Text, new Basis(declaring, viewport,
+        var resolved = Absolutize(property.Text, new Basis(declaring, viewport,
             percentOf: name == "line-height" ? PercentOf.Em : containingWidth is null ? PercentOf.None : PercentOf.Size,
             nonNegative: IsNonNegative(name), size: containingWidth ?? 0));
+        // CSS Text 4 §8.2: "For legacy reasons, a computed letter-spacing of zero yields a resolved value of normal."
+        return name == "letter-spacing" && TryPixels(resolved, out var spacing) && spacing == 0 ? "normal" : resolved;
     }
 
     // CSS Variables 1 §3.1: an inherited property invalid at computed-value time inherits, like an unset one.
@@ -178,6 +186,52 @@ internal static class ResolvedLengths
         var basis = new Basis(style, viewport, em: parent, percentOf: PercentOf.Em);
         return TryPixels(Absolutize(text, basis, rem), out var px) ? Math.Max(0, px) : parent;
     }
+
+    // The element's computed font-weight, a number (CSS Fonts 4 §2.2). The walk ends at the first ancestor whose weight
+    // is its own; bolder and lighter then step from it, down to the element.
+    private static string FontWeightOf(NativeCssComputedStyle style, Viewport viewport)
+    {
+        List<bool>? steps = null;
+        var weight = NormalFontWeight;
+        for (var current = style; current is not null; current = current.InheritanceParent())
+        {
+            style.Work.Charge(1);
+            var property = current.GetNormalizedProperty("font-weight");
+            if (InheritsText(property)) continue;
+            var text = property.Text.Trim().ToLowerInvariant();
+            if (text is "bolder" or "lighter")
+            {
+                (steps ??= []).Add(text == "bolder");
+                continue;
+            }
+            // The declaration gate does not check a weight, so what is not one keeps its text.
+            if (OwnFontWeight(text, current, viewport) is { } own) weight = own;
+            else if (steps is null) return property.Text;
+            break;
+        }
+        for (var i = (steps?.Count ?? 0) - 1; i >= 0; i--) weight = RelativeFontWeight(weight, steps![i]);
+        return Serialize(weight);
+    }
+
+    private static double? OwnFontWeight(string text, NativeCssComputedStyle style, Viewport viewport) => text switch
+    {
+        "normal" => NormalFontWeight,
+        "bold" => 700,
+        _ => double.TryParse(Absolutize(text, new Basis(style, viewport)), NumberStyles.Float, CultureInfo.InvariantCulture, out var number)
+            ? Math.Clamp(number, 1, 1000)
+            : null,
+    };
+
+    // §2.2.1, the table of relative weights.
+    private static double RelativeFontWeight(double inherited, bool bolder) => inherited switch
+    {
+        < 100 => bolder ? 400 : inherited,
+        < 350 => bolder ? 400 : 100,
+        < 550 => bolder ? 700 : 100,
+        < 750 => bolder ? 900 : 400,
+        < 900 => bolder ? 900 : 700,
+        _ => bolder ? inherited : 700,
+    };
 
     /// <summary>
     /// The pixels of a length-percentage that <see cref="Resolve"/> answered, with its percentages of
