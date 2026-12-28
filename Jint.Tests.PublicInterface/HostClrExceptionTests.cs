@@ -1,5 +1,6 @@
 #nullable enable
 
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using Jint.Native;
 using Jint.Runtime;
@@ -345,6 +346,168 @@ public class HostClrExceptionTests
         exception.Error.AsObject().Get("message").AsString().Should().Be("A host operation failed.");
         JintException.TryGetClrException(exception, out var clrException).Should().BeTrue();
         clrException.Should().BeSameAs(original);
+    }
+
+    [TestCase("[2, 1].sort(fail);")]
+    [TestCase("[2, 1].toSorted(fail);")]
+    [TestCase("Array.prototype.sort.call({ length: 2, 0: 2, 1: 1 }, fail);")]
+    [TestCase("new Uint8Array([2, 1]).sort(fail);")]
+    [TestCase("new Uint8Array([2, 1]).toSorted(fail);")]
+    public void AnExceptionThatScriptMayNotCatchLeavesASortAsItIs(string script)
+    {
+        var failure = new InvalidOperationException("host blew up", new HostFailure("root cause"));
+        var engine = new Engine();
+        engine.SetValue("fail", new Func<int, int, int>((_, _) => throw failure));
+
+        Invoking(() => engine.Execute(script)).Should().Throw<InvalidOperationException>().Which.Should().BeSameAs(failure);
+    }
+
+    /// <summary>
+    /// The exception passes four calls into the host on its way out. Once it is clear at the first of them that it is for the
+    /// host, the others do not ask again.
+    /// </summary>
+    [TestCase(false)]
+    [TestCase(true)]
+    public void TheHandlerIsAskedOnceForAnExceptionThatGoesToTheHost(bool isCancellation)
+    {
+        // A cancellation stays with the host whatever the handler says.
+        Exception failure = isCancellation ? new OperationCanceledException() : new HostFailure("host blew up");
+        var asked = new List<Exception>();
+        var engine = new Engine(options => options.Interop.ExceptionHandler = exception =>
+        {
+            asked.Add(exception);
+            return isCancellation;
+        });
+        engine.SetValue("boom", new Action(() => throw failure));
+        engine.SetValue("run", new Action<Action>(static x => x()));
+        engine.SetValue("host", new Caller());
+        const string Script = "run(() => host.Call(() => run(boom)));";
+
+        Invoking(() => engine.Execute(Script)).Should().Throw<Exception>().Which.Should().BeSameAs(failure);
+        asked.Should().Equal(failure);
+
+        Invoking(() => engine.Execute(Script)).Should().Throw<Exception>().Which.Should().BeSameAs(failure);
+        asked.Should().Equal(failure, failure);
+    }
+
+    /// <summary>What a function of the host throws instead is another exception, so the handler decides about it too.</summary>
+    [Test]
+    public void TheHandlerIsAskedForAnExceptionThatTakesThePlaceOfOneItLeft()
+    {
+        var engine = new Engine(options => options.Interop.ExceptionHandler = static exception => exception is FormatException);
+        engine.SetValue("boom", new Action(() => throw new HostFailure("host blew up")));
+        engine.SetValue("replace", new Action<Action>(static x =>
+        {
+            try
+            {
+                x();
+            }
+            catch (HostFailure e)
+            {
+                throw new FormatException("replaced", e);
+            }
+        }));
+
+        var error = Invoking(() => engine.Execute("replace(boom);")).Should().Throw<JavaScriptException>().Which;
+
+        JintException.TryGetClrException(error, out var clrException).Should().BeTrue();
+        clrException.Should().BeOfType<FormatException>();
+    }
+
+    public sealed class Caller
+    {
+        public void Call(Action x) => x();
+    }
+
+    /// <summary>
+    /// Reflection reports arguments that do not fit with an <see cref="ArgumentException"/> too, but these fit. Only a
+    /// converter of the host has an argument for a parameter by reference, or one that reflection still has to widen.
+    /// </summary>
+    [TestCase("fail(1);")]
+    [TestCase("failWide(1);")]
+    [TestCase("host.Fail(1);")]
+    [TestCase("host.FailGeneric(1, 1);")]
+    [TestCase("host.FailWide(1, 1);")]
+    [TestCase("host.FailEnum(1, 1);")]
+    [TestCase("host.Wide = 1;")]
+    public void AnArgumentExceptionOfAMemberThatReflectionCallsIsForTheHandler(string call)
+    {
+        var failure = new ArgumentException("host blew up");
+        var engine = new Engine(options =>
+        {
+            options.Interop.ExceptionHandler = e => ReferenceEquals(e, failure);
+            options.Interop.ExposeDetailedExceptionMessages = true;
+            options.Interop.AllowWrite = true;
+            options.SetTypeConverter(static e => new LooseConverter(e));
+        });
+        engine.SetValue("fail", new ByReference(new Failing(failure).Fail));
+        engine.SetValue("failWide", new Action<long>(_ => throw failure));
+        engine.SetValue("host", new Failing(failure));
+
+        engine.Evaluate($"let message; try {{ {call} }} catch (e) {{ message = e.message; }} message;").AsString().Should().Be("host blew up");
+    }
+
+    /// <summary>The engine makes a struct without arguments in a way of its own.</summary>
+    [Test]
+    public void AnExceptionOfAConstructorIsForTheHandler(
+        [Values(typeof(FailingStruct), typeof(FailingClass))] Type type,
+        [Values] bool scriptMayCatch)
+    {
+        var failure = FailingStruct.Failure;
+        var engine = new Engine(options =>
+        {
+            options.Interop.ExceptionHandler = e => scriptMayCatch && ReferenceEquals(e, failure);
+            options.Interop.ExposeDetailedExceptionMessages = true;
+        });
+        engine.SetValue("Failing", type);
+
+        const string Script = "let message; try { new Failing(); } catch (e) { message = e.message; } message;";
+        if (scriptMayCatch)
+        {
+            engine.Evaluate(Script).AsString().Should().Be("host blew up");
+        }
+        else
+        {
+            Caught.Exception(() => engine.Evaluate(Script)).Should().BeSameAs(failure);
+        }
+    }
+
+    public readonly struct FailingStruct
+    {
+        internal static readonly Exception Failure = new InvalidOperationException("host blew up");
+
+        public FailingStruct() => throw Failure;
+    }
+
+    public sealed class FailingClass
+    {
+        public FailingClass() => throw FailingStruct.Failure;
+    }
+
+    private delegate void ByReference(ref double value);
+
+    /// <summary>Its values are not of the type they are for, but reflection takes them.</summary>
+    private sealed class LooseConverter(Engine engine) : DefaultTypeConverter(engine)
+    {
+        public override bool TryConvert(object? value, Type type, IFormatProvider formatProvider, [NotNullWhen(true)] out object? converted)
+        {
+            var other = type.IsByRef ? type.GetElementType()! : type;
+            if (type == typeof(long) || type.IsEnum)
+            {
+                other = typeof(int);
+            }
+
+            return base.TryConvert(value, other, formatProvider, out converted);
+        }
+    }
+
+    public sealed class Failing(Exception failure)
+    {
+        public void Fail(ref double _) => throw failure;
+        public void FailGeneric<T>(T _, ref double __) => throw failure;
+        public void FailWide<T>(T _, long __) => throw failure;
+        public void FailEnum<T>(T _, DayOfWeek __) => throw failure;
+        public long Wide { set => throw failure; }
     }
 
     [Test]

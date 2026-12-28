@@ -18,13 +18,13 @@ internal sealed class PropertyAccessor : CompilableMemberAccessor
 
     public override bool Writable => _propertyInfo.CanWrite;
 
-    protected override object? ReflectionGetValue(object target)
+    protected override object? ReflectionGetValue(Engine engine, object target)
     {
-        return _propertyInfo.GetValue(target, index: null);
+        return HostException.Invoke(engine, _propertyInfo.GetMethod!, target, []);
     }
 
-    protected override void ReflectionSetValue(object target, object? value)
+    protected override void ReflectionSetValue(Engine engine, object target, object? value)
     {
-        _propertyInfo.SetValue(target, value, index: null);
+        HostException.Invoke(engine, _propertyInfo.SetMethod!, target, [value]);
     }
 }

@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using Jint.Native;
 using Jint.Runtime;
+using Jint.Runtime.Interop;
 
 namespace Jint.Extensions;
 
@@ -12,7 +13,7 @@ internal static class ReflectionExtensions
 {
     private static readonly Type nullableType = typeof(Nullable<>);
 
-    internal static void SetValue(this MemberInfo memberInfo, object forObject, object? value)
+    internal static void SetValue(this MemberInfo memberInfo, Engine engine, object forObject, object? value)
     {
         if (memberInfo.MemberType == MemberTypes.Field)
         {
@@ -27,7 +28,7 @@ internal static class ReflectionExtensions
             var propertyInfo = (PropertyInfo) memberInfo;
             if (value != null && propertyInfo.PropertyType.IsInstanceOfType(value))
             {
-                propertyInfo.SetValue(forObject, value);
+                HostException.Invoke(engine, propertyInfo.SetMethod!, forObject, [value]);
             }
         }
     }

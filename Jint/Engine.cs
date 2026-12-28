@@ -1141,6 +1141,7 @@ public sealed partial class Engine : IDisposable
             if (_hostReentryThreadId == 0)
             {
                 // Otherwise this is a callback inside a call that goes on (YieldThreadToCallbacks).
+                _exceptionLeftToHost = null;
                 EndInterruptions(since: 0);
             }
 
@@ -3145,21 +3146,23 @@ public sealed partial class Engine : IDisposable
             var oldCompletionValuesObservable = _evaluationContext.CompletionValuesObservable;
             _evaluationContext.CompletionValuesObservable = completionValueObservable;
             Completion result;
+            var completed = false;
             try
             {
                 // The single expression runs its statement directly rather than through the list's loop.
                 result = singleExpression
                     ? list.ExecuteOnlyStatement(_evaluationContext)
                     : list.Execute(_evaluationContext);
-            }
-            catch
-            {
-                // unhandled exception
-                CallStack.TrimTo(callStackDepthOnEntry);
-                throw;
+                completed = true;
             }
             finally
             {
+                if (!completed)
+                {
+                    // unhandled exception
+                    CallStack.TrimTo(callStackDepthOnEntry);
+                }
+
                 _evaluationContext.CompletionValuesObservable = oldCompletionValuesObservable;
             }
 
@@ -3517,20 +3520,20 @@ public sealed partial class Engine : IDisposable
 
         var state = memoryLimit.ContinueOrBeginEntry(job.MemoryState);
         var segment = memoryLimit.BeginSegment(state);
+        var owesCheck = false;
         try
         {
             memoryLimit.Check();
             job.Run(this);
             memoryLimit.Check();
         }
-        catch (Exception exception) when (!ConstraintFailure.MustPropagate(exception))
+        catch (Exception exception) when (ConstraintFailure.Note(exception, out owesCheck))
         {
-            memoryLimit.Check();
             throw;
         }
         finally
         {
-            memoryLimit.EndSegment(in segment);
+            memoryLimit.CheckAndEndSegment(in segment, owesCheck);
         }
     }
 
@@ -3554,20 +3557,20 @@ public sealed partial class Engine : IDisposable
 
         var state = memoryLimit.ContinueOrBeginEntry(operationState);
         var segment = memoryLimit.BeginSegment(state);
+        var owesCheck = false;
         try
         {
             memoryLimit.Check();
             callback();
             memoryLimit.Check();
         }
-        catch (Exception exception) when (!ConstraintFailure.MustPropagate(exception))
+        catch (Exception exception) when (ConstraintFailure.Note(exception, out owesCheck))
         {
-            memoryLimit.Check();
             throw;
         }
         finally
         {
-            memoryLimit.EndSegment(in segment);
+            memoryLimit.CheckAndEndSegment(in segment, owesCheck);
         }
     }
 
@@ -3722,6 +3725,12 @@ public sealed partial class Engine : IDisposable
         return true;
 #endif
     }
+
+    /// <summary>
+    /// The last exception that <see cref="Options.InteropOptions.ExceptionHandler"/> left to the host, or may not give to
+    /// script. The handler is not asked again on its way there (<see cref="HostException.MayReachScript"/>).
+    /// </summary>
+    internal Exception? _exceptionLeftToHost;
 
     /// <summary>How many <see cref="Interruption">interruptions</see> there have been.</summary>
     internal int _interruptionCount;
@@ -4326,8 +4335,8 @@ public sealed partial class Engine : IDisposable
     /// <item>Only after the host call returns, never on entry — an entry check would block host
     /// cleanup calls (e.g. a release-the-lock delegate inside a JS finally block) once
     /// cancellation is pending, skipping cleanup that ran before this mechanism existed. Host
-    /// calls that throw re-check inside their TargetInvocationException conversion handlers, so
-    /// a loop of throwing host calls stays bounded too. The residual cost of no entry check: a
+    /// calls whose exception script can catch re-check before it does, so a loop of throwing host
+    /// calls stays bounded too. The residual cost of no entry check: a
     /// cancelled script can start at most one more host call per boundary.</item>
     /// <item>Only while evaluation is in progress — signalled by the execution-context stack
     /// being deeper than the engine's base frame, which covers every execution shape (script
@@ -5069,6 +5078,7 @@ public sealed partial class Engine : IDisposable
         var previousTryCatchDepth = _tryCatchDepth;
         _tryCatchDepth = 0;
         var completed = false;
+        var owesCheck = false;
         ScriptPreparationException? tooDeep;
         try
         {
@@ -5084,9 +5094,8 @@ public sealed partial class Engine : IDisposable
             memoryLimit.Check();
             tooDeep = exception;
         }
-        catch (Exception exception) when (!ConstraintFailure.MustPropagate(exception))
+        catch (Exception exception) when (ConstraintFailure.Note(exception, out owesCheck))
         {
-            memoryLimit.Check();
             throw;
         }
         finally
@@ -5103,6 +5112,11 @@ public sealed partial class Engine : IDisposable
             // the limit has ended all pending work.
             try
             {
+                if (owesCheck)
+                {
+                    memoryLimit.Check();
+                }
+
                 if (completed && !isNested)
                 {
                     NotifyAboutRejectedPromises();
@@ -5140,6 +5154,7 @@ public sealed partial class Engine : IDisposable
 
         var state = memoryLimit.CurrentOperationState ?? memoryLimit.BeginEntry();
         var segment = memoryLimit.BeginSegment(state);
+        var owesCheck = false;
         try
         {
             memoryLimit.Check();
@@ -5147,14 +5162,13 @@ public sealed partial class Engine : IDisposable
             memoryLimit.Check();
             return result;
         }
-        catch (Exception exception) when (!ConstraintFailure.MustPropagate(exception))
+        catch (Exception exception) when (ConstraintFailure.Note(exception, out owesCheck))
         {
-            memoryLimit.Check();
             throw;
         }
         finally
         {
-            memoryLimit.EndSegment(in segment);
+            memoryLimit.CheckAndEndSegment(in segment, owesCheck);
         }
     }
 

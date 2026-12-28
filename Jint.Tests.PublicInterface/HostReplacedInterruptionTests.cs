@@ -71,6 +71,20 @@ public class HostReplacedInterruptionTests
             });
             show(g.next()); show(g.next()); show(g.next());
             """),
+        new("async generator, answer while the host waits", """
+            let answers = 0;
+            Object.defineProperty(Object.prototype, 'then', {
+                configurable: true,
+                get() {
+                    if (!Object.hasOwn(this, 'done')) { return; }
+                    if (++answers === 1) { act(); }
+                    if (answers === 2) { waitFor(later()); }
+                },
+            });
+            const request = i => g.next().then(() => record('answer ' + i));
+            const g = (async function* () { for (let i = 1; i < 4; i++) { request(i); } })();
+            request(0);
+            """),
         new("async generator, return at a yield", """
             const g = (async function* () { try { yield 5; } finally { record('finally'); } })();
             show(g.next()); show(g.return(acts())); show(g.next());
@@ -103,6 +117,40 @@ public class HostReplacedInterruptionTests
         new("import of a module that acts and awaits", "show(import('actsAndAwaits'));"),
         new("import of modules that wait for another", "show(import('waits')); show(import('waitsToo'));"),
         new("import of a module that disposes", "show(import('disposes'));"),
+
+        new("for-of in a generator", """
+            const g = (function* () { for (const x of [1, 2]) { yield x; act(); yield -x; } })();
+            try { for (let i = 0; i < 6; i++) { record(JSON.stringify(g.next())); } } catch (e) { record('thrown ' + e); }
+            """),
+        new("for-of in an async function", """
+            let turns = 0;
+            show((async () => {
+                for (const x of [1, 2]) {
+                    if (++turns > 6) { throw new Error('starts over'); }
+                    await null; act(); await null; record(x);
+                }
+                return 5;
+            })());
+            """),
+        new("for await in an async function", """
+            let turns = 0;
+            show((async () => {
+                for await (const x of [1, 2]) {
+                    if (++turns > 6) { throw new Error('starts over'); }
+                    await null; act(); await null; record(x);
+                }
+                return 5;
+            })());
+            """),
+        new("array pattern in a generator", """
+            const values = {
+                [Symbol.iterator]() { return this; },
+                next() { return { done: false }; },
+                return() { throw new Error('of return'); },
+            };
+            const g = (function* () { const [x = (yield 1, act(), 5)] = values; return x; })();
+            try { g.next(); record(JSON.stringify(g.next())); } catch (e) { record('thrown ' + e); }
+            """),
     ];
 
     /// <summary>How the clean-up of the host function fails, in a way that script can catch.</summary>
@@ -152,6 +200,10 @@ public class HostReplacedInterruptionTests
                     : new IOException("clean-up failed");
             }
         }));
+        // While the host waits for it, the engine runs what it has left to run. On a slow computer it can end before the wait
+        // begins: then the test cannot see such a job, but it does not fail either.
+        engine.SetValue("later", new Func<Task>(static () => Task.Delay(30)));
+        engine.SetValue("waitFor", new Action<JsValue>(static promise => promise.UnwrapIfPromise()));
         engine.SetValue("numbers", new ActsWhenDisposed(() => engine.Invoke("act")));
         engine.Execute($$"""
             state.passes = {{(interrupted ? "false" : "true")}};

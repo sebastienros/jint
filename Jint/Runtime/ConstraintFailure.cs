@@ -29,4 +29,15 @@ internal static class ConstraintFailure
     internal static bool MustPropagate(Exception exception)
         => Throw.MustPropagateHostException(exception)
            || exception is TimeoutException or OperationCanceledException;
+
+    /// <summary>
+    /// The exception filter for code that checks the memory limit when it fails too. It is always <see langword="false"/>,
+    /// so the exception goes on by itself, and a <c>finally</c> makes the check if <paramref name="owesCheck"/> says so. The
+    /// host can run a script from a script as deep as it likes, and a <c>throw;</c> in the handler does not survive that.
+    /// </summary>
+    internal static bool Note(Exception exception, out bool owesCheck)
+    {
+        owesCheck = !MustPropagate(exception);
+        return false;
+    }
 }

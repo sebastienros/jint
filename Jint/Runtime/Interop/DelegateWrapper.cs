@@ -324,21 +324,21 @@ internal sealed class DelegateWrapper : Function
             using var suspension = Engine.SuspendHostCallForCallbacks(
                 _metadata.MayReceiveHostCallback && DefaultTypeConverter.ContainsHostCallback(parameters));
 #if NET8_0_OR_GREATER
-            result = viaCompiledLane ? invoker!(_d, parameters) : _d.DynamicInvoke(parameters);
+            result = viaCompiledLane ? invoker!(_d, parameters) : _metadata.InvokeByReflection(Engine, _d, parameters);
 #else
             result = _d.DynamicInvoke(parameters);
 #endif
         }
 #if NET8_0_OR_GREATER
         // The compiled lane calls the delegate directly, so a host exception arrives unwrapped; the
-        // DynamicInvoke lane keeps its historical filter so only target exceptions (which it wraps)
+        // reflection lane keeps its historical filter so only target exceptions (which it wraps)
         // are intercepted and a binder failure still surfaces as-is.
-        catch (Exception exception) when (viaCompiledLane || exception is TargetInvocationException)
+        catch (Exception exception) when ((viaCompiledLane && HostException.MayReachScript(Engine, exception)) || exception is TargetInvocationException)
 #else
         catch (TargetInvocationException exception)
 #endif
         {
-            ThrowHostCallFailure(exception);
+            HostException.EndCall(Engine, exception);
             throw;
         }
 
@@ -355,9 +355,9 @@ internal sealed class DelegateWrapper : Function
                 _metadata.MayReceiveHostCallback && DefaultTypeConverter.IsHostCallback(argument0));
             result = invoker(_d, argument0);
         }
-        catch (Exception exception)
+        catch (Exception exception) when (HostException.MayReachScript(Engine, exception))
         {
-            ThrowHostCallFailure(exception);
+            HostException.EndCall(Engine, exception);
             throw;
         }
 
@@ -374,26 +374,15 @@ internal sealed class DelegateWrapper : Function
                 && (DefaultTypeConverter.IsHostCallback(argument0) || DefaultTypeConverter.IsHostCallback(argument1)));
             result = invoker(_d, argument0, argument1);
         }
-        catch (Exception exception)
+        catch (Exception exception) when (HostException.MayReachScript(Engine, exception))
         {
-            ThrowHostCallFailure(exception);
+            HostException.EndCall(Engine, exception);
             throw;
         }
 
         return CompleteHostCall(result);
     }
 #endif
-
-    /// <summary>
-    /// A throwing host call never reaches the post-invoke boundary check, so it is re-checked here: a loop
-    /// of throwing host calls must not stretch the constraint-detection window either.
-    /// </summary>
-    [DoesNotReturn]
-    private void ThrowHostCallFailure(Exception exception)
-    {
-        Engine.CheckAmortizedConstraintsAtHostBoundary();
-        Throw.MeaningfulException(Engine, exception as TargetInvocationException ?? new TargetInvocationException(exception));
-    }
 
     private JsValue CompleteHostCall(object? result)
     {
@@ -472,6 +461,8 @@ internal sealed class DelegateMetadata
     // duplicate build is benign — both produce equivalent metadata and one is discarded.
     private static readonly ConcurrentDictionary<Signature, DelegateMetadata> _cache = new();
 
+    private readonly MethodInfo? _invokeMethod;
+
     [StructLayout(LayoutKind.Auto)]
     private readonly record struct Signature(MethodInfo Target, Type DelegateType);
 
@@ -493,7 +484,8 @@ internal sealed class DelegateMetadata
 #endif
 
         // an open-instance delegate has one more, see DelegateWrapper.ThunkBindsTheArguments
-        var invokeParameters = GetInvokeParameters(signature.DelegateType);
+        _invokeMethod = GetInvokeMethod(signature.DelegateType);
+        var invokeParameters = _invokeMethod?.GetParameters();
         if (invokeParameters?.Length != parameterInfos.Length)
         {
             invokeParameters = parameterInfos;
@@ -529,7 +521,7 @@ internal sealed class DelegateMetadata
 
     [UnconditionalSuppressMessage("Trimming", "IL2070:UnrecognizedReflectionPattern",
         Justification = "The Invoke method of a delegate type is never trimmed.")]
-    private static ParameterInfo[]? GetInvokeParameters(Type delegateType) => delegateType.GetMethod("Invoke")?.GetParameters();
+    private static MethodInfo? GetInvokeMethod(Type delegateType) => delegateType.GetMethod("Invoke");
 
     internal ParameterMetadata[] Parameters { get; }
 
@@ -543,6 +535,15 @@ internal sealed class DelegateMetadata
     internal bool ParamsElementIsJsValue { get; }
 
 #if NET8_0_OR_GREATER
+    /// <summary>
+    /// <see cref="Delegate.DynamicInvoke"/>, which has no way to leave an exception of the delegate unwrapped. The method
+    /// it calls has one, see <see cref="HostException.Invoke"/>.
+    /// </summary>
+    internal object? InvokeByReflection(Engine engine, Delegate d, object?[] parameters)
+        => _invokeMethod is not null && RuntimeFeature.IsDynamicCodeSupported
+            ? HostException.Invoke(engine, _invokeMethod, d, parameters)
+            : d.DynamicInvoke(parameters);
+
     /// <summary>
     /// Whether <paramref name="parameters"/> may be handed to a strongly-typed invoker, whose emitted
     /// unbox/castclass per argument is stricter than the reflection binder: the binder accepts any box

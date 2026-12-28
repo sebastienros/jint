@@ -441,6 +441,7 @@ internal static class Throw
     {
         if (ModuleLoadCompletion.MustPropagate(clrException))
         {
+            engine._exceptionLeftToHost = clrException;
             ExceptionDispatchInfo.Capture(clrException).Throw();
         }
 
@@ -579,20 +580,28 @@ internal static class Throw
     }
 
     [DoesNotReturn]
-    public static void MeaningfulException(Engine engine, TargetInvocationException exception)
+    public static void MeaningfulException(Engine engine, Exception exception)
+        => FromHost(engine, exception is TargetInvocationException { InnerException: { } inner } ? inner : exception);
+
+    /// <summary>
+    /// Throws <paramref name="exception"/>, which came out of code of the host, as an error of the script if
+    /// <see cref="Options.InteropOptions.ExceptionHandler"/> says so, and as it is if not. The handler is not asked again about
+    /// one that it left to the host.
+    /// </summary>
+    [DoesNotReturn]
+    internal static void FromHost(Engine engine, Exception exception)
     {
-        var meaningfulException = exception.InnerException ?? exception;
-        if (MustPropagateHostException(meaningfulException))
+        if (!MustPropagateHostException(exception) && !ReferenceEquals(engine._exceptionLeftToHost, exception))
         {
-            ExceptionDispatchInfo.Capture(meaningfulException).Throw();
+            if (engine.Options.Interop.ExceptionHandler(exception))
+            {
+                FromClrException(engine, exception);
+            }
+
+            engine._exceptionLeftToHost = exception;
         }
 
-        if (engine.Options.Interop.ExceptionHandler(meaningfulException))
-        {
-            FromClrException(engine, meaningfulException);
-        }
-
-        ExceptionDispatchInfo.Capture(meaningfulException).Throw();
+        ExceptionDispatchInfo.Capture(exception).Throw();
 #pragma warning disable CS8763
     }
 #pragma warning restore CS8763

@@ -1,0 +1,190 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Reflection;
+
+namespace Jint.Runtime.Interop;
+
+/// <summary>
+/// An exception that a member of the host throws while script calls it.
+/// </summary>
+/// <remarks>
+/// Script can call the host, which calls script again, as deep as it likes. A <c>catch</c> that throws keeps the frames of
+/// every level below on the stack. So a boundary to the host catches only what <see cref="MayReachScript"/> says, and
+/// anything else passes it untouched.
+/// </remarks>
+internal static class HostException
+{
+    /// <summary>
+    /// Whether <paramref name="exception"/> can become an error of the script, so that
+    /// <see cref="Throw.MeaningfulException"/> has to see it. This is the exception filter of a boundary to the host.
+    /// </summary>
+    /// <remarks>
+    /// It is <see langword="false"/> for what ends the run, and for what <see cref="Options.InteropOptions.ExceptionHandler"/>
+    /// leaves to the host. The filter does not ask a handler that the host has set, because it runs before any
+    /// <c>finally</c> below has. A boundary asks once, and the engine remembers the answer for those further out.
+    /// </remarks>
+    internal static bool MayReachScript(Engine engine, Exception exception)
+    {
+        if (exception is TargetInvocationException || ThrowCompletion.Is(exception))
+        {
+            return true;
+        }
+
+        return !Throw.MustPropagateHostException(exception)
+               && engine.Options.Interop.ExceptionHandler != Options.InteropOptions._defaultExceptionHandler
+               && !ReferenceEquals(engine._exceptionLeftToHost, exception);
+    }
+
+    /// <summary>
+    /// Ends a call whose exception <see cref="MayReachScript"/> let in: with an error of the script, or with the exception.
+    /// </summary>
+    /// <remarks>
+    /// Such a call never gets to the check of the constraints after it, so the check is made here. A loop of calls that
+    /// throw would otherwise run past a limit.
+    /// </remarks>
+    [DoesNotReturn]
+    internal static void EndCall(Engine engine, Exception exception)
+    {
+        engine.CheckAmortizedConstraintsAtHostBoundary();
+        Throw.MeaningfulException(engine, exception);
+    }
+
+    /// <summary>
+    /// The exception filter of a lane that calls a member directly and wraps what it throws, as reflection does, for a
+    /// caller that catches <see cref="TargetInvocationException"/>.
+    /// </summary>
+    internal static bool NeedsWrapper(Engine engine, Exception exception)
+        => exception is not TargetInvocationException && MayReachScript(engine, exception);
+
+    /// <summary>
+    /// <see cref="NeedsWrapper(Engine, Exception)"/> for the members of a dictionary or a collection. Their caller reads an
+    /// answer from some exceptions, such as a key that is not there, so only what ends the run stays as it is. A
+    /// <see cref="PlatformNotSupportedException"/> is wrapped, because hosts get it from a dictionary that way.
+    /// </summary>
+    internal static bool NeedsWrapper(Exception exception)
+        => exception is PlatformNotSupportedException
+           || (exception is not TargetInvocationException && !Throw.MustPropagateHostException(exception));
+
+    /// <summary>
+    /// <see cref="MethodBase.Invoke(object, object[])"/>, which wraps only what <see cref="NeedsWrapper(Engine, Exception)"/> says and an
+    /// <see cref="ArgumentException"/> of the method. One that is not wrapped says that the arguments do not fit
+    /// (<see cref="IsRefusal"/>).
+    /// </summary>
+    /// <remarks>
+    /// On the .NET Framework reflection wraps every exception itself, at every level.
+    /// </remarks>
+    internal static object? Invoke(Engine engine, MethodBase method, object? target, object?[] arguments)
+        => InvokeCore(engine, method, target, arguments);
+
+    /// <summary>
+    /// <see cref="Invoke"/> for a member of a dictionary or a collection, with the filter
+    /// <see cref="NeedsWrapper(Exception)"/>.
+    /// </summary>
+    internal static object? InvokeEntryMember(MethodInfo method, object target, params object?[] arguments)
+        => InvokeCore(engine: null, method, target, arguments);
+
+    /// <summary>
+    /// Whether an <see cref="ArgumentException"/> out of <see cref="Invoke"/> says that the arguments do not fit. Otherwise the
+    /// handler has left it to the host already, further in.
+    /// </summary>
+    internal static bool IsRefusal(Engine engine, ArgumentException exception)
+        => !ReferenceEquals(engine._exceptionLeftToHost, exception);
+
+    private static object? InvokeCore(Engine? engine, MethodBase method, object? target, object?[] arguments)
+    {
+#if NET8_0_OR_GREATER
+        try
+        {
+            return method is ConstructorInfo constructor
+                ? constructor.Invoke(BindingFlags.DoNotWrapExceptions, binder: null, arguments, culture: null)
+                : method.Invoke(target, BindingFlags.DoNotWrapExceptions, binder: null, arguments, culture: null);
+        }
+        catch (Exception e) when (NeedsWrapper(engine, e, method, arguments))
+        {
+            throw new TargetInvocationException(e);
+        }
+#else
+        return method is ConstructorInfo constructor ? constructor.Invoke(arguments) : method.Invoke(target, arguments);
+#endif
+    }
+
+#if NET8_0_OR_GREATER
+    private static bool NeedsWrapper(Engine? engine, Exception exception, MethodBase method, object?[] arguments)
+    {
+        if (exception is ArgumentException refusal)
+        {
+            return (engine is null || IsRefusal(engine, refusal)) && Accepts(method, arguments);
+        }
+
+        return engine is null ? NeedsWrapper(exception) : NeedsWrapper(engine, exception);
+    }
+
+    /// <summary>Whether reflection passes these arguments to the method, and so did not refuse them itself.</summary>
+    /// <remarks>
+    /// It says no for a pointer, which reflection takes from an <see cref="IntPtr"/> or a <see cref="Pointer"/>. Only a
+    /// converter of the host could make one, and then its <see cref="ArgumentException"/> counts as a refusal.
+    /// </remarks>
+    private static bool Accepts(MethodBase method, object?[] arguments)
+    {
+        var parameters = method.GetParameters();
+        for (var i = 0; i < parameters.Length; i++)
+        {
+            if (!Accepts(parameters[i], arguments[i]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool Accepts(ParameterInfo parameter, object? argument)
+    {
+        if (argument is null)
+        {
+            // the default value of a value type
+            return true;
+        }
+
+        if (ReferenceEquals(argument, Type.Missing))
+        {
+            return parameter.HasDefaultValue;
+        }
+
+        // a value by reference is not widened
+        var type = parameter.ParameterType;
+        return type.IsByRef
+            ? type.GetElementType()!.IsInstanceOfType(argument)
+            : type.IsInstanceOfType(argument) || Widens(argument.GetType(), type);
+    }
+
+    /// <summary>
+    /// Whether reflection passes a value of one primitive type or enum for a parameter of another, which it does when the
+    /// number fits without a loss of range. An enum counts as its underlying type.
+    /// </summary>
+    private static bool Widens(Type from, Type to)
+    {
+        if (!(from.IsPrimitive || from.IsEnum) || !(to.IsPrimitive || to.IsEnum))
+        {
+            return false;
+        }
+
+        var target = Type.GetTypeCode(to);
+        return Type.GetTypeCode(from) switch
+        {
+            TypeCode.Boolean => target is TypeCode.Boolean,
+            TypeCode.Char or TypeCode.UInt16 => target is TypeCode.Char or (>= TypeCode.UInt16 and <= TypeCode.Double),
+            TypeCode.Byte => target is TypeCode.Char or (>= TypeCode.Byte and <= TypeCode.Double),
+            TypeCode.UInt32 => target is >= TypeCode.UInt32 and <= TypeCode.Double,
+            TypeCode.UInt64 => target is >= TypeCode.UInt64 and <= TypeCode.Double,
+            TypeCode.SByte => target is TypeCode.SByte or TypeCode.Int16 or TypeCode.Int32 or TypeCode.Int64 or TypeCode.Single or TypeCode.Double,
+            TypeCode.Int16 => target is TypeCode.Int16 or TypeCode.Int32 or TypeCode.Int64 or TypeCode.Single or TypeCode.Double,
+            TypeCode.Int32 => target is TypeCode.Int32 or TypeCode.Int64 or TypeCode.Single or TypeCode.Double,
+            TypeCode.Int64 => target is TypeCode.Int64 or TypeCode.Single or TypeCode.Double,
+            TypeCode.Single => target is TypeCode.Single or TypeCode.Double,
+            TypeCode.Double => target is TypeCode.Double,
+            // IntPtr and UIntPtr are primitive, and fit only themselves.
+            _ => false,
+        };
+    }
+#endif
+}

@@ -244,7 +244,7 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
                 try
                 {
                     // Call the CLR toJSON method with no arguments (as expected by JSON.stringify)
-                    var result = _typeDescriptor.ToJsonMethod.Invoke(wrapper.Target, null);
+                    var result = HostException.Invoke(engine, _typeDescriptor.ToJsonMethod, wrapper.Target, []);
                     return FromObject(engine, result);
                 }
                 catch (TargetInvocationException exception)
@@ -2086,7 +2086,7 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
             // ImmutableSortedDictionary return through it is an iterator, not a collection. The collection test comes
             // first because IEnumerable<out T> is variant, so a cast to it costs a CastCache probe where the exact
             // ICollection<T> test is an interface-map scan, and a Dictionary's keys are a collection.
-            var keysValue = _typeDescriptor.KeysAccessor!.GetValue(Target)!;
+            var keysValue = HostException.InvokeEntryMember(_typeDescriptor.KeysAccessor!.GetMethod!, Target)!;
             IEnumerable<string> keys = keysValue as ICollection<string> ?? (IEnumerable<string>) keysValue;
             _engine.CheckAmortizedConstraintsAtHostBoundary();
             // each step pulls from the user dictionary's key enumerator
@@ -2114,7 +2114,7 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
         {
             // a non-string-keyed dictionary implementing only the generic contracts lists its keys as the branch
             // above does, not its CLR members: every other lane answers the keys (#4527)
-            var keys = (IEnumerable) keysAccessor.GetValue(Target)!;
+            var keys = (IEnumerable) HostException.InvokeEntryMember(keysAccessor.GetMethod!, Target)!;
             _engine.CheckAmortizedConstraintsAtHostBoundary();
             foreach (var key in keys)
             {
@@ -2853,7 +2853,7 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
             Throw.TypeError(_engine.Realm, "Cannot read the length of a host object that does not implement the type it is exposed as");
         }
 
-        return property.GetValue(Target);
+        return HostException.InvokeEntryMember(property.GetMethod!, Target);
     }
 
     /// <summary>
@@ -2957,6 +2957,7 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
 
         public override bool TryIteratorStep(out ObjectInstance nextItem)
         {
+            var completed = false;
             try
             {
                 var hasNext = _enumerator.MoveNext();
@@ -2965,17 +2966,22 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
                 {
                     var key = _enumerator.Current;
                     nextItem = IteratorResult.CreateKeyValueIteratorPosition(_engine, key, _target.Get(key));
+                    completed = true;
                     return true;
                 }
+
+                completed = true;
             }
-            catch
+            finally
             {
                 // A step that throws completes IteratorStepValue abruptly, which marks the record done, so no
                 // IteratorClose follows: dispose the key sequence here, as a foreach would (sebastienros/jint#4410).
                 // A failed key read has disposed it already; a failed value read leaves it suspended in its foreach.
                 // The native close, never IteratorClose: no `return` is read or called for a step that failed.
-                CloseNativeState(CompletionType.Throw);
-                throw;
+                if (!completed)
+                {
+                    CloseNativeState(CompletionType.Throw);
+                }
             }
 
             nextItem = IteratorResult.CreateKeyValueIteratorPosition(_engine);
@@ -3011,6 +3017,7 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
 
         public override bool TryIteratorStep(out ObjectInstance nextItem)
         {
+            var completed = false;
             try
             {
                 var hasNext = _enumerator.MoveNext();
@@ -3018,17 +3025,22 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
                 if (hasNext)
                 {
                     nextItem = IteratorResult.CreateValueIteratorPosition(_engine, FromObject(_engine, _enumerator.Current));
+                    completed = true;
                     return true;
                 }
+
+                completed = true;
             }
-            catch
+            finally
             {
                 // A step that throws - the host's MoveNext or Current, the conversion, a constraint - completes
                 // IteratorStepValue abruptly, which marks the record done, so no IteratorClose follows: dispose the
                 // host's enumerator here, as a foreach does when MoveNext throws (sebastienros/jint#4410). The native
                 // close, never IteratorClose: no `return` is read or called for a step that failed.
-                CloseNativeState(CompletionType.Throw);
-                throw;
+                if (!completed)
+                {
+                    CloseNativeState(CompletionType.Throw);
+                }
             }
 
             // Done. IteratorClose runs only for an abrupt completion (https://tc39.es/ecma262/#sec-iteratorclose), so

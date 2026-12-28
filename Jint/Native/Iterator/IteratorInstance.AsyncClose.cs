@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using Jint.Native.Promise;
 using Jint.Runtime;
+using Jint.Runtime.Interop;
 
 namespace Jint.Native.Iterator;
 
@@ -58,7 +59,7 @@ internal abstract partial class IteratorInstance
     /// ends the run (<see cref="Throw.MustPropagateHostException"/>): a constraint that trips inside <c>return</c> still
     /// stops the engine. Under any other completion a host exception, such as a host's <c>Dispose</c> throwing in the
     /// native release, is what the close raises when the engine's interop exception handler converts it
-    /// (<see cref="TryConvertHostException"/>), and otherwise propagates as it is.
+    /// (<see cref="ErrorOf"/>), and otherwise propagates as it is.
     /// </para>
     /// <para>
     /// A built-in iterator's native state goes as the other asynchronous closes release it: at once without a
@@ -74,47 +75,29 @@ internal abstract partial class IteratorInstance
         var engine = _engine;
         var realm = engine.Realm;
 
-        // Steps 3 and 4.a-4.c. onClosed runs outside the try, so that nothing it raises is taken for the close's own.
-        bool hasReturn;
-        JsValue innerResult;
+        // Steps 3 to 4.c, and the start of step 4.d. Null for step 4.b: with no `return` there is nothing to await. onClosed
+        // runs outside the try, so that nothing it raises is taken for the close's own.
+        JsPromise? promise;
         try
         {
-            hasReturn = TryStartAsyncClose(out innerResult);
+            promise = TryStartAsyncClose(out var innerResult) ? ResolveReturned(innerResult) : null;
         }
-        catch (Exception e) when (e is JavaScriptException || !Throw.MustPropagateHostException(e))
+        catch (Exception e) when (completion == CompletionType.Throw && !Throw.MustPropagateHostException(e))
         {
-            if (!TryGetCloseError(engine, realm, completion, e, out var error))
-            {
-                throw;
-            }
-
-            onClosed(AsyncIteratorCloseError(realm, completion, error, rejected: true));
-            return;
-        }
-
-        if (!hasReturn)
-        {
-            // Step 4.b: If return is undefined, return ? completion.
+            // Step 5: a throw completion wins, whatever the exception stands for.
             onClosed(null);
             return;
         }
-
-        // Step 4.d: Await(innerResult). Its PromiseResolve(%Promise%, value) reads a promise's constructor, which may
-        // throw, and that is an abrupt innerResult too.
-        JsPromise promise;
-        try
+        catch (Exception e) when (completion != CompletionType.Throw && HostException.MayReachScript(engine, e))
         {
-            promise = PromiseConstructor.ResolveForAwaitToPromise(engine, innerResult);
+            onClosed(ErrorOf(engine, realm, e));
+            return;
         }
-        catch (Exception e) when (e is JavaScriptException || !Throw.MustPropagateHostException(e))
-        {
-            CloseNativeStateAfterReturn(CompletionType.Throw);
-            if (!TryGetCloseError(engine, realm, completion, e, out var error))
-            {
-                throw;
-            }
 
-            onClosed(AsyncIteratorCloseError(realm, completion, error, rejected: true));
+        if (promise is null)
+        {
+            // Step 4.b: If return is undefined, return ? completion.
+            onClosed(null);
             return;
         }
 
@@ -122,66 +105,73 @@ internal abstract partial class IteratorInstance
     }
 
     /// <summary>
-    /// The value an exception out of one of the close's own steps stands for, as innerResult's throw completion: a
-    /// JavaScript error (<see cref="ThrowCompletion"/>); nothing that matters under a throw completion, which wins anyway; and
-    /// otherwise a host exception's conversion (<see cref="TryConvertHostException"/>). False when the engine's interop
-    /// exception handler declines it, and the caller lets it propagate.
+    /// Step 4.d's Await(innerResult). Its PromiseResolve(%Promise%, value) reads a promise's constructor, which may throw,
+    /// and that is an abrupt innerResult too, so the native state is released at once.
     /// </summary>
-    private static bool TryGetCloseError(Engine engine, Realm realm, CompletionType completion, Exception exception, out JsValue error)
+    private JsPromise ResolveReturned(JsValue innerResult)
     {
-        if (ThrowCompletion.Is(exception))
+        JsPromise? promise = null;
+        try
         {
-            error = ThrowCompletion.ValueOf(exception, realm);
-            return true;
+            promise = PromiseConstructor.ResolveForAwaitToPromise(_engine, innerResult);
+            return promise;
         }
-
-        if (completion == CompletionType.Throw)
+        finally
         {
-            error = Undefined;
-            return true;
+            if (promise is null)
+            {
+                CloseNativeStateAfterReturn(CompletionType.Throw);
+            }
         }
-
-        if (TryConvertHostException(engine, exception, out var converted))
-        {
-            error = converted;
-            return true;
-        }
-
-        error = Undefined;
-        return false;
     }
 
     /// <summary>
-    /// A host exception as the JavaScript error it becomes when the engine's interop exception handler converts it
-    /// (<see cref="Options.InteropOptions.ExceptionHandler"/>, which <c>CatchClrExceptions</c> installs): what a
-    /// <see cref="Runtime.Interop.ClrFunction"/> does with one on its way out. A built-in that runs in a promise reaction
-    /// with no capability to reject has to convert it itself and reject its own promise, or the conversion reaches no
-    /// one and that promise stays pending. False, and the caller lets the exception propagate, when the handler declines
-    /// it or it ends the run (<see cref="Throw.MustPropagateHostException"/>). Call it from a <c>catch</c> block, never a
-    /// filter: the conversion runs engine code, which must see the stack already unwound.
+    /// The step of a built-in that awaits, <c>? IteratorNext(this)</c> and the PromiseResolve of the Await: calls the
+    /// [[NextMethod]] that GetIteratorDirect read once (https://tc39.es/ecma262/#sec-getiteratordirect), never <c>next</c>
+    /// read again (sebastienros/jint#4419), and normalizes what it answered as a promise. False, with the error created in
+    /// <paramref name="realm"/>, when that threw. A host exception, such as one of a CLR collection's <c>MoveNext</c>,
+    /// counts as thrown when the engine's interop exception handler converts it (<see cref="ErrorOf"/>), and otherwise
+    /// propagates as it is.
     /// </summary>
-    internal static bool TryConvertHostException(Engine engine, Exception exception, [NotNullWhen(true)] out JsValue? error)
+    internal bool TryCallNextMethod(Realm realm, [NotNullWhen(true)] out JsPromise? answer, [NotNullWhen(false)] out JsValue? error)
     {
-        if (exception is JavaScriptException
-            || Throw.MustPropagateHostException(exception)
-            || !engine.Options.Interop.ExceptionHandler(exception))
+        try
         {
+            answer = (JsPromise) _engine.Realm.Intrinsics.Promise.PromiseResolve(CallNextMethod());
             error = null;
+            return true;
+        }
+        catch (Exception e) when (HostException.MayReachScript(_engine, e))
+        {
+            answer = null;
+            error = ErrorOf(_engine, realm, e);
             return false;
+        }
+    }
+
+    /// <summary>
+    /// The error that an exception stands for which <see cref="HostException.MayReachScript"/> let in: a throw completion
+    /// (<see cref="ThrowCompletion"/>), or a host exception that the engine's interop exception handler converts, as a
+    /// function converts one on its way out. A built-in that runs in a promise reaction with no capability to reject has to
+    /// convert it itself and reject its own promise, or the conversion reaches no one and that promise stays pending
+    /// (sebastienros/jint#4500). Throws the host exception again when the handler leaves it to the host.
+    /// </summary>
+    private static JsValue ErrorOf(Engine engine, Realm realm, Exception exception)
+    {
+        if (ThrowCompletion.Is(exception))
+        {
+            return ThrowCompletion.ValueOf(exception, realm);
         }
 
         try
         {
-            Throw.FromClrException(engine, exception);
+            Throw.MeaningfulException(engine, exception);
+            return Undefined;
         }
         catch (JavaScriptException converted)
         {
-            error = converted.Error;
-            return true;
+            return converted.Error;
         }
-
-        error = null;
-        return false;
     }
 
     /// <summary>
@@ -213,7 +203,7 @@ internal abstract partial class IteratorInstance
     /// state now that the answer has settled, then takes steps 5 to 8. It runs in the realm that was running when the
     /// close started: the <c>TypeError</c> of step 7 belongs to it, and so does what the caller creates once the close is
     /// over. A host's <c>Dispose</c> can throw out of the release only when no throw is leaving the close, and its
-    /// exception is then what the close raises, converted as <see cref="TryConvertHostException"/> converts one; this
+    /// exception is then what the close raises, converted as <see cref="ErrorOf"/> converts one; this
     /// reaction has no capability that would take it otherwise. Declined by the engine's interop exception handler, it
     /// propagates as it is.
     /// </summary>
@@ -247,14 +237,9 @@ internal abstract partial class IteratorInstance
             {
                 _record.CloseNativeStateAfterReturn(_completion == CompletionType.Throw || error is not null ? CompletionType.Throw : _completion);
             }
-            catch (Exception e) when (e is not JavaScriptException && !Throw.MustPropagateHostException(e))
+            catch (Exception e) when (HostException.MayReachScript(engine, e))
             {
-                if (!TryConvertHostException(engine, e, out var converted))
-                {
-                    throw;
-                }
-
-                error = converted;
+                error = ErrorOf(engine, _realm, e);
             }
 
             _onClosed(error);

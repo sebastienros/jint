@@ -64,12 +64,11 @@ internal static class CanvasPathOperations
                     radii.Add(Radius(owner, entry));
                 }
             }
-            catch
+            finally
             {
                 // A failed conversion closes the iterator. A step that threw left the record done, so
                 // CloseIfNotDone closes nothing then (sebastienros/jint#4431).
                 iterator.CloseIfNotDone(Jint.Runtime.CompletionType.Throw);
-                throw;
             }
         }
         else radii.Add(value.IsUndefined() ? (0, 0) : Radius(owner, value));

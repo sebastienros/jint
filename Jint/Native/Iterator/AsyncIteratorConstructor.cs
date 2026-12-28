@@ -169,6 +169,9 @@ internal sealed partial class WrapForValidAsyncIteratorPrototype : Prototype
     [JsFunction]
     private JsValue Next(JsValue thisObject)
     {
+        // Wrappers can be chained to any depth, and the method this calls may be that of another one.
+        _engine._stackGuard.EnsureNativeStackHeadroom();
+
         if (thisObject is not WrapForValidAsyncIterator wrapper)
         {
             Throw.TypeError(_realm, "Method WrapForValidAsyncIterator.prototype.next called on incompatible receiver");
@@ -212,6 +215,9 @@ internal sealed partial class WrapForValidAsyncIteratorPrototype : Prototype
     [JsFunction]
     private JsValue Return(JsValue thisObject)
     {
+        // Wrappers can be chained to any depth, and the method this calls may be that of another one.
+        _engine._stackGuard.EnsureNativeStackHeadroom();
+
         if (thisObject is not WrapForValidAsyncIterator wrapper)
         {
             Throw.TypeError(_realm, "Method WrapForValidAsyncIterator.prototype.return called on incompatible receiver");

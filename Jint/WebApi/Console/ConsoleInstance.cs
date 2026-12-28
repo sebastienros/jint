@@ -607,10 +607,9 @@ internal sealed partial class ConsoleInstance : BuiltinShapeObject
                 result.Add(TypeConverter.ToString(value));
             }
         }
-        catch
+        finally
         {
             iterator.CloseIfNotDone(CompletionType.Throw);
-            throw;
         }
 
         return result;

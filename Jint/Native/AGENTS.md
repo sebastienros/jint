@@ -42,6 +42,8 @@ Governs `Jint/Native/`: what the ECMAScript specification defines. Objects and p
 
 ### Closing an iterator after a throw
 
+- **Step an `IteratorRecord`, and call its `CloseIfNotDone(CompletionType.Throw)` in a `finally` around the loop.** The record knows
+  whether there is anything to close. A `catch` that throws again [overflows the stack](../Constraints/AGENTS.md#the-native-stack).
 - **Call `IteratorInstance.Close(CompletionType.Throw)` and put no `catch` around it.** It drops what `return` throws by itself. What
   still comes out is a limit or a cancellation that ends the run, and a `catch` would switch that limit off.
 - **A close written by hand adds `&& !Throw.MustPropagateHostException(e)` to its filter**, for the same reason.

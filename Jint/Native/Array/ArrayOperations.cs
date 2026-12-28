@@ -794,7 +794,7 @@ internal abstract class ArrayOperations : IEnumerable<JsValue>
             // wrapper around it — passing the wrapper was a TargetException waiting for the first caller.
             try
             {
-                return JsValue.FromObject(_target.Engine, indexer.GetValue(_target.Target, [index]));
+                return JsValue.FromObject(_target.Engine, HostException.Invoke(_target.Engine, indexer.GetMethod!, _target.Target, [index]));
             }
             catch (TargetInvocationException exception)
             {

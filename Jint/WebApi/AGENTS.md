@@ -88,7 +88,7 @@ cite MDN.
 
 **An element that fails to convert closes the iterator, and so does a refusal in the middle of the iteration, as for keyframes.
 Nothing else does.** An algorithm that refuses the converted sequence does not close it, and neither does a `next` that throws.
-Step with `TryIteratorStepValue`, and call `CloseIfNotDone` in a `catch` around the loop. `WebIdlSequenceCloseMatrix` lists every
+Step with `TryIteratorStepValue`, and call `CloseIfNotDone` in a `finally` around the loop. `WebIdlSequenceCloseMatrix` lists every
 site.
 
 This is our decision, not the text of WebIDL. [whatwg/webidl#1662](https://github.com/whatwg/webidl/pull/1662) proposes it. If
