@@ -3,6 +3,7 @@ using Jint.Browser.Dom;
 using Jint.Browser.Events;
 using Jint.Native;
 using Jint.Native.Function;
+using Jint.Native.Global;
 using Jint.Native.Object;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
@@ -531,13 +532,17 @@ internal static class WindowInstaller
     private static Func<ObjectInstance, JsValue> Operation(string name, int length, Func<PageRuntime, JsValue[], JsValue> body)
         => Operation(name, length, (runtime, _, arguments) => body(runtime, arguments));
 
-    /// <summary>The same for an operation of every window, which is told the window that it belongs to.</summary>
+    /// <summary>
+    /// The same for an operation of every window, which is told the window that it is called on, or without a receiver the one
+    /// that the function belongs to.
+    /// </summary>
     private static Func<ObjectInstance, JsValue> Operation(string name, int length, Func<PageRuntime, DomRealm, JsValue[], JsValue> body)
         => prototype =>
         {
             var engine = prototype.Engine;
-            var window = DomRealm.Of(engine, prototype.CreationRealm);
-            return ClrFunction.CreateBuiltIn(engine, window.OwningRealm, name, (_, arguments) => body(RuntimeOf(engine, name), window, arguments), length);
+            var realm = prototype.CreationRealm;
+            return ClrFunction.CreateBuiltIn(engine, realm, name, (thisObject, arguments) =>
+                body(RuntimeOf(engine, name), DomRealm.Of(engine, GlobalObject.RealmOfReceiver(thisObject, realm)), arguments), length);
         };
 
     /// <summary>The page behind an engine, or a <c>TypeError</c> when the engine is not a page's.</summary>

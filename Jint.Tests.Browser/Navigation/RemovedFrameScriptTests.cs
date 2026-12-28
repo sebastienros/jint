@@ -57,6 +57,37 @@ public sealed class RemovedFrameScriptTests
             const after = borrowed(() => { heard.push('after'); clearInterval(after); });
             """)).Should().Be("before,after");
 
+    [TestCase("requestIdleCallback")]
+    [TestCase("requestAnimationFrame")]
+    public async Task ACallbackRequestedWithAFunctionOfAnotherWindowBelongsToTheWindowItIsCalledOn(string name)
+        => (await RunAsync($$"""
+            const native = view.{{name}}.bind(window);
+            native(() => heard.push('before'));
+            {{name}}.call(view, () => heard.push('frame'));
+            frame.remove();
+            native(() => heard.push('after'));
+            // They run in order, however long that takes.
+            await new Promise(resolve => {{name}}(resolve));
+            """)).Should().Be("before,after");
+
+    // Each window has handles of its own, so the first one of the page and of the frame are the same number.
+    [Test]
+    public async Task ACancelWithAFunctionOfAnotherWindowReachesTheWindowItIsCalledOn()
+        => (await RunAsync("""
+            const page = requestAnimationFrame(() => heard.push('page'));
+            view.requestAnimationFrame(() => heard.push('frame'));
+            view.cancelAnimationFrame.call(window, page);
+            """)).Should().Be("frame");
+
+    [TestCase("view.postMessage.call(window, 'x', '*')", "page")]
+    [TestCase("postMessage.call(view, 'x', '*')", "frame")]
+    public async Task AMessageGoesToTheWindowThatPostMessageIsCalledOn(string post, string expected)
+        => (await RunAsync($$"""
+            onmessage = () => heard.push('page');
+            view.onmessage = () => heard.push('frame');
+            {{post}};
+            """)).Should().Be(expected);
+
     [Test]
     public async Task AFunctionOfThePageThatIsCalledOnAFrameEndsWithTheFrame(
         [Values("setTimeout", "setInterval")] string name, [Values] bool leaves)
@@ -256,6 +287,7 @@ public sealed class RemovedFrameScriptTests
             requestIdleCallback(() => heard.push('page'));
             frame.remove();
             view.requestIdleCallback(() => heard.push('later'));
+            await new Promise(resolve => requestIdleCallback(resolve));
             """)).Should().Be("page");
 
     [Test]
