@@ -74,6 +74,98 @@ public class SlotOperandLaneTests
         }
     }
 
+    /// <summary>
+    /// A lane reads its operands live, also in a generator and an async function. What stands before a suspension in the
+    /// same statement was finished with the old values, and what stands behind it sees a write made in between. This
+    /// fails when a resume evaluates a finished expression again instead of taking its saved value.
+    /// </summary>
+    [TestCase("[LANES, SUSPEND, LANES]", TestName = "Changed while suspended, array elements")]
+    [TestCase("list(LANES, SUSPEND, LANES)", TestName = "Changed while suspended, arguments")]
+    [TestCase("new List(LANES, SUSPEND, LANES).items", TestName = "Changed while suspended, arguments of new")]
+    [TestCase("Object.values({ LANES, s: SUSPEND, LANES })", TestName = "Changed while suspended, properties")]
+    [TestCase("tag`${LANES}${SUSPEND}${LANES}`", TestName = "Changed while suspended, substitutions")]
+    public void AnOperandThatChangesWhileTheFrameIsSuspendedIsReadOncePerEvaluation(string statement)
+    {
+        string[] lanes = ["a < b", "a >= 5", "a < m.length", "a % 4 === 3", "a & 6", "a ^ b", "a - b", "2 * a", "a + b", "(sink[0] = a * b + m[0][1] * a)"];
+
+        // The names of the properties differ, so that the second half does not overwrite the first
+        var name = 0;
+        string Join() => string.Join(
+            statement.Contains('`') ? "}${" : ", ",
+            lanes.Select(x => statement.Contains("s:") ? $"p{name++}: {x}" : x));
+
+        string Body(string suspend)
+        {
+            var parts = statement.Replace("SUSPEND", suspend).Split(["LANES"], StringSplitOptions.None);
+            return $"let a = 1, b = 3; write = () => {{ a = 7; b = 2; }}; return {parts[0]}{Join()}{parts[1]}{Join()}{parts[2]};";
+        }
+
+        var engine = new Engine();
+        engine.Execute($$"""
+            {{Prelude}}
+            var write, list = (...items) => items, tag = (strings, ...items) => items;
+            class List { constructor(...items) { this.items = items; } }
+            function plain() { {{Body("(write(), 0)")}} }
+            function* generator() { {{Body("(yield)")}} }
+            async function asyncFunction() { {{Body("(await 0)")}} }
+            async function* asyncGenerator() { {{Body("(yield)")}} }
+            async function run() {
+                // A second activation of the same function, suspended at the same place, writes to bindings of its own
+                var out = [];
+                for (var round = 0; round < 3; round++) {
+                    var expected = plain().map(show).join();
+
+                    var g = generator(), other = generator();
+                    g.next(); var writeFirst = write; other.next(); writeFirst();
+                    out.push(g.next(0).value.map(show).join() === expected);
+                    write(); out.push(other.next(0).value.map(show).join() === expected);
+
+                    var p = asyncFunction(); write();
+                    out.push((await p).map(show).join() === expected);
+
+                    var ag = asyncGenerator();
+                    await ag.next(); write();
+                    out.push((await ag.next(0)).value.map(show).join() === expected);
+                }
+                return out.join();
+            }
+            """);
+
+        engine.Evaluate("run()").UnwrapIfPromise(TestBudgets.WedgeCeiling).AsString()
+            .Should().Be(string.Join(",", Enumerable.Repeat("true", 12)));
+    }
+
+#if NET
+    /// <summary>
+    /// The generic path boxes the remainder of <c>a % 2.5</c>, and each product of a sum; the lanes do not.
+    /// </summary>
+    [TestCase("if (a % 2.5 === 9) r = 0;", 0)]
+    [TestCase("r[0] = a * 1.5 + b * 2.5;", 1)]
+    public void TheLanesAreOpenInAFrameThatCanSuspend(string statement, int boxes)
+    {
+        const int Statements = 2000;
+        var body = string.Concat(Enumerable.Repeat(statement, Statements));
+
+        foreach (var function in new[] { "function f() { BODY }", "function f() { for (var _ of (function* () { BODY yield; BODY })()) { } }", "async function f() { BODY await 0; BODY }", "async function f() { for await (var _ of (async function* () { BODY yield; BODY })()) { } }" })
+        {
+            var engine = new Engine();
+            engine.Execute(Prelude + function.Replace("BODY", $"var a = 7.25, b = 3, r = [0]; {body}"));
+            for (var i = 0; i < 3; i++)
+            {
+                engine.Evaluate("f()");
+            }
+
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            engine.Evaluate("f()");
+            var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+            // A box is 24 bytes, and an activation costs up to 14 KB of its own
+            var bodies = function.Split(["BODY"], StringSplitOptions.None).Length - 1;
+            allocated.Should().BeLessThan(bodies * Statements * (boxes * 24 + 12), $"the function is {function}");
+        }
+    }
+#endif
+
     [TestCase("a < b"), TestCase("b > a"), TestCase("a === 7"), TestCase("a % 4 == 3"), TestCase("a - b"), TestCase("b * a"), TestCase("a ^ b"), TestCase("b & a")]
     [TestCase("(sink[0] = a * b + b * 2)"), TestCase("(sink[0] = m[0][0] * b + m[1][1] * a)")]
     public void AGlobalThatBecomesAnAccessorIsCalledOncePerRead(string expression)

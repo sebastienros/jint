@@ -53,6 +53,26 @@ public class SuspensionAtEveryOperandTests
     [TestCase("r = («t(1)», «t(2)», «t(3)»);")]
     [TestCase("r = typeof «t('s')» === 'string' && «t(3)» % 2 === 1 && «t('a')» < 'b';")]
 
+    // Lanes over names and constants, beside operands that suspend and change those names
+    [TestCase("let x = 1, n = 3; r = [x < n, x < 2, «t((x = 5, 1))», x < n, x >= 5, «t((n = 9, 2))», x <= n, n !== 9];")]
+    [TestCase("let x = 1, a = [7, 8]; r = [x < a.length, «t((x = 2, 1))», x < a.length, «t((a = 'xyz', 2))», x < a.length];")]
+    [TestCase("let x = 7; r = [x % 3 === 1, x % 3, «t((x = 8, 1))», x % 3 === 1, x % 3 != 1, «t((x = 10, 2))», x % 3 == 1];")]
+    [TestCase("let x = 6, y = 3; r = [x & y, x | 8, «t((x = 5, 1))», x ^ y, x << 1, «t((y = 1, 2))», x >>> y];")]
+    [TestCase("let x = 6, y = 4; r = [x - y, x * y, «t((x = 9, 1))», x / 2, 2 - x, «t((y = 7, 2))», x % y, x + y];")]
+    [TestCase("let x = 6, y = 4; r = x * y + «t((x = 1, 1))» - (x - y) * «t((y = 2, 3))» + (x | y);")]
+    [TestCase("let x = 1; r = x + 1 + «t((x = 5, 1))» + (x + 1) + «t((x = 7, 2))» + x;")]
+    [TestCase("let x = 1; r = «fn('f', 1)»(x < 10, x + 1, «t((x = 20, 1))», x < 10, x + 1, «t((x = 5, 2))», x % 2 === 1, x & 4);")]
+    [TestCase("let x = 1; r = `${x + 1}${«t((x = 5, 1))»}${x < 2}${«t((x = 8, 2))»}${x & 12}`;")]
+    [TestCase("let x = 1, a = x + 1, b = «t((x = 5, 2))», c = x * b, d = x < «t((a = 9, 3))», e = x < a; r = [a, b, c, d, e];")]
+    [TestCase("let x = 1, y = 2; if (x < y && «t((x = 3, true))» && x > y) r = x % 2 === 1 ? «t((x = 4, 1))» + x * y : 'no'; else r = 'else';")]
+    [TestCase("let x = 1, y = 2; if (x > y) r = 'no'; else if (x % 2 === 1) { «t((x = 2, 1))»; if (x % 2 === 0) r = x ^ y; }")]
+    [TestCase("let x = 0, n = 4; while (x < n) { if (x % 2 === 1) «t((n = 3, 1))»; x = x + 1; r = (r ?? 0) + x * «t(n)»; }")]
+    [TestCase("let x, n = 3; for (x = 0; x < n; x = x + 1) { r = (r ?? 0) + x * n; «t((n = 2, 1))»; r += x - n; }")]
+    [TestCase("let x = 0, n = 5; do { «t((n = n - 1, x))»; x = x + 1; r = x ^ n; } while (x < n);")]
+    [TestCase("let x = 2, y = 3, s = 1; s += x * y + «t((x = 4, 1))»; s -= x - y; s *= «t((y = 2, 5))»; s += x * y; r = s;")]
+    [TestCase("let x = 2, y = 3; const m = [[1, 2], [3, 4]], q = {}; q[«t((x = 5, 'p'))»] = m[0][1] * x + m[1][0] * y - x * y; r = [q.p, «t((y = 7, 1))», q.p = x * y + y * 2, q];")]
+    [TestCase("let x = 2, y = 1; const m = [[1, 2], [3, 4]]; r = [m[x - 1][y] = m[0][y] * x + x * 3, «t((x = 1, m[0][1] = 9))», m[0][0] = m[0][y] * x + m[x][0] * 3, m];")]
+
     // Assignment and update
     [TestCase("r = [«o('a', { p: 1 })».p++, --«o('b', { q: 5 })»[«key('k', 'q')»]];")]
     [TestCase("const q = {}; «o('a', q)».p = «t(1)»; «o('b', q)»[«key('k', 'z')»] = «t(2)»; r = q;")]
