@@ -83,6 +83,101 @@ public sealed class RemovedFrameTests
         heard.Should().Be("formdata,navigate,false,1");
     }
 
+    // Nothing watches the document of a frame that is gone, so the frame inside leaves it without a notice.
+    [TestCase("frame.remove(); document.body.append(nested)")]
+    [TestCase("frame.srcdoc = '<p>two'; document.body.append(nested)")]
+    [TestCase("frame.srcdoc = '<p>two'; frame.contentDocument.body.append(nested)")]
+    [TestCase("frame.remove(); nested.remove(); document.body.append(nested)")]
+    public async Task AFrameThatLeavesADeadDocumentHasANewDocument(string move)
+    {
+        var heard = await RunAsync($$"""
+            const nested = inner.createElement('iframe');
+            inner.body.append(nested);
+            const old = nested.contentDocument;
+            {{move}};
+            const next = nested.contentDocument;
+            next.body.innerHTML = '<form action=/go></form>';
+            next.forms[0].requestSubmit();
+            heard.push(next === old, next.defaultView === nested.contentWindow, old.defaultView);
+            nested.srcdoc = '<script>top.ran = true</script>';
+            heard.push(window.ran);
+            """);
+
+        heard.Should().Be("navigate,false,true,,true");
+    }
+
+    // The fetch of the frame inside belongs to the dead document. The page asks for the document again.
+    [Test]
+    public async Task AFrameThatLeavesADeadDocumentDuringItsFetchLoadsAgain()
+    {
+        var heard = await LoadAsync("outer.remove(); document.body.append(nested); heard.push(nested.contentDocument?.body.textContent)",
+            "<iframe id=outer srcdoc='<iframe src=/slow></iframe>'></iframe>",
+            "nested = outer.contentDocument?.querySelector('iframe')");
+
+        heard.Should().Be("slow,slow,true");
+    }
+
+    [TestCase("frame.remove()")]
+    [TestCase("holder.remove()")]
+    [TestCase("holder.textContent = ''")]
+    [TestCase("host.remove()")]
+    public async Task AFrameIsGoneAtOnceWhileAStyleSheetLoads(string leave)
+    {
+        var heard = await LoadAsync($$"""
+            const inner = frame.contentDocument;
+            inner.body.innerHTML = '<form action=/go></form><div popover></div>';
+            {{leave}};
+            heard.push(frame.contentDocument);
+            inner.forms[0].requestSubmit();
+            try { inner.querySelector('div').showPopover(); heard.push('shown'); } catch (e) { heard.push(e.name); }
+            """,
+            """
+            <div id=host></div>
+            <script>
+                const holder = document.createElement('div'), frame = document.createElement('iframe');
+                (LEAVE === 'host.remove()' ? host.attachShadow({ mode: 'open' }) : document.body).append(holder);
+                holder.append(frame);
+            </script>
+            <link rel=stylesheet href=/slow.css>
+            """.Replace("LEAVE", $"\"{leave}\"", StringComparison.Ordinal));
+
+        heard.Should().Be(",InvalidStateError");
+    }
+
+    /// <summary>Loads a page and runs a script in a timer, in the middle of the parse, as soon as <paramref name="ready"/>.</summary>
+    private static async Task<string?> LoadAsync(string script, string markup, string ready = "true")
+    {
+        await using var fixture = await LoopbackPage.CreateAsync(server => server
+            .Map("/slow", static _ => Slow("text/html"))
+            .Map("/slow.css", static _ => Slow("text/css"))
+            .MapHtml("/page", $$"""
+                <body><script>
+                    const heard = [];
+                    let nested;
+                    navigation.addEventListener('navigate', event => { heard.push('navigate'); event.preventDefault(); });
+                    setTimeout(function look() {
+                        if (!({{ready}})) return setTimeout(look, 0);
+                        {{script}}
+                    }, 0);
+                </script>
+                {{markup}}
+                """));
+        await fixture.Page.NavigateAsync(fixture.Url("/page"));
+        fixture.Page.Errors.Should().BeEmpty();
+        return await fixture.Page.EvaluateAsync<string>(
+            "(nested && heard.push(nested.contentDocument.body.textContent, nested.contentDocument.defaultView === nested.contentWindow), heard.join())");
+    }
+
+    private static LoopbackResponse Slow(string contentType) => new LoopbackResponse
+    {
+        Body = "slow",
+        WriteBodyAsync = static async (stream, token) =>
+        {
+            await Task.Delay(200, token);
+            await stream.WriteAsync("slow"u8.ToArray(), token);
+        },
+    }.With("Content-Type", contentType);
+
     private static async Task<string?> RunAsync(string script)
     {
         await using var fixture = await LoopbackPage.CreateAsync(static server => server
