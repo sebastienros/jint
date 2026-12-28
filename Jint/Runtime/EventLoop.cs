@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 using Jint.Constraints;
@@ -71,7 +72,7 @@ internal enum EventLoopJobKind : byte
 
 /// <summary>
 /// A single queued event-loop entry: either an opaque <see cref="Action"/> continuation or a
-/// promise reaction job carried as its (reaction, argument) pair so that enqueueing a reaction
+/// promise reaction job carried as its (reaction, type, argument) triple so that enqueueing a reaction
 /// does not allocate a closure per job.
 /// </summary>
 internal readonly struct EventLoopJob
@@ -80,6 +81,7 @@ internal readonly struct EventLoopJob
     private readonly JsValue? _argument;
     private readonly MemoryLimitConstraint.OperationState? _memoryState;
     private readonly EventLoopJobKind _kind;
+    private readonly ReactionType _reactionType;
 
     /// <summary>
     /// The <see cref="EventLoop.Generation"/> this job belongs to. A job whose generation is no longer the
@@ -104,14 +106,14 @@ internal readonly struct EventLoopJob
 
     public EventLoopJob(
         PromiseReaction reaction,
-        JsValue argument,
-        int generation,
-        MemoryLimitConstraint.OperationState? memoryState)
+        ReactionType reactionType,
+        JsValue argument)
     {
         _state = reaction;
+        _reactionType = reactionType;
         _argument = argument;
-        _generation = generation;
-        _memoryState = memoryState;
+        _generation = reaction.Registration.Generation;
+        _memoryState = reaction.Registration.MemoryState;
 
         // A promise reaction is a microtask in every specification that has both, so this one is not asked.
         _kind = EventLoopJobKind.Microtask;
@@ -131,13 +133,15 @@ internal readonly struct EventLoopJob
 
     public void Run(Engine engine)
     {
-        if (_state is PromiseReaction reaction)
+        // Tested for the delegate because that type is sealed, which makes the test one comparison. The constructors
+        // allow nothing but the two.
+        if (_state is Action continuation)
         {
-            PromiseOperations.RunReactionJob(engine, reaction, _argument!);
+            continuation();
         }
         else
         {
-            ((Action) _state)();
+            Unsafe.As<PromiseReaction>(_state).Run(engine, _reactionType, _argument!);
         }
     }
 }

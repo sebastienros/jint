@@ -35,6 +35,7 @@ public class AsyncAwaitBenchmark
     private IsolatedScript _promiseAll100;
     private IsolatedScript _thenChain1000;
     private IsolatedScript _microtaskFanout;
+    private IsolatedScript _twoReactionsPerPromise;
     private IsolatedScript _plainCpuLoop;
     private IsolatedScript _asyncCpuLoop;
     private IsolatedScript _returnPromiseFromAsync;
@@ -138,6 +139,22 @@ public class AsyncAwaitBenchmark
             })();
             """));
 
+        // 1,000 pending promises with two .then each: the second registration is the one that needs a list
+        _twoReactionsPerPromise = IsolatedScript.Warm(Engine.PrepareScript("""
+            (function () {
+                function add(x) { return x + 1; }
+                var last;
+                for (var i = 0; i < 1000; i++) {
+                    var settle;
+                    var p = new Promise(function (resolve) { settle = resolve; });
+                    p.then(add);
+                    last = p.then(add);
+                    settle(i);
+                }
+                return last;
+            })();
+            """));
+
         _plainCpuLoop = IsolatedScript.Warm($$"""
             function f() {
                 {{CpuLoopLocals}}
@@ -190,6 +207,9 @@ public class AsyncAwaitBenchmark
 
     [Benchmark]
     public JsValue MicrotaskFanout() => _microtaskFanout.Run();
+
+    [Benchmark]
+    public JsValue TwoReactionsPerPromise() => _twoReactionsPerPromise.Run();
 
     [Benchmark]
     public JsValue PlainCpuLoop() => _plainCpuLoop.Run();
