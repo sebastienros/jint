@@ -4373,55 +4373,7 @@ internal static class TemporalHelpers
     /// </summary>
     private static BigInteger RoundTimeDurationToIncrement(Realm realm, BigInteger d, BigInteger increment, string roundingMode)
     {
-        var quotient = BigInteger.DivRem(d, increment, out var remainder);
-        var isNegative = d < 0;
-
-        BigInteger rounded;
-        switch (roundingMode)
-        {
-            case "ceil":
-                rounded = remainder > 0 ? quotient + 1 : quotient;
-                break;
-            case "floor":
-                rounded = remainder < 0 ? quotient - 1 : quotient;
-                break;
-            case "trunc":
-                rounded = quotient;
-                break;
-            case "expand":
-                rounded = remainder != 0 ? (isNegative ? quotient - 1 : quotient + 1) : quotient;
-                break;
-            case "halfExpand":
-                var halfIncrement = increment / 2;
-                rounded = BigInteger.Abs(remainder) >= halfIncrement ? (isNegative ? quotient - 1 : quotient + 1) : quotient;
-                break;
-            case "halfTrunc":
-                rounded = BigInteger.Abs(remainder) > increment / 2 ? (isNegative ? quotient - 1 : quotient + 1) : quotient;
-                break;
-            case "halfCeil":
-                rounded = remainder >= increment / 2 ? quotient + 1 : quotient;
-                break;
-            case "halfFloor":
-                rounded = remainder > increment / 2 || (remainder == increment / 2 && isNegative) ? quotient + 1 : quotient;
-                break;
-            case "halfEven":
-                var half = increment / 2;
-                if (BigInteger.Abs(remainder) == half)
-                {
-                    rounded = quotient % 2 == 0 ? quotient : (isNegative ? quotient - 1 : quotient + 1);
-                }
-                else
-                {
-                    rounded = BigInteger.Abs(remainder) > half ? (isNegative ? quotient - 1 : quotient + 1) : quotient;
-                }
-
-                break;
-            default:
-                rounded = quotient;
-                break;
-        }
-
-        var result = rounded * increment;
+        var result = RoundBigIntegerToIncrement(d, increment, roundingMode);
         if (BigInteger.Abs(result) > MaxTimeDuration)
         {
             Throw.RangeError(realm, "Time duration out of range");
@@ -4606,7 +4558,7 @@ internal static class TemporalHelpers
         if (nudgeResult.DidExpandCalendarUnit && !string.Equals(smallestUnit, "week", StringComparison.Ordinal))
         {
             var startUnit = LargerOfTwoTemporalUnits(smallestUnit, "day");
-            resultDuration = BubbleRelativeDuration(realm, sign, resultDuration, nudgeResult.NudgedEpochNs, isoDateTime, calendar, largestUnit, startUnit);
+            resultDuration = BubbleRelativeDuration(realm, sign, resultDuration, nudgeResult.NudgedEpochNs, isoDateTime, timeZone, timeZoneProvider, calendar, largestUnit, startUnit);
         }
 
         return resultDuration;
@@ -5378,7 +5330,7 @@ internal static class TemporalHelpers
         }
 
         // Calculate epoch nanoseconds for start and end (spec lines 1625-1640)
-        BigInteger startEpochNs, endEpochNs;
+        BigInteger startEpochNs;
 
         // Only skip CalendarDateAdd if the entire startDuration is zero
         if (startDuration.Years == 0 && startDuration.Months == 0 && startDuration.Weeks == 0 && startDuration.Days == 0)
@@ -5388,31 +5340,28 @@ internal static class TemporalHelpers
         else
         {
             var start = CalendarDateAdd(realm, calendar, isoDateTime.Date, startDuration, "constrain");
-            var startDateTime = new IsoDateTime(start, isoDateTime.Time);
-
-            if (timeZone != null)
-            {
-                startEpochNs = GetEpochNanosecondsFor(realm, (timeZoneProvider ?? throw new InvalidOperationException()), timeZone, startDateTime, "compatible");
-            }
-            else
-            {
-                startEpochNs = GetUTCEpochNanoseconds(startDateTime);
-            }
+            startEpochNs = GetRelativeEpochNanoseconds(realm, timeZoneProvider, timeZone, new IsoDateTime(start, isoDateTime.Time));
         }
 
         var end = CalendarDateAdd(realm, calendar, isoDateTime.Date, endDuration, "constrain");
-        var endDateTime = new IsoDateTime(end, isoDateTime.Time);
-
-        if (timeZone != null)
-        {
-            endEpochNs = GetEpochNanosecondsFor(realm, (timeZoneProvider ?? throw new InvalidOperationException()), timeZone, endDateTime, "compatible");
-        }
-        else
-        {
-            endEpochNs = GetUTCEpochNanoseconds(endDateTime);
-        }
+        var endEpochNs = GetRelativeEpochNanoseconds(realm, timeZoneProvider, timeZone, new IsoDateTime(end, isoDateTime.Time));
 
         return new NudgeWindowResult(r1, r2, startEpochNs, endEpochNs, startDuration, endDuration);
+    }
+
+    /// <summary>
+    /// The instant of a bound that a relative duration is rounded to, in the time zone the duration is relative to, or in UTC when
+    /// there is none: https://tc39.es/proposal-temporal/#sec-temporal-nudgetocalendarunit and
+    /// https://tc39.es/proposal-temporal/#sec-temporal-bubblerelativeduration
+    /// </summary>
+    private static BigInteger GetRelativeEpochNanoseconds(Realm realm, ITimeZoneProvider? timeZoneProvider, string? timeZone, IsoDateTime isoDateTime)
+    {
+        if (timeZone is null)
+        {
+            return GetUTCEpochNanoseconds(isoDateTime);
+        }
+
+        return GetEpochNanosecondsFor(realm, timeZoneProvider ?? throw new InvalidOperationException(), timeZone, isoDateTime, "compatible");
     }
 
     /// <summary>
@@ -5640,7 +5589,6 @@ internal static class TemporalHelpers
     /// <summary>
     /// BubbleRelativeDuration ( sign, duration, nudgedEpochNs, isoDateTime, timeZone, calendar, largestUnit, smallestUnit )
     /// https://tc39.es/proposal-temporal/#sec-temporal-bubblerelativeduration
-    /// Simplified version for PlainDate (no timezone).
     /// </summary>
     private static DurationRecord BubbleRelativeDuration(
         Realm realm,
@@ -5648,6 +5596,8 @@ internal static class TemporalHelpers
         DurationRecord duration,
         BigInteger nudgedEpochNs,
         IsoDateTime isoDateTime,
+        string? timeZone,
+        ITimeZoneProvider? timeZoneProvider,
         string calendar,
         string largestUnit,
         string smallestUnit)
@@ -5693,8 +5643,7 @@ internal static class TemporalHelpers
 
                 // Step 5.1.4-7: Calculate epoch for this duration
                 var end = CalendarDateAdd(realm, calendar, isoDateTime.Date, endDuration, "constrain");
-                var endDateTime = new IsoDateTime(end, isoDateTime.Time);
-                var endEpochNs = GetUTCEpochNanoseconds(endDateTime);
+                var endEpochNs = GetRelativeEpochNanoseconds(realm, timeZoneProvider, timeZone, new IsoDateTime(end, isoDateTime.Time));
 
                 // Step 5.1.8: Check if we've gone beyond nudgedEpochNs
                 var beyondEnd = nudgedEpochNs - endEpochNs;
