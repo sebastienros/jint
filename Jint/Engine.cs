@@ -3732,6 +3732,18 @@ public sealed partial class Engine : IDisposable
     /// </summary>
     internal Exception? _exceptionLeftToHost;
 
+    /// <summary>
+    /// Remembers <see cref="_exceptionLeftToHost"/> until the outermost call ends (<see cref="ExitHostCall"/>). When the host
+    /// reads a member by itself, there is no such call: nothing would forget the exception, and nobody further out asks again.
+    /// </summary>
+    internal void LeaveToHost(Exception exception)
+    {
+        if (_ownerDepth > 0 || _hostReentryThreadId != 0)
+        {
+            _exceptionLeftToHost = exception;
+        }
+    }
+
     /// <summary>How many <see cref="Interruption">interruptions</see> there have been.</summary>
     internal int _interruptionCount;
 

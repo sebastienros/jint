@@ -441,7 +441,7 @@ internal static class Throw
     {
         if (ModuleLoadCompletion.MustPropagate(clrException))
         {
-            engine._exceptionLeftToHost = clrException;
+            engine.LeaveToHost(clrException);
             ExceptionDispatchInfo.Capture(clrException).Throw();
         }
 
@@ -598,7 +598,7 @@ internal static class Throw
                 FromClrException(engine, exception);
             }
 
-            engine._exceptionLeftToHost = exception;
+            engine.LeaveToHost(exception);
         }
 
         ExceptionDispatchInfo.Capture(exception).Throw();

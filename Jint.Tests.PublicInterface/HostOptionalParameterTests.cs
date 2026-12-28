@@ -37,6 +37,24 @@ public class HostOptionalParameterTests
         new Host().Greet("world").Should().Be("Hello, world");
     }
 
+    /// <summary>Either constructor can make the object, and the call says nothing about them, so the first one does.</summary>
+    [Test]
+    public void AnObjectBecomesAClassWithTwoConstructorsOfOnlyOptionalParameters()
+    {
+        var engine = new Engine();
+        engine.SetValue("size", new Func<Settings, int>(static x => x.Size));
+
+        engine.Evaluate("size({ Size: 3 })").AsNumber().Should().Be(3);
+    }
+
+    public sealed class Settings
+    {
+        public Settings(string? _ = null) { }
+        public Settings(Uri? _ = null) { }
+
+        public int Size { get; set; }
+    }
+
     [Test]
     public void ElidedNumericDefaultsAreSupplied()
     {

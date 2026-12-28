@@ -3,6 +3,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using Jint.Native;
+using Jint.Native.Object;
 using Jint.Runtime;
 using Jint.Runtime.Interop;
 
@@ -388,6 +389,61 @@ public class HostClrExceptionTests
 
         Invoking(() => engine.Execute(Script)).Should().Throw<Exception>().Which.Should().BeSameAs(failure);
         asked.Should().Equal(failure, failure);
+    }
+
+    /// <summary>The host reads the member itself, so there is no call of the engine that could end.</summary>
+    [Test]
+    public void TheHandlerIsAskedEachTimeTheHostReadsAMember()
+    {
+        var asked = 0;
+        var (engine, host, failure) = EngineWithUnreadableHost(() =>
+        {
+            asked++;
+            return false;
+        });
+
+        Caught.Exception(() => host.Get("Value")).Should().BeSameAs(failure);
+        asked.Should().Be(1);
+
+        Caught.Exception(() => host.Get("Value")).Should().BeSameAs(failure);
+        asked.Should().Be(2);
+
+        Caught.Exception(() => engine.Evaluate("host.Value;")).Should().BeSameAs(failure);
+        asked.Should().Be(3);
+    }
+
+    /// <summary>
+    /// A function of the host that takes a callback lends the engine to it, so nobody owns the engine while it reads the member.
+    /// The call of the script goes on all the same.
+    /// </summary>
+    [Test]
+    public void TheHandlerIsAskedOnceWhenAFunctionWithACallbackReadsAMember()
+    {
+        var asked = 0;
+        var (engine, host, failure) = EngineWithUnreadableHost(() => ++asked > 1);
+        engine.SetValue("read", new Action<Action>(x =>
+        {
+            x();
+            host.Get("Value");
+        }));
+
+        Caught.Exception(() => engine.Execute("var caught; try { read(() => { }); } catch (e) { caught = e; }")).Should().BeSameAs(failure);
+
+        asked.Should().Be(1);
+        engine.GetValue("caught").IsUndefined().Should().BeTrue();
+    }
+
+    private static (Engine Engine, ObjectInstance Host, Exception Failure) EngineWithUnreadableHost(Func<bool> scriptMayCatch)
+    {
+        var failure = new HostFailure("host blew up");
+        var engine = new Engine(options => options.Interop.ExceptionHandler = _ => scriptMayCatch());
+        engine.SetValue("host", new Unreadable(failure));
+        return (engine, engine.GetValue("host").AsObject(), failure);
+    }
+
+    public sealed class Unreadable(Exception failure)
+    {
+        public int Value => throw failure;
     }
 
     /// <summary>What a function of the host throws instead is another exception, so the handler decides about it too.</summary>
