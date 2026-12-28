@@ -3051,6 +3051,11 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
     }
 
     /// <summary>
+    /// https://tc39.es/ecma262/#sec-set-immutable-prototype
+    /// </summary>
+    internal bool SetImmutablePrototype(JsValue value) => SameValue(value, GetPrototypeOf() ?? Null);
+
+    /// <summary>
     /// https://tc39.es/ecma262/#sec-createmethodproperty
     /// </summary>
     internal virtual bool CreateMethodProperty(JsValue p, JsValue v)

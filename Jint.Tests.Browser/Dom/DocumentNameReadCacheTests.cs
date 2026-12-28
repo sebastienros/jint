@@ -114,6 +114,10 @@ public sealed class DocumentNameReadCacheTests
         "div.id = 'late';", "div", TestName = "A window in the chain names an element")]
     [TestCase("<div id=late></div>", "const div = document.getElementById('late'); const target = Object.create(window);", "late",
         "div.remove();", "undefined", TestName = "A window in the chain names an element no longer")]
+    [TestCase("<div id=d></div>", Div + "const target = window;", "late",
+        "div.id = 'late';", "div", TestName = "The window names an element")]
+    [TestCase("<div id=late></div>", "const div = document.getElementById('late'); const target = Object.getPrototypeOf(Window.prototype);", "late",
+        "div.remove();", "undefined", TestName = "The named properties object names an element no longer")]
     public async Task AWarmedReadSeesTheChange(string html, string setup, string name, string change, string expected)
     {
         await using var browser = new Browser();
@@ -163,6 +167,34 @@ public sealed class DocumentNameReadCacheTests
                 return seen.join(',');
             })()
             """)).Should().Be("true,true,true,TypeError,true");
+    }
+
+    /// <summary>
+    /// An id moves from one element to another without a write that the engine sees, so a site that reads it as a member of
+    /// the window asks each time. https://html.spec.whatwg.org/multipage/nav-history-apis.html#named-access-on-the-window-object
+    /// </summary>
+    [Test]
+    public async Task AWarmedReadOfANameOfTheWindowFollowsTheIdToAnotherElement()
+    {
+        await using var browser = new Browser();
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync("<!doctype html><div id=a class=first></div><div id=b class=second></div>");
+
+        (await page.EvaluateAsync<string>("""
+            (() => {
+                const first = document.getElementById('a'), second = document.getElementById('b');
+                const read = () => window.a;
+                const seen = [];
+                const warm = () => { for (let n = 0; n < 4; n++) seen.push(read()?.className ?? 'none'); };
+                warm();
+                first.remove();
+                warm();
+                second.id = 'a';
+                warm();
+                return seen.join(' ');
+            })()
+            """)).Should().Be("first first first first none none none none second second second second");
+        page.Errors.Should().BeEmpty();
     }
 
     /// <summary>
@@ -279,6 +311,9 @@ public sealed class DocumentNameReadCacheTests
             // moves the version instead, and one that is there is never cached.
             "Jint.Browser.Dom.Collections.DomIndexedNodeObject",
             // Overrides Get, so the engine derives Exotic and caches nothing.
-            "Jint.Browser.Runtime.CrossPageObject");
+            "Jint.Browser.Runtime.CrossPageObject",
+            // Overrides TryGetOwnPropertyValue and not Get, so the engine derives Ordinary with OwnValueHook: it is asked on
+            // every read, and every cached prototype chain leaves it out.
+            "Jint.Browser.Runtime.WindowNamedProperties");
     }
 }
