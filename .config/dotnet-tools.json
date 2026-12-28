@@ -3,7 +3,7 @@
   "isRoot": true,
   "tools": {
     "douze": {
-      "version": "1.0.0-preview.119",
+      "version": "0.7.0",
       "commands": [
         "douze"
       ],
