@@ -1131,7 +1131,12 @@ public sealed partial class Engine : IDisposable
         if (--_ownerDepth == 0)
         {
             _ownerToken = null;
-            EndInterruptions(since: 0);
+            if (_hostReentryThreadId == 0)
+            {
+                // Otherwise this is a callback of a host function, whose caller goes on (SuspendHostCallForCallbacks).
+                EndInterruptions(since: 0);
+            }
+
             Volatile.Write(ref _ownerThreadId, 0);
             Volatile.Read(ref _ownershipReleased)?.Set();
         }

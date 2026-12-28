@@ -22,6 +22,7 @@ public class HostInterruptionOrderTests
         engine.SetValue("record", new Action<string>(_log.Add));
         engine.SetValue("evaluate", new Action<string>(script => engine.Execute(script)));
         engine.SetValue("processTasks", new Action(engine.Tasks.ProcessTasks));
+        engine.SetValue("run", new Action<Action>(static callback => callback()));
         engine.SetValue("attempt", new Action<JsValue>(function => Caught.Exception(() => engine.Invoke(function))));
         engine.SetValue("evaluateAfter", new Action<JsValue>(function =>
         {
@@ -53,6 +54,9 @@ public class HostInterruptionOrderTests
 
     [TestCase("for (const x of iterator(() => evaluate('0'))) hit();")]
     [TestCase("for (const x of iterator(() => processTasks())) hit();")]
+    [TestCase("for (const x of iterator(() => evaluate('0'))) run(hit);")]
+    [TestCase("for (const x of iterator(() => evaluate('0'))) run(() => run(hit));")]
+    [TestCase("evaluateAfter(() => run(hit));")]
     [TestCase("evaluateAfter(hit);")]
     [TestCase("for (const x of iterator(() => { })) evaluateAfter(hit);")]
     public void AReactionWaitsForTheEndOfTheInterruptedCall(string script)
