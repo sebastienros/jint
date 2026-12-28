@@ -1,5 +1,6 @@
 #nullable enable
 
+using System.Text.RegularExpressions;
 using Jint.Native;
 using Jint.Native.RegExp;
 
@@ -253,6 +254,50 @@ public class RegExpSplitFastPathTests
     public void OnlyThePlainRegExpOfTheRunningRealmTakesTheDirectPath(string script, string expected)
     {
         Evaluate(script).Should().Be(expected);
+    }
+
+    // 19. The splitter is whatever the species constructor returned: its lastIndex is set before each exec and is the end of
+    // the match afterwards, so a splitter that is not sticky finds a match ahead and leaves lastIndex where it was set
+    // (sebastienros/jint#5191).
+    [TestCase("""
+        (() => { class Separator extends RegExp {
+            static get [Symbol.species]() { return function (p, f) { return new RegExp(p, f.replace('y', '')); }; } }
+          return JSON.stringify('a1b2c'.split(new Separator('[0-9]'))); })()
+        """, """["a","1","b","2","c"]""")]
+    [TestCase("""splitWith(/\d/, 'a1b2c')""", """[["a","1","b","2","c"],4]""")]
+    [TestCase("""splitWith(/(\d)/, 'a1b2c')""", """[["a","1","1","1","b","1","2","1","c"],4]""")]
+    [TestCase("""splitWith(/x/, '')""", """[[""],0]""")]
+    [TestCase("""splitWith(/(?:)/, '')""", "[[],0]")]
+    // g moves lastIndex as y does, and still finds a match ahead
+    [TestCase("""splitWith(/\d/g, 'a1b2c')""", """[["","","c"],0]""")]
+    // the lastIndex of a sticky splitter is visible to a script that kept it
+    [TestCase("""splitWith(/\d/y, 'a1')""", """[["a",""],2]""")]
+    [TestCase("""splitWith(/\d/y, 'a1b2c', 1)""", """[["a"],2]""")]
+    [TestCase("""splitWith(/\d/y, 'a1b2c')""", """[["a","b","c"],0]""")]
+    [TestCase("""(() => { try { return splitWith(Object.freeze(/\d/y), 'a1b2c'); } catch (e) { return e.constructor.name; } })()""", "TypeError")]
+    public void TheSplitterOfTheSpeciesConstructorIsMatchedAtEachPosition(string script, string expected)
+    {
+        Evaluate("""
+            function splitWith(splitter, subject, limit) {
+              const re = /ignored/;
+              re.constructor = { [Symbol.species]: function () { return splitter; } };
+              return JSON.stringify([subject.split(re, limit), splitter.lastIndex]);
+            }
+
+            """ + script).Should().Be(expected);
+    }
+
+    [Test]
+    public void ASplitterTheHostMadeFromARegexIsMatchedAtEachPositionToo()
+    {
+        var engine = new Engine();
+        engine.SetValue("splitter", new Regex("[0-9]"));
+
+        engine.Evaluate("""
+            const re = /ignored/;
+            re.constructor = { [Symbol.species]: function () { return splitter; } };
+            JSON.stringify('a1b2c'.split(re));
+            """).AsString().Should().Be("""["a","1","b","2","c"]""");
     }
 
     // Script that runs between the steps: the string and the limit are coerced around the species lookup, the flags

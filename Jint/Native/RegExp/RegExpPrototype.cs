@@ -1223,87 +1223,12 @@ internal sealed partial class RegExpPrototype : Prototype
             return a;
         }
 
-        if (splitter is JsRegExp { HasDefaultRegExpExec: true, UsesDotNetEngine: false } fused)
+        // Step 19 asks the splitter for a sticky match at each position. The splitter that %RegExp% built in step 10 is sticky
+        // and nothing else holds it, so a search for the next match finds the same pieces. A species constructor of a script
+        // can return any RegExp: one that is not sticky, or one whose lastIndex the script reads later.
+        if (c is RegExpConstructor && splitter is JsRegExp { HasDefaultRegExpExec: true } fused)
         {
             return SplitWithEngineMatcher(fused, s, unicodeMatching, lim);
-        }
-
-        if (!unicodeMatching && splitter is JsRegExp R && R.HasDefaultRegExpExec && R.UsesDotNetEngine)
-        {
-            // we can take faster path
-
-            if (string.Equals(R.Source, JsRegExp.regExpForMatchingAllCharacters, StringComparison.Ordinal))
-            {
-                // if empty string, just a string split
-                return StringPrototype.SplitWithStringSeparator(_engine, _realm, "", s, (uint) System.Math.Min(s.Length, lim));
-            }
-
-            // the result is a plain array per spec (no species for the result), so segments
-            // accumulate in a pooled buffer and materialize at exact size
-            var builder = new JsValueListBuilder(16);
-            try
-            {
-                int lastIndex = 0;
-                var matchCount = 0;
-
-#if NET8_0_OR_GREATER
-                // Kept in its own method: inlining it here grew RegExp.prototype.split enough to cost
-                // the capture-carrying path ~5% (measured), even though that path never enters it.
-                if (GetRegexGroupCount(R) == 1)
-                {
-                    return SplitWithoutCaptures(R, s, lim, ref builder);
-                }
-#endif
-
-                for (var match = R.HostRegex!.Match(s, 0); match.Success; match = match.NextMatch())
-                {
-                    _engine.CheckAmortizedConstraintsAfterNativeStep();
-                    if (++matchCount % ConstraintCheckInterval == 0)
-                    {
-                        _engine.Constraints.Check();
-                    }
-
-                    if (match.Length == 0 && (match.Index == 0 || match.Index == s.Length || match.Index == lastIndex))
-                    {
-                        continue;
-                    }
-
-                    builder.Add(s.Substring(lastIndex, match.Index - lastIndex));
-
-                    if (builder.Length >= lim)
-                    {
-                        return _realm.Intrinsics.Array.ConstructFromBuilder(ref builder);
-                    }
-
-                    lastIndex = match.Index + match.Length;
-                    var actualGroupCount = GetActualRegexGroupCount(R, match);
-                    for (int i = 1; i < actualGroupCount; i++)
-                    {
-                        var group = match.Groups[i];
-                        var item = Undefined;
-                        if (group.Captures.Count > 0)
-                        {
-                            item = match.Groups[i].Value;
-                        }
-
-                        builder.Add(item);
-
-                        if (builder.Length >= lim)
-                        {
-                            return _realm.Intrinsics.Array.ConstructFromBuilder(ref builder);
-                        }
-                    }
-                }
-
-                // Add the last part of the split
-                builder.Add(s.Substring(lastIndex));
-
-                return _realm.Intrinsics.Array.ConstructFromBuilder(ref builder);
-            }
-            finally
-            {
-                builder.Dispose();
-            }
         }
 
         return SplitSlow(s, splitter, unicodeMatching, lim);
@@ -1311,7 +1236,8 @@ internal sealed partial class RegExpPrototype : Prototype
 
     /// <summary>
     /// Steps 16-22 of https://tc39.es/ecma262/#sec-regexp.prototype-%symbol.split% for a non-empty subject once the
-    /// splitter is known to be a script RegExp using the built-in <c>exec</c>.
+    /// splitter is known to use the built-in <c>exec</c> and to be one that %RegExp% built for this call, or the receiver
+    /// standing in for it (<see cref="SplitOnOwnMatcher"/>).
     /// </summary>
     private JsValue SplitWithEngineMatcher(JsRegExp splitter, string s, bool unicodeMatching, long lim)
     {
@@ -1453,49 +1379,6 @@ internal sealed partial class RegExpPrototype : Prototype
         return ReferenceEquals(active, rx.ConversionOptions)
                || Engine.RegexConversionOptions.ResolveTimeout(active, _engine) == GetCustomEngineTimeout(rx);
     }
-
-#if NET8_0_OR_GREATER
-    /// <summary>
-    /// Splits on a pattern that has no capture groups, which makes the caller's group loop dead code
-    /// and leaves nothing in the scan needing a <see cref="Match"/> — only each match's index and
-    /// length. <see cref="Regex.EnumerateMatches(ReadOnlySpan{char})"/> hands those back as a struct,
-    /// so a split matching n times no longer allocates n (Match + Int32[] + Int32[][]) triples: .NET
-    /// reuses its cached runmatch only when a scan FAILS, so on the Match/NextMatch path every
-    /// successful match allocates a fresh one.
-    /// </summary>
-    private JsValue SplitWithoutCaptures(JsRegExp r, string s, long lim, ref JsValueListBuilder builder)
-    {
-        var lastIndex = 0;
-        var matchCount = 0;
-
-        foreach (var match in r.HostRegex!.EnumerateMatches(s))
-        {
-            _engine.CheckAmortizedConstraintsAfterNativeStep();
-            if (++matchCount % ConstraintCheckInterval == 0)
-            {
-                _engine.Constraints.Check();
-            }
-
-            if (match.Length == 0 && (match.Index == 0 || match.Index == s.Length || match.Index == lastIndex))
-            {
-                continue;
-            }
-
-            builder.Add(s.Substring(lastIndex, match.Index - lastIndex));
-
-            if (builder.Length >= lim)
-            {
-                return _realm.Intrinsics.Array.ConstructFromBuilder(ref builder);
-            }
-
-            lastIndex = match.Index + match.Length;
-        }
-
-        // Add the last part of the split
-        builder.Add(s.Substring(lastIndex));
-        return _realm.Intrinsics.Array.ConstructFromBuilder(ref builder);
-    }
-#endif
 
     /// <summary>
     /// Steps 19-25 of https://tc39.es/ecma262/#sec-regexp.prototype-%symbol.split% on the ECMAScript matcher. The
@@ -2973,12 +2856,6 @@ internal sealed partial class RegExpPrototype : Prototype
     // The helpers below describe a host-supplied Regex (the only kind that reaches the .NET lanes), whose groups
     // are described by the Regex itself.
     private static int GetActualRegexGroupCount(JsRegExp rei, Match match) => match.Groups.Count;
-
-    /// <summary>
-    /// The group count of a .NET-engine regex, without needing a <see cref="Match"/> to ask. A result
-    /// of 1 means group 0 (the whole match) only, i.e. the pattern has no capture groups.
-    /// </summary>
-    private static int GetRegexGroupCount(JsRegExp rei) => rei.HostRegex!.GetGroupNumbers().Length;
 
     private static string? GetRegexGroupName(JsRegExp rei, int index)
     {
