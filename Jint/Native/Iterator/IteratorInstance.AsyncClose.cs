@@ -8,7 +8,7 @@ namespace Jint.Native.Iterator;
 /// https://tc39.es/ecma262/#sec-asynciteratorclose, the parts every caller shares: steps 5 to 8, which decide what the
 /// close raises once what <c>return</c> answered has settled (<see cref="AsyncIteratorCloseError"/>), and the whole
 /// operation for a built-in, which has no frame to suspend and awaits through a promise reaction instead
-/// (<see cref="AsyncIteratorClose(CompletionType, Action{JsValue})"/>). Steps 3 to 4.c are
+/// (<see cref="AsyncIteratorClose(CompletionType, Action{JsValue}, IPromiseWaiter)"/>). Steps 3 to 4.c are
 /// <see cref="TryStartAsyncClose(out JsValue)"/>, and the native release once the answer settles is
 /// <see cref="CloseNativeStateAfterReturn"/>.
 /// </summary>
@@ -66,7 +66,10 @@ internal abstract partial class IteratorInstance
     /// completion whenever one leaves the close (<see cref="CloseNativeStateAfterReturn"/>).
     /// </para>
     /// </summary>
-    internal void AsyncIteratorClose(CompletionType completion, Action<JsValue?> onClosed)
+    /// <param name="completion">The type of the completion that closes the iterator.</param>
+    /// <param name="onClosed">Gets what the close raises.</param>
+    /// <param name="waiter">What <paramref name="onClosed"/> settles in the end.</param>
+    internal void AsyncIteratorClose(CompletionType completion, Action<JsValue?> onClosed, IPromiseWaiter? waiter)
     {
         var engine = _engine;
         var realm = engine.Realm;
@@ -115,7 +118,7 @@ internal abstract partial class IteratorInstance
             return;
         }
 
-        PromiseOperations.PerformPromiseThen(engine, promise, new AsyncCloseContinuation(this, completion, realm, onClosed));
+        PromiseOperations.PerformPromiseThen(engine, promise, new AsyncCloseContinuation(this, completion, realm, onClosed, waiter));
     }
 
     /// <summary>
@@ -182,7 +185,7 @@ internal abstract partial class IteratorInstance
     }
 
     /// <summary>
-    /// <see cref="AsyncIteratorClose(CompletionType, Action{JsValue})"/> for a caller that answers with
+    /// <see cref="AsyncIteratorClose(CompletionType, Action{JsValue}, IPromiseWaiter)"/> for a caller that answers with
     /// <paramref name="capability"/>: rejected with the error the close raises, and otherwise settled with
     /// <paramref name="value"/>, rejected for a throw completion (the error it carries) and resolved for any other.
     /// </summary>
@@ -202,11 +205,11 @@ internal abstract partial class IteratorInstance
             {
                 capability.Resolve(value);
             }
-        });
+        }, capability);
     }
 
     /// <summary>
-    /// The reaction to the Await of <see cref="AsyncIteratorClose(CompletionType, Action{JsValue})"/>: releases the native
+    /// The reaction to the Await of <see cref="AsyncIteratorClose(CompletionType, Action{JsValue}, IPromiseWaiter)"/>: releases the native
     /// state now that the answer has settled, then takes steps 5 to 8. It runs in the realm that was running when the
     /// close started: the <c>TypeError</c> of step 7 belongs to it, and so does what the caller creates once the close is
     /// over. A host's <c>Dispose</c> can throw out of the release only when no throw is leaving the close, and its
@@ -220,13 +223,20 @@ internal abstract partial class IteratorInstance
         private readonly CompletionType _completion;
         private readonly Realm _realm;
         private readonly Action<JsValue?> _onClosed;
+        private readonly IPromiseWaiter? _waiter;
 
-        public AsyncCloseContinuation(IteratorInstance record, CompletionType completion, Realm realm, Action<JsValue?> onClosed)
+        public AsyncCloseContinuation(
+            IteratorInstance record,
+            CompletionType completion,
+            Realm realm,
+            Action<JsValue?> onClosed,
+            IPromiseWaiter? waiter)
         {
             _record = record;
             _completion = completion;
             _realm = realm;
             _onClosed = onClosed;
+            _waiter = waiter;
         }
 
         public void Invoke(Engine engine, JsValue value, ReactionType type)
@@ -249,5 +259,7 @@ internal abstract partial class IteratorInstance
 
             _onClosed(error);
         }
+
+        public void AddWaiting(List<JsPromise> waiting) => _waiter?.AddWaiting(waiting);
     }
 }

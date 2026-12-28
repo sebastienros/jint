@@ -73,9 +73,10 @@ public sealed class ShadowRealm : ObjectInstance
     public JsValue ImportValue(string specifier, string exportName)
     {
         using var ownership = _engine.EnterHostCall();
+        var interruptionsOnEntry = _engine._interruptionCount;
         var callerRealm = _engine.Realm;
         var value = ShadowRealmImportValue(specifier, exportName, callerRealm);
-        _engine.RunAvailableContinuations();
+        _engine.RunAvailableContinuationsSince(interruptionsOnEntry);
         return value;
     }
 
