@@ -1,0 +1,4 @@
+page: language
+kind: fix
+title: "The end of an iterator counts only for the consumer that reached it"
+refs: [5234]
