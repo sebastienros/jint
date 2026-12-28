@@ -41,8 +41,8 @@ public sealed class ScriptFunction : Function, IConstructor
     // Interpreted via State.IsDirectRecursive: a FunctionEnvironment (the next call reuses it directly)
     // for ordinary functions, or a RecursiveEnvPool for direct-recursive ones. Held per function instance
     // (thus per engine) rather than on the shared JintFunctionDefinition.State so a prepared script reused
-    // across engines never pins an engine via a cached environment (issue #2560). Cleared slot arrays hold
-    // no engine references and stay shared on State._cachedSlots.
+    // across engines never pins an engine via a cached environment (issue #2560). The cleared slot array is
+    // parked on the definition (JintFunctionDefinition._parkedSlots), which all instances of it share.
     internal object? _envReuse;
 
     // [[PrivateMethods]] and [[Fields]] of a class constructor, both lists even when empty; an ordinary function has
@@ -423,16 +423,18 @@ public sealed class ScriptFunction : Function, IConstructor
         }
         else
         {
-            // Cache the slot array on the shared State: cleared, it holds no engine references,
-            // so any instance sharing this State (also in another engine) can reuse it.
+            // Park the slot array on the definition: cleared, it keeps nothing of this call alive, and any
+            // instance of the definition can take it. The parked environment does without, so a closure that
+            // resolves through it finds no names there.
+            var definition = _functionDefinition!;
             if (funcEnv._slots is { } slots)
             {
                 System.Array.Clear(slots, 0, slots.Length);
-                Interlocked.Exchange(ref state._cachedSlots, slots);
+                definition._parkedSlots = slots;
                 funcEnv._slots = null;
             }
 
-            if (_functionDefinition!.IsDynamic)
+            if (definition.IsDynamic)
             {
                 // Function-constructor instances are one-shot (a fresh ScriptFunction per
                 // `new Function(...)`), so an instance-level cache never warms. Park the env
