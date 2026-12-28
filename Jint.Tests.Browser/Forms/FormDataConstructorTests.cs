@@ -15,6 +15,41 @@ public sealed class FormDataConstructorTests
             "new FormData(document.querySelector('form')).get('query')")).Should().Be("hello");
     }
 
+    // Each window has a constructor of its own, and all of them take a form, also one of another window.
+    [TestCase("new view.FormData(view.document.forms[0])", "view", "1")]
+    [TestCase("view.eval('new FormData(document.forms[0])')", "view", "1")]
+    [TestCase("new view.FormData(document.forms[0])", "view", "2")]
+    [TestCase("new FormData(view.document.forms[0])", "window", "1")]
+    public async Task TheConstructorOfAFrameReadsAForm(string create, string owner, string value)
+    {
+        await using var fixture = await LoopbackPage.CreateAsync();
+        await fixture.Page.SetContentAsync("<iframe srcdoc='<form><input name=a value=1></form>'></iframe><form><input name=a value=2></form>");
+
+        (await fixture.Page.EvaluateAsync<string>($$"""
+            (() => {
+                const view = document.querySelector('iframe').contentWindow, data = {{create}};
+                return [data instanceof {{owner}}.FormData, data.get('a')].join();
+            })()
+            """)).Should().Be("true," + value);
+        fixture.Page.Errors.Should().BeEmpty();
+    }
+
+    [TestCase("new view.FormData(document.body)", "TypeError")]
+    [TestCase("new view.FormData(view.document.forms[0], document.body)", "TypeError")]
+    [TestCase("new view.FormData(view.document.forms[0], document.querySelector('button'))", "DOMException")]
+    public async Task TheConstructorOfAFrameThrowsAnErrorOfTheFrame(string create, string error)
+    {
+        await using var fixture = await LoopbackPage.CreateAsync();
+        await fixture.Page.SetContentAsync("<iframe srcdoc='<form></form>'></iframe><form><button></button></form>");
+
+        (await fixture.Page.EvaluateAsync<bool>($$"""
+            (() => {
+                const view = document.querySelector('iframe').contentWindow;
+                try { {{create}}; } catch (e) { return e instanceof view.{{error}}; }
+            })()
+            """)).Should().BeTrue();
+    }
+
     [Test]
     public async Task UsesSuccessfulControlsAndAssociatedControlsInTreeOrder()
     {

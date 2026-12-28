@@ -343,10 +343,8 @@ internal sealed class DomRealm
             AssociateContext(context);
         }
         RecordNodeCreationRealm(document, this);
-        if (!associated)
-        {
-            RecordSubtree(document);
-        }
+        // The document belongs to this realm from here on, so the realm names it before the walk below: a limit can stop
+        // the walk, and a node that it did not reach has the realm of its document.
         if (associatedGlobal)
         {
             if (Document is null)
@@ -354,6 +352,10 @@ internal sealed class DomRealm
                 CreationUrl = DomDocumentState.Of(document).Url;
             }
             Document = document;
+        }
+        if (!associated)
+        {
+            RecordSubtree(document);
         }
     }
 
