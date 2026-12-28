@@ -11,8 +11,8 @@ namespace Jint.WebApi.Streams;
 /// </summary>
 /// <remarks>
 /// A tee is not work of the evaluation cycle that made it. Both branches and the original can outlive the cycle, and the tee
-/// then goes on for whoever reads the branches. Only a chunk that was on its way to them ends it, see
-/// <see cref="EndWithCycle"/>.
+/// then goes on for whoever reads the branches. It ends with its original, or when a chunk was on its way to the branches,
+/// see <see cref="EndWithCycle"/>.
 /// </remarks>
 internal abstract class StreamTee : IStreamLockHolder
 {
@@ -30,7 +30,6 @@ internal abstract class StreamTee : IStreamLockHolder
 
     private JsValue _reason1 = JsValue.Undefined;
     private JsValue _reason2 = JsValue.Undefined;
-    private int _generation;
 
     private protected StreamTee(JsReadableStream stream)
     {
@@ -57,7 +56,6 @@ internal abstract class StreamTee : IStreamLockHolder
     /// </summary>
     private protected void ForwardReaderError(JsReadableStreamReader thisReader)
     {
-        _generation = _engine.EventLoopGeneration;
         StreamPromises.UponRejection(_engine, thisReader.ClosedPromise, error =>
         {
             // A rejection from a reader that has since been swapped out belongs to a lock nobody holds any
@@ -67,19 +65,6 @@ internal abstract class StreamTee : IStreamLockHolder
                 ErrorBranches(error);
             }
         });
-    }
-
-    /// <summary>A read of the original has failed. The branches learn it from the reader's closed promise.</summary>
-    private protected void OnReadFailed(JsValue error)
-    {
-        _reading = false;
-
-        // Unless that reaction was dropped with its cycle. A branch that has no read outstanding comes here with its next
-        // pull.
-        if (_engine.HasCycleEnded(_generation))
-        {
-            ErrorBranches(error);
-        }
     }
 
     /// <summary>
@@ -124,7 +109,8 @@ internal abstract class StreamTee : IStreamLockHolder
 
     /// <summary>
     /// Errors the original and both branches when a chunk was read and the job that would pass it on was dropped: nothing
-    /// would ever read again, and a chunk would be missing. A tee whose read still waits for a chunk goes on.
+    /// would ever read again, and a chunk would be missing. An original that ends with the cycle, or had failed before it
+    /// ended, takes the branches with it. Any other tee goes on, also when its read still waits for a chunk.
     /// </summary>
     public void EndWithCycle(JsValue error)
     {
@@ -132,10 +118,26 @@ internal abstract class StreamTee : IStreamLockHolder
             ? byobReader.ReadIntoRequests.Count
             : ((JsReadableStreamDefaultReader) _reader).ReadRequests.Count;
 
-        if (_reading && requests == 0)
+        var lostChunk = _reading && requests == 0;
+        if (lostChunk || _stream.EndsWithCycle)
         {
             _stream.Abandon(error);
+        }
+
+        if (_stream.State == ReadableStreamState.Errored)
+        {
+            ErrorBranches(_stream.StoredError);
+        }
+        else if (lostChunk)
+        {
             ErrorBranches(error);
+        }
+        else if (_stream.State == ReadableStreamState.Readable)
+        {
+            // The reaction to the closed promise was dropped. On a new promise, or a stream that is kept across many cycles
+            // would collect the reactions of all of them. Nobody but the tee has the reader.
+            _reader.ClosedCapability = StreamPromises.NewPromise(_engine, _realm);
+            ForwardReaderError(_reader);
         }
     }
 

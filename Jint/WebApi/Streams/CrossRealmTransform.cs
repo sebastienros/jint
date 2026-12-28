@@ -1,4 +1,5 @@
 #if NET8_0_OR_GREATER
+using System.Diagnostics.CodeAnalysis;
 using Jint.Native;
 using Jint.Native.Object;
 using Jint.Native.Promise;
@@ -43,10 +44,12 @@ namespace Jint.WebApi.Streams;
 /// channel without telling anybody, so <c>PackAndPostMessage</c> cannot fail that way and the standard's
 /// writable side would go on draining its source into a channel whose far end has been ended — by a message
 /// that was serialized and never delivered, by a <c>close()</c>, or by a <c>RestoreGlobalSnapshot</c> on the
-/// receiving engine. The write and pull algorithms therefore consult
-/// <see cref="JsMessagePort.IsChannelExhausted"/> first and end their stream when it answers yes. It can only
-/// answer yes where the standard leaves the outcome undefined: every orderly shutdown sends <c>close</c> or
-/// <c>error</c> <i>before</i> disentangling, and that message is still on the queue the predicate consults.
+/// receiving engine — and then report that it closed. The write, close and pull algorithms therefore ask
+/// <see cref="TryEndLostChannel"/> first and end their stream when it answers yes.
+/// </para>
+/// <para>
+/// When the engine of the stream itself ends its evaluation cycle, its port is closed and the stream is errored
+/// with it, whether or not anybody uses it: see <see cref="JsStream.HasOpenChannel"/>.
 /// </para>
 /// </remarks>
 internal static class CrossRealmTransform
@@ -82,6 +85,8 @@ internal static class CrossRealmTransform
             _prototype = realm.Intrinsics.ReadableStreamDefaultController.PrototypeObject,
         };
 
+        stream.HasOpenChannel = true;
+
         // "Add a handler for port's message event." See JsMessagePort.InternalMessageHandler for why this is a
         // delegate rather than a listener; there is no messageerror handler because Jint never fires one — a
         // record built by this engine's own serializer always deserializes, which JsMessagePort documents.
@@ -105,14 +110,14 @@ internal static class CrossRealmTransform
             if (type.Equals(_closeType))
             {
                 ReadableStreamDefaultControllerOperations.Close(controller);
-                Disentangle(port);
+                Disentangle(stream, port);
                 return;
             }
 
             if (type.Equals(_errorType))
             {
                 ReadableStreamDefaultControllerOperations.Error(controller, value);
-                Disentangle(port);
+                Disentangle(stream, port);
             }
         };
 
@@ -128,10 +133,9 @@ internal static class CrossRealmTransform
             {
                 // Jint's addition; see the class remarks. A source that can never send again is a stream that
                 // will never produce another chunk, so it is errored rather than left readable forever.
-                if (port.IsChannelExhausted)
+                if (TryEndLostChannel(stream, port, out var lost))
                 {
-                    Disentangle(port);
-                    ReadableStreamDefaultControllerOperations.Error(controller, ChannelGoneError(realm));
+                    ReadableStreamDefaultControllerOperations.Error(controller, lost);
                     return StreamPromises.ResolvedWithUndefined(engine, realm);
                 }
 
@@ -143,7 +147,7 @@ internal static class CrossRealmTransform
             cancelAlgorithm: reason =>
             {
                 var failure = PackAndPostMessageHandlingError(port, _errorType, reason);
-                Disentangle(port);
+                Disentangle(stream, port);
 
                 return failure is null
                     ? StreamPromises.ResolvedWithUndefined(engine, realm)
@@ -166,6 +170,8 @@ internal static class CrossRealmTransform
         {
             _prototype = realm.Intrinsics.WritableStreamDefaultController.PrototypeObject,
         };
+
+        stream.HasOpenChannel = true;
 
         // "Let backpressurePromise be a new promise" — pending, so the very first chunk waits for the
         // receiver's first read. Null stands for the standard's "undefined", i.e. nothing to wait on.
@@ -216,10 +222,9 @@ internal static class CrossRealmTransform
                 // Jint's addition; see the class remarks. Checked before the backpressure wait rather than
                 // after it, because the pull that would end that wait is exactly what a channel with no far
                 // end can no longer send.
-                if (port.IsChannelExhausted)
+                if (TryEndLostChannel(stream, port, out var lost))
                 {
-                    Disentangle(port);
-                    WritableStreamDefaultControllerOperations.ErrorIfNeeded(controller, ChannelGoneError(realm));
+                    WritableStreamDefaultControllerOperations.ErrorIfNeeded(controller, lost);
 
                     // Resolved rather than rejected: the stream is erroring already, and the in-flight write
                     // request has to finish before WritableStreamFinishErroring may run.
@@ -249,7 +254,7 @@ internal static class CrossRealmTransform
                             return JsValue.Undefined;
                         }
 
-                        Disentangle(port);
+                        Disentangle(stream, port);
 
                         // The reaction's abrupt completion is what rejects the derived promise, which is the
                         // write's own promise: an uncloneable chunk fails that write and errors the stream.
@@ -259,14 +264,20 @@ internal static class CrossRealmTransform
             },
             closeAlgorithm: () =>
             {
+                // Jint's addition too: the close would be reported as done, and nobody would have been told of it.
+                if (TryEndLostChannel(stream, port, out var lost))
+                {
+                    return StreamPromises.RejectedWith(engine, realm, lost);
+                }
+
                 PackAndPostMessage(port, _closeType, JsValue.Undefined);
-                Disentangle(port);
+                Disentangle(stream, port);
                 return StreamPromises.ResolvedWithUndefined(engine, realm);
             },
             abortAlgorithm: reason =>
             {
                 var failure = PackAndPostMessageHandlingError(port, _errorType, reason);
-                Disentangle(port);
+                Disentangle(stream, port);
 
                 return failure is null
                     ? StreamPromises.ResolvedWithUndefined(engine, realm)
@@ -340,7 +351,34 @@ internal static class CrossRealmTransform
     /// "Disentangle port". HTML's disentangle is two-sided, and so is closing a side here: the peer's
     /// <c>postMessage</c> consults it and finds it has no target — see <c>MessagePortEndpoint</c>.
     /// </summary>
-    private static void Disentangle(JsMessagePort port) => port.Close();
+    private static void Disentangle(JsStream stream, JsMessagePort port)
+    {
+        port.Close();
+        stream.HasOpenChannel = false;
+    }
+
+    /// <summary>
+    /// Whether nothing can cross the channel any more although the stream has not ended, and what to error the stream with
+    /// for that. Jint's, not the standard's; see the class remarks.
+    /// </summary>
+    /// <remarks>
+    /// It can only answer yes where the standard leaves the outcome undefined: every orderly shutdown sends <c>close</c> or
+    /// <c>error</c> <i>before</i> disentangling, and that message is still on the queue that
+    /// <see cref="JsMessagePort.IsChannelExhausted"/> consults.
+    /// </remarks>
+    private static bool TryEndLostChannel(JsStream stream, JsMessagePort port, [NotNullWhen(true)] out JsValue? error)
+    {
+        if (!port.IsChannelExhausted)
+        {
+            error = null;
+            return false;
+        }
+
+        Disentangle(stream, port);
+        error = stream.Realm.Intrinsics.TypeError.Construct(
+            "The transferred stream's channel was closed before the stream finished");
+        return true;
+    }
 
     /// <summary>
     /// Reads the two properties the message carries. The standard asserts their shape; this returns
@@ -359,12 +397,5 @@ internal static class CrossRealmTransform
         value = JsValue.Undefined;
         return false;
     }
-
-    /// <summary>
-    /// The reason a stream is given when its channel has been ended without a <c>close</c> or an <c>error</c>
-    /// ever arriving. Jint's, not the standard's; see the class remarks.
-    /// </summary>
-    private static ObjectInstance ChannelGoneError(Realm realm) => realm.Intrinsics.TypeError.Construct(
-        "The transferred stream's channel was closed before the stream finished");
 }
 #endif
