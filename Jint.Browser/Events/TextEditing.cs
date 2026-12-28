@@ -38,8 +38,9 @@ namespace Jint.Browser.Events;
 internal static class TextEditing
 {
     /// <summary>
-    /// The value a control had when it was focused, so <c>change</c> can fire on the way out exactly when the
-    /// user changed something — https://html.spec.whatwg.org/multipage/interaction.html#focus-update-steps.
+    /// The value a control had when it was focused and whether the user has edited it since, so <c>change</c> can
+    /// fire on the way out exactly when the user changed something —
+    /// https://html.spec.whatwg.org/multipage/interaction.html#focus-update-steps.
     /// </summary>
     private static readonly ConditionalWeakTable<Element, EditSnapshot> _valuesAtFocus = new();
 
@@ -69,7 +70,7 @@ internal static class TextEditing
 
     internal static void RememberValueAtFocus(DomRealm dom, Element element)
     {
-        if (IsEditable(dom, element) || EventDom.IsHtml(element, "select"))
+        if (IsEditable(dom, element))
         {
             _valuesAtFocus.AddOrUpdate(element, new EditSnapshot(ValueOf(dom, element)));
         }
@@ -410,10 +411,10 @@ internal static class TextEditing
         return dom.WrapNode(element).DispatchEvent(ev);
     }
 
-    /// <summary>Whether the value moved since the control was focused, for a control that recorded one.</summary>
+    /// <summary>Whether the user edited the control since it was focused, and left it with another value.</summary>
     private static bool Changed(DomRealm dom, Element element)
     {
-        if (!_valuesAtFocus.TryGetValue(element, out var snapshot)) return false;
+        if (!_valuesAtFocus.TryGetValue(element, out var snapshot) || !snapshot.EditedByUser) return false;
         var work = new DomReadWork(dom.NativeReadCheckpoint, dom.CancellationToken);
         work.Check();
         var changed = !work.Equal(ValueOf(dom, element), snapshot.Value);
@@ -445,7 +446,6 @@ internal static class TextEditing
     {
         { NamespaceUri: Namespaces.Html, LocalName: "input" } => InputValueOf(dom, element),
         { NamespaceUri: Namespaces.Html, LocalName: "textarea" } => element.GetHtmlState()!.TextArea!.GetValue(dom.NativeReadCheckpoint, dom.CancellationToken),
-        { NamespaceUri: Namespaces.Html, LocalName: "select" } => element.GetHtmlState()!.GetSelectState(dom.NativeReadCheckpoint, dom.CancellationToken)!.GetValue(dom.NativeReadCheckpoint, dom.CancellationToken),
         _ => "",
     };
 
@@ -457,10 +457,13 @@ internal static class TextEditing
             : state.GetValue(dom.NativeReadCheckpoint, dom.CancellationToken);
     }
 
-    /// <summary>The value a control had when it was focused.</summary>
+    /// <summary>The value a control had when it was focused or last committed.</summary>
     private sealed class EditSnapshot(string value)
     {
         internal string Value { get; } = value;
+
+        /// <summary>Whether the user has edited the control since. A script's write is no edit.</summary>
+        internal bool EditedByUser { get; set; }
     }
 
     /// <summary>Editing reads and mutations over the control's authoritative native state.</summary>
@@ -516,6 +519,7 @@ internal static class TextEditing
             var applied = _input is not null
                 ? _input.ApplyUserValue(value, selection, _dom.NativeReadCheckpoint, _dom.CancellationToken)
                 : _textArea!.ApplyUserValue(value, selection, _dom.NativeReadCheckpoint, _dom.CancellationToken);
+            if (applied && _valuesAtFocus.TryGetValue(Element, out var snapshot)) snapshot.EditedByUser = true;
             if (applied && previous != Selection) SelectionChange.Schedule(_dom, Element);
             return applied;
         }
