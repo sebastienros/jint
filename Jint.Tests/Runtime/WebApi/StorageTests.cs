@@ -699,6 +699,37 @@ public class StorageTests
             """).Should().Be("late");
     }
 
+    /// <summary>
+    /// The named getter runs after the visibility check, in which a proxy among the prototypes runs script.
+    /// https://webidl.spec.whatwg.org/#legacy-platform-object-getownproperty. The getter is <c>getItem</c>, which answers
+    /// null for an entry that is gone.
+    /// </summary>
+    [TestCase(SetInTrap, "localStorage.a", "string:new")]
+    [TestCase(SetInTrap, "Object.getOwnPropertyDescriptor(localStorage, 'a').value", "string:new")]
+    [TestCase(RemoveInTrap, "localStorage.a", "object:null")]
+    [TestCase(RemoveInTrap, "Object.getOwnPropertyDescriptor(localStorage, 'a').value", "object:null")]
+    public void AValueIsReadAfterAProxyInTheChainWasAsked(string trap, string read, string expected)
+    {
+        if (trap == RemoveInTrap && HostContractVerificationSwitch.Enabled)
+        {
+            Assert.Ignore("Verification reads the property again, and the trap has removed its entry.");
+        }
+
+        StorageEngine().Evaluate($$"""
+            (() => {
+                const set = Storage.prototype.setItem.bind(localStorage);
+                const remove = Storage.prototype.removeItem.bind(localStorage);
+                set('a', 'old');
+                Object.setPrototypeOf(localStorage, new Proxy({}, { has(target, key) { {{trap}}; return false; } }));
+                const value = {{read}};
+                return typeof value + ':' + value;
+            })()
+            """).AsString().Should().Be(expected);
+    }
+
+    private const string SetInTrap = "set(key, 'new')";
+    private const string RemoveInTrap = "remove(key)";
+
     private sealed class RecordingStorageProvider : StorageProvider
     {
         internal int Reads { get; private set; }
