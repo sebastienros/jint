@@ -47,6 +47,10 @@ attributes) is changed by the algorithm that also fires the events, not by a raw
   `submit`, *constructing entry list* covers `formdata`. `form.submit()` looks at the second only.
 - Validation comes before `submit`, and `form.submit()` skips both. Ask `willValidate` before `validity`: it excludes
   buttons and disabled controls.
+- A submission sets the user validity of every control before it validates. So does a change that a user commits
+  (`TextEditing.CommitUserChange`), and a trusted click on a checkbox or radio button, before `input`. A reset clears it.
+- A script's `click()`, `checkValidity()` and `form.submit()` do not set it, and neither does a script's write.
+- The entry list and `formdata` come before the method and the action are read: a listener can change both.
 - Use `HtmlFormOwner.ControlsOf(form)` for submission and validation. `form.elements` leaves out image inputs.
 - **An image button's coordinate is measured by the hit test of the release, before any listener runs**, for a click and
   for a tap. A listener may move or remove the button.
@@ -64,5 +68,6 @@ attributes) is changed by the algorithm that also fires the events, not by a raw
 - `rawKeyDown` runs the default action without inserting. `char` only inserts.
 - Shift extends from the anchor, so keep `selectionDirection`.
 - `maxlength` bounds what a user inserts, and nothing else.
-- `change` fires on blur and on Enter in a one-line control, once per edit.
+- `change` fires on blur and on Enter in a one-line control, once per edit: when the user edited the control
+  (`TextControl.ApplyUserValue`) and its value differs from the one at the focus. A script's write alone fires nothing.
 - `contenteditable` edits one text node. It does not split or merge elements, so Enter does nothing there.

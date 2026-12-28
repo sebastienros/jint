@@ -365,6 +365,7 @@ internal Jint.HtmlParser.HtmlElementState
     GetOptionStateWithWork
     GetSelectState
     GetSelectStateWithWork
+    SetUserValidity
     get_InputValue
     get_Script
     get_TextArea

@@ -60,6 +60,7 @@ internal static class FormSubmission
         bool shouldContinue;
         try
         {
+            SetUserValidity(realm, form);
             shouldContinue = Validate(realm, form, submitter) && FireSubmit(realm, form, submitter);
         }
         finally
@@ -70,6 +71,23 @@ internal static class FormSubmission
         if (shouldContinue)
         {
             SubmitWithoutEvent(realm, form, submitter);
+        }
+    }
+
+    /// <summary>
+    /// A submission counts as the user's word on every control of the form, also when it does not validate them, so that
+    /// <c>:user-invalid</c> matches the ones that fail.
+    /// </summary>
+    private static void SetUserValidity(DomRealm realm, Element form)
+    {
+        using var mutation = realm.MutateLayout();
+
+        // Setting it is a change of the document, which the walk over the document does not outlive.
+        Element[] controls = [.. HtmlFormOwner.ControlsOf(form, realm.NativeReadCheckpoint, token: realm.CancellationToken,
+            customElements: CustomElementRegistry.Of(realm.Engine))];
+        foreach (var control in controls)
+        {
+            TextEditing.SetUserValidity(realm, control);
         }
     }
 

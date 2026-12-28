@@ -299,6 +299,8 @@ internal static class ParserLookupCases
                 ["read-only"] = (PredicateKind?) (PredicateKind.ReadOnly),
                 ["read-write"] = (PredicateKind?) (PredicateKind.ReadWrite),
                 ["placeholder-shown"] = (PredicateKind?) (PredicateKind.PlaceholderShown),
+                ["user-valid"] = (PredicateKind?) (PredicateKind.UserValid),
+                ["user-invalid"] = (PredicateKind?) (PredicateKind.UserInvalid),
                 ["open"] = (PredicateKind?) (PredicateKind.Open),
                 ["closed"] = (PredicateKind?) (PredicateKind.Closed),
                 ["popover-open"] = (PredicateKind?) (PredicateKind.PopoverOpen),

@@ -256,10 +256,23 @@ internal static class ActivationBehaviors
                 // so a detached control toggles silently: the checkedness is the element's own state and the
                 // two events announce a change to a *document*. The snapshot is dropped either way — the
                 // toggle stands, so there is nothing left to roll back.
+                _snapshots.TryGetValue(wrapper, out var snapshot);
                 _snapshots.Remove(wrapper);
 
-                if (IsConnected(input))
+                // The text of HTML fires the two events at a radio button in any case. A button that is checked before the
+                // click and still is after its listeners fires neither, as in the engines and as radio-click-events.html of
+                // web-platform-tests asks.
+                var staysChecked = snapshot is { IsCheckbox: false } && ReferenceEquals(snapshot.PreviouslyChecked, input) &&
+                    HtmlCheckableState.Get(input, wrapper.DomRealm.NativeReadCheckpoint, wrapper.DomRealm.CancellationToken)!.Checked;
+                if (IsConnected(input) && !staysChecked)
                 {
+                    // Not in the text of HTML (https://github.com/whatwg/html/issues/13297), but in every engine: the click
+                    // of a user is their word on the control, as a committed change is on a text field.
+                    if (ev.IsTrusted)
+                    {
+                        TextEditing.SetUserValidity(wrapper.DomRealm, input);
+                    }
+
                     FireInputAndChange(wrapper);
                 }
 
