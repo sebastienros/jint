@@ -2887,6 +2887,10 @@ public sealed partial class Engine : IDisposable
     /// <returns>Whatever the teardown threw, or <see langword="null"/>.</returns>
     internal Exception? AbortMemoryLimitedOperation(string message)
     {
+#if NET8_0_OR_GREATER
+        using var held = HoldForCycleEnd();
+#endif
+
         Exception? cleanupFailure = null;
         try
         {
@@ -3475,6 +3479,10 @@ public sealed partial class Engine : IDisposable
         {
             return;
         }
+
+#if NET8_0_OR_GREATER
+        using var held = HoldForCycleEnd();
+#endif
 
         try
         {
@@ -6403,6 +6411,9 @@ public sealed partial class Engine : IDisposable
     private void DisposeCore()
     {
         using var ownership = EnterHostCall();
+#if NET8_0_OR_GREATER
+        using var held = HoldForCycleEnd();
+#endif
 
         AbandonAtomicsAsyncWaiters();
 
