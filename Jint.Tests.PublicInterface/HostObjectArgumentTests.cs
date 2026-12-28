@@ -432,6 +432,10 @@ public class HostObjectArgumentTests
 
         public string Put(string text) => "text " + text;
 
+        public string Fit(Point point) => "point " + Move(point);
+
+        public string Fit(DateTime time) => "time";
+
         public string Mark(Moment moment) => "moment";
 
         public string Mark(Entity entity) => "entity " + entity.Id;
@@ -542,7 +546,8 @@ public class HostObjectArgumentTests
     [TestCase("host.TakeMoney({ amount: 4, currency: 'EUR' })", "4 EUR")]
     [TestCase("host.TakeLabelled({ label: 'x' })", "0 x")]
     [TestCase("host.Place({ x: 1 })", "object")]
-    [TestCase("host.Put({ x: 1 })", "point 1, 0")]
+    [TestCase("host.Put({ x: 1 })", "text [object Object]")]
+    [TestCase("host.Fit({ x: 1 })", "point 1, 0")]
     [TestCase("host.Mark({ id: 5 })", "entity 5")]
     public void AnObjectFillsAStructThatDeclaresAConstructor(string script, string expected)
     {
