@@ -92,6 +92,31 @@ public class HostEventDispatchCheckpointTests
     }
 
     /// <summary>
+    /// A promise that an exception ended which script cannot catch. The host gets that exception before script hears of it.
+    /// </summary>
+    [Test]
+    public void AReactionToWhatWasInterruptedWaitsForTheNextCall([Values] Interruption interruption)
+    {
+        var log = new List<string>();
+        var engine = InterruptibleEngine.Create(interruption, static options => options.UseWebApis(WebApiFeatures.Events));
+        engine.SetValue("record", new Action<string>(log.Add));
+        engine.Execute("""
+            globalThis.target = new EventTarget();
+            target.addEventListener('ping', () => {
+                let settle;
+                new Promise(resolve => { settle = resolve; }).catch(e => record(e.message));
+                settle({ get then() { stop(); } });
+            });
+            """);
+
+        Caught.Exception(() => Dispatch(engine)).ShouldBeTheInterruption(interruption);
+        log.Should().BeEmpty();
+
+        engine.Execute("0");
+        log.Should().Equal("The promise job was interrupted.");
+    }
+
+    /// <summary>
     /// The budget the host entry armed keeps applying to what the checkpoint runs: the checkpoint is a
     /// continuation of the run in progress, not a new one, so a statement limit the dispatch is already
     /// spending is not refilled for the reaction.

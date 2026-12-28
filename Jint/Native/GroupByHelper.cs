@@ -31,7 +31,7 @@ internal static class GroupByHelper
         public GroupByProtocol(
             Engine engine,
             Dictionary<JsValue, JsArray> result,
-            IteratorInstance iterator,
+            IteratorRecord iterator,
             ICallable callable,
             bool mapMode) : base(engine, iterator, 0)
         {

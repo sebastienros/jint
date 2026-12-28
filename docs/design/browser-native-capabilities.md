@@ -45,8 +45,8 @@ rendering. The native cutover makes the boundary explicit:
   rendering or scroll-container focus delegate. Previous focus is restored only while focus remains
   inside the closing dialog. There is no popover/close-watcher integration, top layer, document blocking
   or inert modal subtree. `showModal()` raises `NotSupportedError` without changing `open`, deliberately
-  correcting the old silent attribute-only success. Form submission with `method=dialog` remains outside
-  this capability group.
+  correcting the old silent attribute-only success. A form submitted with `method=dialog` closes its nearest
+  ancestor dialog through the same `BrowserDialogState.Close`.
 
 Algorithm references: [HTML media elements](https://html.spec.whatwg.org/multipage/media.html#media-elements),
 [canvas](https://html.spec.whatwg.org/multipage/canvas.html#the-canvas-element), and

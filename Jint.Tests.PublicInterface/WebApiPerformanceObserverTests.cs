@@ -29,6 +29,34 @@ public class WebApiPerformanceObserverTests
         }
     }
 
+    /// <summary>
+    /// A promise that an exception ended which script cannot catch. The host gets that exception before script hears of it.
+    /// </summary>
+    [Test]
+    public void AReactionToWhatWasInterruptedWaitsForTheNextCall([Values] Interruption interruption)
+    {
+        var log = new List<string>();
+        var engine = InterruptibleEngine.Create(interruption, static options => options.UseWebApis(WebApiFeatures.Performance));
+        engine.SetValue("record", new Action<string>(log.Add));
+        engine.Execute("""
+            new PerformanceObserver(() => {
+                let settle;
+                new Promise(resolve => { settle = resolve; }).catch(e => record(e.message));
+                settle({ get then() { stop(); } });
+            }).observe({ entryTypes: ['mark'] });
+            """);
+
+        Caught.Exception(() =>
+        {
+            engine.Execute("performance.mark('m');");
+            Pump(engine);
+        }).ShouldBeTheInterruption(interruption);
+        log.Should().BeEmpty();
+
+        engine.Execute("0");
+        log.Should().Equal("The promise job was interrupted.");
+    }
+
     [Test]
     public void ADefaultEngineHasNoObserver()
     {

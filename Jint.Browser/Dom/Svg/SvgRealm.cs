@@ -20,22 +20,35 @@ internal sealed class SvgRealm(DomRealm dom)
         "SVGLengthList", "SVGNumberList", "SVGPointList", "SVGTransformList", "SVGStringList", "SVGUnitTypes",
     ];
 
-    private readonly Dictionary<string, (ObjectInstance Prototype, HostInterfaceObject Interface)> _interfaces = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (ObjectInstance Prototype, HostInterfaceObject Interface, ObjectInstance? LengthGetter)> _interfaces = new(StringComparer.Ordinal);
     private readonly ConditionalWeakTable<Element, ElementState> _elements = new();
     internal DomRealm Dom { get; } = dom;
     internal Realm Realm => Dom.OwningRealm;
     internal Engine Engine => Dom.Engine;
     internal Action Checkpoint { get; } = dom.Engine.Constraints.Check;
 
-    internal ObjectInstance Prototype(string name)
+    internal ObjectInstance Prototype(string name) => Prototype(name, out _);
+
+    /// <param name="name">The name of the interface.</param>
+    /// <param name="lengthGetter">
+    /// The <c>length</c> getter that the prototype was created with, for <c>ArrayLikeObject.PristineLengthGetter</c>. A page
+    /// can have replaced it before the first list exists, so a list cannot take it from the prototype.
+    /// </param>
+    internal ObjectInstance Prototype(string name, out ObjectInstance? lengthGetter)
     {
-        if (_interfaces.TryGetValue(name, out var entry)) return entry.Prototype;
+        if (_interfaces.TryGetValue(name, out var entry))
+        {
+            lengthGetter = entry.LengthGetter;
+            return entry.Prototype;
+        }
+
         using var scope = new RealmScope(Engine, Realm);
         var prototype = SvgValueShapes.For(name).Instantiate(Engine, Realm.Intrinsics.Object.PrototypeObject);
         JsObjectShape.SetHostState(prototype, Dom);
         var iface = new HostInterfaceObject(Engine, Realm, name, prototype, 0, constants: SvgValueShapes.Constants(name));
         prototype.DefineOwnPropertyUnchecked("constructor", new PropertyDescriptor(iface, PropertyFlag.NonEnumerable));
-        _interfaces.Add(name, (prototype, iface));
+        lengthGetter = DomRealm.LengthGetterOf(prototype);
+        _interfaces.Add(name, (prototype, iface, lengthGetter));
         return prototype;
     }
 

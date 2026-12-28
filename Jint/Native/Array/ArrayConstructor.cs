@@ -247,14 +247,14 @@ public sealed partial class ArrayConstructor : Constructor
         if (usingAsyncIterator is not null)
         {
             // Use async iterator directly - GetIterator with Async hint handles the wrapping
-            iterator = asyncItems.GetIterator(_realm, GeneratorKind.Async, usingAsyncIterator);
+            iterator = asyncItems.GetIterator(_realm, GeneratorKind.Async, usingAsyncIterator).Iterator;
         }
         else
         {
             // CreateAsyncFromSyncIterator, https://tc39.es/ecma262/#sec-createasyncfromsynciterator: the record around
             // the wrapper, whose [[NextMethod]] is the wrapper's own `next`.
             var syncIterator = asyncItems.GetIterator(_realm, GeneratorKind.Sync, usingSyncIterator!);
-            iterator = new IteratorInstance.ObjectIterator(new AsyncFromSyncIterator(_engine, syncIterator));
+            iterator = new IteratorInstance.ObjectIterator(new AsyncFromSyncIterator(_engine, syncIterator.Iterator));
         }
 
         // If iteratorRecord is not undefined: If IsConstructor(C), let A be ? Construct(C), else ! ArrayCreate(0).
@@ -330,7 +330,8 @@ public sealed partial class ArrayConstructor : Constructor
 
                 ProcessAsyncIteratorValue(value, target, callable, thisArg, promiseCapability, capturedK, iterator);
             },
-            reason => promiseCapability.Reject(reason));
+            reason => promiseCapability.Reject(reason),
+            promiseCapability);
         }
         catch (Exception e) when (ThrowCompletion.Is(e))
         {
@@ -410,7 +411,8 @@ public sealed partial class ArrayConstructor : Constructor
 
                 FromAsyncIteratorLoop(iterator, target, callable, thisArg, promiseCapability, k + 1);
             },
-            reason => iterator.AsyncIteratorClose(CompletionType.Throw, reason, promiseCapability));
+            reason => iterator.AsyncIteratorClose(CompletionType.Throw, reason, promiseCapability),
+            promiseCapability);
         }
         catch (Exception e) when (ThrowCompletion.Is(e))
         {
@@ -502,7 +504,8 @@ public sealed partial class ArrayConstructor : Constructor
             var capturedK = k;
             PromiseOperations.UponPromise(_engine, (JsPromise) valuePromise,
                 resolvedValue => ProcessArrayLikeMappedValue(arrayLike, resolvedValue, target, callable, thisArg, promiseCapability, capturedK, len),
-                reason => promiseCapability.Reject(reason));
+                reason => promiseCapability.Reject(reason),
+                promiseCapability);
         }
         catch (Exception e) when (ThrowCompletion.Is(e))
         {
@@ -547,7 +550,8 @@ public sealed partial class ArrayConstructor : Constructor
                     // Awaits and nothing else, and the next turn's own Await keeps this from recursing.
                     FromAsyncArrayLikeLoop(arrayLike, target, callable, thisArg, promiseCapability, capturedK + 1, len);
                 },
-                reason => promiseCapability.Reject(reason));
+                reason => promiseCapability.Reject(reason),
+                promiseCapability);
             }
             else
             {
@@ -621,7 +625,7 @@ public sealed partial class ArrayConstructor : Constructor
             Engine engine,
             JsValue thisArg,
             ObjectInstance instance,
-            IteratorInstance iterator,
+            IteratorRecord iterator,
             ICallable? callable) : base(engine, iterator, 2)
         {
             _thisArg = thisArg;

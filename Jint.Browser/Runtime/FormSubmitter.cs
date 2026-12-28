@@ -3,6 +3,8 @@ using Jint.HtmlParser;
 using Jint.Browser.Dom;
 using Jint.Native;
 using Jint.Native.Object;
+using Jint.Runtime;
+using Jint.WebApi.Events;
 using Jint.WebApi.Fetch;
 using Jint.WebApi.Files;
 using Jint.WebApi.Url.Parsing;
@@ -50,9 +52,28 @@ internal static class FormSubmitter
 
     private static void Navigate(PageRuntime runtime, Element form, Element? submitter)
     {
+        // The entry list comes first, whatever the method and the action are: a listener of `formdata` can still change both.
+        // It can also take the form out of the page, so the algorithm asks once more.
+        var entries = ConstructEntryList(runtime, form, submitter);
+        if (entries is null || Events.FormSubmission.CannotNavigate(runtime.Dom, form))
+        {
+            return;
+        }
+
         var work = new DomReadWork(runtime.Dom.NativeReadCheckpoint, runtime.Dom.CancellationToken);
         work.Check();
         string? Attribute(Element? element, string name) => element is null ? null : work.Attribute(element, name);
+
+        var rawMethod = Attribute(submitter, "formmethod") ?? Attribute(form, "method");
+        var method = work.EqualAsciiIgnoreCase(rawMethod, "post") ? "post"
+            : work.EqualAsciiIgnoreCase(rawMethod, "dialog") ? "dialog" : "get";
+
+        if (string.Equals(method, "dialog", StringComparison.Ordinal))
+        {
+            CloseDialog(runtime, form, submitter, work);
+            return;
+        }
+
         var action = Attribute(submitter, "formaction") ?? Attribute(form, "action");
         if (string.IsNullOrEmpty(action))
         {
@@ -71,26 +92,7 @@ internal static class FormSubmitter
             return;
         }
 
-        var rawMethod = Attribute(submitter, "formmethod") ?? Attribute(form, "method");
-        var method = work.EqualAsciiIgnoreCase(rawMethod, "post") ? "post"
-            : work.EqualAsciiIgnoreCase(rawMethod, "dialog") ? "dialog" : "get";
         var enctype = Normalize(Attribute(submitter, "formenctype") ?? Attribute(form, "enctype"));
-
-        if (string.Equals(method, "dialog", StringComparison.Ordinal))
-        {
-            runtime.Recorder.Add(
-                PageErrorKind.ReportedError,
-                "A form was submitted with method='dialog', and <dialog> is not implemented in this version.",
-                "form");
-            return;
-        }
-
-        // A listener of `formdata` can take the form out of the page, so the algorithm asks once more.
-        var entries = ConstructEntryList(runtime, form, submitter);
-        if (entries is null || Events.FormSubmission.CannotNavigate(runtime.Dom, form))
-        {
-            return;
-        }
 
         var frameTarget = WindowOpen.Target(runtime, form, Attribute(submitter, "formtarget") ?? Attribute(form, "target"));
         var (noopener, noreferrer) = WindowOpen.Relationship(form, frameTarget);
@@ -102,6 +104,45 @@ internal static class FormSubmitter
         }
 
         SubmitAsPost(runtime, target, entries, enctype, submitter ?? form, frameTarget, noopener, noreferrer);
+    }
+
+    /// <summary>
+    /// The dialog method of
+    /// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#form-submission-algorithm: the nearest ancestor
+    /// dialog closes with the coordinate of an image button, or with the value of another one. A form that is in no dialog does
+    /// nothing.
+    /// </summary>
+    private static void CloseDialog(PageRuntime runtime, Element form, Element? submitter, DomReadWork work)
+    {
+        var ancestor = form.ParentNode;
+        while (ancestor is not null and not Element { NamespaceUri: Namespaces.Html, LocalName: "dialog" })
+        {
+            work.Step();
+            ancestor = ancestor.ParentNode;
+        }
+
+        if (ancestor is not Element dialog)
+        {
+            return;
+        }
+
+        // Null, which keeps the returnValue of the dialog, when no submit button submitted the form or the button has no value.
+        // A listener of the submission can have changed the type of the submitter.
+        string? result = null;
+        if (submitter is { LocalName: "input" } && HtmlInputTypes.Parse(work.Attribute(submitter, "type")) == HtmlInputType.Image)
+        {
+            var (x, y) = Events.BrowserEventRealm.Of(runtime.Engine).SelectedImageCoordinate(submitter);
+            result = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{x},{y}");
+        }
+        else if (submitter is not null && Events.BrowserFormDefaults.IsSubmitButton(submitter, work))
+        {
+            result = work.Attribute(submitter, "value");
+        }
+
+        // The events of the dialog belong to its own window, which is that of a frame when the form is in one.
+        var realm = runtime.Dom.CreationRealmOf(dialog);
+        using var mutation = realm.MutateLayout();
+        BrowserDialogState.Of(realm, dialog).Close(realm, result, work);
     }
 
     /// <summary>
@@ -153,8 +194,7 @@ internal static class FormSubmitter
         JsFormData? formData = null;
         if (runtime.Dom.ExistingNavigation is not null)
         {
-            formData = new JsFormData(runtime.Engine) { _prototype = runtime.Dom.OwningRealm.Intrinsics.FormData.PrototypeObject };
-            formData.Entries.AddRange(entries);
+            formData = NewFormData(runtime.Dom.OwningRealm, entries);
         }
         runtime.Page.RequestFormPost(target.Serialize(), body, contentType,
             source: formData is null ? null : runtime.Dom.WrapNode(source),
@@ -238,7 +278,7 @@ internal static class FormSubmitter
                             entries.Add(new FormDataEntry(name, file));
                         }
                     }
-                    else entries.Add(new FormDataEntry(name, EmptyFile(runtime)));
+                    else entries.Add(new FormDataEntry(name, EmptyFile(runtime.Dom.CreationRealmOf(element).OwningRealm)));
                     return;
             }
             if (string.IsNullOrEmpty(name)) return;
@@ -296,30 +336,35 @@ internal static class FormSubmitter
             return entries;
         }
 
-        var engine = runtime.Engine;
-        var formData = new JsFormData(engine)
-        {
-            _prototype = engine._mainRealm.Intrinsics.FormData.PrototypeObject,
-        };
-
-        formData.Entries.AddRange(entries);
-
-        var ev = PageEvents.Create(runtime, "formdata", bubbles: true, cancelable: false);
-        PageEvents.Member(ev, "formData", formData);
-        PageEvents.Dispatch(runtime, target, ev);
+        // Both belong to the window of the form, which is that of a frame when the form is in one.
+        var realm = target.DomRealm.OwningRealm;
+        var formData = NewFormData(realm, entries);
+        var events = Events.BrowserEventRealm.Of(runtime.Engine, realm);
+        PageEvents.Dispatch(runtime, target, events.CreateTrusted(
+            Events.BrowserEventInterfaces.FormDataEvent,
+            new Events.JsFormDataEvent(
+                runtime.Engine,
+                JsString.Create("formdata"),
+                new EventInit(Bubbles: true, Cancelable: false, Composed: false),
+                events.TimeStamp,
+                formData)));
 
         // The list the listeners left behind, which is the one the request is built from.
         return [.. formData.Entries];
     }
 
-    private static JsFile EmptyFile(PageRuntime runtime)
+    private static JsFormData NewFormData(Realm realm, List<FormDataEntry> entries)
     {
-        var engine = runtime.Engine;
-        return new JsFile(engine, ReadOnlyMemory<byte>.Empty, "application/octet-stream", "", 0)
-        {
-            _prototype = engine._mainRealm.Intrinsics.File.PrototypeObject,
-        };
+        var formData = new JsFormData(realm.GlobalObject.Engine) { _prototype = realm.Intrinsics.FormData.PrototypeObject };
+        formData.Entries.AddRange(entries);
+        return formData;
     }
+
+    private static JsFile EmptyFile(Realm realm)
+        => new(realm.GlobalObject.Engine, ReadOnlyMemory<byte>.Empty, "application/octet-stream", "", 0)
+        {
+            _prototype = realm.Intrinsics.File.PrototypeObject,
+        };
 
     private static FormDataEntry StringEntry(string name, string value)
         => new(name, JsString.Create(UrlCharacters.ToScalarValueString(value)));

@@ -508,7 +508,7 @@ public sealed partial class Page
                 if (!string.Equals(previous, state.GetValue(runtime.Dom.NativeReadCheckpoint, runtime.Dom.CancellationToken), StringComparison.Ordinal))
                 {
                     ActivationBehaviors.Fire(runtime.Dom.WrapNode(element), "input", bubbles: true, composed: true);
-                    ActivationBehaviors.Fire(runtime.Dom.WrapNode(element), "change", bubbles: true, composed: false);
+                    TextEditing.CommitUserChange(runtime.Dom, element);
                 }
                 return true;
             }
