@@ -26,6 +26,7 @@ internal static class FrameWindows
     /// </summary>
     internal static JsValue For(PageRuntime runtime, Element frame)
     {
+        if (DomBrowsingContext.OfFrame(frame) is null) runtime.Parser?.LoadWaitingFrames();
         if (DomBrowsingContext.OfFrame(frame)?.Active is not { } document
             || frame.OwnerDocument is not { } owner
             || !DomDocumentState.Of(owner).Origin.IsSameOrigin(DomDocumentState.Of(document).Origin))
@@ -74,6 +75,7 @@ internal static class FrameWindows
     // navigable has none, although the frames in it are still there.
     private static IEnumerable<Element> Frames(PageRuntime runtime, Document document)
     {
+        runtime.Parser?.LoadWaitingFrames();
         if (!PageRuntime.IsFullyActive(runtime.Engine, document)) yield break;
         foreach (var element in NodeTraversal.DescendantElements(document, CancellationToken.None))
         {

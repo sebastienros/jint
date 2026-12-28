@@ -25,6 +25,26 @@ internal sealed partial class ParserDriver
         if (_pendingNativeDocumentSet.Add(document)) _pendingNativeDocuments.Enqueue(document);
     }
 
+    /// <summary>
+    /// Recovers at the start of a task or of a page request, which may come while the parse of a frame waits for a
+    /// script. The frames behind that one load now, so that the turn finds their documents.
+    /// </summary>
+    internal void RecoverAtTurnStart()
+    {
+        var waiting = _firstWaitingFrame;
+        _firstWaitingFrame = null;
+        try { RecoverNativeMutationNotifications(); }
+        finally { RestoreWaitingFrames(waiting); }
+    }
+
+    /// <summary>
+    /// Loads the frames that wait behind the parse of another one, for a script of that parse that looks for them.
+    /// </summary>
+    internal void LoadWaitingFrames()
+    {
+        if (_firstWaitingFrame is not null) RecoverAtTurnStart();
+    }
+
     /// <summary>Recovers native scheduling only on a healthy, already budgeted page entry.</summary>
     internal void RecoverNativeMutationNotifications()
     {
@@ -70,6 +90,7 @@ internal sealed partial class ParserDriver
         foreach (var pending in _pendingFrameDocuments)
             if (ReferenceEquals(pending.Source.PendingFrame, pending)) pending.Source.PendingFrame = null;
         _pendingFrameDocuments.Clear();
+        _firstWaitingFrame = null;
     }
 
     private static void ClearCapturedDocuments(ResourceEnvelope entry)
