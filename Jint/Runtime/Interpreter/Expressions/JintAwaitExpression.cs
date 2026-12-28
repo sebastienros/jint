@@ -4,6 +4,7 @@ using Jint.Native.AsyncGenerator;
 using Jint.Native.Disposable;
 using Jint.Native.Promise;
 using Jint.Runtime.Modules;
+using Environment = Jint.Runtime.Environments.Environment;
 
 namespace Jint.Runtime.Interpreter.Expressions;
 
@@ -258,20 +259,14 @@ internal sealed class JintAwaitExpression : JintExpression
         {
             var error = ThrowCompletion.ValueOf(e, engine.Realm);
             var env = engine.ExecutionContext.LexicalEnvironment;
-            engine.LeaveExecutionContext();
             if (!env.HasDisposeResources)
             {
+                engine.LeaveExecutionContext();
                 asyncInstance._state = AsyncFunctionState.Completed;
                 asyncInstance._capability.Reject(error);
                 return;
             }
-            DisposeResourcesHelper.DisposeAndThen(
-                engine,
-                asyncInstance._savedContext.Realm,
-                env,
-                new Completion(CompletionType.Throw, error, null!),
-                final => SettleAsyncResumeCompletion(asyncInstance, final),
-                SourceTextModuleRecord.InterruptionHandlerOf(asyncInstance));
+            DisposeAndSettle(engine, asyncInstance, env, new Completion(CompletionType.Throw, error, null!));
             return;
         }
         catch (Exception e)
@@ -294,18 +289,51 @@ internal sealed class JintAwaitExpression : JintExpression
             return;
         }
 
-        // Left before the resources are disposed: that can await, and the frame would stay entered after this job, or
-        // for ever when an exception ends the disposal. The engine would then count as busy.
         var lexEnv = engine.ExecutionContext.LexicalEnvironment;
-        engine.LeaveExecutionContext();
         if (!lexEnv.HasDisposeResources)
         {
+            engine.LeaveExecutionContext();
             SettleAsyncResumeCompletion(asyncInstance, result);
             return;
         }
-        DisposeResourcesHelper.DisposeAndThen(engine, asyncInstance._savedContext.Realm, lexEnv, result,
-            final => SettleAsyncResumeCompletion(asyncInstance, final),
-            SourceTextModuleRecord.InterruptionHandlerOf(asyncInstance));
+        DisposeAndSettle(engine, asyncInstance, lexEnv, result);
+    }
+
+    /// <summary>
+    /// The end of a resumed body that has resources: https://tc39.es/ecma262/#sec-asyncblockstart disposes them in the
+    /// context of the body, and leaves it before the promise is settled. The disposal can await or end with an exception.
+    /// The context is then left with this job, or the engine would count as busy from here on.
+    /// </summary>
+    private static void DisposeAndSettle(Engine engine, AsyncFunctionInstance asyncInstance, Environment env, Completion completion)
+    {
+        var entered = true;
+        try
+        {
+            DisposeResourcesHelper.DisposeAndThen(
+                engine,
+                asyncInstance._savedContext.Realm,
+                env,
+                completion,
+                final =>
+                {
+                    Leave();
+                    SettleAsyncResumeCompletion(asyncInstance, final);
+                },
+                SourceTextModuleRecord.InterruptionHandlerOf(asyncInstance));
+        }
+        finally
+        {
+            Leave();
+        }
+
+        void Leave()
+        {
+            if (entered)
+            {
+                entered = false;
+                engine.LeaveExecutionContext();
+            }
+        }
     }
 
     private static void SettleAsyncResumeCompletion(AsyncFunctionInstance asyncInstance, Completion final)

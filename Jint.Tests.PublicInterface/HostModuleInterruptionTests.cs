@@ -256,6 +256,32 @@ public class HostModuleInterruptionTests
         host.Engine.Evaluate("state.first === state.second").AsBoolean().Should().BeTrue("a module has one error for all who import it");
     }
 
+    /// <summary>
+    /// An <c>import()</c> without a handler that was under way fails with the exception that the host gets, so that is the
+    /// only report. One that starts later fails without an exception, so its rejection is reported as any other. A deferred
+    /// one succeeds then, because its module is evaluated, and only reading the namespace throws.
+    /// </summary>
+    [Test]
+    public void OnlyALaterImportOfAScriptIsReportedAsAnUnhandledRejection(
+        [Values] bool afterAwait,
+        [Values("import('m')", "import('main')", "import.defer('stopsThenAwaits')", "import.defer('awaitsThenStops')")] string import)
+    {
+        var host = new Host(afterAwait: afterAwait);
+        host.Engine.Modules.Add("stopsThenAwaits", "stop(); await null;");
+        host.Engine.Modules.Add("awaitsThenStops", "await null; stop();");
+        var reports = new List<string>();
+        host.Engine.Tasks.PromiseRejectionTracker += (_, args) => reports.Add(args.Value?.ToString() ?? "");
+
+        ShouldBeTheInterruption(Caught.Exception(() => host.Engine.Execute(import)), Interruption.HostException);
+        host.Pump().Should().BeNull();
+        host.Engine.Execute("0");
+        reports.Should().BeEmpty("the host has got the exception");
+
+        host.Engine.Execute(import);
+        string[] expected = import.StartsWith("import.defer", StringComparison.Ordinal) ? [] : [$"Error: {InterruptedMessage}"];
+        reports.Should().Equal(expected);
+    }
+
     /// <summary>The host gets the exception, so it is not told of the same failure as a rejection that nothing handled.</summary>
     [Test]
     public void AnInterruptedImportIsNotReportedAsAnUnhandledRejection([Values] bool afterAwait)
@@ -293,6 +319,40 @@ public class HostModuleInterruptionTests
         host.Engine.Modules.Import("main").Get("w").AsNumber().Should().Be(2);
         host.Engine.Modules.Import("other").Get("w").AsNumber().Should().Be(3);
         host.Log.Should().Be(imported == "other" ? "m,m,other,main" : "m,m,main,other");
+    }
+
+    /// <summary>
+    /// The error of an interrupted module also reaches a module that asks for it while its own body runs, and ends that
+    /// body as a <c>throw</c>. It failed only because of the interrupted one all the same.
+    /// </summary>
+    [Test]
+    public void AfterARestoreAModuleThatImportedTheInterruptedOneInItsBodyRunsAgain(
+        [Values] bool afterAwait,
+        [Values("export const { v } = await import('m');", "import defer * as m from 'm'; export const v = m.v;")] string body,
+        [Values] bool failedBefore)
+    {
+        var host = new Host(afterAwait: afterAwait);
+        host.Engine.Modules.Add("asks", $"{body} log('asks');");
+        var snapshot = host.Engine.Advanced.CaptureGlobalSnapshot();
+        if (failedBefore)
+        {
+            ShouldBeTheInterruption(host.Import("m"), Interruption.HostException);
+            host.Import("asks").Should().BeOfType<JavaScriptException>();
+        }
+        else
+        {
+            ShouldBeTheInterruption(host.Import("asks"), Interruption.HostException);
+            host.Pump().Should().BeNull();
+        }
+
+        host.Import("asks").Should().BeOfType<JavaScriptException>("within the cycle it keeps the error");
+        host.Log.Should().Be("m");
+
+        host.Engine.Advanced.RestoreGlobalSnapshot(snapshot);
+        host.Engine.Execute("state.passes = true;");
+
+        host.Engine.Modules.Import("asks").Get("v").AsNumber().Should().Be(1);
+        host.Log.Should().Be("m,m,asks");
     }
 
     [Test]
@@ -377,10 +437,18 @@ public class HostModuleInterruptionTests
         [Values(
             "using r = { [Symbol.dispose]() { stop(); } };",
             "await using r = { [Symbol.asyncDispose]() { stop(); } };",
-            "await using r = { [Symbol.asyncDispose]() { stop(); } }, first = { async [Symbol.asyncDispose]() { } };")] string resources,
+            "await using r = { [Symbol.asyncDispose]() { stop(); } }, first = { async [Symbol.asyncDispose]() { } };",
+            "await using r = { [Symbol.asyncDispose]() { return stopsWhenAwaited(); } };",
+            "await using r = { [Symbol.asyncDispose]() { return stopsWhenAwaited(); } }, first = { async [Symbol.asyncDispose]() { } };")] string resources,
         [Values("", " throw new Error('of script');")] string end)
     {
         var host = new Host();
+        // An await reads the constructor of a promise, which runs code of the script outside of any dispose method.
+        host.Engine.Execute("""
+            function stopsWhenAwaited() {
+                return Object.defineProperty(Promise.resolve(), 'constructor', { get() { stop(); return Promise; } });
+            }
+            """);
         host.Engine.Modules.Add("disposes", $"log('disposes'); {wait}{resources}{end}");
         host.Engine.Modules.Add("needsIt", "import 'disposes'; log('needsIt');");
         var snapshot = host.Engine.Advanced.CaptureGlobalSnapshot();

@@ -328,9 +328,10 @@ public class Host
                     return JsValue.Undefined;
                 }, 0, PropertyFlag.Configurable);
 
-                var onEvalRejected = ClrFunction.CreateBuiltIn(Engine, "", (_, evalArgs) =>
+                // Only the evaluation of a cyclic module can be pending.
+                var onEvalRejected = ClrFunction.CreateBuiltIn(Engine, "", (_, _) =>
                 {
-                    payload.Reject(evalArgs.At(0));
+                    ((CyclicModuleRecord) moduleRecord).RejectWaitingImport(payload);
                     return JsValue.Undefined;
                 }, 1, PropertyFlag.Configurable);
 
@@ -357,11 +358,7 @@ public class Host
         }
         catch (Exception) when (moduleRecord is CyclicModuleRecord)
         {
-            if (((CyclicModuleRecord) moduleRecord).EvaluationError is { } error)
-            {
-                payload.Reject(error);
-            }
-
+            ((CyclicModuleRecord) moduleRecord).RejectWaitingImport(payload);
             throw;
         }
     }
@@ -387,7 +384,7 @@ public class Host
         }
 
         // Evaluate all async deps, collect their promises, and classify states in a single pass.
-        var evalPromises = new List<JsPromise>(asyncDeps.Count);
+        var evaluations = new List<(ModuleRecord Module, JsPromise Promise)>(asyncDeps.Count);
         var pending = 0;
         JsPromise? firstRejected = null;
 
@@ -398,7 +395,7 @@ public class Host
                 continue;
             }
 
-            evalPromises.Add(depPromise);
+            evaluations.Add((dep, depPromise));
             switch (depPromise.State)
             {
                 case PromiseState.Rejected:
@@ -445,24 +442,25 @@ public class Host
             return JsValue.Undefined;
         }, 0, PropertyFlag.Configurable);
 
-        var onDepRejected = ClrFunction.CreateBuiltIn(Engine, "", (_, depArgs) =>
-        {
-            if (settled)
-            {
-                return JsValue.Undefined;
-            }
-
-            settled = true;
-            payload.Reject(depArgs.At(0));
-            return JsValue.Undefined;
-        }, 1, PropertyFlag.Configurable);
-
-        foreach (var evalPromise in evalPromises)
+        foreach (var (dep, evalPromise) in evaluations)
         {
             if (evalPromise.State != PromiseState.Pending)
             {
                 continue;
             }
+
+            var onDepRejected = ClrFunction.CreateBuiltIn(Engine, "", (_, _) =>
+            {
+                if (settled)
+                {
+                    return JsValue.Undefined;
+                }
+
+                settled = true;
+                ((CyclicModuleRecord) dep).RejectWaitingImport(payload);
+                return JsValue.Undefined;
+            }, 1, PropertyFlag.Configurable);
+
             PromiseOperations.PerformPromiseThen(Engine, evalPromise, onDepFulfilled, onDepRejected, resultCapability: null!);
         }
     }

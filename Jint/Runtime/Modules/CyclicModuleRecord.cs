@@ -21,8 +21,8 @@ internal sealed record ResolvedBinding(ModuleRecord Module, string BindingName)
 public abstract class CyclicModuleRecord : ModuleRecord
 {
     /// <summary>
-    /// The source of the throw completion that <see cref="InterruptedBy"/> makes. A module that fails because of another
-    /// one records the same completion, so this tells the two kinds of [[EvaluationError]] apart wherever one ends up.
+    /// The source of the throw completion that <see cref="InterruptedBy"/> makes. A module that waits for the interrupted
+    /// one records the same completion.
     /// </summary>
     private static readonly Node _interruption = new Identifier("");
 
@@ -89,16 +89,20 @@ public abstract class CyclicModuleRecord : ModuleRecord
     }
 
     /// <summary>
-    /// Whether the [[EvaluationError]] comes from <see cref="InterruptedBy"/>, for this module or for one it waited for.
+    /// Whether this module failed because one was interrupted: itself, one it waited for, or one whose error its own body
+    /// got from an <c>import()</c> or a deferred namespace and let through. So this asks the error, not the completion.
     /// </summary>
-    private bool WasInterrupted => _evalError is { } error && IsInterruption(in error);
+    private bool WasInterrupted => _evalError?.Value is ErrorInstance { InterruptedModule: true };
 
+    /// <summary>
+    /// Whether an exception ended the evaluation that made <paramref name="error"/>, so that the host has got it already.
+    /// </summary>
     private static bool IsInterruption(in Completion error) => ReferenceEquals(error._source, _interruption);
 
     /// <summary>
     /// The [[EvaluationError]] of an import of this module, or <see langword="null"/> while there is none.
     /// </summary>
-    internal JsValue EvaluationError => (_evalError ?? _cycleRoot?._evalError)?.Value;
+    private Completion? EvaluationError => _evalError ?? _cycleRoot?._evalError;
 
     /// <summary>
     /// Puts a module whose evaluation was abandoned back to where linking left it: with new bindings, and without what
@@ -139,7 +143,7 @@ public abstract class CyclicModuleRecord : ModuleRecord
         // Not Throw.CreateClrError: it runs the decorator of the host, whose own exception would replace this one.
         var error = _realm.Intrinsics.Error.Construct(
             _engine.Options.Interop.ExposeDetailedExceptionMessages ? $"{Message} {exception.Message}" : Message);
-        ((ErrorInstance) error).SetClrException(exception);
+        ((ErrorInstance) error).SetModuleInterruption(exception);
 
         return new Completion(CompletionType.Throw, error, _interruption);
     }
@@ -161,17 +165,29 @@ public abstract class CyclicModuleRecord : ModuleRecord
     }
 
     /// <summary>
-    /// Rejects the promise of [[TopLevelCapability]]. An interruption reaches the host as the exception itself, so its
-    /// rejection counts as handled and is not reported a second time.
+    /// Rejects <paramref name="waiting"/>, the promise of an <c>import()</c> that was under way when the evaluation of this
+    /// module failed.
     /// </summary>
-    private void RejectTopLevelCapability(in Completion error)
+    internal void RejectWaitingImport(PromiseCapability waiting)
+    {
+        if (EvaluationError is { } error)
+        {
+            Reject(waiting, in error);
+        }
+    }
+
+    /// <summary>
+    /// Rejects a promise with the error of an evaluation it waited for. An interruption has reached the host as the
+    /// exception itself, so the rejection counts as handled and is not reported a second time.
+    /// </summary>
+    private static void Reject(PromiseCapability waiting, in Completion error)
     {
         if (IsInterruption(in error))
         {
-            ((JsPromise) _topLevelCapability.PromiseInstance).PromiseIsHandled = true;
+            ((JsPromise) waiting.PromiseInstance).PromiseIsHandled = true;
         }
 
-        _topLevelCapability.Reject(error.Value);
+        waiting.Reject(error.Value);
     }
 
     internal ref readonly SourceLocation AbnormalCompletionLocation => ref _abnormalCompletionLocation;
@@ -493,7 +509,7 @@ public abstract class CyclicModuleRecord : ModuleRecord
             m._evalError = error;
         }
 
-        RejectTopLevelCapability(in error);
+        Reject(_topLevelCapability, in error);
     }
 
     /// <summary>
@@ -1000,7 +1016,7 @@ public abstract class CyclicModuleRecord : ModuleRecord
                 Throw.InvalidOperationException("Error while evaluating module: Module is in an invalid state");
             }
 
-            module.RejectTopLevelCapability(in error);
+            Reject(module._topLevelCapability, in error);
         }
 
         var asyncParentModules = module._asyncParentModules;

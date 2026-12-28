@@ -40,18 +40,15 @@ internal static class DisposeResourcesHelper
         Action<Completion> continueWith,
         Action<Exception>? onInterrupted = null)
     {
-        DisposeStepResult first;
         try
         {
-            first = env.BeginDisposeResources(initial, realm);
+            Drive(engine, realm.Intrinsics.Promise, env.BeginDisposeResources(initial, realm), continueWith, env.ContinueDisposeResources, onInterrupted);
         }
         catch (Exception e) when (onInterrupted is not null)
         {
             onInterrupted(e);
             throw;
         }
-
-        Drive(engine, realm.Intrinsics.Promise, first, continueWith, env.ContinueDisposeResources, onInterrupted);
     }
 
     public static void DisposeAndThen(
@@ -95,10 +92,9 @@ internal static class DisposeResourcesHelper
 
         ClrFunction ContinueOn(bool rejected) => ClrFunction.CreateBuiltIn(engine, "", (_, args) =>
         {
-            DisposeStepResult next;
             try
             {
-                next = continueDispose(args.At(0), rejected);
+                Drive(engine, promiseConstructor, continueDispose(args.At(0), rejected), continueWith, continueDispose, onInterrupted);
             }
             catch (Exception e) when (onInterrupted is not null)
             {
@@ -106,7 +102,6 @@ internal static class DisposeResourcesHelper
                 throw;
             }
 
-            Drive(engine, promiseConstructor, next, continueWith, continueDispose, onInterrupted);
             return JsValue.Undefined;
         }, 1, PropertyFlag.Configurable);
     }

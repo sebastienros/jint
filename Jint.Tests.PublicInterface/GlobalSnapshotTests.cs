@@ -710,13 +710,16 @@ public class GlobalSnapshotTests
     [Test]
     public void ARestoreIsPossibleAfterAnExceptionEndedTheDisposalOfAnAsyncFunction(
         [Values("", "await null; ")] string wait,
+        [Values(
+            "using r = { [Symbol.dispose]() { fail(); } };",
+            "await using r = { [Symbol.asyncDispose]() { return Object.defineProperty(Promise.resolve(), 'constructor', { get() { fail(); } }); } };")] string resource,
         [Values("", " throw new Error('of script');")] string end)
     {
         var engine = new Engine();
         engine.SetValue("fail", new Action(() => throw new NotSupportedException("of the host")));
         var snapshot = engine.Advanced.CaptureGlobalSnapshot();
 
-        Invoking(() => engine.Execute($"(async () => {{ {wait}using r = {{ [Symbol.dispose]() {{ fail(); }} }};{end} }})()"))
+        Invoking(() => engine.Execute($"(async () => {{ {wait}{resource}{end} }})()"))
             .Should().Throw<NotSupportedException>();
 
         engine.Advanced.RestoreGlobalSnapshot(snapshot);
