@@ -1,0 +1,34 @@
+# Checks the workflows with Plumber (https://github.com/getplumber/plumber) on every pull request and push to main:
+# a change that widens a job token, keeps the token in a checkout or moves an action off the release actions.lock
+# records shows up in review, and the check fails under 85/100. It publishes nothing outside the repository.
+#
+# .plumber.yaml at the root lists what this check leaves out for now, and why.
+name: Plumber
+
+on:
+  # No "branches:" filter, like pr.yml, so every layer of a stacked pull request is checked.
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  plumber:
+    name: Check the workflows
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read # Plumber reads the workflow states and one run log to check the token scopes
+      security-events: write # SARIF upload to code scanning
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: getplumber/plumber@v0.7.40
+        with:
+          min-points: 85
+          # Pull requests from forks get a read-only token, so they skip the upload.
+          upload-sarif: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}

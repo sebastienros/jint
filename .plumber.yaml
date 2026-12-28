@@ -1,0 +1,9 @@
+# Plumber starts from its built-in checks and applies only the change below.
+extends: plumber:default
+
+github:
+  controls:
+    tagMustBeProtected:
+      # No tag ruleset covers the release tags yet, a repository setting a pull request cannot add.
+      # Delete these two lines once one restricts creating, moving and deleting tags.
+      enabled: false
