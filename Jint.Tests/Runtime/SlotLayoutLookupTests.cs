@@ -24,7 +24,13 @@ public class SlotLayoutLookupTests
     private const string ClosurePerCall = "function f(n) { EVAL " + Locals + " var below = ''; const g = () => { var own = n; LANE r += own; }; g(); if (n > 0) { below = f(n - 1); } g(); return " + State + " + '/' + below; } f(5)";
     private const string InterleavedClosures = "function f(n) { EVAL " + Locals + " return function () { var own = n; LANE r += own; return " + State + "; }; } var gs = [f(0), f(1), f(2), f(3)], out = ''; for (var q = 0; q < 3; q++) { for (var g of gs) { out += g() + '|'; } } out";
 
-    private static readonly string[] _shapes = [Recursion, NestedScope, ClosurePerCall, InterleavedClosures];
+    private const string SwitchBlock = "function f(n) { EVAL " + Locals + " var below = ''; for (var k = 0; k < 2; k++) { switch (k) { case 0: let e = k + n; LANE r += e; if (n > 0) { below = f(n - 1); } break; default: let h = n; LANE r -= h; } } return " + State + " + '/' + below; } f(5)";
+    private const string FunctionConstructor = "var f = new Function('n', `EVAL " + Locals + " var below = ''; for (var k = 0; k < 2; k++) { LANE if (k === 0 && n > 0) { below = f(n - 1); } } return " + State + " + '/' + below;`); f(5)";
+    private const string InterleavedGenerators = "function* f(n) { EVAL " + Locals + " for (var k = 0; k < 2; k++) { LANE yield r; } return " + State + "; } var gs = [f(0), f(1), f(2), f(3)], out = []; for (var q = 0; q < 3; q++) { for (var g of gs) { out.push(g.next().value); } } out";
+    private const string InterleavedAsyncFunctions = "var out = []; async function f(n) { EVAL " + Locals + " for (var k = 0; k < 2; k++) { LANE await null; } out.push(" + State + "); } for (var q = 0; q < 4; q++) { f(q); } out";
+
+    private static readonly string[] _shapes =
+        [Recursion, NestedScope, ClosurePerCall, InterleavedClosures, SwitchBlock, FunctionConstructor, InterleavedGenerators, InterleavedAsyncFunctions];
 
     /// <summary>
     /// The expected answer comes from the same function with a direct eval in it, which keeps the function and every
@@ -52,9 +58,11 @@ public class SlotLayoutLookupTests
             var dictionaries = new Engine();
             var script = shape.Replace("LANE", lane);
 
-            var actual = slots.Evaluate(script.Replace("EVAL", "")).AsString();
+            // An array is joined here, after the jobs of the async functions have run.
+            var actual = TypeConverter.ToString(slots.Evaluate(script.Replace("EVAL", "")));
 
-            actual.Should().Be(dictionaries.Evaluate(script.Replace("EVAL", "eval('');")).AsString(), $"the script is {script}");
+            actual.Should().NotBeEmpty();
+            actual.Should().Be(TypeConverter.ToString(dictionaries.Evaluate(script.Replace("EVAL", "eval('');"))), $"the script is {script}");
             UsesSlots(slots).Should().BeTrue();
             UsesSlots(dictionaries).Should().BeFalse();
         }
@@ -203,9 +211,44 @@ public class SlotLayoutLookupTests
     }
 
     /// <summary>
+    /// A scope that the site has only recognised by its layout gains the name, or one that it passed the first time does.
+    /// </summary>
+    [TestCase(0), TestCase(1), TestCase(2)]
+    public void AScopeThatGainsTheNameEndsAPathThatPassedIt(int chain)
+    {
+        var engine = new Engine();
+        var name = new Environment.BindingName("x");
+        var pool = new List<DeclarativeEnvironment>();
+        Key[] holder = ["x"], first = ["a"], second = ["b"];
+        var chains = new List<DeclarativeEnvironment[]>();
+        for (var i = 0; i < 3; i++)
+        {
+            var outer = NewScope(engine, holder, pool, engine.Realm.GlobalEnv);
+            var middle = NewScope(engine, first, pool, outer);
+            chains.Add([outer, middle, NewScope(engine, second, pool, middle)]);
+        }
+
+        for (var passed = 1; passed <= 2; passed++)
+        {
+            var cache = new SlotLocationCache();
+            for (var i = 0; i <= chain; i++)
+            {
+                cache.TryResolve(engine, chains[i][2], name, out var found, out _).Should().BeTrue();
+                found.Should().BeSameAs(chains[i][0]);
+            }
+
+            chains[chain][passed].CreateMutableBindingAndInitialize("x", canBeDeleted: true, JsNumber.Create(1), DisposeHint.Normal);
+
+            // the name is beside the slots now, where this cache does not look
+            cache.TryResolve(engine, chains[chain][2], name, out _, out _).Should().BeFalse();
+            chains[chain][passed].DeleteBinding("x").Should().BeTrue();
+        }
+    }
+
+    /// <summary>
     /// The scopes that script can build today share few sites between layouts, so this drives one site over chains
     /// built by hand: fresh and reused environments of five layouts, two of which hold the name at different places,
-    /// with and without a binding added beside the slots, a with object, and an environment without slots. Whatever the
+    /// with names that are added and deleted beside the slots, a with object, and environments without slots. Whatever the
     /// site was shown before, it answers with the slot that a full walk finds, or declines.
     /// </summary>
     [TestCase(1), TestCase(2), TestCase(3), TestCase(4)]
@@ -248,7 +291,7 @@ public class SlotLayoutLookupTests
 
                 if (random.Next(20) == 0)
                 {
-                    Inject(engine, random, chains[random.Next(chains.Count)]);
+                    ChangeNames(random, chains[random.Next(chains.Count)]);
                 }
 
                 var expected = Walk(env, name, out var expectedIndex);
@@ -320,18 +363,31 @@ public class SlotLayoutLookupTests
         return false;
     }
 
-    // What a sloppy direct eval does to its caller's scope.
-    private static void Inject(Engine engine, Random random, Environment env)
+    // What a sloppy direct eval, `delete` and an assignment to the deleted variable do to an existing scope.
+    private static void ChangeNames(Random random, Environment env)
     {
         for (var skip = random.Next(3); skip > 0 && env._outerEnv is DeclarativeEnvironment outer; skip--)
         {
             env = outer;
         }
 
-        if (env is DeclarativeEnvironment declarative && !declarative.HasBinding((Key) "x"))
+        if (env is not DeclarativeEnvironment declarative)
         {
-            DeclarativeEnvironment.NoteInjectedBinding(engine, declarative);
-            declarative.CreateMutableBindingAndInitialize("x", canBeDeleted: true, JsValue.Undefined, DisposeHint.Normal);
+            return;
+        }
+
+        Key name = "x";
+        if (declarative.HasBinding(name))
+        {
+            declarative.DeleteBinding(name);
+        }
+        else if (random.Next(2) == 0)
+        {
+            declarative.CreateMutableBindingAndInitialize(name, canBeDeleted: true, JsValue.Undefined, DisposeHint.Normal);
+        }
+        else
+        {
+            declarative.SetMutableBinding(name, JsValue.Undefined, strict: false);
         }
     }
 

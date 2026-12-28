@@ -1,0 +1,156 @@
+#nullable enable
+
+using Jint.Runtime.Debugger;
+
+namespace Jint.Tests.Runtime;
+
+/// <summary>
+/// A scope can gain a name after code has read through it: a sloppy direct eval declares one
+/// (https://tc39.es/ecma262/#sec-evaldeclarationinstantiation), and an assignment puts back a variable which
+/// <c>delete</c> removed while its right-hand side ran
+/// (https://tc39.es/ecma262/#sec-declarative-environment-records-setmutablebinding-n-v-s, step 1). A read site that
+/// remembered how it got past the scope while the name was missing must find the name afterwards, however the site was
+/// warmed and in whatever scope it runs.
+/// </summary>
+/// <remarks>
+/// The expected values are those of the specification. Node 26 agrees on every value that a read returns, except where a
+/// case says otherwise: V8 resolves the target of an assignment again after the right-hand side, so it writes to the outer
+/// variable instead of putting the deleted one back.
+/// </remarks>
+public class LateBindingTests
+{
+    // An assignment that deletes its own target first
+    [TestCase("eval(\"var y = 'inner'\"); const read = () => y; y = (delete y, read() + ' back'); return read();", "global back", TestName = "{m}(one read while the name is gone)")]
+    [TestCase("eval(\"var y = 'inner'\"); const out = [], read = () => y; y = (delete y, out.push(read(), read(), read()), 'back'); out.push(read(), read()); return out.join();", "global,global,global,back,back", TestName = "{m}(several reads from one scope)")]
+    [TestCase("eval(\"var y = 'inner'\"); const out = [], read = () => { for (let k = 0; k < 3; k++) { const own = k; out.push(y); } }; y = (delete y, read(), 'back'); read(); return out.join();", "global,global,global,back,back,back", TestName = "{m}(reads in a loop with a scope of its own)")]
+    [TestCase("eval(\"var y = 'inner'\"); const out = [], read = n => { var own = n; out.push(y); if (n > 0) { read(n - 1); } }; y = (delete y, read(2), 'back'); read(1); return out.join();", "global,global,global,back,back", TestName = "{m}(reads in a recursive function)")]
+    [TestCase("eval(\"var y = 'inner'\"); const read = () => y; y += (delete y, read(), read(), ' back'); return read() + ',' + y;", "inner back,inner back", TestName = "{m}(compound assignment)")]
+    [TestCase("eval(\"var y = 1\"); const read = () => y; y = { valueOf() { delete y; read(); read(); return 5; } }; y++; return String(read());", "6", TestName = "{m}(update)")]
+    [TestCase("eval(\"var y = 'inner'\"); const read = () => y; [y = (delete y, read() + ',' + read())] = []; return read();", "global,global", TestName = "{m}(destructuring)")]
+    [TestCase("var y = 'outer'; return (function () { eval(\"var y = 'inner'\"); const out = [], read = () => y; y = (delete y, out.push(read(), read()), 'back'); out.push(read()); return out.join(); })() + ',' + y;", "outer,outer,back,outer", TestName = "{m}(a variable of an enclosing function; V8 writes to it)")]
+    [TestCase("return (function (a = eval(\"var y = 'param'\"), read = () => y, b = (y = (delete y, read() + read() + ' back'))) { return read() + ',' + b; })();", "globalglobal back,globalglobal back", TestName = "{m}(the scope of the parameters)")]
+    [TestCase("eval(\"var y = 'inner'\"); const read = () => y, del = () => { delete y; }; return (function () { 'use strict'; try { y = (del(), read() + read()); } catch (e) { return e.name + ',' + read(); } })();", "ReferenceError,global", TestName = "{m}(strict code; V8 writes to the global)")]
+    [TestCase("eval(\"var y = 'inner'\"); const write = v => { for (let i = 0; i < 2; i++) { y = v + i; } }; y = (delete y, write('gone'), 'back'); const back = y; write('here'); return back + ',' + y + ',' + globalThis.y;", "back,here1,gone1", TestName = "{m}(writes; V8 writes to the global)")]
+    // The same, read by an activation, an object or a coroutine that is new each time
+    [TestCase("eval(\"var y = 'inner'\"); const make = () => () => y; y = (delete y, make()(), make()(), make()(), 'back'); return make()();", "back", TestName = "{m}(a new closure for each read)")]
+    [TestCase("eval(\"var y = 'inner'\"); const kept = [], make = () => { const own = () => y; kept.push(own); return own(); }; y = (delete y, make(), make(), make(), 'back'); return make() + ',' + kept.map(read => read()).join();", "back,back,back,back,back", TestName = "{m}(closures that outlive the call that made them)")]
+    [TestCase("eval(\"var y = 'inner'\"); const out = [], read = function* () { let own = 1; out.push(y); yield own; out.push(y); }; y = (delete y, [...read()], [...read()], 'back'); [...read()]; return out.join();", "global,global,global,global,back,back", TestName = "{m}(a generator)")]
+    [TestCase("eval(\"var y = 'inner'\"); const out = [], read = async () => { let own = 1; out.push(y); }; y = (delete y, read(), read(), read(), 'back'); read(); return out.join();", "global,global,global,back", TestName = "{m}(an async function)")]
+    [TestCase("eval(\"var y = 'inner'\"); const read = n => { switch (n) { case 1: let own = n; return y; } }; y = (delete y, read(1), read(1), read(1), 'back'); return read(1);", "back", TestName = "{m}(a switch block)")]
+    [TestCase("eval(\"var y = 'inner'\"); class C { field = y; } y = (delete y, new C(), new C(), new C(), 'back'); return new C().field;", "back", TestName = "{m}(a class field)")]
+    [TestCase("eval(\"var y = 'inner'\"); const make = () => v => { y = v; }; y = (delete y, make()('gone'), make()('gone'), make()('gone'), 'back'); make()('here'); return y + ',' + globalThis.y;", "here,gone", TestName = "{m}(a write by a new closure; V8 writes to the global)")]
+    // Declared by eval
+    [TestCase("eval(\"var y = 'inner'\"); const read = () => y, out = [read()]; delete y; out.push(read(), read()); eval(\"var y = 'again'\"); out.push(read()); return out.join();", "inner,global,global,again", TestName = "{m}(eval declares the name again)")]
+    [TestCase("const read = () => typeof y === 'function' ? 'function' : y, out = [read(), read()]; eval('function y() {}'); out.push(read()); delete y; out.push(read(), read()); return out.join();", "global,global,function,global,global", TestName = "{m}(eval declares a function)")]
+    [TestCase("const out = [], read = () => String(y); out.push(read(), read()); try { throw 'c'; } catch (y) { eval(\"var y = 'v'\"); out.push(y, read()); } out.push(read()); return out.join();", "global,global,v,undefined,undefined", TestName = "{m}(eval declares the name of a catch parameter)")]
+    // Annex B: https://tc39.es/ecma262/#sec-functiondeclarationinstantiation, the step for block-level functions
+    [TestCase("const read = () => typeof f, out = [read(), read()]; { function f() {} } out.push(read()); return out.join();", "undefined,undefined,function", TestName = "{m}(function in a block)")]
+    [TestCase("const read = () => typeof f, out = [read(), read()]; if (true) function f() {} out.push(read()); return out.join();", "undefined,undefined,function", TestName = "{m}(function as the body of an if)")]
+    [TestCase("const read = () => typeof f, out = [read(), read()]; eval('out.push(read()); { function f() {} } out.push(read());'); delete f; out.push(read(), read()); eval('{ function f() {} }'); out.push(read()); return out.join();", "string,string,undefined,function,string,string,function", TestName = "{m}(eval declares a function in a block)")]
+    [TestCase("const read = () => typeof f, out = []; eval('delete f; out.push(read(), read()); { function f() {} } out.push(read());'); return out.join();", "string,string,function", TestName = "{m}(function in a block of eval code, deleted before it is evaluated)")]
+    [TestCase("const read = () => typeof f, out = []; eval('delete f; out.push(read(), read()); if (true) function f() {} out.push(read());'); return out.join();", "string,string,function", TestName = "{m}(function as the body of an if in eval code, deleted before it is evaluated)")]
+    // Names of a function that are bound before the code that could read them runs
+    [TestCase("return (function (read = () => { try { return y; } catch (e) { return e.name; } }, b = [read(), read()].join(), { y } = { y: 'own' }) { return b + ',' + read(); })();", "ReferenceError,ReferenceError,own", TestName = "{m}(a later parameter)")]
+    [TestCase("return (function (read = () => y, b = [read(), read()].join()) { var y = 'own'; return b + ',' + read() + ',' + y; })();", "global,global,global,own", TestName = "{m}(a variable of the body, read from the parameters)")]
+    // Scopes that are new each time
+    [TestCase("const out = [], read = () => y; for (var i = 0; i < 3; i++) { try { throw 'c' + i; } catch (y) { const inner = () => y; out.push(read(), inner()); } } out.push(read()); return out.join();", "global,c0,global,c1,global,c2,global", TestName = "{m}(catch parameter)")]
+    [TestCase("const out = [], read = () => y; for (var i = 0; i < 2; i++) { try { throw ['c' + i]; } catch ([y]) { const inner = () => y; out.push(read(), inner()); } } return out.join();", "global,c0,global,c1", TestName = "{m}(destructured catch parameter)")]
+    [TestCase("const read = () => y, out = [read()], C = class y { static s = [read(), typeof y].join(); }; out.push(C.s, read()); return out.join();", "global,global,function,global", TestName = "{m}(name of a class expression)")]
+    // `undefined` has a cache of its own, which validates nothing on a read
+    [TestCase("eval('var undefined = 1'); const read = () => undefined; undefined = (delete undefined, read(), read(), 2); return String(read());", "2", TestName = "{m}(undefined, put back; V8 writes to the global)")]
+    [TestCase("eval('var undefined = 1'); const read = () => undefined, out = [read()]; delete undefined; out.push(String(read()), String(read())); eval('var undefined = 3'); out.push(read()); return out.join();", "1,undefined,undefined,3", TestName = "{m}(undefined, declared by eval again)")]
+    public void AReadFindsANameThatEntersTheScopeLater(string body, string expected)
+    {
+        var script = $$"""
+            globalThis.y = 'global';
+            globalThis.f = 'global';
+            (function () { {{body}} })();
+            """;
+
+        // From source, then three times from one syntax tree, whose read sites the runs before have warmed.
+        new Engine().Evaluate(script).AsString().Should().Be(expected);
+        var engine = new Engine();
+        var prepared = Engine.PrepareScript(script);
+        for (var round = 0; round < 3; round++)
+        {
+            engine.Evaluate(prepared).AsString().Should().Be(expected, $"round {round}");
+        }
+    }
+
+    /// <summary>
+    /// A module's own names are there from the start, in their temporal dead zone
+    /// (https://tc39.es/ecma262/#sec-source-text-module-record-initialize-environment), also those of a default export.
+    /// </summary>
+    [TestCase("export default class C {}", TestName = "{m}(default export)")]
+    [TestCase("export class C {}", TestName = "{m}(named export)")]
+    [TestCase("class C {}", TestName = "{m}(no export)")]
+    public void AModuleClassShadowsTheGlobalFromTheStart(string declaration)
+    {
+        var engine = new Engine();
+        engine.SetValue("C", "global");
+        engine.Modules.Add("m", $$"""
+            const out = [], read = () => { try { return typeof C; } catch (e) { return e.name; } };
+            out.push(read(), read());
+            {{declaration}}
+            out.push(read(), read());
+            export const seen = out.join();
+            """);
+
+        engine.Modules.Import("m").Get("seen").AsString().Should().Be("ReferenceError,ReferenceError,function,function");
+    }
+
+    /// <summary>
+    /// The debugger can declare a name in the scope where the script is paused. No specification says what a function
+    /// that the script goes on with sees then, but it must not depend on whether the function has read the name before.
+    /// </summary>
+    [TestCase("let y = 'debugger'")]
+    [TestCase("const y = 'debugger'")]
+    [TestCase("var y = 'debugger'")]
+    [TestCase("y = 'debugger'")]
+    [TestCase("eval(\"var y = 'debugger'\")")]
+    public void ADeclarationTheDebuggerEvaluatesIsSeenByAWarmSiteAsByAColdOne(string declaration)
+    {
+        AtBreak("", declaration).Should().Be(AtBreak("read(); read(); read();", declaration));
+    }
+
+    private static string AtBreak(string warmUp, string declaration)
+    {
+        var engine = new Engine(options =>
+        {
+            options.Debugger.Enabled = true;
+            options.Debugger.StatementHandling = DebuggerStatementHandling.Script;
+        });
+        engine.Debugger.Break += (_, _) =>
+        {
+            engine.Debugger.Evaluate(declaration);
+            return StepMode.None;
+        };
+
+        return engine.Evaluate($$"""
+            globalThis.y = 'global';
+            (function () { const read = () => { for (let k = 0; k < 2; k++) { const own = y; if (k === 1) { return own; } } }; {{warmUp}} debugger; return read() + ',' + read(); })()
+            """).AsString();
+    }
+
+    /// <summary>
+    /// The other side of the rule: a name that is part of every activation is not a late one, although the environment
+    /// that receives it may be a reused one that a path has passed. Otherwise each call would end every path in the engine.
+    /// </summary>
+    [TestCase("function h(n) { var s = 0; for (let i = 0; i < 2; i++) { const own = i; s += limit + own; } return s + arguments.length; }", TestName = "{m}(arguments object)")]
+    [TestCase("function h(n) { var s = 0; for (let i = 0; i < 2; i++) { const own = i; s += limit + own; } var [a, b] = [1, 2]; return s + a; }", TestName = "{m}(destructuring)")]
+    [TestCase("function h({ p }, q = 1) { var s = 0; for (let i = 0; i < 2; i++) { const own = i; s += limit + own; } return s + q; }", TestName = "{m}(parameter expressions)")]
+    [TestCase("function h(n) { var s = 0; { function inner() { return limit; } s += inner(); } for (let i = 0; i < 2; i++) { const own = i; s += limit + own; } return s; }", TestName = "{m}(function in a block)")]
+    [TestCase("function h(n) { function inner() { var own = 1; return limit + own; } return inner() + inner(); }", TestName = "{m}(inner function)")]
+    [TestCase("function h(n) { try { throw 1; } catch (e) { const g = () => e + limit; return g(); } }", TestName = "{m}(catch parameter)")]
+    public void ACallDoesNotEndTheRememberedPaths(string function)
+    {
+        var engine = new Engine();
+        engine.Execute("var limit = 1; " + function);
+        engine.Execute("for (var i = 0; i < 5; i++) { h({ p: 1 }); }");
+        var epoch = engine._envBindingInjectionEpoch;
+
+        engine.Execute("for (var i = 0; i < 20; i++) { h({ p: 1 }); }");
+
+        engine._envBindingInjectionEpoch.Should().Be(epoch);
+    }
+}

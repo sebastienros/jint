@@ -64,40 +64,43 @@ internal sealed class JintFunctionDeclarationStatement : JintStatement<FunctionD
 
         var varEnv = executionContext.VariableEnvironment;
         var blockEnv = executionContext.LexicalEnvironment;
-        if (ReferenceEquals(varEnv, blockEnv) || !IsAliasEligible(engine, in executionContext, varEnv, blockEnv))
+        if (ReferenceEquals(varEnv, blockEnv) || !IsAliasEligible(engine, in executionContext, _statement, _name, varEnv, blockEnv))
         {
             return;
         }
 
         var funcObj = blockEnv.GetBindingValue(_name, strict: false);
 
-        // this may CREATE a binding in the pre-existing var env (sloppy set-on-missing) —
-        // invalidate remembered scope paths
-        DeclarativeEnvironment.NoteInjectedBinding(engine, varEnv);
-        engine.NoteInjectedBinding(_name);
         varEnv.SetMutableBinding(_name, funcObj, strict: false);
     }
 
     /// <summary>
     /// Whether the instantiation that preceded this evaluation decided the alias was creatable. The
     /// three arms mirror the three amendments: function code, script/global-eval code, and a sloppy
-    /// direct eval inside a function.
+    /// direct eval inside a function. Shared with the declaration that is the body of an <c>if</c> statement
+    /// (<see cref="JintIfStatement"/>), for which <paramref name="blockEnv"/> is the implicit block's environment.
     /// </summary>
-    private bool IsAliasEligible(Engine engine, in ExecutionContext executionContext, Environment varEnv, Environment blockEnv)
+    internal static bool IsAliasEligible(
+        Engine engine,
+        in ExecutionContext executionContext,
+        FunctionDeclaration declaration,
+        Key name,
+        Environment varEnv,
+        Environment blockEnv)
     {
         if (executionContext.Function is { _functionDefinition: { } funcDef })
         {
             // FunctionDeclarationInstantiation settled this once per declaration node. Keying on the
             // node rather than the name matters: same-named declarations at different block levels
             // are not interchangeable.
-            return funcDef.Initialize().AnnexBFunctionDeclarations?.Contains(_statement) == true;
+            return funcDef.Initialize().AnnexBFunctionDeclarations?.Contains(declaration) == true;
         }
 
         if (varEnv is GlobalEnvironment globalEnv)
         {
             // Script or global-scope eval: Global/EvalDeclarationInstantiation created the global var
             // binding exactly when the name was definable and not lexically declared.
-            return !globalEnv.HasLexicalDeclaration(_name) && globalEnv.HasOwnBinding(_name);
+            return !globalEnv.HasLexicalDeclaration(name) && globalEnv.HasOwnBinding(name);
         }
 
         // Sloppy direct eval inside a function. Two conditions, and only the engine has both.
@@ -116,7 +119,7 @@ internal sealed class JintFunctionDeclarationStatement : JintStatement<FunctionD
         var eligible = false;
         for (var i = 0; i < candidates.Count; i++)
         {
-            if (ReferenceEquals(candidates[i], _statement))
+            if (ReferenceEquals(candidates[i], declaration))
             {
                 eligible = true;
                 break;
@@ -141,7 +144,7 @@ internal sealed class JintFunctionDeclarationStatement : JintStatement<FunctionD
                 continue;
             }
 
-            if (env.HasBinding(_name))
+            if (env.HasBinding(name))
             {
                 return false;
             }

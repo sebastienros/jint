@@ -281,6 +281,7 @@ ecma262 sec-date.utc
 ecma262 sec-datestring
 ecma262 sec-declarative-environment-records
 ecma262 sec-declarative-environment-records-getbindingvalue-n-s
+ecma262 sec-declarative-environment-records-setmutablebinding-n-v-s
 ecma262 sec-decode
 ecma262 sec-decodeuricomponent-encodeduricomponent
 ecma262 sec-definefield

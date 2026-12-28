@@ -21,12 +21,12 @@ namespace Jint.Runtime.Environments;
 /// array of its own, so a layout is never extended in place.
 /// </para>
 /// <para>
-/// Two things add a name to an environment that already exists: a sloppy direct eval that hoists into its caller, and an
-/// Annex B block function copied to its function's scope. Both call
-/// <see cref="DeclarativeEnvironment.NoteInjectedBinding"/>, which marks the environment, so that it no longer counts as
-/// having its layout, and raises <see cref="Engine._envBindingInjectionEpoch"/>, which ends every path. The mark covers
-/// an environment that gained its name before the path was made; the epoch covers the remembered environments, which are
-/// compared by identity. Deletions only take names away, so what a path says about the environments it passes stays true.
+/// An environment can gain a name later, for example from a sloppy direct eval. Such a name enters through
+/// <see cref="DeclarativeEnvironment.AddBinding"/> and nowhere else, which keeps both comparisons true. It marks the
+/// environment, so that it no longer counts as having its layout. And when a path has passed the environment, which the
+/// path notes on it (<see cref="DeclarativeEnvironment._isOnScopePath"/>), it raises
+/// <see cref="Engine._envBindingInjectionEpoch"/>, which ends every path. Deletions only take names away, so what a path
+/// says about the environments it passes stays true.
 /// </para>
 /// <para>
 /// An environment without a layout, such as a block that declares a function, is recognised by identity alone. An object
@@ -103,7 +103,30 @@ internal sealed class ScopePath
         path._next3 = next3;
         path._end = end;
         path._injectionEpoch = engine._envBindingInjectionEpoch;
+        path.NotePassedEnvironments();
         return true;
+    }
+
+    /// <summary>
+    /// Tells the environments between the site and the end that a path now relies on the names they do not have.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void NotePassedEnvironments()
+    {
+        // An environment that is not an object environment and has an outer one is declarative.
+        Unsafe.As<DeclarativeEnvironment>(_start)._isOnScopePath = true;
+        if (_next1 is not null)
+        {
+            Unsafe.As<DeclarativeEnvironment>(_next1)._isOnScopePath = true;
+            if (_next2 is not null)
+            {
+                Unsafe.As<DeclarativeEnvironment>(_next2)._isOnScopePath = true;
+                if (_next3 is not null)
+                {
+                    Unsafe.As<DeclarativeEnvironment>(_next3)._isOnScopePath = true;
+                }
+            }
+        }
     }
 
     /// <summary>
@@ -211,6 +234,7 @@ internal sealed class ScopePath
             _next3 = next3;
         }
 
+        NotePassedEnvironments();
         return current;
     }
 
