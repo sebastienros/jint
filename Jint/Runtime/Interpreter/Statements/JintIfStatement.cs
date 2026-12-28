@@ -148,7 +148,7 @@ internal sealed class JintIfStatement : JintStatement<IfStatement>
             if (shouldCopy)
             {
                 // this may CREATE a binding in the pre-existing var env (sloppy set-on-missing)
-                // — invalidate pinned nested-global chain memos
+                // — invalidate remembered scope paths
                 DeclarativeEnvironment.NoteInjectedBinding(engine, varEnv);
                 engine.NoteInjectedBinding(fn);
                 varEnv.SetMutableBinding(fn, fo, strict: false);

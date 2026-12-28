@@ -2291,10 +2291,10 @@ public sealed partial class Engine : IDisposable
     internal bool _hasWithEnvironment;
 
     // Bumped when a binding is injected into a PRE-EXISTING environment mid-execution (sloppy
-    // direct eval var/function hoisting, AnnexB block-function var-scope copies). Nested-scope
-    // global-read memos pin environment chains by identity and re-validate against this — chain
-    // identity alone cannot see a name added to a pinned env. Creates into fresh environments
-    // never bump: a fresh environment cannot appear in a previously pinned chain.
+    // direct eval var/function hoisting, AnnexB block-function var-scope copies). A ScopePath
+    // remembers environments that do not own a name and re-validates against this, because the
+    // identity of an env does not show a name added to it. Creates into fresh environments
+    // never bump: a fresh environment cannot appear in a chain that was remembered before.
     internal int _envBindingInjectionEpoch;
 
     // Every `undefined` read folded at run time (JintIdentifierExpression.TryFoldUndefinedAtRunTime). Such a read
@@ -5739,7 +5739,7 @@ public sealed partial class Engine : IDisposable
         if (!strict)
         {
             // Sloppy direct eval hoists vars/functions into the CALLER's pre-existing variable
-            // environment — the one mutation that invalidates pinned nested-global chain memos.
+            // environment — the one mutation that invalidates a remembered scope path.
             DeclarativeEnvironment.NoteInjectedBinding(this, varEnvRec);
         }
 

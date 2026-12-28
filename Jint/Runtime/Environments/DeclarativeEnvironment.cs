@@ -22,15 +22,14 @@ internal class DeclarativeEnvironment : Environment
     internal bool _evalEnvironment;
     private DisposeCapability? _disposeCapability;
 
-    // Fixed-slot binding storage for qualifying functions
+    // Fixed-slot binding storage for qualifying functions; the names are in _slotNames
     internal Binding[]? _slots;
-    internal Key[]? _slotNames;
 
     /// <summary>
     /// Set, and never cleared, when a binding is added to this environment after it was instantiated —
     /// sloppy direct eval hoisting into its caller's variable environment, or Annex B copying a block
     /// function there (<see cref="NoteInjectedBinding"/>). From then on its name set is no longer the one its
-    /// layout implies, so <see cref="ScopePath"/> stops describing it by layout.
+    /// layout implies, so <see cref="ScopePath"/> no longer recognises it by its layout.
     /// </summary>
     internal bool _hasInjectedBindings;
 

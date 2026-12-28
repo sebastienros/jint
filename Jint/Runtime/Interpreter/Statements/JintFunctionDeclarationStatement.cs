@@ -72,7 +72,7 @@ internal sealed class JintFunctionDeclarationStatement : JintStatement<FunctionD
         var funcObj = blockEnv.GetBindingValue(_name, strict: false);
 
         // this may CREATE a binding in the pre-existing var env (sloppy set-on-missing) —
-        // invalidate pinned nested-global chain memos
+        // invalidate remembered scope paths
         DeclarativeEnvironment.NoteInjectedBinding(engine, varEnv);
         engine.NoteInjectedBinding(_name);
         varEnv.SetMutableBinding(_name, funcObj, strict: false);
