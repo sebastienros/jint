@@ -303,7 +303,7 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
             return Undefined;
         }, 1, PropertyFlag.Configurable);
 
-        PromiseOperations.PerformPromiseThen(_engine, nextPromise, onFulfilled, onRejected, null!);
+        PromiseOperations.PerformPromiseThen(_engine, nextPromise, new StepFunctionsContinuation(onFulfilled, onRejected, promiseCapability));
     }
 
     /// <summary>
@@ -332,7 +332,7 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
             return Undefined;
         }, 1, PropertyFlag.Configurable);
 
-        PromiseOperations.PerformPromiseThen(_engine, resultPromise, onFulfilled, onRejected, null!);
+        PromiseOperations.PerformPromiseThen(_engine, resultPromise, new StepFunctionsContinuation(onFulfilled, onRejected, promiseCapability));
     }
 
     // ---- Symbol methods ----
@@ -555,7 +555,7 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void StopCollectionPastMaxArraySize(IteratorInstance.ObjectIterator iterated, int count)
     {
-        iterated.AsyncIteratorClose(CompletionType.Throw, static _ => { });
+        iterated.AsyncIteratorClose(CompletionType.Throw, static _ => { }, waiter: null);
         ArrayInstance.ThrowMaximumArraySizeReachedException(_engine, (ulong) count + 1);
     }
 

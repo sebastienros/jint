@@ -18,8 +18,11 @@ internal sealed record ResolvedBinding(ModuleRecord Module, string BindingName)
 /// <summary>
 /// https://tc39.es/ecma262/#sec-cyclic-module-records
 /// </summary>
-public abstract class CyclicModuleRecord : ModuleRecord
+public abstract class CyclicModuleRecord : ModuleRecord, IPromiseWaiter
 {
+    /// <summary>What the error of a module says that an <see cref="Interruption"/> ended.</summary>
+    internal const string InterruptionMessage = "The evaluation of the module was interrupted.";
+
     private Completion? _evalError;
     private int _dfsAncestorIndex;
     internal HashSet<ModuleRequest> _requestedModules;
@@ -86,13 +89,7 @@ public abstract class CyclicModuleRecord : ModuleRecord
     /// Whether this module failed because of an interruption: its own, that of a module it waited for, or one whose error
     /// its body got from an <c>import()</c>, a deferred namespace or an async function and let through.
     /// </summary>
-    private bool WasInterrupted => _evalError?.Value is ErrorInstance { Interruption: > 0 };
-
-    /// <summary>
-    /// What the promise of <see cref="Evaluate"/> is rejected with, or <see langword="null"/> while there is no error. It is
-    /// the promise of the [[CycleRoot]], and another member of the cycle can have failed with an error of its own.
-    /// </summary>
-    internal JsValue EvaluationError => (_cycleRoot ?? this)._evalError?.Value;
+    private bool WasInterrupted => _evalError?.Value is ErrorInstance { Interruptions.IsEmpty: false };
 
     /// <summary>
     /// Puts a module whose evaluation was abandoned back to where linking left it: with new bindings, and without what
@@ -117,8 +114,8 @@ public abstract class CyclicModuleRecord : ModuleRecord
     }
 
     /// <summary>
-    /// The [[EvaluationError]] of a module whose body ended with an exception that is no throw completion: see
-    /// <see cref="ErrorInstance.CreateInterruption"/>. The module is evaluated and keeps the error, as after a <c>throw</c>.
+    /// The [[EvaluationError]] of a module whose body an <see cref="Interruption"/> ended. The module is evaluated and keeps
+    /// the error, as after a <c>throw</c>.
     /// </summary>
     /// <remarks>
     /// Running it again within the same evaluation cycle would run it beside what it had started, such as a module of its
@@ -126,10 +123,11 @@ public abstract class CyclicModuleRecord : ModuleRecord
     /// <see cref="IsAbandoned"/> lets it start over.
     /// </remarks>
     private Completion InterruptedBy(Exception exception)
-        => new(
-            CompletionType.Throw,
-            ErrorInstance.CreateInterruption(_realm, "The evaluation of the module was interrupted.", exception),
-            default);
+    {
+        var interruption = Interruption.Of(_engine, exception);
+        interruption.MarkWaiting(this);
+        return new Completion(CompletionType.Throw, interruption.ErrorOf(_realm, InterruptionMessage), default);
+    }
 
     /// <summary>
     /// Records that <paramref name="exception"/> ended the body of this module after <see cref="Evaluate"/> had returned,
@@ -144,6 +142,30 @@ public abstract class CyclicModuleRecord : ModuleRecord
         if (Status == ModuleStatus.EvaluatingAsync)
         {
             AsyncModuleExecutionRejected(this, InterruptedBy(exception));
+        }
+    }
+
+    /// <summary>
+    /// The promises of this module and of every module that waits for it, as
+    /// https://tc39.es/ecma262/#sec-async-module-execution-rejected goes through them.
+    /// </summary>
+    void IPromiseWaiter.AddWaiting(List<JsPromise> waiting)
+    {
+        // The modules of a cycle wait for each other.
+        var seen = new HashSet<CyclicModuleRecord> { this };
+        var modules = new Stack<CyclicModuleRecord>();
+        modules.Push(this);
+        while (modules.Count > 0)
+        {
+            var module = modules.Pop();
+            module._topLevelCapability?.AddWaiting(waiting);
+            foreach (var parent in module._asyncParentModules)
+            {
+                if (seen.Add(parent))
+                {
+                    modules.Push(parent);
+                }
+            }
         }
     }
 
@@ -399,14 +421,25 @@ public abstract class CyclicModuleRecord : ModuleRecord
         module._topLevelCapability = capability;
 
         Completion result;
+        Exception interruption = null;
         try
         {
             result = module.InnerModuleEvaluation(stack, 0, ref asyncEvalOrder);
         }
-        catch (Exception exception)
+        catch (Exception exception) when (ThrowCompletion.Is(exception))
         {
-            module.FailEvaluation(stack, module.InterruptedBy(exception));
+            result = new Completion(CompletionType.Throw, ThrowCompletion.ValueOf(exception, module._realm), default);
+        }
+        catch (Exception exception) when (Interruption.Note(exception, out interruption))
+        {
             throw;
+        }
+        finally
+        {
+            if (interruption is not null)
+            {
+                module.FailEvaluation(stack, module.InterruptedBy(interruption));
+            }
         }
 
         if (result.Type != CompletionType.Normal)
@@ -812,7 +845,10 @@ public abstract class CyclicModuleRecord : ModuleRecord
             return Undefined;
         }, 1, PropertyFlag.Configurable);
 
-        PromiseOperations.PerformPromiseThen(_engine, (JsPromise) capability.PromiseInstance, onFullfilled, onRejected, null);
+        PromiseOperations.PerformPromiseThen(
+            _engine,
+            (JsPromise) capability.PromiseInstance,
+            new StepFunctionsContinuation(onFullfilled, onRejected, module));
 
         return ExecuteModule(capability);
     }
@@ -869,19 +905,29 @@ public abstract class CyclicModuleRecord : ModuleRecord
         for (var i = first; i < sortedExecList.Count; i++)
         {
             var m = sortedExecList[i];
+            Exception interruption = null;
             try
             {
                 ExecuteAvailableAncestor(m);
             }
-            catch (Exception exception)
+            catch (Exception exception) when (ThrowCompletion.Is(exception))
             {
-                m.EndInterruptedEvaluation(exception);
-                if (i + 1 < sortedExecList.Count)
-                {
-                    ExecuteAvailableAncestorsLater(sortedExecList, i + 1);
-                }
-
+                AsyncModuleExecutionRejected(m, new Completion(CompletionType.Throw, ThrowCompletion.ValueOf(exception, m._realm), default));
+            }
+            catch (Exception exception) when (Interruption.Note(exception, out interruption))
+            {
                 throw;
+            }
+            finally
+            {
+                if (interruption is not null)
+                {
+                    m.EndInterruptedEvaluation(interruption);
+                    if (i + 1 < sortedExecList.Count)
+                    {
+                        ExecuteAvailableAncestorsLater(sortedExecList, i + 1);
+                    }
+                }
             }
         }
     }

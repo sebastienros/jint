@@ -253,21 +253,14 @@ internal sealed class PerformanceObserverRegistry(Engine engine)
 
         try
         {
-            try
-            {
-                _engine.Call((ICallable) observer.Callback, observer, [entryList, observer, callbackOptions], expression: null);
-            }
-            finally
-            {
-                // WebIDL's invoke a callback function ends in HTML's clean up after running script, which
-                // performs a microtask checkpoint when the callback returned to an empty JavaScript execution
-                // context stack — and the delivery is a job, so it always has. One delivery invokes every
-                // observer whose buffer is non-empty, so without this a reaction the first callback queued
-                // would wait behind every observer after it rather than running between the two, which is
-                // the same defect #3733 fixed for two listeners of one dispatch. The inner finally is that
-                // step's position: it runs whether the callback returned or threw, before the report below.
-                _engine.CleanUpAfterRunningScript();
-            }
+            // WebIDL's invoke a callback function ends in HTML's clean up after running script, which
+            // performs a microtask checkpoint when the callback returned to an empty JavaScript execution
+            // context stack — and the delivery is a job, so it always has. One delivery invokes every
+            // observer whose buffer is non-empty, so without this a reaction the first callback queued
+            // would wait behind every observer after it rather than running between the two, which is
+            // the same defect #3733 fixed for two listeners of one dispatch. This is that step's position:
+            // before the report below.
+            _engine.RunScriptAndCleanUp(() => _engine.Call((ICallable) observer.Callback, observer, [entryList, observer, callbackOptions], expression: null));
         }
         catch (Exception e) when (_engine._webApi?.Diagnostics is { } diagnostics && ThrowCompletion.Is(e))
         {

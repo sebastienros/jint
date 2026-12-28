@@ -44,7 +44,11 @@ that the interrupted code had to settle, such as that of an `async` function, is
 | Your code in a later call | `PromiseRejectedException`. `JintException.TryGetClrException` returns the exception |
 | Script | An `Error`, in the next call. Script that catches it goes on there, with new limits |
 
-`engine.Tasks.PromiseRejectionTracker` does not report these promises, because you have already got the exception.
+`engine.Tasks.PromiseRejectionTracker` does not report a promise that waited for the interrupted code when the exception
+came, directly or through other promises. Any other promise that fails because of it is reported, such as:
+
+- one that starts to wait only later
+- one that a function of the script settles, or a web stream
 
 ## Cancel a call
 

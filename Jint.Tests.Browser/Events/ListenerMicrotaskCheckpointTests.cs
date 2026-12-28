@@ -1,5 +1,6 @@
 namespace Jint.Tests.Browser.Events;
 
+using Jint.Browser;
 using Browser = global::Jint.Browser.Browser;
 
 /// <summary>
@@ -78,6 +79,29 @@ public sealed class ListenerMicrotaskCheckpointTests
         (await page.WaitForIdleAsync(TimeSpan.FromSeconds(5))).Should().BeTrue();
 
         (await page.EvaluateAsync<string>("log.join('|')")).Should().Be("first|microtask|second");
+    }
+
+    /// <summary>
+    /// An exception of the host that no script can catch ends the frame, and the page records it before another reaction of
+    /// that callback runs.
+    /// </summary>
+    [Test]
+    public async Task NoReactionRunsBeforeTheHostHearsOfAnInterruptedCallback()
+    {
+        var log = new List<string>();
+        Page? page = null;
+        await using var browser = new Browser(new BrowserOptions().ConfigureEngine(options => options.Configure(engine =>
+        {
+            engine.SetValue("record", new Action<string>(entry => log.Add($"{entry} after {page!.Errors.Count} errors")));
+            engine.SetValue("stop", new Action(() => throw new InvalidOperationException("of the host")));
+        })));
+        page = await browser.NewPageAsync();
+
+        await page.EvaluateAsync("requestAnimationFrame(() => { Promise.resolve().then(() => record('microtask')); stop(); });");
+        (await page.WaitForIdleAsync(TimeSpan.FromSeconds(5))).Should().BeTrue();
+        await page.EvaluateAsync("0");
+
+        log.Should().Equal("microtask after 1 errors");
     }
 
     /// <summary>

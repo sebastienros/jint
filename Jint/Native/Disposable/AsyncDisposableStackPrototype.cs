@@ -83,7 +83,8 @@ internal sealed partial class AsyncDisposableStackPrototype : Prototype
                         capability.Resolve(Undefined);
                     }
                 },
-                e => capability.Reject(ErrorInstance.CreateInterruption(_realm, "The disposal was interrupted.", e)));
+                exception => capability.RejectInterrupted(exception, _realm, "The disposal was interrupted."),
+                capability);
         }
         catch (JavaScriptException e)
         {

@@ -73,8 +73,11 @@ A stack overflow ends the process. No `catch` sees it, and a test run dies inste
   probe of the first one, and the callees of the other two probe themselves.
 - **The second probe on an accessor read stays.** Removing it was measured and gained nothing
   ([#4013](https://github.com/sebastienros/jint/issues/4013)).
-- **Do not throw from inside a `catch` on a recursive path.** The frames below stay until the handler ends, so the error overflows the
-  stack on its way up. Record it and throw after the handler, as `WrappedFunction.Call` does.
+- **Do not throw from inside a `catch` on a recursive path**, also not with `throw;`. The frames below stay until the handler ends,
+  so the error overflows the stack on its way up. Clean up in a `finally`. When that has to know the exception, `Interruption.Note` is
+  the filter that tells it.
+- **Record an exception and throw it after the handler only where few levels do it**, as `WrappedFunction.Call` does. Each level copies
+  the stack trace, which took 1 GB at 1,000 levels. `HostInterruptionStackTests` measures stack and memory; add your recursion.
 
 ### Adding or changing a limit
 

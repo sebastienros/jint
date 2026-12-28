@@ -334,8 +334,10 @@ public class Host
                     return JsValue.Undefined;
                 }, 1, PropertyFlag.Configurable);
 
-                PromiseOperations.PerformPromiseThen(Engine, evaluatePromise,
-                    onEvalFulfilled, onEvalRejected, resultCapability: null!);
+                PromiseOperations.PerformPromiseThen(
+                    Engine,
+                    evaluatePromise,
+                    new StepFunctionsContinuation(onEvalFulfilled, onEvalRejected, payload));
             }
         }
         catch (JavaScriptException ex)
@@ -345,24 +347,27 @@ public class Host
     }
 
     /// <summary>
-    /// Evaluates a module for the <c>import()</c> that settles <paramref name="payload"/>. An exception that interrupts
+    /// Evaluates a module for the <c>import()</c> that settles <paramref name="payload"/>. An <see cref="Interruption"/> of
     /// the evaluation goes on to the host, and takes the promise of the evaluation with it. The importer gets the error
     /// that the module keeps, as every later importer does, and a <see cref="ModuleImportOperation"/> that the host polls ends.
     /// </summary>
     private static JsValue EvaluateForDynamicImport(ModuleRecord moduleRecord, PromiseCapability payload)
     {
+        Exception? interruption = null;
         try
         {
             return moduleRecord.Evaluate();
         }
-        catch (Exception) when (moduleRecord is CyclicModuleRecord)
+        catch (Exception e) when (Interruption.Note(e, out interruption))
         {
-            if (((CyclicModuleRecord) moduleRecord).EvaluationError is { } error)
-            {
-                payload.Reject(error);
-            }
-
             throw;
+        }
+        finally
+        {
+            if (interruption is not null)
+            {
+                payload.RejectInterrupted(interruption, moduleRecord._realm, CyclicModuleRecord.InterruptionMessage);
+            }
         }
     }
 
@@ -463,7 +468,7 @@ public class Host
             {
                 continue;
             }
-            PromiseOperations.PerformPromiseThen(Engine, evalPromise, onDepFulfilled, onDepRejected, resultCapability: null!);
+            PromiseOperations.PerformPromiseThen(Engine, evalPromise, new StepFunctionsContinuation(onDepFulfilled, onDepRejected, payload));
         }
     }
 

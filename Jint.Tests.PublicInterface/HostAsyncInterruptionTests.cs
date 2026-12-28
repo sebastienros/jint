@@ -2,6 +2,7 @@
 
 using System.Collections;
 using Jint.Native;
+using Jint.Native.Promise;
 using Jint.Runtime;
 
 namespace Jint.Tests.PublicInterface;
@@ -21,6 +22,26 @@ public class HostAsyncInterruptionTests
     private const string AsyncGenerator = "The async generator was interrupted.";
     private const string PromiseJob = "The promise job was interrupted.";
     private const string Disposal = "The disposal was interrupted.";
+
+    /// <summary>
+    /// <c>derived</c> calls <c>then</c> so that the promise it returns has functions of script to settle it. A promise that is
+    /// derived from that one has none.
+    /// </summary>
+    private const string SubclassWithFunctionsOfItsOwn = """
+        class Mine extends Promise {
+            static [Symbol.species] = Promise;
+            constructor(executor) {
+                super((resolve, reject) => executor(
+                    value => { stop(); resolve(value); },
+                    reason => { if (reason === 'of script') stop(); reject(reason); }));
+            }
+        }
+        function derived(promise, handler) {
+            Object.defineProperty(promise, 'constructor', { value: { [Symbol.species]: Mine } });
+            return promise.then(handler);
+        }
+
+        """;
 
     /// <summary>
     /// A script with a function <c>work</c>. It returns a promise, and a job that has to settle this promise, or one that it
@@ -104,6 +125,12 @@ public class HostAsyncInterruptionTests
         new("catch", PromiseJob, "var work = () => Promise.reject(1).catch(stop);"),
         new("finally", PromiseJob, "var work = () => Promise.resolve().finally(stop);"),
         new("then of a subclass", PromiseJob, "class Mine extends Promise { } var work = () => Mine.resolve().then(stop);"),
+        new("resolve function of a subclass", PromiseJob, SubclassWithFunctionsOfItsOwn + "var work = () => derived(Promise.resolve(1), x => x);"),
+        new("resolve function of a subclass without a handler", PromiseJob, SubclassWithFunctionsOfItsOwn + "var work = () => derived(Promise.resolve(1));"),
+        new("reject function of a subclass", PromiseJob, SubclassWithFunctionsOfItsOwn + "var work = () => derived(state.passes ? Promise.resolve(1) : Promise.reject('of script'));"),
+        new("reject function of a subclass after a throw", PromiseJob, SubclassWithFunctionsOfItsOwn + """
+            var work = () => derived(Promise.resolve(1), x => { if (!state.passes) throw 'of script'; });
+            """),
         new("thenable", PromiseJob, "var work = () => Promise.resolve({ then(resolve) { stop(); resolve(1); } });"),
         new("then getter of a result", PromiseJob, "var work = () => Promise.resolve().then(() => ({ get then() { stop(); } }));"),
         new("then getter of the result of an async function", PromiseJob, "async function work() { await null; return { get then() { stop(); } }; }"),
@@ -217,6 +244,257 @@ public class HostAsyncInterruptionTests
         engine.Execute("state.promise.then(() => 1);");
         engine.Execute("Promise.reject(state.error);");
         reports.Should().Equal($"Reject Error: {shape.Message}", $"Reject Error: {shape.Message}");
+    }
+
+    /// <summary>
+    /// What waited for the interrupted function when the exception came is not reported, however late it fails with the
+    /// error, and through whatever of the engine it waited. Nothing of script may stand between the two.
+    /// </summary>
+    [TestCase("(async () => { try { await work(); } catch (e) { await later; throw e; } })()")]
+    [TestCase("(async () => work())()")]
+    [TestCase("(async () => { await (async () => work())(); })()")]
+    [TestCase("(async () => { for await (const x of [work()]) { } })()")]
+    [TestCase("(async () => { for await (const x of (async function* () { yield work(); })()) { } })()")]
+    [TestCase("(async () => { await using r = { async [Symbol.asyncDispose]() { await work(); } }; })()")]
+    [TestCase("(async () => { const p = work(); await using r = { async [Symbol.asyncDispose]() { await p; } }; await p; })()")]
+    [TestCase("(async function* () { try { await work(); } catch (e) { await later; throw e; } })().next()")]
+    [TestCase("(async function* () { yield work(); })().next()")]
+    [TestCase("(async function* () { yield* [work()]; })().next()")]
+    [TestCase("(async function* () { yield* { [Symbol.asyncIterator]() { return this; }, next: work }; })().next()")]
+    [TestCase("(async function* () { })().return(work())")]
+    [TestCase("new Promise(resolve => { resolve(work()); })")]
+    [TestCase("work().then(() => 1).finally(() => later)")]
+    [TestCase("Promise.resolve().then(work)")]
+    [TestCase("Promise.all([work(), work()])")]
+    [TestCase("Promise.allKeyed({ a: work(), b: work() })")]
+    [TestCase("Promise.any([work(), work()])")]
+    [TestCase("Promise.race([later, work()])")]
+    [TestCase("Promise.allSettled([work(), work()]).then(all => { throw all[0].reason; })")]
+    [TestCase("Promise.allSettledKeyed({ a: work(), b: work() }).then(all => { throw all.b.reason; })")]
+    [TestCase("Array.fromAsync([work()])")]
+    [TestCase("Array.fromAsync({ length: 1, 0: work() })")]
+    [TestCase("Array.fromAsync([1], work)")]
+    [TestCase("(async function* () { await work(); })().map(x => x).next()")]
+    [TestCase("(async function* () { yield 1; })().filter(work).next()")]
+    [TestCase("(async function* () { yield 1; })().flatMap(() => ({ [Symbol.asyncIterator]() { return this; }, next: work })).next()")]
+    [TestCase("(async function* () { yield 1; })().forEach(work)")]
+    [TestCase("(() => { const s = new AsyncDisposableStack(); s.defer(work); return s.disposeAsync(); })()")]
+    [TestCase("import('waits')")]
+    [TestCase("import('needsIt')")]
+    [TestCase("import.defer('needsIt').then(() => 1)")]
+    [TestCase("import('stops')")]
+    [TestCase("import('stopsAtOnce')")]
+    public void WhatWaitedIsNotReportedHoweverLateItFails(string waits)
+    {
+        var engine = CreateEngine(ShapeOf("async function"));
+        engine.Modules.Add("waits", "await work();");
+        engine.Modules.Add("needsIt", "import 'waits';");
+        engine.Modules.Add("stops", "await null; stop();");
+        engine.Modules.Add("stopsAtOnce", "stop();");
+        var reports = new List<string>();
+        engine.Tasks.PromiseRejectionTracker += (_, args) => reports.Add($"{args.Operation} {args.Value}");
+
+        Run(engine, $$"""
+            var goOn, later = new Promise(resolve => { goOn = resolve; });
+            state.promise = {{waits}};
+            state.derived = state.promise.then(() => 1);
+            """).ShouldBeTheInterruption(Interruption.HostException);
+
+        // A script that calls work() twice is interrupted in the next call as well.
+        Run(engine, "0");
+        engine.Execute("goOn();");
+
+        reports.Should().BeEmpty("the host has got the exception");
+        engine.Execute("state.derived.catch(() => { state.outcome = 'rejected'; });");
+        engine.Evaluate("state.outcome").AsString().Should().Be("rejected");
+    }
+
+    /// <summary>
+    /// The host has got the exception, but not that this fails because of it. Each of these did not wait for the interrupted
+    /// function when the exception came, also those that were there already, or the engine cannot see that it did.
+    /// </summary>
+    [TestCase(
+        "a service that is told of the error later",
+        """
+        class Service {
+            wake = Promise.withResolvers();
+            async run() {
+                for (;;) {
+                    await this.wake.promise;
+                    this.wake = Promise.withResolvers();
+                    if (this.error) throw this.error;
+                }
+            }
+            request() { work().catch(e => { this.error = e; }); }
+        }
+        var service = new Service();
+        service.run();
+        service.request();
+        """,
+        "service.wake.resolve();")]
+    [TestCase(
+        "a function that waited for a later exception only",
+        """
+        var kept;
+        async function run() {
+            await later;
+            try { await work(); } catch { }
+            await later2;
+            throw kept;
+        }
+        run();
+        work().catch(e => { kept = e; });
+        """,
+        "goOn();",
+        "goOn2();")]
+    [TestCase(
+        "a function that waits for something else first",
+        "state.promise = work(); (async () => { await later; await state.promise; })();",
+        "goOn();")]
+    [TestCase(
+        "a promise of a later import",
+        "var w = Promise.withResolvers(); import('stops').catch(() => { });",
+        "import('stops').then(w.resolve, w.reject);")]
+    [TestCase(
+        "a promise that a function of script settles",
+        "new Promise((resolve, reject) => { work().catch(e => { reject(e); }); });")]
+    public void WhatDidNotWaitIsReported(string name, params string[] calls)
+    {
+        var engine = CreateEngine(ShapeOf("async function"));
+        engine.Modules.Add("stops", "await null; stop();");
+        var reports = new List<string>();
+        engine.Tasks.PromiseRejectionTracker += (_, args) => reports.Add($"{args.Operation} {args.Value}");
+        engine.Execute("""
+            var goOn, later = new Promise(resolve => { goOn = resolve; });
+            var goOn2, later2 = new Promise(resolve => { goOn2 = resolve; });
+            """);
+
+        Run(engine, calls[0]).ShouldBeTheInterruption(Interruption.HostException);
+        engine.Execute("0");
+        foreach (var call in calls.Skip(1))
+        {
+            Run(engine, call);
+            Run(engine, "0");
+        }
+
+        reports.Should().ContainSingle(name).Which.Should().MatchRegex("^Reject Error: .* was interrupted\\.$");
+    }
+
+    /// <summary>
+    /// <c>Promise.any</c> makes an error of its own out of those it got (https://tc39.es/ecma262/#sec-performpromiseany). The
+    /// host has heard of it when it has got an exception for each of them, and not when script failed as well.
+    /// </summary>
+    [Test]
+    public void AnAggregateErrorIsReportedWhenAnErrorOfScriptIsInIt([ValueSource(nameof(_shapes))] Shape shape)
+    {
+        var engine = CreateEngine(shape);
+        var reported = new List<JsValue>();
+        engine.Tasks.PromiseRejectionTracker += (_, args) =>
+        {
+            if (args.Operation == PromiseRejectionOperation.Reject && $"{args.Value}".StartsWith("AggregateError", StringComparison.Ordinal))
+            {
+                reported.Add(args.Promise);
+            }
+        };
+
+        Run(engine, """
+            state.promise = work();
+            state.any = Promise.any([Promise.any([state.promise]), state.promise]);
+            state.mixed = Promise.any([state.promise, new Promise((_, reject) => { reject('of script'); })]);
+            """).ShouldBeTheInterruption(Interruption.HostException);
+        engine.Execute("0");
+
+        reported.Should().ContainSingle().Which.Should().BeSameAs(engine.Evaluate("state.mixed"));
+        engine.Execute("state.any.catch(e => { state.error = e; });");
+        engine.Evaluate("state.error instanceof AggregateError && state.error.errors.length === 2").Should().Be(JsBoolean.True);
+    }
+
+    /// <summary>An error of the engine that stands for two exceptions, of which the host has got both.</summary>
+    [Test]
+    public void ASuppressedErrorIsReportedWhenAnErrorOfScriptIsInIt([Values] bool ofScript)
+    {
+        var engine = CreateEngine(ShapeOf("async function"));
+        var reports = new List<string>();
+        engine.Tasks.PromiseRejectionTracker += (_, args) => reports.Add($"{args.Operation} {args.Value}");
+
+        Run(engine, $$"""
+            var p = work();
+            state.promise = (async () => {
+                await using r = { async [Symbol.asyncDispose]() { await p; } };
+                if ({{(ofScript ? "true" : "false")}}) throw new Error('of script');
+                await p;
+            })();
+            """).ShouldBeTheInterruption(Interruption.HostException);
+        engine.Execute("0");
+
+        reports.Should().Equal(ofScript ? ["Reject SuppressedError"] : []);
+        engine.Execute("state.promise.catch(e => { state.error = e; });");
+        engine.Evaluate("state.error instanceof SuppressedError").Should().Be(JsBoolean.True);
+    }
+
+    /// <summary>The host must get its exception, whatever the engine finds out about it.</summary>
+    [Test]
+    public void AnExceptionWithoutAMessageIsNotReplaced()
+    {
+        var exception = new ExceptionWithoutAMessage();
+        var engine = CreateEngine(
+            ShapeOf("async function"),
+            configure: static options => options.Interop.ExposeDetailedExceptionMessages = true);
+        engine.SetValue("interrupt", new Action(() => throw exception));
+
+        Run(engine, "state.promise = work();").Should().BeSameAs(exception);
+
+        ShouldStandFor(FailureOfThePromise(engine), exception, AsyncFunction);
+    }
+
+    private sealed class ExceptionWithoutAMessage : Exception
+    {
+        public override string Message => throw new NotSupportedException();
+    }
+
+    /// <summary>
+    /// The error is made while the exception is on its way to the host. Script that ran then could replace the exception, or
+    /// run on after a limit. (A loop that the exception leaves closes its iterator, which can run script, but before that.)
+    /// </summary>
+    [Test]
+    public void NoScriptRunsWhileTheErrorIsMade([Values] Interruption interruption, [ValueSource(nameof(_shapes))] Shape shape)
+    {
+        var engine = CreateEngine(shape, interruption);
+        var calls = new List<string>();
+        engine.SetValue("note", new Action<string>(calls.Add));
+        engine.Execute("""
+            var armed = false;
+            function trap(name) { if (armed) { note(name); throw new TypeError(name); } }
+            for (const target of [Error.prototype, Promise.prototype]) {
+                for (const name of ['name', 'message', 'stack', 'cause', 'constructor', 'then', 'toString']) {
+                    const value = target[name];
+                    Object.defineProperty(target, name, { get() { trap(name); return value; }, set() { trap(name); } });
+                }
+            }
+
+            var stopped = stop;
+            stop = () => { armed = true; Error = Promise = function () { trap('constructor'); }; stopped(); };
+            """);
+
+        var failure = Run(engine, "state.promise = work();");
+
+        failure.ShouldBeTheInterruption(interruption);
+        calls.Should().BeEmpty();
+        engine.Execute("armed = false;");
+        ShouldStandFor(FailureOfThePromise(engine), failure, shape.Message);
+    }
+
+    /// <summary>The job is as deep in calls as the limit allows when the exception comes, and the error still can be made.</summary>
+    [Test]
+    public void ARecursionLimitRejectsThePromiseToo()
+    {
+        var engine = new Engine(static options => options.Constraints.MaxRecursionDepth = 3);
+        engine.Execute("var state = { }; function deeper() { deeper(); } async function work() { await null; deeper(); }");
+
+        var failure = Run(engine, "state.promise = work();");
+        failure.Should().BeOfType<RecursionDepthOverflowException>();
+
+        ShouldStandFor(FailureOfThePromise(engine), failure, AsyncFunction);
     }
 
     /// <summary>The exception ends the call. Script that waits can go on only in the next one, as any job that is left does.</summary>
@@ -372,6 +650,37 @@ public class HostAsyncInterruptionTests
 
         engine.Evaluate("state.log.join()").AsString().Should().Be("2,3");
         FailureOfThePromise(engine).Should().BeOfType<JavaScriptException>().Which.Message.Should().Be(PromiseJob);
+    }
+
+    /// <summary>
+    /// The request whose answer was interrupted is over, and a later call can start the next one before the job runs that
+    /// answers the queue. The generator then waits at a <c>yield</c>, and the job leaves it there
+    /// (https://tc39.es/ecma262/#sec-asyncgeneratoryield).
+    /// </summary>
+    [Test]
+    public void AGeneratorWaitsAtAYieldAfterAnAnswerWasInterrupted([Values] Interruption interruption, [Values] bool rejects)
+    {
+        var engine = InterruptibleEngine.Create(interruption);
+        engine.Execute("""
+            state.log = [];
+            var settle;
+            var g = (async function* () {
+                yield 1;
+                state.log.push('A');
+                try { yield new Promise((resolve, reject) => { settle = { resolve, reject }; }); } catch (e) { state.log.push(e); }
+                state.log.push('B');
+            })();
+            Object.defineProperty(Object.prototype, 'then', { configurable: true, get() { if (this.value === 1) stop(); } });
+            """);
+
+        Run(engine, "g.next(); g.next().then(r => { state.log.push(r.value, r.done); }); g.next();").ShouldBeTheInterruption(interruption);
+        engine.Execute("g.next();");
+        engine.Execute("0");
+        engine.Evaluate("state.log.join()").AsString().Should().Be("A");
+
+        engine.Execute(rejects ? "settle.reject('caught');" : "settle.resolve(2);");
+        engine.Execute("0");
+        engine.Evaluate("state.log.join()").AsString().Should().Be(rejects ? "A,caught,B,,true" : "A,B,2,false");
     }
 
     /// <summary>

@@ -198,9 +198,11 @@ internal sealed class JsNavigation : JsEventTarget
         bool userInitiated = false, MethodTracker? tracker = null)
     {
         if (!Enabled) return false;
-        // HTML prepares to run script around the entire event/commit sequence, not around each listener.
-        Engine.EnterExecutionContext(Engine.ExecutionContext);
-        try
+        var handled = false;
+        RunAsOneScript(() => handled = FireAndCommit());
+        return handled;
+
+        bool FireAndCommit()
         {
             while (_ongoing is { } previous)
             {
@@ -274,12 +276,25 @@ internal sealed class JsNavigation : JsEventTarget
             Page.FireNavigationApiEvents(Runtime, oldUrl, url, type, classicHistory, ev.InterceptionState != "none", traversal?.State);
             return true;
         }
+    }
+
+    /// <summary>
+    /// Runs <paramref name="script"/> as HTML runs a whole sequence of events: it prepares to run script once around it, and
+    /// cleans up after running script once, not around each listener
+    /// (https://html.spec.whatwg.org/multipage/webappapis.html#clean-up-after-running-script).
+    /// </summary>
+    private void RunAsOneScript(Action script) => Engine.RunScriptAndCleanUp(() =>
+    {
+        Engine.EnterExecutionContext(Engine.ExecutionContext);
+        try
+        {
+            script();
+        }
         finally
         {
             Engine.LeaveExecutionContext();
-            Engine.CleanUpAfterRunningScript();
         }
-    }
+    });
 
     private bool CanRewriteUrl(string url)
     {
@@ -324,9 +339,7 @@ internal sealed class JsNavigation : JsEventTarget
     }
 
     private void Complete(NavigationOperation operation)
-    {
-        Engine.EnterExecutionContext(Engine.ExecutionContext);
-        try
+        => RunAsOneScript(() =>
         {
             _ongoing = null;
             operation.Event.Finish(success: true);
@@ -334,20 +347,12 @@ internal sealed class JsNavigation : JsEventTarget
             Dispatch(Owner.Realm.Intrinsics.Event.CreateTrustedEvent(new JsString("navigatesuccess")));
             operation.Transition?.Finished.Resolve(Undefined);
             if (ReferenceEquals(Transition, operation.Transition)) Transition = null;
-        }
-        finally
-        {
-            Engine.LeaveExecutionContext();
-            Engine.CleanUpAfterRunningScript();
-        }
-    }
+        });
 
     private bool IsOngoing(NavigationOperation operation) => Active && ReferenceEquals(_ongoing, operation) && !operation.Event.Signal.Aborted;
 
     private void Abort(NavigationOperation operation, JsValue reason, bool finish = false)
-    {
-        Engine.EnterExecutionContext(Engine.ExecutionContext);
-        try
+        => RunAsOneScript(() =>
         {
             if (ReferenceEquals(_ongoing, operation)) _ongoing = null;
             var ev = operation.Event;
@@ -367,13 +372,7 @@ internal sealed class JsNavigation : JsEventTarget
             operation.Transition?.Committed.Reject(reason);
             operation.Transition?.Finished.Reject(reason);
             if (ReferenceEquals(Transition, operation.Transition)) Transition = null;
-        }
-        finally
-        {
-            Engine.LeaveExecutionContext();
-            Engine.CleanUpAfterRunningScript();
-        }
-    }
+        });
 
     internal void Failed(long id, string message)
     {

@@ -60,16 +60,72 @@ internal sealed class JsPromise : ObjectInstance
     /// </summary>
     internal bool PromiseIsHandled { get; set; }
 
-    /// <summary><see cref="Engine._interruptions"/> when this promise was made.</summary>
-    private readonly int _interruptionsBefore;
+    /// <summary>The number of the last <see cref="Interruption"/> that this promise waited for, or 0.</summary>
+    private int _lastInterruption;
 
     /// <summary>
-    /// Whether this promise is rejected because of an exception that the host has got while the promise was already there.
-    /// Such a rejection counts as handled, or the host would hear of one failure twice. A promise that is made later and
-    /// rejected with the same error is reported as any other: no exception tells the host that this one has failed.
+    /// How many it waited for without a gap before that one. A byte, like the other small fields here, so that a promise
+    /// is no larger for it.
     /// </summary>
+    private byte _earlierInterruptions;
+
+    /// <summary>
+    /// Whether this promise is rejected because of an <see cref="Interruption"/> it waited for when that came. Such a
+    /// rejection counts as handled, because the exception goes to the host, which would hear of one failure twice.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A promise can wait for several: with <c>Promise.all([a(), b()])</c>, the one that ends <c>b</c> comes before the job
+    /// that passes on the error of the first. When another one came between two of them, only the last counts, and a
+    /// rejection because of the first is reported.
+    /// </para>
+    /// <para>
+    /// One such exception does not reach the host: a throw wins over what <c>return</c> raises while an iterator is closed,
+    /// unless it is a limit (<see cref="Runtime.Throw.MustPropagateHostException"/>). The rejection is not reported then
+    /// either.
+    /// </para>
+    /// </remarks>
     internal bool RejectedByInterruption
-        => State == PromiseState.Rejected && Value is ErrorInstance error && error.Interruption > _interruptionsBefore;
+        => State == PromiseState.Rejected
+           && Value is ErrorInstance { Interruptions: { IsEmpty: false } interruptions }
+           && interruptions.First >= _lastInterruption - _earlierInterruptions
+           && interruptions.Last <= _lastInterruption;
+
+    /// <summary>
+    /// Notes that this promise waits for interruption <paramref name="number"/>, and answers whether that was not known.
+    /// </summary>
+    internal bool MarkWaitingFor(int number)
+    {
+        if (_lastInterruption == number)
+        {
+            return false;
+        }
+
+        if (_lastInterruption == 0 || _lastInterruption != number - 1)
+        {
+            _earlierInterruptions = 0;
+        }
+        else if (_earlierInterruptions < byte.MaxValue)
+        {
+            _earlierInterruptions++;
+        }
+
+        _lastInterruption = number;
+        return true;
+    }
+
+    /// <summary>Adds the promises to <paramref name="waiting"/> that the reactions of this one settle.</summary>
+    internal void AddWaiting(List<JsPromise> waiting)
+    {
+        _firstReaction?.AddWaiting(waiting);
+        if (_laterReactions is not null)
+        {
+            foreach (var reaction in _laterReactions)
+            {
+                reaction.AddWaiting(waiting);
+            }
+        }
+    }
 
     /// <summary>
     /// Which of HTML's two rejection-notification lists this promise is in, for
@@ -93,7 +149,6 @@ internal sealed class JsPromise : ObjectInstance
     internal JsPromise(Engine engine, Realm realm) : base(engine)
     {
         Realm = realm;
-        _interruptionsBefore = engine._interruptions;
     }
 
     /// <summary>
@@ -112,47 +167,10 @@ internal sealed class JsPromise : ObjectInstance
         }
     }
 
-    // https://tc39.es/ecma262/#sec-createresolvingfunctions
-    // Note that functions capture over alreadyResolved
-    // that does imply that the same promise can be resolved twice but with different resolving functions
-    internal ResolvingFunctions CreateResolvingFunctions()
-    {
-        var alreadyResolved = false;
-        var resolve = ClrFunction.CreateBuiltIn(_engine, _engine.Realm, "", (thisObj, args) =>
-        {
-            if (alreadyResolved)
-            {
-                return Undefined;
-            }
-
-            alreadyResolved = true;
-            return Resolve(thisObj, args);
-        }, 1, PropertyFlag.Configurable);
-
-        var reject = ClrFunction.CreateBuiltIn(_engine, _engine.Realm, "", (thisObj, args) =>
-        {
-            if (alreadyResolved)
-            {
-                return Undefined;
-            }
-
-            alreadyResolved = true;
-            return Reject(thisObj, args);
-        }, 1, PropertyFlag.Configurable);
-
-        return new ResolvingFunctions(resolve, reject);
-    }
-
     // https://tc39.es/ecma262/#sec-promise-resolve-functions
-    private JsValue Resolve(JsValue thisObject, JsCallArguments arguments)
-    {
-        var result = arguments.At(0);
-        return Resolve(result);
-    }
-
     internal JsValue Resolve(JsValue result)
     {
-        // Note that alreadyResolved logic lives in CreateResolvingFunctions method
+        // Note that alreadyResolved logic lives in PromiseCapability
 
         if (ReferenceEquals(result, this))
         {
@@ -165,6 +183,7 @@ internal sealed class JsPromise : ObjectInstance
         }
 
         JsValue thenProp;
+        Exception? interruption = null;
         try
         {
             thenProp = resultObj.Get("then");
@@ -173,11 +192,17 @@ internal sealed class JsPromise : ObjectInstance
         {
             return RejectPromise(ThrowCompletion.ValueOf(e, Realm));
         }
-        catch (Exception e)
+        catch (Exception e) when (Interruption.Note(e, out interruption))
         {
-            // Nothing else would settle it: whoever called has used up its resolving functions.
-            RejectPromise(PromiseOperations.InterruptedBy(e, Realm));
             throw;
+        }
+        finally
+        {
+            if (interruption is not null)
+            {
+                // Nothing else would settle it: whoever called has used up its resolving functions.
+                RejectInterrupted(interruption);
+            }
         }
 
         if (thenProp is not ICallable thenMethod)
@@ -192,22 +217,18 @@ internal sealed class JsPromise : ObjectInstance
         return Undefined;
     }
 
-    // https://tc39.es/ecma262/#sec-promise-reject-functions
-    private JsValue Reject(JsValue thisObject, JsCallArguments arguments)
+    private void RejectInterrupted(Exception exception)
     {
-        // Note that alreadyResolved logic lives in CreateResolvingFunctions method
-
-        var reason = arguments.At(0);
-
-        return RejectPromise(reason);
+        var interruption = Interruption.Of(_engine, exception);
+        interruption.MarkWaiting(this);
+        RejectPromise(interruption.ErrorOf(Realm, Interruption.OfJob));
     }
 
     /// <summary>
-    /// Reject entry point for <see cref="Promise.PromiseCapability"/>'s intrinsic fast mode;
-    /// the [[AlreadyResolved]] guard lives on the capability.
+    /// https://tc39.es/ecma262/#sec-promise-reject-functions, for <see cref="Promise.PromiseCapability"/>'s intrinsic
+    /// fast mode; the [[AlreadyResolved]] guard lives on the capability.
     /// </summary>
     internal JsValue Reject(JsValue reason) => RejectPromise(reason);
-
 
     // https://tc39.es/ecma262/#sec-rejectpromise
     // 1. Assert: The value of promise.[[PromiseState]] is pending.

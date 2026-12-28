@@ -1,0 +1,8 @@
+page: async
+kind: change
+title: "No promise reaction runs after an interrupted event listener"
+v4: "A limit or host exception ended a listener, and the reactions it had queued ran before the host got it."
+v5: "The host gets the exception first. The reactions run in the next call, as after any other interrupted call."
+todo: "To drop them, call `RestoreGlobalSnapshot` before the next call."
+also: "the next 4.x"
+refs: [5208]

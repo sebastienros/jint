@@ -29,25 +29,34 @@ internal static class DisposeResourcesHelper
     /// <param name="initial">The completion of the body.</param>
     /// <param name="continueWith">Gets the completion of the whole chain.</param>
     /// <param name="onInterrupted">
-    /// Told of an exception that is no throw completion, such as a limit, before it goes on to the host. It ends the chain,
-    /// so <paramref name="continueWith"/> is never called then.
+    /// Told of an <see cref="Interruption"/>, which goes on to the host. It ends the chain, so
+    /// <paramref name="continueWith"/> is never called then. No script may run in it.
     /// </param>
+    /// <param name="waiter">What the chain settles in the end.</param>
     public static void DisposeAndThen(
         Engine engine,
         Realm realm,
         Environment env,
         Completion initial,
         Action<Completion> continueWith,
-        Action<Exception> onInterrupted)
+        Action<Exception> onInterrupted,
+        IPromiseWaiter waiter)
     {
+        Exception? interruption = null;
         try
         {
-            Drive(engine, realm.Intrinsics.Promise, env.BeginDisposeResources(initial, realm), continueWith, env.ContinueDisposeResources, onInterrupted);
+            Drive(engine, realm.Intrinsics.Promise, env.BeginDisposeResources(initial, realm), continueWith, env.ContinueDisposeResources, onInterrupted, waiter);
         }
-        catch (Exception e)
+        catch (Exception e) when (Interruption.Note(e, out interruption))
         {
-            onInterrupted(e);
             throw;
+        }
+        finally
+        {
+            if (interruption is not null)
+            {
+                onInterrupted(interruption);
+            }
         }
     }
 
@@ -57,10 +66,11 @@ internal static class DisposeResourcesHelper
         DisposeCapability capability,
         Completion initial,
         Action<Completion> continueWith,
-        Action<Exception> onInterrupted)
+        Action<Exception> onInterrupted,
+        IPromiseWaiter waiter)
     {
         // An exception of the first step ends the call that began the disposal, so nobody has its promise.
-        Drive(engine, realm.Intrinsics.Promise, capability.BeginDispose(initial, realm), continueWith, capability.ContinueDispose, onInterrupted);
+        Drive(engine, realm.Intrinsics.Promise, capability.BeginDispose(initial, realm), continueWith, capability.ContinueDispose, onInterrupted, waiter);
     }
 
     private static void Drive(
@@ -69,7 +79,8 @@ internal static class DisposeResourcesHelper
         DisposeStepResult step,
         Action<Completion> continueWith,
         Func<JsValue, bool, DisposeStepResult> continueDispose,
-        Action<Exception> onInterrupted)
+        Action<Exception> onInterrupted,
+        IPromiseWaiter waiter)
     {
         while (!step.IsDone)
         {
@@ -86,7 +97,7 @@ internal static class DisposeResourcesHelper
                 continue;
             }
 
-            PromiseOperations.PerformPromiseThen(engine, promise, ContinueOn(rejected: false), ContinueOn(rejected: true), null!);
+            PromiseOperations.PerformPromiseThen(engine, promise, new StepFunctionsContinuation(ContinueOn(rejected: false), ContinueOn(rejected: true), waiter));
             return; // suspended — one of the two will continue the drive
         }
 
@@ -94,17 +105,23 @@ internal static class DisposeResourcesHelper
 
         ClrFunction ContinueOn(bool rejected) => ClrFunction.CreateBuiltIn(engine, "", (_, args) =>
         {
+            Exception? interruption = null;
             try
             {
-                Drive(engine, promiseConstructor, continueDispose(args.At(0), rejected), continueWith, continueDispose, onInterrupted);
+                Drive(engine, promiseConstructor, continueDispose(args.At(0), rejected), continueWith, continueDispose, onInterrupted, waiter);
+                return JsValue.Undefined;
             }
-            catch (Exception e)
+            catch (Exception e) when (Interruption.Note(e, out interruption))
             {
-                onInterrupted(e);
                 throw;
             }
-
-            return JsValue.Undefined;
+            finally
+            {
+                if (interruption is not null)
+                {
+                    onInterrupted(interruption);
+                }
+            }
         }, 1, PropertyFlag.Configurable);
     }
 }

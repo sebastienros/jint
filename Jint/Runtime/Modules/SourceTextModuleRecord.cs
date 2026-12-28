@@ -479,12 +479,15 @@ internal class SourceTextModuleRecord : CyclicModuleRecord
             var context = _engine._evaluationContext;
 
             Completion result;
+            Exception? interruption = null;
             try
             {
                 result = _tlaStatementList.Execute(context);
             }
-            catch (JavaScriptException e)
+            catch (Exception e) when (ThrowCompletion.Is(e))
             {
+                var error = ThrowCompletion.ValueOf(e, _realm);
+
                 // Leave the module's execution context up front so the dispose chain's
                 // Promise.then callbacks don't run with it still on the stack — same
                 // rationale as the AsyncGenerator path (see AsyncGeneratorInstance).
@@ -494,7 +497,7 @@ internal class SourceTextModuleRecord : CyclicModuleRecord
                 var cap = capability!;
                 if (!env.HasDisposeResources)
                 {
-                    cap.Reject(e.Error);
+                    cap.Reject(error);
                 }
                 else
                 {
@@ -502,19 +505,26 @@ internal class SourceTextModuleRecord : CyclicModuleRecord
                         _engine,
                         _realm,
                         env,
-                        new Completion(CompletionType.Throw, e.Error, null!),
+                        new Completion(CompletionType.Throw, error, null!),
                         final => cap.Reject(final.Value),
-                        EndInterruptedEvaluation);
+                        EndInterruptedEvaluation,
+                        cap);
                 }
                 return new Completion(CompletionType.Normal, JsValue.Undefined, null!);
             }
-            catch
+            catch (Exception e) when (Interruption.Note(e, out interruption))
             {
-                // a raw constraint exception (TimeoutException, ExecutionCanceledException) must
-                // not leak the entered frame: the execution-context depth gates the host-boundary
-                // constraint checks, and a leaked frame would satisfy the gate forever
-                _engine.LeaveExecutionContext();
                 throw;
+            }
+            finally
+            {
+                if (interruption is not null)
+                {
+                    // a raw constraint exception (TimeoutException, ExecutionCanceledException) must
+                    // not leak the entered frame: the execution-context depth gates the host-boundary
+                    // constraint checks, and a leaked frame would satisfy the gate forever
+                    _engine.LeaveExecutionContext();
+                }
             }
 
             // Check if we suspended at an await
@@ -543,7 +553,8 @@ internal class SourceTextModuleRecord : CyclicModuleRecord
                 {
                     DisposeResourcesHelper.DisposeAndThen(_engine, _realm, env, result,
                         final => SettleTla(cap, final),
-                        EndInterruptedEvaluation);
+                        EndInterruptedEvaluation,
+                        cap);
                 }
             }
 

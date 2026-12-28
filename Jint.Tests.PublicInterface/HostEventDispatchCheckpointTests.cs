@@ -89,6 +89,49 @@ public class HostEventDispatchCheckpointTests
     }
 
     /// <summary>
+    /// An exception that script cannot catch ends the call, so nothing of the script runs any more before the host gets it.
+    /// </summary>
+    [Test]
+    public void NoReactionRunsAfterAListenerThatWasInterrupted([Values] Interruption interruption)
+    {
+        var log = new List<string>();
+        var engine = InterruptibleEngine.Create(interruption, static options => options.UseWebApis(WebApiFeatures.Events));
+        engine.SetValue("record", new Action<string>(log.Add));
+        engine.Execute("""
+            globalThis.target = new EventTarget();
+            target.addEventListener('ping', () => {
+                Promise.resolve().then(() => record('queued before'));
+                let settle;
+                new Promise(resolve => { settle = resolve; }).catch(e => record(e.message));
+                settle({ get then() { stop(); } });
+            });
+            """);
+
+        Caught.Exception(() => Dispatch(engine)).ShouldBeTheInterruption(interruption);
+        log.Should().BeEmpty();
+
+        engine.Execute("0");
+        log.Should().Equal("queued before", "The promise job was interrupted.");
+    }
+
+    /// <summary>A throw of the listener is one that script can catch, and the reactions run as after a return.</summary>
+    [Test]
+    public void AReactionRunsAfterAListenerThatThrew()
+    {
+        var log = new List<string>();
+        var engine = Target(log);
+        engine.Execute("""
+            target = new EventTarget();
+            target.addEventListener('ping', () => { Promise.resolve().then(() => record('microtask')); throw new Error('of script'); });
+            """);
+
+        var failure = Caught.Exception(() => Dispatch(engine));
+
+        failure.Should().BeOfType<JavaScriptException>().Which.Message.Should().Be("of script");
+        log.Should().Equal("microtask");
+    }
+
+    /// <summary>
     /// The budget the host entry armed keeps applying to what the checkpoint runs: the checkpoint is a
     /// continuation of the run in progress, not a new one, so a statement limit the dispatch is already
     /// spending is not refilled for the reaction.

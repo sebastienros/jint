@@ -1131,6 +1131,7 @@ public sealed partial class Engine : IDisposable
         if (--_ownerDepth == 0)
         {
             _ownerToken = null;
+            _interruption = null;
             Volatile.Write(ref _ownerThreadId, 0);
             Volatile.Read(ref _ownershipReleased)?.Set();
         }
@@ -3209,7 +3210,7 @@ public sealed partial class Engine : IDisposable
             _prototype = Realm.Intrinsics.Promise.PrototypeObject
         };
 
-        var (resolve, reject) = promise.CreateResolvingFunctions();
+        var resolvingFunctions = new PromiseCapability(this, promise);
 
         // The cycle this promise belongs to, read here on the engine thread. The settle below may run
         // arbitrarily later on a background thread, and stamping the job with the generation captured now
@@ -3218,7 +3219,7 @@ public sealed partial class Engine : IDisposable
         // fire-and-forget Task across a restore rather than settling it into the restored globals.
         var registration = CaptureEventLoopRegistration();
 
-        Action<object?> SettleWith(Function settle, Func<Engine, object?, JsValue> convert) => value =>
+        Action<object?> SettleWith(JsValue settle, Func<Engine, object?, JsValue> convert) => value =>
         {
             // Both halves go on the event loop: the conversion as much as the call. The settle may be
             // invoked from a background thread (a Task.ContinueWith callback, an HTTP completion), and
@@ -3226,8 +3227,9 @@ public sealed partial class Engine : IDisposable
             // race the enqueue exists to avoid.
             AddToEventLoop(() =>
             {
-                using var realm = PromiseOperations.EnterJobRealm(this, settle);
-                settle.Call(JsValue.Undefined, [convert(this, value)]);
+                var function = (ICallable) settle;
+                using var realm = PromiseOperations.EnterJobRealm(this, function);
+                function.Call(JsValue.Undefined, convert(this, value));
             }, registration, EventLoopJobKind.Task);
 
             // Signal the CompletedEvent so that UnwrapIfPromise knows there's work to process.
@@ -3247,8 +3249,8 @@ public sealed partial class Engine : IDisposable
 
         return new ManualPromise(
             promise,
-            SettleWith(resolve, JsValue.FromObject),
-            SettleWith(reject, Throw.CreateRejectionReason));
+            SettleWith(resolvingFunctions.ResolveObj, JsValue.FromObject),
+            SettleWith(resolvingFunctions.RejectObj, Throw.CreateRejectionReason));
     }
 
     /// <summary>
@@ -3700,11 +3702,13 @@ public sealed partial class Engine : IDisposable
 #endif
     }
 
+    /// <summary>How many <see cref="Interruption">interruptions</see> there have been.</summary>
+    internal int _interruptionCount;
+
     /// <summary>
-    /// How many errors of <see cref="Native.Error.ErrorInstance.CreateInterruption"/> there are. A promise notes the number
-    /// when it is made, which tells later whether the host got the exception while the promise was already there.
+    /// The last one, until the outermost call of the host has ended (<see cref="Interruption.Of"/>).
     /// </summary>
-    internal int _interruptions;
+    internal Interruption? _interruption;
 
     /// <summary>
     /// HTML's <i>about-to-be-notified rejected promises</i> list, with the promises owing a
@@ -3781,6 +3785,37 @@ public sealed partial class Engine : IDisposable
 
         _eventLoop.RunMicrotaskCheckpoint(this);
     }
+
+    /// <summary>
+    /// Runs <paramref name="script"/>, which calls back into script, and then <see cref="CleanUpAfterRunningScript"/>,
+    /// whether it returned or threw.
+    /// </summary>
+    /// <remarks>
+    /// An <see cref="Interruption"/> ends the call instead: nothing of the script may run before the host gets it, and the
+    /// jobs that are left wait for the next call as they do after any other end by such an exception.
+    /// </remarks>
+    internal void RunScriptAndCleanUp<TState>(TState state, Action<TState> script)
+    {
+        Exception? interruption = null;
+        try
+        {
+            script(state);
+        }
+        catch (Exception e) when (Interruption.Note(e, out interruption))
+        {
+            throw;
+        }
+        finally
+        {
+            if (interruption is null)
+            {
+                CleanUpAfterRunningScript();
+            }
+        }
+    }
+
+    /// <inheritdoc cref="RunScriptAndCleanUp{TState}(TState, Action{TState})"/>
+    internal void RunScriptAndCleanUp(Action script) => RunScriptAndCleanUp(script, static script => script());
 
     /// <summary>
     /// Synchronously drives the event loop until <paramref name="promise"/> leaves the pending state

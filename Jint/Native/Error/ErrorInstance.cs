@@ -1,4 +1,5 @@
 using Jint.Native.Object;
+using Jint.Native.Promise;
 using Jint.Runtime;
 
 namespace Jint.Native.Error;
@@ -13,9 +14,9 @@ internal sealed record ClrErrorContext(
     string? ResolutionMemberName,
     Exception? ClrException,
     object? ModuleErrorPolicyToken,
-    int Interruption)
+    InterruptionRange Interruptions)
 {
-    internal static readonly ClrErrorContext None = new(null, null, null, null, 0);
+    internal static readonly ClrErrorContext None = new(null, null, null, null, default);
 }
 
 /// <summary>
@@ -122,30 +123,39 @@ public class ErrorInstance : ObjectInstance
     }
 
     /// <summary>
-    /// The number of the interruption this error stands for (<see cref="CreateInterruption"/>), or 0. It names nothing that
-    /// was interrupted, so script that keeps the error keeps only the exception.
+    /// Which <see cref="Interruption"/> this error stands for, or several. It names nothing that was interrupted, so script
+    /// that keeps the error keeps only the exception.
     /// </summary>
-    internal int Interruption => _clrContext?.Interruption ?? 0;
+    internal InterruptionRange Interruptions => _clrContext?.Interruptions ?? default;
+
+    internal void SetInterruption(Exception exception, int number)
+    {
+        _clrContext = ClrErrorContext.None with { ClrException = exception, Interruptions = new InterruptionRange(number, number) };
+    }
 
     /// <summary>
-    /// The error for whoever waits for something that an exception ended which is no throw completion: a limit, a
-    /// cancellation, or an exception of a host function that script may not catch.
+    /// Lets this error, which the engine made out of <paramref name="errors"/>, stand for their interruptions, if every one
+    /// of them stands for one. With an error of script in it, nobody has told the host that.
     /// </summary>
-    /// <remarks>
-    /// The specification has no such end. The exception goes on to the host, and what it ended is settled as after a
-    /// <c>throw</c>, because otherwise the next one to wait for it would wait for ever. Script can catch this error only in a
-    /// later job. Such a job runs with or without it, and with new limits when it belongs to a new call.
-    /// </remarks>
-    internal static ErrorInstance CreateInterruption(Realm realm, string message, Exception exception)
+    internal void StandForAllOf(params IReadOnlyList<JsValue> errors)
     {
-        var constructor = realm.Intrinsics.Error;
-        var engine = constructor.Engine;
+        var first = int.MaxValue;
+        var last = 0;
+        foreach (var error in errors)
+        {
+            if (error is not ErrorInstance { Interruptions: { IsEmpty: false } interruptions })
+            {
+                return;
+            }
 
-        // Not Throw.CreateClrError: it runs the decorator of the host, whose own exception would replace this one.
-        var error = (ErrorInstance) constructor.Construct(
-            engine.Options.Interop.ExposeDetailedExceptionMessages ? $"{message} {exception.Message}" : message);
-        error._clrContext = ClrErrorContext.None with { ClrException = exception, Interruption = ++engine._interruptions };
-        return error;
+            first = System.Math.Min(first, interruptions.First);
+            last = System.Math.Max(last, interruptions.Last);
+        }
+
+        if (last > 0)
+        {
+            _clrContext = (_clrContext ?? ClrErrorContext.None) with { Interruptions = new InterruptionRange(first, last) };
+        }
     }
 
     internal void SetModuleErrorPolicyToken(object token)

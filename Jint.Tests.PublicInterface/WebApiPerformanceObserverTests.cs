@@ -29,6 +29,30 @@ public class WebApiPerformanceObserverTests
         }
     }
 
+    /// <summary>
+    /// An exception that script cannot catch ends the delivery, so nothing of the script runs any more before the host gets it.
+    /// </summary>
+    [Test]
+    public void NoReactionRunsAfterACallbackThatWasInterrupted([Values] Interruption interruption)
+    {
+        var log = new List<string>();
+        var engine = InterruptibleEngine.Create(interruption, static options => options.UseWebApis(WebApiFeatures.Performance));
+        engine.SetValue("record", new Action<string>(log.Add));
+        engine.Execute("""
+            new PerformanceObserver(() => { Promise.resolve().then(() => record('microtask')); stop(); }).observe({ entryTypes: ['mark'] });
+            """);
+
+        Caught.Exception(() =>
+        {
+            engine.Execute("performance.mark('m');");
+            Pump(engine);
+        }).ShouldBeTheInterruption(interruption);
+        log.Should().BeEmpty();
+
+        engine.Execute("0");
+        log.Should().Equal("microtask");
+    }
+
     [Test]
     public void ADefaultEngineHasNoObserver()
     {

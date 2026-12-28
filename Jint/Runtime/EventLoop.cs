@@ -131,6 +131,9 @@ internal readonly struct EventLoopJob
     internal bool MayRunInMicrotaskCheckpoint
         => _kind == EventLoopJobKind.Microtask || ReferenceEquals(_state, EventLoop.WakeJob);
 
+    /// <summary>The job itself when it resolves a promise with a thenable, or <see langword="null"/>.</summary>
+    internal PromiseResolveThenableJob? ThenableJob => (_state as Action)?.Target as PromiseResolveThenableJob;
+
     public void Run(Engine engine)
     {
         // Tested for the delegate because that type is sealed, which makes the test one comparison. The constructors
@@ -834,6 +837,29 @@ internal sealed record EventLoop
                 return;
             }
         }
+    }
+
+    /// <summary>
+    /// The promises that wait for another promise they were resolved with, by that one. It has none of them among its
+    /// reactions yet: https://tc39.es/ecma262/#sec-promise-resolve-functions calls its <c>then</c> in a job.
+    /// </summary>
+    internal Dictionary<JsPromise, List<JsPromise>> CollectAdoptions()
+    {
+        var adoptions = new Dictionary<JsPromise, List<JsPromise>>();
+        foreach (var queued in _events)
+        {
+            if (queued.ThenableJob is { Thenable: JsPromise adopted } job)
+            {
+                if (!adoptions.TryGetValue(adopted, out var adopting))
+                {
+                    adoptions.Add(adopted, adopting = []);
+                }
+
+                adopting.Add(job.Promise);
+            }
+        }
+
+        return adoptions;
     }
 
     private void RunTaskCheckpoint(Engine engine)

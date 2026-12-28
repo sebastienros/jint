@@ -23,9 +23,13 @@ Governs `Jint/Native/`: what the ECMAScript specification defines. Objects and p
   that is not callable it throws a CLR `ArgumentException`, which script cannot catch, instead of a `TypeError`.
 - **Catch what a callback threw with `catch (Exception e) when (ThrowCompletion.Is(e))`, and take `ThrowCompletion.ValueOf(e, realm)`.**
   `JavaScriptException` alone misses the errors that are raised where no engine is at hand, such as `ToNumber` of a symbol.
-- **A job that has to settle a promise also does it when another exception ends the job**, a limit or one of the host: it rejects
-  the promise with `ErrorInstance.CreateInterruption` and lets the exception go on. Otherwise a later wait for the promise never
-  ends. No script may run at that moment, so what can call script goes into a job of its own.
+- **A job that has to settle a promise also does it when an [`Interruption`](Promise/Interruption.cs) ends the job**, a limit or an
+  exception of the host. Otherwise a later wait for the promise never ends. Call `PromiseCapability.RejectInterrupted` in a `finally`,
+  with `Interruption.Note` as the exception filter ([why no `catch`](../Constraints/AGENTS.md#the-native-stack)). Nothing there may run
+  script or probe the native stack: what can call script goes into a job of its own, and `Engine.RunScriptAndCleanUp` runs no
+  checkpoint then.
+- **A reaction of the engine names what it settles in the end**, as `IPromiseWaiter`. Without that, the promise is reported as an
+  unhandled rejection beside the exception that the host got.
 - **A promise job runs in the realm of its handler**, so `engine.Realm` is right there. An `IPromiseContinuation` starts in the realm
   of the pump: enter your own with a `RealmScope` before you create anything.
 

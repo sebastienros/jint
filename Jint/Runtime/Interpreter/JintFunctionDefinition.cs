@@ -383,7 +383,8 @@ internal sealed class JintFunctionDefinition
                     asyncInstance._state = AsyncFunctionState.Completed;
                     asyncInstance._capability.Reject(final.Value);
                 },
-                asyncInstance.EndInterrupted);
+                asyncInstance.EndInterrupted,
+                asyncInstance);
             return;
         }
         finally
@@ -410,7 +411,8 @@ internal sealed class JintFunctionDefinition
         }
         DisposeResourcesHelper.DisposeAndThen(engine, engine.ExecutionContext.Realm, lexEnv, result,
             final => SettleAsyncFunctionCompletion(asyncInstance, final),
-            asyncInstance.EndInterrupted);
+            asyncInstance.EndInterrupted,
+            asyncInstance);
     }
 
     private static void SettleAsyncFunctionCompletion(AsyncFunctionInstance asyncInstance, Completion final)

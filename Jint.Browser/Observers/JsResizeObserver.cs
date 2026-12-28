@@ -132,14 +132,8 @@ internal sealed class JsResizeObserver : ObjectInstance
 
         try
         {
-            try
-            {
-                _callback.Call(this, [_runtime.Engine._mainRealm.Intrinsics.Array.ConstructFast(entries.ToArray()), this]);
-            }
-            finally
-            {
-                _runtime.Engine.CleanUpAfterRunningScript();
-            }
+            _runtime.Engine.RunScriptAndCleanUp(
+                () => _callback.Call(this, [_runtime.Engine._mainRealm.Intrinsics.Array.ConstructFast(entries.ToArray()), this]));
         }
         catch (JavaScriptException exception)
         {

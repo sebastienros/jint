@@ -104,14 +104,7 @@ internal sealed class AnimationRegistry
             _runtime.Engine.Constraints.Check();
             try
             {
-                try
-                {
-                    pending.Target.DispatchEvent(pending.Event);
-                }
-                finally
-                {
-                    _runtime.Engine.CleanUpAfterRunningScript();
-                }
+                _runtime.Engine.RunScriptAndCleanUp(() => pending.Target.DispatchEvent(pending.Event));
             }
             catch (JavaScriptException exception)
             {

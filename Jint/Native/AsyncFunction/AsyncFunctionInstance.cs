@@ -112,8 +112,7 @@ internal sealed class AsyncFunctionInstance : ISuspendable, IPromiseContinuation
     }
 
     /// <summary>
-    /// Ends the body, or the disposal of its resources, after an exception that is no throw completion: see
-    /// <see cref="ErrorInstance.CreateInterruption"/>. The caller lets the exception go on to the host.
+    /// Ends the body, or the disposal of its resources, after an <see cref="Interruption"/>, which goes on to the host.
     /// </summary>
     internal void EndInterrupted(Exception exception)
     {
@@ -126,8 +125,10 @@ internal sealed class AsyncFunctionInstance : ISuspendable, IPromiseContinuation
             return;
         }
 
-        _capability.Reject(ErrorInstance.CreateInterruption(_savedContext.Realm, "The async function was interrupted.", exception));
+        _capability.RejectInterrupted(exception, _savedContext.Realm, "The async function was interrupted.");
     }
+
+    void IPromiseWaiter.AddWaiting(List<JsPromise> waiting) => _capability.AddWaiting(waiting);
 }
 
 /// <summary>

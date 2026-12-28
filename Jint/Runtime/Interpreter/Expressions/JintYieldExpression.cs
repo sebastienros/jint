@@ -665,8 +665,10 @@ internal sealed class JintYieldExpression : JintExpression
         CompletionType receivedType,
         JsValue receivedValue)
     {
+        var awaiting = false;
         try
         {
+            JsValue result;
             if (receivedType == CompletionType.Normal)
             {
                 // Step 7.a.i, as RunYieldDelegateLoop takes it: the record's [[NextMethod]], never a fresh read.
@@ -679,20 +681,28 @@ internal sealed class JintYieldExpression : JintExpression
                 // Await wraps via PromiseResolve, which handles both Promises and thenables.
                 asyncGenerator._delegationResumeType = CompletionType.Normal;
                 var innerPromise = EnsurePromise(context.Engine, innerResultValue);
-                return AwaitAndYieldDelegation(context, asyncGenerator, iterator, innerPromise);
+                result = AwaitAndYieldDelegation(context, asyncGenerator, iterator, innerPromise);
             }
-
-            if (receivedType == CompletionType.Throw)
+            else if (receivedType == CompletionType.Throw)
             {
-                return DelegateThrow(context, asyncGenerator, iterator, receivedValue);
+                result = DelegateThrow(context, asyncGenerator, iterator, receivedValue);
+            }
+            else
+            {
+                result = DelegateReturn(context, asyncGenerator, iterator, receivedValue);
             }
 
-            return DelegateReturn(context, asyncGenerator, iterator, receivedValue);
+            awaiting = true;
+            return result;
         }
-        catch
+        finally
         {
-            asyncGenerator.EndDelegation();
-            throw;
+            // No `catch` that throws again: the delegate's method can start the next generator, as deep as the script
+            // likes, and such a handler keeps the stack of every level.
+            if (!awaiting)
+            {
+                asyncGenerator.EndDelegation();
+            }
         }
     }
 
@@ -727,6 +737,7 @@ internal sealed class JintYieldExpression : JintExpression
         var iteratorInstance = iterator.Instance;
 
         JsPromise? innerPromise = null;
+        var forwarded = false;
         try
         {
             // Step 7.b.i: Let throw be ? GetMethod(iterator, "throw").
@@ -739,13 +750,17 @@ internal sealed class JintYieldExpression : JintExpression
                 asyncGenerator._delegationResumeType = CompletionType.Throw;
                 innerPromise = EnsurePromise(engine, innerResult);
             }
+
+            forwarded = true;
         }
-        catch
+        finally
         {
-            // The throw ends the delegation here and now. Whatever it is, it propagates as it is: the release is told a
-            // throw completion, so a host's Dispose cannot replace it unless MustPropagateHostException says so.
-            iterator.CloseNativeStateAfterReturn(CompletionType.Throw);
-            throw;
+            if (!forwarded)
+            {
+                // The throw ends the delegation here and now. Whatever it is, it propagates as it is: the release is told a
+                // throw completion, so a host's Dispose cannot replace it unless MustPropagateHostException says so.
+                iterator.CloseNativeStateAfterReturn(CompletionType.Throw);
+            }
         }
 
         if (innerPromise is null)
@@ -798,8 +813,9 @@ internal sealed class JintYieldExpression : JintExpression
             }
 
             // IteratorComplete and IteratorValue may throw (poisoned done/value getters)
-            bool done;
-            JsValue value;
+            var done = false;
+            JsValue value = JsValue.Undefined;
+            Exception? interruption = null;
             try
             {
                 done = IteratorComplete(resultObj);
@@ -811,13 +827,19 @@ internal sealed class JintYieldExpression : JintExpression
                 asyncGenerator.ThrowAfterDelegation(ThrowCompletion.ValueOf(e, engine.Realm), promiseCapability);
                 return JsValue.Undefined;
             }
-            catch (Exception e)
+            catch (Exception e) when (Interruption.Note(e, out interruption))
             {
-                // A constraint that tripped or a host exception, which no script can catch: it leaves the job as it is,
-                // and the generator it ends still owes the release.
-                ReleaseAfterForwardedResumption(asyncGenerator, delegationResumeType, CompletionType.Throw, promiseCapability);
-                asyncGenerator.EndInterrupted(e, promiseCapability);
                 throw;
+            }
+            finally
+            {
+                if (interruption is not null)
+                {
+                    // A constraint that tripped or a host exception, which no script can catch: it leaves the job as it is,
+                    // and the generator it ends still owes the release.
+                    ReleaseAfterForwardedResumption(asyncGenerator, delegationResumeType, CompletionType.Throw, promiseCapability);
+                    asyncGenerator.EndInterrupted(interruption, promiseCapability);
+                }
             }
 
             if (done)
@@ -860,7 +882,7 @@ internal sealed class JintYieldExpression : JintExpression
             return JsValue.Undefined;
         }, 1, Runtime.Descriptors.PropertyFlag.Configurable);
 
-        PromiseOperations.PerformPromiseThen(engine, innerPromise, onFulfilled, onRejected, null!);
+        PromiseOperations.PerformPromiseThen(engine, innerPromise, new StepFunctionsContinuation(onFulfilled, onRejected, promiseCapability));
 
         return JsValue.Undefined;
     }
@@ -899,35 +921,41 @@ internal sealed class JintYieldExpression : JintExpression
     {
         var engine = context.Engine;
 
-        JsPromise innerPromise;
+        var forwarded = false;
         try
         {
             var returnMethod = iterator.Instance.GetMethod(CommonProperties.Return);
+            JsValue result;
             if (returnMethod is null)
             {
                 // Step 7.c.iii: the delegation is over, so the release comes now, as IteratorClose's step 4.b does.
                 iterator.CloseWithoutReturn(CompletionType.Return);
-                return AwaitDelegationReturnValue(engine, asyncGenerator, receivedValue);
+                result = AwaitDelegationReturnValue(engine, asyncGenerator, receivedValue);
+            }
+            else
+            {
+                var innerReturnResult = returnMethod.Call(iterator.Instance, new[] { receivedValue });
+
+                // Await and step through the delegate's answer exactly as a next() result is, with Return as the
+                // completion a done result resumes the body with.
+                asyncGenerator._delegationResumeType = CompletionType.Return;
+                result = AwaitAndYieldDelegation(context, asyncGenerator, iterator, EnsurePromise(engine, innerReturnResult));
             }
 
-            var innerReturnResult = returnMethod.Call(iterator.Instance, new[] { receivedValue });
-
-            // Await and step through the delegate's answer exactly as a next() result is, with Return as the
-            // completion a done result resumes the body with.
-            asyncGenerator._delegationResumeType = CompletionType.Return;
-            innerPromise = EnsurePromise(engine, innerReturnResult);
+            forwarded = true;
+            return result;
         }
-        catch
+        finally
         {
-            // The throw ends the delegation here and now, and RunAsyncYieldDelegateLoop forgets it. Whatever it is - a
-            // script throw, a constraint that tripped inside the `return`, a host exception - it propagates as it is: the
-            // release is told a throw completion, so a host's Dispose cannot replace it unless MustPropagateHostException
-            // says so.
-            iterator.CloseNativeStateAfterReturn(CompletionType.Throw);
-            throw;
+            if (!forwarded)
+            {
+                // The throw ends the delegation here and now, and RunAsyncYieldDelegateLoop forgets it. Whatever it is - a
+                // script throw, a constraint that tripped inside the `return`, a host exception - it propagates as it is:
+                // the release is told a throw completion, so a host's Dispose cannot replace it unless
+                // MustPropagateHostException says so.
+                iterator.CloseNativeStateAfterReturn(CompletionType.Throw);
+            }
         }
-
-        return AwaitAndYieldDelegation(context, asyncGenerator, iterator, innerPromise);
     }
 
     /// <summary>
@@ -952,8 +980,8 @@ internal sealed class JintYieldExpression : JintExpression
     }
 
     /// <summary>
-    /// <see cref="IteratorInstance.CloseNativeStateAfterReturn"/> in a job that then resumes the generator. An exception of
-    /// the host's <c>Dispose</c> that is no throw completion ends the job, and so the generator.
+    /// <see cref="IteratorInstance.CloseNativeStateAfterReturn"/> in a job that then resumes the generator. An
+    /// <see cref="Interruption"/> out of the host's <c>Dispose</c> ends the job, and so the generator.
     /// </summary>
     private static void ReleaseInJob(
         AsyncGeneratorInstance asyncGenerator,
@@ -961,14 +989,21 @@ internal sealed class JintYieldExpression : JintExpression
         CompletionType leaving,
         PromiseCapability? promiseCapability)
     {
+        Exception? interruption = null;
         try
         {
             iterator.CloseNativeStateAfterReturn(leaving);
         }
-        catch (Exception e) when (!ThrowCompletion.Is(e))
+        catch (Exception e) when (Interruption.Note(e, out interruption))
         {
-            asyncGenerator.EndInterrupted(e, promiseCapability);
             throw;
+        }
+        finally
+        {
+            if (interruption is not null)
+            {
+                asyncGenerator.EndInterrupted(interruption, promiseCapability);
+            }
         }
     }
 
@@ -1007,7 +1042,7 @@ internal sealed class JintYieldExpression : JintExpression
             return JsValue.Undefined;
         }, 1, Runtime.Descriptors.PropertyFlag.Configurable);
 
-        PromiseOperations.PerformPromiseThen(engine, promise, onFulfilled, onRejected, null!);
+        PromiseOperations.PerformPromiseThen(engine, promise, new StepFunctionsContinuation(onFulfilled, onRejected, promiseCapability));
         return JsValue.Undefined;
     }
 
@@ -1040,6 +1075,7 @@ internal sealed class JintYieldExpression : JintExpression
         var iterator = iteratorRecord.Instance;
 
         JsPromise? promise = null;
+        var closing = false;
         try
         {
             // Step 3: Let innerResult be Completion(GetMethod(iterator, "return")).
@@ -1051,12 +1087,16 @@ internal sealed class JintYieldExpression : JintExpression
                 var innerResult = returnMethod.Call(iterator, Arguments.Empty);
                 promise = EnsurePromise(engine, innerResult);
             }
+
+            closing = true;
         }
-        catch
+        finally
         {
-            // Step 6: the close is over, and RunAsyncYieldDelegateLoop forgets the delegation.
-            iteratorRecord.CloseNativeStateAfterReturn(CompletionType.Throw);
-            throw;
+            if (!closing)
+            {
+                // Step 6: the close is over, and RunAsyncYieldDelegateLoop forgets the delegation.
+                iteratorRecord.CloseNativeStateAfterReturn(CompletionType.Throw);
+            }
         }
 
         if (promise is null)
@@ -1119,6 +1159,8 @@ internal sealed class JintYieldExpression : JintExpression
 
             _asyncGenerator.ThrowAfterDelegation(error, _capability);
         }
+
+        public void AddWaiting(List<JsPromise> waiting) => _capability?.AddWaiting(waiting);
     }
 
     /// <summary>
