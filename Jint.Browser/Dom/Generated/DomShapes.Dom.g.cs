@@ -465,7 +465,7 @@ internal static partial class DomInterfaces
                 global::Jint.Browser.Dom.DomFailures.GuardMutation("CharacterData.remove", static (thisObj, args) =>
                 {
                     var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Node>(thisObj, "CharacterData.remove");
-                    self.Target.ParentNode?.RemoveChild(self.Target); return global::Jint.Native.JsValue.Undefined;
+                    return global::Jint.Browser.Dom.DomChildNodeMembers.Remove(self.Target);
                 }),
                 length: 0)
             .Method("replaceData",
@@ -1514,7 +1514,7 @@ internal static partial class DomInterfaces
                 global::Jint.Browser.Dom.DomFailures.GuardMutation("DocumentType.remove", static (thisObj, args) =>
                 {
                     var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.DocumentType>(thisObj, "DocumentType.remove");
-                    self.Target.ParentNode?.RemoveChild(self.Target); return global::Jint.Native.JsValue.Undefined;
+                    return global::Jint.Browser.Dom.DomChildNodeMembers.Remove(self.Target);
                 }),
                 length: 0)
             .Method("replaceWith",
@@ -1898,7 +1898,7 @@ internal static partial class DomInterfaces
                 global::Jint.Browser.Dom.DomFailures.GuardMutation("Element.remove", static (thisObj, args) =>
                 {
                     var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, "Element.remove");
-                    self.Target.ParentNode?.RemoveChild(self.Target); return global::Jint.Native.JsValue.Undefined;
+                    return global::Jint.Browser.Dom.DomChildNodeMembers.Remove(self.Target);
                 }),
                 length: 0)
             .Method("removeAttribute",
