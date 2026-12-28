@@ -2577,7 +2577,7 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
     /// says.
     /// </remarks>
     private bool IsEnumerableMember(ReflectionAccessor accessor, string member)
-        => !KeysAreContents || accessor.IndexerAnswers(Target, member);
+        => !KeysAreContents || accessor.IndexerAnswers(_engine, Target, member);
 
     /// <summary>
     /// The flags a dictionary entry is reported with, whatever its key type: enumerable, and writable and configurable

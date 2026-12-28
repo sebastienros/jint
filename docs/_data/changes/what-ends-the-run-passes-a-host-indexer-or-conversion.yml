@@ -1,0 +1,7 @@
+page: clr
+kind: change
+title: "What ends the run passes a host's indexer or conversion operator"
+v4: "A limit, a `PlatformNotSupportedException` or a `RegexMatchTimeoutException` there only meant that the member had no value."
+v5: "It reaches the host. Any other exception still means that there is no value."
+todo: "Catch the exception in the member if its value is optional."
+refs: [0]

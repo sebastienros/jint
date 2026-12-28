@@ -107,6 +107,29 @@ internal static class HostException
 #endif
     }
 
+    /// <summary>
+    /// <see cref="Invoke"/> for a member whose failure only means that it has no value to give. What ends the run
+    /// (<see cref="Throw.MustPropagateHostException"/>) is no such failure: the member may have called script, which reached a
+    /// limit.
+    /// </summary>
+    internal static object? InvokeOrNull(Engine engine, MethodBase method, object? target, object?[] arguments)
+    {
+        try
+        {
+            return Invoke(engine, method, target, arguments);
+        }
+        catch (Exception e) when (e is TargetInvocationException || !Throw.MustPropagateHostException(e))
+        {
+            if (e is TargetInvocationException { InnerException: { } inner } && Throw.MustPropagateHostException(inner))
+            {
+                // Only on the .NET Framework, whose reflection wraps this too.
+                Throw.MeaningfulException(engine, e);
+            }
+
+            return null;
+        }
+    }
+
 #if NET8_0_OR_GREATER
     private static bool NeedsWrapper(Engine? engine, Exception exception, MethodBase method, object?[] arguments)
     {

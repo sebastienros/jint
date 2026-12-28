@@ -621,7 +621,7 @@ public class DefaultTypeConverter : ClrTypeConverter
         // ChangeType itself.
         if (!propagateException && InteropHelper.ChangeTypeMustFail(value, type, formatProvider))
         {
-            if (TryCastWithOperators(value, type, valueType, out var cast))
+            if (TryCastWithOperators(_engine, value, type, valueType, out var cast))
             {
                 converted = cast;
                 return true;
@@ -631,33 +631,31 @@ public class DefaultTypeConverter : ClrTypeConverter
             return false;
         }
 
+        Exception refusal;
         try
         {
             converted = System.Convert.ChangeType(value, type, formatProvider);
             return true;
         }
-        catch (Exception e)
+        catch (Exception e) when (!Throw.MustPropagateHostException(e))
         {
-            if (Throw.MustPropagateHostException(e))
-            {
-                throw;
-            }
-
-            // check if we can do a cast with operator overloading
-            if (TryCastWithOperators(value, type, valueType, out var invoke))
-            {
-                converted = invoke;
-                return true;
-            }
-
-            if (propagateException)
-            {
-                ThrowRefusal(e);
-            }
-
-            problemMessage = e.Message;
-            return false;
+            refusal = e;
         }
+
+        // check if we can do a cast with operator overloading; outside the handler, because the operator may call script
+        if (TryCastWithOperators(_engine, value, type, valueType, out var invoke))
+        {
+            converted = invoke;
+            return true;
+        }
+
+        if (propagateException)
+        {
+            ThrowRefusal(refusal);
+        }
+
+        problemMessage = refusal.Message;
+        return false;
     }
 
     /// <summary>
@@ -915,7 +913,7 @@ public class DefaultTypeConverter : ClrTypeConverter
         return taskFromResultInfo.MakeGenericMethod(target);
     }
 
-    private static bool TryCastWithOperators(object value, Type type, Type valueType, [NotNullWhen(true)] out object? converted)
+    private static bool TryCastWithOperators(Engine engine, object value, Type type, Type valueType, [NotNullWhen(true)] out object? converted)
     {
         var key = new TypeConversionKey(valueType, type);
 
@@ -944,22 +942,8 @@ public class DefaultTypeConverter : ClrTypeConverter
 
         var castOperator = _knownCastOperators.GetOrAdd(key, CreateValueFactory);
 
-        if (castOperator != null)
-        {
-            try
-            {
-                converted = castOperator.Invoke(null, [value]);
-                return converted is not null;
-            }
-            catch
-            {
-                converted = null;
-                return false;
-            }
-        }
-
-        converted = null;
-        return false;
+        converted = castOperator is null ? null : HostException.InvokeOrNull(engine, castOperator, target: null, [value]);
+        return converted is not null;
     }
 
 }

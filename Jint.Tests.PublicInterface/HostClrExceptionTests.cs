@@ -510,6 +510,118 @@ public class HostClrExceptionTests
         public long Wide { set => throw failure; }
     }
 
+    /// <summary>
+    /// Members of the host whose failure only means that they have no value to give: an indexer in front of a property, a
+    /// conversion operator, and <see cref="IConvertible"/> while an overload is chosen. Each calls the script's
+    /// <c>called</c>.
+    /// </summary>
+    private static readonly string[] _membersThatMayFail =
+        ["bag.Name", "hiddenBag.Name", "taker.Take(source)", "taker.Choose(number)"];
+
+    [Test]
+    public void ALimitInsideAMemberThatMayFailReachesTheHost(
+        [ValueSource(nameof(_membersThatMayFail))] string member,
+        [Values("spin();", "deep();", "cancel(); spin();")] string called)
+    {
+        using var cancellation = new CancellationTokenSource();
+        var engine = EngineWithMembersThatMayFail(called, options =>
+        {
+            options.LimitStatements(1_000);
+            options.Constraints.MaxRecursionDepth = 32;
+            options.ObserveCancellation(cancellation.Token);
+        });
+        engine.SetValue("cancel", new Action(cancellation.Cancel));
+
+        var failure = Caught.Exception(() => engine.Execute($"var caught; try {{ {member}; }} catch (e) {{ caught = e; }}"));
+
+        failure.Should().BeOfType(called switch
+        {
+            "spin();" => typeof(StatementsCountOverflowException),
+            "deep();" => typeof(RecursionDepthOverflowException),
+            _ => typeof(ExecutionCanceledException),
+        });
+        engine.GetValue("caught").IsUndefined().Should().BeTrue();
+    }
+
+    [TestCase("bag.Name", "property")]
+    [TestCase("hiddenBag.Name", "property")]
+    [TestCase("taker.Take(source)", "TypeError: No public methods with the specified arguments were found.")]
+    [TestCase("taker.Choose(number)", "TypeError: No public methods with the specified arguments were found.")]
+    public void AnErrorInsideAMemberThatMayFailMeansThatItHasNoValue(string member, string expected)
+    {
+        var engine = EngineWithMembersThatMayFail("throw new Error('no value');");
+
+        engine.Evaluate($"let result; try {{ result = {member}; }} catch (e) {{ result = String(e); }} result;").AsString().Should().Be(expected);
+    }
+
+    private static Engine EngineWithMembersThatMayFail(string called, Action<Options>? configure = null)
+    {
+        var engine = new Engine(options => configure?.Invoke(options));
+        engine.Execute($"function spin() {{ for (;;) {{ }} }} function deep() {{ deep(); }} function called() {{ {called} }}");
+        var call = new Action(() => engine.Invoke("called"));
+        engine.SetValue("bag", new Bag(call));
+        engine.SetValue("hiddenBag", new HiddenBag(call));
+        engine.SetValue("taker", new Taker());
+        engine.SetValue("source", new Source(call));
+        engine.SetValue("number", new Number(call));
+        return engine;
+    }
+
+    public sealed class Bag(Action call)
+    {
+        public string this[string _] { get { call(); return "indexer"; } }
+        public string Name => "property";
+    }
+
+    /// <summary>The engine cannot compile a call to a type that only this class sees, so it uses reflection.</summary>
+    private sealed class HiddenBag(Action call)
+    {
+        public string this[string _] { get { call(); return "indexer"; } }
+        public string Name => "property";
+    }
+
+    public sealed class Taker
+    {
+        public string Take(Target _) => "taken";
+        public string Choose(int _) => "number";
+        public string Choose(Target _) => "target";
+    }
+
+    public sealed class Target;
+
+    public sealed class Source(Action call)
+    {
+        private readonly Action _call = call;
+
+        public static implicit operator Target(Source source)
+        {
+            source._call();
+            return new Target();
+        }
+    }
+
+    public sealed class Number(Action call) : IConvertible
+    {
+        public int ToInt32(IFormatProvider? provider) { call(); return 1; }
+
+        public TypeCode GetTypeCode() => TypeCode.Object;
+        public bool ToBoolean(IFormatProvider? provider) => throw new InvalidCastException();
+        public byte ToByte(IFormatProvider? provider) => throw new InvalidCastException();
+        public char ToChar(IFormatProvider? provider) => throw new InvalidCastException();
+        public DateTime ToDateTime(IFormatProvider? provider) => throw new InvalidCastException();
+        public decimal ToDecimal(IFormatProvider? provider) => throw new InvalidCastException();
+        public double ToDouble(IFormatProvider? provider) => throw new InvalidCastException();
+        public short ToInt16(IFormatProvider? provider) => throw new InvalidCastException();
+        public long ToInt64(IFormatProvider? provider) => throw new InvalidCastException();
+        public sbyte ToSByte(IFormatProvider? provider) => throw new InvalidCastException();
+        public float ToSingle(IFormatProvider? provider) => throw new InvalidCastException();
+        public string ToString(IFormatProvider? provider) => throw new InvalidCastException();
+        public object ToType(Type conversionType, IFormatProvider? provider) => throw new InvalidCastException();
+        public ushort ToUInt16(IFormatProvider? provider) => throw new InvalidCastException();
+        public uint ToUInt32(IFormatProvider? provider) => throw new InvalidCastException();
+        public ulong ToUInt64(IFormatProvider? provider) => throw new InvalidCastException();
+    }
+
     [Test]
     public void AnErrorWithNoClrOriginReportsNothing()
     {
