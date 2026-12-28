@@ -32,6 +32,13 @@ namespace Jint.Benchmark;
 /// uses them once or twice, as a REPL, a notebook or a page with many inline scripts does. There are that many,
 /// so that building the engine is a small part of the operation. <see cref="ManySmallVarScripts"/> is the same
 /// with <c>var</c>, and the control.</para>
+///
+/// <para><b><see cref="DeepGlobalConstRead"/> reads a top-level <c>const</c> from further down than a site can
+/// remember.</b> A site keeps the way to a binding over four scopes at most, and here five functions lie between
+/// the loop and the script, as bundled code nests them. Every read walks the chain and looks the name up, so the
+/// row shows what a site pays that has no shortcut. The rows above all have one. <see cref="DeepGlobalVarRead"/>
+/// is the same with <c>var</c>, and the control: it walks the same chain and ends in a property of the global
+/// object.</para>
 /// </summary>
 [MemoryDiagnoser]
 [HideColumns("Error", "Gen0", "Gen1", "Gen2")]
@@ -50,6 +57,8 @@ public class GlobalAccessBenchmarks
     private Prepared<Script> _globalLetWriteLoop;
     private Prepared<Script> _globalConstReadInFunction;
     private Prepared<Script> _topLevelConstArrowCall;
+    private Prepared<Script> _deepGlobalConstRead;
+    private Prepared<Script> _deepGlobalVarRead;
 
     private const int SmallScripts = 500;
 
@@ -97,6 +106,32 @@ public class GlobalAccessBenchmarks
         }
         if (gz !== 1671) { throw new Error('wrong result: ' + gz); }
         gz;
+        """, strict: true);
+
+    /// <summary>
+    /// Every function has a local that the next one reads, so that none of the five scopes is empty: a walk skips those.
+    /// The loop has no scope of its own.
+    /// </summary>
+    private static Prepared<Script> PrepareDeepGlobalRead(string declarationKeyword) => Engine.PrepareScript($$"""
+        {{declarationKeyword}} step = 7, mask = 1023;
+        (function () {
+            const a = 1;
+            return (function () {
+                const b = a + 1;
+                return (function () {
+                    const c = b + 1;
+                    return (function () {
+                        const d = c + 1;
+                        return (function () {
+                            var sum = d - 4;
+                            for (var i = 0; i < 100000; i++) { sum = (sum + step) & mask; }
+                            if (sum !== 608) { throw new Error('wrong result: ' + sum); }
+                            return sum;
+                        })();
+                    })();
+                })();
+            })();
+        })();
         """, strict: true);
 
     /// <summary>
@@ -270,6 +305,9 @@ public class GlobalAccessBenchmarks
             total;
             """, strict: true);
 
+        _deepGlobalConstRead = PrepareDeepGlobalRead("const");
+        _deepGlobalVarRead = PrepareDeepGlobalRead("var");
+
         _manySmallLexicalScripts = PrepareSmallScripts("let", "const");
         _manySmallVarScripts = PrepareSmallScripts("var", "var");
     }
@@ -309,6 +347,12 @@ public class GlobalAccessBenchmarks
 
     [Benchmark]
     public JsValue TopLevelConstArrowCall() => CreateFreshEngine().Evaluate(_topLevelConstArrowCall);
+
+    [Benchmark]
+    public JsValue DeepGlobalConstRead() => CreateFreshEngine().Evaluate(_deepGlobalConstRead);
+
+    [Benchmark]
+    public JsValue DeepGlobalVarRead() => CreateFreshEngine().Evaluate(_deepGlobalVarRead);
 
     [Benchmark]
     public JsValue ManySmallLexicalScripts() => RunAll(_manySmallLexicalScripts);

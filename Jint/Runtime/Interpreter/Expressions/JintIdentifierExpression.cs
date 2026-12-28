@@ -301,13 +301,19 @@ internal sealed class JintIdentifierExpression : JintExpression
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void RememberInGlobal(Engine engine, Environment env, GlobalEnvironment globalEnv)
     {
+        if (_slotCache.IsGlobalOutOfReach)
+        {
+            // CanReachGlobalFromNestedScope needs a path as well, so a property would not be found again either
+            return;
+        }
+
         if (globalEnv._declarativeRecord.TryFind(_identifier.Key, out var segment, out var slot))
         {
             _slotCache.Remember(engine, env, globalEnv, segment, slot);
         }
-        else
+        else if (globalEnv._globalObject is { } globalObject)
         {
-            TryRememberGlobalBinding(globalEnv);
+            TryRememberGlobalProperty(globalEnv, globalObject);
         }
     }
 
@@ -394,13 +400,19 @@ internal sealed class JintIdentifierExpression : JintExpression
     /// </summary>
     internal void TryRememberGlobalBinding(GlobalEnvironment globalEnv)
     {
-        var identifier = _identifier;
-        if (globalEnv._globalObject is not { } globalObject
-            || globalEnv._declarativeRecord.HasBinding(identifier.Key))
+        if (globalEnv._globalObject is { } globalObject
+            && !globalEnv._declarativeRecord.HasBinding(_identifier.Key))
         {
-            return;
+            TryRememberGlobalProperty(globalEnv, globalObject);
         }
+    }
 
+    /// <summary>
+    /// <see cref="TryRememberGlobalBinding"/> for a caller that knows that no lexical declaration has the name.
+    /// </summary>
+    private void TryRememberGlobalProperty(GlobalEnvironment globalEnv, Native.Global.GlobalObject globalObject)
+    {
+        var identifier = _identifier;
         Runtime.Descriptors.PropertyDescriptor? descriptor = null;
         globalObject._properties?.TryGetValue(identifier.Key, out descriptor);
         if (descriptor is null && (globalObject._type & InternalTypes.BuiltinShapeMode) != InternalTypes.Empty)

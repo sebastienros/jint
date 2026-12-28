@@ -5277,6 +5277,10 @@ public sealed partial class Engine : IDisposable
         return envRec.GetThisBinding();
     }
 
+    [DoesNotReturn]
+    private static void ThrowAlreadyDeclared(Realm realm, Key name)
+        => Throw.SyntaxError(realm, $"Identifier '{name}' has already been declared");
+
     /// <summary>
     /// https://tc39.es/ecma262/#sec-globaldeclarationinstantiation
     /// </summary>
@@ -5312,8 +5316,40 @@ public sealed partial class Engine : IDisposable
 
         var realm = Realm;
 
+        // Every name is checked before the first binding is created, so a script that is refused declares nothing. Names
+        // that are taken come first (steps 3 and 4, a SyntaxError), then those that the global object cannot get (steps 8
+        // and 10, a TypeError).
+        for (var i = 0; i < lexNames.Count; i++)
+        {
+            foreach (var dn in lexNames[i].BoundNames)
+            {
+                if (env.HasLexicalDeclaration(dn) || env.HasRestrictedGlobalProperty(dn))
+                {
+                    ThrowAlreadyDeclared(realm, dn);
+                }
+            }
+        }
+
+        for (var i = 0; i < varNames.Count; i++)
+        {
+            if (env.HasLexicalDeclaration(varNames[i]))
+            {
+                ThrowAlreadyDeclared(realm, varNames[i]);
+            }
+        }
+
         if (functionDeclarations != null)
         {
+            // the specification has these among the var names
+            foreach (var d in functionDeclarations)
+            {
+                var fn = (Key) d.Id!.Name;
+                if (env.HasLexicalDeclaration(fn))
+                {
+                    ThrowAlreadyDeclared(realm, fn);
+                }
+            }
+
             functionToInitialize = new List<JintFunctionDefinition>();
             declaredFunctionNames = new HashSet<Key>();
             for (var i = functionDeclarations.Count - 1; i >= 0; i--)
@@ -5337,11 +5373,6 @@ public sealed partial class Engine : IDisposable
         for (var j = 0; j < varNames.Count; j++)
         {
             var vn = varNames[j];
-            if (env.HasLexicalDeclaration(vn))
-            {
-                Throw.SyntaxError(realm, $"Identifier '{vn}' has already been declared");
-            }
-
             if (declaredFunctionNames?.Contains(vn) != true)
             {
                 var vnDefinable = env.CanDeclareGlobalVar(vn);
@@ -5352,30 +5383,6 @@ public sealed partial class Engine : IDisposable
 
                 declaredVarNames ??= new List<Key>(varNames.Count);
                 declaredVarNames.Add(vn);
-            }
-        }
-
-        // Every name is checked before the first binding is created, so a script that is refused declares nothing.
-        for (var i = 0; i < lexNames.Count; i++)
-        {
-            foreach (var dn in lexNames[i].BoundNames)
-            {
-                if (env.HasLexicalDeclaration(dn) || env.HasRestrictedGlobalProperty(dn))
-                {
-                    Throw.SyntaxError(realm, $"Identifier '{dn}' has already been declared");
-                }
-            }
-        }
-
-        if (functionToInitialize is not null)
-        {
-            foreach (var f in functionToInitialize)
-            {
-                Key fn = f.Name!;
-                if (env.HasLexicalDeclaration(fn))
-                {
-                    Throw.SyntaxError(realm, $"Identifier '{fn}' has already been declared");
-                }
             }
         }
 
@@ -5747,8 +5754,6 @@ public sealed partial class Engine : IDisposable
 
         if (!strict && hoistingScope._variablesDeclarations != null)
         {
-            void ThrowDuplicateBindingError(Key name) => Throw.SyntaxError(realm, $"Identifier '{name}' has already been declared");
-
             var varNames = script.GetVarNames(hoistingScope);
             if (varEnvRec is GlobalEnvironment globalEnvironmentRecord)
             {
@@ -5757,7 +5762,7 @@ public sealed partial class Engine : IDisposable
                     var varName = varNames[i];
                     if (globalEnvironmentRecord.HasLexicalDeclaration(varName))
                     {
-                        ThrowDuplicateBindingError(varName);
+                        ThrowAlreadyDeclared(realm, varName);
                     }
                 }
             }
@@ -5775,7 +5780,7 @@ public sealed partial class Engine : IDisposable
                         var varName = varNames[i];
                         if (thisEnvRec.HasBinding(varName))
                         {
-                            ThrowDuplicateBindingError(varName);
+                            ThrowAlreadyDeclared(realm, varName);
                         }
                     }
                 }
@@ -5797,7 +5802,7 @@ public sealed partial class Engine : IDisposable
                     var varName = varNames[i];
                     if (funcEnv.HasBinding(varName))
                     {
-                        ThrowDuplicateBindingError(varName);
+                        ThrowAlreadyDeclared(realm, varName);
                     }
 
                     // Non-arrow functions always have an implicit "arguments" binding per spec
@@ -5807,7 +5812,7 @@ public sealed partial class Engine : IDisposable
                     if (string.Equals(varName.Name, "arguments", StringComparison.Ordinal)
                         && funcEnv._functionObject._thisMode != FunctionThisMode.Lexical)
                     {
-                        ThrowDuplicateBindingError(varName);
+                        ThrowAlreadyDeclared(realm, varName);
                     }
                 }
             }

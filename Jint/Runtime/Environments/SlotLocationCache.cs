@@ -41,6 +41,11 @@ namespace Jint.Runtime.Environments;
 /// the one and hands out the other. This also holds for a site that runs in the global environment itself, which
 /// therefore uses a path where a site in a function uses <see cref="IsCurrent"/>.
 /// </para>
+/// <para>
+/// Such a name is out of reach for a site that stands too deep for a <see cref="ScopePath"/>, or inside a <c>with</c>
+/// statement. The place of a site in the source decides that, so the site does not try again: it has no location, and
+/// each read is one walk of the chain (<see cref="IsGlobalOutOfReach"/>).
+/// </para>
 /// </remarks>
 internal struct SlotLocationCache
 {
@@ -55,12 +60,19 @@ internal struct SlotLocationCache
     private ScopePath? _path;
     private int _slotIndex;
     private bool _disabled;
+    private bool _isGlobalOutOfReach;
 
     /// <summary>
     /// Whether the site has found its binding in a slot before. A caller with another lane for bindings that have no
     /// slot asks this first, so that such a binding costs it one test.
     /// </summary>
     internal readonly bool HasLocation => _layout is not null;
+
+    /// <summary>
+    /// Whether the site has found its name in the global environment at the end of a chain that no <see cref="ScopePath"/>
+    /// can describe. Remembering where the global environment has the name cannot help such a site.
+    /// </summary>
+    internal readonly bool IsGlobalOutOfReach => _isGlobalOutOfReach;
 
     /// <summary>
     /// The slot of the binding in the environment that <see cref="FindPinned"/>, <see cref="Follow"/> or
@@ -201,9 +213,18 @@ internal struct SlotLocationCache
         var layout = holder._slotNames;
         if (!ReferenceEquals(env, end))
         {
-            if (!ScopePath.TryRemember(ref _path, engine, env, end, holder) && !ReferenceEquals(_layout, layout))
+            if (!ScopePath.TryRemember(ref _path, engine, env, end, holder))
             {
-                _path = null;
+                if (!ReferenceEquals(end, holder))
+                {
+                    GiveUpOnGlobal();
+                    return;
+                }
+
+                if (!ReferenceEquals(_layout, layout))
+                {
+                    _path = null;
+                }
             }
 
             _current = null;
@@ -226,6 +247,19 @@ internal struct SlotLocationCache
 
         _layout = layout;
         _slotIndex = slotIndex;
+    }
+
+    /// <summary>
+    /// Leaves the site without a location, so that neither a read nor a lane looks for a slot before it walks the chain. One
+    /// eval source can run at several depths: a site of it can still find a local of a function later, and remembers that.
+    /// </summary>
+    private void GiveUpOnGlobal()
+    {
+        _layout = null;
+        _path = null;
+        _current = null;
+        _disabled = true;
+        _isGlobalOutOfReach = true;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -252,7 +286,7 @@ internal struct SlotLocationCache
                 if (record is GlobalEnvironment global && global._declarativeRecord.TryFind(name.Key, out var segment, out var slot))
                 {
                     Remember(engine, env, global, segment, slot);
-                    return segment;
+                    return _isGlobalOutOfReach ? null : segment;
                 }
 
                 break;

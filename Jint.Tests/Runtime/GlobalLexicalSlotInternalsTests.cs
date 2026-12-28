@@ -1,5 +1,6 @@
 #nullable enable
 
+using Jint.Native;
 using Jint.Native.Function;
 using Jint.Runtime.Environments;
 using Environment = Jint.Runtime.Environments.Environment;
@@ -138,9 +139,7 @@ public class GlobalLexicalSlotInternalsTests
         var name = new Environment.BindingName("x");
         var global = engine.Realm.GlobalEnv;
         var segment = Record(engine).LastSegment;
-        var nested = JintEnvironment.NewDeclarativeEnvironment(engine, global);
-        nested._slotNames = ["a"];
-        nested._slots = new Binding[1];
+        var nested = NewScope(engine, global, "a");
         var shared = segment!.PathInGlobalCode(global);
 
         SlotLocationCache first = new(), second = new();
@@ -164,6 +163,60 @@ public class GlobalLexicalSlotInternalsTests
             holder.Should().BeSameAs(segment);
             slot.Should().Be(1);
         }
+    }
+
+    /// <summary>
+    /// A site that has no path to the global environment keeps no location. With one, each of its reads would try the path in
+    /// vain before it walks the chain, and try to remember it again after.
+    /// </summary>
+    [Test]
+    public void ASiteWithoutAPathToTheGlobalEnvironmentStopsTrying([Range(1, ScopePath.MaxHops + 2)] int hops, [Values] bool insideWith, [Values] bool byRead)
+    {
+        var engine = new Engine();
+        engine.Execute("let w = 0, x = 1;");
+        var name = new Environment.BindingName("x");
+        var global = engine.Realm.GlobalEnv;
+        var segment = Record(engine).LastSegment!;
+        Environment env = global;
+        for (var i = 0; i < hops; i++)
+        {
+            env = i == 0 && insideWith
+                ? JintEnvironment.NewObjectEnvironment(engine, new JsObject(engine), env, provideThis: true, withEnvironment: true)
+                : NewScope(engine, env, "a");
+        }
+
+        var hasPath = hops <= ScopePath.MaxHops && !insideWith;
+        var cache = new SlotLocationCache();
+        for (var round = 0; round < 3; round++)
+        {
+            if (byRead)
+            {
+                cache.Remember(engine, env, global, segment, slotIndex: 1);
+                cache.HasLocation.Should().Be(hasPath);
+                cache.IsGlobalOutOfReach.Should().Be(!hasPath);
+            }
+
+            cache.TryResolve(engine, env, name, out var holder, out _).Should().Be(hasPath);
+            holder.Should().BeSameAs(hasPath ? segment : null);
+            cache.HasLocation.Should().Be(hasPath);
+        }
+
+        // an eval source can run in a function whose local has the name as well
+        var function = NewScope(engine, global, "x");
+        cache.Remember(engine, NewScope(engine, function, "a"), function, slotIndex: 0);
+        cache.HasLocation.Should().BeTrue();
+        cache.FindPinned(engine, function).Should().BeSameAs(function);
+        cache.TryResolve(engine, function, name, out var local, out var slot).Should().BeTrue();
+        local.Should().BeSameAs(function);
+        slot.Should().Be(0);
+    }
+
+    private static DeclarativeEnvironment NewScope(Engine engine, Environment outer, string name)
+    {
+        var scope = JintEnvironment.NewDeclarativeEnvironment(engine, outer);
+        scope._slotNames = [name];
+        scope._slots = new Binding[1];
+        return scope;
     }
 
     [Test]

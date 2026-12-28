@@ -27,6 +27,8 @@ public class GlobalLexicalSlotTests
         "function f() { var own = 1; LANE r += own; } for (var k = 0; k < 3; k++) { f(); }",
         "const make = q => () => { var own = q; { let z1 = own; LANE r += z1; } }; for (var k = 0; k < 3; k++) { make(k)(); }",
         "function* f() { for (var k = 0; k < 3; k++) { LANE yield r; } } for (var y of f()) { r += y; }",
+        "for (let k = 0; k < 3; k++) { const e1 = k; { const e2 = e1; { const e3 = e2; { const e4 = e3; { const e5 = e4; LANE r += e5; } } } } }",
+        "with ({}) { for (let k = 0; k < 3; k++) { LANE r += k; } }",
     ];
 
     /// <summary>
@@ -182,6 +184,38 @@ public class GlobalLexicalSlotTests
         // so the names are free
         engine.Execute("let before = 2; const alsoBefore = 3, after = 4; var variable = 5; function declared() { return 6; }");
         engine.Evaluate("[before, alsoBefore, after, variable, declared()].join()").AsString().Should().Be("2,3,4,5,6");
+    }
+
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-globaldeclarationinstantiation refuses a name that is taken with a SyntaxError in steps 3
+    /// and 4, before it asks in steps 8 and 10 whether the global object can get the functions and variables, which is a
+    /// TypeError.
+    /// </summary>
+    [TestCase("let x = 1; function undefined() { }", "SyntaxError")]
+    [TestCase("var x; function undefined() { }", "SyntaxError")]
+    [TestCase("function undefined() { } function x() { }", "SyntaxError")]
+    [TestCase("function x() { } function undefined() { }", "SyntaxError")]
+    [TestCase("let taken; function undefined() { }", "SyntaxError")]
+    [TestCase("let y = 1; function undefined() { }", "TypeError")]
+    [TestCase("let x = 1; var missing;", "SyntaxError", true)]
+    [TestCase("var missing, x;", "SyntaxError", true)]
+    [TestCase("var missing; function x() { }", "SyntaxError", true)]
+    [TestCase("let y = 1; var missing;", "TypeError", true)]
+    public void ANameThatIsTakenIsReportedBeforeOneTheGlobalObjectRefuses(string script, string error, bool notExtensible = false)
+    {
+        var engine = new Engine();
+        engine.Execute("let x = 1; var taken = 1;");
+        if (notExtensible)
+        {
+            engine.Execute("Object.preventExtensions(globalThis);");
+        }
+
+        Invoking(() => engine.Execute(script))
+            .Should().ThrowExactly<JavaScriptException>()
+            .Which.Error.Get("name").AsString().Should().Be(error);
+
+        engine.Advanced.GetGlobalLexicalNames().Should().Equal("x");
+        engine.Evaluate("x + taken").AsNumber().Should().Be(2);
     }
 
     /// <summary>
@@ -344,6 +378,63 @@ public class GlobalLexicalSlotTests
             with (o) { x += '!'; }
             out + o.x + ' ' + x
             """).AsString().Should().Be("global global global global with global with global with! global");
+    }
+
+    /// <summary>
+    /// A site this far below the global scope, or inside a <c>with</c> statement, has no path to the binding and looks it up
+    /// each time. It sees what every other site sees.
+    /// </summary>
+    [TestCase("{ const e1 = 1; { const e2 = 1; { const e3 = 1; { const e4 = 1; { const e5 = 1; BODY } } } } }")]
+    [TestCase("with ({}) { BODY }")]
+    [TestCase("with ({}) { const e1 = 1; { const e2 = 1; { const e3 = 1; { const e4 = 1; BODY } } } }")]
+    public void ASiteWithoutAPathToTheGlobalScopeFollowsTheBinding(string scopes)
+    {
+        var engine = new Engine();
+        engine.Execute($$"""
+            function attempt(f) { try { return '' + f(); } catch (e) { return e.name; } }
+            var read = () => { for (var i = 0; i < 3; i++) { {{scopes.Replace("BODY", "if (i === 2) { return typeof x + ' ' + x; }")}} } };
+            var add = () => { for (var i = 0; i < 3; i++) { {{scopes.Replace("BODY", "x = x + 1; x += 1; x++;")}} } return 'added'; };
+            var both = () => [attempt(read), attempt(add), attempt(read)].join();
+            """);
+        var undeclared = engine.Advanced.CaptureGlobalSnapshot();
+
+        for (var round = 0; round < 3; round++)
+        {
+            engine.Evaluate("both()").AsString().Should().Be("ReferenceError,ReferenceError,ReferenceError");
+            engine.Evaluate("var early = both(); let x = 1; early + ' ' + both()").AsString()
+                .Should().Be("ReferenceError,ReferenceError,ReferenceError number 1,added,number 10");
+
+            engine.Advanced.RestoreGlobalSnapshot(undeclared);
+            engine.Evaluate("const x = 'c'; both()").AsString().Should().Be("string c,TypeError,string c");
+
+            engine.Advanced.RestoreGlobalSnapshot(undeclared);
+            engine.Evaluate("var x = 5; both()").AsString().Should().Be("number 5,added,number 14");
+
+            engine.Advanced.RestoreGlobalSnapshot(undeclared);
+        }
+    }
+
+    /// <summary>
+    /// One eval source has one set of sites, which run at every depth it is evaluated at.
+    /// </summary>
+    [Test]
+    public void AnEvalThatRunsAtSeveralDepthsFindsTheBindingAtEach()
+    {
+        const string Script = """
+            var near = () => eval(source);
+            var far = () => { const e1 = 1; { const e2 = 1; { const e3 = 1; { const e4 = 1; { const e5 = 1; return eval(source); } } } } };
+            var local = q => { let x = q; return (() => eval(source))(); };
+            var inWith = o => { with (o) { return eval(source); } };
+            var out = [];
+            for (var i = 0; i < 4; i++) { out.push(near(), far(), near(), local(10 * i), local(10 * i + 5), inWith({}), inWith({ x: 7 }), far()); }
+            out.join()
+            """;
+
+        foreach (var source in new[] { "x", "x + 1", "(function () { return x + 1; })()", "x += 1", "x++", "x = x + 1", "x < 6" })
+        {
+            var expected = new Engine().Evaluate($"(function () {{ eval(''); var source = '{source}'; let x = 1; {Script.Replace("out.join()", "return out.join();")} }})()").AsString();
+            new Engine().Evaluate($"var source = '{source}'; let x = 1; {Script}").AsString().Should().Be(expected, source);
+        }
     }
 
     [Test]
