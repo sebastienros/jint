@@ -7,49 +7,90 @@ namespace Jint.WebApi;
 /// </summary>
 /// <remarks>
 /// Weak, because a strong list would turn <c>while (true) new MessageChannel();</c> into a leak that the engine itself
-/// created. Pruned in amortized constant time rather than on every registration: the threshold doubles, so a script that
-/// creates a great many objects does not turn each creation into a walk of everything before it.
+/// created. An entry is used again once its object is removed, collected or inert, so that a script which creates a great
+/// many objects does not pay for a handle and a finalizer with each. Whoever walks the list frees such entries on the way.
+/// <see cref="Add"/> does so only when no entry is free and the list has doubled since the last time, which makes it
+/// amortized constant time.
 /// </remarks>
-/// <param name="isInert">Whether an object is of no interest any more although it is still alive.</param>
-internal sealed class WeakRegistry<T>(Func<T, bool> isInert) where T : class
+/// <param name="isInert">
+/// Whether an object is of no interest any more although it is still alive, for a kind that is not removed.
+/// </param>
+internal sealed class WeakRegistry<T>(Func<T, bool>? isInert = null) where T : class
 {
-    private const int PruneFloor = 16;
+    private const int SearchFloor = 16;
 
-    private readonly List<WeakReference<T>> _entries = [];
-    private int _pruneThreshold = PruneFloor;
+    /// <summary>The first <see cref="_count"/> are in use and the others are free, so that nobody has to walk those.</summary>
+    private readonly List<Entry> _entries = [];
 
-    internal void Add(T target)
+    private int _count;
+    private int _searchThreshold = SearchFloor;
+
+    /// <summary>Adds an object and returns its entry, for <see cref="Remove"/>.</summary>
+    internal Entry Add(T target)
     {
-        if (_entries.Count >= _pruneThreshold)
+        if (_count == _entries.Count && _count >= _searchThreshold)
         {
-            _entries.RemoveAll(entry => !entry.TryGetTarget(out var candidate) || isInert(candidate));
-            _pruneThreshold = Math.Max(PruneFloor, _entries.Count * 2);
+            Walk(live: null);
+            _searchThreshold = Math.Max(SearchFloor, _count * 2);
         }
 
-        _entries.Add(new WeakReference<T>(target));
+        if (_count == _entries.Count)
+        {
+            _entries.Add(new Entry { Index = _count });
+        }
+
+        var entry = _entries[_count++];
+        entry.Target = target;
+        return entry;
+    }
+
+    internal void Remove(Entry entry)
+    {
+        entry.Target = null;
+
+        var last = _entries[--_count];
+        (_entries[entry.Index], _entries[_count]) = (last, entry);
+        (last.Index, entry.Index) = (entry.Index, _count);
     }
 
     /// <summary>
-    /// The objects that are still alive, as a copy: what the caller does to one may register or end others.
+    /// The objects that are still of interest, in no particular order. A copy, because what the caller does to one may add or
+    /// remove others.
     /// </summary>
     internal List<T> GetLive()
     {
-        var live = new List<T>(_entries.Count);
-        foreach (var entry in _entries)
-        {
-            if (entry.TryGetTarget(out var target))
-            {
-                live.Add(target);
-            }
-        }
-
+        var live = new List<T>(_count);
+        Walk(live);
         return live;
     }
 
     internal void Clear()
     {
         _entries.Clear();
-        _pruneThreshold = PruneFloor;
+        _count = 0;
+        _searchThreshold = SearchFloor;
+    }
+
+    private void Walk(List<T>? live)
+    {
+        // Backwards, because Remove fills the gap with the last entry in use.
+        for (var i = _count - 1; i >= 0; i--)
+        {
+            var entry = _entries[i];
+            if (entry.Target is T target && isInert?.Invoke(target) != true)
+            {
+                live?.Add(target);
+            }
+            else
+            {
+                Remove(entry);
+            }
+        }
+    }
+
+    internal sealed class Entry() : WeakReference(null)
+    {
+        internal int Index { get; set; }
     }
 }
 #endif

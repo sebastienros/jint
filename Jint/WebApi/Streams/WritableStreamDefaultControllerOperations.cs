@@ -38,12 +38,8 @@ internal static class WritableStreamDefaultControllerOperations
         double highWaterMark,
         Func<JsValue, double> sizeAlgorithm)
     {
-        var engine = stream.Engine;
-        var realm = stream.Realm;
-
         controller.Stream = stream;
         stream.Controller = controller;
-        engine.RegisterStream(stream);
         controller.Queue.Reset();
         controller.Started = false;
         controller.StrategySizeAlgorithm = sizeAlgorithm;
@@ -56,14 +52,8 @@ internal static class WritableStreamDefaultControllerOperations
         // from the very first moment and a writer acquired immediately is not ready.
         WritableStreamOperations.UpdateBackpressure(stream, GetBackpressure(controller));
 
-        // The sink's start() has return type `any`, so an exception it raises propagates out of the
-        // WritableStream constructor rather than becoming a rejection.
-        var startResult = startAlgorithm();
-        var startPromise = StreamPromises.ResolvedWith(engine, realm, startResult);
-
-        StreamPromises.UponPromise(
-            engine,
-            startPromise,
+        stream.Start(
+            startAlgorithm,
             _ =>
             {
                 controller.Started = true;
@@ -245,14 +235,15 @@ internal static class WritableStreamDefaultControllerOperations
         var stream = controller.Stream;
 
         WritableStreamOperations.MarkCloseRequestInFlight(stream);
+        var wait = stream.BeginWait();
         controller.Queue.Dequeue();
 
         // Reachable only while the algorithms are present: they are cleared right after this call.
         var sinkClosePromise = controller.CloseAlgorithm!();
         ClearAlgorithms(controller);
 
-        StreamPromises.UponPromise(
-            controller.Engine,
+        stream.EndWaitUpon(
+            wait,
             sinkClosePromise,
             _ => WritableStreamOperations.FinishInFlightClose(stream),
             reason => WritableStreamOperations.FinishInFlightCloseWithError(stream, reason));
@@ -266,11 +257,12 @@ internal static class WritableStreamDefaultControllerOperations
         var stream = controller.Stream;
 
         WritableStreamOperations.MarkFirstWriteRequestInFlight(stream);
+        var wait = stream.BeginWait();
 
         var sinkWritePromise = controller.WriteAlgorithm!(chunk);
 
-        StreamPromises.UponPromise(
-            controller.Engine,
+        stream.EndWaitUpon(
+            wait,
             sinkWritePromise,
             _ =>
             {

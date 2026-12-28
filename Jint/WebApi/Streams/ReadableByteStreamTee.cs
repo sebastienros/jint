@@ -23,38 +23,16 @@ namespace Jint.WebApi.Streams;
 /// The reader swap is why every reader-error forwarding closes over the reader it was registered for: a
 /// rejection arriving from a reader that has since been replaced belongs to the old lock and is ignored.
 /// </para>
-/// <para>
-/// What the end of an evaluation cycle does to it is the same as for <see cref="ReadableStreamTee"/>.
-/// </para>
 /// </remarks>
-internal sealed class ReadableByteStreamTee : IStreamLockHolder
+internal sealed class ReadableByteStreamTee : StreamTee
 {
-    private readonly Engine _engine;
-    private readonly Realm _realm;
-    private readonly JsReadableStream _stream;
-    private readonly PromiseCapability _cancelCapability;
-
-    private JsReadableStreamReader _reader;
-    private int _generation;
-    private bool _reading;
     private bool _readAgainForBranch1;
     private bool _readAgainForBranch2;
-    private bool _canceled1;
-    private bool _canceled2;
-    private JsValue _reason1 = JsValue.Undefined;
-    private JsValue _reason2 = JsValue.Undefined;
-    private JsReadableStream _branch1 = null!;
-    private JsReadableStream _branch2 = null!;
     private JsReadableByteStreamController _controller1 = null!;
     private JsReadableByteStreamController _controller2 = null!;
 
-    private ReadableByteStreamTee(JsReadableStream stream)
+    private ReadableByteStreamTee(JsReadableStream stream) : base(stream)
     {
-        _engine = stream.Engine;
-        _realm = stream.Realm;
-        _stream = stream;
-        _reader = ReadableStreamOperations.AcquireDefaultReader(stream, holder: this);
-        _cancelCapability = StreamPromises.NewPromise(_engine, _realm);
     }
 
     /// <summary>
@@ -64,75 +42,16 @@ internal sealed class ReadableByteStreamTee : IStreamLockHolder
     {
         var tee = new ReadableByteStreamTee(stream);
 
-        tee._branch1 = ReadableStreamOperations.CreateReadableByteStream(
-            tee._engine, tee._realm, static () => JsValue.Undefined, tee.Pull1Algorithm, tee.Cancel1Algorithm);
+        tee.SetBranches(
+            ReadableStreamOperations.CreateReadableByteStream(
+                tee._engine, tee._realm, static () => JsValue.Undefined, tee.Pull1Algorithm, tee.Cancel1Algorithm),
+            ReadableStreamOperations.CreateReadableByteStream(
+                tee._engine, tee._realm, static () => JsValue.Undefined, tee.Pull2Algorithm, tee.Cancel2Algorithm));
 
-        tee._branch2 = ReadableStreamOperations.CreateReadableByteStream(
-            tee._engine, tee._realm, static () => JsValue.Undefined, tee.Pull2Algorithm, tee.Cancel2Algorithm);
-
-        tee._controller1 = (JsReadableByteStreamController) tee._branch1.Controller;
-        tee._controller2 = (JsReadableByteStreamController) tee._branch2.Controller;
-
-        tee.ForwardReaderError(tee._reader);
+        tee._controller1 = tee._branch1.ByteController;
+        tee._controller2 = tee._branch2.ByteController;
 
         return (tee._branch1, tee._branch2);
-    }
-
-    /// <summary>
-    /// An error in the original reaches both branches through the reader's closed promise, which is the only
-    /// channel that reports an error arriving while no read is outstanding.
-    /// </summary>
-    private void ForwardReaderError(JsReadableStreamReader thisReader)
-    {
-        _generation = _engine.EventLoopGeneration;
-        StreamPromises.UponRejection(_engine, thisReader.ClosedPromise, error =>
-        {
-            // A rejection from a reader that has since been swapped out belongs to a lock nobody holds any
-            // more, and says nothing about the stream.
-            if (thisReader != _reader)
-            {
-                return;
-            }
-
-            ErrorBranches(error);
-        });
-    }
-
-    private void ErrorBranches(JsValue error)
-    {
-        ReadableByteStreamControllerOperations.Error(_controller1, error);
-        ReadableByteStreamControllerOperations.Error(_controller2, error);
-
-        if (!_canceled1 || !_canceled2)
-        {
-            _cancelCapability.Resolve(JsValue.Undefined);
-        }
-    }
-
-    /// <summary>A read of the original has failed. The branches learn it from the reader's closed promise.</summary>
-    private void OnReadFailed(JsValue error)
-    {
-        _reading = false;
-
-        // Unless that reaction was dropped with its cycle, as in ReadableStreamTee.
-        if (_engine.HasCycleEnded(_generation))
-        {
-            ErrorBranches(error);
-        }
-    }
-
-    /// <inheritdoc cref="ReadableStreamTee.EndWithCycle" />
-    public void EndWithCycle(JsValue error)
-    {
-        var requests = _reader is JsReadableStreamBYOBReader byobReader
-            ? byobReader.ReadIntoRequests.Count
-            : ((JsReadableStreamDefaultReader) _reader).ReadRequests.Count;
-
-        if (_reading && requests == 0)
-        {
-            _stream.Abandon(error);
-            ErrorBranches(error);
-        }
     }
 
     private void PullWithDefaultReader()
@@ -201,38 +120,6 @@ internal sealed class ReadableByteStreamTee : IStreamLockHolder
         }
 
         return StreamPromises.ResolvedWithUndefined(_engine, _realm);
-    }
-
-    private JsPromise Cancel1Algorithm(JsValue reason)
-    {
-        _canceled1 = true;
-        _reason1 = reason;
-
-        if (_canceled2)
-        {
-            ResolveCancelPromiseWithComposite();
-        }
-
-        return StreamPromises.PromiseOf(_cancelCapability);
-    }
-
-    private JsPromise Cancel2Algorithm(JsValue reason)
-    {
-        _canceled2 = true;
-        _reason2 = reason;
-
-        if (_canceled1)
-        {
-            ResolveCancelPromiseWithComposite();
-        }
-
-        return StreamPromises.PromiseOf(_cancelCapability);
-    }
-
-    private void ResolveCancelPromiseWithComposite()
-    {
-        var compositeReason = new JsArray(_engine, [_reason1, _reason2]);
-        _cancelCapability.Resolve(ReadableStreamOperations.Cancel(_stream, compositeReason));
     }
 
     /// <summary>

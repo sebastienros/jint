@@ -3,6 +3,9 @@
 
 using System;
 using System.Collections.Generic;
+using System.Net.Http;
+using System.Threading;
+using System.Threading.Tasks;
 using Jint.Runtime;
 using Jint.WebApi;
 
@@ -71,6 +74,53 @@ public class HostStreamCycleEndTests(HostStreamCycleEndTests.CycleEnd end)
             "kept.tell('read', kept.read); kept.tell('closed', kept.reader.closed);",
             $"read: {Abandoned}", $"closed: {Abandoned}");
         yield return Case(
+            "PullThatNeverReturned",
+            "kept.stream = new ReadableStream({ pull() { fail(); } });",
+            "kept.tell('read', kept.stream.getReader().read());",
+            $"read: {Abandoned}");
+        yield return Case(
+            "WriteThatNeverReturned",
+            "kept.writer = new WritableStream({ write() { fail(); } }).getWriter(); kept.write = kept.writer.write('a');",
+            "kept.tell('write', kept.write); kept.tell('next', kept.writer.write('b'));",
+            $"write: {Abandoned}", $"next: {Abandoned}");
+        yield return Case(
+            "TransformAndCancelAtOnce",
+            """
+            kept.transform = new TransformStream({ transform: kept.never, cancel() {} }, {}, { highWaterMark: 1 });
+            kept.writer = kept.transform.writable.getWriter();
+            kept.write = kept.writer.write('a');
+            (async () => { for (let i = 0; i < 20; i++) { await null; } kept.transform.readable.cancel('stop').catch(() => {}); })();
+            """,
+            "kept.tell('write', kept.write); kept.tell('closed', kept.writer.closed);",
+            $"write: {Abandoned}", "closed: stop");
+        yield return Case(
+            "TeeWithAChunkOnItsWayWhenTheSourceCloses",
+            """
+            kept.branches = kept.idleSource().tee();
+            (async () => { for (let i = 0; i < 20; i++) { await null; } kept.controller.enqueue('a'); kept.controller.close(); fail(); })();
+            """,
+            "kept.tell('first', kept.branches[0].getReader().read()); kept.tell('second', kept.branches[1].getReader().read());",
+            $"first: {Abandoned}", $"second: {Abandoned}");
+        yield return Case(
+            "PipeThatFlushesAfterItsSourceHasClosed",
+            """
+            kept.source = new ReadableStream({ start(c) { c.enqueue('a'); c.close(); } });
+            kept.destination = new WritableStream({ write: kept.never });
+            kept.pipe = kept.source.pipeTo(kept.destination);
+            """,
+            "kept.log.push(`locked: ${kept.source.locked},${kept.destination.locked}`); kept.tell('pipe', kept.pipe); kept.tell('write', kept.destination.getWriter().write('b'));",
+            "locked: false,false", $"pipe: {Abandoned}", $"write: {Abandoned}");
+        yield return Case(
+            "PullOfATeedSource",
+            "kept.branches = new ReadableStream({ pull: kept.never }).tee(); kept.reader = kept.branches[0].getReader(); kept.read = kept.reader.read();",
+            "kept.tell('first', kept.read); kept.tell('second', kept.branches[1].getReader().read());",
+            $"first: {Abandoned}", $"second: {Abandoned}");
+        yield return Case(
+            "AsyncIterator",
+            "kept.iterator = new ReadableStream({ pull: kept.never })[Symbol.asyncIterator](); kept.iterator.next();",
+            "kept.tell('next', kept.iterator.next()); kept.tell('after', kept.iterator.next());",
+            $"next: {Abandoned}", "after: done");
+        yield return Case(
             "StartOfASource",
             "kept.stream = new ReadableStream({ start: kept.never });",
             "kept.tell('read', kept.stream.getReader().read());",
@@ -125,6 +175,11 @@ public class HostStreamCycleEndTests(HostStreamCycleEndTests.CycleEnd end)
             "kept.tell('read', kept.read); kept.tell('write', kept.write); kept.tell('next', kept.writer.write('b'));",
             $"read: {Abandoned}", $"write: {Abandoned}", $"next: {Abandoned}");
         yield return Case(
+            "BackpressureOfATransform",
+            "kept.transform = new TransformStream(); kept.writer = kept.transform.writable.getWriter(); kept.write = kept.writer.write('a');",
+            "kept.tell('write', kept.write); kept.tell('read', kept.transform.readable.getReader().read());",
+            $"write: {Abandoned}", $"read: {Abandoned}");
+        yield return Case(
             "Flush",
             """
             kept.transform = new TransformStream({ flush: kept.never });
@@ -171,6 +226,16 @@ public class HostStreamCycleEndTests(HostStreamCycleEndTests.CycleEnd end)
             ReadAndWrite,
             "locked: false,false", $"pipe: {Abandoned}", $"read: {Abandoned}", $"write: {Abandoned}");
         yield return Case(
+            "WaitingForADestinationThatIsNotReady",
+            """
+            kept.source = kept.idleSource();
+            kept.destination = new WritableStream({ write(chunk) { kept.log.push('sink wrote ' + chunk); } }, { highWaterMark: 0 });
+            kept.pipe = kept.source.pipeTo(kept.destination);
+            kept.controller.enqueue('old');
+            """,
+            ReadAndWrite,
+            "locked: false,false", $"pipe: {Abandoned}", $"read: {Abandoned}", $"write: {Abandoned}");
+        yield return Case(
             "PreventCancel",
             """
             kept.source = kept.idleSource();
@@ -211,6 +276,22 @@ public class HostStreamCycleEndTests(HostStreamCycleEndTests.CycleEnd end)
             "kept.tell('first', kept.first); kept.tell('second', kept.reader.read()); kept.controller.enqueue('a'); kept.controller.enqueue('b');",
             "first: a", "second: b");
         yield return Case(
+            "ByteSourceWithAByobReadOfTheEndedCycle",
+            """
+            kept.source = new ReadableStream({ type: 'bytes', start(c) { kept.controller = c; } });
+            kept.read = kept.source.getReader({ mode: 'byob' }).read(new Uint8Array(1));
+            """,
+            "kept.tell('read', kept.read); kept.controller.byobRequest.view[0] = 7; kept.controller.byobRequest.respond(1);",
+            "read: 7");
+        yield return Case(
+            "SinkWhoseWriterWaitsForReady",
+            """
+            kept.writer = new WritableStream({ write(chunk) { kept.log.push('sink wrote ' + chunk); } }, { highWaterMark: 0 }).getWriter();
+            kept.ready = kept.writer.ready;
+            """,
+            "kept.tell('write', kept.writer.write('a')); kept.tell('close', kept.writer.close()); kept.tell('closed', kept.writer.closed);",
+            "sink wrote a", "write: ok", "close: ok", "closed: ok");
+        yield return Case(
             "SourceWithAChunkLeft",
             "kept.source = new ReadableStream({ start(c) { c.enqueue('a'); c.close(); }, pull: kept.never });",
             "kept.reader = kept.source.getReader(); kept.tell('first', kept.reader.read()); kept.tell('second', kept.reader.read());",
@@ -230,6 +311,25 @@ public class HostStreamCycleEndTests(HostStreamCycleEndTests.CycleEnd end)
             "kept.iterator = kept.idleSource()[Symbol.asyncIterator](); kept.iterator.next();",
             "kept.tell('next', kept.iterator.next()); kept.controller.enqueue('a');",
             "next: a");
+        yield return Case(
+            "AsyncIteratorWhoseSourceGoesOnFirst",
+            "kept.iterator = kept.idleSource()[Symbol.asyncIterator](); kept.iterator.next();",
+            "kept.controller.enqueue('a'); kept.controller.enqueue('b'); kept.tell('first', kept.iterator.next()); kept.tell('second', kept.iterator.next());",
+            "first: a", "second: b");
+        yield return Case(
+            "AsyncIteratorWithAChunkThatNobodyGot",
+            """
+            kept.iterator = new ReadableStream({ start(c) { kept.controller = c; } }, { highWaterMark: 0 })[Symbol.asyncIterator]();
+            kept.iterator.next();
+            (async () => { for (let i = 0; i < 20; i++) { await null; } kept.controller.enqueue('a'); fail(); })();
+            """,
+            "kept.tell('first', kept.iterator.next()); kept.tell('second', kept.iterator.next()); kept.controller.enqueue('b');",
+            "first: a", "second: b");
+        yield return Case(
+            "ReturnOfAnAsyncIterator",
+            "kept.iterator = kept.idleSource()[Symbol.asyncIterator](); kept.iterator.next();",
+            "kept.tell('return', kept.iterator.return()); kept.controller.enqueue('a');",
+            "source cancelled", "return: done");
         yield return Case(
             "AsyncIteratorOfAStreamThatHasEnded",
             "kept.iterator = kept.idleSource()[Symbol.asyncIterator](); kept.iterator.next(); kept.controller.close(); fail();",
@@ -279,6 +379,94 @@ public class HostStreamCycleEndTests(HostStreamCycleEndTests.CycleEnd end)
             .Should().BeEquivalentTo("enqueue: TypeError", $"old: {Abandoned}", $"first: {Abandoned}", $"second: {Abandoned}");
 
     /// <summary>
+    /// A branch can have work pending alone, its own or that of its pipe. The other one stays usable, and it does not wait for
+    /// the first when it is cancelled.
+    /// </summary>
+    [Test]
+    public void ABranchThatIsErroredAloneLeavesTheOtherOneUsable(
+        [Values("{}", "{ type: 'bytes' }")] string source,
+        [Values("kept.first = kept.branches[0].getReader(); kept.first.read(); fail();", "kept.branches[0].pipeTo(kept.sink());")] string work)
+        => Run(
+            $$"""
+            kept.source = new ReadableStream({ ...{{source}}, start(c) { kept.controller = c; }, cancel() { kept.log.push('source cancelled'); } });
+            kept.branches = kept.source.tee();
+            kept.second = kept.branches[1].getReader();
+            kept.read = kept.second.read();
+            (async () => { for (let i = 0; i < 20; i++) { await null; } {{work}} })();
+            """,
+            """
+            kept.tell('first', (kept.first ?? kept.branches[0].getReader()).closed);
+            kept.read.then(result => { kept.log.push('second: ' + result.value.length); });
+            kept.controller.enqueue(new Uint8Array(3));
+            kept.read.then(() => { kept.tell('cancel', kept.second.cancel()); });
+            """)
+            .Should().BeEquivalentTo($"first: {Abandoned}", "second: 3", "source cancelled", "cancel: ok");
+
+    /// <summary>A transport that takes no more of the body has stopped the reads, and nothing else tells the writer.</summary>
+    [TestCase(
+        "kept.source = new ReadableStream({ type: 'bytes', start(c) { kept.controller = c; } }); kept.upload(kept.source);",
+        "kept.log.push('locked: ' + kept.source.locked); kept.tell('read', kept.source.getReader().read());",
+        "locked: false", "read: AbortError")]
+    [TestCase(
+        """
+        kept.transform = new TransformStream();
+        kept.writer = kept.transform.writable.getWriter();
+        kept.upload(kept.transform.readable);
+        for (let i = 0; i < 4; i++) { kept.writer.write(new Uint8Array(1)).catch(() => {}); }
+        """,
+        "kept.log.push('locked: ' + kept.transform.readable.locked); kept.tell('write', kept.writer.write(new Uint8Array(1)));",
+        "locked: false", "write: AbortError")]
+    public void AnUploadLetsGoOfItsBody(string begin, string use, string locked, string outcome)
+    {
+        var engine = CreateEngine(static options => options.UseFetch(static fetch => fetch.HttpClient = new HttpClient(new PendingHandler())));
+        engine.Execute("kept.upload = body => { fetch('https://example.org/', { method: 'POST', body, duplex: 'half' }).catch(() => {}); };");
+
+        Run(engine, begin, use).Should().BeEquivalentTo(locked, outcome);
+    }
+
+    /// <summary>
+    /// A source or a sink of the host runs without script on the stack, so it can end the cycle and then return normally.
+    /// Nothing may take its answer for that of an operation that is still in flight. Only a restore can do this: an exceeded
+    /// limit leaves the call with an exception.
+    /// </summary>
+    [TestCase("kept.stream = new ReadableStream({ pull: endCycle });", "kept.tell('read', kept.stream.getReader().read());", "read: AbortError")]
+    [TestCase(
+        "kept.writer = new WritableStream({ write: endCycle }).getWriter(); kept.first = kept.writer.write('a');",
+        "kept.tell('first', kept.first); kept.tell('second', kept.writer.write('b'));",
+        "first: AbortError", "second: AbortError")]
+    [TestCase(
+        "kept.writer = new WritableStream({ close: endCycle }).getWriter(); kept.first = kept.writer.close();",
+        "kept.tell('close', kept.first); kept.tell('closed', kept.writer.closed);",
+        "close: AbortError", "closed: AbortError")]
+    [TestCase(
+        "kept.writer = new WritableStream({ abort: endCycle }).getWriter(); kept.writer.abort('stop');",
+        "kept.tell('closed', kept.writer.closed);",
+        "closed: stop")]
+    [TestCase(
+        "kept.source = kept.idleSource(); kept.pipe = kept.source.pipeTo(new WritableStream({ write: endCycle })); kept.controller.enqueue('a');",
+        "kept.tell('pipe', kept.pipe); kept.log.push('locked: ' + kept.source.locked);",
+        "pipe: AbortError", "locked: false")]
+    public void ACycleCanEndInsideASinkOfTheHost(string begin, string use, params string[] log)
+    {
+        var engine = CreateEngine();
+        GlobalSnapshot? snapshot = null;
+        var ended = 0;
+        engine.SetValue("endCycle", new Action(() =>
+        {
+            engine.Advanced.RestoreGlobalSnapshot(snapshot!);
+            ended++;
+        }));
+        snapshot = engine.Advanced.CaptureGlobalSnapshot();
+        Invoking(() => engine.Execute(begin + " fail();")).Should().ThrowExactly<InterruptedException>();
+
+        engine.Tasks.ProcessTasks();
+
+        ended.Should().Be(1);
+        engine.Execute(use);
+        engine.Evaluate("kept.log.join('\\n')").AsString().Split('\n').Should().BeEquivalentTo(log);
+    }
+
+    /// <summary>
     /// A tee that lost nothing goes on, and that includes an error of the original: the reaction that carried it to the
     /// branches ended with the cycle.
     /// </summary>
@@ -296,6 +484,22 @@ public class HostStreamCycleEndTests(HostStreamCycleEndTests.CycleEnd end)
             kept.controller.error(new RangeError());
             """)
             .Should().BeEquivalentTo("first: RangeError", "second: RangeError");
+
+    /// <summary>The limit ends the cycle while the engine is inside the source, before its promise exists.</summary>
+    [TestCase("start() { allocate(); allocate(); }", "")]
+    [TestCase("pull() { allocate(); allocate(); }", "read: AbortError")]
+    [TestCase("start(c) { c.enqueue('a'); }, pull() { allocate(); allocate(); }", "read: AbortError")]
+    public void AStreamIsErroredWhenItsSourceExceedsTheMemoryLimit(string source, string log)
+    {
+        var engine = CreateEngine();
+        Invoking(() => engine.Execute($"kept.stream = new ReadableStream({{ {source} }}, {{ highWaterMark: 2 }});"))
+            .Should().ThrowExactly<MemoryLimitExceededException>();
+        EndCycleAfter(engine, "");
+
+        engine.Execute("if (kept.stream) { kept.tell('read', kept.stream.getReader().read()); }");
+
+        engine.Evaluate("kept.log.join()").AsString().Should().Be(log);
+    }
 
     [Test]
     public void TheErrorSaysWhatEndedTheStream()
@@ -330,9 +534,13 @@ public class HostStreamCycleEndTests(HostStreamCycleEndTests.CycleEnd end)
         reported.Should().Be(0);
     }
 
-    private static Engine CreateEngine()
+    private static Engine CreateEngine(Action<Options>? configure = null)
     {
-        var engine = new Engine(options => options.UseWebApis(WebApiFeatures.Streams).LimitMemory(3_500_000));
+        var engine = new Engine(options =>
+        {
+            options.UseWebApis(WebApiFeatures.Streams).LimitMemory(3_500_000);
+            configure?.Invoke(options);
+        });
         engine.SetValue("allocate", new Action(static () => GC.KeepAlive(new byte[2_000_000])));
 
         // Not a script error: it leaves the engine from inside a job, and the jobs behind it stay queued.
@@ -363,9 +571,10 @@ public class HostStreamCycleEndTests(HostStreamCycleEndTests.CycleEnd end)
     }
 
     /// <summary>Runs <paramref name="use"/> in the cycle after that of <paramref name="begin"/> and returns the log.</summary>
-    private string[] Run(string begin, string use)
+    private string[] Run(string begin, string use) => Run(CreateEngine(), begin, use);
+
+    private string[] Run(Engine engine, string begin, string use)
     {
-        var engine = CreateEngine();
         EndCycleAfter(engine, begin);
 
         engine.Execute(use);
@@ -375,5 +584,15 @@ public class HostStreamCycleEndTests(HostStreamCycleEndTests.CycleEnd end)
     }
 
     private sealed class InterruptedException : Exception;
+
+    /// <summary>Takes a request and neither reads its body nor answers.</summary>
+    private sealed class PendingHandler : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            throw new InvalidOperationException("The pending request should have been cancelled.");
+        }
+    }
 }
 #endif

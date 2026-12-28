@@ -88,16 +88,13 @@ public partial class Engine
     }
 
     /// <summary>
-    /// The WHATWG streams this engine has made, or <see langword="null"/> until the first. A field of its own for the
-    /// reason <see cref="_hostStreamBridges"/> gives.
+    /// The WHATWG streams that the end of an evaluation cycle has to reach, or <see langword="null"/> until the first. A field
+    /// of its own for the reason <see cref="_hostStreamBridges"/> gives.
     /// </summary>
-    private WeakRegistry<JsStream>? _streams;
+    private WeakRegistry<JsStream>? _waitingStreams;
 
-    /// <summary>
-    /// Adds a stream before it first waits for its source or its sink, so that the end of the evaluation cycle reaches it.
-    /// </summary>
-    internal void RegisterStream(JsStream stream)
-        => (_streams ??= new WeakRegistry<JsStream>(static candidate => candidate.IsInert)).Add(stream);
+    /// <summary>Kept by <see cref="JsStream"/>: a stream is in here while it waits or an operation of the engine locks it.</summary>
+    internal WeakRegistry<JsStream> WaitingStreams => _waitingStreams ??= new WeakRegistry<JsStream>();
 
     /// <summary>
     /// Errors every stream that waits for work the ended cycle has dropped, see <see cref="JsStream"/>. Called once the
@@ -106,14 +103,14 @@ public partial class Engine
     private void EndStreamsWithCycle(CycleEndReason reason)
     {
         // Nothing can use a stream of a retired engine.
-        if (_streams is null || IsRetired)
+        if (_waitingStreams is null || IsRetired)
         {
             return;
         }
 
         JsDomException? error = null;
         Realm? realm = null;
-        foreach (var stream in _streams.GetLive())
+        foreach (var stream in _waitingStreams.GetLive())
         {
             if (error is null || !ReferenceEquals(realm, stream.Realm))
             {

@@ -189,8 +189,6 @@ internal static class WritableStreamOperations
     /// </summary>
     internal static void FinishErroring(JsWritableStream stream)
     {
-        var engine = stream.Engine;
-
         stream.State = WritableStreamState.Errored;
         WritableStreamDefaultControllerOperations.ErrorSteps(stream.Controller);
 
@@ -217,9 +215,10 @@ internal static class WritableStreamOperations
             return;
         }
 
+        var wait = stream.BeginWait();
         var promise = WritableStreamDefaultControllerOperations.AbortSteps(stream.Controller, abortRequest.Reason);
-        StreamPromises.UponPromise(
-            engine,
+        stream.EndWaitUpon(
+            wait,
             promise,
             _ =>
             {

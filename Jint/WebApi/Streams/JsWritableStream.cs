@@ -79,7 +79,15 @@ internal sealed class JsWritableStream : JsStream
     internal JsValue StoredError { get; set; } = Undefined;
 
     /// <summary>https://streams.spec.whatwg.org/#writablestream-writer</summary>
-    internal JsWritableStreamDefaultWriter? Writer { get; set; }
+    internal JsWritableStreamDefaultWriter? Writer
+    {
+        get;
+        set
+        {
+            field = value;
+            UpdateEntry();
+        }
+    }
 
     /// <summary>
     /// https://streams.spec.whatwg.org/#writablestream-controller. Assigned by
@@ -110,19 +118,6 @@ internal sealed class JsWritableStream : JsStream
 
     /// <inheritdoc />
     protected override IStreamLockHolder? LockHolder => Writer?.Holder;
-
-    /// <inheritdoc />
-    /// <remarks>An errored stream still has work pending while its sink's <c>abort()</c> runs.</remarks>
-    internal override bool HasPendingWork => State switch
-    {
-        WritableStreamState.Writable => !Controller.Started || WritableStreamOperations.HasOperationMarkedInFlight(this),
-        WritableStreamState.Erroring => true,
-        WritableStreamState.Errored => CloseRequest is not null || Writer?.ClosedPromise.State == PromiseState.Pending,
-        _ => false,
-    };
-
-    /// <inheritdoc />
-    protected override bool HasEnded => State is WritableStreamState.Closed or WritableStreamState.Errored;
 
     /// <inheritdoc />
     internal override void AbandonSide(JsValue error) => WritableStreamOperations.Abandon(this, error);

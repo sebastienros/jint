@@ -461,6 +461,41 @@ public class TransformStreamTests
         Log(engine).Should().Be("cancel:fulfilled,closed:rejected:TypeError");
     }
 
+    /// <summary>
+    /// The controller clears the algorithms of the transformer when it ends the stream, and the standard then performs the
+    /// cleared one: for a chunk that is still in the readable side, and for an abort that waited for the write in flight.
+    /// </summary>
+    [TestCase("ts.readable.cancel('stop')", "rejected:TypeError")]
+    [TestCase("abort", "fulfilled")]
+    public void CancellingAfterTheControllerHasTerminatedDoesNotNeedTheTransformer(string promise, string expected)
+    {
+        var engine = StreamEngine();
+        engine.Execute($$"""
+            var controller, abort, settle;
+            var ts = new TransformStream(
+              {
+                start(c) { controller = c; },
+                transform(chunk, c) { c.enqueue(chunk); return new Promise(resolve => { settle = resolve; }); },
+                cancel() { log.push('transformer cancelled'); },
+              },
+              {}, { highWaterMark: 1 });
+            (async () => {
+              const ticks = async () => { for (let i = 0; i < 20; i++) { await null; } };
+              const writer = ts.writable.getWriter();
+              writer.closed.catch(() => {});
+              writer.write('a').catch(() => {});
+              await ticks();
+              if ("{{promise}}" === 'abort') { abort = writer.abort('stop'); }
+              controller.terminate();
+              settle();
+              await ticks();
+              {{promise}}.then(() => log.push('fulfilled'), e => log.push('rejected:' + e.name));
+            })();
+            """);
+
+        Log(engine).Should().Be(expected);
+    }
+
     [Test]
     public void AnAbortBeforeTheCancelSetsTheCloseReasonAndBothPromisesFulfil()
     {

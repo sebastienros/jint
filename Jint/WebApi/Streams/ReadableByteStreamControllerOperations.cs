@@ -48,11 +48,12 @@ internal static class ReadableByteStreamControllerOperations
         }
 
         controller.Pulling = true;
+        var wait = controller.Stream.BeginWait();
 
         var pullPromise = controller.PullAlgorithm!();
 
-        StreamPromises.UponPromise(
-            controller.Engine,
+        controller.Stream.EndWaitUpon(
+            wait,
             pullPromise,
             _ =>
             {
@@ -758,9 +759,6 @@ internal static class ReadableByteStreamControllerOperations
         double highWaterMark,
         ulong? autoAllocateChunkSize)
     {
-        var engine = stream.Engine;
-        var realm = stream.Realm;
-
         controller.Stream = stream;
         controller.PullAgain = false;
         controller.Pulling = false;
@@ -774,16 +772,9 @@ internal static class ReadableByteStreamControllerOperations
         controller.AutoAllocateChunkSize = autoAllocateChunkSize;
         controller.PendingPullIntos.Clear();
         stream.Controller = controller;
-        engine.RegisterStream(stream);
 
-        // As for a default controller: start()'s return type is `any`, so an exception it raises propagates
-        // out of the ReadableStream constructor rather than becoming a rejection.
-        var startResult = startAlgorithm();
-        var startPromise = StreamPromises.ResolvedWith(engine, realm, startResult);
-
-        StreamPromises.UponPromise(
-            engine,
-            startPromise,
+        stream.Start(
+            startAlgorithm,
             _ =>
             {
                 controller.Started = true;

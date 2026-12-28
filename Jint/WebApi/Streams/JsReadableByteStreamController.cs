@@ -206,9 +206,6 @@ internal sealed class JsReadableByteStreamController : JsReadableStreamControlle
     /// <summary>https://streams.spec.whatwg.org/#readablebytestreamcontroller-started</summary>
     internal bool Started { get; set; }
 
-    /// <summary>https://streams.spec.whatwg.org/#readablebytestreamcontroller-closerequested</summary>
-    internal bool CloseRequested { get; set; }
-
     /// <summary>https://streams.spec.whatwg.org/#readablebytestreamcontroller-pullagain</summary>
     internal bool PullAgain { get; set; }
 
@@ -255,9 +252,6 @@ internal sealed class JsReadableByteStreamController : JsReadableStreamControlle
         PendingPullIntos.Clear();
         PendingPullIntos.Enqueue(firstPendingPullInto);
     }
-
-    /// <inheritdoc />
-    internal override bool HasPendingWork => !CloseRequested && (!Started || Pulling);
 
     /// <inheritdoc />
     internal override void Error(JsValue error) => ReadableByteStreamControllerOperations.Error(this, error);

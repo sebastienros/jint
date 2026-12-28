@@ -31,9 +31,6 @@ internal sealed class JsReadableStreamDefaultController : JsReadableStreamContro
     /// <summary>https://streams.spec.whatwg.org/#readablestreamdefaultcontroller-started</summary>
     internal bool Started { get; set; }
 
-    /// <summary>https://streams.spec.whatwg.org/#readablestreamdefaultcontroller-closerequested</summary>
-    internal bool CloseRequested { get; set; }
-
     /// <summary>https://streams.spec.whatwg.org/#readablestreamdefaultcontroller-pullagain</summary>
     internal bool PullAgain { get; set; }
 
@@ -72,9 +69,6 @@ internal sealed class JsReadableStreamDefaultController : JsReadableStreamContro
     internal override void ReleaseSteps()
     {
     }
-
-    /// <inheritdoc />
-    internal override bool HasPendingWork => !CloseRequested && (!Started || Pulling);
 
     /// <inheritdoc />
     internal override void Error(JsValue error) => ReadableStreamDefaultControllerOperations.Error(this, error);

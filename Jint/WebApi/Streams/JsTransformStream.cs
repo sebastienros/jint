@@ -51,14 +51,8 @@ internal sealed class JsTransformStream : ObjectInstance
     /// </summary>
     internal PromiseCapability? BackpressureChangeCapability { get; set; }
 
-    /// <summary>
-    /// Whether a side waits for a promise, or the transformer's <c>flush()</c> or <c>cancel()</c> has not settled. The
-    /// latter can be all that is pending: a cancel closes the readable side first and errors the writable one last.
-    /// </summary>
-    internal bool HasPendingWork
-        => Readable.HasPendingWork
-        || Writable.HasPendingWork
-        || Controller.FinishCapability is { } finish && StreamPromises.PromiseOf(finish).State == PromiseState.Pending;
+    /// <summary>Whether one of the two sides waits, for the transformer or for the other side.</summary>
+    internal bool HasPendingWork => Readable.HasPendingWork || Writable.HasPendingWork;
 
     /// <inheritdoc cref="JsReadableStream.Detached" />
     /// <remarks>

@@ -1,6 +1,7 @@
 #if NET8_0_OR_GREATER
 using Jint.Native;
 using Jint.Native.Object;
+using Jint.Native.Promise;
 using Jint.Runtime;
 
 namespace Jint.WebApi.Streams;
@@ -24,12 +25,22 @@ internal interface IStreamLockHolder
 /// cycle.
 /// </summary>
 /// <remarks>
+/// <para>
 /// A stream waits for its source or its sink with promise reactions, and the end of a cycle drops those. Nothing would then
 /// say that the operation in flight is over, or release the lock of a pipe, and script of the next cycle would wait for the
 /// stream for ever. So a stream that has work pending is errored when the cycle ends. An idle one stays usable.
+/// </para>
+/// <para>
+/// The engine knows a stream only while it waits or an operation locks it, so an idle or short-lived one costs nothing. Every
+/// call of a source, a sink or a transformer therefore goes between <see cref="BeginWait"/> and <see cref="EndWaitUpon"/>.
+/// Waits overlap: a transform stream can be cancelled while a chunk is still being transformed.
+/// </para>
 /// </remarks>
 internal abstract class JsStream : ObjectInstance
 {
+    private int _waits;
+    private WeakRegistry<JsStream>.Entry? _entry;
+
     private protected JsStream(Engine engine, Realm realm) : base(engine, ObjectClass.Object)
     {
         Realm = realm;
@@ -49,14 +60,82 @@ internal abstract class JsStream : ObjectInstance
     /// <summary>The operation of the engine the stream is locked by, or <see langword="null"/>.</summary>
     protected abstract IStreamLockHolder? LockHolder { get; }
 
-    /// <summary>Whether the stream waits for a promise of its source or its sink.</summary>
-    internal abstract bool HasPendingWork { get; }
+    /// <summary>Whether the stream waits for its source or its sink in a way that matters to whoever uses it.</summary>
+    internal virtual bool HasPendingWork => _waits > 0;
 
-    /// <summary>Whether the stream is closed or errored.</summary>
-    protected abstract bool HasEnded { get; }
+    /// <summary>
+    /// Says that the stream is about to call its source, its sink or its transformer. Before the call and not after it,
+    /// because the cycle can end inside.
+    /// </summary>
+    /// <returns>What <see cref="EndWaitUpon"/> has to be given: the cycle the wait belongs to.</returns>
+    internal int BeginWait()
+    {
+        _waits++;
+        UpdateEntry();
+        return Engine.EventLoopGeneration;
+    }
 
-    /// <summary>Whether the end of a cycle has nothing left to do here, now or later.</summary>
-    internal bool IsInert => HasEnded && !HasPendingWork && LockHolder is null;
+    /// <summary>
+    /// "Upon fulfillment of" and "upon rejection of" the promise of that call, which is also the end of the wait.
+    /// </summary>
+    internal void EndWaitUpon(int wait, JsPromise promise, Action<JsValue> onFulfilled, Action<JsValue> onRejected)
+        => PromiseOperations.PerformPromiseThen(Engine, promise, new WaitContinuation(this, wait, onFulfilled, onRejected));
+
+    /// <summary>
+    /// "Let startResult be the result of performing startAlgorithm. (This might throw an exception.) Let startPromise be a
+    /// promise resolved with startResult." — https://streams.spec.whatwg.org/#set-up-readable-stream-default-controller and
+    /// its two counterparts, with the reactions to that promise.
+    /// </summary>
+    /// <remarks>
+    /// The return type of <c>start()</c> is <c>any</c>, so an exception it raises is not converted to a rejection and
+    /// propagates out of the constructor. There is no stream then that anybody could wait for.
+    /// </remarks>
+    internal void Start(Func<JsValue> startAlgorithm, Action<JsValue> onFulfilled, Action<JsValue> onRejected)
+    {
+        var wait = BeginWait();
+        JsPromise promise;
+        try
+        {
+            promise = StreamPromises.ResolvedWith(Engine, Realm, startAlgorithm());
+        }
+        catch
+        {
+            TryEndWait(wait);
+            throw;
+        }
+
+        EndWaitUpon(wait, promise, onFulfilled, onRejected);
+    }
+
+    /// <summary>
+    /// Ends one wait, unless its cycle has ended, which can also happen inside a call that then returns normally:
+    /// <see cref="EndWithCycle"/> has settled what the call was for.
+    /// </summary>
+    private bool TryEndWait(int wait)
+    {
+        if (Engine.HasCycleEnded(wait))
+        {
+            return false;
+        }
+
+        _waits--;
+        UpdateEntry();
+        return true;
+    }
+
+    /// <summary>Enters the stream with the engine or takes it out. Also for a change of <see cref="LockHolder"/>.</summary>
+    protected void UpdateEntry()
+    {
+        if (_waits > 0 || LockHolder is not null)
+        {
+            _entry ??= Engine.WaitingStreams.Add(this);
+        }
+        else if (_entry is not null)
+        {
+            Engine.WaitingStreams.Remove(_entry);
+            _entry = null;
+        }
+    }
 
     /// <summary>Applies the end of the evaluation cycle to the stream and to the operation that locks it.</summary>
     /// <param name="error">What to error it with.</param>
@@ -68,6 +147,10 @@ internal abstract class JsStream : ObjectInstance
         {
             Abandon(error);
         }
+
+        // The reactions that would end the waits were dropped.
+        _waits = 0;
+        UpdateEntry();
     }
 
     /// <summary>
@@ -89,5 +172,18 @@ internal abstract class JsStream : ObjectInstance
 
     /// <summary><see cref="Abandon"/> for this stream alone.</summary>
     internal abstract void AbandonSide(JsValue error);
+
+    private sealed class WaitContinuation(JsStream stream, int wait, Action<JsValue> onFulfilled, Action<JsValue> onRejected)
+        : IPromiseContinuation
+    {
+        public void Invoke(Engine engine, JsValue value, ReactionType type)
+        {
+            if (stream.TryEndWait(wait))
+            {
+                var handler = type == ReactionType.Fulfill ? onFulfilled : onRejected;
+                handler(value);
+            }
+        }
+    }
 }
 #endif

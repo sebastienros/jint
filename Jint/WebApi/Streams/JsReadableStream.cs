@@ -74,7 +74,15 @@ internal sealed class JsReadableStream : JsStream
     /// https://streams.spec.whatwg.org/#readablestream-reader — the reader the stream is locked to, or
     /// <see langword="null"/> when it is not locked.
     /// </summary>
-    internal JsReadableStreamReader? Reader { get; set; }
+    internal JsReadableStreamReader? Reader
+    {
+        get;
+        set
+        {
+            field = value;
+            UpdateEntry();
+        }
+    }
 
     /// <summary>
     /// https://streams.spec.whatwg.org/#readablestream-controller. Assigned by
@@ -105,12 +113,21 @@ internal sealed class JsReadableStream : JsStream
     protected override IStreamLockHolder? LockHolder => Reader?.Holder;
 
     /// <inheritdoc />
-    internal override bool HasPendingWork => State == ReadableStreamState.Readable && Controller.HasPendingWork;
+    /// <remarks>After <c>close()</c> the source has nothing more to give, so what it still does is of no interest.</remarks>
+    internal override bool HasPendingWork
+        => base.HasPendingWork && State == ReadableStreamState.Readable && !Controller.CloseRequested;
+
+    /// <summary>The tee this stream is a branch of, or <see langword="null"/>.</summary>
+    internal StreamTee? Tee { get; set; }
 
     /// <inheritdoc />
-    protected override bool HasEnded => State != ReadableStreamState.Readable;
-
-    /// <inheritdoc />
-    internal override void AbandonSide(JsValue error) => Controller.Error(error);
+    internal override void AbandonSide(JsValue error)
+    {
+        if (State == ReadableStreamState.Readable)
+        {
+            Controller.Error(error);
+            Tee?.OnBranchAbandoned(this, error);
+        }
+    }
 }
 #endif
