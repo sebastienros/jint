@@ -576,7 +576,7 @@ internal sealed partial class PromiseConstructor : Constructor
 
             var iterable = arguments.At(0);
 
-            iterator = iterable.GetIterator(_realm);
+            iterator = iterable.GetIterator(_realm).Iterator;
         }
         catch (Exception e) when (ThrowCompletion.Is(e))
         {

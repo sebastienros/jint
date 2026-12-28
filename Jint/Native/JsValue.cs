@@ -77,15 +77,14 @@ public abstract partial class JsValue : IEquatable<JsValue>
 
     [Pure]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal IteratorInstance GetIterator(Realm realm, GeneratorKind hint = GeneratorKind.Sync, ICallable? method = null)
+    internal IteratorRecord GetIterator(Realm realm, GeneratorKind hint = GeneratorKind.Sync, ICallable? method = null)
     {
         if (!TryGetIterator(realm, out var iterator, hint, method))
         {
             Throw.TypeError(realm, "The value is not iterable");
-            return null!;
         }
 
-        return iterator;
+        return new IteratorRecord(iterator);
     }
 
     [Pure]
@@ -129,7 +128,7 @@ public abstract partial class JsValue : IEquatable<JsValue>
                     }
                     var syncIteratorRecord = GetIterator(realm, GeneratorKind.Sync, syncMethod);
                     // CreateAsyncFromSyncIterator - wrap the sync iterator in an async adapter
-                    var asyncFromSync = new AsyncFromSyncIterator(obj.Engine, syncIteratorRecord);
+                    var asyncFromSync = new AsyncFromSyncIterator(obj.Engine, syncIteratorRecord.Iterator);
                     iterator = new IteratorInstance.ObjectIterator(asyncFromSync);
                     return true;
                 }

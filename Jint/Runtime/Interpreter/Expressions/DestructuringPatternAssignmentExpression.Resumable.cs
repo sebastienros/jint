@@ -149,7 +149,7 @@ internal sealed partial class DestructuringPatternAssignmentExpression
             // The conversion is only for the TypeError a null or undefined value raises, as in the fast lane;
             // GetIterator is over the value itself.
             TypeConverter.ToObject(engine.Realm, argument);
-            iterator = argument.GetIterator(engine.Realm);
+            iterator = argument.GetIterator(engine.Realm).Iterator;
         }
 
         // "If iteratorRecord.[[Done]] is false, return ? IteratorClose(iteratorRecord, result)": a normal completion

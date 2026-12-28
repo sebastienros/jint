@@ -325,7 +325,7 @@ internal sealed class FunctionEnvironment : DeclarativeEnvironment
             Throw.TypeError(context.Engine.Realm, "object is not iterable");
         }
 
-        BindArrayPatternFromIterator(context, initiallyEmpty, arrayPattern, iterator);
+        BindArrayPatternFromIterator(context, initiallyEmpty, arrayPattern, new IteratorRecord(iterator));
     }
 
     /// <summary>
@@ -409,7 +409,7 @@ internal sealed class FunctionEnvironment : DeclarativeEnvironment
     /// close with a normal completion before any initializer ran, close an iterator the elements had run out, and leave
     /// an empty pattern's iterator open. A parameter list cannot suspend, so nothing here is resumed.
     /// </summary>
-    private void BindArrayPatternFromIterator(EvaluationContext context, bool initiallyEmpty, ArrayPattern arrayPattern, IteratorInstance iterator)
+    private void BindArrayPatternFromIterator(EvaluationContext context, bool initiallyEmpty, ArrayPattern arrayPattern, IteratorRecord iterator)
     {
         var value = new JsValue[1];
         try

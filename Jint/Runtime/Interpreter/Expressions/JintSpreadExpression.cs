@@ -42,7 +42,7 @@ internal sealed class JintSpreadExpression : JintExpression
             return;
         }
 
-        iterator = GetIterator(context.Engine.Realm, instance, iteratorMethod: null);
+        iterator = GetIterator(context.Engine.Realm, instance, iteratorMethod: null).Iterator;
     }
 
     /// <summary>
@@ -52,15 +52,15 @@ internal sealed class JintSpreadExpression : JintExpression
     /// (sebastienros/jint#4426).
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal IteratorInstance GetIterator(Realm realm, JsValue instance, JsValue? iteratorMethod)
+    internal IteratorRecord GetIterator(Realm realm, JsValue instance, JsValue? iteratorMethod)
     {
         if (instance is null || !instance.TryGetIteratorFromRead(realm, iteratorMethod, out var iterator))
         {
             ThrowNotIterable(realm);
-            return null!;
+            return default;
         }
 
-        return iterator;
+        return new IteratorRecord(iterator);
     }
 
     [DoesNotReturn]

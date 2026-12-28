@@ -9,12 +9,12 @@ namespace Jint.Native.Iterator;
 internal abstract class IteratorProtocol
 {
     private readonly Engine _engine;
-    private readonly IteratorInstance _iterator;
     private readonly int _argCount;
+    private IteratorRecord _iterator;
 
     protected IteratorProtocol(
         Engine engine,
-        IteratorInstance iterator,
+        IteratorRecord iterator,
         int argCount)
     {
         _engine = engine;
@@ -74,7 +74,7 @@ internal abstract class IteratorProtocol
     /// <summary>
     /// https://tc39.es/ecma262/#sec-add-entries-from-iterable
     /// </summary>
-    internal static void AddEntriesFromIterable(ObjectInstance target, IteratorInstance iterable, object adder)
+    internal static void AddEntriesFromIterable(ObjectInstance target, IteratorRecord iterable, object adder)
     {
         var callable = adder as ICallable;
         if (callable is null)
