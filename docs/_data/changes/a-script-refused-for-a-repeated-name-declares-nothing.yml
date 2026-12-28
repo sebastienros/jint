@@ -1,0 +1,4 @@
+page: language
+kind: fix
+title: "A script refused for a repeated name leaves no other declarations"
+refs: []

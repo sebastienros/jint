@@ -11,6 +11,11 @@ namespace Jint.Tests.Runtime;
 public class StringAppendAliasingTests
 {
     /// <summary>
+    /// A script with its variables as properties of the global object, and the same one with them in slots of the script.
+    /// </summary>
+    private static string[] WithVarAndWithLet(string script) => [script, script.Replace("var ", "let ")];
+
+    /// <summary>
     /// Each script builds a value with two appends — the first produces a value from one concatenation, the
     /// second grows it — copies it somewhere, appends to the source again, and evaluates to the copy.
     /// </summary>
@@ -55,9 +60,10 @@ public class StringAppendAliasingTests
     [TestCase("var s = 'a'; s += 'b'; var get = function () { return s; }; s += 'c'; get()", "abc", TestName = "a closure still reads the binding")]
     public void ACopyKeepsItsTextWhenTheSourceIsAppendedTo(string script, string expected)
     {
-        var engine = new Engine();
-
-        engine.Evaluate(script).AsString().Should().Be(expected);
+        foreach (var form in WithVarAndWithLet(script))
+        {
+            new Engine().Evaluate(form).AsString().Should().Be(expected, form);
+        }
     }
 
     /// <summary>
@@ -71,9 +77,10 @@ public class StringAppendAliasingTests
     [TestCase("var s = 'a'; s += 'b'; var m = new Map(); m.set(s, 1); var k = s; s += 'c'; m.delete(k) + ',' + m.size", "true,0", TestName = "deleting through the inserting value")]
     public void AKeyKeepsItsTextWhenTheSourceIsAppendedTo(string script, string expected)
     {
-        var engine = new Engine();
-
-        engine.Evaluate(script).AsString().Should().Be(expected);
+        foreach (var form in WithVarAndWithLet(script))
+        {
+            new Engine().Evaluate(form).AsString().Should().Be(expected, form);
+        }
     }
 
     /// <summary>
@@ -96,9 +103,10 @@ public class StringAppendAliasingTests
     [TestCase("var s = 'ab'; for (var i = 0; i < 16; i++) { s += s; } var g = 'x'; g += 'y'; g += s; g === 'xy' + 'ab'.repeat(1 << 16)", TestName = "a receiver with its text and no chunk")]
     public void ALongOperandAppendsAsItsText(string script)
     {
-        var engine = new Engine();
-
-        engine.Evaluate(script).AsBoolean().Should().BeTrue();
+        foreach (var form in WithVarAndWithLet(script))
+        {
+            new Engine().Evaluate(form).AsBoolean().Should().BeTrue(form);
+        }
     }
 
     /// <summary>

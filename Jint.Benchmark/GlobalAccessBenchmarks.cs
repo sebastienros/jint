@@ -25,6 +25,13 @@ namespace Jint.Benchmark;
 /// <see cref="DromaeoBenchmark"/> does. <see cref="GlobalVarLoopFreshEngine"/> is <see cref="GlobalLetLoop"/>
 /// with <c>var</c> for <c>let</c> and the same set-up: compare those two with each other, not with
 /// <see cref="GlobalVarLoop"/>. It is also the control row for a change to lexical bindings.</para>
+///
+/// <para><b><see cref="ManySmallLexicalScripts"/> is the price of declaring.</b> The rows above declare once and
+/// then read and write many times, so they cannot see what a declaration costs. This one runs
+/// <see cref="SmallScripts"/> prepared scripts on one engine, each of which declares three names of its own and
+/// uses them once or twice, as a REPL, a notebook or a page with many inline scripts does. There are that many,
+/// so that building the engine is a small part of the operation. <see cref="ManySmallVarScripts"/> is the same
+/// with <c>var</c>, and the control.</para>
 /// </summary>
 [MemoryDiagnoser]
 [HideColumns("Error", "Gen0", "Gen1", "Gen2")]
@@ -43,6 +50,11 @@ public class GlobalAccessBenchmarks
     private Prepared<Script> _globalLetWriteLoop;
     private Prepared<Script> _globalConstReadInFunction;
     private Prepared<Script> _topLevelConstArrowCall;
+
+    private const int SmallScripts = 500;
+
+    private Prepared<Script>[] _manySmallLexicalScripts;
+    private Prepared<Script>[] _manySmallVarScripts;
 
     /// <summary>Builds a fresh engine carrying the fixture every row needs, and nothing else.</summary>
     private static Engine CreateEngine()
@@ -86,6 +98,36 @@ public class GlobalAccessBenchmarks
         if (gz !== 1671) { throw new Error('wrong result: ' + gz); }
         gz;
         """, strict: true);
+
+    /// <summary>
+    /// Scripts that differ only in the number at the end of their names, because a name can be declared once per engine.
+    /// </summary>
+    private static Prepared<Script>[] PrepareSmallScripts(string variableKeyword, string constantKeyword)
+    {
+        var scripts = new Prepared<Script>[SmallScripts];
+        for (var i = 0; i < scripts.Length; i++)
+        {
+            scripts[i] = Engine.PrepareScript($$"""
+                {{variableKeyword}} a{{i}} = {{i}}, b{{i}} = a{{i}} + 1;
+                {{constantKeyword}} c{{i}} = a{{i}} + b{{i}};
+                c{{i}};
+                """, strict: true);
+        }
+
+        return scripts;
+    }
+
+    private static JsValue RunAll(Prepared<Script>[] scripts)
+    {
+        var engine = CreateFreshEngine();
+        JsValue result = JsValue.Undefined;
+        foreach (var script in scripts)
+        {
+            result = engine.Evaluate(script);
+        }
+
+        return result;
+    }
 
     [GlobalSetup]
     public void Setup()
@@ -227,6 +269,9 @@ public class GlobalAccessBenchmarks
             if (total !== 848 || inner !== 848) { throw new Error('wrong result: ' + total + ', ' + inner); }
             total;
             """, strict: true);
+
+        _manySmallLexicalScripts = PrepareSmallScripts("let", "const");
+        _manySmallVarScripts = PrepareSmallScripts("var", "var");
     }
 
     [Benchmark]
@@ -264,4 +309,10 @@ public class GlobalAccessBenchmarks
 
     [Benchmark]
     public JsValue TopLevelConstArrowCall() => CreateFreshEngine().Evaluate(_topLevelConstArrowCall);
+
+    [Benchmark]
+    public JsValue ManySmallLexicalScripts() => RunAll(_manySmallLexicalScripts);
+
+    [Benchmark]
+    public JsValue ManySmallVarScripts() => RunAll(_manySmallVarScripts);
 }

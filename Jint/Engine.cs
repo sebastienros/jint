@@ -1551,14 +1551,11 @@ public sealed partial class Engine : IDisposable
             }
         }
 
-        if (realm.GlobalEnv._declarativeRecord._dictionary is { } lexicalBindings)
+        for (var segment = realm.GlobalEnv._declarativeRecord.LastSegment; segment is not null; segment = segment.Previous)
         {
-            foreach (var pair in lexicalBindings)
+            foreach (var binding in segment._slots!)
             {
-                if (pair.Value.HasReferenceValue)
-                {
-                    DiscardFunctionBody(pair.Value.Value);
-                }
+                DiscardFunctionBody(binding.PeekValue);
             }
         }
 
@@ -5308,14 +5305,17 @@ public sealed partial class Engine : IDisposable
             return reEvaluation;
         }
 
-        var functionToInitialize = new List<JintFunctionDefinition>();
-        var declaredFunctionNames = new HashSet<Key>();
-        var declaredVarNames = new List<Key>();
+        // A script that declares only let, const and class needs none of the three.
+        List<JintFunctionDefinition>? functionToInitialize = null;
+        HashSet<Key>? declaredFunctionNames = null;
+        List<Key>? declaredVarNames = null;
 
         var realm = Realm;
 
         if (functionDeclarations != null)
         {
+            functionToInitialize = new List<JintFunctionDefinition>();
+            declaredFunctionNames = new HashSet<Key>();
             for (var i = functionDeclarations.Count - 1; i >= 0; i--)
             {
                 var d = functionDeclarations[i];
@@ -5342,7 +5342,7 @@ public sealed partial class Engine : IDisposable
                 Throw.SyntaxError(realm, $"Identifier '{vn}' has already been declared");
             }
 
-            if (!declaredFunctionNames.Contains(vn))
+            if (declaredFunctionNames?.Contains(vn) != true)
             {
                 var vnDefinable = env.CanDeclareGlobalVar(vn);
                 if (!vnDefinable)
@@ -5350,48 +5350,55 @@ public sealed partial class Engine : IDisposable
                     Throw.TypeError(realm, $"Cannot define global variable '{vn}'");
                 }
 
+                declaredVarNames ??= new List<Key>(varNames.Count);
                 declaredVarNames.Add(vn);
             }
         }
 
-        PrivateEnvironment? privateEnv = null;
+        // Every name is checked before the first binding is created, so a script that is refused declares nothing.
         for (var i = 0; i < lexNames.Count; i++)
         {
-            var declaration = lexNames[i];
-            foreach (var dn in declaration.BoundNames)
+            foreach (var dn in lexNames[i].BoundNames)
             {
                 if (env.HasLexicalDeclaration(dn) || env.HasRestrictedGlobalProperty(dn))
                 {
                     Throw.SyntaxError(realm, $"Identifier '{dn}' has already been declared");
                 }
-
-                if (declaration.IsConstantDeclaration)
-                {
-                    env.CreateImmutableBinding(dn, strict: true);
-                }
-                else
-                {
-                    env.CreateMutableBinding(dn, canBeDeleted: false);
-                }
             }
         }
 
-        // we need to go through in reverse order to handle the hoisting correctly
-        for (var i = functionToInitialize.Count - 1; i > -1; i--)
+        if (functionToInitialize is not null)
         {
-            var f = functionToInitialize[i];
-            Key fn = f.Name!;
-
-            if (env.HasLexicalDeclaration(fn))
+            foreach (var f in functionToInitialize)
             {
-                Throw.SyntaxError(realm, $"Identifier '{fn}' has already been declared");
+                Key fn = f.Name!;
+                if (env.HasLexicalDeclaration(fn))
+                {
+                    Throw.SyntaxError(realm, $"Identifier '{fn}' has already been declared");
+                }
             }
-
-            var fo = realm.Intrinsics.Function.InstantiateFunctionObject(f, env, privateEnv);
-            env.CreateGlobalFunctionBinding(fn, fo, canBeDeleted: false);
         }
 
-        env.CreateGlobalVarBindings(declaredVarNames, canBeDeleted: false);
+        if (script.GetGlobalLexicals(lexNames) is { } lexicals)
+        {
+            env.CreateLexicalBindings(lexicals);
+        }
+
+        if (functionToInitialize is not null)
+        {
+            // we need to go through in reverse order to handle the hoisting correctly
+            for (var i = functionToInitialize.Count - 1; i > -1; i--)
+            {
+                var f = functionToInitialize[i];
+                var fo = realm.Intrinsics.Function.InstantiateFunctionObject(f, env, privateEnv: null);
+                env.CreateGlobalFunctionBinding(f.Name!, fo, canBeDeleted: false);
+            }
+        }
+
+        if (declaredVarNames is not null)
+        {
+            env.CreateGlobalVarBindings(declaredVarNames, canBeDeleted: false);
+        }
 
         // B.3.2: Block-level function declarations in sloppy mode get var bindings at global scope
         if (!_isStrict && !script.Strict)
@@ -5405,7 +5412,7 @@ public sealed partial class Engine : IDisposable
                     var fn = (Key) f.Id!.Name;
                     if (!env.HasLexicalDeclaration(fn)
                         && env.CanDeclareGlobalFunction(fn)
-                        && !declaredFunctionNames.Contains(fn))
+                        && declaredFunctionNames?.Contains(fn) != true)
                     {
                         env.CreateGlobalVarBinding(fn, canBeDeleted: false);
                     }

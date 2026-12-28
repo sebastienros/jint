@@ -272,7 +272,7 @@ internal sealed class JintIdentifierExpression : JintExpression
             {
                 // No hop restriction: the validator re-walks with shadow probes on every read,
                 // so nested-scope reads of globals (loop bodies, closures) can use the cache.
-                TryRememberGlobalBinding(globalEnv);
+                RememberInGlobal(engine, env, globalEnv);
 
                 if (_mayFoldUndefinedAtRunTime)
                 {
@@ -292,6 +292,23 @@ internal sealed class JintIdentifierExpression : JintExpression
         }
 
         return HandOn(value);
+    }
+
+    /// <summary>
+    /// Remembers where <paramref name="globalEnv"/> has the name: in the slot of a script's lexical declaration, or in a
+    /// property of the global object.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void RememberInGlobal(Engine engine, Environment env, GlobalEnvironment globalEnv)
+    {
+        if (globalEnv._declarativeRecord.TryFind(_identifier.Key, out var segment, out var slot))
+        {
+            _slotCache.Remember(engine, env, globalEnv, segment, slot);
+        }
+        else
+        {
+            TryRememberGlobalBinding(globalEnv);
+        }
     }
 
     /// <summary>
@@ -333,7 +350,7 @@ internal sealed class JintIdentifierExpression : JintExpression
         var path = _globalPath;
         if (path is not null)
         {
-            var end = path.IsPinned(engine, env) ? path.End : path.Follow(engine, env);
+            var end = path.IsPinned(engine, env) ? path.Holder : path.Follow(engine, env);
             if (ReferenceEquals(end, cachedGlobalEnv))
             {
                 return true;
@@ -352,7 +369,7 @@ internal sealed class JintIdentifierExpression : JintExpression
 
             if (ReferenceEquals(declarative._outerEnv, cachedGlobalEnv))
             {
-                return ScopePath.TryRemember(ref _globalPath, engine, env, cachedGlobalEnv);
+                return ScopePath.TryRemember(ref _globalPath, engine, env, end: cachedGlobalEnv, holder: cachedGlobalEnv);
             }
 
             search = declarative._outerEnv;
