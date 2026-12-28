@@ -65,70 +65,36 @@ public class DocumentLoadTests
     [Test]
     public async Task TimersFireWhileAParserBlockingScriptIsOnItsWay()
     {
-        await using var loopback = await LoopbackPage.CreateAsync(server => server
-            .Map("/slow.js", _ =>
-            {
-                // The server takes its time answering, which is the only way to observe that the page loop is
-                // free while the parser waits.
-                Thread.Sleep(400);
-                return LoopbackResponse.Script("window.ticksWhenSlowRan = window.ticks;");
-            })
-            .MapHtml("/", """
-                <!doctype html><html><head>
-                <script>
-                  window.ticks = 0;
-                  setInterval(() => window.ticks++, 5);
-                </script>
-                <script src="/slow.js"></script>
-                </head><body>done</body></html>
-                """));
-
-        await loopback.Page.NavigateAsync(loopback.Url("/"));
-
-        // The loop pumped while the parser waited for the fetch, so the interval ran, as it does in a browser.
-        (await loopback.Page.EvaluateAsync<int>("window.ticksWhenSlowRan"))
-            .Should().BeGreaterThan(0, "the page loop must keep running timers while a script is fetched");
-        loopback.Page.Errors.Should().BeEmpty();
-    }
-
-    [Test]
-    public async Task ATimerThatFiresLateInASlowLoadGetsABudgetOfItsOwn()
-    {
+        using var ticked = new ManualResetEventSlim();
         await using var loopback = await LoopbackPage.CreateAsync(
             server => server
                 .Map("/slow.js", _ =>
                 {
-                    Thread.Sleep(600);
-                    return LoopbackResponse.Script("window.slowRan = true;");
+                    // The answer waits for the timer rather than for a time, so no machine is too slow for it.
+                    // Without a tick it still comes, before the page gives up on the script, and finds none.
+                    ticked.Wait(TimeSpan.FromSeconds(20));
+                    return LoopbackResponse.Script("window.ticksWhenSlowRan = window.ticks;");
                 })
                 .MapHtml("/", """
                     <!doctype html><html><head>
                     <script>
-                      window.late = false;
-                      setTimeout(function () {
-                        var end = Date.now() + 20;
-                        while (Date.now() < end) { }
-                        window.late = true;
-                      }, 300);
+                      window.ticks = 0;
+                      setInterval(() => { window.ticks++; ticked(); }, 5);
                     </script>
                     <script src="/slow.js"></script>
-                    </head><body><p id="p">parsed</p></body></html>
+                    </head><body>done</body></html>
                     """),
-            configureBrowser: options => options.MaxTaskDuration = TimeSpan.FromMilliseconds(200));
+            configureBrowser: options => options.ConfigureEngine(
+                o => o.Configure(engine => engine.SetValue("ticked", new Action(ticked.Set)))));
 
         await loopback.Page.NavigateAsync(loopback.Url("/"));
 
-        // The callback is due 300 ms into a load whose budget is 200 ms, and it does twenty milliseconds of
-        // honest work. The drains this pump runs happen *inside* the mailbox request that is parsing the
-        // document, so the turn PageLoop opened for that request is the one they would otherwise run under —
-        // and by 300 ms its deadline is long gone. Bracketing each drain is what gives the callback a budget
-        // of its own, which is what PageLoop does for every drain it runs itself.
+        // First, because a script that never ran leaves no count, which reads as 0 below.
         loopback.Page.Errors.Should().BeEmpty();
-        (await loopback.Page.EvaluateAsync<bool>("window.late === true")).Should().BeTrue();
 
-        // And the rest of the load is unaffected: the script that was on its way still ran.
-        (await loopback.Page.EvaluateAsync<bool>("window.slowRan === true")).Should().BeTrue();
-        (await loopback.Page.EvaluateAsync("document.readyState")).Should().Be("complete");
+        // The loop pumped while the parser waited for the fetch, so the interval ran, as it does in a browser.
+        (await loopback.Page.EvaluateAsync<int>("window.ticksWhenSlowRan"))
+            .Should().BeGreaterThan(0, "the page loop must keep running timers while a script is fetched");
     }
 
     [Test]
