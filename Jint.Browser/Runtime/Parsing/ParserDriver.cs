@@ -804,6 +804,7 @@ internal sealed partial class ParserDriver : IDisposable
         string text;
         string source;
         string location;
+        string? baseUrl = null;
         var line = 1;
 
         if (external)
@@ -820,6 +821,9 @@ internal sealed partial class ParserDriver : IDisposable
             // error recorder still gets the `url:line` string it always did, which is the one a host reads.
             text = ScriptTextOf(element);
             source = DomDocumentState.Of(element.OwnerDocument!).Url;
+            // https://html.spec.whatwg.org/multipage/scripting.html#prepare-the-script-element: the *base URL* of an inline script
+            // is the document's, which a <base> moves and an about:srcdoc or about:blank document has from its creator.
+            baseUrl = BaseUrlOf(element.OwnerDocument!);
             line = LineOf(element, text);
             location = source + ":" + line;
         }
@@ -864,7 +868,7 @@ internal sealed partial class ParserDriver : IDisposable
             {
                 RecoverNativeMutationNotifications();
                 using var deferred = _runtime.Engine.Tasks.DeferTaskDrain();
-                ExecuteClassic(text, source, line);
+                ExecuteClassic(text, source, line, baseUrl);
             }
         }
         catch (JavaScriptException exception)
@@ -1184,8 +1188,6 @@ internal sealed partial class ParserDriver : IDisposable
             return;
         }
 
-        loader.BaseUrl = BaseUrlOf(document);
-
         var modules = new List<Element>();
         var mapSeen = loader.ImportMapElement is not null;
 
@@ -1268,7 +1270,6 @@ internal sealed partial class ParserDriver : IDisposable
             return;
         }
 
-        loader.BaseUrl = BaseUrlOf(document);
         loader.ImportMapElement = script;
         loader.Map = ReadImportMap(script, loader.BaseUrl);
     }
@@ -1315,7 +1316,6 @@ internal sealed partial class ParserDriver : IDisposable
             FrameWindows.ForDocument(_runtime, document);
         }
         using var realm = new RealmScope(_runtime.Engine, _runtime.Dom.RealmOfDocument(document).OwningRealm);
-        loader.BaseUrl = BaseUrlOf(document);
         var state = _resourceSources.GetValue(script, static _ => new ResourceSource());
         if (state.ModuleStarted) { completed?.Invoke(); return; }
         state.ModuleStarted = true;
@@ -1533,7 +1533,7 @@ internal sealed partial class ParserDriver : IDisposable
     /// shareable between engines; React's two files were parsed again for every page. A script that does not
     /// parse is handed to the engine's own parse, which reports the <c>SyntaxError</c> the way it always has.
     /// </remarks>
-    private void ExecuteClassic(string text, string? source, int line)
+    private void ExecuteClassic(string text, string? source, int line, string? baseUrl)
     {
         var engine = _runtime.Engine;
         if (text.Length >= Jint.DevTools.PreparedScriptCache.MinimumLength && _runtime.Options.ShareParsedScripts
@@ -1551,12 +1551,12 @@ internal sealed partial class ParserDriver : IDisposable
 
             if (prepared.IsValid)
             {
-                engine.Execute(prepared);
+                engine.Execute(prepared, baseUrl);
                 return;
             }
         }
 
-        engine.Execute(text, source, ParsingFrom(line));
+        engine.Execute(text, source, ParsingFrom(line), baseUrl);
     }
 
     /// <summary>

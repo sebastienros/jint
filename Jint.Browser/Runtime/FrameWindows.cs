@@ -107,7 +107,7 @@ internal static class FrameWindows
         DomBindings.Install(engine, realm);
         BrowserEventRealm.Install(engine, realm);
         var dom = DomRealm.Of(engine, realm);
-        realm.ModuleLoader = runtime.Modules?.ForDocument(DomDocumentState.BaseUri(document,
+        realm.ModuleLoader = runtime.Modules?.ForDocument(() => DomDocumentState.BaseUri(document,
             engine.Constraints.Check, dom.CancellationToken));
         // Last, because the next call answers with the realm that is recorded here, also when a limit stops this one.
         dom.AssociateWindowDocument(document);

@@ -10,6 +10,7 @@ using Jint.Runtime.Environments;
 using Jint.Runtime.Interpreter;
 using Jint.WebApi;
 using Jint.WebApi.Events;
+using ExecutionContext = Jint.Runtime.Environments.ExecutionContext;
 
 namespace Jint.Browser.Events;
 
@@ -550,13 +551,26 @@ internal static class EventHandlerContentAttributes
                     return Failed(engine, null);
                 }
 
-                var definition = new JintFunctionDefinition(declaration);
-                return realm.Intrinsics.Function.OrdinaryFunctionCreate(
-                    realm.Intrinsics.Function.PrototypeObject,
-                    definition,
-                    definition.ThisMode,
-                    ScopeChain(engine, realm),
-                    privateScope: null);
+                // "Set function.[[ScriptOrModule]] to null": an import() in the handler resolves against the document's base URL,
+                // whichever script happens to trigger it first. A script without a URL says the same, and unlike null it also
+                // hides the script that is running when the handler is called.
+                var scope = ScopeChain(engine, realm);
+                var record = new ScriptRecord(realm, script, Location: null, ParsingConstraints: default, ParserOptions: null);
+                engine.EnterExecutionContext(new ExecutionContext(record, realm.GlobalEnv, realm.GlobalEnv, privateEnvironment: null, realm));
+                try
+                {
+                    var definition = new JintFunctionDefinition(declaration);
+                    return realm.Intrinsics.Function.OrdinaryFunctionCreate(
+                        realm.Intrinsics.Function.PrototypeObject,
+                        definition,
+                        definition.ThisMode,
+                        scope,
+                        privateScope: null);
+                }
+                finally
+                {
+                    engine.LeaveExecutionContext();
+                }
             }
             catch (JavaScriptException exception)
             {

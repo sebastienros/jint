@@ -3,6 +3,13 @@ namespace Jint.Runtime;
 internal interface IScriptOrModule
 {
     public string? Location { get; }
+
+    /// <summary>
+    /// What a module loader resolves a relative specifier against: the location, unless the host gave the script a base URL of
+    /// its own, as https://html.spec.whatwg.org/multipage/webappapis.html#concept-script-base-url has it for an inline script.
+    /// </summary>
+    public string? BaseLocation { get; }
+
     public ParsingConstraints ParsingConstraints { get; }
     public ParserOptions? ParserOptions { get; }
 

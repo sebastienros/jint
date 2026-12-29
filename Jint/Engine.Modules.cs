@@ -306,7 +306,7 @@ public partial class Engine
         /// <see cref="Add(string,string)"/>ed builder.
         /// </remarks>
         internal void LoadImportedModule(IScriptOrModule? referrer, ModuleRequest request, ModuleLoadPayload payload)
-            => LoadImportedModule(referrer, referrer?.Location, request, payload);
+            => LoadImportedModule(referrer, referrer?.BaseLocation, request, payload);
 
         internal void LoadImportedModule(IScriptOrModule? referrer, string? referrerLocation, ModuleRequest request, ModuleLoadPayload payload)
         {
@@ -488,7 +488,7 @@ public partial class Engine
         /// Looks a request up in the referrer's <c>[[LoadedModules]]</c>.
         /// </summary>
         internal bool TryGetLoadedModule(IScriptOrModule? referrer, ModuleRequest request, out ModuleRecord module)
-            => TryGetLoadedModule(referrer, referrer?.Location, request, out module);
+            => TryGetLoadedModule(referrer, referrer?.BaseLocation, request, out module);
 
         internal bool TryGetLoadedModule(IScriptOrModule? referrer, string? referrerLocation, ModuleRequest request, out ModuleRecord module)
         {
