@@ -508,4 +508,333 @@ public class EvaluateTests
 
         engine.Evaluate("(function () { let local = 10; debugger; })(); next(); next() + ',' + typeof count").AsString().Should().Be("12,undefined");
     }
+
+    /// <summary>What <c>x</c> is: "function", another value as a string, or the name of the error.</summary>
+    private const string ReadX = "(() => { try { return typeof x === 'function' ? 'function' : String(x); } catch (e) { return e.name; } })()";
+
+    private const string DescribeGlobalX = """
+        (() => {
+            const property = Object.getOwnPropertyDescriptor(globalThis, 'x');
+            return property === undefined ? 'none' : property.configurable ? 'configurable' : 'fixed';
+        })()
+        """;
+
+    /// <summary>
+    /// Pauses at the first <c>debugger</c> statement of <paramref name="script"/>, or of the module when it exports
+    /// something, and evaluates each of <paramref name="codes"/> there. Returns their results, with the name of the error
+    /// for one that fails, and then what the global <c>x</c> is after the script.
+    /// </summary>
+    private static string EvaluateInPause(string script, string[] codes, int frame = 0, Action<Options> configure = null)
+    {
+        var engine = new Engine(options =>
+        {
+            options.Debugger.Enabled = true;
+            options.Debugger.StatementHandling = DebuggerStatementHandling.Script;
+            configure?.Invoke(options);
+        });
+        var seen = new List<string>();
+        var paused = false;
+        engine.Debugger.Break += (_, info) =>
+        {
+            if (!paused)
+            {
+                paused = true;
+                foreach (var code in codes)
+                {
+                    try
+                    {
+                        seen.Add(engine.Debugger.Evaluate(code, info.CallStack[frame]).ToString());
+                    }
+                    catch (DebugEvaluationException e)
+                    {
+                        seen.Add(e.InnerException is JavaScriptException error ? error.Error.Get("name").ToString() : e.InnerException?.GetType().Name);
+                    }
+                }
+            }
+
+            return StepMode.None;
+        };
+
+        engine.SetValue("report", new Action<string>(seen.Add));
+        if (script.Contains("export "))
+        {
+            engine.Modules.Add("other", "export let imported = 1;");
+            engine.Modules.Add("m", script);
+            engine.Modules.Import("m");
+        }
+        else
+        {
+            engine.Execute(script);
+        }
+
+        paused.Should().BeTrue();
+        return string.Join(",", seen);
+    }
+
+    private static readonly string[] _scriptsWithX =
+    [
+        "(function () { let x = 1; debugger; report(READ); })();",
+        "(function () { 'use strict'; let x = 1; debugger; report(READ); })();",
+        "(function () { let x = 1; { debugger; } report(READ); })();",
+        "(function () { { let x = 1; debugger; report(READ); } })();",
+        "(function () { for (let x = 1; ;) { debugger; report(READ); break; } })();",
+        "(function () { var x = 1; debugger; report(READ); })();",
+        "(function (x) { debugger; report(READ); })(1);",
+        "(function (a = 1) { var x = 1; debugger; report(READ); })();",
+        "(function (x, a = () => x) { debugger; report(READ); })(1);",
+        "(function () { try { throw 1; } catch (x) { debugger; report(READ); } })();",
+        "(function () { with ({ x: 1 }) { debugger; report(READ); } })();",
+        "(function () { var x = 1; (function () { debugger; })(); report(READ); })();",
+        "(function () { let x = 1; const inner = () => { x; debugger; }; inner(); report(READ); })();",
+        "(function (x) { [0].forEach(() => { debugger; }); report(READ); })(1);",
+        "const g = (function* () { let x = 1; yield; debugger; yield; report(READ); })(); [...g];",
+        "let x = 1; debugger; report(READ);",
+        "let x = 1; (function () { 'use strict'; debugger; })(); report(READ);",
+        "{ let x = 1; debugger; report(READ); }",
+        "export let x = 1; debugger; report(READ);",
+        "let x = 1; export function f() { debugger; } f(); report(READ);",
+        "class C { static { let x = 1; debugger; report(READ); } }",
+    ];
+
+    /// <summary>
+    /// A var or a function of the evaluated code uses the variable that is in scope where the script is paused, and leaves
+    /// no property of the global object beside it.
+    /// </summary>
+    [Test]
+    public void AVarOrAFunctionUsesTheVariableThatIsInScope(
+        [ValueSource(nameof(_scriptsWithX))] string script,
+        [Values("var x = 7;", "var x;", "function x() {}", "{ function x() {} }", "var { x } = { x: 7 };", "for (var x of [7]) { }")] string code)
+    {
+        var value = "7";
+        if (code.Contains("function"))
+        {
+            value = "function";
+        }
+        else if (code == "var x;")
+        {
+            value = "1";
+        }
+
+        EvaluateInPause(script.Replace("READ", ReadX), [code + " 'done'", ReadX, DescribeGlobalX])
+            .Should().Be($"done,{value},none,{value}");
+    }
+
+    /// <summary>
+    /// A variable of the global object stays what it was, one that <c>delete</c> removes or not.
+    /// </summary>
+    [TestCase("var x = 1;", "fixed")]
+    [TestCase("globalThis.x = 1;", "configurable")]
+    public void AVarOrAFunctionUsesTheVariableOfTheGlobalObject(string declaration, string kind)
+    {
+        foreach (var pause in new[] { "debugger;", "(function () { debugger; })();", "(function () { 'use strict'; debugger; })();" })
+        {
+            foreach (var (code, value) in new[] { ("var x = 7;", "7"), ("var x;", "1"), ("function x() {}", "function"), ("{ function x() {} }", "function") })
+            {
+                EvaluateInPause($"{declaration} {pause} report({ReadX});", [code + " 'done'", ReadX, DescribeGlobalX])
+                    .Should().Be($"done,{value},{kind},{value}", $"{declaration} {pause} {code}");
+            }
+        }
+    }
+
+    [Test]
+    public void AVarOrAFunctionDoesNotWriteToAConstant(
+        [Values(
+            "(function () { const x = 1; debugger; report(READ); })();",
+            "(function () { const x = 1; const inner = () => { debugger; }; inner(); report(READ); })();",
+            "(function () { { const x = 1; debugger; report(READ); } })();",
+            "const x = 1; debugger; report(READ);",
+            "const x = 1; (function () { debugger; })(); report(READ);",
+            "export const x = 1; debugger; report(READ);",
+            "import { imported as x } from 'other'; export const y = 1; debugger; report(READ);")]
+        string script,
+        [Values("var x = 7;", "function x() {}", "{ function x() {} }")] string code)
+    {
+        EvaluateInPause(script.Replace("READ", ReadX), ["var x; 'done'", code, ReadX, DescribeGlobalX])
+            .Should().Be("done,TypeError,1,none,1");
+    }
+
+    [Test]
+    public void AVarOrAFunctionDoesNotWriteToALetThatTheScriptHasNotReached([Values("var x = 7;", "function x() {}", "{ function x() {} }")] string code)
+    {
+        EvaluateInPause($"(function () {{ debugger; let x = 1; report({ReadX}); }})();", ["var x; 'done'", code, ReadX, DescribeGlobalX])
+            .Should().Be("done,ReferenceError,ReferenceError,none,1");
+    }
+
+    private static readonly string[] _scriptsWithoutX =
+    [
+        "debugger; report(READ); report(DELETE);",
+        "(function () { debugger; report(READ); })(); report(DELETE);",
+        "(function () { 'use strict'; debugger; report(READ); })(); report(DELETE);",
+        "(function (a = 1) { var b; debugger; report(READ); })(); report(DELETE);",
+        "(function () { with ({}) { debugger; report(READ); } })(); report(DELETE);",
+        "(function () { let captured = 1; (function () { captured; debugger; report(READ); })(); })(); report(DELETE);",
+        "(function () { { let x = 1; } debugger; report(READ); })(); report(DELETE);",
+        "const g = (function* () { yield; debugger; report(READ); })(); [...g]; report(DELETE);",
+        "class C { static { debugger; report(READ); } } report(DELETE);",
+        "class C { #p = 1; m() { debugger; report(READ); } } new C().m(); report(DELETE);",
+        "export let y = 1; debugger; report(READ); report(DELETE);",
+        "export function f() { debugger; report(READ); } f(); report(DELETE);",
+    ];
+
+    /// <summary>
+    /// A name that is not in scope becomes a property of the global object, also where strict code is paused. An assignment
+    /// alone creates none there.
+    /// </summary>
+    [Test]
+    public void ANewVarOrFunctionIsAPropertyOfTheGlobalObject(
+        [ValueSource(nameof(_scriptsWithoutX))] string script,
+        [Values("var x = 7;", "var x;", "function x() {}", "{ function x() {} }", "if (true) function x() {}", "if (false) { } else function x() {}", "try { } finally { var x = 7; }")] string code)
+    {
+        var value = "undefined";
+        if (code.Contains("function"))
+        {
+            value = "function";
+        }
+        else if (code.Contains("7"))
+        {
+            value = "7";
+        }
+
+        script = script.Replace("READ", ReadX).Replace("DELETE", "`${Reflect.deleteProperty(globalThis, 'x')} ${typeof x}`");
+        EvaluateInPause(script, [ReadX, code + " 'done'", ReadX, DescribeGlobalX])
+            .Should().Be($"ReferenceError,done,{value},configurable,{value},true undefined");
+    }
+
+    [TestCase("(function () { 'use strict'; debugger; })();", "ReferenceError,ReferenceError,none")]
+    [TestCase("(function () { debugger; })();", "7,7,configurable")]
+    public void AnAssignmentToANewNameFollowsThePausedCode(string script, string expected)
+    {
+        EvaluateInPause(script, ["x = 7", ReadX, DescribeGlobalX]).Should().Be(expected);
+    }
+
+    /// <summary>
+    /// The host can make all its code strict, which says nothing about what the evaluated code declares.
+    /// </summary>
+    [Test]
+    public void ANewVarStaysInAnEngineThatIsStrict()
+    {
+        EvaluateInPause($"(function () {{ debugger; }})(); report({ReadX});", ["var x = 7;", ReadX, DescribeGlobalX], configure: options => options.Strict = true)
+            .Should().Be("undefined,7,configurable,7");
+    }
+
+    /// <summary>
+    /// Code that begins with the directive keeps its names to itself, as in a direct eval.
+    /// </summary>
+    [Test]
+    public void ANameOfStrictEvaluatedCodeExistsForTheEvaluationOnly(
+        [Values(
+            "debugger; report(READ);",
+            "(function () { debugger; report(READ); })();",
+            "(function () { let x = 1; debugger; report(READ); })();",
+            "(function () { 'use strict'; var x = 1; debugger; report(READ); })();",
+            "const x = 1; debugger; report(READ);",
+            "export let x = 1; debugger; report(READ);")]
+        string script,
+        [Values("var x = 7;", "function x() {}")] string code)
+    {
+        var before = script.Contains("x = 1") ? "1" : "ReferenceError";
+        EvaluateInPause(script.Replace("READ", ReadX), [$"'use strict'; {code} {ReadX}", ReadX, DescribeGlobalX])
+            .Should().Be($"{(code.Contains("function") ? "function" : "7")},{before},none,{before}");
+    }
+
+    [TestCase("const seen = x(); function x() { return 'first'; } seen", "first")]
+    [TestCase("const seen = x(); function x() { return 'first'; } function x() { return 'last'; } seen", "last")]
+    [TestCase("const seen = typeof x; var x = 7; function x() { } seen + x", "function7")]
+    [TestCase("const seen = String(x); var x = 7; seen", "undefined")]
+    [TestCase("const seen = typeof x; { function x() { } } seen + typeof x", "undefinedfunction")]
+    [TestCase("{ function x() { return 'first'; } x = 5; function x() { return 'last'; } } String(x)", "5")]
+    [TestCase("let own = 'own'; function x() { return own; } x()", "own")]
+    [TestCase("let own = 'own'; { function x() { return own; } } x()", "own")]
+    [TestCase("let x = 'outer'; { function x() { } } x", "outer")]
+    [TestCase("function x() { return local; } x()", "local")]
+    public void TheEvaluatedCodeCanUseItsFunctionsAndVariables(string code, string expected)
+    {
+        EvaluateInPause("(function () { let local = 'local'; debugger; })();", [code]).Should().Be(expected);
+        EvaluateInPause("(function () { 'use strict'; let local = 'local'; debugger; })();", [code]).Should().Be(expected);
+    }
+
+    /// <summary>
+    /// The scope of the variables of a function with parameter expressions is not the one of its parameters.
+    /// </summary>
+    [Test]
+    public void AVarUsesTheVariableOfTheFrame()
+    {
+        const string Script = "function stop() { let x = 'inner'; debugger; } (function (a = 1) { var x = 0; stop(); report(READ); })();";
+
+        EvaluateInPause(Script.Replace("READ", ReadX), ["var x = 7;", ReadX, DescribeGlobalX], frame: 1).Should().Be("undefined,7,none,7");
+        EvaluateInPause(Script.Replace("READ", ReadX), ["function x() {}", ReadX, DescribeGlobalX], frame: 1).Should().Be("undefined,function,none,function");
+        EvaluateInPause(Script.Replace("READ", ReadX), ["{ function x() {} }", ReadX, DescribeGlobalX], frame: 1).Should().Be("undefined,function,none,function");
+        EvaluateInPause(Script.Replace("READ", ReadX), ["var x = 7;", ReadX, DescribeGlobalX]).Should().Be("undefined,7,none,0");
+    }
+
+    /// <summary>
+    /// The paused function has decided about its own block function of that name, and not about the evaluated one.
+    /// </summary>
+    [TestCase("(function () { debugger; { function x() { return 'script'; } } report(x()); })();", "undefined,evaluated,none,script")]
+    [TestCase("(function () { { function x() { return 'script'; } } debugger; report(x()); })();", "undefined,evaluated,none,evaluated")]
+    [TestCase("(function () { 'use strict'; { function x() { return 'script'; } } debugger; report(x()); })();", "undefined,evaluated,configurable,evaluated")]
+    public void ABlockFunctionIsNotTheOneOfThePausedFunction(string script, string expected)
+    {
+        EvaluateInPause(script, ["{ function x() { return 'evaluated'; } }", "x()", DescribeGlobalX]).Should().Be(expected);
+    }
+
+    [TestCase("var x = 7; throw new RangeError();", "RangeError,7,configurable")]
+    [TestCase("throw new RangeError(); var x = 7;", "RangeError,undefined,configurable")]
+    public void AnEvaluationThatFailsKeepsWhatItHasWritten(string code, string expected)
+    {
+        EvaluateInPause("(function () { debugger; })();", [code, ReadX, DescribeGlobalX]).Should().Be(expected);
+    }
+
+    /// <summary>
+    /// The global object decides about its properties, as for a declaration at the top level of a script.
+    /// </summary>
+    [TestCase("Object.preventExtensions(globalThis);", "var x = 7;", "TypeError,ReferenceError,none")]
+    [TestCase("Object.preventExtensions(globalThis);", "function x() {}", "TypeError,ReferenceError,none")]
+    [TestCase("Object.preventExtensions(globalThis);", "{ function x() {} }", "TypeError,ReferenceError,none")]
+    [TestCase("Object.defineProperty(globalThis, 'x', { value: 1, configurable: true });", "var x = 7;", "undefined,1,configurable")]
+    [TestCase("Object.defineProperty(globalThis, 'x', { value: 1, configurable: true });", "function x() {}", "undefined,function,configurable")]
+    [TestCase("Object.defineProperty(globalThis, 'x', { value: 1, configurable: true });", "{ function x() {} }", "undefined,1,configurable")]
+    [TestCase("Object.defineProperty(globalThis, 'x', { value: 1 });", "function x() {}", "TypeError,1,fixed")]
+    [TestCase("Object.prototype.x = 1;", "var x;", "undefined,undefined,configurable")]
+    [TestCase("Object.prototype.x = 1;", "var x = 7;", "undefined,7,configurable")]
+    [TestCase("Object.prototype.x = 1;", "function x() {}", "undefined,function,configurable")]
+    public void TheGlobalObjectDecidesAboutItsProperties(string before, string code, string expected)
+    {
+        EvaluateInPause($"{before} (function () {{ debugger; }})();", [code, ReadX, DescribeGlobalX]).Should().Be(expected);
+    }
+
+    /// <summary>
+    /// The decision about block functions names the syntax tree, so a host that evaluates the prepared script that is
+    /// running could meet the one of the script: its function was copied to the global object, and that of another
+    /// script with the same text was not.
+    /// </summary>
+    [Test]
+    public void ThePreparedScriptThatIsRunningIsEvaluatedLikeAnyOther([Values] bool same, [Values] bool strict)
+    {
+        const string Code = """
+            var seen = (function () { debugger; return typeof f; })();
+            { function f() { } }
+            seen + ',' + typeof f
+            """;
+        var source = strict ? "'use strict'; " + Code : Code;
+        var running = Engine.PrepareScript(source);
+        var evaluated = same ? running : Engine.PrepareScript(source);
+        var engine = new Engine(options =>
+        {
+            options.Debugger.Enabled = true;
+            options.Debugger.StatementHandling = DebuggerStatementHandling.Script;
+        });
+        var pauses = 0;
+        engine.Debugger.Break += (_, _) =>
+        {
+            if (pauses++ == 0)
+            {
+                engine.Debugger.Evaluate(evaluated);
+            }
+
+            return StepMode.None;
+        };
+
+        engine.Evaluate(running).AsString().Should().Be(strict ? "undefined,undefined" : "function,function");
+    }
 }
