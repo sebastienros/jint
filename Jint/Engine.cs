@@ -113,6 +113,7 @@ public sealed partial class Engine : IDisposable
     {
         if (--_hostEntryDepth == 0)
         {
+            EndInterruptions(since: 0);
             _turn?.LeaveHostCall();
         }
     }
@@ -1199,6 +1200,7 @@ public sealed partial class Engine : IDisposable
         // subsequently captured stack traces).
         var callStackDepthOnEntry = CallStack.Count;
         var outerAnnexBFunctions = _annexBFunctionDeclarations;
+        var interruptionsOnEntry = _interruptionCount;
         try
         {
             var script = scriptRecord.EcmaScriptCode;
@@ -1238,7 +1240,7 @@ public sealed partial class Engine : IDisposable
             var completionValue = result.GetValueOrDefault();
 
             // TODO what about callstack and thrown exceptions?
-            RunAvailableContinuations();
+            RunAvailableContinuationsSince(interruptionsOnEntry);
 
             return completionValue;
         }
@@ -1257,7 +1259,7 @@ public sealed partial class Engine : IDisposable
             _prototype = Realm.Intrinsics.Promise.PrototypeObject
         };
 
-        var (resolve, reject) = promise.CreateResolvingFunctions();
+        var resolvingFunctions = new PromiseCapability(this, promise);
         var turn = _turn ??= new EngineTurn(this, insideHostCall: _hostEntryDepth > 0);
 
         // The cycle this promise belongs to, read here on the engine thread. The settle below may run
@@ -1266,14 +1268,14 @@ public sealed partial class Engine : IDisposable
         // RestoreGlobalSnapshot has since ended".
         var generation = _eventLoop.Generation;
 
-        Action<JsValue> SettleWith(Function settle) => value =>
+        Action<JsValue> SettleWith(JsValue settle) => value =>
         {
             // Enqueue to event loop to ensure thread safety - the settle operation
             // may be called from a background thread (e.g., Task.ContinueWith callback)
             // but JavaScript execution must happen on the thread that owns the Engine.
             AddToEventLoop(() =>
             {
-                settle.Call(JsValue.Undefined, [value]);
+                ((ICallable) settle).Call(JsValue.Undefined, value);
             }, generation);
 
             // Signal the CompletedEvent so that UnwrapIfPromise knows there's work to process.
@@ -1284,7 +1286,7 @@ public sealed partial class Engine : IDisposable
             turn.RunSettledJobs();
         };
 
-        return new ManualPromise(promise, SettleWith(resolve), SettleWith(reject));
+        return new ManualPromise(promise, SettleWith(resolvingFunctions.ResolveObj), SettleWith(resolvingFunctions.RejectObj));
     }
 
     /// <summary>
@@ -1299,14 +1301,14 @@ public sealed partial class Engine : IDisposable
             _prototype = Realm.Intrinsics.Promise.PrototypeObject
         };
 
-        var (resolve, reject) = promise.CreateResolvingFunctions();
+        var resolvingFunctions = new PromiseCapability(this, promise);
 
         // Registration-time generation; see RegisterPromise. This is the path a CLR Task awaited from script
         // takes (JsValue.ConvertTaskToPromise), so it is the one that carries a fire-and-forget Task across a
         // restore if nothing stamps it.
         var generation = _eventLoop.Generation;
 
-        Action<object?> SettleWithClr(Function settle) => clrValue =>
+        Action<object?> SettleWithClr(JsValue settle) => clrValue =>
         {
             // Enqueue to event loop to ensure thread safety - both the FromObject conversion
             // and the settle operation are performed on the main thread, not the background
@@ -1314,7 +1316,7 @@ public sealed partial class Engine : IDisposable
             AddToEventLoop(() =>
             {
                 var jsValue = JsValue.FromObject(this, clrValue);
-                settle.Call(JsValue.Undefined, [jsValue]);
+                ((ICallable) settle).Call(JsValue.Undefined, jsValue);
             }, generation);
 
             // Signal the CompletedEvent so that UnwrapIfPromise knows there's work to process.
@@ -1325,7 +1327,10 @@ public sealed partial class Engine : IDisposable
             promise.CompletedEvent.Set();
         };
 
-        return new ManualPromiseWithClrValue(promise, SettleWithClr(resolve), SettleWithClr(reject));
+        return new ManualPromiseWithClrValue(
+            promise,
+            SettleWithClr(resolvingFunctions.ResolveObj),
+            SettleWithClr(resolvingFunctions.RejectObj));
     }
 
     /// <summary>
@@ -1355,7 +1360,15 @@ public sealed partial class Engine : IDisposable
     /// </summary>
     internal void AddToEventLoop(PromiseReaction reaction, JsValue value)
     {
-        _eventLoop.Enqueue(new EventLoopJob(reaction, value, reaction.Generation));
+        var job = new EventLoopJob(reaction, value, reaction.Generation);
+        if (reaction.Type == ReactionType.Reject
+            && _interruptions is { Count: > 0 } interruptions
+            && Interruption.TryHoldBack(interruptions, value, in job))
+        {
+            return;
+        }
+
+        _eventLoop.Enqueue(in job);
     }
 
     /// <summary>
@@ -1391,6 +1404,20 @@ public sealed partial class Engine : IDisposable
         Advanced.RaisePromiseRejectionTracker(promise, operation);
     }
 
+    /// <summary>How many <see cref="Interruption">interruptions</see> there have been.</summary>
+    internal int _interruptionCount;
+
+    /// <summary>Those whose exception can still be on its way to the host, the oldest first.</summary>
+    internal List<Interruption>? _interruptions;
+
+    /// <summary>
+    /// Says that something has ended as usual that began when there had been <paramref name="since"/> interruptions. No later
+    /// one is still on its way through it, so what those hold back goes into the queue.
+    /// </summary>
+    /// <returns>Whether there is a job more in the queue.</returns>
+    internal bool EndInterruptions(int since)
+        => _interruptions is { Count: > 0 } && Interruption.EndSince(this, since);
+
     internal void AddToKeptObjects(JsValue target)
     {
         _agent.AddToKeptObjects(target);
@@ -1399,6 +1426,16 @@ public sealed partial class Engine : IDisposable
     internal void RunAvailableContinuations()
     {
         _eventLoop.RunAvailableContinuations(this);
+    }
+
+    /// <summary>
+    /// <see cref="RunAvailableContinuations"/> at the end of something that began when there had been
+    /// <paramref name="interruptions"/> of them, with what the later ones hold back (<see cref="EndInterruptions"/>).
+    /// </summary>
+    internal void RunAvailableContinuationsSince(int interruptions)
+    {
+        EndInterruptions(interruptions);
+        RunAvailableContinuations();
     }
 
     /// <summary>
@@ -1513,6 +1550,13 @@ public sealed partial class Engine : IDisposable
                 if (isSettled(state))
                 {
                     break;
+                }
+
+                // A host function that waits before the interrupted call is over. What it waits for can depend on what an
+                // interruption holds back, and that would not come as long as it waits.
+                if (!_eventLoop.IsRunningJob && EndInterruptions(since: 0))
+                {
+                    continue;
                 }
 
                 var waitInterval = pollInterval;

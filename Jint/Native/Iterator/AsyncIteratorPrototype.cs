@@ -289,7 +289,7 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
             return Undefined;
         }, 1, PropertyFlag.Configurable);
 
-        PromiseOperations.PerformPromiseThen(_engine, nextPromise, onFulfilled, onRejected, null!);
+        PromiseOperations.PerformPromiseThen(_engine, nextPromise, new StepFunctionsContinuation(onFulfilled, onRejected, promiseCapability));
     }
 
     /// <summary>
@@ -317,7 +317,7 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
             return Undefined;
         }, 1, PropertyFlag.Configurable);
 
-        PromiseOperations.PerformPromiseThen(_engine, resultPromise, onFulfilled, onRejected, null!);
+        PromiseOperations.PerformPromiseThen(_engine, resultPromise, new StepFunctionsContinuation(onFulfilled, onRejected, promiseCapability));
     }
 
     // ---- Symbol methods ----

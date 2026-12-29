@@ -120,5 +120,7 @@ internal abstract partial class IteratorInstance
                 _capability.Reject(error);
             }
         }
+
+        public void AddWaiting(List<JsPromise> waiting) => _capability.AddWaiting(waiting);
     }
 }

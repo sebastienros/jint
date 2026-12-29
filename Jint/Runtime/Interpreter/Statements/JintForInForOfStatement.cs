@@ -1422,6 +1422,8 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
 
             JintAwaitExpression.AsyncFunctionResume(engine, _asyncInstance);
         }
+
+        public void AddWaiting(List<JsPromise> waiting) => ((IPromiseWaiter) _asyncInstance).AddWaiting(waiting);
     }
 
     /// <summary>
@@ -1463,6 +1465,8 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
             // Resume the current request's execution (queue is empty – cannot use AsyncGeneratorResumeNext)
             _asyncGenerator.AsyncGeneratorContinueForAwait(_capability);
         }
+
+        public void AddWaiting(List<JsPromise> waiting) => _capability.AddWaiting(waiting);
     }
 
     /// <summary>
@@ -1723,6 +1727,8 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
 
             JintAwaitExpression.AsyncFunctionResume(engine, _asyncInstance);
         }
+
+        public void AddWaiting(List<JsPromise> waiting) => ((IPromiseWaiter) _asyncInstance).AddWaiting(waiting);
     }
 
     /// <summary>
@@ -1757,6 +1763,8 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
             _asyncGenerator._awaitSuspended = false;
             _asyncGenerator.AsyncGeneratorContinueForAwait(_capability);
         }
+
+        public void AddWaiting(List<JsPromise> waiting) => _capability.AddWaiting(waiting);
     }
 
     /// <summary>

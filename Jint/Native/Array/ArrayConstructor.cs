@@ -368,7 +368,8 @@ public sealed partial class ArrayConstructor : Constructor
                 ProcessAsyncIteratorValue(value, target, callable, thisArg, promiseCapability, capturedK, iterator,
                     () => FromAsyncIteratorLoop(iterator, target, callable, thisArg, promiseCapability, capturedK + 1));
             },
-            reason => promiseCapability.Reject(reason));
+            reason => promiseCapability.Reject(reason),
+            promiseCapability);
         }
         catch (Exception e) when (ThrowCompletion.Is(e))
         {
@@ -417,7 +418,8 @@ public sealed partial class ArrayConstructor : Constructor
                 {
                     AsyncIteratorClose(_engine, iterator);
                     promiseCapability.Reject(reason);
-                });
+                },
+                promiseCapability);
         }
         else
         {
@@ -476,7 +478,8 @@ public sealed partial class ArrayConstructor : Constructor
                 {
                     if (capturedIterator is not null) AsyncIteratorClose(_engine, capturedIterator);
                     promiseCapability.Reject(reason);
-                });
+                },
+                promiseCapability);
             }
             else
             {
@@ -584,7 +587,8 @@ public sealed partial class ArrayConstructor : Constructor
             var capturedK = k;
             PromiseOperations.UponPromise(_engine, (JsPromise) valuePromise,
                 resolvedValue => ProcessArrayLikeMappedValue(arrayLike, resolvedValue, target, callable, thisArg, promiseCapability, capturedK, len),
-                reason => promiseCapability.Reject(reason));
+                reason => promiseCapability.Reject(reason),
+                promiseCapability);
         }
         catch (Exception e) when (ThrowCompletion.Is(e))
         {
@@ -629,7 +633,8 @@ public sealed partial class ArrayConstructor : Constructor
                     // Awaits and nothing else, and the next turn's own Await keeps this from recursing.
                     FromAsyncArrayLikeLoop(arrayLike, target, callable, thisArg, promiseCapability, capturedK + 1, len);
                 },
-                reason => promiseCapability.Reject(reason));
+                reason => promiseCapability.Reject(reason),
+                promiseCapability);
             }
             else
             {

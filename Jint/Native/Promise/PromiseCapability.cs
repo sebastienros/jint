@@ -23,8 +23,12 @@ namespace Jint.Native.Promise;
 /// Spec mode: for any other constructor the executor dance ran and the captured resolve/reject
 /// callables are invoked, exactly as before.
 /// </para>
+/// <para>
+/// The steps of both functions of the fast mode are methods of the capability, so that the capability is the target of
+/// their delegate, and <see cref="Of"/> gets from such a function to the promise it settles.
+/// </para>
 /// </remarks>
-internal sealed class PromiseCapability
+internal sealed class PromiseCapability : IPromiseWaiter
 {
     private readonly Engine _engine;
     internal readonly JsValue PromiseInstance;
@@ -33,13 +37,15 @@ internal sealed class PromiseCapability
     private readonly JsPromise? _promise;
     private bool _alreadyResolved;
 
-    // Spec mode: the resolve/reject functions captured from the executor.
-    private readonly ICallable? _resolve;
-    private readonly ICallable? _reject;
-
+    // Spec mode: the resolve/reject functions captured from the executor, which are callable.
+    // Intrinsic fast mode: null until script gets to see them.
     private JsValue? _resolveObj;
     private JsValue? _rejectObj;
 
+    /// <summary>
+    /// The intrinsic fast mode. For a promise that exists already these are its resolving functions, a new pair with an
+    /// [[AlreadyResolved]] of its own (https://tc39.es/ecma262/#sec-createresolvingfunctions).
+    /// </summary>
     internal PromiseCapability(Engine engine, JsPromise promise)
     {
         _engine = engine;
@@ -50,15 +56,11 @@ internal sealed class PromiseCapability
     internal PromiseCapability(
         Engine engine,
         JsValue promiseInstance,
-        ICallable resolve,
-        ICallable reject,
         JsValue resolveObj,
         JsValue rejectObj)
     {
         _engine = engine;
         PromiseInstance = promiseInstance;
-        _resolve = resolve;
-        _reject = reject;
         _resolveObj = resolveObj;
         _rejectObj = rejectObj;
     }
@@ -73,21 +75,21 @@ internal sealed class PromiseCapability
     /// </summary>
     internal JsValue RejectObj => _rejectObj ??= CreateResolvingFunction(rejecting: true);
 
+    // https://tc39.es/ecma262/#sec-createresolvingfunctions: an anonymous built-in with length 1 sharing this capability's
+    // [[AlreadyResolved]] state (Resolve/Reject below carry the guard).
     private ClrFunction CreateResolvingFunction(bool rejecting)
+        => new ClrFunction(_engine, _engine.Realm, "", rejecting ? RejectSteps : ResolveSteps, 1, PropertyFlag.Configurable);
+
+    private JsValue ResolveSteps(JsValue thisObject, JsCallArguments arguments)
     {
-        // Matches CreateResolvingFunctions: an anonymous built-in with length 1 sharing this
-        // capability's [[AlreadyResolved]] state (Resolve/Reject below carry the guard).
-        return rejecting
-            ? new ClrFunction(_engine, _engine.Realm, "", (_, args) =>
-            {
-                Reject(args.At(0));
-                return JsValue.Undefined;
-            }, 1, PropertyFlag.Configurable)
-            : new ClrFunction(_engine, _engine.Realm, "", (_, args) =>
-            {
-                Resolve(args.At(0));
-                return JsValue.Undefined;
-            }, 1, PropertyFlag.Configurable);
+        Resolve(arguments.At(0));
+        return JsValue.Undefined;
+    }
+
+    private JsValue RejectSteps(JsValue thisObject, JsCallArguments arguments)
+    {
+        Reject(arguments.At(0));
+        return JsValue.Undefined;
     }
 
     /// <summary>
@@ -106,7 +108,7 @@ internal sealed class PromiseCapability
             return;
         }
 
-        _resolve!.Call(JsValue.Undefined, value);
+        ((ICallable) _resolveObj!).Call(JsValue.Undefined, value);
     }
 
     /// <summary>
@@ -125,6 +127,46 @@ internal sealed class PromiseCapability
             return;
         }
 
-        _reject!.Call(JsValue.Undefined, reason);
+        ((ICallable) _rejectObj!).Call(JsValue.Undefined, reason);
     }
+
+    /// <summary>
+    /// <see cref="Reject"/> with the error of an <see cref="Interruption"/>, while <paramref name="exception"/> is on its
+    /// way to the host. The functions of another constructor than <c>%Promise%</c> can be script, so they are called in a
+    /// job of their own.
+    /// </summary>
+    internal void RejectInterrupted(Exception exception, Realm realm, string message)
+    {
+        if (_alreadyResolved)
+        {
+            return;
+        }
+
+        var interruption = Interruption.Of(_engine, exception);
+        interruption.MarkWaiting(this);
+
+        var error = interruption.ErrorOf(realm, message);
+        if (_promise is not null)
+        {
+            Reject(error);
+        }
+        else
+        {
+            interruption.HoldBack(() => Reject(error), _engine.EventLoop.Generation);
+        }
+    }
+
+    public void AddWaiting(List<JsPromise> waiting)
+    {
+        if (!_alreadyResolved && PromiseInstance is JsPromise promise)
+        {
+            waiting.Add(promise);
+        }
+    }
+
+    /// <summary>
+    /// What waits behind <paramref name="handler"/>, the handler of a promise, or <see langword="null"/> when that is a
+    /// function which does not tell.
+    /// </summary>
+    internal static IPromiseWaiter? Of(JsValue handler) => (handler as ClrFunction)?._func.Target as IPromiseWaiter;
 }

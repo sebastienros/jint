@@ -18,20 +18,6 @@ public class HostModuleInterruptionTests
 {
     private const string InterruptedMessage = "The evaluation of the module was interrupted.";
 
-    public enum Interruption
-    {
-        HostException,
-        StatementLimit,
-        TimeLimit,
-    }
-
-    private static Interruption[] Interruptions =>
-    [
-        Interruption.HostException,
-        Interruption.StatementLimit,
-        Interruption.TimeLimit,
-    ];
-
     /// <summary>
     /// An engine with modules whose body ends in <c>stop()</c>. <c>log</c> records each start of a body, and
     /// <c>state.passes</c> lets a body run to its end.
@@ -42,29 +28,9 @@ public class HostModuleInterruptionTests
 
         internal Host(Interruption interruption = Interruption.HostException, bool afterAwait = false)
         {
-            var interrupt = new Action(static () => { });
-            Engine = new Engine(options =>
-            {
-                switch (interruption)
-                {
-                    case Interruption.HostException:
-                        interrupt = static () => throw new InvalidOperationException("secret of the host");
-                        break;
-                    case Interruption.StatementLimit:
-                        options.MaxStatements(1_000);
-                        break;
-                    case Interruption.TimeLimit:
-                        var limit = new Deadline();
-                        options.Constraint(limit);
-                        interrupt = limit.Pass;
-                        break;
-                }
-            });
-
+            Engine = InterruptibleEngine.Create(interruption);
             Engine.SetValue("log", new Action<string>(_log.Add));
-            Engine.SetValue("interrupt", interrupt);
             Engine.SetValue("attempt", new Action<string[]>(specifiers => Attempts.AddRange(specifiers.Select(Import))));
-            Engine.Execute("var state = { passes: false }; function stop() { if (!state.passes) { interrupt(); for (;;) { } } }");
 
             var wait = afterAwait ? "await null; " : "";
             Engine.Modules.Add("m", $"log('m'); {wait}stop(); export const v = 1;");
@@ -87,40 +53,6 @@ public class HostModuleInterruptionTests
         internal Exception? Pump() => Record.Exception(() => Engine.Advanced.ProcessTasks());
     }
 
-    /// <summary>A time limit that a test exceeds without waiting for it. Each call into the engine starts it again.</summary>
-    private sealed class Deadline : Constraint
-    {
-        private bool _passed;
-
-        internal void Pass() => _passed = true;
-
-        public override void Check()
-        {
-            if (_passed)
-            {
-                throw new TimeoutException();
-            }
-        }
-
-        public override void Reset() => _passed = false;
-    }
-
-    private static void ShouldBeTheInterruption(Exception? failure, Interruption interruption)
-    {
-        switch (interruption)
-        {
-            case Interruption.HostException:
-                failure.Should().BeOfType<InvalidOperationException>().Which.Message.Should().Be("secret of the host");
-                break;
-            case Interruption.StatementLimit:
-                failure.Should().BeOfType<StatementsCountOverflowException>();
-                break;
-            default:
-                failure.Should().BeOfType<TimeoutException>();
-                break;
-        }
-    }
-
     /// <summary>The error that a module keeps, which stands for <paramref name="original"/>.</summary>
     private static void ShouldBeKeptErrorOf(Exception? failure, Exception? original)
     {
@@ -129,7 +61,7 @@ public class HostModuleInterruptionTests
         clrException.Should().BeSameAs(original);
     }
 
-    public static MatrixTheoryData<Interruption, bool, string, string> ALaterCallGetsTheErrorOfAnInterruptedModuleCases => new(Interruptions, [false, true], ["m", "main"], ["m", "main", "other", "defers"]);
+    public static MatrixTheoryData<Interruption, bool, string, string> ALaterCallGetsTheErrorOfAnInterruptedModuleCases => new(InterruptibleEngine.Interruptions, [false, true], ["m", "main"], ["m", "main", "other", "defers"]);
 
     [Theory]
     [MemberData(nameof(ALaterCallGetsTheErrorOfAnInterruptedModuleCases))]
@@ -138,7 +70,7 @@ public class HostModuleInterruptionTests
         var host = new Host(interruption, afterAwait);
 
         var failure = host.Import(first);
-        ShouldBeTheInterruption(failure, interruption);
+        failure.ShouldBeTheInterruption(interruption);
 
         if (second == "defers")
         {
@@ -155,7 +87,7 @@ public class HostModuleInterruptionTests
         host.Log.Should().Be("m", "a body is run once, and not at all when a module it needs has failed");
     }
 
-    public static MatrixTheoryData<Interruption, bool, string, string> TheSameCallGetsTheErrorOfAnInterruptedModuleCases => new(Interruptions, [false, true], ["m", "main"], ["m", "main", "other"]);
+    public static MatrixTheoryData<Interruption, bool, string, string> TheSameCallGetsTheErrorOfAnInterruptedModuleCases => new(InterruptibleEngine.Interruptions, [false, true], ["m", "main"], ["m", "main", "other"]);
 
     /// <summary>
     /// A host function can keep the exception of a nested import to itself and import again. A limit is still exceeded
@@ -170,7 +102,7 @@ public class HostModuleInterruptionTests
         Record.Exception(() => host.Engine.Execute($"attempt(['{first}', '{second}']);"));
 
         host.Attempts.Should().HaveCount(2);
-        ShouldBeTheInterruption(host.Attempts[0], interruption);
+        host.Attempts[0].ShouldBeTheInterruption(interruption);
         if (host.Attempts[1] is JavaScriptException)
         {
             ShouldBeKeptErrorOf(host.Attempts[1], host.Attempts[0]);
@@ -178,14 +110,14 @@ public class HostModuleInterruptionTests
         else
         {
             interruption.Should().NotBe(Interruption.HostException);
-            ShouldBeTheInterruption(host.Attempts[1], interruption);
+            host.Attempts[1].ShouldBeTheInterruption(interruption);
         }
 
         ShouldBeKeptErrorOf(host.Import(second), host.Attempts[0]);
         host.Log.Should().Be("m");
     }
 
-    public static MatrixTheoryData<Interruption, bool, string, string> EveryMemberOfACycleGetsTheErrorCases => new(Interruptions, [false, true], ["cycleA", "cycleB"], ["cycleA", "cycleB"]);
+    public static MatrixTheoryData<Interruption, bool, string, string> EveryMemberOfACycleGetsTheErrorCases => new(InterruptibleEngine.Interruptions, [false, true], ["cycleA", "cycleB"], ["cycleA", "cycleB"]);
 
     [Theory]
     [MemberData(nameof(EveryMemberOfACycleGetsTheErrorCases))]
@@ -194,14 +126,14 @@ public class HostModuleInterruptionTests
         var host = new Host(interruption, afterAwait);
 
         var failure = host.Import(first);
-        ShouldBeTheInterruption(failure, interruption);
+        failure.ShouldBeTheInterruption(interruption);
         var log = host.Log;
 
         ShouldBeKeptErrorOf(host.Import(second), failure);
         host.Log.Should().Be(log);
     }
 
-    public static MatrixTheoryData<Interruption, bool, string> AnImportThatTheHostPollsEndsCases => new(Interruptions, [false, true], ["m", "main"]);
+    public static MatrixTheoryData<Interruption, bool, string> AnImportThatTheHostPollsEndsCases => new(InterruptibleEngine.Interruptions, [false, true], ["m", "main"]);
 
     /// <summary>A host that polls has to learn that its import has ended, although the exception came out of the pump.</summary>
     [Theory]
@@ -212,7 +144,7 @@ public class HostModuleInterruptionTests
         var import = host.Engine.Modules.StartImport(specifier);
 
         var failure = host.Pump();
-        ShouldBeTheInterruption(failure, interruption);
+        failure.ShouldBeTheInterruption(interruption);
         host.Pump().Should().BeNull();
 
         import.IsFaulted.Should().BeTrue();
@@ -220,7 +152,7 @@ public class HostModuleInterruptionTests
         clrException.Should().BeSameAs(failure);
     }
 
-    public static MatrixTheoryData<Interruption, bool> TheTaskOfAnImportFailsWithTheInterruptionAndALaterOneWithTheErrorOfTheModuleCases => new(Interruptions, [false, true]);
+    public static MatrixTheoryData<Interruption, bool> TheTaskOfAnImportFailsWithTheInterruptionAndALaterOneWithTheErrorOfTheModuleCases => new(InterruptibleEngine.Interruptions, [false, true]);
 
     [Theory]
     [MemberData(nameof(TheTaskOfAnImportFailsWithTheInterruptionAndALaterOneWithTheErrorOfTheModuleCases))]
@@ -229,7 +161,7 @@ public class HostModuleInterruptionTests
         var host = new Host(interruption, afterAwait);
 
         var failure = await Record.ExceptionAsync(() => host.Engine.Modules.ImportAsync("main"));
-        ShouldBeTheInterruption(failure, interruption);
+        failure.ShouldBeTheInterruption(interruption);
 
         var later = await Record.ExceptionAsync(() => host.Engine.Modules.ImportAsync("main"));
         later.Should().BeOfType<PromiseRejectedException>();
@@ -251,9 +183,8 @@ public class HostModuleInterruptionTests
         var host = new Host(afterAwait: afterAwait);
         host.Engine.Modules.Add("stopsThenAwaits", "stop(); await null;");
 
-        ShouldBeTheInterruption(
-            Record.Exception(() => host.Engine.Execute($"{import}.then(ns => ns.v).catch(e => {{ state.first = e; }});")),
-            Interruption.HostException);
+        Record.Exception(() => host.Engine.Execute($"{import}.then(ns => ns.v).catch(e => {{ state.first = e; }});"))
+            .ShouldBeTheInterruption(Interruption.HostException);
         host.Engine.Execute($"{import}.then(ns => ns.v).catch(e => {{ state.second = e; }});");
 
         host.Engine.Evaluate("state.first.message").AsString().Should().Be(InterruptedMessage);
@@ -277,7 +208,7 @@ public class HostModuleInterruptionTests
         var reports = new List<string>();
         host.Engine.Advanced.PromiseRejectionTracker += (_, args) => reports.Add(args.Value?.ToString() ?? "");
 
-        ShouldBeTheInterruption(Record.Exception(() => host.Engine.Execute(import)), Interruption.HostException);
+        Record.Exception(() => host.Engine.Execute(import)).ShouldBeTheInterruption(Interruption.HostException);
         host.Pump().Should().BeNull();
         host.Engine.Execute("0");
         reports.Should().BeEmpty("the host has got the exception");
@@ -304,7 +235,8 @@ public class HostModuleInterruptionTests
         var reports = new List<string>();
         host.Engine.Advanced.PromiseRejectionTracker += (_, args) => reports.Add(args.Value?.ToString() ?? "");
 
-        ShouldBeTheInterruption(Record.Exception(() => host.Engine.Execute("import('root').catch(() => {}); import('member');")), Interruption.HostException);
+        Record.Exception(() => host.Engine.Execute("import('root').catch(() => {}); import('member');"))
+            .ShouldBeTheInterruption(Interruption.HostException);
         host.Pump().Should().BeNull();
 
         string[] expected = rootIsInterrupted ? [] : ["Error: of dependency"];
@@ -321,13 +253,13 @@ public class HostModuleInterruptionTests
         var reports = new List<string>();
         host.Engine.Advanced.PromiseRejectionTracker += (_, args) => reports.Add(args.Value?.ToString() ?? "");
 
-        ShouldBeTheInterruption(host.Import("main"), Interruption.HostException);
+        host.Import("main").ShouldBeTheInterruption(Interruption.HostException);
         host.Pump().Should().BeNull();
 
         reports.Should().BeEmpty();
     }
 
-    public static MatrixTheoryData<Interruption, bool, string> AfterARestoreTheModulesRunAgainCases => new(Interruptions, [false, true], ["m", "main", "other"]);
+    public static MatrixTheoryData<Interruption, bool, string> AfterARestoreTheModulesRunAgainCases => new(InterruptibleEngine.Interruptions, [false, true], ["m", "main", "other"]);
 
     /// <summary>
     /// A restore ends the evaluation cycle, and with it all that the interrupted evaluation had started. A module that
@@ -339,7 +271,7 @@ public class HostModuleInterruptionTests
     {
         var host = new Host(interruption, afterAwait);
         var snapshot = host.Engine.Advanced.CaptureGlobalSnapshot();
-        ShouldBeTheInterruption(host.Import("main"), interruption);
+        host.Import("main").ShouldBeTheInterruption(interruption);
         host.Import("other").Should().BeOfType<JavaScriptException>();
 
         host.Engine.Advanced.RestoreGlobalSnapshot(snapshot);
@@ -367,12 +299,12 @@ public class HostModuleInterruptionTests
         var snapshot = host.Engine.Advanced.CaptureGlobalSnapshot();
         if (failedBefore)
         {
-            ShouldBeTheInterruption(host.Import("m"), Interruption.HostException);
+            host.Import("m").ShouldBeTheInterruption(Interruption.HostException);
             host.Import("asks").Should().BeOfType<JavaScriptException>();
         }
         else
         {
-            ShouldBeTheInterruption(host.Import("asks"), Interruption.HostException);
+            host.Import("asks").ShouldBeTheInterruption(Interruption.HostException);
             host.Pump().Should().BeNull();
         }
 
@@ -394,7 +326,7 @@ public class HostModuleInterruptionTests
     {
         var host = new Host(afterAwait: afterAwait);
         var snapshot = host.Engine.Advanced.CaptureGlobalSnapshot();
-        ShouldBeTheInterruption(host.Import(first), Interruption.HostException);
+        host.Import(first).ShouldBeTheInterruption(Interruption.HostException);
 
         host.Engine.Advanced.RestoreGlobalSnapshot(snapshot);
         host.Engine.Execute("state.passes = true;");
@@ -404,7 +336,7 @@ public class HostModuleInterruptionTests
         host.Engine.Modules.Import("cycleB").Get("sum").Call().AsNumber().Should().Be(11);
     }
 
-    public static MatrixTheoryData<Interruption, string> AModuleThatOnlyWaitsForTheSameModuleStillRunsCases => new(Interruptions, ["", "await null; "]);
+    public static MatrixTheoryData<Interruption, string> AModuleThatOnlyWaitsForTheSameModuleStillRunsCases => new(InterruptibleEngine.Interruptions, ["", "await null; "]);
 
     /// <summary>
     /// Two modules wait for the same one and are run by one job. The exception of the first ends that job, and the second,
@@ -426,7 +358,7 @@ public class HostModuleInterruptionTests
         host.Pump().Should().BeNull();
         host.Log.Should().BeEmpty();
 
-        ShouldBeTheInterruption(Record.Exception(() => host.Engine.Execute("state.open();")), interruption);
+        Record.Exception(() => host.Engine.Execute("state.open();")).ShouldBeTheInterruption(interruption);
         host.Pump().Should().BeNull();
 
         host.Log.Should().Be("stops,runs");
@@ -477,18 +409,12 @@ public class HostModuleInterruptionTests
     public void AnExceptionWhileTheResourcesOfTheBodyAreDisposedInterruptsTheModule(string wait, string resources, string end)
     {
         var host = new Host();
-        // An await reads the constructor of a promise, which runs code of the script outside of any dispose method.
-        host.Engine.Execute("""
-            function stopsWhenAwaited() {
-                return Object.defineProperty(Promise.resolve(), 'constructor', { get() { stop(); return Promise; } });
-            }
-            """);
         host.Engine.Modules.Add("disposes", $"log('disposes'); {wait}{resources}{end}");
         host.Engine.Modules.Add("needsIt", "import 'disposes'; log('needsIt');");
         var snapshot = host.Engine.Advanced.CaptureGlobalSnapshot();
 
         var failure = host.Import("needsIt");
-        ShouldBeTheInterruption(failure, Interruption.HostException);
+        failure.ShouldBeTheInterruption(Interruption.HostException);
 
         ShouldBeKeptErrorOf(host.Import("disposes"), failure);
         ShouldBeKeptErrorOf(host.Import("needsIt"), failure);
@@ -500,7 +426,7 @@ public class HostModuleInterruptionTests
         host.Log.Should().Be(end == "" ? "disposes,disposes,needsIt" : "disposes,disposes");
     }
 
-    public static MatrixTheoryData<Interruption, bool> AModuleThatDoesNotNeedTheInterruptedOneRunsCases => new(Interruptions, [false, true]);
+    public static MatrixTheoryData<Interruption, bool> AModuleThatDoesNotNeedTheInterruptedOneRunsCases => new(InterruptibleEngine.Interruptions, [false, true]);
 
     [Theory]
     [MemberData(nameof(AModuleThatDoesNotNeedTheInterruptedOneRunsCases))]
@@ -508,7 +434,7 @@ public class HostModuleInterruptionTests
     {
         var host = new Host(interruption, afterAwait);
         host.Engine.Modules.Add("fine", "log('fine'); await null; export const v = 7;");
-        ShouldBeTheInterruption(host.Import("main"), interruption);
+        host.Import("main").ShouldBeTheInterruption(interruption);
 
         host.Engine.Modules.Import("fine").Get("v").AsNumber().Should().Be(7);
         host.Engine.Evaluate("1 + 1").AsNumber().Should().Be(2);

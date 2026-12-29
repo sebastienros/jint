@@ -667,6 +667,7 @@ public partial class Engine
 
         internal ObjectInstance Import(ModuleRequest request, string? referencingModuleLocation)
         {
+            var interruptionsOnEntry = _engine._interruptionCount;
             var module = LoadRootModule(request, referencingModuleLocation);
 
             // The specification's load phase. Everything the module imports has to be present before it can
@@ -729,7 +730,7 @@ public partial class Engine
             // cannot wait for without deadlocking against itself. The namespace is handed back as it stands,
             // which is what a circular import observes anyway.
 
-            _engine.RunAvailableContinuations();
+            _engine.RunAvailableContinuationsSince(interruptionsOnEntry);
 
             return Module.GetModuleNamespace(module);
         }

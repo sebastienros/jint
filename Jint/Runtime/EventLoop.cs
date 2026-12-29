@@ -39,6 +39,9 @@ internal readonly struct EventLoopJob
 
     public int Generation => _generation;
 
+    /// <summary>The job itself when it resolves a promise with a thenable, or <see langword="null"/>.</summary>
+    internal PromiseResolveThenableJob? ThenableJob => (_state as Action)?.Target as PromiseResolveThenableJob;
+
     public void Run(Engine engine)
     {
         if (_state is PromiseReaction reaction)
@@ -361,6 +364,29 @@ internal sealed record EventLoop
         }
     }
 
+    /// <summary>
+    /// The promises that wait for another promise they were resolved with, by that one. It has none of them among its
+    /// reactions yet: https://tc39.es/ecma262/#sec-promise-resolve-functions calls its <c>then</c> in a job.
+    /// </summary>
+    internal Dictionary<JsPromise, List<JsPromise>> CollectAdoptions()
+    {
+        var adoptions = new Dictionary<JsPromise, List<JsPromise>>();
+        foreach (var queued in _events)
+        {
+            if (queued.ThenableJob is { Thenable: JsPromise adopted } job)
+            {
+                if (!adoptions.TryGetValue(adopted, out var adopting))
+                {
+                    adoptions.Add(adopted, adopting = []);
+                }
+
+                adopting.Add(job.Promise);
+            }
+        }
+
+        return adoptions;
+    }
+
     /// <param name="engine">The engine.</param>
     /// <param name="turn">Given by a thread that settles a promise, which gives way to one that has the turn.</param>
     /// <returns>
@@ -403,6 +429,7 @@ internal sealed record EventLoop
     private void Drain(Engine engine, EngineTurn? turn)
     {
         var ranJob = false;
+        var interruptionsBefore = engine._interruptionCount;
         try
         {
             // Looked at before every job: a host call may have begun while the last one ran.
@@ -420,6 +447,12 @@ internal sealed record EventLoop
 
                 if (!_events.TryDequeue(out var job))
                 {
+                    // Every job of this drain has ended as usual, so an interruption that came in one was caught there.
+                    if (engine.EndInterruptions(interruptionsBefore))
+                    {
+                        continue;
+                    }
+
                     break;
                 }
 
@@ -442,6 +475,12 @@ internal sealed record EventLoop
         }
         finally
         {
+            if (!engine.IsEvaluationInProgress)
+            {
+                // A host that only runs the queue, or a thread that settled a promise: no call ends after this one.
+                engine.EndInterruptions(since: 0);
+            }
+
             Interlocked.Exchange(ref _isProcessing, 0);
 
             // A waiter the enqueue woke while this drain was running could run nothing itself, so it is

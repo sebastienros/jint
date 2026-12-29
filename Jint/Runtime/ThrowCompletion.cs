@@ -30,6 +30,16 @@ internal static class ThrowCompletion
     };
 
     /// <summary>
+    /// <see cref="Is(Exception)"/> for a <c>try</c> whose <c>finally</c> has to know of an
+    /// <see cref="Native.Promise.Interruption"/>: it also does what <see cref="Native.Promise.Interruption.Note"/> does.
+    /// </summary>
+    internal static bool Is(Exception exception, out Exception? interruption)
+    {
+        interruption = Is(exception) ? null : exception;
+        return interruption is null;
+    }
+
+    /// <summary>
     /// The completion's value: what was thrown, or a new error of <paramref name="realm"/> with the exception's message. Call
     /// it from a <c>catch</c> block, never a filter: it runs engine code, which must see the stack already unwound.
     /// </summary>

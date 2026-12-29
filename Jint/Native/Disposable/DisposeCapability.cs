@@ -273,6 +273,7 @@ internal sealed class DisposeCapability
         {
             var suppressed = _engine.Intrinsics.SuppressedError.Construct(
                 _engine.Intrinsics.SuppressedError, "", error, _disposeCompletion.Value);
+            suppressed.StandForAllOf(error, _disposeCompletion.Value);
             _disposeCompletion = new Completion(CompletionType.Throw, suppressed, _disposeCompletion._source);
         }
         else
