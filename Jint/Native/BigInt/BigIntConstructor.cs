@@ -81,13 +81,12 @@ internal sealed partial class BigIntConstructor : Constructor
         return bigint & ((BigInteger.One << (int) bits) - BigInteger.One);
     }
 
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-bigint-constructor-number-value. Without an argument the value is <c>undefined</c>,
+    /// which ToBigInt refuses.
+    /// </summary>
     protected internal override JsValue Call(JsValue thisObject, JsCallArguments arguments)
     {
-        if (arguments.Length == 0)
-        {
-            return JsBigInt.Zero;
-        }
-
         var prim = TypeConverter.ToPrimitive(arguments.At(0), Types.Number);
         if (prim.IsNumber())
         {

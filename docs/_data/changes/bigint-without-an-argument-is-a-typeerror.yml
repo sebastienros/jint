@@ -1,0 +1,4 @@
+page: language
+kind: fix
+title: "`BigInt()` without an argument throws a `TypeError`"
+refs: [5242]
