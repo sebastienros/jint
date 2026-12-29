@@ -108,8 +108,11 @@ internal sealed class AsyncGeneratorInstance : ObjectInstance, ISuspendable
     /// Creates a new AsyncGeneratorRequest, enqueues it, and returns a Promise.
     /// If the generator is idle (suspended), starts processing the queue.
     /// </summary>
+    /// <remarks>Asks for stack before anything changes, as <see cref="Generator.GeneratorInstance.GeneratorResume"/> does.</remarks>
     internal JsValue AsyncGeneratorEnqueue(Completion completion)
     {
+        _engine._stackGuard.EnsureNativeStackHeadroom();
+
         var promiseCapability = PromiseConstructor.NewPromiseCapability(_engine, _engine.Realm.Intrinsics.Promise);
         var request = new AsyncGeneratorRequest(completion, promiseCapability);
         _asyncGeneratorQueue.Add(request);

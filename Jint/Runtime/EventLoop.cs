@@ -478,6 +478,7 @@ internal sealed record EventLoop
             if (!engine.IsEvaluationInProgress)
             {
                 // A host that only runs the queue, or a thread that settled a promise: no call ends after this one.
+                engine._exceptionLeftToHost = null;
                 engine.EndInterruptions(since: 0);
             }
 

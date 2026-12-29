@@ -600,18 +600,12 @@ internal sealed class AsyncFlatMapIterator : AsyncIteratorHelper
             // IteratorNext(innerIterator) (https://tc39.es/proposal-async-iterator-helpers/#sec-asynciteratorprototype.flatmap)
             // calls the [[NextMethod]] GetIteratorFlattenable read once, never `next` read again; one that was not
             // callable fails the step with a TypeError (sebastienros/jint#4419).
-            JsValue innerResult;
-            try
-            {
-                innerResult = _innerIterator.CallNextMethod();
-            }
-            catch (Exception e) when (ThrowCompletion.Is(e))
-            {
-                // IfAbruptCloseAsyncIterator(innerNextPromise, iterated): whoever catches this closes the outer iterator
-                // and completes the helper. The inner iterator is not closed, then or by a later return().
-                _innerIterator = null;
-                throw;
-            }
+            // IfAbruptCloseAsyncIterator(innerNextPromise, iterated): whoever catches what it throws closes the outer iterator
+            // and completes the helper. The inner iterator is not closed, then or by a later return().
+            var innerIterator = _innerIterator;
+            _innerIterator = null;
+            var innerResult = innerIterator.CallNextMethod();
+            _innerIterator = innerIterator;
 
             var innerPromise = (JsPromise) _engine.Realm.Intrinsics.Promise.PromiseResolve(innerResult);
             var self = this;

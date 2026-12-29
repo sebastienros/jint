@@ -247,49 +247,21 @@ internal sealed partial class IteratorConstructor : Constructor
         // 8-14. Create iterators from the iterables array
         // Per spec: iterate and call GetIteratorFlattenable for each element immediately
         var iters = new List<IteratorInstance.ObjectIterator>();
-        var iterablesIterator = iterablesObj.GetIterator(_realm).Iterator;
-        var inputIterClosed = false;
+        var iterablesIterator = iterablesObj.GetIterator(_realm);
 
+        ZipIterator? result = null;
         try
         {
-            while (iterablesIterator.TryIteratorStep(out var result))
+            while (iterablesIterator.TryIteratorStepValue(out var value))
             {
-                var value = result.Get(CommonProperties.Value);
-
                 // GetIteratorFlattenable handles non-objects by throwing TypeError
-                try
-                {
-                    var iterator = GetIteratorFlattenable(value, StringHandlingType.RejectStrings, out _);
-                    iters.Add(iterator);
-                }
-                catch
-                {
-                    // IfAbruptCloseIterators: close (inputIter + iters) in reverse
-                    // Per spec, reverse order of [inputIter, ...iters] = iters in reverse, then inputIter
-                    inputIterClosed = true;
-                    CloseIteratorsReverse(iters);
-                    iterablesIterator.Close(CompletionType.Throw);
-                    throw;
-                }
+                iters.Add(GetIteratorFlattenable(value, StringHandlingType.RejectStrings, out _));
             }
-        }
-        catch
-        {
-            // If iterablesIterator step throws, close collected iterators
-            if (!inputIterClosed)
-            {
-                CloseIteratorsReverse(iters);
-            }
-            throw;
-        }
 
-        // Get padding iterator now that we have all iters collected: GetIterator(paddingOption, sync), whose every abrupt
-        // completion - a missing or throwing @@iterator, an answer that is not an object, a throwing `next` read - is
-        // IfAbruptCloseIterators(paddingIter, iters) (https://tc39.es/ecma262/#sec-iterator.zip step 14.b.ii). The catch
-        // below is that close, so the TypeErrors are only thrown here: closing first as well closed every iterator twice.
-        if (paddingObj != null)
-        {
-            try
+            // Get padding iterator now that we have all iters collected: GetIterator(paddingOption, sync), whose every abrupt
+            // completion - a missing or throwing @@iterator, an answer that is not an object, a throwing `next` read - is
+            // IfAbruptCloseIterators(paddingIter, iters) (https://tc39.es/ecma262/#sec-iterator.zip step 14.b.ii).
+            if (paddingObj != null)
             {
                 var method = paddingObj.GetMethod(GlobalSymbolRegistry.Iterator);
                 if (method is null)
@@ -304,64 +276,33 @@ internal sealed partial class IteratorConstructor : Constructor
                     return Undefined;
                 }
                 paddingIterator = new IteratorInstance.ObjectIterator(iterObj);
+
+                // Per spec: read exactly iters.Count values, then close if not exhausted
+                paddingValues = new JsValue[iters.Count];
+                var paddingRecord = new IteratorRecord(paddingIterator);
+                for (var i = 0; i < paddingValues.Length; i++)
+                {
+                    paddingValues[i] = !paddingRecord.Done && paddingRecord.TryIteratorStepValue(out var padding)
+                        ? padding
+                        : Undefined;
+                }
+
+                // If padding iterator wasn't exhausted, close it
+                paddingRecord.CloseIfNotDone(CompletionType.Normal);
             }
-            catch
-            {
-                CloseIteratorsReverse(iters);
-                throw;
-            }
+
+            // 16. Return IteratorZip(iters, mode, padding, finishResults).
+            result = new ZipIterator(_engine, iters, mode, paddingIterator, paddingValues, FinishResults);
+            return result;
         }
-
-        // Get padding values if we have a padding iterator
-        // Per spec: read exactly iters.Count values, then close if not exhausted
-        if (paddingIterator != null)
+        finally
         {
-            paddingValues = new JsValue[iters.Count];
-            var usingIterator = true;
-
-            try
+            if (result is null)
             {
-                for (var i = 0; i < iters.Count; i++)
-                {
-                    if (usingIterator)
-                    {
-                        if (paddingIterator.TryIteratorStep(out var paddingResult))
-                        {
-                            paddingValues[i] = paddingResult.Get(CommonProperties.Value);
-                        }
-                        else
-                        {
-                            // Padding iterator exhausted
-                            usingIterator = false;
-                            paddingValues[i] = Undefined;
-                        }
-                    }
-                    else
-                    {
-                        paddingValues[i] = Undefined;
-                    }
-                }
-            }
-            catch
-            {
-                // If IteratorStepValue throws, close all collected iters
+                // IfAbruptCloseIterators over [inputIter, ...iters], in reverse. A step of inputIter that threw left it
+                // done, and so did the one that reported its end.
                 CloseIteratorsReverse(iters);
-                throw;
-            }
-
-            // If padding iterator wasn't exhausted, close it
-            if (usingIterator)
-            {
-                try
-                {
-                    paddingIterator.Close(CompletionType.Normal);
-                }
-                catch
-                {
-                    // If closing padding iterator throws, close all collected iters
-                    CloseIteratorsReverse(iters);
-                    throw;
-                }
+                iterablesIterator.CloseIfNotDone(CompletionType.Throw);
             }
         }
 
@@ -376,9 +317,6 @@ internal sealed partial class IteratorConstructor : Constructor
             }
             return array;
         }
-
-        // 16. Return IteratorZip(iters, mode, padding, finishResults).
-        return new ZipIterator(_engine, iters, mode, paddingIterator, paddingValues, FinishResults);
     }
 
     /// <summary>
@@ -450,92 +388,65 @@ internal sealed partial class IteratorConstructor : Constructor
         var iters = new List<IteratorInstance.ObjectIterator>();
         var keysList = new List<JsValue>();
 
-        foreach (var key in ownKeys)
+        ZipIterator? result = null;
+        try
         {
-            // existence + enumerability is the whole question; the descriptor was discarded either way.
-            // The probe still fires a proxy's getOwnPropertyDescriptor trap exactly once, so the
-            // iterator-closing guard around it is as necessary as before.
-            OwnPropertyProbe probe;
-            try
+            foreach (var key in ownKeys)
             {
-                probe = iterablesObj.ProbeOwnPropertyChecked(key);
-            }
-            catch
-            {
-                CloseIteratorsReverse(iters);
-                throw;
-            }
+                // existence + enumerability is the whole question; the descriptor was discarded either way.
+                // The probe still fires a proxy's getOwnPropertyDescriptor trap exactly once.
+                if (iterablesObj.ProbeOwnPropertyChecked(key) != OwnPropertyProbe.Enumerable)
+                {
+                    continue;
+                }
 
-            if (probe != OwnPropertyProbe.Enumerable)
-            {
-                continue;
-            }
+                var value = iterablesObj.Get(key);
 
-            JsValue value;
-            try
-            {
-                value = iterablesObj.Get(key);
-            }
-            catch
-            {
-                CloseIteratorsReverse(iters);
-                throw;
-            }
+                // Per spec, skip undefined values - they are not included in results
+                if (value.IsUndefined())
+                {
+                    continue;
+                }
 
-            // Per spec, skip undefined values - they are not included in results
-            if (value.IsUndefined())
-            {
-                continue;
-            }
-
-            try
-            {
-                var iterator = GetIteratorFlattenable(value, StringHandlingType.RejectStrings, out _);
-                iters.Add(iterator);
+                iters.Add(GetIteratorFlattenable(value, StringHandlingType.RejectStrings, out _));
                 keysList.Add(key);
             }
-            catch
-            {
-                CloseIteratorsReverse(iters);
-                throw;
-            }
-        }
 
-        // Get padding values from the padding object if present
-        // Per spec, only call Get (not HasProperty)
-        // If Get throws, close all collected iters
-        if (paddingObj != null)
-        {
-            paddingValues = new JsValue[keysList.Count];
-            try
+            // Get padding values from the padding object if present
+            // Per spec, only call Get (not HasProperty)
+            if (paddingObj != null)
             {
+                paddingValues = new JsValue[keysList.Count];
                 for (var i = 0; i < keysList.Count; i++)
                 {
-                    var key = keysList[i];
-                    paddingValues[i] = paddingObj.Get(key);
+                    paddingValues[i] = paddingObj.Get(keysList[i]);
                 }
             }
-            catch
+
+            var capturedKeys = keysList.ToArray();
+            result = new ZipIterator(_engine, iters, mode, paddingIterator, paddingValues, values => FinishResults(capturedKeys, values));
+            return result;
+        }
+        finally
+        {
+            if (result is null)
             {
+                // Every step above is IfAbruptCloseIterators over the iterators collected so far.
                 CloseIteratorsReverse(iters);
-                throw;
             }
         }
 
-        // Create finishResults closure that builds an object
-        var capturedKeys = keysList.ToArray();
-        JsValue FinishResults(JsValue[] values)
+        // The object finishResults creates
+        JsValue FinishResults(JsValue[] keys, JsValue[] values)
         {
             // Create null-prototype object
             var obj = OrdinaryObjectCreate(_engine, null);
-            for (var i = 0; i < capturedKeys.Length; i++)
+            for (var i = 0; i < keys.Length; i++)
             {
-                obj.CreateDataPropertyOrThrow(capturedKeys[i], values[i]);
+                obj.CreateDataPropertyOrThrow(keys[i], values[i]);
             }
             return obj;
         }
-
-        return new ZipIterator(_engine, iters, mode, paddingIterator, paddingValues, FinishResults);
     }
 
     /// <summary>

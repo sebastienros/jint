@@ -163,8 +163,14 @@ internal sealed class GeneratorInstance : ObjectInstance, ISuspendable
     /// <summary>
     /// https://tc39.es/ecma262/#sec-generatorresume
     /// </summary>
+    /// <remarks>
+    /// The body may resume another generator, and script can chain them to any depth without a call of a script function,
+    /// so each resumption asks for stack. It does so before anything of the generator changes.
+    /// </remarks>
     public ObjectInstance GeneratorResume(JsValue? value, JsValue? generatorBrand)
     {
+        _engine._stackGuard.EnsureNativeStackHeadroom();
+
         var state = GeneratorValidate(generatorBrand);
         if (state == GeneratorState.Completed)
         {
@@ -196,8 +202,11 @@ internal sealed class GeneratorInstance : ObjectInstance, ISuspendable
     /// <summary>
     /// https://tc39.es/ecma262/#sec-generatorresumeabrupt
     /// </summary>
+    /// <remarks>Asks for stack as <see cref="GeneratorResume"/> does.</remarks>
     public JsValue GeneratorResumeAbrupt(in Completion abruptCompletion, JsValue? generatorBrand)
     {
+        _engine._stackGuard.EnsureNativeStackHeadroom();
+
         var state = GeneratorValidate(generatorBrand);
         if (state == GeneratorState.SuspendedStart)
         {

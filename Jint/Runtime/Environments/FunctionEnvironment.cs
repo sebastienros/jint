@@ -426,7 +426,7 @@ internal sealed class FunctionEnvironment : DeclarativeEnvironment
                     while (!iterator.Done)
                     {
                         // A built-in iterator's steps cross no statement boundary, so the loop checks the constraints
-                        // itself, as IteratorProtocol.Execute does; the catch below closes the iterator if one throws.
+                        // itself, as IteratorProtocol.Execute does; the finally below closes the iterator if one throws.
                         if (++iterations % Engine.ConstraintCheckInterval == 0)
                         {
                             _engine.Constraints.Check();
@@ -460,15 +460,14 @@ internal sealed class FunctionEnvironment : DeclarativeEnvironment
                 value[0] = !iterator.Done && iterator.TryIteratorStepValue(out var stepped) ? stepped : Undefined;
                 SetFunctionParameter(context, element, value, 0, initiallyEmpty);
             }
+
+            iterator.CloseIfNotDone(CompletionType.Normal);
         }
-        catch
+        finally
         {
             // A step that threw left the record done, and is not closed.
             iterator.CloseIfNotDone(CompletionType.Throw);
-            throw;
         }
-
-        iterator.CloseIfNotDone(CompletionType.Normal);
     }
 
     private void BindRestElement(EvaluationContext context, RestElement restElement, JsArray rest, bool initiallyEmpty)

@@ -36,6 +36,9 @@ internal sealed partial class AsyncIteratorHelperPrototype : Prototype
     [JsFunction]
     private JsValue Next(JsValue thisObject)
     {
+        // Helpers can be chained to any depth, and the method this calls may be that of another one.
+        _engine._stackGuard.EnsureNativeStackHeadroom();
+
         if (thisObject is AsyncIteratorHelper helper)
         {
             return helper.Next();
@@ -51,6 +54,9 @@ internal sealed partial class AsyncIteratorHelperPrototype : Prototype
     [JsFunction]
     private JsValue Return(JsValue thisObject)
     {
+        // Helpers can be chained to any depth, and the method this calls may be that of another one.
+        _engine._stackGuard.EnsureNativeStackHeadroom();
+
         if (thisObject is AsyncIteratorHelper helper)
         {
             return helper.Return();

@@ -69,9 +69,9 @@ internal abstract class ReflectionAccessor
     /// </summary>
     protected bool HasIndexer => _indexer is not null;
 
-    protected abstract object? DoGetValue(object target, string memberName);
+    protected abstract object? DoGetValue(Engine engine, object target, string memberName);
 
-    protected abstract void DoSetValue(object target, string memberName, object? value);
+    protected abstract void DoSetValue(Engine engine, object target, string memberName, object? value);
 
     /// <summary>
     /// Compiled fast lane: reads the member and produces the <see cref="JsValue"/> directly,
@@ -117,12 +117,11 @@ internal abstract class ReflectionAccessor
         {
             try
             {
-                value = DoGetValue(target, memberName);
+                value = DoGetValue(engine, target, memberName);
             }
             catch (TargetInvocationException tie)
             {
-                engine.CheckAmortizedConstraintsAtHostBoundary();
-                Throw.MeaningfulException(engine, tie);
+                HostException.EndCall(engine, tie);
             }
         }
         else
@@ -202,9 +201,9 @@ internal abstract class ReflectionAccessor
 
         try
         {
-            DoSetValue(target, memberName, converted);
+            DoSetValue(engine, target, memberName, converted);
         }
-        catch (TargetInvocationException exception)
+        catch (Exception exception) when (exception is TargetInvocationException || RefusesAsReadOnly(exception))
         {
             engine.CheckAmortizedConstraintsAtHostBoundary();
             if (RefusesAsReadOnly(exception))
@@ -240,5 +239,5 @@ internal abstract class ReflectionAccessor
     /// <see cref="CreatePropertyDescriptor"/> through its slot whenever the guarded devirtualization of it does not
     /// apply (#4518).
     /// </remarks>
-    protected virtual bool RefusesAsReadOnly(TargetInvocationException exception) => false;
+    protected virtual bool RefusesAsReadOnly(Exception exception) => false;
 }

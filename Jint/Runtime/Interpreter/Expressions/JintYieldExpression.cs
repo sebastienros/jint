@@ -368,137 +368,82 @@ internal sealed class JintYieldExpression : JintExpression
         CompletionType receivedType,
         JsValue receivedValue)
     {
+        var threw = true;
+        try
+        {
+            var result = StepDelegate(context, generator, iterator, receivedType, receivedValue);
+            threw = false;
+            return result;
+        }
+        finally
+        {
+            if (threw)
+            {
+                // Nothing resumes into it, and a later evaluation of this yield* must call GetIterator afresh rather than
+                // continue the delegate that failed (sebastienros/jint#4440).
+                generator.EndDelegation();
+            }
+        }
+    }
+
+    /// <summary>
+    /// The loop of <see cref="RunYieldDelegateLoop"/>: steps the delegate until the generator suspends or the delegation
+    /// ends.
+    /// </summary>
+    private JsValue StepDelegate(
+        EvaluationContext context,
+        GeneratorInstance generator,
+        IteratorInstance iterator,
+        CompletionType receivedType,
+        JsValue receivedValue)
+    {
         var engine = context.Engine;
         var generatorKind = engine.ExecutionContext.GetGeneratorKind();
 
-        try
+        while (true)
         {
-            while (true)
+            if (receivedType == CompletionType.Normal)
             {
-                if (receivedType == CompletionType.Normal)
+                // Per spec 14.4.14 step 7.a.v: use cached nextMethod (obtained once in step 7.a.i)
+                var nextMethod = generator._delegatingNextMethod;
+                if (nextMethod is null)
                 {
-                    // Per spec 14.4.14 step 7.a.v: use cached nextMethod (obtained once in step 7.a.i)
-                    var nextMethod = generator._delegatingNextMethod;
-                    if (nextMethod is null)
-                    {
-                        Throw.TypeError(engine.Realm, "Iterator does not have next method");
-                        return JsValue.Undefined; // unreachable
-                    }
-
-                    var innerResultValue = nextMethod.Call(iterator.Instance, new[] { receivedValue });
-                    if (generatorKind == GeneratorKind.Async)
-                    {
-                        innerResultValue = Await(context, innerResultValue);
-                    }
-
-                    if (innerResultValue is not ObjectInstance innerResult)
-                    {
-                        Throw.TypeError(engine.Realm, "Iterator result is not an object");
-                        return JsValue.Undefined; // unreachable
-                    }
-
-                    var done = IteratorComplete(innerResult);
-                    if (done)
-                    {
-                        // Delegation complete - clean up and return the final value
-                        generator._delegatingIterator = null;
-                        generator._delegatingYieldNode = null;
-                        return IteratorValue(innerResult);
-                    }
-
-                    if (generatorKind == GeneratorKind.Async)
-                    {
-                        var asyncReceived = AsyncGeneratorYield(context, IteratorValue(innerResult));
-                        receivedType = asyncReceived.Type;
-                        receivedValue = asyncReceived.Value;
-                    }
-                    else
-                    {
-                        // Yield the value from the inner iterator and suspend
-                        // Per spec, pass innerResult directly to GeneratorYield to preserve its exact state
-                        SuspendForDelegation(context, generator, innerResult, CompletionType.Normal);
-
-                        // Check if suspended - if so, return to propagate suspension up the call stack
-                        if (context.IsSuspended())
-                        {
-                            return JsValue.Undefined;
-                        }
-                    }
+                    Throw.TypeError(engine.Realm, "Iterator does not have next method");
+                    return JsValue.Undefined; // unreachable
                 }
-                else if (receivedType == CompletionType.Throw)
+
+                var innerResultValue = nextMethod.Call(iterator.Instance, new[] { receivedValue });
+                if (generatorKind == GeneratorKind.Async)
                 {
-                    var iteratorInstance = iterator.Instance;
-                    var throwMethod = iteratorInstance.GetMethod("throw");
-                    if (throwMethod is not null)
-                    {
-                        var innerResult = throwMethod.Call(iteratorInstance, new[] { receivedValue });
-                        if (generatorKind == GeneratorKind.Async)
-                        {
-                            innerResult = Await(context, innerResult);
-                        }
-
-                        if (innerResult is not ObjectInstance innerObj)
-                        {
-                            Throw.TypeError(engine.Realm, "Iterator result is not an object");
-                            return JsValue.Undefined; // unreachable
-                        }
-
-                        var done = IteratorComplete(innerObj);
-                        if (done)
-                        {
-                            // Delegation complete - clean up and return the final value
-                            generator._delegatingIterator = null;
-                            generator._delegatingYieldNode = null;
-                            return IteratorValue(innerObj);
-                        }
-
-                        if (generatorKind == GeneratorKind.Async)
-                        {
-                            var asyncReceived = AsyncGeneratorYield(context, IteratorValue(innerObj));
-                            receivedType = asyncReceived.Type;
-                            receivedValue = asyncReceived.Value;
-                        }
-                        else
-                        {
-                            // Yield the result and suspend
-                            SuspendForDelegation(context, generator, innerObj, CompletionType.Normal);
-
-                            // Check if suspended - if so, return to propagate suspension up the call stack
-                            if (context.IsSuspended())
-                            {
-                                return JsValue.Undefined;
-                            }
-                        }
-                    }
-                    else
-                    {
-                        // NOTE: If iterator does not have a throw method, this throw is going to terminate the yield* loop.
-                        // But first we need to give iterator a chance to clean up. Only a generator runs this loop; an async
-                        // generator closes its delegate in CloseDelegateWithoutThrow.
-                        iterator.Close(CompletionType.Normal);
-
-                        generator._delegatingIterator = null;
-                        generator._delegatingYieldNode = null;
-                        Throw.TypeError(engine.Realm, "Iterator does not have throw method");
-                    }
+                    innerResultValue = Await(context, innerResultValue);
                 }
-                else // receivedType == CompletionType.Return
-                {
-                    // Only a generator runs this loop; an async generator's return() is DelegateReturn's.
-                    var innerReturnObj = ForwardReturnToDelegate(engine.Realm, iterator, receivedValue, out var returnValue);
-                    if (innerReturnObj is null)
-                    {
-                        // Steps 7.c.iii.3 and 7.c.viii.2: Return ReturnCompletion(value). The generator completes with it
-                        // once the statement has run the finally blocks, which _returnRequested asks it to; see DeliverReturn.
-                        generator._delegatingIterator = null;
-                        generator._delegatingYieldNode = null;
-                        generator._returnRequested = true;
-                        generator._suspendedValue = returnValue;
-                        return DeliverReturn(returnValue, syncGenerator: true);
-                    }
 
-                    // Step 7.c.x: GeneratorYield(innerReturnResult), and the delegation goes on.
-                    SuspendForDelegation(context, generator, innerReturnObj, CompletionType.Normal);
+                if (innerResultValue is not ObjectInstance innerResult)
+                {
+                    Throw.TypeError(engine.Realm, "Iterator result is not an object");
+                    return JsValue.Undefined; // unreachable
+                }
+
+                var done = IteratorComplete(innerResult);
+                if (done)
+                {
+                    // Delegation complete - clean up and return the final value
+                    generator._delegatingIterator = null;
+                    generator._delegatingYieldNode = null;
+                    return IteratorValue(innerResult);
+                }
+
+                if (generatorKind == GeneratorKind.Async)
+                {
+                    var asyncReceived = AsyncGeneratorYield(context, IteratorValue(innerResult));
+                    receivedType = asyncReceived.Type;
+                    receivedValue = asyncReceived.Value;
+                }
+                else
+                {
+                    // Yield the value from the inner iterator and suspend
+                    // Per spec, pass innerResult directly to GeneratorYield to preserve its exact state
+                    SuspendForDelegation(context, generator, innerResult, CompletionType.Normal);
 
                     // Check if suspended - if so, return to propagate suspension up the call stack
                     if (context.IsSuspended())
@@ -507,13 +452,87 @@ internal sealed class JintYieldExpression : JintExpression
                     }
                 }
             }
-        }
-        catch
-        {
-            // The delegation ended by a throw: nothing resumes into it, and a later evaluation of this yield* must call
-            // GetIterator afresh rather than continue the delegate that failed (sebastienros/jint#4440).
-            generator.EndDelegation();
-            throw;
+            else if (receivedType == CompletionType.Throw)
+            {
+                var iteratorInstance = iterator.Instance;
+                var throwMethod = iteratorInstance.GetMethod("throw");
+                if (throwMethod is not null)
+                {
+                    var innerResult = throwMethod.Call(iteratorInstance, new[] { receivedValue });
+                    if (generatorKind == GeneratorKind.Async)
+                    {
+                        innerResult = Await(context, innerResult);
+                    }
+
+                    if (innerResult is not ObjectInstance innerObj)
+                    {
+                        Throw.TypeError(engine.Realm, "Iterator result is not an object");
+                        return JsValue.Undefined; // unreachable
+                    }
+
+                    var done = IteratorComplete(innerObj);
+                    if (done)
+                    {
+                        // Delegation complete - clean up and return the final value
+                        generator._delegatingIterator = null;
+                        generator._delegatingYieldNode = null;
+                        return IteratorValue(innerObj);
+                    }
+
+                    if (generatorKind == GeneratorKind.Async)
+                    {
+                        var asyncReceived = AsyncGeneratorYield(context, IteratorValue(innerObj));
+                        receivedType = asyncReceived.Type;
+                        receivedValue = asyncReceived.Value;
+                    }
+                    else
+                    {
+                        // Yield the result and suspend
+                        SuspendForDelegation(context, generator, innerObj, CompletionType.Normal);
+
+                        // Check if suspended - if so, return to propagate suspension up the call stack
+                        if (context.IsSuspended())
+                        {
+                            return JsValue.Undefined;
+                        }
+                    }
+                }
+                else
+                {
+                    // NOTE: If iterator does not have a throw method, this throw is going to terminate the yield* loop.
+                    // But first we need to give iterator a chance to clean up. Only a generator runs this loop; an async
+                    // generator closes its delegate in CloseDelegateWithoutThrow.
+                    iterator.Close(CompletionType.Normal);
+
+                    generator._delegatingIterator = null;
+                    generator._delegatingYieldNode = null;
+                    Throw.TypeError(engine.Realm, "Iterator does not have throw method");
+                }
+            }
+            else // receivedType == CompletionType.Return
+            {
+                // Only a generator runs this loop; an async generator's return() is DelegateReturn's.
+                var innerReturnObj = ForwardReturnToDelegate(engine.Realm, iterator, receivedValue, out var returnValue);
+                if (innerReturnObj is null)
+                {
+                    // Steps 7.c.iii.3 and 7.c.viii.2: Return ReturnCompletion(value). The generator completes with it
+                    // once the statement has run the finally blocks, which _returnRequested asks it to; see DeliverReturn.
+                    generator._delegatingIterator = null;
+                    generator._delegatingYieldNode = null;
+                    generator._returnRequested = true;
+                    generator._suspendedValue = returnValue;
+                    return DeliverReturn(returnValue, syncGenerator: true);
+                }
+
+                // Step 7.c.x: GeneratorYield(innerReturnResult), and the delegation goes on.
+                SuspendForDelegation(context, generator, innerReturnObj, CompletionType.Normal);
+
+                // Check if suspended - if so, return to propagate suspension up the call stack
+                if (context.IsSuspended())
+                {
+                    return JsValue.Undefined;
+                }
+            }
         }
     }
 

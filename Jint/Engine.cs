@@ -113,6 +113,12 @@ public sealed partial class Engine : IDisposable
     {
         if (--_hostEntryDepth == 0)
         {
+            if (!_eventLoop.IsRunningJob)
+            {
+                // Otherwise this is a call inside a job that goes on, and the drain that runs it forgets the exception.
+                _exceptionLeftToHost = null;
+            }
+
             EndInterruptions(since: 0);
             _turn?.LeaveHostCall();
         }
@@ -1214,15 +1220,19 @@ public sealed partial class Engine : IDisposable
             var list = GetOrBuildScriptStatementList(script, reEvaluation);
 
             Completion result;
+            var completed = false;
             try
             {
                 result = list.Execute(_evaluationContext);
+                completed = true;
             }
-            catch
+            finally
             {
-                // unhandled exception
-                CallStack.TrimTo(callStackDepthOnEntry);
-                throw;
+                if (!completed)
+                {
+                    // unhandled exception
+                    CallStack.TrimTo(callStackDepthOnEntry);
+                }
             }
 
             if (result.Type == CompletionType.Throw)
@@ -1402,6 +1412,24 @@ public sealed partial class Engine : IDisposable
     internal void OnPromiseRejectionTracker(JsPromise promise, PromiseRejectionOperation operation)
     {
         Advanced.RaisePromiseRejectionTracker(promise, operation);
+    }
+
+    /// <summary>
+    /// The last exception that <see cref="Options.InteropOptions.ExceptionHandler"/> left to the host, or may not give to
+    /// script. The handler is not asked again on its way there (<see cref="HostException.MayReachScript"/>).
+    /// </summary>
+    internal Exception? _exceptionLeftToHost;
+
+    /// <summary>
+    /// Remembers <see cref="_exceptionLeftToHost"/> until the outermost call or the drain of the queue ends. When the host reads
+    /// a member by itself, there is neither: nothing would forget the exception, and nobody further out asks again.
+    /// </summary>
+    internal void LeaveToHost(Exception exception)
+    {
+        if (_hostEntryDepth > 0 || _eventLoop.IsRunningJob)
+        {
+            _exceptionLeftToHost = exception;
+        }
     }
 
     /// <summary>How many <see cref="Interruption">interruptions</see> there have been.</summary>

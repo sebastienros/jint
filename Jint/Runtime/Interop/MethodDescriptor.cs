@@ -55,7 +55,7 @@ internal sealed class MethodDescriptor
 #if NET8_0_OR_GREATER
     /// <summary>
     /// The value the reflection binder would substitute for each elided optional argument, resolved once so
-    /// <see cref="Invoke(object, Span{object})"/> can supply it itself and keep the fast invoker, and so
+    /// <see cref="Invoke(Engine, object, Span{object})"/> can supply it itself and keep the fast invoker, and so
     /// <see cref="CompiledMethodInvoker"/> can bake it into its thunk. <see cref="DBNull"/> marks a
     /// parameter whose default only the binder can produce.
     /// </summary>
@@ -333,29 +333,25 @@ internal sealed class MethodDescriptor
 #endif
 
     /// <summary>
-    /// Invokes the method using a cached fast invoker when available. Target exceptions are
-    /// normalized to <see cref="TargetInvocationException"/> to match MethodBase.Invoke behavior.
+    /// Invokes the method using a cached fast invoker when available. Target exceptions are wrapped in
+    /// <see cref="TargetInvocationException"/> as <see cref="HostException.NeedsWrapper(Engine, Exception)"/> says.
     /// </summary>
-    public object? Invoke(object? instance, object?[] parameters)
+    public object? Invoke(Engine engine, object? instance, object?[] parameters)
     {
 #if NET8_0_OR_GREATER
-        return Invoke(instance, parameters.AsSpan());
+        return Invoke(engine, instance, parameters.AsSpan());
 #else
-        return Method switch
-        {
-            MethodInfo m => m.Invoke(instance, parameters),
-            ConstructorInfo c => c.Invoke(parameters),
-            _ => throw new NotSupportedException("Method is unknown type"),
-        };
+        return HostException.Invoke(engine, Method, instance, parameters);
 #endif
     }
 
 #if NET8_0_OR_GREATER
     /// <summary>
     /// Invokes the method using a cached fast invoker; the span may be a slice of a pooled,
-    /// oversized buffer. Target exceptions are normalized to <see cref="TargetInvocationException"/>.
+    /// oversized buffer. Target exceptions are wrapped in <see cref="TargetInvocationException"/> as
+    /// <see cref="HostException.NeedsWrapper(Engine, Exception)"/> says.
     /// </summary>
-    public object? Invoke(object? instance, Span<object?> parameters)
+    private object? Invoke(Engine engine, object? instance, Span<object?> parameters)
     {
         // MethodInvoker/ConstructorInvoker don't perform Type.Missing default-value substitution. Doing it
         // here - with the very value the binder would have picked - keeps the fast invoker for the common
@@ -369,12 +365,7 @@ internal sealed class MethodDescriptor
                 {
                     if (!TrySubstituteDefaultValues(parameters))
                     {
-                        return Method switch
-                        {
-                            MethodInfo m => m.Invoke(instance, parameters.ToArray()),
-                            ConstructorInfo c => c.Invoke(parameters.ToArray()),
-                            _ => throw new NotSupportedException("Method is unknown type"),
-                        };
+                        return HostException.Invoke(engine, Method, instance, parameters.ToArray());
                     }
 
                     break;
@@ -399,7 +390,7 @@ internal sealed class MethodDescriptor
                 return invoker.Invoke(parameters);
             }
         }
-        catch (Exception e) when (e is not TargetInvocationException)
+        catch (Exception e) when (HostException.NeedsWrapper(engine, e))
         {
             // MethodBase.Invoke wraps exceptions thrown by the invoked member, the fast
             // invokers rethrow them as-is - normalize so callers see the legacy shape
@@ -650,12 +641,12 @@ internal sealed class MethodDescriptor
                 parameters[i] = converted;
             }
 
-            var retVal = Invoke(instance, parameters);
+            var retVal = Invoke(engine, instance, parameters);
             return JsValue.FromObject(engine, retVal);
         }
         catch (TargetInvocationException exception)
         {
-            Throw.MeaningfulException(engine, exception);
+            HostException.EndCall(engine, exception);
             return null;
         }
     }

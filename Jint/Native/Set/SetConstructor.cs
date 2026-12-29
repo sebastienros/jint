@@ -51,7 +51,7 @@ public sealed partial class SetConstructor : Constructor
             {
                 var args = new JsValue[1];
                 var iterations = 0;
-                do
+                while (iterable.TryIteratorStepValue(out var nextValue))
                 {
                     // Check constraints periodically so a huge (or native-backed) iterable cannot run uninterrupted.
                     if (++iterations % Engine.ConstraintCheckInterval == 0)
@@ -59,22 +59,16 @@ public sealed partial class SetConstructor : Constructor
                         _engine.Constraints.Check();
                     }
 
-                    if (!iterable.TryIteratorStepValue(out var nextValue))
-                    {
-                        return set;
-                    }
-
                     args[0] = nextValue;
                     adder.Call(set, args);
                     _engine.CheckAmortizedConstraintsAfterNativeStep();
-                } while (true);
+                }
             }
-            catch
+            finally
             {
                 // Step 8.d closes for the adder's own abrupt completion (step 8.c); step 8.a's does
                 // not, and [[Done]] is what tells the two apart on every iteration, not just the first.
                 iterable.CloseIfNotDone(CompletionType.Throw);
-                throw;
             }
         }
 

@@ -124,13 +124,12 @@ internal sealed partial class ListFormatPrototype : Prototype
                 list.Add(next.AsString());
             }
         }
-        catch
+        finally
         {
             //       ii. Return ? IteratorClose(iteratorRecord, error).
             // Under a throw completion nothing the close raises replaces the TypeError
             // (https://tc39.es/ecma262/#sec-iteratorclose step 5).
             iteratorRecord.CloseIfNotDone(CompletionType.Throw);
-            throw;
         }
 
         return list.ToArray();

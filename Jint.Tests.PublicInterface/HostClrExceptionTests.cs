@@ -1,7 +1,9 @@
 #nullable enable
 
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using Jint.Native;
+using Jint.Native.Object;
 using Jint.Runtime;
 using Jint.Runtime.Interop;
 
@@ -343,6 +345,211 @@ public class HostClrExceptionTests
 
         exception.Message.Should().Be("XML parsing failed");
         exception.Error.AsObject().Get("message").AsString().Should().Be("XML parsing failed");
+    }
+
+    [Theory]
+    [InlineData("[2, 1].sort(fail);")]
+    [InlineData("[2, 1].toSorted(fail);")]
+    [InlineData("Array.prototype.sort.call({ length: 2, 0: 2, 1: 1 }, fail);")]
+    [InlineData("new Uint8Array([2, 1]).sort(fail);")]
+    [InlineData("new Uint8Array([2, 1]).toSorted(fail);")]
+    public void AnExceptionThatScriptMayNotCatchLeavesASortAsItIs(string script)
+    {
+        var failure = new InvalidOperationException("host blew up", new HostFailure("root cause"));
+        var engine = new Engine();
+        engine.SetValue("fail", new Func<int, int, int>((_, _) => throw failure));
+
+        Invoking(() => engine.Execute(script)).Should().Throw<InvalidOperationException>().Which.Should().BeSameAs(failure);
+    }
+
+    /// <summary>
+    /// The exception passes four calls into the host on its way out. Once it is clear at the first of them that it is for the
+    /// host, the others do not ask again.
+    /// </summary>
+    [Fact]
+    public void TheHandlerIsAskedOnceForAnExceptionThatGoesToTheHost()
+    {
+        var failure = new HostFailure("host blew up");
+        var asked = new List<Exception>();
+        var engine = new Engine(options => options.Interop.ExceptionHandler = exception =>
+        {
+            asked.Add(exception);
+            return false;
+        });
+        engine.SetValue("boom", new Action(() => throw failure));
+        engine.SetValue("run", new Action<Action>(static x => x()));
+        engine.SetValue("host", new Caller());
+        const string Script = "run(() => host.Call(() => run(boom)));";
+
+        Invoking(() => engine.Execute(Script)).Should().Throw<Exception>().Which.Should().BeSameAs(failure);
+        asked.Should().Equal(failure);
+
+        Invoking(() => engine.Execute(Script)).Should().Throw<Exception>().Which.Should().BeSameAs(failure);
+        asked.Should().Equal(failure, failure);
+    }
+
+    /// <summary>The host reads the member itself, so there is no call of the engine that could end.</summary>
+    [Fact]
+    public void TheHandlerIsAskedEachTimeTheHostReadsAMember()
+    {
+        var asked = 0;
+        var (engine, host, failure) = EngineWithUnreadableHost(() =>
+        {
+            asked++;
+            return false;
+        });
+
+        Record.Exception(() => host.Get("Value")).Should().BeSameAs(failure);
+        asked.Should().Be(1);
+
+        Record.Exception(() => host.Get("Value")).Should().BeSameAs(failure);
+        asked.Should().Be(2);
+
+        Record.Exception(() => engine.Evaluate("host.Value;")).Should().BeSameAs(failure);
+        asked.Should().Be(3);
+    }
+
+    /// <summary>
+    /// A function of the host reads the member after or in a callback, whose end is not the end of the call of the script.
+    /// </summary>
+    [Theory]
+    [InlineData("read(() => { });")]
+    [InlineData("run(() => host.Value);")]
+    [InlineData("run(() => read(() => { }));")]
+    public void TheHandlerIsAskedOnceWhenAFunctionWithACallbackReadsAMember(string script)
+    {
+        AssertTheHandlerIsAskedOnce(script, static (engine, x) => engine.Execute(x));
+    }
+
+    /// <summary>A job that the host starts by settling a promise runs outside of any call.</summary>
+    [Theory]
+    [InlineData("host.Value;")]
+    [InlineData("read(() => { });")]
+    [InlineData("run(() => host.Value);")]
+    [InlineData("run(() => read(() => { }));")]
+    public void TheHandlerIsAskedOnceInAJobOutsideOfACall(string script)
+    {
+        AssertTheHandlerIsAskedOnce(script, static (engine, x) =>
+        {
+            var settled = engine.Advanced.RegisterPromise();
+            engine.SetValue("settled", settled.Promise);
+            engine.Execute($"settled.then(() => {{ {x} }});");
+            settled.Resolve(JsValue.Undefined);
+        });
+    }
+
+    private static void AssertTheHandlerIsAskedOnce(string script, Action<Engine, string> run)
+    {
+        var asked = 0;
+        var (engine, host, failure) = EngineWithUnreadableHost(() => ++asked > 1);
+        engine.SetValue("run", new Action<Action>(static x => x()));
+        engine.SetValue("read", new Action<Action>(x =>
+        {
+            x();
+            host.Get("Value");
+        }));
+
+        Record.Exception(() => run(engine, $"var caught; try {{ {script} }} catch (e) {{ caught = e; }}")).Should().BeSameAs(failure);
+        asked.Should().Be(1);
+
+        // the call or the job is over, so the handler is asked again
+        Record.Exception(() => host.Get("Value")).Should().BeOfType<JavaScriptException>();
+        asked.Should().Be(2);
+    }
+
+    private static (Engine Engine, ObjectInstance Host, Exception Failure) EngineWithUnreadableHost(Func<bool> scriptMayCatch)
+    {
+        var failure = new HostFailure("host blew up");
+        var engine = new Engine(options => options.Interop.ExceptionHandler = _ => scriptMayCatch());
+        engine.SetValue("host", new Unreadable(failure));
+        return (engine, engine.GetValue("host").AsObject(), failure);
+    }
+
+    public sealed class Unreadable(Exception failure)
+    {
+        public int Value => throw failure;
+    }
+
+    /// <summary>What a function of the host throws instead is another exception, so the handler decides about it too.</summary>
+    [Fact]
+    public void TheHandlerIsAskedForAnExceptionThatTakesThePlaceOfOneItLeft()
+    {
+        var engine = new Engine(options => options.Interop.ExceptionHandler = static exception => exception is FormatException);
+        engine.SetValue("boom", new Action(() => throw new HostFailure("host blew up")));
+        engine.SetValue("replace", new Action<Action>(static x =>
+        {
+            try
+            {
+                x();
+            }
+            catch (HostFailure e)
+            {
+                throw new FormatException("replaced", e);
+            }
+        }));
+
+        var error = Invoking(() => engine.Execute("replace(boom);")).Should().Throw<JavaScriptException>().Which;
+
+        JintException.TryGetClrException(error, out var clrException).Should().BeTrue();
+        clrException.Should().BeOfType<FormatException>();
+    }
+
+    public sealed class Caller
+    {
+        public void Call(Action x) => x();
+    }
+
+    /// <summary>
+    /// Reflection reports arguments that do not fit with an <see cref="ArgumentException"/> too, but these fit. Only a
+    /// converter of the host has an argument for a parameter by reference, or one that reflection still has to widen.
+    /// </summary>
+    [Theory]
+    [InlineData("fail(1);")]
+    [InlineData("failWide(1);")]
+    [InlineData("host.Fail(1);")]
+    [InlineData("host.FailGeneric(1, 1);")]
+    [InlineData("host.FailWide(1, 1);")]
+    [InlineData("host.FailEnum(1, 1);")]
+    [InlineData("host.Wide = 1;")]
+    public void AnArgumentExceptionOfAMemberThatReflectionCallsIsForTheHandler(string call)
+    {
+        var failure = new ArgumentException("host blew up");
+        var engine = new Engine(options =>
+        {
+            options.Interop.ExceptionHandler = e => ReferenceEquals(e, failure);
+            options.SetTypeConverter(static e => new LooseConverter(e));
+        });
+        engine.SetValue("fail", new ByReference(new Failing(failure).Fail));
+        engine.SetValue("failWide", new Action<long>(_ => throw failure));
+        engine.SetValue("host", new Failing(failure));
+
+        engine.Evaluate($"let message; try {{ {call} }} catch (e) {{ message = e.message; }} message;").AsString().Should().Be("host blew up");
+    }
+
+    private delegate void ByReference(ref double value);
+
+    /// <summary>Its values are not of the type they are for, but reflection takes them.</summary>
+    private sealed class LooseConverter(Engine engine) : DefaultTypeConverter(engine)
+    {
+        public override bool TryConvert(object? value, Type type, IFormatProvider formatProvider, [NotNullWhen(true)] out object? converted)
+        {
+            var other = type.IsByRef ? type.GetElementType()! : type;
+            if (type == typeof(long) || type.IsEnum)
+            {
+                other = typeof(int);
+            }
+
+            return base.TryConvert(value, other, formatProvider, out converted);
+        }
+    }
+
+    public sealed class Failing(Exception failure)
+    {
+        public void Fail(ref double _) => throw failure;
+        public void FailGeneric<T>(T _, ref double __) => throw failure;
+        public void FailWide<T>(T _, long __) => throw failure;
+        public void FailEnum<T>(T _, DayOfWeek __) => throw failure;
+        public long Wide { set => throw failure; }
     }
 
     [Fact]

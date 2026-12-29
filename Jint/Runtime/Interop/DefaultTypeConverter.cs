@@ -410,40 +410,43 @@ public class DefaultTypeConverter : ITypeConverter
             var constructorParameters = Array.Empty<object>();
 
             // reference types - return null if no valid constructor is found
+            ConstructorInfo? constructor = null;
             if (!type.IsValueType)
             {
-                var found = false;
-                foreach (var constructor in constructors)
+                foreach (var candidate in constructors)
                 {
-                    if (constructor.GetParameters().Length == 0 && constructor.IsPublic)
+                    if (candidate.GetParameters().Length == 0 && candidate.IsPublic)
                     {
-                        found = true;
+                        constructor = candidate;
                         break;
                     }
                 }
 
-                if (!found)
+                if (constructor is null)
                 {
-                    foreach (var constructor in constructors)
+                    foreach (var candidate in constructors)
                     {
-                        var parameterInfos = constructor.GetParameters();
-                        if (Array.TrueForAll(parameterInfos, static p => p.IsOptional) && constructor.IsPublic)
+                        var parameterInfos = candidate.GetParameters();
+                        if (Array.TrueForAll(parameterInfos, static p => p.IsOptional) && candidate.IsPublic)
                         {
                             constructorParameters = new object[parameterInfos.Length];
-                            found = true;
+                            constructor = candidate;
                             break;
                         }
                     }
                 }
 
-                if (!found)
+                if (constructor is null)
                 {
                     problemMessage = $"No valid constructors found for type {type}";
                     return false;
                 }
             }
 
-            var obj = Activator.CreateInstance(type, constructorParameters)!;
+            // a value type that gets here has no constructor, so no code of the host runs for it
+            var obj = constructor is null
+                ? Activator.CreateInstance(type)!
+                : HostException.InvokeEntryMember(constructor, target: null, constructorParameters)!;
 
             // Check if the target type is also a string-keyed dictionary (e.g. Dictionary<string, object>).
             // In that case, populate the dictionary entries from the source rather than mapping to target members.
@@ -461,7 +464,7 @@ public class DefaultTypeConverter : ITypeConverter
                     }
                 }
 
-                var keys = (IEnumerable<string>) typeDescriptor.KeysAccessor.GetValue(value)!;
+                var keys = (IEnumerable<string>) HostException.InvokeEntryMember(typeDescriptor.KeysAccessor.GetMethod!, value)!;
                 foreach (var key in keys)
                 {
                     if (typeDescriptor.TryGetDictionaryValue(value, key, out var sourceVal))

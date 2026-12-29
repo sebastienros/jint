@@ -29,13 +29,20 @@ internal static class Throw
     /// a host's own one, raised from a CLR <c>return</c>, is still a host failure the closing throw wins over.
     /// </summary>
     internal static bool MustPropagateHostException(Exception exception) => exception
+        is System.Text.RegularExpressions.RegexMatchTimeoutException
+        or System.PlatformNotSupportedException
+        or System.OutOfMemoryException
+        || IsEngineLimit(exception);
+
+    /// <summary>
+    /// The ones of <see cref="MustPropagateHostException"/> that only the engine raises. A member of the host can throw the
+    /// others itself, and the ways into the host treat those as any other exception of the host.
+    /// </summary>
+    internal static bool IsEngineLimit(Exception exception) => exception
         is global::Jint.Runtime.ExecutionCanceledException
         or global::Jint.Runtime.MemoryLimitExceededException
         or global::Jint.Runtime.StatementsCountOverflowException
         or global::Jint.Runtime.RecursionDepthOverflowException
-        or System.Text.RegularExpressions.RegexMatchTimeoutException
-        or System.PlatformNotSupportedException
-        or System.OutOfMemoryException
         || IsEngineAbortException(exception);
 
     private static void MarkEngineAbort(Exception exception)
@@ -364,16 +371,28 @@ internal static class Throw
     }
 
     [DoesNotReturn]
-    public static void MeaningfulException(Engine engine, TargetInvocationException exception)
-    {
-        var meaningfulException = exception.InnerException ?? exception;
+    public static void MeaningfulException(Engine engine, Exception exception)
+        => FromHost(engine, exception is TargetInvocationException { InnerException: { } inner } ? inner : exception);
 
-        if (engine.Options.Interop.ExceptionHandler(meaningfulException))
+    /// <summary>
+    /// Throws <paramref name="exception"/>, which came out of code of the host, as an error of the script if
+    /// <see cref="Options.InteropOptions.ExceptionHandler"/> says so, and as it is if not. The handler is not asked again about
+    /// one that it left to the host.
+    /// </summary>
+    [DoesNotReturn]
+    internal static void FromHost(Engine engine, Exception exception)
+    {
+        if (!ReferenceEquals(engine._exceptionLeftToHost, exception))
         {
-            FromClrException(engine, meaningfulException);
+            if (engine.Options.Interop.ExceptionHandler(exception))
+            {
+                FromClrException(engine, exception);
+            }
+
+            engine.LeaveToHost(exception);
         }
 
-        ExceptionDispatchInfo.Capture(meaningfulException).Throw();
+        ExceptionDispatchInfo.Capture(exception).Throw();
 #pragma warning disable CS8763
     }
 #pragma warning restore CS8763
