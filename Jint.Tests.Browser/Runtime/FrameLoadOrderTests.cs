@@ -143,6 +143,20 @@ public sealed class FrameLoadOrderTests
             <iframe id=b srcdoc="<p>b"></iframe>
             """, $"const first = frames[0].document; {change};")).Should().Be(expected);
 
+    // The change of src is handled when the style sheet has come. The navigation that the script asked for last counts.
+    [TestCase("b.src = '/x'; b.contentWindow.location = '/y'", "y")]
+    [TestCase("b.src = 'mailto:a@example.test'; b.contentWindow.location = '/y'", "y")]
+    [TestCase("b.srcdoc = '<script>parent.heard.push(`x`)</' + 'script>'; b.contentWindow.location = '/y'", "y")]
+    [TestCase("b.contentWindow.location = '/y'; b.src = '/x'", "x")]
+    public async Task TheLastNavigationCountsDuringTheFetchOfAStyleSheet(string navigate, string expected)
+    {
+        var heard = await LoadWithStyleSheetAsync("""
+            <iframe id=a srcdoc="<link rel=stylesheet href=/slow.css>"></iframe>
+            <iframe id=b src=/b></iframe>
+            """, $"const b = document.getElementById('b'); {navigate};");
+        heard!.Split(',').Last(static entry => entry is "x" or "y").Should().Be(expected, heard);
+    }
+
     /// <summary>
     /// Loads a page with <paramref name="frames"/>, runs <paramref name="task"/> once while a style sheet is fetched, and
     /// answers what was heard.
@@ -152,6 +166,8 @@ public sealed class FrameLoadOrderTests
         var hold = new ResponseHold();
         await using var fixture = await LoopbackPage.CreateAsync(server => server
             .MapHtml("/b", "<p>b<script>onmessage = e => parent.heard.push(e.data)</script>")
+            .MapHtml("/x", "<script>parent.heard.push('x')</script>")
+            .MapHtml("/y", "<script>parent.heard.push('y')</script>")
             .Map("/import.css", static _ => new LoopbackResponse { Body = "@import '/slow.css';" }.With("Content-Type", "text/css"))
             .Map("/slow.css", _ => LoopbackResponse.Css("p { color: red }").HeldBy(hold))
             .MapHtml("/", $$"""

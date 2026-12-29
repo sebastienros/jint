@@ -900,6 +900,10 @@ internal sealed partial class ParserDriver
         if (FrameWindows.ElementOf(current) is not { } frame ||
             !ReferenceEquals(DomBrowsingContext.OfFrame(frame)?.Active, current)) return;
         var source = _resourceSources.GetValue(frame, static _ => new ResourceSource());
+        // A drain that waits for a style sheet handles the record of an earlier src after this call. That navigation is the older
+        // one, so its record must find it done.
+        if ((_drain.Draining || _drain.Interrupted is not null || source.PendingFrame is not null) && frame.OwnerDocument is { } owner)
+            source.Signature = FrameSource(frame, BaseUrlOf(owner)).Signature;
         var request = new object();
         source.LocationNavigation = request;
         // Before the older one ends: the document around the frame must not load in between.
@@ -977,19 +981,11 @@ internal sealed partial class ParserDriver
         }
         var ownerStamp = owner.MutationStamp;
         if (!IsResourceConnected(frame)) { if (pending is not null) CompleteFrameRequest(pending); return null; }
-        // A frame of a frameset has a src only.
-        // https://html.spec.whatwg.org/multipage/obsolete.html#process-the-frame-attributes
-        var isIframe = frame.LocalName == "iframe";
-        var sandbox = isIframe ? Attribute(frame, "sandbox") : null;
+        var sandbox = frame.LocalName == "iframe" ? Attribute(frame, "sandbox") : null;
         var ownerState = DomDocumentState.Of(owner);
         var creator = new FrameCreator(ownerState.Origin, ownerState.Url, BaseUrlOf(owner),
             ownerState.HasSandboxedOrigin || HasSandboxedOrigin(sandbox), ownerState.ScriptsBlockedBySandbox || sandbox is not null);
-        // location.reload() of a srcdoc document names about:srcdoc, whose markup is the attribute's.
-        var srcdoc = isIframe && (navigationUrl is null || DomDocumentOrigin.MatchesAboutSrcdoc(navigationUrl)) ? Attribute(frame, "srcdoc") : null;
-        var src = Attribute(frame, "src");
-        var url = navigationUrl ?? (srcdoc is not null ? "about:srcdoc"
-            : string.IsNullOrEmpty(src) ? "about:blank" : PageUrl.Resolve(src, creator.BaseUrl));
-        var signature = srcdoc is not null ? "srcdoc:" + srcdoc : "src:" + (url ?? "invalid:" + src);
+        var (url, srcdoc, signature) = FrameSource(frame, creator.BaseUrl, navigationUrl);
         var source = _resourceSources.GetValue(frame, static _ => new ResourceSource());
         // These two ask for limits, so they come before the last check. A frame that a limit stops here starts again later.
         if (navigationUrl is null && !ReferenceEquals(source.FrameOwner, owner)) DestroyChildNavigable(frame);
@@ -1063,6 +1059,19 @@ internal sealed partial class ParserDriver
         }
         else _arrivedFrames.Enqueue(load);
         return load;
+    }
+
+    /// <summary>What the attributes of <paramref name="frame"/>, or a navigation, ask for. A URL that does not parse is <see langword="null"/>.</summary>
+    private (string? Url, string? Srcdoc, string Signature) FrameSource(Element frame, string baseUrl, string? navigationUrl = null)
+    {
+        // A frame of a frameset has a src only: https://html.spec.whatwg.org/multipage/obsolete.html#process-the-frame-attributes
+        // location.reload() of a srcdoc document names about:srcdoc, whose markup is the attribute's.
+        var srcdoc = frame.LocalName == "iframe" && (navigationUrl is null || DomDocumentOrigin.MatchesAboutSrcdoc(navigationUrl))
+            ? Attribute(frame, "srcdoc") : null;
+        var src = Attribute(frame, "src");
+        var url = navigationUrl ?? (srcdoc is not null ? "about:srcdoc"
+            : string.IsNullOrEmpty(src) ? "about:blank" : PageUrl.Resolve(src, baseUrl));
+        return (url, srcdoc, srcdoc is not null ? "srcdoc:" + srcdoc : "src:" + (url ?? "invalid:" + src));
     }
 
     // A script finds it from the insertion of the frame on. Its realm is made when a script asks for it.

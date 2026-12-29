@@ -71,6 +71,8 @@ and navigation are in [Runtime](../AGENTS.md).
 - Read the creator's origin, base URL and sandbox flags before the fetch. A pump can change the owner.
 - After the wait, commit nothing if the frame has navigated again or has left its document. A navigation from `location` ends
   the older request in the call (`NavigateFrame`). Its own load starts in a task, and the page's `load` waits for both.
+- While a drain waits for a style sheet, the record of a changed `src` waits too. A later `location` navigation marks it as
+  done, because the last navigation counts.
 - A navigation that brings no document (`mailto:`, one over the limit) ends the older request too (`KeepDocument`).
 - **While its first document is fetched, a frame shows an empty `about:blank`** (`IsInitialAboutBlank`), so that a task finds
   a document in it. It gets no realm until a script asks, no `load`, and does not count against `MaxFrameDocuments`. The
