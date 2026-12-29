@@ -175,7 +175,7 @@ internal sealed partial class ReadableStreamConstructor : Constructor
         var method = objectInstance.GetMethod(GlobalSymbolRegistry.AsyncIterator);
         if (method is not null)
         {
-            return asyncIterable.GetIteratorFromMethod(_realm, method);
+            return asyncIterable.GetIteratorFromMethod(_realm, method).Iterator;
         }
 
         var syncMethod = objectInstance.GetMethod(GlobalSymbolRegistry.Iterator);
@@ -188,7 +188,7 @@ internal sealed partial class ReadableStreamConstructor : Constructor
         // CreateAsyncFromSyncIterator, which is also what `for await…of` uses for a synchronous iterable:
         // the wrapper's next() awaits each value, so a sequence of promises yields the values they settle to.
         var syncIterator = asyncIterable.GetIteratorFromMethod(_realm, syncMethod);
-        return new IteratorInstance.ObjectIterator(new AsyncFromSyncIterator(_engine, syncIterator));
+        return new IteratorInstance.ObjectIterator(new AsyncFromSyncIterator(_engine, _realm, syncIterator.Iterator));
     }
 
     /// <summary>

@@ -36,6 +36,11 @@ public abstract partial class Test262Test
         "staging/sm/expressions/nullish-coalescing.js",
         // ~3M getTimezoneOffset calls (~7s alone)
         "staging/sm/Date/dst-offset-caching-1-of-8.js",
+        // 40,131 toSpliced calls whose results are checked element by element, ~530,000 assertions (~3s alone)
+        "staging/sm/Array/toSpliced-dense.js",
+        // Six typed arrays of 262,144 elements, each sorted and checked element by element, ~1.6M assertions;
+        // the harness also fills the three shared ones in a script loop (~7s alone)
+        "staging/sm/TypedArray/sort_large_countingsort.js",
     };
 
     private static TimeSpan GetTimeoutInterval(Test262File file)

@@ -103,6 +103,35 @@ public class MapTests
         engine.Evaluate("iterator[Symbol.iterator]() === iterator").AsBoolean().Should().BeTrue();
     }
 
+    /// <summary>
+    /// The constructor checks its adder before it asks the iterable for an iterator
+    /// (<a href="https://tc39.es/ecma262/#sec-map-iterable">Map, steps 5 to 7</a>). <c>Map</c> and <c>WeakMap</c> asked
+    /// first, and left that iterator open.
+    /// </summary>
+    [TestCase("Map")]
+    [TestCase("WeakMap")]
+    [TestCase("Set")]
+    [TestCase("WeakSet")]
+    public void AnAdderThatIsNoFunctionLeavesTheIterableAlone(string constructor)
+    {
+        new Engine().Evaluate($$"""
+            const log = [];
+            const iterable = {
+                get [Symbol.iterator]() {
+                    log.push('read');
+                    return () => { log.push('called'); return [][Symbol.iterator](); };
+                },
+            };
+            let error = 'nothing thrown';
+            try {
+                Reflect.construct({{constructor}}, [iterable], Object.assign(function () { }, { prototype: {} }));
+            } catch (e) {
+                error = e.constructor.name;
+            }
+            error + ':' + log.join()
+            """).AsString().Should().Be("TypeError:");
+    }
+
     // https://tc39.es/proposal-array-grouping/#sec-map.groupby
     // Two keys are the same group when SameValue says so, and NaN is the same value as NaN.
     [TestCase("[1, 2, 3], () => NaN", "[[null,[1,2,3]]]")]

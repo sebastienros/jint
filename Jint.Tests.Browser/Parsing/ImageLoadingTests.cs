@@ -104,8 +104,7 @@ public class ImageLoadingTests
     {
         const int count = 300;
         var bytes = ImageBytes.Png(20, 10);
-        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var hold = new ResponseHold();
         var gatedImage = distinctUrls ? count - 1 : 0;
         var html = "<!doctype html><script>window.imageLoads=0;window.atLoad=-1;"
             + "window.addEventListener('load',()=>atLoad=imageLoads);</script>"
@@ -115,16 +114,7 @@ public class ImageLoadingTests
         {
             server.MapHtml("/", html);
             for (var i = 0; i < count; i++) server.Map($"/image-{i}.png", _ => Image(bytes).With("Cache-Control", "no-store"));
-            server.Map($"/image-{gatedImage}.png", _ => new LoopbackResponse
-            {
-                RawBody = bytes,
-                WriteBodyAsync = async (stream, token) =>
-                {
-                    entered.TrySetResult();
-                    await release.Task.WaitAsync(token);
-                    await stream.WriteAsync(bytes, token);
-                }
-            }.With("Content-Type", "image/png").With("Cache-Control", "no-store"));
+            server.Map($"/image-{gatedImage}.png", _ => Image(bytes).With("Cache-Control", "no-store").HeldBy(hold));
         }, configureBrowser: options =>
         {
             options.MaxImageRequests = count;
@@ -139,12 +129,12 @@ public class ImageLoadingTests
             new NavigationOptions { WaitUntil = WaitUntilState.Load, Timeout = TestBudgets.WedgeCeiling });
         try
         {
-            await entered.Task.WaitAsync(TestBudgets.WedgeCeiling);
+            await hold.Reached.WaitAsync(TestBudgets.WedgeCeiling);
             navigation.IsCompleted.Should().BeFalse("an image body is explicitly withheld");
         }
         finally
         {
-            release.TrySetResult();
+            hold.Release();
         }
         await navigation.WaitAsync(TestBudgets.WedgeCeiling);
 
@@ -167,8 +157,7 @@ public class ImageLoadingTests
     {
         const int count = 300;
         var bytes = ImageBytes.Png(20, 10);
-        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var hold = new ResponseHold();
         var html = "<!doctype html><script>window.imageLoads=0;window.atLoad=-1;"
             + "window.addEventListener('load',()=>atLoad=imageLoads);</script>"
             + string.Concat(Enumerable.Repeat("<img src='/ready.png' onload='imageLoads++'>", count - 1))
@@ -176,16 +165,7 @@ public class ImageLoadingTests
         await using var loopback = await LoopbackPage.CreateAsync(server => server
             .MapHtml("/", html)
             .Map("/ready.png", _ => Image(bytes))
-            .Map("/gated.png", _ => new LoopbackResponse
-            {
-                RawBody = bytes,
-                WriteBodyAsync = async (stream, token) =>
-                {
-                    entered.TrySetResult();
-                    await release.Task.WaitAsync(token);
-                    await stream.WriteAsync(bytes, token);
-                }
-            }.With("Content-Type", "image/png")),
+            .Map("/gated.png", _ => Image(bytes).HeldBy(hold)),
             configureBrowser: options =>
             {
                 options.MaxTaskDuration = TimeSpan.Zero;
@@ -195,12 +175,12 @@ public class ImageLoadingTests
             new NavigationOptions { WaitUntil = WaitUntilState.Load, Timeout = TestBudgets.WedgeCeiling });
         try
         {
-            await entered.Task.WaitAsync(TestBudgets.WedgeCeiling);
+            await hold.Reached.WaitAsync(TestBudgets.WedgeCeiling);
             navigation.IsCompleted.Should().BeFalse("the last image has not supplied its body yet");
         }
         finally
         {
-            release.TrySetResult();
+            hold.Release();
         }
         await navigation.WaitAsync(TestBudgets.WedgeCeiling);
         (await loopback.Page.EvaluateAsync<string>("[imageLoads,atLoad,document.readyState].join(':')"))

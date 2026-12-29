@@ -94,61 +94,92 @@ public sealed class NativeDocumentMetadataTests
 
     [TestCase(false)]
     [TestCase(true)]
-    public async Task FrameCreationFactsPrecedeTheFetchPumpAndLaterAdoption(bool sandboxed)
-    {
-        var bodyReleased = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var response = new LoopbackResponse
+    public Task FrameCreationFactsPrecedeTheFetchPump(bool sandboxed)
+        => ChangeAFrameDuringItsFetchAsync(sandboxed, "savedFrame.removeAttribute('sandbox')", (runtime, frame, _) =>
         {
-            Body = "<p>child</p>",
-            WriteBodyAsync = async (stream, token) =>
-            {
-                await bodyReleased.Task.WaitAsync(token);
-                await stream.WriteAsync(System.Text.Encoding.UTF8.GetBytes("<p>child</p>"), token);
-            },
-        }.With("Content-Type", "text/html");
+            var metadata = DomDocumentState.Of(DomBrowsingContext.OfFrame(frame)!.Active!);
+            metadata.HasSandboxedOrigin.Should().Be(sandboxed);
+            metadata.ScriptsBlockedBySandbox.Should().Be(sandboxed);
+            metadata.Origin.IsOpaque.Should().Be(sandboxed);
+            if (!sandboxed)
+                metadata.Origin.IsSameOrigin(DomDocumentState.Of(runtime.Document!).Origin).Should().BeTrue();
+        });
+
+    // https://html.spec.whatwg.org/multipage/iframe-embed-object.html#the-iframe-element: the removing steps destroy the child
+    // navigable, so what the fetch brings has nowhere to go. Adoption removes the frame first, and in a document without a
+    // browsing context the post-connection steps create no other navigable.
+    [TestCase("hostOtherDocument.adoptNode(savedFrame)")]
+    [TestCase("savedFrame.remove()")]
+    [TestCase("document.implementation.createHTMLDocument('').body.append(savedFrame)")]
+    public Task AFrameThatLeavesDuringItsFetchGetsNoDocument(string leave)
+        => ChangeAFrameDuringItsFetchAsync(sandboxed: false, leave, static (runtime, frame, requests) =>
+        {
+            DomBrowsingContext.OfFrame(frame).Should().BeNull();
+            FrameWindows.For(runtime, frame).IsNull().Should().BeTrue();
+            runtime.Engine.GetValue("loads").AsNumber().Should().Be(0);
+            requests.Should().Be(1);
+        });
+
+    // In a document that has a browsing context the same steps create a new navigable and process the attributes again.
+    [TestCase("document.body")]
+    [TestCase("document.getElementById('o').contentDocument.body")]
+    public Task AFrameThatMovesDuringItsFetchLoadsAgain(string parent)
+        // The second request can block the script, so the body is released first.
+        => ChangeAFrameDuringItsFetchAsync(sandboxed: false, "releaseFrameBody(); " + parent + ".append(savedFrame)", static (runtime, frame, requests) =>
+        {
+            var context = DomBrowsingContext.OfFrame(frame)!;
+            context.Parent.Should().BeSameAs(DomBrowsingContext.Of(frame.OwnerDocument));
+            PageRuntime.IsFullyActive(runtime.Engine, context.Active).Should().BeTrue();
+            runtime.Engine.Evaluate("savedFrame.contentDocument.body.textContent + loads").AsString().Should().Be("child1");
+            requests.Should().Be(2);
+        });
+
+    private static async Task ChangeAFrameDuringItsFetchAsync(bool sandboxed, string change, Action<PageRuntime, Element, int> assert)
+    {
+        var requests = 0;
+        var hold = new ResponseHold();
         await using var fixture = await LoopbackPage.CreateAsync(server => server
-            .Map("/child", _ => response)
-            .MapHtml("/", """
+            .Map("/child", _ =>
+            {
+                Interlocked.Increment(ref requests);
+                return LoopbackResponse.Html("<p>child</p>").HeldBy(hold);
+            })
+            .MapHtml("/", $$"""
+                <iframe id=o></iframe>
                 <script>
                 setTimeout(() => {
                     window.savedFrame = document.getElementById('f');
-                    savedFrame.removeAttribute('sandbox');
-                    hostOtherDocument.adoptNode(savedFrame);
+                    window.loads = 0;
+                    savedFrame.addEventListener('load', () => loads++);
+                    {{change}};
                     releaseFrameBody();
                 }, 0);
                 </script>
                 """ + "<iframe id=f " + (sandboxed ? "sandbox " : "") + "src=/child></iframe>"));
-        fixture.Page.Observe(new FetchPumpObserver(bodyReleased));
+        fixture.Page.Observe(new FetchPumpObserver(hold));
         try
         {
             await fixture.Page.NavigateAsync(fixture.Url("/")).WaitAsync(Jint.Tests.TestBudgets.WedgeCeiling);
-            fixture.Page.Errors.Should().BeEmpty("the frame fetch pump must run the scheduled adoption callback without a script or load failure");
+            fixture.Page.Errors.Should().BeEmpty("the frame fetch pump must run the scheduled callback without a script or load failure");
             await fixture.Page.RunOnLoopAsync(engine =>
             {
                 var runtime = PageRuntime.Find(engine)!;
                 var frame = DomBindings.Bind<Element>(engine.GetValue("savedFrame"), "metadata regression").Target;
-                var child = DomBrowsingContext.OfFrame(frame)!.Active!;
-                var metadata = DomDocumentState.Of(child);
-                metadata.HasSandboxedOrigin.Should().Be(sandboxed);
-                metadata.ScriptsBlockedBySandbox.Should().Be(sandboxed);
-                metadata.Origin.IsOpaque.Should().Be(sandboxed);
-                frame.OwnerDocument.Should().NotBeSameAs(runtime.Document);
-                if (!sandboxed)
-                    metadata.Origin.IsSameOrigin(DomDocumentState.Of(runtime.Document!).Origin).Should().BeTrue();
+                assert(runtime, frame, Volatile.Read(ref requests));
                 return true;
             });
         }
         finally
         {
-            bodyReleased.TrySetResult();
+            hold.Release();
         }
     }
 
-    private sealed class FetchPumpObserver(TaskCompletionSource release) : IPageObserver
+    private sealed class FetchPumpObserver(ResponseHold hold) : IPageObserver
     {
         public void DocumentCreated(PageRuntime runtime, string loaderId)
         {
-            runtime.Engine.SetValue("releaseFrameBody", (Action) (() => release.TrySetResult()));
+            runtime.Engine.SetValue("releaseFrameBody", (Action) hold.Release);
             runtime.Engine.SetValue("hostOtherDocument", runtime.Dom.WrapNodeValue(Document.CreateHtml()));
         }
     }

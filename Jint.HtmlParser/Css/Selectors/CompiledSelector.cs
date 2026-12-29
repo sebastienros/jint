@@ -46,8 +46,8 @@ internal sealed class CompiledSelector
         NthCol, NthLastCol, Lang, Dir, Host, HostContext, Slotted, Picker,
         Scope, Root, Empty, FirstChild, LastChild, OnlyChild, FirstOfType, LastOfType,
         OnlyOfType, AnyLink, Link, Visited, Checked, Unchecked, Indeterminate,
-        Default, Enabled, Disabled, Required, Optional, Valid, Invalid, InRange,
-        OutOfRange, ReadOnly, ReadWrite, PlaceholderShown, Open, Closed, Hover,
+        Default, Enabled, Disabled, Required, Optional, Valid, Invalid, UserValid,
+        UserInvalid, InRange, OutOfRange, ReadOnly, ReadWrite, PlaceholderShown, Open, Closed, Hover,
         Active, Focus, FocusWithin, FocusVisible, Target, Autofill, PopoverOpen
     }
 

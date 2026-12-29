@@ -227,6 +227,9 @@ internal sealed class JsReadableByteStreamController : JsReadableStreamControlle
     internal override void PullSteps(ReadRequest readRequest)
         => ReadableByteStreamControllerOperations.PullSteps(this, readRequest);
 
+    /// <inheritdoc />
+    internal override void CallPullIfNeeded() => ReadableByteStreamControllerOperations.CallPullIfNeeded(this);
+
     /// <summary>
     /// https://streams.spec.whatwg.org/#rbs-controller-private-cancel
     /// </summary>

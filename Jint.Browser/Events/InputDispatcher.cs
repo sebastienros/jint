@@ -813,13 +813,15 @@ internal static partial class InputDispatcher
 
     private static void MoveFocus(DomRealm dom, Document document, Element from, bool backwards)
     {
-        if (FocusController.NextInTabOrder(dom, document, from, backwards) is { } next)
+        // Without a focused element the key goes to the body, and Tab starts at an end of the document.
+        var focused = BrowserEventRealm.Of(dom.Engine).FocusedElement;
+        if (FocusController.NextInTabOrder(dom, document, focused, backwards) is { } next)
         {
             FocusController.Focus(dom, next, FocusOrigin.Keyboard);
         }
         else
         {
-            FocusController.Blur(dom, from);
+            FocusController.Blur(dom, focused ?? from);
         }
     }
 

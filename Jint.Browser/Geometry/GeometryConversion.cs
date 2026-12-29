@@ -171,12 +171,11 @@ internal static class GeometryConversion
                     values.Add(TypeConverter.ToNumber(item));
                 }
             }
-            catch (Exception e)
+            finally
             {
                 // An element whose conversion threw closes the iterator; a step that threw left the record done
                 // (sebastienros/jint#4431).
-                iterator.CloseIfNotDone(e);
-                throw;
+                iterator.CloseIfNotDone(CompletionType.Throw);
             }
 
             return FromSequence(owning, values, "Failed to construct '" + interfaceName + "'");

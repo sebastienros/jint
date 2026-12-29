@@ -32,14 +32,14 @@ internal interface IStreamLockHolder
 /// </para>
 /// <para>
 /// The engine knows a stream only while it waits or an operation locks it, so an idle or short-lived one costs nothing. Every
-/// call of a source, a sink or a transformer therefore goes between <see cref="BeginWait"/> and <see cref="EndWaitUpon"/>.
-/// Waits overlap: a transform stream can be cancelled while a chunk is still being transformed.
+/// call of a source, a sink or a transformer therefore goes through <see cref="WaitUpon"/>. Waits overlap: a transform stream
+/// can be cancelled while a chunk is still being transformed.
 /// </para>
 /// <para>
 /// A transferred stream counts as waiting until it has ended, see <see cref="HasOpenChannel"/>.
 /// </para>
 /// </remarks>
-internal abstract class JsStream : ObjectInstance
+internal abstract class JsStream : ObjectInstance, IPromiseWaiter
 {
     private int _waits;
     private WeakRegistry<JsStream>.Entry? _entry;
@@ -78,6 +78,17 @@ internal abstract class JsStream : ObjectInstance
         }
     }
 
+    /// <summary>
+    /// Whether somebody waits for what the other end of the open channel does next. The promise they have does not lead to the
+    /// stream, so the engine has to keep the stream, and with it both ports of the channel, until the promise is settled.
+    /// Nobody waits for the pipe that a transfer starts, although it reads or writes all the time.
+    /// </summary>
+    private bool WaitsForChannel
+        => HasOpenChannel && HasPendingRequest && LockHolder is not ReadableStreamPipe { IsUnobserved: true };
+
+    /// <summary>Whether a read or a write of the stream has not been answered.</summary>
+    private protected virtual bool HasPendingRequest => _waits > 0;
+
     /// <summary>Whether the stream waits for its source or its sink in a way that matters to whoever uses it.</summary>
     internal virtual bool HasPendingWork => _waits > 0 || HasOpenChannel;
 
@@ -87,23 +98,27 @@ internal abstract class JsStream : ObjectInstance
     internal bool EndsWithCycle => Transform?.HasPendingWork ?? HasPendingWork;
 
     /// <summary>
-    /// Says that the stream is about to call its source, its sink or its transformer. Before the call and not after it,
-    /// because the cycle can end inside.
+    /// "Let promise be the result of performing <paramref name="algorithm"/>", one of the source, the sink or the transformer,
+    /// with what follows "upon fulfillment of" and "upon rejection of" that promise. The stream waits until then. Neither
+    /// happens when the cycle has ended inside the algorithm: <see cref="EndWithCycle"/> has settled what it was for.
     /// </summary>
-    /// <returns>What <see cref="EndWaitUpon"/> has to be given: the cycle the wait belongs to.</returns>
-    internal EventLoopRegistration BeginWait()
+    internal void WaitUpon<TState>(
+        TState state,
+        Func<TState, JsPromise> algorithm,
+        Action<JsValue> onFulfilled,
+        Action<JsValue> onRejected)
+    {
+        // Before the call and not after it, because the cycle can end inside.
+        var wait = BeginWait();
+        StreamPromises.PerformThen(Engine, Realm, state, algorithm, new WaitContinuation(this, onFulfilled, onRejected), wait);
+    }
+
+    private EventLoopRegistration BeginWait()
     {
         _waits++;
         UpdateEntry();
         return Engine.CaptureEventLoopRegistration();
     }
-
-    /// <summary>
-    /// "Upon fulfillment of" and "upon rejection of" the promise of that call, which is also the end of the wait. Neither
-    /// happens when the cycle has ended inside the call: <see cref="EndWithCycle"/> has settled what the call was for.
-    /// </summary>
-    internal void EndWaitUpon(EventLoopRegistration wait, JsPromise promise, Action<JsValue> onFulfilled, Action<JsValue> onRejected)
-        => PromiseOperations.PerformPromiseThen(Engine, promise, new WaitContinuation(this, onFulfilled, onRejected), wait);
 
     /// <summary>
     /// "Let startResult be the result of performing startAlgorithm. (This might throw an exception.) Let startPromise be a
@@ -117,18 +132,20 @@ internal abstract class JsStream : ObjectInstance
     internal void Start(Func<JsValue> startAlgorithm, Action<JsValue> onFulfilled, Action<JsValue> onRejected)
     {
         var wait = BeginWait();
-        JsPromise promise;
+        JsPromise? promise = null;
         try
         {
             promise = StreamPromises.ResolvedWith(Engine, Realm, startAlgorithm());
         }
-        catch
+        finally
         {
-            EndWait();
-            throw;
+            if (promise is null)
+            {
+                EndWait();
+            }
         }
 
-        EndWaitUpon(wait, promise, onFulfilled, onRejected);
+        PromiseOperations.PerformPromiseThen(Engine, promise, new WaitContinuation(this, onFulfilled, onRejected), wait);
     }
 
     private void EndWait()
@@ -138,11 +155,12 @@ internal abstract class JsStream : ObjectInstance
     }
 
     /// <summary>Enters the stream with the engine or takes it out. Also for a change of <see cref="LockHolder"/>.</summary>
-    protected void UpdateEntry()
+    internal void UpdateEntry()
     {
         if (_waits > 0 || HasOpenChannel || LockHolder is not null)
         {
             _entry ??= Engine.WaitingStreams.Add(this);
+            _entry.Held = WaitsForChannel ? this : null;
         }
         else if (_entry is not null)
         {
@@ -187,6 +205,26 @@ internal abstract class JsStream : ObjectInstance
     /// <summary><see cref="Abandon"/> for this stream alone.</summary>
     internal abstract void AbandonSide(JsValue error);
 
+    /// <summary>
+    /// Adds every promise that script has of the stream. An error of the source, the sink or the transformer rejects them
+    /// all, those of the other side of a transform stream too.
+    /// </summary>
+    public void AddWaiting(List<JsPromise> waiting)
+    {
+        if (Transform is { } transform)
+        {
+            transform.Readable.AddWaitingOfSide(waiting);
+            transform.Writable.AddWaitingOfSide(waiting);
+        }
+        else
+        {
+            AddWaitingOfSide(waiting);
+        }
+    }
+
+    /// <summary><see cref="AddWaiting"/> for this stream alone.</summary>
+    private protected abstract void AddWaitingOfSide(List<JsPromise> waiting);
+
     private sealed class WaitContinuation(JsStream stream, Action<JsValue> onFulfilled, Action<JsValue> onRejected)
         : IPromiseContinuation
     {
@@ -197,6 +235,8 @@ internal abstract class JsStream : ObjectInstance
             var handler = type == ReactionType.Fulfill ? onFulfilled : onRejected;
             handler(value);
         }
+
+        public void AddWaiting(List<JsPromise> waiting) => stream.AddWaiting(waiting);
     }
 }
 #endif

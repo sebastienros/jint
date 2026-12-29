@@ -15,6 +15,10 @@ namespace Jint.Benchmark;
 /// ManyBindingsOuter = a function with 30 bindings, above the fixed-slot cap, that runs a numeric loop;
 /// OuterWithClass = a function that declares a class and runs a numeric loop over its other locals;
 /// ParamLocalCall is the control for those three, since it has fixed slots and declares nothing.
+/// RecreatedClosureCalls and RecreatedCallbackMap = the allocation guard for whatever a function keeps from one call
+/// to the next: a closure that is created again and again and called a few times each time, by a call expression and by
+/// Array.prototype.map. What such a closure sets up for itself is paid once per closure and never earned back.
+/// EmptyClosureCall has no bindings to set up, so it is their control.
 /// The Sloppy rows run the method-call shapes non-strict, where OrdinaryCallBindThis additionally
 /// pays TypeConverter.ToObject on the receiver every call — a cost the strict rows never see.
 ///
@@ -40,6 +44,8 @@ public class ClosureCallBenchmarks
     private IsolatedScript _nestedDeclCall;
     private IsolatedScript _manyBindingsOuter;
     private IsolatedScript _outerWithClass;
+    private IsolatedScript _recreatedClosureCalls;
+    private IsolatedScript _recreatedCallbackMap;
 
     private static Engine CreateStrictEngine() => new(static options => options.Strict = true);
 
@@ -237,6 +243,38 @@ public class ClosureCallBenchmarks
                 return acc;
             })();
             """, strict: true), CreateStrictEngine);
+
+        // 10,000 closures with two bindings, three calls each. The values stay in the small-integer cache.
+        _recreatedClosureCalls = IsolatedScript.Warm(Engine.PrepareScript("""
+            (function() {
+                function advance(n) {
+                    var step = function (a, b) { return (a + b) & 1023; };
+                    n = step(n, 1);
+                    n = step(n, 2);
+                    return step(n, 3);
+                }
+                var acc = 0;
+                for (var i = 0; i < 10000; i++) {
+                    acc = advance(acc);
+                }
+                return acc;
+            })();
+            """, strict: true), CreateStrictEngine);
+
+        // 10,000 callbacks with one binding, four calls each.
+        _recreatedCallbackMap = IsolatedScript.Warm(Engine.PrepareScript("""
+            (function() {
+                var items = [1, 2, 3, 4];
+                function twice() {
+                    return items.map(x => x * 2);
+                }
+                var last;
+                for (var i = 0; i < 10000; i++) {
+                    last = twice();
+                }
+                return last;
+            })();
+            """, strict: true), CreateStrictEngine);
     }
 
     [Benchmark]
@@ -265,4 +303,10 @@ public class ClosureCallBenchmarks
 
     [Benchmark]
     public JsValue OuterWithClass() => _outerWithClass.Run();
+
+    [Benchmark]
+    public JsValue RecreatedClosureCalls() => _recreatedClosureCalls.Run();
+
+    [Benchmark]
+    public JsValue RecreatedCallbackMap() => _recreatedCallbackMap.Run();
 }

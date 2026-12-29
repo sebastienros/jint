@@ -42,7 +42,7 @@ public sealed partial class SetConstructor : Constructor
             var adder = adderValue as ICallable;
             if (adder is null)
             {
-                Throw.TypeError(_engine.Realm, "add must be callable");
+                Throw.TypeError(_realm, "add must be callable");
             }
 
             var iterable = arguments.At(0).GetIterator(_realm);
@@ -50,24 +50,18 @@ public sealed partial class SetConstructor : Constructor
             try
             {
                 var args = new JsValue[1];
-                do
+                while (iterable.TryIteratorStepValue(out var nextValue))
                 {
-                    if (!iterable.TryIteratorStepValue(out var nextValue))
-                    {
-                        return set;
-                    }
-
                     args[0] = nextValue;
                     adder.Call(set, args);
                     _engine.CheckAmortizedConstraintsAfterNativeStep();
-                } while (true);
+                }
             }
-            catch (Exception e)
+            finally
             {
                 // Step 8.d closes for the adder's own abrupt completion (step 8.c); step 8.a's does
                 // not, and [[Done]] is what tells the two apart on every iteration, not just the first.
-                iterable.CloseIfNotDone(e);
-                throw;
+                iterable.CloseIfNotDone(CompletionType.Throw);
             }
         }
 
@@ -78,7 +72,7 @@ public sealed partial class SetConstructor : Constructor
     {
         if (newTarget.IsUndefined())
         {
-            Throw.TypeError(_engine.Realm, $"Constructor {GetOwnFunctionNameForMessage()} requires 'new'");
+            Throw.TypeError(_realm, $"Constructor {GetOwnFunctionNameForMessage()} requires 'new'");
         }
 
         if (ReferenceEquals(newTarget, this))

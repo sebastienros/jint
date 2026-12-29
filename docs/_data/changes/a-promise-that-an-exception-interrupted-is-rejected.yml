@@ -1,0 +1,8 @@
+page: async
+kind: change
+title: "A promise that a limit or host exception interrupted is rejected"
+v4: "The promise of an async function, `then` or `Array.fromAsync` stayed pending, and a later wait for it ended with `PromiseTimeout`."
+v5: "A later wait fails with `PromiseRejectedException`, or a script `Error`. `JintException.TryGetClrException` returns the exception that interrupted the job."
+todo: "Script that catches the error goes on in the next call. `RestoreGlobalSnapshot` before that call prevents it."
+also: "the next 4.x"
+refs: [5208]

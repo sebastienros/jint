@@ -1,4 +1,5 @@
 using Jint.Browser;
+using Jint.Browser.Runtime;
 
 namespace Jint.Tests.Browser.Navigation;
 
@@ -71,6 +72,17 @@ internal sealed class LoopbackPage : IAsyncDisposable
             .Should().BeTrue("'" + script + "' should have started a navigation that committed");
     }
 
+    /// <summary>
+    /// Gives the scripts of the page a function <paramref name="name"/> that releases <paramref name="hold"/>, from the next
+    /// document on. A frame calls it on <c>top</c>.
+    /// </summary>
+    /// <remarks>
+    /// Through the observer of the page, and not with <c>ConfigureEngine</c>: a page with a configured engine loads in
+    /// another way, and most tests are about the way that everybody gets.
+    /// </remarks>
+    internal void LetScriptRelease(ResponseHold hold, string name = "release")
+        => Page.Observe(new ReleaseObserver(name, hold.Release));
+
     /// <summary>Opens a second page in the same context, which therefore shares its cookies and storage.</summary>
     internal Task<Page> NewPageAsync() => Context.NewPageAsync();
 
@@ -86,4 +98,10 @@ internal sealed class LoopbackPage : IAsyncDisposable
         await Browser.CloseAsync().ConfigureAwait(false);
         Server.Dispose();
     }
+}
+
+/// <summary>Gives the scripts of a page a function <paramref name="name"/>, from the next document on.</summary>
+internal sealed class ReleaseObserver(string name, Action release) : IPageObserver
+{
+    public void DocumentCreated(PageRuntime runtime, string loaderId) => runtime.Engine.SetValue(name, release);
 }

@@ -21,8 +21,9 @@ internal sealed partial class DataViewPrototype : Prototype
 
     internal DataViewPrototype(
         Engine engine,
+        Realm realm,
         DataViewConstructor constructor,
-        ObjectPrototype objectPrototype) : base(engine, engine.Realm)
+        ObjectPrototype objectPrototype) : base(engine, realm)
     {
         _prototype = objectPrototype;
         _constructor = constructor;

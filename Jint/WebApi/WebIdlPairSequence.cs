@@ -34,7 +34,7 @@ internal static class WebIdlPairSequence
     /// </summary>
     internal static List<WebIdlPair> Convert(
         Realm realm,
-        IteratorInstance outer,
+        IteratorRecord outer,
         Func<Realm, JsValue, string> convert,
         string notASequence)
     {
@@ -46,10 +46,9 @@ internal static class WebIdlPairSequence
                 pairs.Add(ConvertPair(realm, element, convert, notASequence));
             }
         }
-        catch (Exception e)
+        finally
         {
-            outer.CloseIfNotDone(e);
-            throw;
+            outer.CloseIfNotDone(CompletionType.Throw);
         }
 
         return pairs;
@@ -92,10 +91,9 @@ internal static class WebIdlPairSequence
                 }
             }
         }
-        catch (Exception e)
+        finally
         {
-            inner.CloseIfNotDone(e);
-            throw;
+            inner.CloseIfNotDone(CompletionType.Throw);
         }
 
         return new WebIdlPair(name, value, size);

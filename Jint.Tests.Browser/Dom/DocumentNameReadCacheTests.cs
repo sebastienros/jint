@@ -3,6 +3,7 @@
 using System.Reflection;
 using Jint.Browser.Accessibility;
 using Jint.Browser.Dom;
+using Jint.Browser.Dom.Collections;
 using Jint.Native;
 using Jint.Native.Object;
 
@@ -114,6 +115,12 @@ public sealed class DocumentNameReadCacheTests
         "div.id = 'late';", "div", TestName = "A window in the chain names an element")]
     [TestCase("<div id=late></div>", "const div = document.getElementById('late'); const target = Object.create(window);", "late",
         "div.remove();", "undefined", TestName = "A window in the chain names an element no longer")]
+    [TestCase("<div id=d></div>", Div + "const target = window;", "late",
+        "div.id = 'late';", "div", TestName = "The window names an element")]
+    [TestCase("<div id=late></div>", "const div = document.getElementById('late'); const target = Object.getPrototypeOf(Window.prototype);", "late",
+        "div.remove();", "undefined", TestName = "The named properties object names an element no longer")]
+    [TestCase("<div id=late></div><form name=late></form>", "const div = document.getElementById('late'); const target = window;", "late",
+        "div.remove();", "document.forms[0]", TestName = "A shared name of the window is left to one element")]
     public async Task AWarmedReadSeesTheChange(string html, string setup, string name, string change, string expected)
     {
         await using var browser = new Browser();
@@ -166,6 +173,34 @@ public sealed class DocumentNameReadCacheTests
     }
 
     /// <summary>
+    /// An id moves from one element to another without a write that the engine sees, so a site that reads it as a member of
+    /// the window asks each time. https://html.spec.whatwg.org/multipage/nav-history-apis.html#named-access-on-the-window-object
+    /// </summary>
+    [Test]
+    public async Task AWarmedReadOfANameOfTheWindowFollowsTheIdToAnotherElement()
+    {
+        await using var browser = new Browser();
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync("<!doctype html><div id=a class=first></div><div id=b class=second></div>");
+
+        (await page.EvaluateAsync<string>("""
+            (() => {
+                const first = document.getElementById('a'), second = document.getElementById('b');
+                const read = () => window.a;
+                const seen = [];
+                const warm = () => { for (let n = 0; n < 4; n++) seen.push(read()?.className ?? 'none'); };
+                warm();
+                first.remove();
+                warm();
+                second.id = 'a';
+                warm();
+                return seen.join(' ');
+            })()
+            """)).Should().Be("first first first first none none none none second second second second");
+        page.Errors.Should().BeEmpty();
+    }
+
+    /// <summary>
     /// The form answers a new list for each read of a name that several controls share, so two reads of it are never the
     /// same object. https://html.spec.whatwg.org/multipage/forms.html#dom-form-nameditem
     /// </summary>
@@ -205,28 +240,99 @@ public sealed class DocumentNameReadCacheTests
         dom.Document.SupportedNames.Should().BeNull();
     }
 
-    /// <summary>A walk of the tree asks the constraints of the host, so they tell whether a read made one.</summary>
+    /// <summary>
+    /// The same of the frames: a walk only finds the first of several, and once for each change of the document, of a name or
+    /// of the frames that have a window.
+    /// </summary>
     [Test]
-    public void AReadOfANameWalksTheTreeOnlyAfterAChange()
+    public void AReadOfTheNameOfAFrameWalksTheTreeOnlyWhenSeveralFramesShareIt()
     {
         var checks = new CheckCounter();
         using var engine = new Engine(options => options.UseWebApis().AddConstraint(checks));
-        var document = ContentDom.Parse("<form name=login></form>");
+        var document = ContentDom.Parse(string.Concat(Enumerable.Repeat("<p>text</p>", 2000)) + string.Concat(Enumerable.Repeat("<iframe></iframe>", 4)));
         DomBindings.Install(engine);
-        engine.SetValue("document", DomBindings.Wrap(engine, document));
-        engine.Execute("var read = () => document.login;");
-        engine.Evaluate("read()");
+        var realm = DomRealm.Of(engine);
+        var page = new DomBrowsingContext(document);
+        var frames = Jint.HtmlParser.NodeTraversal.DescendantElements(document, default).Where(e => e.LocalName == "iframe").ToArray();
+        // The order in which they get their windows is not that of the tree.
+        var last = Load(3, "s");
+        var second = Load(1, "s");
+        Load(2, "own");
 
-        var repeated = Checks();
-        Checks().Should().Be(repeated);
-        Jint.HtmlParser.NodeTraversal.DescendantElements(document, default).First().SetAttribute("class", "changed");
-        Checks().Should().BeGreaterThan(repeated);
-        Checks().Should().Be(repeated);
+        Read("own", frames[2], walks: false);
+        Read("nobody", null, walks: false);
+        Read("s", frames[1], walks: true);
+        Read("own", frames[2], walks: false);
+        Read("s", frames[1], walks: false);
 
-        int Checks()
+        frames[2].SetAttribute("class", "changed");
+        Read("s", frames[1], walks: true);
+        Read("s", frames[1], walks: false);
+
+        var first = Load(0, "s");
+        Read("s", frames[0], walks: true);
+        first.Name = "own";
+        Read("s", frames[1], walks: true);
+        Read("own", frames[0], walks: true);
+        first.Dispose();
+        Read("own", frames[2], walks: false);
+        Read("s", frames[1], walks: true);
+        second.Name = "";
+        Read("s", frames[3], walks: false);
+        last.Dispose();
+        Read("s", null, walks: false);
+
+        DomBrowsingContext Load(int index, string name)
+        {
+            var context = new DomBrowsingContext(ContentDom.Parse(""), page, frames[index]);
+            context.Name = name;
+            return context;
+        }
+
+        void Read(string name, object? expected, bool walks)
         {
             var before = checks.Count;
-            engine.Evaluate("read()").IsObject().Should().BeTrue();
+            DomBrowsingContext.FindFrame(realm, document, name).Should().BeSameAs(expected);
+            var asked = checks.Count - before;
+            if (walks) asked.Should().BeGreaterThan(7, "only a walk finds the first of several");
+            else asked.Should().BeLessThan(3, $"'{name}' is known without a walk");
+        }
+    }
+
+    /// <summary>
+    /// A walk of the tree asks the constraints of the host every few hundred nodes, so they tell whether a read made one. A
+    /// name that nobody or one element has needs none, also after a change and after the read of another name. A name that
+    /// several share needs one after each change.
+    /// </summary>
+    [Test]
+    public void AReadOfANameWalksTheTreeOnlyWhenSeveralElementsShareIt([Values] bool ofWindow)
+    {
+        const string Names = "<form id=f name=f></form><form id=g name=g></form><form name=login></form><div id=only></div><img name=s>";
+        var checks = new CheckCounter();
+        using var engine = new Engine(options => options.UseWebApis().AddConstraint(checks));
+        var document = ContentDom.Parse(Names + string.Concat(Enumerable.Repeat("<p>text</p>", 2000)) + "<form name=s></form>");
+        DomBindings.Install(engine);
+        var realm = DomRealm.Of(engine);
+        var changed = Jint.HtmlParser.NodeTraversal.DescendantElements(document, default).First(e => e.LocalName == "p");
+        string[] alone = ["f", "g", "login", "only", "nobody"];
+        // The first reads build what the later ones ask, and the collection of the shared name.
+        foreach (var name in (string[]) [.. alone, "s"]) Checks(name);
+
+        for (var i = 0; i < 3; i++)
+        {
+            changed.SetAttribute("class", $"changed-{i}");
+            foreach (var name in alone) Checks(name).Should().BeLessThan(3, $"'{name}' is known without a walk");
+            Checks("s").Should().BeGreaterThan(7, "only a walk finds the first of several");
+            Checks("s").Should().BeLessThan(3, "nothing changed since the last answer");
+        }
+
+        int Checks(string name)
+        {
+            var before = checks.Count;
+            var found = ofWindow
+                ? DomWindowNames.TryGet(realm, document, name, out _)
+                : DomDocumentNames.TryGet(realm, document, name, out _);
+            found.Should().Be(name != "nobody" && (ofWindow || name != "only"), name);
             return checks.Count - before;
         }
     }
@@ -279,6 +385,9 @@ public sealed class DocumentNameReadCacheTests
             // moves the version instead, and one that is there is never cached.
             "Jint.Browser.Dom.Collections.DomIndexedNodeObject",
             // Overrides Get, so the engine derives Exotic and caches nothing.
-            "Jint.Browser.Runtime.CrossPageObject");
+            "Jint.Browser.Runtime.CrossPageObject",
+            // Overrides TryGetOwnPropertyValue and not Get, so the engine derives Ordinary with OwnValueHook: it is asked on
+            // every read, and every cached prototype chain leaves it out.
+            "Jint.Browser.Runtime.WindowNamedProperties");
     }
 }

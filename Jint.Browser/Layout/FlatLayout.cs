@@ -150,8 +150,14 @@ internal sealed class FlatLayout
     private static bool IsUnhittable(Element element, ElementVisibility visibility, CssCascade.Traversal? cascade)
         => IsInvisible(element, visibility, cascade) || TakesNoPointer(element, cascade);
 
+    /// <summary>
+    /// Whether no style sheet decides that <paramref name="element"/> has no rendering: it is metadata, or the content of a
+    /// closed <c>&lt;details&gt;</c>. The same goes for everything in it.
+    /// </summary>
+    internal static bool IsNeverDrawn(Element element) => IsMetadata(element) || IsClosedDetailsContent(element);
+
     /// <summary>Whether <paramref name="element"/> is metadata content that a rendering never draws.</summary>
-    internal static bool IsMetadata(Element element)
+    private static bool IsMetadata(Element element)
     {
         if (element is { NamespaceUri: Namespaces.Html, LocalName: "head" })
         {
@@ -169,11 +175,11 @@ internal sealed class FlatLayout
     /// panel does not cover the open one beside it. Chromium still reports its geometry, which the flat model,
     /// with boxes that are rows, cannot give it without making the details as tall as its content.
     /// </summary>
-    internal static bool IsClosedDetailsContent(Element element)
+    private static bool IsClosedDetailsContent(Element element)
         // The summary for the details is its first summary child; any other summary is content like the rest.
         => element.ParentNode is Element { NamespaceUri: Namespaces.Html, LocalName: "details" } details
             && !details.HasAttribute("open")
-            && !ReferenceEquals(Events.ActivationBehaviors.FirstSummaryOf(details), element);
+            && !(element is { NamespaceUri: Namespaces.Html, LocalName: "summary" } && Events.ActivationBehaviors.IsSummaryForItsParentDetails(element));
 
     /// <summary>The box of <paramref name="element"/> in document coordinates, or <see langword="null"/>.</summary>
     internal FlatBox? DocumentBoxOf(Element element)
@@ -916,7 +922,7 @@ internal sealed class FlatLayout
         /// </remarks>
         private BoxKind OwnKindOf(Element element)
         {
-            if (IsMetadata(element) || IsClosedDetailsContent(element))
+            if (IsNeverDrawn(element))
             {
                 return BoxKind.None;
             }

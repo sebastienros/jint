@@ -100,6 +100,44 @@ public sealed class NativeFramePreparationTests
         page.Errors.Should().BeEmpty();
     }
 
+    // A limit can stop the load of a frame at any of its checks, and the failure of a script does not stop the document around
+    // it. What the load leaves of the frame must cause no failure of its own then, so every one of the checks is tried.
+    [TestCase("<iframe srcdoc='<p title=a>b<script>1</script>'></iframe><p>after")]
+    [TestCase("<body><script>document.body.append(document.createElement('iframe'))</script><p>after")]
+    [TestCase("<body><script>const f = document.createElement('iframe'); f.srcdoc = '<p title=a>b'; document.body.append(f)</script><p>after")]
+    [TestCase("<body><script>onload = () => { document.body.append(document.createElement('iframe')); }</script><p>after")]
+    public async Task ALimitThatStopsTheLoadOfAFrameIsTheOnlyFailure(string html)
+    {
+        var probe = new Probe();
+        await using var browser = new global::Jint.Browser.Browser(new BrowserOptions().ConfigureEngine(options => options.AddConstraint(probe)));
+        var page = await browser.NewPageAsync();
+        var checks = 0;
+        var stop = 0;
+        probe.Checking = () =>
+        {
+            if (++checks == stop) throw new TimeoutException("stopped by the probe");
+        };
+        await page.SetContentAsync(html);
+        var total = checks;
+        total.Should().BeGreaterThan(0);
+
+        var others = new HashSet<string>();
+        for (var at = 1; at <= total; at++)
+        {
+            checks = 0;
+            stop = at;
+            var failure = await Caught.ExceptionAsync(() => page.SetContentAsync(html));
+            stop = 0;
+            if (failure is not null and not TimeoutException) others.Add(failure.ToString());
+            foreach (var error in page.Errors)
+            {
+                if (error.Kind != PageErrorKind.BudgetExceeded) others.Add(error.Kind + ": " + error.Message);
+            }
+        }
+
+        others.Should().BeEmpty();
+    }
+
     [Test]
     public async Task ReentrantRecoveryLeavesThePreparingFrontAndBothLaterNavigationsIntact()
     {

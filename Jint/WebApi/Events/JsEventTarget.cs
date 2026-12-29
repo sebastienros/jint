@@ -1,4 +1,5 @@
 #if NET8_0_OR_GREATER
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using Jint.Native;
 using Jint.Native.Object;
@@ -139,6 +140,13 @@ internal class JsEventTarget : ObjectInstance
     /// </para>
     /// </remarks>
     internal virtual bool IsNode => false;
+
+    /// <summary>
+    /// The realm of the <i>targetGlobal</i> of
+    /// <a href="https://dom.spec.whatwg.org/#concept-event-listener-inner-invoke">inner invoke</a>: the target's own realm,
+    /// or for a node the realm of its node document, which is another one after an adoption.
+    /// </summary>
+    internal virtual Realm TargetGlobalRealm => _realm;
 
     /// <summary>
     /// The target half of https://dom.spec.whatwg.org/#default-passive-value: whether this target is a
@@ -469,10 +477,16 @@ internal class JsEventTarget : ObjectInstance
     /// reduction of the algorithm to the single-item path «target»; a node takes the whole of it, over the
     /// path its <see cref="GetParent"/> builds.
     /// </summary>
+    /// <param name="ev">The event to dispatch.</param>
+    /// <param name="targetOverride">
+    /// The document that the event names as its target instead of this window: the <i>legacy target override flag</i>, which
+    /// only HTML sets, and only for a window.
+    /// </param>
     /// <returns>False when the event was canceled, which is what <c>dispatchEvent</c> returns.</returns>
-    internal bool DispatchEvent(JsEvent ev)
+    internal bool DispatchEvent(JsEvent ev, JsEventTarget? targetOverride = null)
     {
-        return IsNode || HasEventPath ? EventDispatch.Dispatch(this, ev) : DispatchFlat(ev);
+        Debug.Assert(targetOverride is null || IsGlobalScope && !IsNode && !HasEventPath);
+        return IsNode || HasEventPath ? EventDispatch.Dispatch(this, ev) : DispatchFlat(ev, targetOverride ?? this);
     }
 
     internal virtual bool HasEventPath => false;
@@ -482,13 +496,11 @@ internal class JsEventTarget : ObjectInstance
     /// target produces. See the class remarks for what that reduction does and does not change.
     /// </summary>
     /// <returns>False when the event was canceled, which is what <c>dispatchEvent</c> returns.</returns>
-    private bool DispatchFlat(JsEvent ev)
+    private bool DispatchFlat(JsEvent ev, JsEventTarget target)
     {
-        var targetValue = EventTargetValue;
-
         ev.DispatchFlag = true;
-        ev.Target = targetValue;
-        ev.CurrentTarget = targetValue;
+        ev.Target = target.EventTargetValue;
+        ev.CurrentTarget = EventTargetValue;
         ev.EventPhase = JsEvent.PhaseAtTarget;
 
         try
@@ -597,14 +609,22 @@ internal class JsEventTarget : ObjectInstance
                 RemoveListener(listener);
             }
 
+            // DOM inner invoke uses the callback's associated realm for current event and exception
+            // reporting, even when the EventTarget belongs to another window.
+            var callbackRealm = (listener.Callback as ObjectInstance)?.CreationRealm ?? _realm;
+
+            // "If targetGlobal or listenerGlobal is a Window object whose associated Document is not fully active, then
+            // continue." Asked at each listener, because the one before it can have removed the frame or moved the node.
+            if (!callbackRealm.IsFullyActive || !TargetGlobalRealm.IsFullyActive)
+            {
+                continue;
+            }
+
             if (listener.Passive)
             {
                 ev.InPassiveListenerFlag = true;
             }
 
-            // DOM inner invoke uses the callback's associated realm for current event and exception
-            // reporting, even when the EventTarget belongs to another window.
-            var callbackRealm = (listener.Callback as ObjectInstance)?.CreationRealm ?? _realm;
             var window = _engine._webApi?.GlobalEventTargetIfCreatedFor(callbackRealm) is { IsWindow: true } windowScope
                 ? windowScope : null;
 
@@ -783,14 +803,13 @@ internal class JsEventTarget : ObjectInstance
 
         var result = _engine.Call(handler, ev.CurrentTarget, [ev], expression: null);
 
-        // Step 4's BeforeUnloadEvent arm: "if return value is not null, then set event's canceled flag".
-        // Undefined counts as null here — a handler with no return statement must not stop a navigation —
-        // and the event decides, so the engine needs to know nothing about the interface that has the rule.
-        if (ev.CancelsOnNonNullHandlerResult)
+        // `onbeforeunload` is an OnBeforeUnloadEventHandler, whose result is a `DOMString?` whatever event it hears, so
+        // undefined is null and `false` is a string.
+        if (string.Equals(ev.TypeName, "beforeunload", StringComparison.Ordinal))
         {
             if (!result.IsNull() && !result.IsUndefined())
             {
-                ev.SetCanceledFlag();
+                ev.ProcessBeforeUnloadResult(TypeConverter.ToString(result));
             }
 
             return;

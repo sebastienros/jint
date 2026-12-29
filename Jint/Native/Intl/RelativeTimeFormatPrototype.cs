@@ -89,7 +89,7 @@ internal sealed partial class RelativeTimeFormatPrototype : Prototype
             Throw.RangeError(_realm, $"Invalid unit: {unitString}");
         }
 
-        return relativeTimeFormat.FormatToParts(_engine, numericValue, normalizedUnit);
+        return relativeTimeFormat.FormatToParts(_realm, numericValue, normalizedUnit);
     }
 
     /// <summary>
@@ -100,7 +100,7 @@ internal sealed partial class RelativeTimeFormatPrototype : Prototype
     {
         var relativeTimeFormat = ValidateRelativeTimeFormat(thisObject);
 
-        var result = OrdinaryObjectCreate(Engine, Engine.Realm.Intrinsics.Object.PrototypeObject);
+        var result = OrdinaryObjectCreate(Engine, _realm.Intrinsics.Object.PrototypeObject);
 
         result.CreateDataPropertyOrThrow("locale", relativeTimeFormat.Locale);
         result.CreateDataPropertyOrThrow("style", relativeTimeFormat.Style);

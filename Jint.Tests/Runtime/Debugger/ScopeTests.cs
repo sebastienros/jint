@@ -704,4 +704,33 @@ public class ScopeTests
                 value.AsInteger().Should().Be(1);
             });
     }
+
+    [Test]
+    public void AReturnedCallGivesItsClosureNoBindingsToInspect()
+    {
+        // The closure reads nothing of the call that made it, so that call's environment is reused by the next one and
+        // holds no bindings in between. Its names must not come back without values, however often it was used. An arrow,
+        // because in debug mode any other function has an arguments binding that keeps its scope in the list, and a
+        // breakpoint, because a debugger statement takes the functions around it off the path that reuses environments.
+        const string script = @"const make = (p, q) => {
+    var r = p + q;
+    return () => {
+        return 1;
+    };
+};
+make(1, 2);
+make(3, 4);
+var last = make(5, 6);
+last();";
+
+        TestHelpers.TestAtBreak(engine =>
+        {
+            engine.Debugger.BreakPoints.Set(new BreakPoint(4, 8));
+            engine.Execute(script);
+        }, (engine, info) =>
+        {
+            info.CurrentScopeChain.Should().NotContain(s => s.ScopeType == DebugScopeType.Closure);
+            engine.Debugger.Evaluate("typeof p + typeof q + typeof r").AsString().Should().Be("undefinedundefinedundefined");
+        });
+    }
 }

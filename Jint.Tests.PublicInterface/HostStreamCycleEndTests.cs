@@ -153,9 +153,19 @@ public class HostStreamCycleEndTests(HostStreamCycleEndTests.CycleEnd end)
             $"close: {Abandoned}", $"closed: {Abandoned}");
         yield return Case(
             "Abort",
-            "kept.writer = new WritableStream({ abort: kept.never }).getWriter(); kept.writer.abort('stop');",
-            "kept.tell('closed', kept.writer.closed); kept.tell('write', kept.writer.write('a'));",
-            "closed: stop", "write: stop");
+            "kept.writer = new WritableStream({ abort: kept.never }).getWriter(); kept.abort = kept.writer.abort('stop');",
+            "kept.tell('abort', kept.abort); kept.tell('closed', kept.writer.closed); kept.tell('write', kept.writer.write('a'));",
+            $"abort: {Abandoned}", "closed: stop", "write: stop");
+        yield return Case(
+            "Cancel",
+            "kept.stream = new ReadableStream({ cancel: kept.never }); kept.cancel = kept.stream.cancel('stop');",
+            "kept.tell('cancel', kept.cancel); kept.tell('read', kept.stream.getReader().read());",
+            $"cancel: {Abandoned}", "read: done");
+        yield return Case(
+            "CancelOfBothBranchesOfATee",
+            "kept.branches = new ReadableStream({ cancel: kept.never }).tee(); kept.cancels = kept.branches.map(x => x.cancel('stop'));",
+            "kept.tell('first', kept.cancels[0]); kept.tell('second', kept.cancels[1]);",
+            $"first: {Abandoned}", $"second: {Abandoned}");
         yield return Case(
             "AbortBehindAWrite",
             """
@@ -192,10 +202,10 @@ public class HostStreamCycleEndTests(HostStreamCycleEndTests.CycleEnd end)
             "CancelOfATransformer",
             """
             kept.transform = new TransformStream({ cancel: kept.never });
-            kept.transform.readable.cancel('stop');
+            kept.cancel = kept.transform.readable.cancel('stop');
             """,
-            "kept.tell('write', kept.transform.writable.getWriter().write('a'));",
-            $"write: {Abandoned}");
+            "kept.tell('cancel', kept.cancel); kept.tell('write', kept.transform.writable.getWriter().write('a'));",
+            $"cancel: {Abandoned}", $"write: {Abandoned}");
     }
 
     /// <summary>The channel of a transferred stream belongs to its cycle, so the stream ends with it even when it is idle.</summary>
@@ -643,6 +653,32 @@ public class HostStreamCycleEndTests(HostStreamCycleEndTests.CycleEnd end)
         reported.Should().Be(0);
     }
 
+    /// <summary>
+    /// Only a timer of the ended cycle holds the stream, and the garbage is collected while the cycle ends. The promise is kept,
+    /// and it does not lead to the stream.
+    /// </summary>
+    [Test]
+    public void ACollectionWhileTheCycleEndsLosesNoStream()
+    {
+        var collection = new CollectionAtCycleEnd();
+        var engine = CreateEngine(options =>
+        {
+            options.UseWebApis(WebApiFeatures.Timers);
+            collection.Install(options);
+        });
+
+        EndCycleAfter(engine, """
+            (() => {
+              const reader = new ReadableStream({ pull: kept.never }).getReader();
+              kept.read = reader.read();
+              setTimeout(() => reader.releaseLock(), 1e6);
+            })();
+            """ + CollectionAtCycleEnd.Begin, collection);
+
+        collection.HasRun.Should().BeTrue();
+        Use(engine, "kept.tell('read', kept.read);").Should().Equal($"read: {Abandoned}");
+    }
+
     private static Engine CreateEngine(Action<Options>? configure = null)
     {
         var engine = new Engine(options =>
@@ -658,7 +694,7 @@ public class HostStreamCycleEndTests(HostStreamCycleEndTests.CycleEnd end)
         return engine;
     }
 
-    private void EndCycleAfter(Engine engine, string begin)
+    private void EndCycleAfter(Engine engine, string begin, CollectionAtCycleEnd? collection = null)
     {
         var snapshot = engine.Advanced.CaptureGlobalSnapshot();
         try
@@ -669,6 +705,10 @@ public class HostStreamCycleEndTests(HostStreamCycleEndTests.CycleEnd end)
         {
         }
 
+        // They can keep an object alive that nothing else of the cycle holds.
+        engine.Advanced.DiscardInterpreterCaches();
+
+        collection?.ExpectNow();
         if (end == CycleEnd.Restore)
         {
             engine.Advanced.RestoreGlobalSnapshot(snapshot);

@@ -8,9 +8,8 @@ using Microsoft.Extensions.Time.Testing;
 namespace Jint.Tests.PublicInterface;
 
 /// <summary>
-/// Pins, from an embedder's side, that what no script can catch reaches the host from an iterator's <c>return</c>, an
-/// execution constraint that trips there or the exception of a host function it calls, when a throw completion is what is
-/// closing the iterator.
+/// Pins, from an embedder's side, that an execution constraint which trips inside an iterator's <c>return</c> ends the
+/// run when a throw completion is what is closing the iterator.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -30,10 +29,6 @@ namespace Jint.Tests.PublicInterface;
 /// where a bound never trips fails rather than hangs, and the clock and the token are moved from inside <c>return</c> so
 /// no row depends on how fast it runs. What a script could catch is still discarded, which the control rows pin over the
 /// same sites.
-/// </para>
-/// <para>
-/// The exception of a host function was discarded for longer than the bounds, so the host never saw a failure of its
-/// own code. It is no throw completion either, so it has the same rows ("HostException").
 /// </para>
 /// </remarks>
 public class HostIteratorCloseConstraintTests
@@ -93,7 +88,6 @@ public class HostIteratorCloseConstraintTests
         ["Array.from"] = new("Array.from(iterable, fail);"),
         ["Map constructor"] = new("class M extends Map { set() { fail(); } } new M(entries);"),
         ["Set constructor"] = new("class S extends Set { add() { fail(); } } new S(iterable);"),
-        ["Iterator.prototype.forEach"] = new("Iterator.from(iterable).forEach(fail);"),
         ["Iterator.prototype.take argument"] = new("Iterator.prototype.take.call(makeIterator(() => undefined), { valueOf: fail });"),
         ["AsyncIterator.prototype.take argument"] = new("AsyncIterator.prototype.take.call(makeIterator(() => undefined), { valueOf: fail });"),
         ["iterator helper step"] = new("Iterator.from(iterable).map(fail).next();"),
@@ -129,17 +123,13 @@ public class HostIteratorCloseConstraintTests
 
     private static readonly string[] AsyncContexts = ["async function", "async generator"];
 
-    /// <summary>
-    /// The bounds, each tripped from inside <c>return</c> by the row's <c>trip</c>, and the exception of a host function
-    /// that <c>trip</c> calls.
-    /// </summary>
+    /// <summary>The bounds, each tripped from inside <c>return</c> by the row's <c>trip</c>.</summary>
     private static readonly string[] Bounds =
     [
         "LimitStatements",
         "ObserveCancellation",
         "MaxRecursionDepth",
         "MaxArraySize",
-        "HostException",
 #if NET8_0_OR_GREATER
         // A host clock the row moves, and a per-thread allocation counter .NET Framework does not have.
         "LimitExecutionTime",
@@ -203,23 +193,6 @@ public class HostIteratorCloseConstraintTests
         return rows;
     }
 
-    /// <summary>The sites that <c>fail</c> closes, with what it does instead of throwing an error of the script.</summary>
-    public static TestCases<string, string, string> LeavingRows()
-    {
-        var rows = new TestCases<string, string, string>();
-        foreach (var (site, context) in Placements())
-        {
-            var statements = SiteOf(site).Statements;
-            if (statements.Contains("fail") || statements.Contains("poisonedPromise"))
-            {
-                rows.Add("stopFirst", site, context);
-                rows.Add("() => deep(1000)", site, context);
-            }
-        }
-
-        return rows;
-    }
-
     public static TestCases<string> BoundRows() => new(Bounds);
 
     /// <summary>
@@ -268,54 +241,6 @@ public class HostIteratorCloseConstraintTests
     }
 
     /// <summary>
-    /// When what closes the iterator is itself for the host, a limit or the exception of a host function, a later host
-    /// exception from <c>return</c> does not take its place: the first one says why the run ended.
-    /// </summary>
-    [TestCaseSource(nameof(LeavingRows))]
-    public void AHostExceptionFromReturnDoesNotReplaceOneThatIsLeavingAlready(string leaving, string site, string context)
-    {
-        using var harness = new Harness("HostException");
-
-        var thrown = Caught.Exception(() => harness.Engine.Evaluate(harness.Script(
-            "fail = " + leaving + ";\n" + Place(site, context, handler: ""))));
-
-        if (leaving == "stopFirst")
-        {
-            thrown.Should().BeOfType<InvalidOperationException>().Which.Message.Should().Be("the first");
-        }
-        else
-        {
-            thrown.Should().BeOfType<RecursionDepthOverflowException>();
-        }
-    }
-
-    /// <summary>A limit reached in <c>return</c> does take the place of a host exception, so no limit is ever lost.</summary>
-    [Test]
-    public void ALimitReachedInReturnReplacesAHostException()
-    {
-        using var harness = new Harness("MaxRecursionDepth");
-
-        var thrown = Caught.Exception(() => harness.Engine.Evaluate(harness.Script(
-            "for (const x of iterable) { stop(); }")));
-
-        thrown.Should().BeOfType<RecursionDepthOverflowException>();
-        harness.ReturnCalls.Should().Be(1);
-    }
-
-    /// <summary>The array limit of the asynchronous <c>toArray</c> is raised after the close, and reaches the host too.</summary>
-    [Test]
-    public void AHostExceptionFromReturnDoesNotReplaceTheArrayLimitOfAnAsyncToArray()
-    {
-        using var harness = new Harness("HostException");
-        var engine = harness.Engine;
-
-        var thrown = Caught.Exception(() => engine.Evaluate(harness.Script("AsyncIterator.from(asyncIterable).toArray();")));
-
-        thrown.Should().BeOfType<MemoryLimitExceededException>();
-        harness.ReturnCalls.Should().Be(1);
-    }
-
-    /// <summary>
     /// Each row's trip, run outside any close, ends the run with the exception the matrix expects, so a row that fails
     /// says something about the close rather than about the trip.
     /// </summary>
@@ -345,82 +270,23 @@ public class HostIteratorCloseConstraintTests
         harness.ReturnCalls.Should().Be(1);
     }
 
-    private const string ClosedByAThrow = """
-        const iterable = { [Symbol.iterator]() { return { next() { return { done: false }; }, return: hostReturn }; } };
-        let caught;
-        try { for (const x of iterable) { throw new Error('body'); } } catch (e) { caught = e.message; }
-        caught
-        """;
-
     /// <summary>
-    /// The exception that arrives is the host's own object, also when its type is one that Jint raises for a limit and
-    /// when the host function is the <c>return</c> itself.
+    /// The line the filter draws: Jint's own <see cref="TimeoutException"/> ends the run because Jint raised it, not
+    /// because of its type, so a host's own one from a CLR <c>return</c> is a host failure the closing throw still wins
+    /// over, as it wins over a host's <c>Dispose</c>.
     /// </summary>
     [Test]
-    public void TheHostGetsTheExceptionItsReturnThrew()
+    public void AHostsOwnTimeoutExceptionFromReturnIsStillDiscarded()
     {
-        var exception = new TimeoutException("the host's own");
         var engine = new Engine();
-        engine.SetValue("hostReturn", new Func<object>(() => throw exception));
+        engine.SetValue("hostReturn", new Func<object>(() => throw new TimeoutException("the host's own")));
 
-        Caught.Exception(() => engine.Evaluate(ClosedByAThrow)).Should().BeSameAs(exception);
-    }
-
-    /// <summary>
-    /// With <c>CatchClrExceptions</c> a host exception is an error of the script, and the throw that closes the iterator
-    /// wins over it as over any other (IteratorClose step 5).
-    /// </summary>
-    [Test]
-    public void AHostExceptionThatScriptMayCatchIsStillDiscarded()
-    {
-        var engine = new Engine(options => options.CatchClrExceptions());
-        engine.SetValue("hostReturn", new Func<object>(() => throw new InvalidOperationException("the host's own")));
-
-        engine.Evaluate(ClosedByAThrow).Should().Be("body");
-    }
-
-    /// <summary>
-    /// A <c>Dispose</c> of the host is no <c>return</c>: it releases a collection after the close, and the throw that
-    /// closes the iterator wins over what it throws.
-    /// </summary>
-    [TestCase("for (const x of items) { throw new Error('body'); }")]
-    [TestCase("for await (const x of items) { throw new Error('body'); }")]
-    [TestCase("await Array.fromAsync(items, () => { throw new Error('body'); });")]
-    [TestCase("Array.from(items, () => { throw new Error('body'); });")]
-    [TestCase("const it = items[Symbol.iterator](); it.next(); Iterator.prototype.map.call(it, 'no function');")]
-    public async Task ADisposeOfTheHostStillLosesToTheThrow(string statements)
-    {
-        var items = new FailingDispose();
-        var engine = new Engine();
-        engine.SetValue("items", items);
-
-        var caught = await engine.EvaluateAsync("(async () => { try { " + statements + " } catch (e) { return e.name; } })()");
-
-        caught.AsString().Should().BeOneOf("Error", "TypeError");
-        items.Disposed.Should().Be(1);
-    }
-
-    private sealed class FailingDispose : IEnumerable<int>
-    {
-        public int Disposed { get; private set; }
-
-        public IEnumerator<int> GetEnumerator()
-        {
-            try
-            {
-                yield return 1;
-                yield return 2;
-            }
-            finally
-            {
-                Disposed++;
-                Fail();
-            }
-        }
-
-        private static void Fail() => throw new InvalidOperationException("the host's Dispose");
-
-        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+        engine.Evaluate("""
+            const iterable = { [Symbol.iterator]() { return { next() { return { done: false }; }, return: hostReturn }; } };
+            let caught;
+            try { for (const x of iterable) { throw new Error('body'); } } catch (e) { caught = e.message; }
+            caught
+            """).Should().Be("body");
     }
 
     /// <summary>
@@ -486,16 +352,6 @@ public class HostIteratorCloseConstraintTests
                     Expected = typeof(MemoryLimitExceededException);
                     break;
 #endif
-                case "HostException":
-                    // The limits are for the rows in which something else is leaving already.
-                    configure = options =>
-                    {
-                        options.Constraints.MaxRecursionDepth = 32;
-                        options.Constraints.MaxArraySize = 1_000;
-                    };
-                    _trip = "stop();";
-                    Expected = typeof(InvalidOperationException);
-                    break;
                 case "throw":
                     _trip = "throw new Error('from return');";
                     break;
@@ -509,8 +365,6 @@ public class HostIteratorCloseConstraintTests
             Engine = configure is null ? new Engine() : new Engine(configure);
             Engine.SetValue("reached", new Action(() => ReturnCalls++));
             Engine.SetValue("cancel", new Action(_cancellation.Cancel));
-            Engine.SetValue("stopFirst", new Action(() => throw new InvalidOperationException("the first")));
-            Engine.SetValue("stop", new Action(() => throw new InvalidOperationException("the host's own")));
 #if NET8_0_OR_GREATER
             Engine.SetValue("advanceTheClock", new Action(() => clock.Advance(TimeSpan.FromHours(1))));
 #endif

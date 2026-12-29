@@ -365,6 +365,7 @@ internal Jint.HtmlParser.HtmlElementState
     GetOptionStateWithWork
     GetSelectState
     GetSelectStateWithWork
+    SetUserValidity
     get_InputValue
     get_Script
     get_TextArea
@@ -513,6 +514,7 @@ internal Jint.HtmlParser.HtmlSupportedNames
     For
     GetDocumentNames
     MayContain
+    TryFindOnly
 internal Jint.HtmlParser.HtmlTextAreaState
     ApplyUserValue
     GetDefaultValue
@@ -554,6 +556,7 @@ internal Jint.HtmlParser.NativeCharacterData
     SubstringData
 internal Jint.HtmlParser.NativeIdIndex
     Find
+    TryFindOnly
 internal Jint.HtmlParser.NativeMutationKind
 internal Jint.HtmlParser.NativeXPathNavigator
     CheckRead

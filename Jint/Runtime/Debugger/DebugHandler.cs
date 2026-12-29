@@ -164,7 +164,8 @@ public class DebugHandler
     /// </summary>
     /// <remarks>
     /// Internally, this is used for evaluating breakpoint conditions, but may also be used for e.g. watch lists
-    /// in a debugger.
+    /// in a debugger. What the code declares with <c>let</c>, <c>const</c> or <c>class</c> exists for this evaluation
+    /// only.
     /// </remarks>
     public JsValue Evaluate(in Prepared<Script> preparedScript)
     {
@@ -270,6 +271,12 @@ public class DebugHandler
         _engine.EnterExecutionContext(in debuggerExecutionContext);
         try
         {
+            var declarations = CreateDeclarationScope(preparedScript.Program!, target.LexicalEnvironment);
+            if (declarations is not null)
+            {
+                _engine.UpdateLexicalEnvironment(declarations);
+            }
+
             result = list.Execute(context);
         }
         catch (Exception ex) when (!Throw.MustPropagateHostException(ex))
@@ -301,6 +308,27 @@ public class DebugHandler
         }
 
         return result.GetValueOrDefault();
+    }
+
+    /// <summary>
+    /// The scope of the names that the evaluated code declares with <c>let</c>, <c>const</c> or <c>class</c>, or
+    /// <see langword="null"/> when it declares none. As for a direct <c>eval</c>, it is a scope of its own inside the
+    /// paused one: a name can be declared again by the next evaluation, and it hides a variable of the script without
+    /// changing it.
+    /// </summary>
+    private DeclarativeEnvironment? CreateDeclarationScope(Script program, Environment pausedScope)
+    {
+        foreach (var statement in program.Body)
+        {
+            if (statement is VariableDeclaration { Kind: not VariableDeclarationKind.Var } or ClassDeclaration)
+            {
+                var scope = JintEnvironment.NewDeclarativeEnvironment(_engine, pausedScope);
+                Engine.InstantiateLexicalDeclarations(program.GetHoistingScope(), scope);
+                return scope;
+            }
+        }
+
+        return null;
     }
 
     /// <inheritdoc cref="Evaluate(in Prepared{Script})" />

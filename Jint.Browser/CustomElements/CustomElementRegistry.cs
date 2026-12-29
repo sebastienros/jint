@@ -417,10 +417,9 @@ internal sealed partial class CustomElementRegistry : ObjectInstance
                 names.Add(TypeConverter.ToString(element));
             }
         }
-        catch (Exception e)
+        finally
         {
-            iterator.CloseIfNotDone(e);
-            throw;
+            iterator.CloseIfNotDone(CompletionType.Throw);
         }
 
         return [.. names];

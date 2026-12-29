@@ -513,21 +513,18 @@ public sealed class PageTaskBudgetTests
 
     /// <summary>
     /// While the parser waits for a script it runs the page's tasks inside the turn that is loading the
-    /// document, and each of them is a task all the same.
+    /// document, and each of them is a task all the same. Together they take longer than that turn may.
     /// </summary>
     [TestCase("statements")]
     [TestCase("time")]
     [TestCase("profile")]
+    [TestCase("turn")]
     public async Task TasksThatRunWhileTheParserWaitsHaveTheEntryLimitsToThemselves(string limit)
     {
-        using var ran = new ManualResetEventSlim();
+        var hold = new ResponseHold();
         await using var fixture = await LoopbackPage.CreateAsync(
             server => server
-                .Map("/slow.js", _ =>
-                {
-                    ran.Wait(TimeSpan.FromSeconds(10));
-                    return LoopbackResponse.Bytes("globalThis.completedBeforeTheScript = completed;", "text/javascript");
-                })
+                .Map("/slow.js", _ => LoopbackResponse.Script("globalThis.completedBeforeTheScript = completed;").HeldBy(hold, headers: true))
                 .MapHtml(
                     "/index.html",
                     $$"""
@@ -539,13 +536,14 @@ public sealed class PageTaskBudgetTests
                       <script src="/slow.js"></script>
                       """),
             configureContext: static context => context.BlockPrivateNetwork = false,
-            configureBrowser: options => EntryLimits(limit, options)
-                .ConfigureEngine(o => o.Configure(engine => engine.SetValue("allRan", new Action(ran.Set)))));
+            configureBrowser: options => EntryLimits(limit, options));
+        fixture.LetScriptRelease(hold, "allRan");
 
         await fixture.Page.NavigateAsync(fixture.Url("/index.html"));
 
         fixture.Page.Errors.Should().BeEmpty();
         (await fixture.Page.EvaluateAsync<int>("completedBeforeTheScript")).Should().Be(4);
+        (await fixture.Page.EvaluateAsync<string>("document.readyState")).Should().Be("complete");
     }
 
     /// <summary>A worker inherits the page's constraints, and its pump the page's turns.</summary>
@@ -662,6 +660,8 @@ public sealed class PageTaskBudgetTests
                     TimeoutInterval = Bound,
                     MaxOperationDuration = Bound,
                 });
+            case "turn":
+                return Options(new BudgetClock(), options);
             default:
                 // The turn's own deadline reads the same clock and must not be what stops anything here.
                 options.MaxTaskDuration = TimeSpan.Zero;
@@ -686,9 +686,9 @@ public sealed class PageTaskBudgetTests
         _ => "spend()",
     };
 
-    private static BrowserOptions Options(BudgetClock clock)
+    private static BrowserOptions Options(BudgetClock clock, BrowserOptions? browserOptions = null)
     {
-        return new BrowserOptions().ConfigureEngine(options =>
+        return (browserOptions ?? new BrowserOptions()).ConfigureEngine(options =>
         {
             options.RemoveConstraints(static constraint => constraint is OperationDeadlineConstraint);
             options.AddConstraint(() => new OperationDeadlineConstraint(clock));

@@ -4,7 +4,9 @@ using Jint.HtmlParser.Css.Values;
 
 namespace Jint.Browser.Styling;
 
-// HTML Rendering §15.3.1: the supported display rules from the HTML user-agent sheet, §15.3.3's popover rules
+// HTML Rendering §15.3.1: the supported display rules from the HTML user-agent sheet, the font rules of §15.3.3 (flow
+// content), §15.3.4 (phrasing content), §15.3.6 (headings), §15.3.8 (tables) and §15.5.16 (an option group), what §15.3.10
+// and §15.5.16 keep form controls from inheriting, §15.3.3's popover rules
 // (https://html.spec.whatwg.org/multipage/rendering.html#flow-content-3), §15.3.5's bidirectional text rules, and the
 // box-sizing of §15.3.8's tables (https://html.spec.whatwg.org/multipage/rendering.html#tables-2) and §15.3.10's form
 // controls (https://html.spec.whatwg.org/multipage/rendering.html#form-controls).
@@ -42,6 +44,20 @@ internal static class NativeCssBrowserDefaults
         slot { display: contents; }
         pre, listing, plaintext, xmp { white-space: pre; }
         textarea { white-space: pre-wrap; }
+        address, cite, dfn, em, i, var { font-style: italic; }
+        b, strong, optgroup { font-weight: bolder; }
+        h1, h2, h3, h4, h5, h6, th { font-weight: bold; }
+        h1 { font-size: 2em; }
+        h2 { font-size: 1.5em; }
+        h3 { font-size: 1.17em; }
+        h5 { font-size: 0.83em; }
+        h6 { font-size: 0.67em; }
+        listing, plaintext, pre, xmp, code, kbd, samp, tt { font-family: monospace; }
+        big { font-size: larger; }
+        small, sub, sup { font-size: smaller; }
+        sub, sup { line-height: normal; }
+        input, select, button, textarea { letter-spacing: initial; word-spacing: initial; line-height: initial;
+            text-transform: initial; }
         nobr { white-space: nowrap; }
         nobr wbr { white-space: normal; }
         [dir="ltr" i] { direction: ltr; }
@@ -53,10 +69,11 @@ internal static class NativeCssBrowserDefaults
         textarea[dir="auto" i], pre[dir="auto" i] { unicode-bidi: plaintext; }
         """;
 
-    // The rule §15.3.10 adds in quirks mode.
+    // The rule §15.3.10 adds in quirks mode, and the fonts of the one §15.3.8 does.
     private const string QuirksSource = Source + """
 
         input:not([type="image" i]), textarea { box-sizing: border-box; }
+        table { font-weight: initial; font-style: initial; font-variant: initial; font-size: initial; line-height: initial; }
         """;
 
     // The UA stylesheet is read-only, unowned, never exposed to script, and identical for every document of a mode.

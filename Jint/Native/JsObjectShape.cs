@@ -71,18 +71,23 @@ public sealed class JsObjectShape
     private readonly SymbolMember[] _symbolMembers;
     private readonly bool _isBuiltIn;
 
+    /// <summary>Set by <see cref="Builder.FixPrototype"/>.</summary>
+    internal bool HasFixedPrototype { get; }
+
     private JsObjectShape(
         BuiltinShape layout,
         FunctionEntry[] functions,
         PerRealmValueSlot[] perRealmValueSlots,
         SymbolMember[] symbolMembers,
-        bool isBuiltIn)
+        bool isBuiltIn,
+        bool hasFixedPrototype)
     {
         _layout = layout;
         _functions = functions;
         _perRealmValueSlots = perRealmValueSlots;
         _symbolMembers = symbolMembers;
         _isBuiltIn = isBuiltIn;
+        HasFixedPrototype = hasFixedPrototype;
     }
 
     /// <summary>
@@ -344,6 +349,18 @@ public sealed class JsObjectShape
 
         /// <summary>Set by <see cref="CreateBuiltInBuilder"/>.</summary>
         internal bool IsBuiltIn { get; init; }
+
+        private bool _hasFixedPrototype;
+
+        /// <summary>
+        /// An object of this shape keeps the prototype it is created with. Web IDL asks for that in the interface prototype
+        /// object of a <c>[Global]</c> interface: https://webidl.spec.whatwg.org/#interface-prototype-object
+        /// </summary>
+        internal Builder FixPrototype()
+        {
+            _hasFixedPrototype = true;
+            return this;
+        }
 
         /// <summary>
         /// Declares a method: a data property whose value is a function created per engine on first access,
@@ -875,7 +892,8 @@ public sealed class JsObjectShape
                 _functions.ToArray(),
                 perRealmValueSlots.Count > 0 ? perRealmValueSlots.ToArray() : [],
                 _symbolMembers.Count > 0 ? _symbolMembers.ToArray() : [],
-                IsBuiltIn);
+                IsBuiltIn,
+                _hasFixedPrototype);
         }
 
         private ushort AddFunction(string name, JsCallDelegate implementation, int length)

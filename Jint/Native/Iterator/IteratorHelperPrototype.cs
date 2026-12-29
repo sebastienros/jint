@@ -39,20 +39,23 @@ internal sealed partial class IteratorHelperPrototype : Prototype
     [JsFunction]
     private JsValue Next(JsValue thisObject)
     {
+        // Helpers can be chained to any depth, and the method this calls may be that of another one.
+        _engine._stackGuard.EnsureNativeStackHeadroom();
+
         // 1. Return ? GeneratorResume(this value, undefined, "Iterator Helper").
         if (thisObject is IteratorHelper helper)
         {
-            return helper.Next();
+            return helper.Next(_realm);
         }
 
         if (thisObject is ConcatIterator concatIterator)
         {
-            return concatIterator.Next();
+            return concatIterator.Next(_realm);
         }
 
         if (thisObject is ZipIterator zipIterator)
         {
-            return zipIterator.Next();
+            return zipIterator.Next(_realm);
         }
 
         Throw.TypeError(_realm, "Method Iterator Helper.prototype.next called on incompatible receiver");
@@ -65,21 +68,24 @@ internal sealed partial class IteratorHelperPrototype : Prototype
     [JsFunction]
     private JsValue Return(JsValue thisObject)
     {
+        // Helpers can be chained to any depth, and the method this calls may be that of another one.
+        _engine._stackGuard.EnsureNativeStackHeadroom();
+
         // 1. Let O be this value.
         // 2. Perform ? RequireInternalSlot(O, [[UnderlyingIterator]]).
         if (thisObject is IteratorHelper helper)
         {
-            return helper.Return();
+            return helper.Return(_realm);
         }
 
         if (thisObject is ConcatIterator concatIterator)
         {
-            return concatIterator.Return();
+            return concatIterator.Return(_realm);
         }
 
         if (thisObject is ZipIterator zipIterator)
         {
-            return zipIterator.Return();
+            return zipIterator.Return(_realm);
         }
 
         Throw.TypeError(_realm, "Method Iterator Helper.prototype.return called on incompatible receiver");

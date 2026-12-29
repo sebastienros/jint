@@ -409,6 +409,8 @@ ecma262 sec-getviewvalue
 ecma262 sec-global-environment-records
 ecma262 sec-global-environment-records-createimmutablebinding-n-s
 ecma262 sec-global-environment-records-createmutablebinding-n-d
+ecma262 sec-global-environment-records-deletebinding-n
+ecma262 sec-global-environment-records-getbindingvalue-n-s
 ecma262 sec-global-environment-records-hasbinding-n
 ecma262 sec-global-environment-records-setmutablebinding-n-v-s
 ecma262 sec-globaldeclarationinstantiation
@@ -462,6 +464,7 @@ ecma262 sec-iterabletolist
 ecma262 sec-iterator-helper-objects
 ecma262 sec-iterator-records
 ecma262 sec-iterator.from
+ecma262 sec-iterator.prototype-%symbol.dispose%
 ecma262 sec-iterator.prototype-%symbol.iterator%
 ecma262 sec-iterator.prototype.constructor
 ecma262 sec-iterator.prototype.drop
@@ -774,6 +777,7 @@ ecma262 sec-runtime-semantics-repeatmatcher-abstract-operation
 ecma262 sec-runtime-semantics-restdestructuringassignmentevaluation
 ecma262 sec-runtime-semantics-scriptevaluation
 ecma262 sec-samevalue
+ecma262 sec-scripts-static-semantics-early-errors
 ecma262 sec-serializejsonarray
 ecma262 sec-serializejsonobject
 ecma262 sec-serializejsonproperty
@@ -924,13 +928,13 @@ ecma262 sec-value-properties-of-the-math-object
 ecma262 sec-variable-statement-runtime-semantics-evaluation
 ecma262 sec-waiterlist-records
 ecma262 sec-weak-ref-constructor
+ecma262 sec-weakmap-iterable
 ecma262 sec-weakmap-objects
 ecma262 sec-weakmap.prototype.has
 ecma262 sec-weakset-iterable
 ecma262 sec-weakset-objects
 ecma262 sec-weakset.prototype.has
 ecma262 sec-web-compat-functiondeclarationinstantiation
-ecma262 sec-web-compat-globaldeclarationinstantiation
 ecma262 sec-week-day
 ecma262 sec-white-space
 ecma262 sec-yield

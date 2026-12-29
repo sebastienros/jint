@@ -107,8 +107,13 @@ internal sealed partial class DestructuringPatternAssignmentExpression : JintExp
     /// element takes <c>undefined</c> instead. Every abrupt completion — the <c>next</c> call, the
     /// <c>done</c> read or the <c>value</c> read, all behind <see cref="IteratorInstance.TryStepValue"/> —
     /// sets <paramref name="done"/>, so the caller's <c>finally</c> does not close an iterator the spec
-    /// already considers done.
+    /// already considers done. It is set before the step and taken back for a value, as
+    /// <see cref="IteratorRecord.TryIteratorStepValue"/> does.
+    /// <para>
+    /// Out of line for the reason <see cref="StepIndexed"/> is.
+    /// </para>
     /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static JsValue StepValue(IteratorInstance it, ref bool done)
     {
         if (done)
@@ -116,21 +121,14 @@ internal sealed partial class DestructuringPatternAssignmentExpression : JintExp
             return JsValue.Undefined;
         }
 
-        try
+        done = true;
+        if (!it.TryStepValue(out var value))
         {
-            if (!it.TryStepValue(out var value))
-            {
-                done = true;
-                return JsValue.Undefined;
-            }
+            return JsValue.Undefined;
+        }
 
-            return value;
-        }
-        catch
-        {
-            done = true;
-            throw;
-        }
+        done = false;
+        return value;
     }
 
     /// <summary>
@@ -140,24 +138,13 @@ internal sealed partial class DestructuringPatternAssignmentExpression : JintExp
     /// pattern's holes all reach: the step is made and discarded, so the result's <c>value</c> is never read, where
     /// <see cref="StepValue"/> reads it. An abrupt step sets <paramref name="done"/> as it does there.
     /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static void StepElision(IteratorInstance it, ref bool done)
     {
-        if (done)
-        {
-            return;
-        }
-
-        try
-        {
-            if (!it.TryStepWithoutValue())
-            {
-                done = true;
-            }
-        }
-        catch
+        if (!done)
         {
             done = true;
-            throw;
+            done = !it.TryStepWithoutValue();
         }
     }
 
@@ -361,7 +348,7 @@ internal sealed partial class DestructuringPatternAssignmentExpression : JintExp
         // iterator with a normal completion and a throw with a throw completion, unless it is already done
         // (DestructuringAssignmentEvaluation / BindingInitialization: "If iteratorRecord.[[Done]] is false, return
         // ? IteratorClose(iteratorRecord, result)").
-        Exception? leaving = null;
+        var completionType = CompletionType.Throw;
         var done = false;
         uint i = 0;
         try
@@ -422,41 +409,7 @@ internal sealed partial class DestructuringPatternAssignmentExpression : JintExp
                     }
                     else
                     {
-                        rest = engine.Realm.Intrinsics.Array.ArrayCreate(0);
-                        uint index = 0;
-                        var iterations = 0;
-                        // AssignmentRestElement / BindingRestElement: "Repeat, while
-                        // iteratorRecord.[[Done]] is false". An iterator a preceding element already
-                        // drove to done contributes nothing and is not stepped at all.
-                        while (!done)
-                        {
-                            // A built-in iterator's steps cross no statement boundary, so the loop checks the
-                            // constraints itself, as IteratorProtocol.Execute does; the pattern's finally closes the
-                            // iterator if one throws.
-                            if (++iterations % Engine.ConstraintCheckInterval == 0)
-                            {
-                                engine.Constraints.Check();
-                            }
-
-                            JsValue? value;
-                            try
-                            {
-                                if (!iterator.TryStepValue(out value))
-                                {
-                                    done = true;
-                                    break;
-                                }
-                            }
-                            catch
-                            {
-                                done = true;
-                                throw;
-                            }
-
-                            rest.SetIndexValue(index++, value, updateLength: false);
-                        }
-
-                        rest.SetLength(index);
+                        rest = CollectRest(engine, iterator, ref done);
                     }
 
                     if (reference is not null)
@@ -504,17 +457,14 @@ internal sealed partial class DestructuringPatternAssignmentExpression : JintExp
                     break;
                 }
             }
-        }
-        catch (Exception e)
-        {
-            leaving = e;
-            throw;
+
+            completionType = CompletionType.Normal;
         }
         finally
         {
             if (!done && iterator is not null)
             {
-                iterator.CloseAfter(CompletionType.Normal, leaving);
+                iterator.Close(completionType);
             }
         }
 

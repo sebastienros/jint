@@ -27,6 +27,9 @@ internal sealed partial class WrapForValidIteratorPrototype : Prototype
     [JsFunction]
     private JsValue Next(JsValue thisObject)
     {
+        // Wrappers can be chained to any depth, and the method this calls may be that of another one.
+        _engine._stackGuard.EnsureNativeStackHeadroom();
+
         // 1. Let O be this value.
         // 2. Perform ? RequireInternalSlot(O, [[Iterated]]).
         if (thisObject is not WrapForValidIterator wrapper)
@@ -58,6 +61,9 @@ internal sealed partial class WrapForValidIteratorPrototype : Prototype
     [JsFunction]
     private JsValue Return(JsValue thisObject)
     {
+        // Wrappers can be chained to any depth, and the method this calls may be that of another one.
+        _engine._stackGuard.EnsureNativeStackHeadroom();
+
         // 1. Let O be this value.
         // 2. Perform ? RequireInternalSlot(O, [[Iterated]]).
         if (thisObject is not WrapForValidIterator wrapper)

@@ -9,12 +9,12 @@ namespace Jint.Native.Iterator;
 internal abstract class IteratorProtocol
 {
     private readonly Engine _engine;
-    private readonly IteratorInstance _iterator;
     private readonly int _argCount;
+    private IteratorRecord _iterator;
 
     protected IteratorProtocol(
         Engine engine,
-        IteratorInstance iterator,
+        IteratorRecord iterator,
         int argCount)
     {
         _engine = engine;
@@ -22,40 +22,27 @@ internal abstract class IteratorProtocol
         _argCount = argCount;
     }
 
-    internal bool Execute()
+    internal void Execute()
     {
         var args = _engine._jsValueArrayPool.RentArray(_argCount);
-        var done = false;
         try
         {
-            while (ShouldContinue)
+            while (_iterator.TryIteratorStepValue(out var currentValue))
             {
-                if (!_iterator.TryIteratorStepValue(out var currentValue))
-                {
-                    done = true;
-                    break;
-                }
-
                 ProcessItem(args, currentValue);
             }
-        }
-        catch (Exception e)
-        {
-            // Only ProcessItem is the caller's own abrupt completion; a failure inside the step has
-            // set the record's [[Done]] and must propagate unclosed (IteratorStepValue).
-            _iterator.CloseIfNotDone(e);
-            throw;
         }
         finally
         {
             _engine._jsValueArrayPool.ReturnArray(args);
+
+            // Only ProcessItem is the caller's own abrupt completion; a failure inside the step has
+            // set the record's [[Done]] and must propagate unclosed (IteratorStepValue).
+            _iterator.CloseIfNotDone(CompletionType.Throw);
         }
 
         IterationEnd();
-        return done;
     }
-
-    protected virtual bool ShouldContinue => true;
 
     protected virtual void IterationEnd()
     {
@@ -65,48 +52,35 @@ internal abstract class IteratorProtocol
 
     /// <summary>
     /// https://tc39.es/ecma262/#sec-add-entries-from-iterable
+    /// The error for an entry that is no object belongs to <paramref name="realm"/>, that of the function that adds them.
     /// </summary>
-    internal static void AddEntriesFromIterable(ObjectInstance target, IteratorInstance iterable, object adder)
+    internal static void AddEntriesFromIterable(Realm realm, ObjectInstance target, IteratorRecord iterable, ICallable adder)
     {
-        var callable = adder as ICallable;
-        if (callable is null)
-        {
-            Throw.TypeError(target.Engine.Realm, "adder must be callable");
-        }
-
-        var invoker = CallbackInvoker.Rent(target.Engine, callable, 2);
+        var invoker = CallbackInvoker.Rent(target.Engine, adder, 2);
 
         try
         {
-            do
+            while (iterable.TryIteratorStepValue(out var temp))
             {
-                if (!iterable.TryIteratorStepValue(out var temp))
-                {
-                    return;
-                }
-
                 var oi = temp as ObjectInstance;
                 if (oi is null)
                 {
-                    Throw.TypeError(target.Engine.Realm, "iterator's value must be an object");
+                    Throw.TypeError(realm, "iterator's value must be an object");
                 }
 
                 var k = oi.Get(JsString.NumberZeroString);
                 var v = oi.Get(JsString.NumberOneString);
 
                 invoker.Call(target, k, v);
-            } while (true);
-        }
-        catch (Exception e)
-        {
-            // Steps 2.c/2.e/2.g/2.i close; step 2.a's own abrupt completion does not, and [[Done]] is
-            // what tells the two apart on every iteration, not just the first.
-            iterable.CloseIfNotDone(e);
-            throw;
+            }
         }
         finally
         {
             invoker.Return();
+
+            // Steps 2.c/2.e/2.g/2.i close; step 2.a's own abrupt completion does not, and [[Done]] is
+            // what tells the two apart on every iteration, not just the first.
+            iterable.CloseIfNotDone(CompletionType.Throw);
         }
     }
 }

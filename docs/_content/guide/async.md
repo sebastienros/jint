@@ -35,6 +35,34 @@ Put the `try` around the `await`: script errors, parsing errors, limits and reje
 the task. A rejected promise gives a `PromiseRejectedException`. Only wrong use throws at the call itself, such as
 an `InvalidOperationException` because the engine is in use.
 
+A [limit](constraints.md) or an exception of your own function, which the script cannot catch, ends the call. A promise
+that the interrupted code had to settle, such as that of an `async` function, is rejected:
+
+| Who waits for it | Fails with |
+| --- | --- |
+| The interrupted call | The exception itself |
+| Your code in a later call | `PromiseRejectedException`. `JintException.TryGetClrException` returns the exception |
+| Script | An `Error`, in the next call. Script that catches it goes on there, with new limits |
+
+Script gets the error already in the same call, and goes on with the limits of that call, when your own function:
+
+- catches the exception, so that the call goes on. The error comes when the script has ended that called your function.
+  Until then the engine keeps about 4 KB for each exception, which adds up in a function that catches many in a loop
+- waits for a promise while the exception is on its way, for example in a `finally`
+
+A callback of a [stream](web-apis/encoding-files-and-streams.md) that is interrupted fails the stream, as if the callback had
+thrown. So the reads, writes and pipes that wait for it are rejected too.
+
+`engine.Tasks.PromiseRejectionTracker` does not report a promise that waited for the interrupted code when the exception
+came, directly or through other promises. Any other promise that fails because of it is reported, such as:
+
+- one that starts to wait only later
+- one that a function of the script settles
+
+A promise that waited is not reported either when the call does not fail with that exception. Your own function can catch it,
+or another exception can take its place. And when an error of the script closes an iterator, the engine drops an exception
+of your function that comes out of `return()`, but never a limit.
+
 ## Cancel a call
 
 A cancelled call fails with an `OperationCanceledException`. If the token is cancelled before the call, no script
@@ -86,7 +114,7 @@ A web stream that a script keeps across a restore or an exceeded `LimitMemory`:
 - fails every use with an `AbortError` when it was waiting for its source or its sink, was part of a pipe or of the upload
   of a `fetch`, or was transferred
 
-A promise that script got before can stay pending when it came from `cancel()`, from `abort()` or from `next()` of an iterator.
+A promise that script got before can stay pending when it came from `next()` of an iterator.
 
 ## Let a script wait for your code
 

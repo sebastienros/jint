@@ -22,7 +22,7 @@ internal sealed partial class BigIntConstructor : Constructor
         : base(engine, realm, _functionName)
     {
         _prototype = functionPrototype;
-        PrototypeObject = new BigIntPrototype(engine, this, objectPrototype);
+        PrototypeObject = new BigIntPrototype(engine, realm, this, objectPrototype);
         _length = new PropertyDescriptor(JsNumber.PositiveOne, PropertyFlag.Configurable);
         _prototypeDescriptor = new PropertyDescriptor(PrototypeObject, PropertyFlag.AllForbidden);
     }

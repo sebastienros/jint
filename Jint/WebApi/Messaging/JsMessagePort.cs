@@ -120,6 +120,24 @@ internal sealed class JsMessagePort : JsEventTarget
     internal Action<JsValue>? InternalMessageHandler { get; set; }
 
     /// <summary>
+    /// What the engine does when this port, which it owns, can never carry anything again although nobody closed it: the
+    /// other end is gone, and what it had sent has been delivered (<see cref="IsChannelExhausted"/>). It runs in a task of
+    /// this port's own engine. Set it before <see cref="Start"/>, which finds an other end that is gone already.
+    /// </summary>
+    internal Action? ChannelLostHandler
+    {
+        get;
+        set
+        {
+            field = value;
+            if (value is not null)
+            {
+                _endpoint?.ReportPeerClose();
+            }
+        }
+    }
+
+    /// <summary>
     /// The target a <c>message</c> event is dispatched at instead of this port — HTML's "all messages received
     /// by that port must immediately be retargeted at the <c>Worker</c> object". Null for every port a script
     /// can reach, which is every port but a worker connection's two.
@@ -198,8 +216,8 @@ internal sealed class JsMessagePort : JsEventTarget
     /// disentangles a port silently — <c>postMessage</c> to a port whose peer has gone is a no-op, and the
     /// Streams Standard's <c>PackAndPostMessage</c> inherits that — so a stream piping into a channel whose
     /// far end was ended would go on reading its source forever and writing into nothing. That is the one
-    /// thing Jint's transferred streams add: the write and pull algorithms consult this and end the stream
-    /// instead. See <c>CrossRealmTransform</c>.
+    /// thing Jint's transferred streams add: <see cref="ChannelLostHandler"/> and the write, close and pull algorithms
+    /// consult this and end the stream instead. See <c>CrossRealmTransform</c>.
     /// </para>
     /// <para>
     /// The queue test is what makes it safe rather than merely conservative, and it is not an optimization: a
@@ -341,8 +359,8 @@ internal sealed class JsMessagePort : JsEventTarget
     }
 
     /// <summary>
-    /// The wake <see cref="MessagePortEndpoint.Post"/> asks for. <b>Runs on the sender's thread</b>, so it
-    /// does nothing but enqueue: everything that touches this port's own state happens in the job.
+    /// The wake that <see cref="MessagePortEndpoint.Post"/> asks for, and the end of the other side. <b>Runs on the
+    /// sender's thread</b>, so it does nothing but enqueue: everything that touches this port's own state happens in the job.
     /// </summary>
     internal void RequestDelivery()
     {
@@ -370,8 +388,9 @@ internal sealed class JsMessagePort : JsEventTarget
     private void OnMessageArrived() => ScheduleDrain();
 
     /// <summary>
-    /// Arms the job that takes one message off the queue, unless the port is detached, the queue is disabled
-    /// or empty, or a job is already armed.
+    /// Arms the job that takes one message off the queue, or that tells <see cref="ChannelLostHandler"/> once the queue
+    /// is empty. Does nothing when the port is detached, the queue is disabled, there is no such work, or a job is
+    /// already armed.
     /// </summary>
     /// <remarks>
     /// The job carries the port's own generation rather than the engine's current one, so a port left over
@@ -379,7 +398,12 @@ internal sealed class JsMessagePort : JsEventTarget
     /// </remarks>
     private void ScheduleDrain()
     {
-        if (_drainScheduled || !_enabled || _endpoint is not { Closed: false } endpoint || !endpoint.HasQueuedMessages)
+        if (_drainScheduled || !_enabled || _endpoint is not { Closed: false } endpoint)
+        {
+            return;
+        }
+
+        if (!endpoint.HasQueuedMessages && (ChannelLostHandler is null || !IsChannelExhausted))
         {
             return;
         }
@@ -389,7 +413,8 @@ internal sealed class JsMessagePort : JsEventTarget
     }
 
     /// <summary>
-    /// Step 7's task, second half: one message, deserialized and dispatched.
+    /// Step 7's task, second half: one message, deserialized and dispatched. With no message left it is the task of
+    /// <see cref="ChannelLostHandler"/>.
     /// </summary>
     private void DrainOne()
     {
@@ -397,8 +422,18 @@ internal sealed class JsMessagePort : JsEventTarget
 
         // Any of these may have changed since the job was armed: close(), a transfer, or a listener of the
         // previous message emptying the queue.
-        if (!_enabled || _endpoint is not { } endpoint || !endpoint.TryDequeue(this, out var record))
+        if (!_enabled || _endpoint is not { } endpoint)
         {
+            return;
+        }
+
+        if (!endpoint.TryDequeue(this, out var record))
+        {
+            if (ChannelLostHandler is { } handler && IsChannelExhausted)
+            {
+                handler();
+            }
+
             return;
         }
 

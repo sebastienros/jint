@@ -188,11 +188,14 @@ public class GlobalSnapshotInternalsTests
         var snapshot = engine.Advanced.CaptureGlobalSnapshot();
 
         engine.Evaluate("let a = 1; const b = 2; class C {}");
-        declarativeRecord._dictionary!.Count.Should().Be(3);
+        var segment = declarativeRecord.LastSegment;
+        declarativeRecord.Count.Should().Be(3);
 
         engine.Advanced.RestoreGlobalSnapshot(snapshot);
 
-        declarativeRecord._dictionary.Should().BeNull();
+        declarativeRecord.LastSegment.Should().BeNull();
+        declarativeRecord.Count.Should().Be(0);
+        segment!._slots.Should().OnlyContain(binding => !binding.IsInitialized(), "a warmed site may keep the segment, and must not keep the values");
         declarativeRecord.Should().BeSameAs(engine.Realm.GlobalEnv._declarativeRecord, "environment identity is pinned by per-node caches");
     }
 

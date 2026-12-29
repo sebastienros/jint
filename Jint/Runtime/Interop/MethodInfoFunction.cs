@@ -234,14 +234,11 @@ internal sealed class MethodInfoFunction : Function
                     {
                         handled = compiledInvoker(thisObj, arguments, out compiledResult);
                     }
-                    catch (Exception exception)
+                    catch (Exception exception) when (HostException.MayReachScript(_engine, exception))
                     {
-                        // the target method threw; surface it exactly like the reflection path, which
-                        // normalizes non-TargetInvocationException throws to TargetInvocationException
-                        _engine.CheckAmortizedConstraintsAtHostBoundary();
-                        var normalized = exception as TargetInvocationException ?? new TargetInvocationException(exception);
-                        Throw.MeaningfulException(_engine, normalized);
-                        throw; // unreachable, MeaningfulException does not return
+                        // the target method threw; surface it exactly like the reflection path
+                        HostException.EndCall(_engine, exception);
+                        throw; // unreachable, EndCall does not return
                     }
 
                     if (handled)
@@ -495,11 +492,11 @@ internal sealed class MethodInfoFunction : Function
                 {
                     using var suspension = _engine.SuspendHostCallForCallbacks(
                         DefaultTypeConverter.ContainsHostCallback(parameters));
-                    result = resolvedMethod.Invoke(thisObj, parameters);
+                    result = HostException.Invoke(_engine, resolvedMethod, thisObj, parameters);
                 }
-                catch (ArgumentException)
+                catch (ArgumentException refusal) when (HostException.IsRefusal(_engine, refusal))
                 {
-                    // MethodBase.Invoke always wraps what the *body* threw in a TargetInvocationException, so
+                    // An ArgumentException that the *body* threw is wrapped in a TargetInvocationException, so
                     // a bare ArgumentException out of it can only be the binder rejecting an argument the
                     // inferred instantiation cannot accept. That is "this candidate does not apply", not a
                     // host failure - report it as such rather than letting a CLR exception escape Evaluate.
@@ -518,7 +515,7 @@ internal sealed class MethodInfoFunction : Function
             using (Engine.SuspendHostCallForCallbacks(
                        DefaultTypeConverter.ContainsHostCallback(parameters)))
             {
-                invokeResult = method.Invoke(thisObj, parameters);
+                invokeResult = method.Invoke(_engine, thisObj, parameters);
             }
             callResult = FromObjectWithType(Engine, invokeResult, type: method.ReturnType);
             _engine.CheckAmortizedConstraintsAtHostBoundary();
@@ -526,8 +523,7 @@ internal sealed class MethodInfoFunction : Function
         }
         catch (TargetInvocationException exception)
         {
-            _engine.CheckAmortizedConstraintsAtHostBoundary();
-            Throw.MeaningfulException(_engine, exception);
+            HostException.EndCall(_engine, exception);
             return false;
         }
     }

@@ -476,7 +476,8 @@ internal static class FocusController
     /// HTML's focusable-area table admits only elements that are "being rendered" or that "delegate their
     /// rendering to their children". So <c>display: none</c> on the element or on any flat-tree ancestor
     /// removes it — a light-DOM child of a shadow host is reached through its assigned slot, and one no slot
-    /// takes is not rendered at all — as does a metadata ancestor. <c>display: contents</c> delegates and
+    /// takes is not rendered at all — as does a metadata ancestor. What a closed <c>details</c> holds beside its summary is
+    /// out as well (<see cref="FlatLayout.IsNeverDrawn"/>). <c>display: contents</c> delegates and
     /// keeps the element, and computes to <c>none</c> on replaced elements and form controls. The
     /// <c>hidden</c> attribute is the UA sheet's <c>display: none</c>, so an author rule overriding it is honoured, while <c>hidden=until-found</c> is <c>content-visibility: hidden</c>,
     /// which the cascade does not compute and which hides what it contains. <c>visibility: hidden|collapse</c>
@@ -494,7 +495,24 @@ internal static class FocusController
     /// </remarks>
     internal static bool IsBeingRendered(DomRealm dom, Element element) => IsBeingRenderedCore(dom, element, work: null);
 
-    private static bool IsBeingRenderedCore(DomRealm dom, Element element, DomReadWork? work)
+    /// <summary>
+    /// Whether CSS gives <paramref name="element"/> a box, which is all that
+    /// https://html.spec.whatwg.org/multipage/rendering.html#being-rendered asks. <c>visibility</c> hides a box and keeps it,
+    /// so such an element has one, although it is no focusable area. The content of a closed <c>details</c> has none in this
+    /// model (<see cref="FlatLayout.IsNeverDrawn"/>).
+    /// </summary>
+    /// <remarks>
+    /// <c>LayoutMembers.IsCheckVisible</c> asks for the box as well, but knows only the document that the page shows. This
+    /// answers in the document of a frame too.
+    /// </remarks>
+    internal static bool HasBox(DomRealm dom, Element element)
+    {
+        // A document that no window shows has no boxes, although the cascade answers for it.
+        return PageRuntime.IsFullyActive(dom.Engine, element.OwnerDocument)
+            && IsBeingRenderedCore(dom, element, work: null, boxOnly: true);
+    }
+
+    private static bool IsBeingRenderedCore(DomRealm dom, Element element, DomReadWork? work, bool boxOnly = false)
     {
         if (element.OwnerDocument is not { } document)
         {
@@ -504,7 +522,7 @@ internal static class FocusController
         if (work is not null) work.Step();
         else dom.CancellationToken.ThrowIfCancellationRequested();
 
-        if (FlatLayout.IsMetadata(element))
+        if (FlatLayout.IsNeverDrawn(element))
         {
             return false;
         }
@@ -522,7 +540,7 @@ internal static class FocusController
         if (display is null || visibility is null)
         {
             // Cascade unavailable for this element; fall back to full RenderingQuery inline path.
-            return new RenderingQuery(dom, work, scope: null).IsRendered(element);
+            return new RenderingQuery(dom, work, scope: null).IsRendered(element, boxOnly);
         }
 
         var isHtml = element.NamespaceUri == Namespaces.Html;
@@ -532,8 +550,8 @@ internal static class FocusController
             return false;
         }
 
-        if (string.Equals(visibility, "hidden", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(visibility, "collapse", StringComparison.OrdinalIgnoreCase))
+        if (!boxOnly && (string.Equals(visibility, "hidden", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(visibility, "collapse", StringComparison.OrdinalIgnoreCase)))
         {
             return false;
         }
@@ -556,7 +574,7 @@ internal static class FocusController
 
             if (node is Element ancestor)
             {
-                if (FlatLayout.IsMetadata(ancestor))
+                if (FlatLayout.IsNeverDrawn(ancestor))
                 {
                     return false;
                 }
@@ -570,7 +588,7 @@ internal static class FocusController
                 var ancestorDisplay = CssCascade.ValueOf(traversal.Of(ancestor), "display");
                 if (ancestorDisplay is null)
                 {
-                    return new RenderingQuery(dom, work, scope: null).IsRendered(element);
+                    return new RenderingQuery(dom, work, scope: null).IsRendered(element, boxOnly);
                 }
 
                 if (string.Equals(ancestorDisplay, "none", StringComparison.OrdinalIgnoreCase))
@@ -603,7 +621,7 @@ internal static class FocusController
         /// </remarks>
         private readonly record struct Container(bool Rendered, string? Visibility);
 
-        internal bool IsRendered(Element element)
+        internal bool IsRendered(Element element, bool boxOnly = false)
         {
             if (element.OwnerDocument is not { } document)
             {
@@ -629,7 +647,7 @@ internal static class FocusController
                 return false;
             }
 
-            return !IsHiddenVisibility(visibility ?? container.Visibility);
+            return boxOnly || !IsHiddenVisibility(visibility ?? container.Visibility);
         }
 
         private Container ContainerOf(Node? parent)
@@ -687,7 +705,7 @@ internal static class FocusController
         private bool Admits(Element element, bool self, out string? visibility)
         {
             visibility = null;
-            if (FlatLayout.IsMetadata(element))
+            if (FlatLayout.IsNeverDrawn(element))
             {
                 return false;
             }
@@ -783,6 +801,11 @@ internal static class FocusController
     /// in tree order. Only elements that are <see cref="IsBeingRendered(DomRealm, Element)">being rendered</see> take part.
     /// </para>
     /// <para>
+    /// A focused element can be none of these: its <c>&lt;details&gt;</c> closed, or its <c>tabindex</c> is negative. The
+    /// nearest one after or before it in tree order is next then, which HTML calls the "DOM" selection mechanism. For focus
+    /// in a frame or in a shadow tree, whose elements the order does not hold, the element that shows it is the place.
+    /// </para>
+    /// <para>
     /// Past either end it answers <see langword="null"/>, which is HTML's "the user agent may transfer focus
     /// to its own controls": Chromium takes focus out of the document there, leaving <c>activeElement</c> at
     /// the body, and only the next <kbd>Tab</kbd> wraps round to the first element — which is what starting
@@ -797,15 +820,84 @@ internal static class FocusController
             return null;
         }
 
-        var index = from is null ? -1 : order.FindIndex(e => ReferenceEquals(e, from));
-
-        if (index < 0)
+        var inShadowTree = false;
+        var start = from is null ? null : ShownBy(dom, document, from, out inShadowTree);
+        if (start is null)
         {
             return backwards ? order[^1] : order[0];
         }
 
+        var index = order.FindIndex(e => ReferenceEquals(e, start));
+
+        // The host of a shadow tree comes before what is in it.
+        if (index >= 0 && inShadowTree && backwards)
+        {
+            return start;
+        }
+
+        if (index < 0)
+        {
+            return NearestInTree(dom, document, start, order, backwards);
+        }
+
         var next = backwards ? index - 1 : index + 1;
         return (uint) next < (uint) order.Count ? order[next] : null;
+    }
+
+    // The element of the document's own tree that is, or shows, the focused one: the host of its shadow tree, or its frame.
+    private static Element? ShownBy(DomRealm dom, Document document, Element focused, out bool isHost)
+    {
+        isHost = false;
+        for (var element = focused; element is not null;)
+        {
+            switch (ShadowTree.GetRoot(element, composed: false, dom.CancellationToken))
+            {
+                case ShadowRoot shadow:
+                    element = shadow.Host;
+                    isHost = true;
+                    break;
+                case Document root when ReferenceEquals(root, document):
+                    return element;
+                case Document root:
+                    element = FrameWindows.ElementOf(root);
+                    isHost = false;
+                    break;
+                default:
+                    return null;
+            }
+        }
+
+        return null;
+    }
+
+    private static Element? NearestInTree(DomRealm dom, Document document, Element start, List<Element> order, bool backwards)
+    {
+        var suitable = new HashSet<Element>(order, ReferenceEqualityComparer.Instance);
+        Element? before = null;
+        var passed = false;
+        foreach (var element in NodeTraversal.DescendantElements(document, () => dom.NativeReadCheckpoint(256), dom.CancellationToken))
+        {
+            if (ReferenceEquals(element, start))
+            {
+                if (backwards)
+                {
+                    return before;
+                }
+
+                passed = true;
+            }
+            else if (suitable.Contains(element))
+            {
+                if (passed)
+                {
+                    return element;
+                }
+
+                before = element;
+            }
+        }
+
+        return null;
     }
 
     private static List<Element> TabOrder(DomRealm dom, Document document)
@@ -939,7 +1031,8 @@ internal static class FocusController
         return element.LocalName switch
         {
             "a" or "area" => Attribute(element, "href", work) is not null,
-            "button" or "select" or "textarea" or "iframe" => true,
+            // The last two are the "navigable containers" of https://html.spec.whatwg.org/multipage/interaction.html#attr-tabindex.
+            "button" or "select" or "textarea" or "iframe" or "frame" => true,
             "input" => (work is null ? HtmlInputTypes.Get(element) : HtmlInputTypes.Parse(work.Attribute(element, "type"))) != HtmlInputType.Hidden,
             _ => element.LocalName is "summary" || ReferenceEquals(ContentEditing.HostOf(element, work), element),
         };

@@ -162,25 +162,29 @@ internal sealed partial class MapPrototype : Prototype
         return Undefined;
     }
 
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-createmapiterator. The iterator takes %MapIteratorPrototype% from the realm
+    /// of this function, which is not always the one of the map or of the code that calls.
+    /// </summary>
     [JsFunction]
     private ObjectInstance Entries(JsValue thisObject)
     {
         var map = AssertMapInstance(thisObject);
-        return map.Iterator();
+        return _realm.Intrinsics.MapIteratorPrototype.ConstructEntryIterator(map);
     }
 
     [JsFunction]
     private ObjectInstance Keys(JsValue thisObject)
     {
         var map = AssertMapInstance(thisObject);
-        return map.Keys();
+        return _realm.Intrinsics.MapIteratorPrototype.ConstructKeyIterator(map);
     }
 
     [JsFunction]
     private ObjectInstance Values(JsValue thisObject)
     {
         var map = AssertMapInstance(thisObject);
-        return map.Values();
+        return _realm.Intrinsics.MapIteratorPrototype.ConstructValueIterator(map);
     }
 
     private JsMap AssertMapInstance(JsValue thisObject, [System.Runtime.CompilerServices.CallerMemberName] string methodName = "")

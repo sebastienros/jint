@@ -53,11 +53,15 @@ internal sealed class ObjectTraverseStackPool
 internal sealed class ObjectTraverseStack
 {
     private Engine _engine;
+    private readonly Realm? _realm;
     private readonly Stack<object> _stack = new();
 
-    public ObjectTraverseStack(Engine engine)
+    /// <param name="engine">The engine of the objects.</param>
+    /// <param name="realm">The realm of the error for a cycle, or <see langword="null"/> for the running one.</param>
+    public ObjectTraverseStack(Engine engine, Realm? realm = null)
     {
         _engine = engine;
+        _realm = realm;
     }
 
     public bool TryEnter(JsValue value)
@@ -101,7 +105,7 @@ internal sealed class ObjectTraverseStack
     {
         if (!TryEnter(value))
         {
-            Throw.TypeError(_engine.Realm, "Cyclic reference detected.");
+            Throw.TypeError(_realm ?? _engine.Realm, "Cyclic reference detected.");
         }
     }
 

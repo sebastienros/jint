@@ -268,10 +268,9 @@ internal static class AriaElementReflection
                     references.Add(new WeakReference<Element>(element));
                 }
             }
-            catch (Exception e)
+            finally
             {
-                iterator.CloseIfNotDone(e);
-                throw;
+                iterator.CloseIfNotDone(CompletionType.Throw);
             }
 
             return [.. references];

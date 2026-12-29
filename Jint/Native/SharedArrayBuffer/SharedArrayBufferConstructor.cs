@@ -21,7 +21,7 @@ internal sealed partial class SharedArrayBufferConstructor : Constructor
         : base(engine, realm, _functionName)
     {
         _prototype = functionPrototype;
-        PrototypeObject = new SharedArrayBufferPrototype(engine, this, objectPrototype);
+        PrototypeObject = new SharedArrayBufferPrototype(engine, realm, this, objectPrototype);
         _length = new PropertyDescriptor(1, PropertyFlag.Configurable);
         _prototypeDescriptor = new PropertyDescriptor(PrototypeObject, PropertyFlag.AllForbidden);
     }
@@ -88,11 +88,11 @@ internal sealed partial class SharedArrayBufferConstructor : Constructor
         var obj = OrdinaryCreateFromConstructor(
             constructor,
             static intrinsics => intrinsics.SharedArrayBuffer.PrototypeObject,
-            static (engine, _, state) =>
+            static (engine, realm, state) =>
             {
                 var buffer = new JsSharedArrayBuffer(engine, [], state.MaxByteLength, state.ArrayBufferByteLengthData)
                 {
-                    _arrayBufferData = state.Block ?? (state.ByteLength > 0 ? JsSharedArrayBuffer.CreateSharedByteDataBlock(engine.Realm, state.ByteLength) : []),
+                    _arrayBufferData = state.Block ?? (state.ByteLength > 0 ? JsSharedArrayBuffer.CreateSharedByteDataBlock(realm, state.ByteLength) : []),
                 };
                 return buffer;
             },

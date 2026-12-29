@@ -53,5 +53,8 @@ internal abstract class JsReadableStreamReader : ObjectInstance
 
     /// <summary>The promise the <c>closed</c> getter answers with.</summary>
     internal JsPromise ClosedPromise => StreamPromises.PromiseOf(ClosedCapability);
+
+    /// <summary>Adds the closed promise and the promises of the reads to <paramref name="waiting"/>.</summary>
+    internal virtual void AddWaiting(List<JsPromise> waiting) => ClosedCapability.AddWaiting(waiting);
 }
 #endif

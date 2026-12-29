@@ -435,62 +435,50 @@ public class DefaultTypeConverter : ClrTypeConverter
         }
 
         var typeDescriptor = TypeDescriptor.Get(valueType);
-        if (typeDescriptor.IsStringKeyedGenericDictionary && !IsNumberBoolCharOrEnum(type))
+        if (typeDescriptor.IsStringKeyedGenericDictionary && !TypeDescriptor.IsStructWithoutPlaceForAnEntry(type))
         {
-            // public empty constructor required
-            var constructors = type.GetConstructors();
-            // value types
-            if (type.IsValueType && constructors.Length > 0)
+            object obj;
+            if (type.IsValueType)
             {
-                problemMessage = $"No valid constructors found for {type}";
-                return false;
+                // A struct always has its default, also beside the constructors with parameters that it declares.
+                obj = HostException.CreateStruct(_engine, type);
             }
-
-            var constructorParameters = Array.Empty<object>();
-
-            // reference types - return null if no valid constructor is found
-            if (!type.IsValueType)
+            else
             {
-                var found = false;
-                foreach (var constructor in constructors)
+                // a class needs a constructor that can be called without arguments
+                var constructors = type.GetConstructors();
+                var constructorParameters = Array.Empty<object>();
+                ConstructorInfo? constructor = null;
+                foreach (var candidate in constructors)
                 {
-                    if (constructor.GetParameters().Length == 0 && constructor.IsPublic)
+                    if (candidate.GetParameters().Length == 0 && candidate.IsPublic)
                     {
-                        found = true;
+                        constructor = candidate;
                         break;
                     }
                 }
 
-                if (!found)
+                if (constructor is null)
                 {
-                    foreach (var constructor in constructors)
+                    foreach (var candidate in constructors)
                     {
-                        var parameterInfos = constructor.GetParameters();
-                        if (Array.TrueForAll(parameterInfos, static p => p.IsOptional) && constructor.IsPublic)
+                        var parameterInfos = candidate.GetParameters();
+                        if (Array.TrueForAll(parameterInfos, static p => p.IsOptional) && candidate.IsPublic)
                         {
                             constructorParameters = new object[parameterInfos.Length];
-                            found = true;
+                            constructor = candidate;
                             break;
                         }
                     }
                 }
 
-                if (!found)
+                if (constructor is null)
                 {
                     problemMessage = $"No valid constructors found for type {type}";
                     return false;
                 }
-            }
 
-            object obj;
-            try
-            {
-                obj = Activator.CreateInstance(type, constructorParameters)!;
-            }
-            catch (TargetInvocationException exception)
-            {
-                Throw.MeaningfulException(_engine, exception);
-                return false;
+                obj = HostException.Create(_engine, constructor, constructorParameters);
             }
 
             // Check if the target type is also a string-keyed dictionary (e.g. Dictionary<string, object>).
@@ -509,7 +497,7 @@ public class DefaultTypeConverter : ClrTypeConverter
                     }
                 }
 
-                var keys = (IEnumerable<string>) typeDescriptor.KeysAccessor.GetValue(value)!;
+                var keys = (IEnumerable<string>) HostException.InvokeEntryMember(typeDescriptor.KeysAccessor.GetMethod!, value)!;
                 foreach (var key in keys)
                 {
                     if (typeDescriptor.TryGetDictionaryValue(value, key, out var sourceVal))
@@ -593,14 +581,14 @@ public class DefaultTypeConverter : ClrTypeConverter
 
                         try
                         {
-                            member.SetValue(target, output);
+                            member.SetValue(converter._engine, target, output);
                         }
                         catch (TargetInvocationException exception)
                         {
                             // The setter threw, which is an exception of the host like one of a method it exposes. It
                             // ends the call although scoring may be what asks: another overload would take the object
                             // too, as names it does not know are ignored, and hide the exception from the host.
-                            Throw.MeaningfulException(converter._engine, exception);
+                            HostException.EndCall(converter._engine, exception);
                         }
                     }
 
@@ -615,62 +603,61 @@ public class DefaultTypeConverter : ClrTypeConverter
         // A probe (overload scoring asks TryConvert of every candidate it has no rule for, #4337) must not pay a
         // first-chance exception for a conversion Convert.ChangeType is certain to refuse, so take the very path the
         // catch below takes, minus the throw. A caller that asked for the exception to propagate still gets it from
-        // ChangeType itself.
-        if (!propagateException && InteropHelper.ChangeTypeMustFail(value, type, formatProvider))
+        // ChangeType itself, but not for an object: ChangeType would only say that it is not convertible, and the host
+        // should read which type refused it.
+        var refusesObject = typeDescriptor.IsStringKeyedGenericDictionary;
+        if ((refusesObject || !propagateException) && InteropHelper.ChangeTypeMustFail(value, type, formatProvider))
         {
-            if (TryCastWithOperators(value, type, valueType, out var cast))
+            if (TryCastWithOperators(_engine, value, type, valueType, out var cast))
             {
                 converted = cast;
                 return true;
             }
 
-            problemMessage = "Convert.ChangeType cannot convert the value to the target type.";
+            // a probe asks for no reason
+            problemMessage = refusesObject && propagateException
+                ? $"An object cannot be converted to {type}, {WhyNoEntryFits(type)}"
+                : "Convert.ChangeType cannot convert the value to the target type.";
             return false;
         }
 
+        Exception refusal;
         try
         {
             converted = System.Convert.ChangeType(value, type, formatProvider);
             return true;
         }
-        catch (Exception e)
+        catch (Exception e) when (!Throw.MustPropagateHostException(e))
         {
-            if (Throw.MustPropagateHostException(e))
-            {
-                throw;
-            }
-
-            // check if we can do a cast with operator overloading
-            if (TryCastWithOperators(value, type, valueType, out var invoke))
-            {
-                converted = invoke;
-                return true;
-            }
-
-            if (propagateException)
-            {
-                ThrowRefusal(e);
-            }
-
-            problemMessage = e.Message;
-            return false;
+            refusal = e;
         }
-    }
 
-    /// <summary>
-    /// Whether the type is a single value with no members to set. Building one from the entries of an object would give
-    /// its default for every object.
-    /// </summary>
-    private static bool IsNumberBoolCharOrEnum(Type type)
-    {
-#if SUPPORTS_HALF
-        if (type == typeof(Half))
+        // check if we can do a cast with operator overloading; outside the handler, because the operator may call script
+        if (TryCastWithOperators(_engine, value, type, valueType, out var invoke))
         {
+            converted = invoke;
             return true;
         }
-#endif
 
-        return type.IsPrimitive || type.IsEnum || type == typeof(decimal);
+        if (propagateException)
+        {
+            ThrowRefusal(refusal);
+        }
+
+        problemMessage = refusal.Message;
+        return false;
+    }
+
+    private static string WhyNoEntryFits(Type type)
+    {
+        if (type.IsByRefLike)
+        {
+            return "which is a ref struct and cannot be boxed";
+        }
+
+        return TypeDescriptor.IsValueTuple(type)
+            ? "a tuple, whose elements have no names at run time"
+            : "which has no member to set";
     }
 
     private static bool EnumTryParse(Type enumType, string? value, [NotNullWhen(true)] out object? result)
@@ -912,7 +899,7 @@ public class DefaultTypeConverter : ClrTypeConverter
         return taskFromResultInfo.MakeGenericMethod(target);
     }
 
-    private static bool TryCastWithOperators(object value, Type type, Type valueType, [NotNullWhen(true)] out object? converted)
+    private static bool TryCastWithOperators(Engine engine, object value, Type type, Type valueType, [NotNullWhen(true)] out object? converted)
     {
         var key = new TypeConversionKey(valueType, type);
 
@@ -941,22 +928,8 @@ public class DefaultTypeConverter : ClrTypeConverter
 
         var castOperator = _knownCastOperators.GetOrAdd(key, CreateValueFactory);
 
-        if (castOperator != null)
-        {
-            try
-            {
-                converted = castOperator.Invoke(null, [value]);
-                return converted is not null;
-            }
-            catch
-            {
-                converted = null;
-                return false;
-            }
-        }
-
-        converted = null;
-        return false;
+        converted = castOperator is null ? null : HostException.InvokeOrNull(engine, castOperator, target: null, [value]);
+        return converted is not null;
     }
 
 }

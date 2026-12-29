@@ -348,10 +348,9 @@ internal static class SanitizerConversion
                 list.Add(convert(realm, item));
             }
         }
-        catch (Exception e)
+        finally
         {
-            iterator.CloseIfNotDone(e);
-            throw;
+            iterator.CloseIfNotDone(CompletionType.Throw);
         }
 
         return list;

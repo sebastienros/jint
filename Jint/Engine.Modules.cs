@@ -904,6 +904,7 @@ public partial class Engine
         private ObjectInstance ImportCore(ModuleRequest request, string? referencingModuleLocation)
         {
             _engine.ThrowIfRetired();
+            var interruptionsOnEntry = _engine._interruptionCount;
             var budget = new ModuleLoadBudget(_engine.Options.Modules);
             var module = LoadRootModule(request, referencingModuleLocation, budget);
 
@@ -967,7 +968,7 @@ public partial class Engine
             // cannot wait for without deadlocking against itself. The namespace is handed back as it stands,
             // which is what a circular import observes anyway.
 
-            _engine.RunAvailableContinuations();
+            _engine.RunAvailableContinuationsSince(interruptionsOnEntry);
 
             return ModuleRecord.GetModuleNamespace(module);
         }
@@ -987,14 +988,25 @@ public partial class Engine
 
         /// <inheritdoc cref="StartImport(string)" />
         public ModuleImportOperation StartImport(string specifier, string? referencingModuleLocation)
+            => StartImport(specifier, referencingModuleLocation, evaluationPending: null);
+
+        /// <param name="specifier">The module to import.</param>
+        /// <param name="referencingModuleLocation">The module that <paramref name="specifier"/> is relative to.</param>
+        /// <param name="evaluationPending">
+        /// What to call when the module has started and waits at a top-level <c>await</c>. A module that ends without a wait only
+        /// settles the promise. The call comes inside the job that started the module and inside the <c>try</c> of
+        /// <c>Host.LinkAndEvaluateForDynamicImport</c>, so it must not run script: a <see cref="JavaScriptException"/> from it would
+        /// reject the import.
+        /// </param>
+        internal ModuleImportOperation StartImport(string specifier, string? referencingModuleLocation, Action? evaluationPending)
         {
             using var ownership = _engine.EnterHostCall();
             return _engine.ExecuteWithConstraints(
                 strict: true,
-                () => StartImportCore(specifier, referencingModuleLocation));
+                () => StartImportCore(specifier, referencingModuleLocation, evaluationPending));
         }
 
-        private ModuleImportOperation StartImportCore(string specifier, string? referencingModuleLocation)
+        private ModuleImportOperation StartImportCore(string specifier, string? referencingModuleLocation, Action? evaluationPending)
         {
             _engine.ThrowIfRetired();
             var request = new ModuleRequest(specifier, []);
@@ -1003,7 +1015,8 @@ public partial class Engine
                 _engine,
                 request,
                 capability,
-                new ModuleLoadBudget(_engine.Options.Modules));
+                new ModuleLoadBudget(_engine.Options.Modules),
+                evaluationPending);
 
             try
             {

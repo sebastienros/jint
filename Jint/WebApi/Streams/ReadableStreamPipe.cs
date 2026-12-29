@@ -38,7 +38,7 @@ namespace Jint.WebApi.Streams;
 /// that cycle, and a chunk or an abort of a later one must not reach the old destination.
 /// </para>
 /// </remarks>
-internal sealed class ReadableStreamPipe : IStreamLockHolder
+internal sealed class ReadableStreamPipe : IStreamLockHolder, IPromiseWaiter
 {
     private readonly Engine _engine;
     private readonly Realm _realm;
@@ -52,6 +52,27 @@ internal sealed class ReadableStreamPipe : IStreamLockHolder
     private readonly JsWritableStreamDefaultWriter _writer;
     private readonly PromiseCapability _capability;
 
+    /// <summary>Whether the steps of a transfer started the pipe, so that nobody has its promise.</summary>
+    private readonly bool _servesTransfer;
+
+    /// <summary>What script asked of the destination before the transfer took the lock. It can still wait for the answer.</summary>
+    private JsPromise? _requestBeforeTransfer;
+
+    /// <summary>Whether nobody waits for what the pipe reads or writes, nor for anything that is answered before that.</summary>
+    internal bool IsUnobserved
+    {
+        get
+        {
+            // The pipe can live long, and script can have put anything on the promise.
+            if (_requestBeforeTransfer is { State: not PromiseState.Pending })
+            {
+                _requestBeforeTransfer = null;
+            }
+
+            return _servesTransfer && _requestBeforeTransfer is null;
+        }
+    }
+
     private bool _shuttingDown;
     private JsPromise _currentWrite;
     private Action? _abortAlgorithm;
@@ -62,7 +83,8 @@ internal sealed class ReadableStreamPipe : IStreamLockHolder
         bool preventClose,
         bool preventAbort,
         bool preventCancel,
-        JsAbortSignal? signal)
+        JsAbortSignal? signal,
+        bool servesTransfer)
     {
         _engine = source.Engine;
         _realm = source.Realm;
@@ -72,6 +94,10 @@ internal sealed class ReadableStreamPipe : IStreamLockHolder
         _preventAbort = preventAbort;
         _preventCancel = preventCancel;
         _signal = signal;
+
+        // Before the streams are locked, because they ask then whether somebody waits for them.
+        _servesTransfer = servesTransfer;
+        _requestBeforeTransfer = servesTransfer ? destination.LastRequest : null;
 
         _reader = ReadableStreamOperations.AcquireDefaultReader(source, holder: this);
         _writer = WritableStreamOperations.AcquireDefaultWriter(destination, holder: this);
@@ -92,9 +118,28 @@ internal sealed class ReadableStreamPipe : IStreamLockHolder
         bool preventCancel,
         JsAbortSignal? signal)
     {
-        var pipe = new ReadableStreamPipe(source, destination, preventClose, preventAbort, preventCancel, signal);
+        var pipe = new ReadableStreamPipe(source, destination, preventClose, preventAbort, preventCancel, signal, servesTransfer: false);
         pipe.Start();
         return StreamPromises.PromiseOf(pipe._capability);
+    }
+
+    /// <summary>
+    /// Starts the pipe between a stream that is transferred and the end of its channel, https://streams.spec.whatwg.org/#rs-transfer
+    /// and https://streams.spec.whatwg.org/#ws-transfer. Nothing observes its promise, because the stream is gone from this realm's
+    /// point of view, so it is marked handled rather than left to the rejection tracker.
+    /// </summary>
+    internal static void PipeForTransfer(JsReadableStream source, JsWritableStream destination)
+    {
+        var pipe = new ReadableStreamPipe(
+            source,
+            destination,
+            preventClose: false,
+            preventAbort: false,
+            preventCancel: false,
+            signal: null,
+            servesTransfer: true);
+        StreamPromises.MarkHandled(StreamPromises.PromiseOf(pipe._capability));
+        pipe.Start();
     }
 
     /// <summary>
@@ -279,7 +324,8 @@ internal sealed class ReadableStreamPipe : IStreamLockHolder
 
     /// <summary>
     /// "Getting a promise to wait for all of the actions": the two abort actions are started together and
-    /// the shutdown waits for both. The first rejection is the one reported.
+    /// the shutdown waits for both. The first rejection is the one reported. When an action is interrupted, the
+    /// other one is started in a job of its own, before the shutdown goes on.
     /// </summary>
     private JsPromise WaitForAll(List<Func<JsPromise>> actions)
     {
@@ -292,23 +338,37 @@ internal sealed class ReadableStreamPipe : IStreamLockHolder
             return StreamPromises.PromiseOf(capability);
         }
 
-        foreach (var action in actions)
-        {
-            StreamPromises.UponPromise(
-                _engine,
-                action(),
-                _ =>
-                {
-                    remaining--;
-                    if (remaining == 0)
-                    {
-                        capability.Resolve(JsValue.Undefined);
-                    }
-                },
-                capability.Reject);
-        }
-
+        StartFrom(0);
         return StreamPromises.PromiseOf(capability);
+
+        void StartFrom(int index)
+        {
+            for (; index < actions.Count; index++)
+            {
+                var next = index + 1;
+                var promise = StreamPromises.Perform(
+                    _engine,
+                    _realm,
+                    actions[index],
+                    static action => action(),
+                    (_, _) => StartFrom(next),
+                    capability);
+
+                StreamPromises.UponPromise(
+                    _engine,
+                    promise,
+                    _ =>
+                    {
+                        remaining--;
+                        if (remaining == 0)
+                        {
+                            capability.Resolve(JsValue.Undefined);
+                        }
+                    },
+                    capability.Reject,
+                    capability);
+            }
+        }
     }
 
     /// <summary>
@@ -334,7 +394,8 @@ internal sealed class ReadableStreamPipe : IStreamLockHolder
             _engine,
             PipeStep(),
             value => Next(loopCapability, TypeConverter.ToBoolean(value)),
-            loopCapability.Reject);
+            loopCapability.Reject,
+            loopCapability);
     }
 
     /// <summary>
@@ -386,7 +447,7 @@ internal sealed class ReadableStreamPipe : IStreamLockHolder
             return;
         }
 
-        StreamPromises.UponRejection(_engine, promise, action);
+        StreamPromises.UponRejection(_engine, promise, action, this);
     }
 
     private void IsOrBecomesClosed(Func<bool> isClosed, JsPromise promise, Action action)
@@ -397,7 +458,7 @@ internal sealed class ReadableStreamPipe : IStreamLockHolder
             return;
         }
 
-        StreamPromises.UponFulfillment(_engine, promise, _ => action());
+        StreamPromises.UponFulfillment(_engine, promise, _ => action(), this);
     }
 
     /// <summary>
@@ -414,7 +475,7 @@ internal sealed class ReadableStreamPipe : IStreamLockHolder
 
         if (_destination.State == WritableStreamState.Writable && !WritableStreamOperations.CloseQueuedOrInFlight(_destination))
         {
-            StreamPromises.UponFulfillment(_engine, WaitForWritesToFinish(), _ => DoTheRest());
+            StreamPromises.UponFulfillment(_engine, WaitForWritesToFinish(), _ => DoTheRest(), this);
         }
         else
         {
@@ -425,10 +486,12 @@ internal sealed class ReadableStreamPipe : IStreamLockHolder
         {
             // Before the action: a sink's close() or abort() and a source's cancel() can end the cycle, and the pipe with it.
             var registration = _engine.CaptureEventLoopRegistration();
-            PromiseOperations.PerformPromiseThen(
+            StreamPromises.PerformThen(
                 _engine,
-                action(),
-                new VoidPromiseContinuation(_ => Finalize(isError, error), newError => Finalize(isError: true, newError)),
+                _realm,
+                action,
+                static action => action(),
+                new VoidPromiseContinuation(_ => Finalize(isError, error), newError => Finalize(isError: true, newError), this),
                 registration);
         }
     }
@@ -447,7 +510,7 @@ internal sealed class ReadableStreamPipe : IStreamLockHolder
 
         if (_destination.State == WritableStreamState.Writable && !WritableStreamOperations.CloseQueuedOrInFlight(_destination))
         {
-            StreamPromises.UponFulfillment(_engine, WaitForWritesToFinish(), _ => Finalize(isError, error));
+            StreamPromises.UponFulfillment(_engine, WaitForWritesToFinish(), _ => Finalize(isError, error), this);
         }
         else
         {
@@ -496,6 +559,17 @@ internal sealed class ReadableStreamPipe : IStreamLockHolder
         }
 
         Finalize(isError: true, error);
+    }
+
+    /// <summary>
+    /// Adds the promise of the pipe, and those of both streams: an error goes on from one to the other, and the other can be
+    /// a side of a transform stream that script reads or writes.
+    /// </summary>
+    public void AddWaiting(List<JsPromise> waiting)
+    {
+        _capability.AddWaiting(waiting);
+        _source.AddWaiting(waiting);
+        _destination.AddWaiting(waiting);
     }
 
     /// <summary>
@@ -573,6 +647,8 @@ internal sealed class ReadableStreamPipe : IStreamLockHolder
         internal override void CloseSteps() => _readCapability.Resolve(JsBoolean.True);
 
         internal override void ErrorSteps(JsValue error) => _readCapability.Reject(error);
+
+        public override void AddWaiting(List<JsPromise> waiting) => _readCapability.AddWaiting(waiting);
     }
 }
 #endif

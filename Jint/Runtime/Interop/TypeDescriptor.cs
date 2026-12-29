@@ -42,6 +42,10 @@ internal sealed class TypeDescriptor
     private CompiledKeyedAccessor.KeyedPredicate? _compiledRemove;
     private bool _compiledRemoveResolved;
 
+    // the answer of IsStructWithoutPlaceForAnEntry, resolved in the same way
+    private bool _isStructWithoutPlaceForAnEntry;
+    private volatile bool _isStructWithoutPlaceForAnEntryResolved;
+
     private TypeDescriptor(
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods | DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.Interfaces)]
         Type type)
@@ -179,6 +183,76 @@ internal sealed class TypeDescriptor
         // descriptor instance the dictionary holds - which is what the factory overload guaranteed.
         return _cache.GetOrAdd(type, new TypeDescriptor(type));
     }
+
+    /// <summary>
+    /// Whether the type is a struct with no public member that can be set, such as a number, an enum,
+    /// <c>OSPlatform</c> or <c>JsonElement</c>, or a tuple. Building one from the entries of an object would give its
+    /// default for every object, a value that the script never passed. An empty class is different: it is what
+    /// <c>{}</c> asks for.
+    /// </summary>
+    /// <remarks>
+    /// Overload scoring asks this for every candidate, so the answer is kept. It is not part of the constructor, as it
+    /// reads the fields too, which <see cref="Get"/> does not ask of its callers.
+    /// </remarks>
+    public static bool IsStructWithoutPlaceForAnEntry(
+        [DynamicallyAccessedMembers(InteropHelper.DefaultDynamicallyAccessedMemberTypes)] Type type)
+    {
+        if (!type.IsValueType)
+        {
+            return false;
+        }
+
+        var descriptor = Get(type);
+        if (!descriptor._isStructWithoutPlaceForAnEntryResolved)
+        {
+            descriptor._isStructWithoutPlaceForAnEntry = !HasPlaceForAnEntry(type, descriptor);
+            descriptor._isStructWithoutPlaceForAnEntryResolved = true;
+        }
+
+        return descriptor._isStructWithoutPlaceForAnEntry;
+    }
+
+    private static bool HasPlaceForAnEntry(
+        [DynamicallyAccessedMembers(InteropHelper.DefaultDynamicallyAccessedMemberTypes)] Type type,
+        TypeDescriptor descriptor)
+    {
+        if (type.IsPrimitive || type.IsEnum || type.IsByRefLike)
+        {
+            // Answered without a look at the members: a primitive has none to set, the value of an enum is a public
+            // field, and a ref struct cannot be boxed, so no argument can carry one.
+            return false;
+        }
+
+        if (IsValueTuple(type))
+        {
+            // Only the C# compiler knows the names of (int Width, int Height). The fields are Item1 and Item2, so no
+            // entry of { width: 2, height: 3 } would fit, and the script would get (0, 0).
+            return false;
+        }
+
+        const BindingFlags Members = BindingFlags.Public | BindingFlags.Instance;
+        if (type.GetFields(Members).Length > 0)
+        {
+            return true;
+        }
+
+        foreach (var property in type.GetProperties(Members))
+        {
+            if (property.CanWrite && property.GetIndexParameters().Length == 0)
+            {
+                return true;
+            }
+        }
+
+        // a dictionary takes the entries themselves
+        return typeof(IDictionary).IsAssignableFrom(type) && descriptor.IsStringKeyedGenericDictionary;
+    }
+
+    /// <summary>
+    /// Whether the type is a tuple of C#. <c>ITuple</c> would say it, but netstandard2.0 does not have it.
+    /// </summary>
+    public static bool IsValueTuple(Type type)
+        => type.IsGenericType && type.FullName?.StartsWith("System.ValueTuple`", StringComparison.Ordinal) == true;
 
     private static void Analyze(
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods | DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.Interfaces)]
@@ -482,7 +556,7 @@ internal sealed class TypeDescriptor
             o = null;
             return false;
         }
-        catch (Exception exception) when (exception is not TargetInvocationException)
+        catch (Exception exception) when (HostException.NeedsWrapper(exception))
         {
             // reflection wraps whatever the dictionary throws, the compiled delegate rethrows it as-is:
             // normalize so the callers' TargetInvocationException handling stays identical
@@ -497,7 +571,7 @@ internal sealed class TypeDescriptor
         try
         {
             object?[] parameters = [key, _valueType!.IsValueType ? Activator.CreateInstance(_valueType) : null];
-            var result = _tryGetValueMethod!.Invoke(target, parameters) is true;
+            var result = HostException.InvokeEntryMember(_tryGetValueMethod!, target, parameters) is true;
             o = parameters[1];
             return result;
         }
@@ -529,7 +603,7 @@ internal sealed class TypeDescriptor
             return InvokeKeyPredicateCompiled(containsKey, target, key);
         }
 
-        return _genericContainsKeyMethod.Invoke(target, [key]) is true;
+        return HostException.InvokeEntryMember(_genericContainsKeyMethod, target, key) is true;
     }
 
     /// <summary>
@@ -559,7 +633,8 @@ internal sealed class TypeDescriptor
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private bool EntriesAreReadOnly(object target) => _entriesIsReadOnlyProperty!.GetValue(target) is true;
+    private bool EntriesAreReadOnly(object target)
+        => HostException.InvokeEntryMember(_entriesIsReadOnlyProperty!.GetMethod!, target) is true;
 
     public bool TrySetDictionaryValue(object target, object key, object? value)
     {
@@ -587,7 +662,7 @@ internal sealed class TypeDescriptor
             }
             else
             {
-                _genericIndexerSetMethod.Invoke(target, [key, value]);
+                HostException.InvokeEntryMember(_genericIndexerSetMethod, target, key, value);
             }
 
             return true;
@@ -631,7 +706,7 @@ internal sealed class TypeDescriptor
             }
             else
             {
-                _genericRemoveMethod.Invoke(target, [key]);
+                HostException.InvokeEntryMember(_genericRemoveMethod, target, key);
             }
 
             return true;
@@ -679,7 +754,7 @@ internal sealed class TypeDescriptor
         {
             return predicate(target, key);
         }
-        catch (Exception exception) when (exception is not TargetInvocationException)
+        catch (Exception exception) when (HostException.NeedsWrapper(exception))
         {
             // reflection wraps whatever the dictionary throws, the compiled delegate rethrows it as-is:
             // normalize so the callers' TargetInvocationException handling stays identical
@@ -697,7 +772,7 @@ internal sealed class TypeDescriptor
         {
             setter(target, key, value);
         }
-        catch (Exception exception) when (exception is not TargetInvocationException)
+        catch (Exception exception) when (HostException.NeedsWrapper(exception))
         {
             throw new TargetInvocationException(exception);
         }

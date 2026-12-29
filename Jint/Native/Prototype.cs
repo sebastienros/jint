@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Jint.Native.Object;
 using Jint.Runtime;
 
@@ -20,4 +21,20 @@ public abstract class Prototype : ObjectInstance
     /// <c>_engine.Realm</c> at the call site instead, so that the gap stays visible.
     /// </summary>
     private protected ICallable GetCallable(JsValue source) => source.GetCallable(_realm);
+
+    private protected ObjectInstance AssertThisIsObjectInstance(JsValue value, string methodName)
+    {
+        var instance = value as ObjectInstance;
+        if (instance is null)
+        {
+            ThrowIncompatibleReceiver(value, methodName);
+        }
+        return instance!;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void ThrowIncompatibleReceiver(JsValue value, string methodName)
+    {
+        Throw.TypeError(_realm, $"Method {methodName} called on incompatible receiver {value}");
+    }
 }

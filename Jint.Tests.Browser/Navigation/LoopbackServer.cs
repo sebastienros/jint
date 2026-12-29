@@ -149,7 +149,7 @@ internal sealed class LoopbackServer : IDisposable
                     await Task.Delay(delay, _stopping.Token).ConfigureAwait(false);
                 }
 
-                await WriteAsync(stream, response, _stopping.Token).ConfigureAwait(false);
+                await WriteAsync(stream, request.Path, response, _stopping.Token).ConfigureAwait(false);
             }
             catch (Exception)
             {
@@ -238,7 +238,7 @@ internal sealed class LoopbackServer : IDisposable
             body);
     }
 
-    private static async Task WriteAsync(NetworkStream stream, LoopbackResponse response, CancellationToken token)
+    private static async Task WriteAsync(NetworkStream stream, string path, LoopbackResponse response, CancellationToken token)
     {
         var body = response.RawBody ?? Encoding.UTF8.GetBytes(response.Body);
         var head = new StringBuilder();
@@ -253,15 +253,23 @@ internal sealed class LoopbackServer : IDisposable
         head.Append("Content-Length: ").Append(body.Length.ToString(CultureInfo.InvariantCulture)).Append("\r\n");
         head.Append("Connection: close\r\n\r\n");
 
+        if (response is { Hold: { } answer, HoldsHeaders: true })
+        {
+            await answer.WaitAsync(path, token).ConfigureAwait(false);
+        }
+
         await stream.WriteAsync(Encoding.ASCII.GetBytes(head.ToString()), token).ConfigureAwait(false);
-        if (response.WriteBodyAsync is { } writeBody)
+
+        var sent = 0;
+        if (response is { Hold: { } rest, HoldsHeaders: false })
         {
-            await writeBody(stream, token).ConfigureAwait(false);
+            sent = response.SentBeforeHold;
+            await stream.WriteAsync(body.AsMemory(0, sent), token).ConfigureAwait(false);
+            await stream.FlushAsync(token).ConfigureAwait(false);
+            await rest.WaitAsync(path, token).ConfigureAwait(false);
         }
-        else
-        {
-            await stream.WriteAsync(body, token).ConfigureAwait(false);
-        }
+
+        await stream.WriteAsync(body.AsMemory(sent), token).ConfigureAwait(false);
         await stream.FlushAsync(token).ConfigureAwait(false);
     }
 }
@@ -293,12 +301,30 @@ internal sealed class LoopbackResponse
     /// <summary>The body as bytes, when the test is about the encoding rather than the text.</summary>
     internal byte[]? RawBody { get; init; }
 
-    /// <summary>Optionally writes the declared body in gated chunks instead of one write.</summary>
-    internal Func<Stream, CancellationToken, Task>? WriteBodyAsync { get; init; }
+    /// <summary>What keeps the response back, or <see langword="null"/> for one that is sent at once.</summary>
+    internal ResponseHold? Hold { get; private set; }
+
+    /// <summary>Whether <see cref="Hold"/> keeps back the headers too, and not only the body.</summary>
+    internal bool HoldsHeaders { get; private set; }
+
+    /// <summary>How many bytes of the body are sent before <see cref="Hold"/>.</summary>
+    internal int SentBeforeHold { get; private set; }
 
     internal LoopbackResponse With(string name, string value)
     {
         Headers.Add(new KeyValuePair<string, string>(name, value));
+        return this;
+    }
+
+    /// <summary>
+    /// Sends the headers and the first <paramref name="sent"/> bytes of the body at once, and the rest when the
+    /// test releases <paramref name="hold"/>. With <paramref name="headers"/> nothing is sent before that.
+    /// </summary>
+    internal LoopbackResponse HeldBy(ResponseHold hold, int sent = 0, bool headers = false)
+    {
+        Hold = hold;
+        SentBeforeHold = sent;
+        HoldsHeaders = headers;
         return this;
     }
 
@@ -346,4 +372,51 @@ internal sealed class LoopbackResponse
         308 => "Permanent Redirect",
         _ => "OK",
     };
+}
+
+/// <summary>Keeps a response, or only its body, back until the test releases it.</summary>
+/// <remarks>
+/// For a test in which something has to happen while the page waits for an answer. What happens ends the wait, and
+/// not a time, so the test does not depend on the speed of the machine.
+/// </remarks>
+internal sealed class ResponseHold
+{
+    /// <summary>
+    /// Only ends a test that never releases the response. A page waits 30 seconds for a subresource, so this is
+    /// shorter: the message below is then written before the page gives up.
+    /// </summary>
+    private static readonly TimeSpan Bound = TimeSpan.FromSeconds(20);
+
+    private readonly TaskCompletionSource _reached = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>Completes when the server has the request and has sent all that it sends before the release.</summary>
+    internal Task Reached => _reached.Task;
+
+    /// <summary>Lets the response go, now or when it is asked for. Calling it again does nothing.</summary>
+    internal void Release() => _released.TrySetResult();
+
+    /// <summary>Ends the wait as <see cref="Release"/> does, but the server closes the connection and sends no more.</summary>
+    internal void Drop() => _released.TrySetException(new IOException("The test dropped the connection."));
+
+    internal async Task WaitAsync(string path, CancellationToken token)
+    {
+        _reached.TrySetResult();
+
+        try
+        {
+            await _released.Task.WaitAsync(Bound, token).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            // A client may ask again, and is not held a second time.
+            Drop();
+
+            // The server ignores what is thrown here, but NUnit has then recorded that the test failed. If the test
+            // also fails by itself, NUnit shows only that message, so this one is written to the output as well.
+            var message = $"The test did not release the response to {path} within {Bound.TotalSeconds} seconds, so the server dropped the connection.";
+            TestContext.Out.WriteLine(message);
+            Assert.Fail(message);
+        }
+    }
 }

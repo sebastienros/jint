@@ -88,15 +88,6 @@ internal sealed class ModuleNamespace : ObjectInstance
     internal override bool SetPrototypeOf(JsValue value) => SetImmutablePrototype(value);
 
     /// <summary>
-    /// https://tc39.es/ecma262/#sec-set-immutable-prototype
-    /// </summary>
-    private bool SetImmutablePrototype(JsValue value)
-    {
-        var current = GetPrototypeOf();
-        return SameValue(value, current ?? Null);
-    }
-
-    /// <summary>
     /// https://tc39.es/ecma262/#sec-module-namespace-exotic-objects-isextensible
     /// </summary>
     internal override bool IsExtensible() => false;

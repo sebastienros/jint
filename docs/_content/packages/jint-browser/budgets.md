@@ -24,13 +24,15 @@ var options = new BrowserOptions
 | `MaxSubresourceBytes` | 8 MiB | One script, module, style, or frame resource |
 | `SubresourceTimeout` | 30 s | One subresource |
 | `MaxDomNodes` | Unlimited | Document nodes and projected wrappers |
-| `MaxFrameDocuments` | 16 | Fetched child-frame documents per load |
+| `MaxFrameDocuments` | 16 | Child-frame documents created per load |
 | `MaxImageRequests` | 1,000 | Image requests started per document; `0` fetches none |
 | `MaxRedirects` | 20 | One redirect chain |
 
 A turn is one posted page call, one task with its microtasks (such as a timer callback), or one inline script. Parsing XML counts too, in a navigation, `DOMParser` or `innerHTML`.
 
 A call of yours over its budget throws `TimeoutException` or `MemoryLimitExceededException`. A script or callback of the page becomes a `PageErrorKind.BudgetExceeded` in `Page.Errors`. The page stays usable in both cases. A turn over `MemoryLimit` also ends everything the page has pending: its timers and every `then` and `await` that has not run yet. Reload the page if it depends on them.
+
+`MaxFrameDocuments` counts every document a frame gets, also `about:blank` and `srcdoc`. A frame that the page moves or puts back loads its document again, and that counts too. The empty document that a frame shows while it loads does not. Over the limit a frame has no document: one frame that is moved more than 15 times ends without one at the default of 16.
 
 The engine limits that `ForUntrustedContent` or `ConfigureEngine` set, `LimitStatements` and `LimitExecutionTime`, start again for each turn and for each call into the engine.
 

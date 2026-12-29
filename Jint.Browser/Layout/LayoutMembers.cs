@@ -124,7 +124,7 @@ internal static class LayoutMembers
 
             realm.CancellationToken.ThrowIfCancellationRequested();
             // A closed details' content is content-visibility: hidden, which checkVisibility() always fails.
-            if (FlatLayout.IsMetadata(current) || FlatLayout.IsClosedDetailsContent(current))
+            if (FlatLayout.IsNeverDrawn(current))
             {
                 return false;
             }

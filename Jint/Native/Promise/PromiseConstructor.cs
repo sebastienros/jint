@@ -69,14 +69,14 @@ internal sealed partial class PromiseConstructor : Constructor
                 static (Engine engine, Realm realm, object? _) => new JsPromise(engine, realm));
         }
 
-        var (resolve, reject) = promise.CreateResolvingFunctions();
+        var resolvingFunctions = new PromiseCapability(_engine, promise, _realm);
         try
         {
-            executor.Call(Undefined, resolve, reject);
+            executor.Call(Undefined, resolvingFunctions.ResolveObj, resolvingFunctions.RejectObj);
         }
         catch (Exception e) when (ThrowCompletion.Is(e))
         {
-            reject.Call(JsValue.Undefined, [ThrowCompletion.ValueOf(e, _realm)]);
+            resolvingFunctions.Reject(ThrowCompletion.ValueOf(e, _realm));
         }
 
         return promise;
@@ -106,7 +106,7 @@ internal sealed partial class PromiseConstructor : Constructor
     private JsObject WithResolvers(JsValue thisObject)
     {
         var promiseCapability = NewPromiseCapability(_engine, thisObject);
-        var obj = OrdinaryObjectCreate(_engine, _engine.Realm.Intrinsics.Object.PrototypeObject);
+        var obj = OrdinaryObjectCreate(_engine, _realm.Intrinsics.Object.PrototypeObject);
         obj.CreateDataPropertyOrThrow("promise", promiseCapability.PromiseInstance);
         obj.CreateDataPropertyOrThrow("resolve", promiseCapability.ResolveObj);
         obj.CreateDataPropertyOrThrow("reject", promiseCapability.RejectObj);
@@ -386,6 +386,15 @@ internal sealed partial class PromiseConstructor : Constructor
         var remainingElementsCount = 1;
         var index = 0;
 
+        void ResolveIfFinished()
+        {
+            remainingElementsCount--;
+            if (remainingElementsCount == 0)
+            {
+                resultCapability.Resolve(CreateKeyedPromiseCombinatorResultObject(keys, values));
+            }
+        }
+
         foreach (var key in allKeys)
         {
             _engine.CheckConstraintsPeriodically();
@@ -402,48 +411,11 @@ internal sealed partial class PromiseConstructor : Constructor
             var value = promises.Get(key);
             var nextPromise = promiseResolve.Call(constructor, value);
 
-            var capturedIndex = index;
-            var alreadyCalled = false;
-
             if (allSettled)
             {
-                var onFulfilled = ClrFunction.CreateBuiltIn(_engine, "", (_, args) =>
-                {
-                    if (!alreadyCalled)
-                    {
-                        alreadyCalled = true;
-                        var res = _engine.Realm.Intrinsics.Object.Construct(2);
-                        res.DefineOwnDataPropertyUnchecked("status", "fulfilled");
-                        res.DefineOwnDataPropertyUnchecked("value", args.At(0));
-                        values[capturedIndex] = res;
-                        remainingElementsCount--;
-                        if (remainingElementsCount == 0)
-                        {
-                            var resultObj = CreateKeyedPromiseCombinatorResultObject(keys, values);
-                            resultCapability.Resolve(resultObj);
-                        }
-                    }
-                    return Undefined;
-                }, 1, PropertyFlag.Configurable);
-
-                var onRejected = ClrFunction.CreateBuiltIn(_engine, "", (_, args) =>
-                {
-                    if (!alreadyCalled)
-                    {
-                        alreadyCalled = true;
-                        var res = _engine.Realm.Intrinsics.Object.Construct(2);
-                        res.DefineOwnDataPropertyUnchecked("status", "rejected");
-                        res.DefineOwnDataPropertyUnchecked("reason", args.At(0));
-                        values[capturedIndex] = res;
-                        remainingElementsCount--;
-                        if (remainingElementsCount == 0)
-                        {
-                            var resultObj = CreateKeyedPromiseCombinatorResultObject(keys, values);
-                            resultCapability.Resolve(resultObj);
-                        }
-                    }
-                    return Undefined;
-                }, 1, PropertyFlag.Configurable);
+                var element = new SettledElement(this, values, index, ResolveIfFinished, resultCapability);
+                var onFulfilled = ClrFunction.CreateBuiltIn(_engine, _realm, "", element.Fulfilled, 1, PropertyFlag.Configurable);
+                var onRejected = ClrFunction.CreateBuiltIn(_engine, _realm, "", element.Rejected, 1, PropertyFlag.Configurable);
 
                 remainingElementsCount++;
 
@@ -461,18 +433,15 @@ internal sealed partial class PromiseConstructor : Constructor
             }
             else
             {
-                var onFulfilled = ClrFunction.CreateBuiltIn(_engine, "", (_, args) =>
+                var capturedIndex = index;
+                var alreadyCalled = false;
+                var onFulfilled = ClrFunction.CreateBuiltIn(_engine, _realm, "", (_, args) =>
                 {
                     if (!alreadyCalled)
                     {
                         alreadyCalled = true;
                         values[capturedIndex] = args.At(0);
-                        remainingElementsCount--;
-                        if (remainingElementsCount == 0)
-                        {
-                            var resultObj = CreateKeyedPromiseCombinatorResultObject(keys, values);
-                            resultCapability.Resolve(resultObj);
-                        }
+                        ResolveIfFinished();
                     }
                     return Undefined;
                 }, 1, PropertyFlag.Configurable);
@@ -495,12 +464,7 @@ internal sealed partial class PromiseConstructor : Constructor
             index++;
         }
 
-        remainingElementsCount--;
-        if (remainingElementsCount == 0)
-        {
-            var resultObj = CreateKeyedPromiseCombinatorResultObject(keys, values);
-            resultCapability.Resolve(resultObj);
-        }
+        ResolveIfFinished();
     }
 
     private JsObject CreateKeyedPromiseCombinatorResultObject(List<JsValue> keys, List<JsValue> values)
@@ -516,7 +480,7 @@ internal sealed partial class PromiseConstructor : Constructor
     // This helper methods executes the first 6 steps in the specs belonging to static Promise methods like all, any etc.
     // If it returns false, that means it has an error and it is already rejected
     // If it returns true, the logic specific to the calling function should continue executing
-    private bool TryGetPromiseCapabilityAndIterator(JsValue thisObject, JsCallArguments arguments, string callerName, out PromiseCapability capability, out ICallable promiseResolve, out IteratorInstance iterator)
+    private bool TryGetPromiseCapabilityAndIterator(JsValue thisObject, JsCallArguments arguments, string callerName, out PromiseCapability capability, out ICallable promiseResolve, out IteratorRecord iterator)
     {
         if (!thisObject.IsObject())
         {
@@ -536,7 +500,7 @@ internal sealed partial class PromiseConstructor : Constructor
         {
             capability.Reject(ThrowCompletion.ValueOf(e, _realm));
             promiseResolve = null!;
-            iterator = null!;
+            iterator = default;
             return false;
         }
 
@@ -558,7 +522,7 @@ internal sealed partial class PromiseConstructor : Constructor
         catch (Exception e) when (ThrowCompletion.Is(e))
         {
             capability.Reject(ThrowCompletion.ValueOf(e, _realm));
-            iterator = null!;
+            iterator = default;
             return false;
         }
 
@@ -626,7 +590,7 @@ internal sealed partial class PromiseConstructor : Constructor
 
                     var alreadyCalled = false;
                     var onSuccess =
-                        ClrFunction.CreateBuiltIn(_engine, "", (_, args) =>
+                        ClrFunction.CreateBuiltIn(_engine, _realm, "", (_, args) =>
                         {
                             if (!alreadyCalled)
                             {
@@ -722,43 +686,9 @@ internal sealed partial class PromiseConstructor : Constructor
                 var thenProps = item.Get("then");
                 if (thenProps is ICallable thenFunc)
                 {
-                    var capturedIndex = index;
-
-                    var alreadyCalled = false;
-                    var onSuccess =
-                        ClrFunction.CreateBuiltIn(_engine, "", (_, args) =>
-                        {
-                            if (!alreadyCalled)
-                            {
-                                alreadyCalled = true;
-
-                                var res = Engine.Realm.Intrinsics.Object.Construct(2);
-                                res.DefineOwnDataPropertyUnchecked("status", "fulfilled");
-                                res.DefineOwnDataPropertyUnchecked("value", args.At(0));
-                                results[capturedIndex] = res;
-
-                                ResolveIfFinished();
-                            }
-
-                            return Undefined;
-                        }, 1, PropertyFlag.Configurable);
-                    var onFailure =
-                        ClrFunction.CreateBuiltIn(_engine, "", (_, args) =>
-                        {
-                            if (!alreadyCalled)
-                            {
-                                alreadyCalled = true;
-
-                                var res = Engine.Realm.Intrinsics.Object.Construct(2);
-                                res.DefineOwnDataPropertyUnchecked("status", "rejected");
-                                res.DefineOwnDataPropertyUnchecked("reason", args.At(0));
-                                results[capturedIndex] = res;
-
-                                ResolveIfFinished();
-                            }
-
-                            return Undefined;
-                        }, 1, PropertyFlag.Configurable);
+                    var element = new SettledElement(this, results, index, ResolveIfFinished, capability);
+                    var onSuccess = ClrFunction.CreateBuiltIn(_engine, _realm, "", element.Fulfilled, 1, PropertyFlag.Configurable);
+                    var onFailure = ClrFunction.CreateBuiltIn(_engine, _realm, "", element.Rejected, 1, PropertyFlag.Configurable);
 
                     thenFunc.Call(item, onSuccess, onFailure);
                 }
@@ -787,6 +717,51 @@ internal sealed partial class PromiseConstructor : Constructor
         return capability.PromiseInstance;
     }
 
+    /// <summary>
+    /// The resolve and the reject element function of one element, which share an [[AlreadyCalled]]:
+    /// https://tc39.es/ecma262/#sec-promise.allsettled and
+    /// https://tc39.es/proposal-await-dictionary/#sec-promise.allsettledkeyed.
+    /// </summary>
+    private sealed class SettledElement(
+        PromiseConstructor constructor,
+        List<JsValue> results,
+        int index,
+        Action resolveIfFinished,
+        PromiseCapability capability) : IPromiseWaiter
+    {
+        private readonly PromiseConstructor _constructor = constructor;
+        private readonly List<JsValue> _results = results;
+        private readonly int _index = index;
+        private readonly Action _resolveIfFinished = resolveIfFinished;
+        private readonly PromiseCapability _capability = capability;
+        private bool _alreadyCalled;
+
+        internal JsValue Fulfilled(JsValue thisObject, JsCallArguments arguments)
+            => Settle("fulfilled", "value", arguments.At(0));
+
+        internal JsValue Rejected(JsValue thisObject, JsCallArguments arguments)
+            => Settle("rejected", "reason", arguments.At(0));
+
+        private JsValue Settle(string status, string property, JsValue value)
+        {
+            if (!_alreadyCalled)
+            {
+                _alreadyCalled = true;
+
+                var result = _constructor._realm.Intrinsics.Object.Construct(2);
+                result.DefineOwnDataPropertyUnchecked("status", status);
+                result.DefineOwnDataPropertyUnchecked(property, value);
+                _results[_index] = result;
+
+                _resolveIfFinished();
+            }
+
+            return Undefined;
+        }
+
+        public void AddWaiting(List<JsPromise> waiting) => _capability.AddWaiting(waiting);
+    }
+
     // https://tc39.es/ecma262/#sec-promise.any
     [JsFunction(Length = 1)]
     private JsValue Any(JsValue thisObject, JsCallArguments arguments)
@@ -811,7 +786,9 @@ internal sealed partial class PromiseConstructor : Constructor
             remainingElementsCount--;
             if (remainingElementsCount == 0)
             {
-                capability.Reject(_realm.Intrinsics.AggregateError.CreateFromList(errors));
+                var error = _realm.Intrinsics.AggregateError.CreateFromList(errors);
+                error.StandForAllOf(errors);
+                capability.Reject(error);
             }
         }
 
@@ -853,7 +830,7 @@ internal sealed partial class PromiseConstructor : Constructor
                     var alreadyCalled = false;
 
                     var onError =
-                        ClrFunction.CreateBuiltIn(_engine, "", (_, args) =>
+                        ClrFunction.CreateBuiltIn(_engine, _realm, "", (_, args) =>
                         {
                             if (!alreadyCalled)
                             {
@@ -1046,23 +1023,12 @@ internal sealed partial class PromiseConstructor : Constructor
 
         var instance = ctor.Construct([executor], c);
 
-        ICallable? resolve = null;
-        ICallable? reject = null;
-
-        if (resolveArg is ICallable resFunc)
-        {
-            resolve = resFunc;
-        }
-        else
+        if (resolveArg is not ICallable)
         {
             Throw.TypeError(engine.Realm, "resolve is not a function");
         }
 
-        if (rejectArg is ICallable rejFunc)
-        {
-            reject = rejFunc;
-        }
-        else
+        if (rejectArg is not ICallable)
         {
             Throw.TypeError(engine.Realm, "reject is not a function");
         }
@@ -1070,8 +1036,6 @@ internal sealed partial class PromiseConstructor : Constructor
         return new PromiseCapability(
             engine,
             promiseInstance: instance,
-            resolve: resolve,
-            reject: reject,
             resolveObj: resolveArg,
             rejectObj: rejectArg);
     }

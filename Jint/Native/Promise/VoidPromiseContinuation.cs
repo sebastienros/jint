@@ -20,18 +20,19 @@ namespace Jint.Native.Promise;
 /// for a handler pair cannot move a microtask boundary.
 /// </para>
 /// </remarks>
-internal sealed class VoidPromiseContinuation : IPromiseContinuation
+internal sealed class VoidPromiseContinuation : StepsContinuation
 {
     private readonly Action<JsValue>? _onFulfilled;
     private readonly Action<JsValue>? _onRejected;
 
-    internal VoidPromiseContinuation(Action<JsValue>? onFulfilled, Action<JsValue>? onRejected)
+    internal VoidPromiseContinuation(Action<JsValue>? onFulfilled, Action<JsValue>? onRejected, IPromiseWaiter? waiter = null)
+        : base(waiter)
     {
         _onFulfilled = onFulfilled;
         _onRejected = onRejected;
     }
 
-    public void Invoke(Engine engine, JsValue value, ReactionType type)
+    protected override void Run(Engine engine, JsValue value, ReactionType type)
     {
         if (type == ReactionType.Fulfill)
         {

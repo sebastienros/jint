@@ -719,7 +719,7 @@ internal sealed partial class DateTimeFormatConstructor : Constructor
             }
         }
 
-        return new JsArray(_engine, supported.ToArray());
+        return new JsArray(_realm.Intrinsics.Array, supported.ToArray());
     }
 
     /// <summary>

@@ -5,7 +5,6 @@ using Jint.Native.Object;
 using Jint.Native.RegExp;
 using Jint.Native.String;
 using Jint.Runtime;
-using Jint.Runtime.Interpreter;
 
 namespace Jint.Native.Iterator;
 
@@ -116,144 +115,12 @@ internal abstract partial class IteratorInstance : ObjectInstance
     internal static ObjectIterator WrapReplacedNext(ObjectInstance iterator, JsValue next) => new(iterator, next);
 
     /// <summary>
-    /// The iterator record's [[Done]] field, https://tc39.es/ecma262/#sec-iterator-records.
-    /// <para>
-    /// IteratorNext (steps 3.a and 6.a), IteratorStep (steps 3.a and 5.a) and IteratorStepValue
-    /// (step 4.a) set it for <em>every</em> abrupt completion the step itself produces —
-    /// <c>next()</c> throwing, <c>next()</c> answering a non-object, and the <c>done</c>/<c>value</c>
-    /// reads — plus for the step that reports done. Callers propagate such a completion with
-    /// <c>?</c>, so IteratorClose is never reached for any of them; <see cref="CloseIfNotDone(CompletionType)"/> is
-    /// how that reads here. Only the consumer's own abrupt completion closes.
-    /// </para>
-    /// </summary>
-    internal bool Done { get; private set; }
-
-    /// <summary>
-    /// https://tc39.es/ecma262/#sec-iteratorstepvalue
-    /// Steps the iterator, produces the step's value and maintains <see cref="Done"/>. Returns
-    /// <c>false</c> for the spec's ~done~ result. Every consumer that loops an iterator and closes it
-    /// on failure should step through this and close through <see cref="CloseIfNotDone(CompletionType)"/>, so that
-    /// "abrupt while stepping" and "abrupt while processing" cannot be confused — and so that the
-    /// distinction is re-established on every iteration rather than only on the first.
-    /// <para>
-    /// It makes the periodic constraint check of such a loop as well (<see cref="Engine.CountBuiltInStep"/>).
-    /// </para>
-    /// </summary>
-    internal bool TryIteratorStepValue([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out JsValue? value)
-    {
-        if (_engine.CountBuiltInStep())
-        {
-            CheckConstraintsBetweenSteps();
-        }
-
-        try
-        {
-            if (!TryStepValue(out value))
-            {
-                // IteratorStep step 5.a: a done result sets [[Done]] as well.
-                Done = true;
-                return false;
-            }
-        }
-        catch
-        {
-            Done = true;
-            throw;
-        }
-
-        return true;
-    }
-
-    /// <summary>
-    /// https://tc39.es/ecma262/#sec-iteratorstep
-    /// Steps the iterator for a consumer that discards the result and maintains <see cref="Done"/> exactly as
-    /// <see cref="TryIteratorStepValue"/> does, but never reads the result's <c>value</c>: an array pattern's
-    /// elision performs IteratorStep, not IteratorStepValue
-    /// (https://tc39.es/ecma262/#sec-runtime-semantics-iteratordestructuringassignmentevaluation). Returns
-    /// <c>false</c> for the spec's ~done~ result.
-    /// </summary>
-    internal bool TryIteratorStepWithoutValue()
-    {
-        if (_engine.CountBuiltInStep())
-        {
-            CheckConstraintsBetweenSteps();
-        }
-
-        try
-        {
-            if (!TryStepWithoutValue())
-            {
-                // IteratorStep step 5.a: a done result sets [[Done]] as well.
-                Done = true;
-                return false;
-            }
-        }
-        catch
-        {
-            Done = true;
-            throw;
-        }
-
-        return true;
-    }
-
-    /// <summary>
-    /// Checks the constraints before a step, and closes the iterator when one fails, as a <c>for</c>-<c>of</c> does.
-    /// Not every consumer has something to close it with; one that has finds the record done.
-    /// </summary>
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private void CheckConstraintsBetweenSteps()
-    {
-        try
-        {
-            _engine.Constraints.Check();
-        }
-        catch (Exception e)
-        {
-            Done = true;
-            Close(e);
-            throw;
-        }
-    }
-
-    /// <summary>
     /// <see cref="TryStepValue"/> for a step whose value nobody wants. A built-in iterator's result has no observable
     /// <c>value</c> to skip, so the default is the step it already makes without an <c>IteratorResult</c>; only an
     /// iterator the script drives through its own <c>next</c> has a result whose <c>value</c> can be a getter or a
     /// Proxy trap, and that one overrides this to read <c>done</c> alone.
     /// </summary>
     internal virtual bool TryStepWithoutValue() => TryStepValue(out _);
-
-    /// <summary>
-    /// https://tc39.es/ecma262/#sec-iteratorclose
-    /// IteratorClose, guarded by the record's [[Done]] — the shape the spec writes as
-    /// "If <c>iteratorRecord</c>.[[Done]] is <c>false</c>, ... IteratorClose". A step that already
-    /// failed (or already reported done) leaves nothing to close.
-    /// </summary>
-    internal void CloseIfNotDone(CompletionType completion)
-    {
-        if (!Done)
-        {
-            Close(completion);
-        }
-    }
-
-    /// <summary>
-    /// <see cref="CloseIfNotDone(CompletionType)"/> for a consumer that <paramref name="leaving"/> ends; see
-    /// <see cref="Close(Exception)"/>.
-    /// </summary>
-    internal void CloseIfNotDone(Exception leaving)
-    {
-        if (!Done)
-        {
-            Close(leaving);
-        }
-    }
-
-    /// <summary>
-    /// Rewinds [[Done]] for an instance that is being reused as a fresh iterator record.
-    /// </summary>
-    private void ResetDone() => Done = false;
 
     /// <summary>
     /// Steps the iterator and hands back the value directly, letting concrete iterators skip
@@ -336,41 +203,6 @@ internal abstract partial class IteratorInstance : ObjectInstance
     }
 
     /// <summary>
-    /// IteratorClose (https://tc39.es/ecma262/#sec-iteratorclose) for a consumer that <paramref name="leaving"/> ends and
-    /// that lets it go on afterwards, which is how a <c>catch</c> or <c>finally</c> closes. What comes out of the close
-    /// takes the place of <paramref name="leaving"/>, and <see cref="CloseDiscards"/> and <see cref="CloseKeeps"/> say
-    /// what that can be.
-    /// </summary>
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    internal void Close(Exception leaving)
-    {
-        try
-        {
-            Close(CompletionOf(leaving));
-        }
-        catch (Exception raised) when (CloseKeeps(leaving, raised))
-        {
-            // The host gets the exception that came first.
-        }
-    }
-
-    /// <summary>
-    /// <see cref="Close(Exception)"/> for the <c>finally</c> of a loop or a pattern, which also runs when nothing was
-    /// thrown: <paramref name="leaving"/> is <see langword="null"/> then, and <paramref name="completion"/> counts.
-    /// </summary>
-    internal void CloseAfter(CompletionType completion, Exception? leaving)
-    {
-        if (leaving is null)
-        {
-            Close(completion);
-        }
-        else
-        {
-            Close(leaving);
-        }
-    }
-
-    /// <summary>
     /// Whether GetMethod(this, "return") answers <c>undefined</c> without reading anything: no own property can hold
     /// it, and the prototype's cached lookup found none above. Anything else, a Proxy or a host object on the chain
     /// included, is <see langword="false"/>, and the caller reads <c>return</c> as specified.
@@ -394,19 +226,21 @@ internal abstract partial class IteratorInstance : ObjectInstance
 
     /// <summary>
     /// https://tc39.es/ecma262/#sec-iteratorclose steps 3-7 for <paramref name="iterator"/>, with the
-    /// <paramref name="completion"/> the consumer leaves with. Under a throw completion no error of the script that the
-    /// close raises replaces it (step 5, <see cref="CloseDiscards"/>); otherwise what <c>return</c> throws propagates,
-    /// and an answer that is not an object is a <c>TypeError</c> (step 7). A built-in iterator's native state is released last, whatever happened
+    /// <paramref name="completion"/> the consumer leaves with. Under a throw completion nothing the close raises
+    /// replaces it (step 5) — except an exception that ends the run, an execution constraint tripping inside
+    /// <c>return</c> among them (<see cref="Throw.MustPropagateHostException"/>), which is no completion of the script's
+    /// and always propagates; otherwise what <c>return</c> throws propagates, and an answer that is not an object is a
+    /// <c>TypeError</c> (step 7). A built-in iterator's native state is released last, whatever happened
     /// (<see cref="CloseNativeState"/>), and is told a throw completion whenever a throw is leaving the close, so that a
     /// host's <c>Dispose</c> cannot replace it. Out of line: a natively stepped record reaches it only once a script has
     /// added a <c>return</c> somewhere.
     /// </summary>
     /// <remarks>
-    /// So a close under a throw completion raises nothing but what no script can catch, which is what lets a caller close
+    /// So a close under a throw completion raises nothing but what must end the run, which is what lets a caller close
     /// with one and propagate whatever comes out, with no <c>catch</c> of its own.
     /// </remarks>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    internal static void IteratorClose(ObjectInstance iterator, CompletionType completion)
+    private static void IteratorClose(ObjectInstance iterator, CompletionType completion)
     {
         // The completion leaving the close, as the native release is told it: a throw until the steps below are known
         // to have completed.
@@ -419,7 +253,7 @@ internal abstract partial class IteratorInstance : ObjectInstance
             {
                 callable = iterator.GetMethod(CommonProperties.Return);
             }
-            catch (Exception e) when (CloseDiscards(completion, e))
+            catch (Exception e) when (completion == CompletionType.Throw && !Throw.MustPropagateHostException(e))
             {
                 // Step 5: If completion is a throw completion, return ? completion.
                 return;
@@ -433,9 +267,10 @@ internal abstract partial class IteratorInstance : ObjectInstance
                 {
                     innerResult = callable.Call(iterator, Arguments.Empty);
                 }
-                catch (Exception e) when (CloseDiscards(completion, e))
+                catch (Exception e) when (completion == CompletionType.Throw && !Throw.MustPropagateHostException(e))
                 {
-                    // Step 5: If completion is a throw completion, return ? completion.
+                    // Step 5: If completion is a throw completion, return ? completion. A constraint that tripped inside
+                    // `return` is not that completion's to discard: the filter declines it, and it ends the run.
                     return;
                 }
 
@@ -455,48 +290,6 @@ internal abstract partial class IteratorInstance : ObjectInstance
             CloseNatively(iterator, leaving);
         }
     }
-
-    /// <summary>
-    /// <see cref="Close(Exception)"/> for an argument that was refused before GetIteratorDirect read <c>next</c>, so that
-    /// there is no record to close yet.
-    /// </summary>
-    internal static void IteratorClose(ObjectInstance iterator, Exception leaving)
-    {
-        try
-        {
-            IteratorClose(iterator, CompletionOf(leaving));
-        }
-        catch (Exception raised) when (CloseKeeps(leaving, raised))
-        {
-            // The host gets the exception that came first.
-        }
-    }
-
-    /// <summary>
-    /// The completion that an exception stands for when it closes an iterator: the return completion that a generator's
-    /// <c>return()</c> resumes a <c>yield</c> with, and a throw for everything else.
-    /// </summary>
-    private static CompletionType CompletionOf(Exception leaving)
-        => leaving is GeneratorReturnException ? CompletionType.Return : CompletionType.Throw;
-
-    /// <summary>
-    /// Whether <paramref name="leaving"/>, which closes the iterator, stays the exception that leaves although the close
-    /// raised <paramref name="raised"/>. That is so when both are for the host and the later one is no limit: the first
-    /// one says why the run ended, and a limit that was reached is never lost. An error of the script never stays, since
-    /// <see cref="CloseDiscards"/> has dropped already what it wins over.
-    /// </summary>
-    internal static bool CloseKeeps(Exception leaving, Exception raised)
-        => leaving is not GeneratorReturnException && !ThrowCompletion.Is(leaving) && !Throw.MustPropagateHostException(raised);
-
-    /// <summary>
-    /// Whether a close under <paramref name="completion"/> drops <paramref name="exception"/>, which reading or calling
-    /// <c>return</c> raised. Step 5 of https://tc39.es/ecma262/#sec-iteratorclose and of
-    /// https://tc39.es/ecma262/#sec-asynciteratorclose lets the throw completion that closes the iterator win over
-    /// another throw completion (<see cref="ThrowCompletion"/>). What is none, a limit, a cancellation or the exception
-    /// of a host function, no script can catch, and a close cannot drop it either: it goes to the host.
-    /// </summary>
-    internal static bool CloseDiscards(CompletionType completion, Exception exception)
-        => completion == CompletionType.Throw && ThrowCompletion.Is(exception);
 
     /// <summary>
     /// IteratorClose step 4.b (https://tc39.es/ecma262/#sec-iteratorclose), AsyncIteratorClose step 4.b
@@ -545,89 +338,76 @@ internal abstract partial class IteratorInstance : ObjectInstance
     /// <para>
     /// Step 4.d is deliberately not performed here: awaiting suspends the surrounding async function
     /// or async generator, which only the interpreter can do. The caller resumes on the settlement
-    /// and performs steps 5-8 itself, which is why this is split out of <see cref="Close(CompletionType)"/> rather
-    /// than being another completion type <see cref="Close(CompletionType)"/> understands.
+    /// and performs steps 5-8 itself, which is why this is split out of <see cref="Close"/> rather
+    /// than being another completion type <see cref="Close"/> understands.
     /// </para>
     /// <para>
     /// An abrupt completion of either step propagates. Step 5 — the one that would swallow it —
     /// applies only when the caller's own completion is a throw completion, and a caller holding one
-    /// catches it there and skips the Await (<see cref="CloseDiscards"/>). <paramref name="completion"/> is that
-    /// completion, which the native release has to know: under a throw it drops what a host's <c>Dispose</c> throws.
+    /// catches it there and skips the Await (<c>JintForInForOfStatement.TryStartAsyncCloseDiscardingAbrupt</c>) —
+    /// all of it but what <see cref="Throw.MustPropagateHostException"/> says must end the run.
     /// </para>
     /// <para>
     /// This record is a built-in iterator stepped natively, the loop's record when a script's <c>@@asyncIterator</c>
-    /// answered one. It reads <c>return</c> exactly as <see cref="Close(CompletionType)"/> does, skipping the read on the same cached
+    /// answered one. It reads <c>return</c> exactly as <see cref="Close"/> does, skipping the read on the same cached
     /// answer, and with none releases its native state. With one, the native state is released once what it answered
     /// has settled (<see cref="CloseNativeStateAfterReturn"/>, which the caller owes), or at once if reading or calling
     /// it throws. Until sebastienros/jint#4406 it released that state without reading <c>return</c>, so a script's
     /// <c>return</c> on the iterator was never called.
     /// </para>
     /// </summary>
-    internal virtual bool TryStartAsyncClose(CompletionType completion, out JsValue innerResult)
+    internal virtual bool TryStartAsyncClose(out JsValue innerResult)
     {
         if (InheritsNoReturnMethod())
         {
-            CloseNativeState(completion);
+            CloseNativeState(CompletionType.Normal);
             innerResult = Undefined;
             return false;
         }
 
-        return TryStartAsyncClose(this, completion, out innerResult);
+        return TryStartAsyncClose(this, out innerResult);
     }
 
     /// <summary>
     /// AsyncIteratorClose steps 3 and 4.a-4.c (https://tc39.es/ecma262/#sec-asynciteratorclose) for
-    /// <paramref name="iterator"/>; see <see cref="TryStartAsyncClose(CompletionType, out JsValue)"/>.
+    /// <paramref name="iterator"/>; see <see cref="TryStartAsyncClose(out JsValue)"/>.
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static bool TryStartAsyncClose(ObjectInstance iterator, CompletionType completion, out JsValue innerResult)
+    private static bool TryStartAsyncClose(ObjectInstance iterator, out JsValue innerResult)
     {
-        // Step 3: Let innerResult be Completion(GetMethod(iterator, "return")).
         ICallable? callable;
+        var started = false;
         try
         {
+            // Step 3: Let innerResult be Completion(GetMethod(iterator, "return")).
             callable = iterator.GetMethod(CommonProperties.Return);
+
+            // Step 4.c: Set innerResult to Completion(Call(return, iterator)). The caller awaits it, and releases the
+            // native state once it has settled (CloseNativeStateAfterReturn).
+            innerResult = callable is null ? Undefined : callable.Call(iterator, Arguments.Empty);
+            started = true;
         }
-        catch
+        finally
         {
-            ReleaseOnAbruptStart(iterator);
-            throw;
+            if (!started)
+            {
+                // Reading or calling `return` threw, so the close has nothing to await and that throw is what leaves it:
+                // the native state is released at once, told a throw completion, so that a host's Dispose cannot
+                // replace it.
+                CloseNatively(iterator, CompletionType.Throw);
+            }
         }
 
         if (callable is null)
         {
             // Step 4.b: If return is undefined, return ? completion. A built-in iterator still releases its native
             // state, as a sync close does at the same step.
-            CloseNatively(iterator, completion);
-            innerResult = Undefined;
+            CloseNatively(iterator, CompletionType.Normal);
             return false;
-        }
-
-        if (iterator is AsyncFromSyncIterator wrapper)
-        {
-            wrapper.ClosingCompletion = completion;
-        }
-
-        // Step 4.c: Set innerResult to Completion(Call(return, iterator)). The caller awaits it, and releases the native
-        // state once it has settled (CloseNativeStateAfterReturn).
-        try
-        {
-            innerResult = callable.Call(iterator, Arguments.Empty);
-        }
-        catch
-        {
-            ReleaseOnAbruptStart(iterator);
-            throw;
         }
 
         return true;
     }
-
-    /// <summary>
-    /// Reading or calling <c>return</c> threw, so the close has nothing to await and that throw is what leaves it: the
-    /// native state is released at once, told a throw completion, so that a host's <c>Dispose</c> cannot replace it.
-    /// </summary>
-    private static void ReleaseOnAbruptStart(ObjectInstance iterator) => CloseNatively(iterator, CompletionType.Throw);
 
     /// <summary>
     /// Gets the underlying iterator object instance.
@@ -756,7 +536,7 @@ internal abstract partial class IteratorInstance : ObjectInstance
         /// https://tc39.es/ecma262/#sec-asynciteratorclose steps 3 and 4.a-4.c, always reading <c>return</c> off the
         /// object this record holds.
         /// </summary>
-        internal override bool TryStartAsyncClose(CompletionType completion, out JsValue innerResult) => TryStartAsyncClose(_target, completion, out innerResult);
+        internal override bool TryStartAsyncClose(out JsValue innerResult) => TryStartAsyncClose(_target, out innerResult);
     }
 
     /// <summary>
@@ -1207,10 +987,6 @@ internal abstract partial class IteratorInstance : ObjectInstance
             // per-level scratch set carried into CompletedLevel — it must not leak across reuses.
             _visited = null;
             _levelAbsent = null;
-            // A pooled instance is a fresh iterator record for the next loop entry, so its [[Done]]
-            // starts over too. For-in steps through TryStepValue rather than TryIteratorStepValue and
-            // so never sets it today; resetting it keeps that an implementation detail of the caller.
-            ResetDone();
             InitializeEnumeration(target);
         }
 

@@ -4,7 +4,7 @@ using Jint.Native;
 namespace Jint.Browser.Dom;
 
 /// <summary>
-/// <a href="https://dom.spec.whatwg.org/#interface-childnode">DOM §4.2.8</a>'s three mutation methods, in the
+/// <a href="https://dom.spec.whatwg.org/#interface-childnode">DOM §4.2.8</a>'s four mutation methods, in the
 /// order the standard puts their steps in.
 /// </summary>
 /// <remarks>
@@ -84,6 +84,13 @@ internal static class DomChildNodeMembers
         }
 
         parent.InsertBefore(inserted, viableNextSibling);
+    }
+
+    /// <summary>https://dom.spec.whatwg.org/#dom-childnode-remove</summary>
+    internal static JsValue Remove(Node node)
+    {
+        node.ParentNode?.RemoveChild(node);
+        return JsValue.Undefined;
     }
 
     /// <summary>

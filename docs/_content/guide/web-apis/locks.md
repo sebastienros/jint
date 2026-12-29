@@ -82,5 +82,9 @@ waits. Three things give an engine's locks and requests back: `Engine.Advanced.R
 ends the evaluation cycle, `Engine.Advanced.Retire()`, which permanently ends the engine's work, and
 `Engine.Dispose`. Script's own recovery from a stalled peer is the `steal` option.
 
+A [limit or an exception of a host function](../async.md#handle-failures) can end the callback. The promise of `request()` is then rejected,
+and the lock is given back the next time the engine is pumped. When `LimitMemory` ends an `async` callback, the lock is given
+back too, but the promise stays pending: this limit [drops every `await`](../async.md#when-the-engine-drops-its-pending-work).
+
 Continue with [Events and messaging](events-and-messaging.md) for the `AbortSignal` the `signal` option takes,
 or [Workers](workers.md) for what a worker does and does not inherit.

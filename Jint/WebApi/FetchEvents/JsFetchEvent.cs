@@ -207,7 +207,7 @@ internal sealed class JsFetchEvent : JsEvent
         {
             _pendingPromises--;
 
-            if (announce)
+            if (announce && !promise.RejectedByInterruption)
             {
                 _engine._webApi?.ReportPromiseRejection(promise.Realm, promise, PromiseRejectionOperation.Reject);
             }

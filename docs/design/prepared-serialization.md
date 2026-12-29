@@ -82,7 +82,7 @@ the existing `StaticAnalysis = false` contract, documented on `ScriptPreparation
 | function nodes' `UserData` → `JintFunctionDefinition.State` | ~30 fields: parameter names, var/lexical names, `FunctionsToInitialize`, `AnnexBFunctionDeclarations`, fixed-slot layout, six precomputed dispatch-eligibility flags, `SourceText` | (b) | Yes in principle, **worst case in practice** — see §2.3 |
 | `Script` root `UserData` → `CachedHoistingScope` | `HoistingScope` (six lists of declaration *nodes*), `List<Key> VarNames`, `DeclarationCache LexNames` | (b) | Yes, with node back-references throughout |
 | class nodes' `UserData` → `string` | retained source text, only when `RetainFunctionSourceText` | (a) | Yes — but then the whole source travels with the artifact. Default is `false` |
-| `State._cachedSlots`, `State._dynamicCachedEnv`, `State.CtorBodyShapeEligibility`, `State.TailCallMarkersInitialized` | run-time caches mutated after preparation | (c) | **Must not be serialized** — `_dynamicCachedEnv` holds a `FunctionEnvironment`, which roots an engine (issue #2560) |
+| `State._dynamicCachedEnv`, `State.CtorBodyShapeEligibility`, `State.TailCallMarkersInitialized` | run-time caches mutated after preparation | (c) | **Must not be serialized** — `_dynamicCachedEnv` holds a `FunctionEnvironment`, which roots an engine (issue #2560) |
 | `RegExpLiteral.UserData` → `RegExpParseResult` | the per-node compiled-regex memo written on *first evaluation* | (c) | No; recomputed, and backed by the process-wide `RegExpParseCache` |
 | identifier binding names, determined member value, script hoisting scope, unary/binary folding under `StaticAnalysis = false` | | (c) | Already rebuilt per engine today; the option's whole point |
 

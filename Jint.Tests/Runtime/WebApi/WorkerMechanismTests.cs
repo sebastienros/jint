@@ -1719,6 +1719,44 @@ public class WorkerMechanismTests
     }
 
     /// <summary>
+    /// The scope is a <c>[Global]</c> interface, so no prototype on the chain of the global object can be replaced:
+    /// https://webidl.spec.whatwg.org/#interface-prototype-object and
+    /// https://webidl.spec.whatwg.org/#platform-object-setprototypeof.
+    /// </summary>
+    [Test]
+    public void NoPrototypeOnTheChainOfTheWorkerGlobalCanBeReplaced()
+    {
+        var host = new TestWorkerHost(Module(FixedPrototypeChain + "record(fixedPrototypes());"));
+
+        var parent = Parent(host);
+        parent.Execute("new Worker('./worker.js', { type: 'module' })");
+        Drain(parent, host.Connection);
+
+        host.Log.Should().Be("global:false/TypeError/true DedicatedWorkerGlobalScope:false/TypeError/true "
+            + "WorkerGlobalScope:false/TypeError/true Object:false/TypeError/true EventTarget:false/TypeError/true");
+    }
+
+    /// <summary>
+    /// Asks each object on the chain of the global, and <c>EventTarget.prototype</c>: does it take another prototype, what
+    /// does <c>Object.setPrototypeOf</c> throw, and does it take the one it has.
+    /// </summary>
+    internal const string FixedPrototypeChain = """
+        function fixedPrototypes() {
+          const objects = [['global', globalThis]];
+          for (let o = Object.getPrototypeOf(globalThis); o; o = Object.getPrototypeOf(o)) objects.push([o.constructor.name, o]);
+          objects.push(['EventTarget', EventTarget.prototype]);
+          return objects.map(([name, object]) => {
+            const current = Object.getPrototypeOf(object);
+            let error = 'none';
+            try { Object.setPrototypeOf(object, {}); } catch (e) { error = e.name; }
+            const replaced = Reflect.setPrototypeOf(object, {});
+            return name + ':' + [replaced, error, Reflect.setPrototypeOf(object, current)].join('/');
+          }).join(' ');
+        }
+
+        """;
+
+    /// <summary>
     /// Neither interface declares a constructor operation, so both refuse <c>new</c> —
     /// https://webidl.spec.whatwg.org/#es-interface-call.
     /// </summary>

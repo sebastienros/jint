@@ -311,7 +311,7 @@ public class IteratorPrototypeShapeTests
         var array = (ObjectInstance) engine.Evaluate("[1, 2]");
 
         bool Native() => StepsNatively((IteratorInstance) engine.Evaluate("fresh()"));
-        bool StringNative() => JsString.Create("ab").GetIterator(engine.Realm) is IteratorInstance.StringIterator;
+        bool StringNative() => JsString.Create("ab").GetIterator(engine.Realm).Iterator is IteratorInstance.StringIterator;
 
         Native().Should().BeTrue();
         StringNative().Should().BeTrue();

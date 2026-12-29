@@ -265,6 +265,10 @@ internal static class WptBrowserExclusions
         ("html/dom/partial-updates/*", "a rendering: each compares what a partial update painted"),
         ("html/dom/render-blocking/*", "render-blocking, which needs a rendering to block"),
 
+        // ------------------------------------------------------------ html/browsers/the-window-object/named-access-on-the-window-object
+        ("html/browsers/the-window-object/named-access-on-the-window-object/*.sub.html", "wptserve substitution into a *second* origin, which this server does not have"),
+        ("html/browsers/the-window-object/named-access-on-the-window-object/*.window.js", "a .window.js script, whose generated wrapper this lane does not synthesize"),
+
         // ------------------------------------------------------------ html/dom/documents/dom-tree-accessors
         // Only the named getter of Document is here. Its document about built-in members that names do not hide is a
         // `.tentative.html`, which the marker below covers: Web IDL's [LegacyOverrideBuiltIns] says the opposite.
@@ -455,6 +459,8 @@ internal static class WptBrowserExclusions
     [
         ("dom/nodes/ParentNode-querySelector-All-content.html", "the fixture Element-matches.html, Element-webkitMatchesSelector.html and ParentNode-querySelector-All.html each load into a frame and run their whole table against"),
         ("html/semantics/selectors/pseudo-classes/focus-iframe.html", "the frame focus.html loads to assert that :focus does not match a focused element inside it"),
+        ("html/browsers/the-window-object/named-access-on-the-window-object/cross-global-support.html", "the frame whose element cross-global-npo.html reads from every object of the frame's prototype chain"),
+        ("html/browsers/the-window-object/named-access-on-the-window-object/test.html", "the frameset named-objects.html loads into a frame"),
     ];
 
     /// <summary>
@@ -839,6 +845,20 @@ internal static class WptBrowserExclusions
         ["dom/traversal/TreeWalker-traversal-skip-most.html"] = 2,
         ["dom/traversal/TreeWalker-traversal-skip.html"] = 6,
         ["dom/traversal/TreeWalker-walking-outside-a-tree.html"] = 1,
+        ["html/browsers/the-window-object/named-access-on-the-window-object/basics.html"] = 6,
+        ["html/browsers/the-window-object/named-access-on-the-window-object/changing.html"] = 5,
+        ["html/browsers/the-window-object/named-access-on-the-window-object/cross-global-npo.html"] = 1,
+        ["html/browsers/the-window-object/named-access-on-the-window-object/doc-no-window.html"] = 1,
+        ["html/browsers/the-window-object/named-access-on-the-window-object/existing-prop.html"] = 4,
+        ["html/browsers/the-window-object/named-access-on-the-window-object/multi-match.html"] = 1,
+        ["html/browsers/the-window-object/named-access-on-the-window-object/name-attribute-elements.html"] = 3,
+        ["html/browsers/the-window-object/named-access-on-the-window-object/named-objects.html"] = 6,
+        ["html/browsers/the-window-object/named-access-on-the-window-object/nested-context.html"] = 2,
+        ["html/browsers/the-window-object/named-access-on-the-window-object/prototype.html"] = 4,
+        ["html/browsers/the-window-object/named-access-on-the-window-object/removing.html"] = 2,
+        ["html/browsers/the-window-object/named-access-on-the-window-object/strict-mode-redefine-readonly-property.html"] = 1,
+        ["html/browsers/the-window-object/named-access-on-the-window-object/window-named-properties.html"] = 7,
+        ["html/browsers/the-window-object/named-access-on-the-window-object/window-null-names.html"] = 1,
         ["html/dom/access-key-label.html"] = 2,
         ["html/dom/aria-attribute-reflection.html"] = 41,
         ["html/dom/aria-element-reflection-disconnected.html"] = 2,
@@ -1035,6 +1055,8 @@ internal static class WptBrowserExclusions
         ["domxpath/text-html-elements.html"] = 11,
         ["domxpath/xpath-shadow-dom.html"] = 2,
         ["domxpath/xpathevaluatorbase-creatensresolver.html"] = 4,
+        ["webidl/ecmascript-binding/global-immutable-prototype.any.html"] = 2,
+        ["webidl/ecmascript-binding/window-named-properties-object.html"] = 13,
         ["webidl/ecmascript-binding/legacy-platform-object/DefineOwnProperty.html"] = 4,
         ["webidl/ecmascript-binding/legacy-platform-object/GetOwnProperty.html"] = 3,
         ["webidl/ecmascript-binding/legacy-platform-object/OwnPropertyKeys.html"] = 5,
@@ -1440,6 +1462,17 @@ internal static class WptBrowserExclusions
         new("css/geometry/structured-serialization.html", "* clone:*", WptDivergence.NeedsTriage),
     ];
 
+    // ---------------------------------------------------------------- webidl: the frames of a window on its named properties object
+    private static readonly WptExclusion[] _webIdlTheFramesOfAWindowOnItsNamedPropertiesObject =
+    [
+        // HTML has window[0] on the WindowProxy: https://html.spec.whatwg.org/multipage/nav-history-apis.html#windowproxy-getownproperty.
+        // There is none here, so the named properties object answers the frame at an index. A read through the window
+        // cannot tell. These tests read the object itself, where the names decide alone.
+        new("webidl/ecmascript-binding/window-named-properties-object.html", "[[GetOwnProperty]] (named property visibility algorithm)", WptDivergence.NeedsTriage),
+        new("webidl/ecmascript-binding/window-named-properties-object.html", "[[Get]] (named property visibility algorithm)", WptDivergence.NeedsTriage),
+        new("webidl/ecmascript-binding/window-named-properties-object.html", "[[Set]] (direct)", WptDivergence.NeedsTriage),
+    ];
+
     /// <summary>The causes this corpus found, each one the exclusions that are it.</summary>
     /// <remarks>
     /// A cause was a comment until it became a value a run could count. Its unique name is the hidden key
@@ -1469,6 +1502,7 @@ internal static class WptBrowserExclusions
         new("domparsing: parsererror is not the document element", _domParsingParserErrorIsNotTheDocumentElement),
         new("domparsing: DOMParser, XMLSerializer and fragment parsing", _domParsingDomParserXmlSerializerAndFragmentParsing),
         new("css/geometry: calc() transforms, DOMRectList and structured clone", _cssGeometryCalcTransformsDomRectListAndStructuredClone),
+        new("webidl: the frames of a window on its named properties object", _webIdlTheFramesOfAWindowOnItsNamedPropertiesObject),
     ];
 
     /// <summary>

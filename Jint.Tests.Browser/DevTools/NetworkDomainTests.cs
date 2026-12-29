@@ -351,11 +351,11 @@ public class NetworkDomainTests
     public async Task OverlappingBodiesShareTheBudgetWithoutTruncatingPageResponses()
     {
         using var server = new LoopbackServer();
-        var releaseFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var releaseSecond = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = new ResponseHold();
+        var second = new ResponseHold();
         server.MapHtml("/page", "<body>ready</body>");
-        server.Map("/first.txt", _ => GatedBody("aaaaaaaaaa", releaseFirst.Task));
-        server.Map("/second.txt", _ => GatedBody("bbbbbbbbbb", releaseSecond.Task));
+        server.Map("/first.txt", _ => LoopbackResponse.Text("aaaaaaaaaa").HeldBy(first, sent: 8));
+        server.Map("/second.txt", _ => LoopbackResponse.Text("bbbbbbbbbb").HeldBy(second, sent: 8));
 
         await using var fixture = await NetworkFixture.OpenAsync(server, new BrowserOptions { MaxCapturedResponseBytes = 10 });
         await fixture.NavigateAsync("/page");
@@ -366,7 +366,7 @@ public class NetworkDomainTests
             await fixture.Page.EvaluateAsync("globalThis.secondBody = null; fetch('/second.txt').then(r => r.text()).then(t => secondBody = t); void 0");
             await fixture.WaitForDataAsync("/second.txt", 8);
 
-            releaseFirst.SetResult();
+            first.Release();
             await fixture.Page.WaitForAsync("firstBody !== null", TimeSpan.FromSeconds(30));
             (await fixture.Page.EvaluateAsync<string>("firstBody")).Should().Be("aaaaaaaaaa");
 
@@ -377,7 +377,7 @@ public class NetworkDomainTests
             error.GetProperty("code").GetInt32().Should().Be(-32000);
             error.GetProperty("message").GetString().Should().Be("No data found for resource with given identifier");
 
-            releaseSecond.SetResult();
+            second.Release();
             await fixture.Page.WaitForAsync("secondBody !== null", TimeSpan.FromSeconds(30));
             (await fixture.Page.EvaluateAsync<string>("secondBody")).Should().Be("bbbbbbbbbb");
             var body = await fixture.BodyAsync("/second.txt");
@@ -385,23 +385,9 @@ public class NetworkDomainTests
         }
         finally
         {
-            releaseFirst.TrySetResult();
-            releaseSecond.TrySetResult();
+            first.Release();
+            second.Release();
         }
-
-        static LoopbackResponse GatedBody(string text, Task release)
-            => new LoopbackResponse
-            {
-                Body = text,
-                WriteBodyAsync = async (stream, cancellationToken) =>
-                {
-                    var bytes = System.Text.Encoding.UTF8.GetBytes(text);
-                    await stream.WriteAsync(bytes.AsMemory(0, 8), cancellationToken);
-                    await stream.FlushAsync(cancellationToken);
-                    await release.WaitAsync(cancellationToken);
-                    await stream.WriteAsync(bytes.AsMemory(8), cancellationToken);
-                },
-            }.With("Content-Type", "text/plain; charset=utf-8");
     }
 
     [Test]

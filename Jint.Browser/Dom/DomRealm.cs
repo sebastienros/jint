@@ -343,10 +343,8 @@ internal sealed class DomRealm
             AssociateContext(context);
         }
         RecordNodeCreationRealm(document, this);
-        if (!associated)
-        {
-            RecordSubtree(document);
-        }
+        // The document belongs to this realm from here on, so the realm names it before the walk below: a limit can stop
+        // the walk, and a node that it did not reach has the realm of its document.
         if (associatedGlobal)
         {
             if (Document is null)
@@ -354,6 +352,10 @@ internal sealed class DomRealm
                 CreationUrl = DomDocumentState.Of(document).Url;
             }
             Document = document;
+        }
+        if (!associated)
+        {
+            RecordSubtree(document);
         }
     }
 
@@ -606,8 +608,15 @@ internal sealed class DomRealm
             return;
         }
 
-        _pristineLengthGetters[definition.Index] = prototype.GetOwnProperty("length").Get as ObjectInstance;
+        _pristineLengthGetters[definition.Index] = LengthGetterOf(prototype);
     }
+
+    /// <summary>
+    /// The <c>length</c> getter that <paramref name="prototype"/> has now, or <see langword="null"/>. Asked when the
+    /// prototype has just been created, because a page can replace it afterwards.
+    /// </summary>
+    internal static ObjectInstance? LengthGetterOf(ObjectInstance prototype)
+        => prototype.GetOwnProperty("length").Get as ObjectInstance;
 
     /// <summary>
     /// The <c>length</c> getter <paramref name="definition"/>'s prototype was created with in this engine, or

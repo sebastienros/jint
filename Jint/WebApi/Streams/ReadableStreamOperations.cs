@@ -143,12 +143,26 @@ internal static class ReadableStreamOperations
             }
         }
 
-        var sourceCancelPromise = stream.Controller.CancelSteps(reason);
-
         // "Return the result of reacting to sourceCancelPromise with a fulfillment step that returns
         // undefined" — the underlying source's own fulfillment value is deliberately discarded, so
         // `await stream.cancel()` is always undefined.
-        return StreamPromises.TransformPromiseWith(engine, realm, sourceCancelPromise, static _ => JsValue.Undefined, onRejected: null);
+        var result = StreamPromises.NewPromise(engine, realm);
+        stream.InFlightCancel = result;
+        stream.WaitUpon(
+            (stream.Controller, reason),
+            static x => x.Controller.CancelSteps(x.reason),
+            _ =>
+            {
+                stream.InFlightCancel = null;
+                result.Resolve(JsValue.Undefined);
+            },
+            error =>
+            {
+                stream.InFlightCancel = null;
+                result.Reject(error);
+            });
+
+        return StreamPromises.PromiseOf(result);
     }
 
     /// <summary>

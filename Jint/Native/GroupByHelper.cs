@@ -16,13 +16,13 @@ internal static class GroupByHelper
         var callable = callbackfn.GetCallable(realm);
         var groups = new Dictionary<JsValue, JsArray>(SameValueZeroComparer.Instance);
         var iteratorRecord = items.GetIterator(realm);
-        new GroupByProtocol(engine, groups, iteratorRecord, callable, mapMode).Execute();
+        new GroupByProtocol(engine, realm, groups, iteratorRecord, callable, mapMode).Execute();
         return groups;
     }
 
     private sealed class GroupByProtocol : IteratorProtocol
     {
-        private readonly Engine _engine;
+        private readonly Realm _realm;
         private readonly Dictionary<JsValue, JsArray> _result;
         private readonly bool _mapMode;
         private ulong _k;
@@ -30,12 +30,13 @@ internal static class GroupByHelper
 
         public GroupByProtocol(
             Engine engine,
+            Realm realm,
             Dictionary<JsValue, JsArray> result,
-            IteratorInstance iterator,
+            IteratorRecord iterator,
             ICallable callable,
             bool mapMode) : base(engine, iterator, 0)
         {
-            _engine = engine;
+            _realm = realm;
             _result = result;
             _mapMode = mapMode;
             _invoker = CallbackInvoker.Create(engine, callable, 2);
@@ -45,7 +46,7 @@ internal static class GroupByHelper
         {
             if (_k >= ArrayOperations.MaxArrayLength)
             {
-                Throw.TypeError(_engine.Realm);
+                Throw.TypeError(_realm);
             }
 
             var value = _invoker.Call(JsValue.Undefined, currentValue, _k);
@@ -61,7 +62,7 @@ internal static class GroupByHelper
 
             if (!_result.TryGetValue(key, out var list))
             {
-                _result[key] = list = new JsArray(_engine);
+                _result[key] = list = new JsArray(_realm.Intrinsics.Array);
             }
 
             list.Push(currentValue);

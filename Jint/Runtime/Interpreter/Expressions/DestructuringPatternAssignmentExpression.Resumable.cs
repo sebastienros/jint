@@ -3,6 +3,7 @@ using Jint.Native;
 using Jint.Native.Array;
 using Jint.Native.Iterator;
 using Jint.Native.Object;
+using Jint.Runtime.Interpreter.Statements;
 using Environment = Jint.Runtime.Environments.Environment;
 
 namespace Jint.Runtime.Interpreter.Expressions;
@@ -132,12 +133,10 @@ internal sealed partial class DestructuringPatternAssignmentExpression
         JsValue? pendingValue = null;
         var pendingValueIsFinal = false;
         Reference? pendingTarget = null;
-        var resumed = false;
 
-        if (suspendable is { IsResuming: true } && suspendable.Data.TryGet(pattern, out DestructuringSuspendData? data))
+        if (suspendable is { IsResuming: true } && suspendable.Data.TryTake(pattern, out DestructuringSuspendData? data))
         {
-            resumed = true;
-            iterator = data!.Iterator!;
+            iterator = data.Iterator!;
             done = data.Done;
             i = data.Index;
             pendingValue = data.PendingValue;
@@ -149,12 +148,12 @@ internal sealed partial class DestructuringPatternAssignmentExpression
             // The conversion is only for the TypeError a null or undefined value raises, as in the fast lane;
             // GetIterator is over the value itself.
             TypeConverter.ToObject(engine.Realm, argument);
-            iterator = argument.GetIterator(engine.Realm);
+            iterator = argument.GetIterator(engine.Realm).Iterator;
         }
 
         // "If iteratorRecord.[[Done]] is false, return ? IteratorClose(iteratorRecord, result)": a normal completion
         // and an abrupt one both close the iterator, a suspension does not, since the pattern is not over.
-        Exception? leaving = null;
+        var completionType = CompletionType.Normal;
         var close = true;
         try
         {
@@ -275,13 +274,11 @@ internal sealed partial class DestructuringPatternAssignmentExpression
                 pendingTarget = null;
             }
 
-            // Inside the try, so that the entry is gone even if closing the iterator throws.
-            if (resumed)
-            {
-                suspendable!.Data.Clear(pattern);
-            }
+            // The filter may have seen an exception that never left the pattern: a host's own finally can put an error
+            // in its place that a function called here catches.
+            completionType = CompletionType.Normal;
         }
-        catch (Exception exception) when (LeavingOnException(suspendable, pattern, resumed, exception, out leaving))
+        catch (Exception exception) when (JintForInForOfStatement.LeavingOnException(exception, out completionType))
         {
             // Unreachable: the filter always declines.
             throw;
@@ -290,7 +287,7 @@ internal sealed partial class DestructuringPatternAssignmentExpression
         {
             if (close && !done)
             {
-                iterator.CloseAfter(CompletionType.Normal, leaving);
+                iterator.Close(completionType);
             }
         }
 
@@ -315,12 +312,10 @@ internal sealed partial class DestructuringPatternAssignmentExpression
         JsValue? pendingValue = null;
         var pendingValueIsFinal = false;
         Reference? pendingTarget = null;
-        var resumed = false;
 
-        if (suspendable is { IsResuming: true } && suspendable.Data.TryGet(pattern, out DestructuringSuspendData? data))
+        if (suspendable is { IsResuming: true } && suspendable.Data.TryTake(pattern, out DestructuringSuspendData? data))
         {
-            resumed = true;
-            source = data!.Source!;
+            source = data.Source!;
             processedProperties = data.ProcessedProperties;
             i = data.Index;
             pendingKey = data.PendingKey;
@@ -336,143 +331,130 @@ internal sealed partial class DestructuringPatternAssignmentExpression
             source = TypeConverter.ToObject(engine.Realm, argument);
         }
 
-        try
+        for (; i < properties.Count; i++)
         {
-            for (; i < properties.Count; i++)
+            if (properties[i] is AssignmentProperty p)
             {
-                if (properties[i] is AssignmentProperty p)
+                var identifier = p.Key as Identifier;
+                JsValue sourceKey;
+                if (pendingKey is not null)
                 {
-                    var identifier = p.Key as Identifier;
-                    JsValue sourceKey;
-                    if (pendingKey is not null)
+                    sourceKey = pendingKey;
+                }
+                else if (identifier is null || p.Computed)
+                {
+                    var keyValue = engine.GetOrBuildPropertyKeyExpression(p.Key).GetValue(context);
+                    if (context.IsSuspended())
                     {
-                        sourceKey = pendingKey;
+                        return Suspended(suspendable!, pattern, argument, iterator: null, done: false, source, processedProperties, i, key: null, value: null, valueIsFinal: false, target: null);
                     }
-                    else if (identifier is null || p.Computed)
-                    {
-                        var keyValue = engine.GetOrBuildPropertyKeyExpression(p.Key).GetValue(context);
-                        if (context.IsSuspended())
-                        {
-                            return Suspended(suspendable!, pattern, argument, iterator: null, done: false, source, processedProperties, i, key: null, value: null, valueIsFinal: false, target: null);
-                        }
 
-                        sourceKey = TypeConverter.ToPropertyKey(keyValue);
+                    sourceKey = TypeConverter.ToPropertyKey(keyValue);
+                }
+                else
+                {
+                    sourceKey = identifier.Name;
+                }
+
+                processedProperties?.Add(sourceKey);
+
+                if (p.Value is AssignmentPattern assignmentPattern)
+                {
+                    // KeyedDestructuringAssignmentEvaluation / KeyedBindingInitialization: the target is
+                    // resolved before the property is read, and the initializer runs after the read.
+                    var reference = pendingTarget ?? EvaluateTarget(context, assignmentPattern.Left, environment);
+                    if (reference is null && context.IsSuspended())
+                    {
+                        return Suspended(suspendable!, pattern, argument, iterator: null, done: false, source, processedProperties, i, sourceKey, value: null, valueIsFinal: false, target: null);
+                    }
+
+                    JsValue value;
+                    if (pendingValueIsFinal)
+                    {
+                        // The initializer had already run; the nested pattern on the left is what suspended.
+                        value = pendingValue!;
                     }
                     else
                     {
-                        sourceKey = identifier.Name;
-                    }
-
-                    processedProperties?.Add(sourceKey);
-
-                    if (p.Value is AssignmentPattern assignmentPattern)
-                    {
-                        // KeyedDestructuringAssignmentEvaluation / KeyedBindingInitialization: the target is
-                        // resolved before the property is read, and the initializer runs after the read.
-                        var reference = pendingTarget ?? EvaluateTarget(context, assignmentPattern.Left, environment);
-                        if (reference is null && context.IsSuspended())
+                        value = pendingValue ?? source.Get(sourceKey);
+                        if (value.IsUndefined())
                         {
-                            return Suspended(suspendable!, pattern, argument, iterator: null, done: false, source, processedProperties, i, sourceKey, value: null, valueIsFinal: false, target: null);
-                        }
-
-                        JsValue value;
-                        if (pendingValueIsFinal)
-                        {
-                            // The initializer had already run; the nested pattern on the left is what suspended.
-                            value = pendingValue!;
-                        }
-                        else
-                        {
-                            value = pendingValue ?? source.Get(sourceKey);
-                            if (value.IsUndefined())
-                            {
-                                value = EvaluateInitializer(context, assignmentPattern, p, engine.GetOrBuildPropertyKeyExpression(assignmentPattern.Right));
-                                if (context.IsSuspended())
-                                {
-                                    return Suspended(suspendable!, pattern, argument, iterator: null, done: false, source, processedProperties, i, sourceKey, JsValue.Undefined, valueIsFinal: false, reference);
-                                }
-                            }
-                        }
-
-                        if (reference is not null)
-                        {
-                            AssignToReference(engine, reference, value, environment, checkReference);
-                        }
-                        else
-                        {
-                            ProcessResumablePattern(context, (DestructuringPattern) assignmentPattern.Left, value, environment);
+                            value = EvaluateInitializer(context, assignmentPattern, p, engine.GetOrBuildPropertyKeyExpression(assignmentPattern.Right));
                             if (context.IsSuspended())
                             {
-                                return Suspended(suspendable!, pattern, argument, iterator: null, done: false, source, processedProperties, i, sourceKey, value, valueIsFinal: true, target: null);
+                                return Suspended(suspendable!, pattern, argument, iterator: null, done: false, source, processedProperties, i, sourceKey, JsValue.Undefined, valueIsFinal: false, reference);
                             }
                         }
                     }
-                    else if (p.Value is DestructuringPattern nestedPattern)
+
+                    if (reference is not null)
                     {
-                        var value = pendingValue ?? source.Get(sourceKey);
-                        ProcessResumablePattern(context, nestedPattern, value, environment);
+                        AssignToReference(engine, reference, value, environment, checkReference);
+                    }
+                    else
+                    {
+                        ProcessResumablePattern(context, (DestructuringPattern) assignmentPattern.Left, value, environment);
                         if (context.IsSuspended())
                         {
                             return Suspended(suspendable!, pattern, argument, iterator: null, done: false, source, processedProperties, i, sourceKey, value, valueIsFinal: true, target: null);
                         }
                     }
-                    else
+                }
+                else if (p.Value is DestructuringPattern nestedPattern)
+                {
+                    var value = pendingValue ?? source.Get(sourceKey);
+                    ProcessResumablePattern(context, nestedPattern, value, environment);
+                    if (context.IsSuspended())
                     {
-                        var reference = EvaluateTarget(context, p.Value, environment);
-                        if (reference is null)
-                        {
-                            return Suspended(suspendable!, pattern, argument, iterator: null, done: false, source, processedProperties, i, sourceKey, value: null, valueIsFinal: false, target: null);
-                        }
-
-                        var value = source.Get(sourceKey);
-                        AssignToReference(engine, reference, value, environment, checkReference);
+                        return Suspended(suspendable!, pattern, argument, iterator: null, done: false, source, processedProperties, i, sourceKey, value, valueIsFinal: true, target: null);
                     }
                 }
                 else
                 {
-                    var restElement = (RestElement) properties[i];
-                    if (restElement.Argument is DestructuringPattern restPattern)
+                    var reference = EvaluateTarget(context, p.Value, environment);
+                    if (reference is null)
                     {
-                        ProcessResumablePattern(context, restPattern, argument, environment);
-                        if (context.IsSuspended())
-                        {
-                            return Suspended(suspendable!, pattern, argument, iterator: null, done: false, source, processedProperties, i, key: null, value: null, valueIsFinal: false, target: null);
-                        }
+                        return Suspended(suspendable!, pattern, argument, iterator: null, done: false, source, processedProperties, i, sourceKey, value: null, valueIsFinal: false, target: null);
                     }
-                    else if (restElement.Argument is Identifier or MemberExpression)
-                    {
-                        var reference = EvaluateTarget(context, restElement.Argument, environment);
-                        if (reference is null)
-                        {
-                            return Suspended(suspendable!, pattern, argument, iterator: null, done: false, source, processedProperties, i, key: null, value: null, valueIsFinal: false, target: null);
-                        }
 
-                        var rest = engine.Realm.Intrinsics.Object.ConstructShapeBuilding();
-                        source.CopyDataProperties(rest, processedProperties);
-                        AssignToReference(engine, reference, rest, environment, checkReference);
-                    }
-                    else
+                    var value = source.Get(sourceKey);
+                    AssignToReference(engine, reference, value, environment, checkReference);
+                }
+            }
+            else
+            {
+                var restElement = (RestElement) properties[i];
+                if (restElement.Argument is DestructuringPattern restPattern)
+                {
+                    ProcessResumablePattern(context, restPattern, argument, environment);
+                    if (context.IsSuspended())
                     {
-                        Throw.ArgumentException("cannot handle parameter type " + restElement.Argument);
+                        return Suspended(suspendable!, pattern, argument, iterator: null, done: false, source, processedProperties, i, key: null, value: null, valueIsFinal: false, target: null);
                     }
                 }
+                else if (restElement.Argument is Identifier or MemberExpression)
+                {
+                    var reference = EvaluateTarget(context, restElement.Argument, environment);
+                    if (reference is null)
+                    {
+                        return Suspended(suspendable!, pattern, argument, iterator: null, done: false, source, processedProperties, i, key: null, value: null, valueIsFinal: false, target: null);
+                    }
 
-                // Only the property the resume started at had anything parked for it.
-                pendingKey = null;
-                pendingValue = null;
-                pendingValueIsFinal = false;
-                pendingTarget = null;
+                    var rest = engine.Realm.Intrinsics.Object.ConstructShapeBuilding();
+                    source.CopyDataProperties(rest, processedProperties);
+                    AssignToReference(engine, reference, rest, environment, checkReference);
+                }
+                else
+                {
+                    Throw.ArgumentException("cannot handle parameter type " + restElement.Argument);
+                }
             }
 
-            if (resumed)
-            {
-                suspendable!.Data.Clear(pattern);
-            }
-        }
-        catch (Exception exception) when (LeavingOnException(suspendable, pattern, resumed, exception, out _))
-        {
-            // Unreachable: the filter always declines.
-            throw;
+            // Only the property the resume started at had anything parked for it.
+            pendingKey = null;
+            pendingValue = null;
+            pendingValueIsFinal = false;
+            pendingTarget = null;
         }
 
         return JsValue.Undefined;
@@ -512,7 +494,8 @@ internal sealed partial class DestructuringPatternAssignmentExpression
     /// <summary>
     /// AssignmentRestElement / BindingRestElement: "Repeat, while iteratorRecord.[[Done]] is false". An iterator a
     /// preceding element already drove to done contributes nothing and is not stepped at all. A built-in iterator's
-    /// steps cross no statement boundary, so the loop checks the constraints itself, as IteratorProtocol.Execute does.
+    /// steps cross no statement boundary, so the loop checks the constraints itself, as IteratorProtocol.Execute does;
+    /// the pattern's <c>finally</c> closes the iterator if one throws.
     /// </summary>
     private static JsArray CollectRest(Engine engine, IteratorInstance iterator, ref bool done)
     {
@@ -526,19 +509,10 @@ internal sealed partial class DestructuringPatternAssignmentExpression
                 engine.Constraints.Check();
             }
 
-            JsValue? value;
-            try
+            var value = StepValue(iterator, ref done);
+            if (done)
             {
-                if (!iterator.TryStepValue(out value))
-                {
-                    done = true;
-                    break;
-                }
-            }
-            catch
-            {
-                done = true;
-                throw;
+                break;
             }
 
             array.SetIndexValue(index++, value, updateLength: false);
@@ -579,28 +553,5 @@ internal sealed partial class DestructuringPatternAssignmentExpression
         data.PendingValueIsFinal = valueIsFinal;
         data.PendingTarget = target;
         return JsValue.Undefined;
-    }
-
-    /// <summary>
-    /// Exception filter for the resumable lane. An exception that leaves the pattern ends it, so the entry a resume
-    /// read is removed; and the iterator is closed with the exception (<see cref="IteratorInstance.Close(Exception)"/>),
-    /// which may be the <see cref="GeneratorReturnException"/> a <c>yield</c> inside the pattern raised for a
-    /// <c>return()</c>. Declining, as
-    /// <c>JintForInForOfStatement.LeavingOnException</c> does, keeps the frame out of the second pass.
-    /// </summary>
-    private static bool LeavingOnException(
-        ISuspendable? suspendable,
-        DestructuringPattern pattern,
-        bool resumed,
-        Exception exception,
-        out Exception leaving)
-    {
-        leaving = exception;
-        if (resumed)
-        {
-            suspendable!.Data.Clear(pattern);
-        }
-
-        return false;
     }
 }

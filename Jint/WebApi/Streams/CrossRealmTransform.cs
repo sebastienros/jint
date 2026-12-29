@@ -44,8 +44,23 @@ namespace Jint.WebApi.Streams;
 /// channel without telling anybody, so <c>PackAndPostMessage</c> cannot fail that way and the standard's
 /// writable side would go on draining its source into a channel whose far end has been ended — by a message
 /// that was serialized and never delivered, by a <c>close()</c>, or by a <c>RestoreGlobalSnapshot</c> on the
-/// receiving engine — and then report that it closed. The write, close and pull algorithms therefore ask
-/// <see cref="TryEndLostChannel"/> first and end their stream when it answers yes.
+/// receiving engine — and then report that it closed. The port therefore tells the stream when the other end is gone
+/// (<see cref="JsMessagePort.ChannelLostHandler"/>), and the write, close and pull algorithms ask
+/// <see cref="TryEndLostChannel"/> first, because that notice is a task and they can run before it. Chunks that have arrived
+/// stay readable, as after a close, and the stream is errored when the last one is taken.
+/// </para>
+/// <para>
+/// The notice also reaches a readable side whose other end failed with an error that could not be sent
+/// (<see cref="CrossRealmTransformSendError"/>). The standard has no step for that end, so a read there would wait for ever.
+/// </para>
+/// <para>
+/// A stream that a read or a write waits for is kept by its engine until that is settled, and its port keeps the one at the
+/// other end (<see cref="JsStream"/>). Any other stream can be collected, with both ports, once nothing in either engine refers
+/// to it. Nobody is told then, not even somebody who waits for <c>closed</c>.
+/// </para>
+/// <para>
+/// The notice carries nothing: closing a side only queues a job on the engine of the other end, as a message does, and
+/// that job finds the side closed and creates the error in its own realm. So the two engines may be on two threads.
 /// </para>
 /// <para>
 /// When the engine of the stream itself ends its evaluation cycle, its port is closed and the stream is errored
@@ -104,6 +119,9 @@ internal static class CrossRealmTransform
             if (type.Equals(_chunkType))
             {
                 ReadableStreamDefaultControllerOperations.Enqueue(controller, value);
+
+                // Nobody waits any more when that was the chunk for the last read.
+                stream.UpdateEntry();
                 return;
             }
 
@@ -121,6 +139,22 @@ internal static class CrossRealmTransform
             }
         };
 
+        port.ChannelLostHandler = () =>
+        {
+            if (!controller.Queue.IsEmpty)
+            {
+                // Erroring would throw away what has arrived. With a high water mark of 0 nothing would pull once the last
+                // chunk is taken, so the mark is raised: that pull finds the channel lost.
+                controller.StrategyHighWaterMark = 1;
+                return;
+            }
+
+            if (TryEndLostChannel(stream, port, out var lost))
+            {
+                ReadableStreamDefaultControllerOperations.Error(controller, lost);
+            }
+        };
+
         // "Enable port's port message queue" — which is what makes whatever the transfer brought with it, and
         // whatever the sender has posted since, reach the handler above.
         port.Start();
@@ -132,11 +166,11 @@ internal static class CrossRealmTransform
             pullAlgorithm: () =>
             {
                 // Jint's addition; see the class remarks. A source that can never send again is a stream that
-                // will never produce another chunk, so it is errored rather than left readable forever.
+                // will never produce another chunk, so it is errored rather than left readable forever. A failed pull
+                // does that one step later, when whoever has just taken the last chunk, such as a tee, has passed it on.
                 if (TryEndLostChannel(stream, port, out var lost))
                 {
-                    ReadableStreamDefaultControllerOperations.Error(controller, lost);
-                    return StreamPromises.ResolvedWithUndefined(engine, realm);
+                    return StreamPromises.RejectedWith(engine, realm, lost, handled: true);
                 }
 
                 // "Perform ! PackAndPostMessage(port, "pull", undefined)": undefined always serializes, so the
@@ -146,7 +180,7 @@ internal static class CrossRealmTransform
             },
             cancelAlgorithm: reason =>
             {
-                var failure = PackAndPostMessageHandlingError(port, _errorType, reason);
+                var failure = PackAndPostMessageHandlingError(stream, port, _errorType, reason);
                 Disentangle(stream, port);
 
                 return failure is null
@@ -211,6 +245,23 @@ internal static class CrossRealmTransform
             }
         };
 
+        port.ChannelLostHandler = () =>
+        {
+            if (!TryEndLostChannel(stream, port, out var lost))
+            {
+                return;
+            }
+
+            WritableStreamDefaultControllerOperations.ErrorIfNeeded(controller, lost);
+
+            // A write that waits for the next pull fails: its chunk goes nowhere.
+            if (backpressure is { } pending)
+            {
+                backpressure = null;
+                StreamPromises.RejectHandled(pending, lost);
+            }
+        };
+
         port.Start();
 
         WritableStreamDefaultControllerOperations.SetUp(
@@ -224,11 +275,7 @@ internal static class CrossRealmTransform
                 // end can no longer send.
                 if (TryEndLostChannel(stream, port, out var lost))
                 {
-                    WritableStreamDefaultControllerOperations.ErrorIfNeeded(controller, lost);
-
-                    // Resolved rather than rejected: the stream is erroring already, and the in-flight write
-                    // request has to finish before WritableStreamFinishErroring may run.
-                    return StreamPromises.ResolvedWithUndefined(engine, realm);
+                    return StreamPromises.RejectedWith(engine, realm, lost);
                 }
 
                 // Step 1, "if backpressurePromise is undefined, set it to a promise resolved with undefined",
@@ -248,7 +295,7 @@ internal static class CrossRealmTransform
                         // A fresh one before the post, so the next chunk waits for the next pull.
                         backpressure = StreamPromises.NewPromise(engine, realm);
 
-                        var failure = PackAndPostMessageHandlingError(port, _chunkType, chunk);
+                        var failure = PackAndPostMessageHandlingError(stream, port, _chunkType, chunk);
                         if (failure is null)
                         {
                             return JsValue.Undefined;
@@ -276,7 +323,7 @@ internal static class CrossRealmTransform
             },
             abortAlgorithm: reason =>
             {
-                var failure = PackAndPostMessageHandlingError(port, _errorType, reason);
+                var failure = PackAndPostMessageHandlingError(stream, port, _errorType, reason);
                 Disentangle(stream, port);
 
                 return failure is null
@@ -314,11 +361,22 @@ internal static class CrossRealmTransform
     /// The value the post threw, or <see langword="null"/> when it did not — the completion record the
     /// standard returns, in the one shape a caller here ever inspects.
     /// </returns>
-    private static JsValue? PackAndPostMessageHandlingError(JsMessagePort port, JsString type, JsValue value)
+    private static JsValue? PackAndPostMessageHandlingError(JsStream stream, JsMessagePort port, JsString type, JsValue value)
     {
         try
         {
-            PackAndPostMessage(port, type, value);
+            // The clone reads properties, and a getter is script. When that is interrupted, nobody disentangles the port.
+            StreamPromises.Perform(
+                stream.Engine,
+                stream.Realm,
+                (stream, port, type, value),
+                static x => PackAndPostMessage(x.port, x.type, x.value),
+                static (x, error) =>
+                {
+                    CrossRealmTransformSendError(x.port, error);
+                    Disentangle(x.stream, x.port);
+                },
+                stream);
             return null;
         }
         catch (Exception e) when (ThrowCompletion.Is(e))
@@ -343,7 +401,7 @@ internal static class CrossRealmTransform
         catch (Exception e) when (ThrowCompletion.Is(e))
         {
             // Discarded, as the note says. An error value that cannot itself be cloned — a DOMException can
-            // always be — leaves the far side to notice through the channel going quiet.
+            // always be — leaves the far side to learn only that the channel is lost.
         }
     }
 
@@ -362,9 +420,10 @@ internal static class CrossRealmTransform
     /// for that. Jint's, not the standard's; see the class remarks.
     /// </summary>
     /// <remarks>
-    /// It can only answer yes where the standard leaves the outcome undefined: every orderly shutdown sends <c>close</c> or
-    /// <c>error</c> <i>before</i> disentangling, and that message is still on the queue that
-    /// <see cref="JsMessagePort.IsChannelExhausted"/> consults.
+    /// It can only answer yes where the standard leaves a stream that never ends: every orderly shutdown sends <c>close</c>
+    /// or <c>error</c> <i>before</i> disentangling, and that message is still on the queue that
+    /// <see cref="JsMessagePort.IsChannelExhausted"/> consults. The exception is an <c>error</c> that could not be cloned,
+    /// see <see cref="CrossRealmTransformSendError"/>.
     /// </remarks>
     private static bool TryEndLostChannel(JsStream stream, JsMessagePort port, [NotNullWhen(true)] out JsValue? error)
     {

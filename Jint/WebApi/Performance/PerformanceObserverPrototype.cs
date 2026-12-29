@@ -252,13 +252,12 @@ internal sealed partial class PerformanceObserverPrototype : Prototype
                 names.Add(TypeConverter.ToString(element));
             }
         }
-        catch (Exception e)
+        finally
         {
             // Closed only when a conversion throws, as the other sequence conversions here do. An iterator that ran out
             // is not closed, which a script's `return` on %ArrayIteratorPrototype% would otherwise see
             // (sebastienros/jint#4406); a step that threw left the record done.
-            iterator.CloseIfNotDone(e);
-            throw;
+            iterator.CloseIfNotDone(CompletionType.Throw);
         }
 
         return names.ToArray();

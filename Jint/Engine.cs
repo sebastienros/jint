@@ -726,11 +726,7 @@ public sealed partial class Engine : IDisposable
         // finish - so closing while still holding the thread would wedge the two against each other. Every
         // other caller of ResumeHostCall reaches it from a suspension that already released the thread; this
         // one has to do it here, which is the whole difference between a window and a suspension.
-        var depth = _ownerDepth;
-        _ownerDepth = 0;
-        _ownerToken = null;
-        Volatile.Write(ref _ownerThreadId, 0);
-        Volatile.Read(ref _ownershipReleased)?.Set();
+        var depth = YieldThreadToCallbacks();
 
         // The window suspends no memory segment of its own - it never yields the thread - so it hands back
         // the state it was opened with, which leaves that accounting exactly as it found it.
@@ -799,7 +795,6 @@ public sealed partial class Engine : IDisposable
             Throw.InvalidOperationException(ConcurrentUseMessage);
         }
 
-        var depth = _ownerDepth;
         var previousReentryThreadId = Volatile.Read(ref _hostReentryThreadId);
         var previousTransferredMemoryState = Volatile.Read(ref _transferredMemoryState);
         MemoryLimitConstraint.OperationState? memoryState = null;
@@ -808,11 +803,7 @@ public sealed partial class Engine : IDisposable
             out memoryState,
             out memorySegment) == true;
         Volatile.Write(ref _transferredMemoryState, memoryState);
-        Volatile.Write(ref _hostReentryThreadId, System.Environment.CurrentManagedThreadId);
-        _ownerDepth = 0;
-        _ownerToken = null;
-        Volatile.Write(ref _ownerThreadId, 0);
-        Volatile.Read(ref _ownershipReleased)?.Set();
+        var depth = YieldThreadToCallbacks();
         return new HostCallSuspension(
             this,
             owner,
@@ -823,6 +814,22 @@ public sealed partial class Engine : IDisposable
             hasMemorySegment,
             memorySegment,
             previousTransferredMemoryState);
+    }
+
+    /// <summary>
+    /// Lets callbacks take their turns, and says that they do so inside the call of this thread, which goes on afterwards
+    /// (<see cref="_hostReentryThreadId"/>).
+    /// </summary>
+    /// <returns>The depth that this thread had.</returns>
+    private int YieldThreadToCallbacks()
+    {
+        var depth = _ownerDepth;
+        Volatile.Write(ref _hostReentryThreadId, System.Environment.CurrentManagedThreadId);
+        _ownerDepth = 0;
+        _ownerToken = null;
+        Volatile.Write(ref _ownerThreadId, 0);
+        Volatile.Read(ref _ownershipReleased)?.Set();
+        return depth;
     }
 
     /// <summary>
@@ -1131,6 +1138,13 @@ public sealed partial class Engine : IDisposable
         if (--_ownerDepth == 0)
         {
             _ownerToken = null;
+            if (_hostReentryThreadId == 0)
+            {
+                // Otherwise this is a callback inside a call that goes on (YieldThreadToCallbacks).
+                _exceptionLeftToHost = null;
+                EndInterruptions(since: 0);
+            }
+
             Volatile.Write(ref _ownerThreadId, 0);
             Volatile.Read(ref _ownershipReleased)?.Set();
         }
@@ -1551,14 +1565,11 @@ public sealed partial class Engine : IDisposable
             }
         }
 
-        if (realm.GlobalEnv._declarativeRecord._dictionary is { } lexicalBindings)
+        for (var segment = realm.GlobalEnv._declarativeRecord.LastSegment; segment is not null; segment = segment.Previous)
         {
-            foreach (var pair in lexicalBindings)
+            foreach (var binding in segment._slots!)
             {
-                if (pair.Value.HasReferenceValue)
-                {
-                    DiscardFunctionBody(pair.Value.Value);
-                }
+                DiscardFunctionBody(binding.PeekValue);
             }
         }
 
@@ -2389,16 +2400,13 @@ public sealed partial class Engine : IDisposable
     internal readonly bool _hasMaxArraySize;
 
     /// <summary>
-    /// The block-level function declarations of the sloppy direct or indirect eval whose body is
-    /// currently running - the Annex B B.3.2 candidates its EvalDeclarationInstantiation considered.
-    /// Null outside an eval body and for a strict one. Set and restored by
-    /// <see cref="Jint.Native.Function.EvalFunction"/>; read by
-    /// <c>JintFunctionDeclarationStatement</c>, which has no other route back to the eval's static
-    /// analysis. Function code answers the same question from its own
-    /// <c>JintFunctionDefinition.State</c> instead, and script/global-eval code from the global
-    /// environment, so this covers only the eval-inside-a-function case.
+    /// The block-level functions of the running script or eval code which are copied to a variable when they are
+    /// evaluated. <see cref="GlobalDeclarationInstantiation"/> and <see cref="EvalDeclarationInstantiation"/> decide
+    /// that once, before the code runs, and <c>JintFunctionDeclarationStatement</c> only asks: what the code has done
+    /// to the variable in the meantime, such as deleting it, does not count. Whoever runs the code puts the previous
+    /// value back. Function code has the same set in its <c>JintFunctionDefinition.State</c>.
     /// </summary>
-    internal List<FunctionDeclaration>? _evalAnnexBFunctions;
+    internal HashSet<FunctionDeclaration>? _annexBFunctionDeclarations;
 
     /// <summary>
     /// The realm <c>InitializeHostDefinedRealm</c> created for this engine, as opposed to
@@ -2877,6 +2885,10 @@ public sealed partial class Engine : IDisposable
     /// <returns>Whatever the teardown threw, or <see langword="null"/>.</returns>
     internal Exception? AbortMemoryLimitedOperation(string message)
     {
+#if NET8_0_OR_GREATER
+        using var held = HoldForCycleEnd();
+#endif
+
         Exception? cleanupFailure = null;
         try
         {
@@ -3100,6 +3112,8 @@ public sealed partial class Engine : IDisposable
         // not clear the whole stack (which desynced the outer run's balanced pops and truncated its
         // subsequently captured stack traces).
         var callStackDepthOnEntry = CallStack.Count;
+        var interruptionsOnEntry = _interruptionCount;
+        var outerAnnexBFunctions = _annexBFunctionDeclarations;
         try
         {
             var script = scriptRecord.EcmaScriptCode;
@@ -3134,21 +3148,23 @@ public sealed partial class Engine : IDisposable
             var oldCompletionValuesObservable = _evaluationContext.CompletionValuesObservable;
             _evaluationContext.CompletionValuesObservable = completionValueObservable;
             Completion result;
+            var completed = false;
             try
             {
                 // The single expression runs its statement directly rather than through the list's loop.
                 result = singleExpression
                     ? list.ExecuteOnlyStatement(_evaluationContext)
                     : list.Execute(_evaluationContext);
-            }
-            catch
-            {
-                // unhandled exception
-                CallStack.TrimTo(callStackDepthOnEntry);
-                throw;
+                completed = true;
             }
             finally
             {
+                if (!completed)
+                {
+                    // unhandled exception
+                    CallStack.TrimTo(callStackDepthOnEntry);
+                }
+
                 _evaluationContext.CompletionValuesObservable = oldCompletionValuesObservable;
             }
 
@@ -3167,12 +3183,13 @@ public sealed partial class Engine : IDisposable
             var completionValue = result.GetValueOrDefault();
 
             // TODO what about callstack and thrown exceptions?
-            RunAvailableContinuations();
+            RunAvailableContinuationsSince(interruptionsOnEntry);
 
             return completionValue;
         }
         finally
         {
+            _annexBFunctionDeclarations = outerAnnexBFunctions;
             LeaveExecutionContext();
         }
     }
@@ -3209,7 +3226,7 @@ public sealed partial class Engine : IDisposable
             _prototype = Realm.Intrinsics.Promise.PrototypeObject
         };
 
-        var (resolve, reject) = promise.CreateResolvingFunctions();
+        var resolvingFunctions = new PromiseCapability(this, promise);
 
         // The cycle this promise belongs to, read here on the engine thread. The settle below may run
         // arbitrarily later on a background thread, and stamping the job with the generation captured now
@@ -3218,7 +3235,7 @@ public sealed partial class Engine : IDisposable
         // fire-and-forget Task across a restore rather than settling it into the restored globals.
         var registration = CaptureEventLoopRegistration();
 
-        Action<object?> SettleWith(Function settle, Func<Engine, object?, JsValue> convert) => value =>
+        Action<object?> SettleWith(JsValue settle, Func<Engine, object?, JsValue> convert) => value =>
         {
             // Both halves go on the event loop: the conversion as much as the call. The settle may be
             // invoked from a background thread (a Task.ContinueWith callback, an HTTP completion), and
@@ -3226,8 +3243,9 @@ public sealed partial class Engine : IDisposable
             // race the enqueue exists to avoid.
             AddToEventLoop(() =>
             {
-                using var realm = PromiseOperations.EnterJobRealm(this, settle);
-                settle.Call(JsValue.Undefined, [convert(this, value)]);
+                var function = (ICallable) settle;
+                using var realm = PromiseOperations.EnterJobRealm(this, function);
+                function.Call(JsValue.Undefined, convert(this, value));
             }, registration, EventLoopJobKind.Task);
 
             // Signal the CompletedEvent so that UnwrapIfPromise knows there's work to process.
@@ -3247,8 +3265,8 @@ public sealed partial class Engine : IDisposable
 
         return new ManualPromise(
             promise,
-            SettleWith(resolve, JsValue.FromObject),
-            SettleWith(reject, Throw.CreateRejectionReason));
+            SettleWith(resolvingFunctions.ResolveObj, JsValue.FromObject),
+            SettleWith(resolvingFunctions.RejectObj, Throw.CreateRejectionReason));
     }
 
     /// <summary>
@@ -3345,7 +3363,15 @@ public sealed partial class Engine : IDisposable
     internal void AddToEventLoop(PromiseReaction reaction, ReactionType type, JsValue value)
     {
         if (IsRetired) return;
-        _eventLoop.Enqueue(new EventLoopJob(reaction, type, value));
+        var job = new EventLoopJob(reaction, type, value);
+        if (type == ReactionType.Reject
+            && _interruptions is { Count: > 0 } interruptions
+            && Interruption.TryHoldBack(interruptions, value, in job))
+        {
+            return;
+        }
+
+        _eventLoop.Enqueue(in job);
     }
 
     /// <summary>
@@ -3456,6 +3482,10 @@ public sealed partial class Engine : IDisposable
             return;
         }
 
+#if NET8_0_OR_GREATER
+        using var held = HoldForCycleEnd();
+#endif
+
         try
         {
             AbandonAtomicsAsyncWaiters();
@@ -3497,20 +3527,20 @@ public sealed partial class Engine : IDisposable
 
         var state = memoryLimit.ContinueOrBeginEntry(job.MemoryState);
         var segment = memoryLimit.BeginSegment(state);
+        var owesCheck = false;
         try
         {
             memoryLimit.Check();
             job.Run(this);
             memoryLimit.Check();
         }
-        catch (Exception exception) when (!ConstraintFailure.MustPropagate(exception))
+        catch (Exception exception) when (ConstraintFailure.Note(exception, out owesCheck))
         {
-            memoryLimit.Check();
             throw;
         }
         finally
         {
-            memoryLimit.EndSegment(in segment);
+            memoryLimit.CheckAndEndSegment(in segment, owesCheck);
         }
     }
 
@@ -3534,20 +3564,20 @@ public sealed partial class Engine : IDisposable
 
         var state = memoryLimit.ContinueOrBeginEntry(operationState);
         var segment = memoryLimit.BeginSegment(state);
+        var owesCheck = false;
         try
         {
             memoryLimit.Check();
             callback();
             memoryLimit.Check();
         }
-        catch (Exception exception) when (!ConstraintFailure.MustPropagate(exception))
+        catch (Exception exception) when (ConstraintFailure.Note(exception, out owesCheck))
         {
-            memoryLimit.Check();
             throw;
         }
         finally
         {
-            memoryLimit.EndSegment(in segment);
+            memoryLimit.CheckAndEndSegment(in segment, owesCheck);
         }
     }
 
@@ -3704,6 +3734,38 @@ public sealed partial class Engine : IDisposable
     }
 
     /// <summary>
+    /// The last exception that <see cref="Options.InteropOptions.ExceptionHandler"/> left to the host, or may not give to
+    /// script. The handler is not asked again on its way there (<see cref="HostException.MayReachScript"/>).
+    /// </summary>
+    internal Exception? _exceptionLeftToHost;
+
+    /// <summary>
+    /// Remembers <see cref="_exceptionLeftToHost"/> until the outermost call ends (<see cref="ExitHostCall"/>). When the host
+    /// reads a member by itself, there is no such call: nothing would forget the exception, and nobody further out asks again.
+    /// </summary>
+    internal void LeaveToHost(Exception exception)
+    {
+        if (_ownerDepth > 0 || _hostReentryThreadId != 0)
+        {
+            _exceptionLeftToHost = exception;
+        }
+    }
+
+    /// <summary>How many <see cref="Interruption">interruptions</see> there have been.</summary>
+    internal int _interruptionCount;
+
+    /// <summary>Those whose exception can still be on its way to the host, the oldest first.</summary>
+    internal List<Interruption>? _interruptions;
+
+    /// <summary>
+    /// Says that something has ended as usual that began when there had been <paramref name="since"/> interruptions. No later
+    /// one is still on its way through it, so what those hold back goes into the queue.
+    /// </summary>
+    /// <returns>Whether there is a job more in the queue.</returns>
+    internal bool EndInterruptions(int since)
+        => _interruptions is { Count: > 0 } && Interruption.EndSince(this, since);
+
+    /// <summary>
     /// HTML's <i>about-to-be-notified rejected promises</i> list, with the promises owing a
     /// <c>rejectionhandled</c> notification in it too — <see cref="JsPromise.RejectionNotification"/> is
     /// what tells the two apart. Null until this engine's first unhandled rejection, which is every engine
@@ -3741,6 +3803,16 @@ public sealed partial class Engine : IDisposable
 
         using var ownership = EnterHostCall();
         _eventLoop.RunAvailableContinuations(this, allowTaskDrain: allowTaskDrain);
+    }
+
+    /// <summary>
+    /// <see cref="RunAvailableContinuations"/> at the end of something that began when there had been
+    /// <paramref name="interruptions"/> of them, with what the later ones hold back (<see cref="EndInterruptions"/>).
+    /// </summary>
+    internal void RunAvailableContinuationsSince(int interruptions)
+    {
+        EndInterruptions(interruptions);
+        RunAvailableContinuations();
     }
 
     /// <summary>
@@ -3972,6 +4044,13 @@ public sealed partial class Engine : IDisposable
                 if (isSettled(state))
                 {
                     break;
+                }
+
+                // A host function that waits before the interrupted call is over. What it waits for can depend on what an
+                // interruption holds back, and that would not come as long as it waits.
+                if (!_eventLoop.IsRunningJob && EndInterruptions(since: 0))
+                {
+                    continue;
                 }
 
                 if (!TryGetDrainWaitInterval(deadline, DrainPollInterval, out var waitInterval))
@@ -4275,8 +4354,8 @@ public sealed partial class Engine : IDisposable
     /// <item>Only after the host call returns, never on entry — an entry check would block host
     /// cleanup calls (e.g. a release-the-lock delegate inside a JS finally block) once
     /// cancellation is pending, skipping cleanup that ran before this mechanism existed. Host
-    /// calls that throw re-check inside their TargetInvocationException conversion handlers, so
-    /// a loop of throwing host calls stays bounded too. The residual cost of no entry check: a
+    /// calls whose exception script can catch re-check before it does, so a loop of throwing host
+    /// calls stays bounded too. The residual cost of no entry check: a
     /// cancelled script can start at most one more host call per boundary.</item>
     /// <item>Only while evaluation is in progress — signalled by the execution-context stack
     /// being deeper than the engine's base frame, which covers every execution shape (script
@@ -5018,6 +5097,7 @@ public sealed partial class Engine : IDisposable
         var previousTryCatchDepth = _tryCatchDepth;
         _tryCatchDepth = 0;
         var completed = false;
+        var owesCheck = false;
         ScriptPreparationException? tooDeep;
         try
         {
@@ -5033,9 +5113,8 @@ public sealed partial class Engine : IDisposable
             memoryLimit.Check();
             tooDeep = exception;
         }
-        catch (Exception exception) when (!ConstraintFailure.MustPropagate(exception))
+        catch (Exception exception) when (ConstraintFailure.Note(exception, out owesCheck))
         {
-            memoryLimit.Check();
             throw;
         }
         finally
@@ -5052,6 +5131,11 @@ public sealed partial class Engine : IDisposable
             // the limit has ended all pending work.
             try
             {
+                if (owesCheck)
+                {
+                    memoryLimit.Check();
+                }
+
                 if (completed && !isNested)
                 {
                     NotifyAboutRejectedPromises();
@@ -5089,6 +5173,7 @@ public sealed partial class Engine : IDisposable
 
         var state = memoryLimit.CurrentOperationState ?? memoryLimit.BeginEntry();
         var segment = memoryLimit.BeginSegment(state);
+        var owesCheck = false;
         try
         {
             memoryLimit.Check();
@@ -5096,14 +5181,13 @@ public sealed partial class Engine : IDisposable
             memoryLimit.Check();
             return result;
         }
-        catch (Exception exception) when (!ConstraintFailure.MustPropagate(exception))
+        catch (Exception exception) when (ConstraintFailure.Note(exception, out owesCheck))
         {
-            memoryLimit.Check();
             throw;
         }
         finally
         {
-            memoryLimit.EndSegment(in segment);
+            memoryLimit.CheckAndEndSegment(in segment, owesCheck);
         }
     }
 
@@ -5280,6 +5364,10 @@ public sealed partial class Engine : IDisposable
         return envRec.GetThisBinding();
     }
 
+    [DoesNotReturn]
+    private static void ThrowAlreadyDeclared(Realm realm, Key name)
+        => Throw.SyntaxError(realm, $"Identifier '{name}' has already been declared");
+
     /// <summary>
     /// https://tc39.es/ecma262/#sec-globaldeclarationinstantiation
     /// </summary>
@@ -5300,22 +5388,59 @@ public sealed partial class Engine : IDisposable
         // working collections below. Annex B block functions only bind in sloppy mode.
         var varNames = script.GetVarNames(hoistingScope);
         var lexNames = script.GetLexNames(hoistingScope);
+        var annexBFunctions = _isStrict || script.Strict ? null : hoistingScope._annexBFunctionDeclarations;
+        _annexBFunctionDeclarations = null;
         if (functionDeclarations is null
             && varNames.Count == 0
             && lexNames.Count == 0
-            && (_isStrict || script.Strict || hoistingScope._annexBFunctionDeclarations is null))
+            && annexBFunctions is null)
         {
             return reEvaluation;
         }
 
-        var functionToInitialize = new List<JintFunctionDefinition>();
-        var declaredFunctionNames = new HashSet<Key>();
-        var declaredVarNames = new List<Key>();
+        // A script that declares only let, const and class needs none of the three.
+        List<JintFunctionDefinition>? functionToInitialize = null;
+        HashSet<Key>? declaredFunctionNames = null;
+        List<Key>? declaredVarNames = null;
 
         var realm = Realm;
 
+        // Every name is checked before the first binding is created, so a script that is refused declares nothing. Names
+        // that are taken come first (steps 3 and 4, a SyntaxError), then those that the global object cannot get (steps 8
+        // and 10, a TypeError).
+        for (var i = 0; i < lexNames.Count; i++)
+        {
+            foreach (var dn in lexNames[i].BoundNames)
+            {
+                if (env.HasLexicalDeclaration(dn) || env.HasRestrictedGlobalProperty(dn))
+                {
+                    ThrowAlreadyDeclared(realm, dn);
+                }
+            }
+        }
+
+        for (var i = 0; i < varNames.Count; i++)
+        {
+            if (env.HasLexicalDeclaration(varNames[i]))
+            {
+                ThrowAlreadyDeclared(realm, varNames[i]);
+            }
+        }
+
         if (functionDeclarations != null)
         {
+            // the specification has these among the var names
+            foreach (var d in functionDeclarations)
+            {
+                var fn = (Key) d.Id!.Name;
+                if (env.HasLexicalDeclaration(fn))
+                {
+                    ThrowAlreadyDeclared(realm, fn);
+                }
+            }
+
+            functionToInitialize = new List<JintFunctionDefinition>();
+            declaredFunctionNames = new HashSet<Key>();
             for (var i = functionDeclarations.Count - 1; i >= 0; i--)
             {
                 var d = functionDeclarations[i];
@@ -5337,12 +5462,7 @@ public sealed partial class Engine : IDisposable
         for (var j = 0; j < varNames.Count; j++)
         {
             var vn = varNames[j];
-            if (env.HasLexicalDeclaration(vn))
-            {
-                Throw.SyntaxError(realm, $"Identifier '{vn}' has already been declared");
-            }
-
-            if (!declaredFunctionNames.Contains(vn))
+            if (declaredFunctionNames?.Contains(vn) != true)
             {
                 var vnDefinable = env.CanDeclareGlobalVar(vn);
                 if (!vnDefinable)
@@ -5350,70 +5470,103 @@ public sealed partial class Engine : IDisposable
                     Throw.TypeError(realm, $"Cannot define global variable '{vn}'");
                 }
 
+                declaredVarNames ??= new List<Key>(varNames.Count);
                 declaredVarNames.Add(vn);
             }
         }
 
-        PrivateEnvironment? privateEnv = null;
-        for (var i = 0; i < lexNames.Count; i++)
+        if (script.GetGlobalLexicals(lexNames) is { } lexicals)
         {
-            var declaration = lexNames[i];
-            foreach (var dn in declaration.BoundNames)
-            {
-                if (env.HasLexicalDeclaration(dn) || env.HasRestrictedGlobalProperty(dn))
-                {
-                    Throw.SyntaxError(realm, $"Identifier '{dn}' has already been declared");
-                }
+            env.CreateLexicalBindings(lexicals);
+        }
 
-                if (declaration.IsConstantDeclaration)
-                {
-                    env.CreateImmutableBinding(dn, strict: true);
-                }
-                else
-                {
-                    env.CreateMutableBinding(dn, canBeDeleted: false);
-                }
+        if (functionToInitialize is not null)
+        {
+            // we need to go through in reverse order to handle the hoisting correctly
+            for (var i = functionToInitialize.Count - 1; i > -1; i--)
+            {
+                var f = functionToInitialize[i];
+                var fo = realm.Intrinsics.Function.InstantiateFunctionObject(f, env, privateEnv: null);
+                env.CreateGlobalFunctionBinding(f.Name!, fo, canBeDeleted: false);
             }
         }
 
-        // we need to go through in reverse order to handle the hoisting correctly
-        for (var i = functionToInitialize.Count - 1; i > -1; i--)
+        if (declaredVarNames is not null)
         {
-            var f = functionToInitialize[i];
-            Key fn = f.Name!;
-
-            if (env.HasLexicalDeclaration(fn))
-            {
-                Throw.SyntaxError(realm, $"Identifier '{fn}' has already been declared");
-            }
-
-            var fo = realm.Intrinsics.Function.InstantiateFunctionObject(f, env, privateEnv);
-            env.CreateGlobalFunctionBinding(fn, fo, canBeDeleted: false);
+            env.CreateGlobalVarBindings(declaredVarNames, canBeDeleted: false);
         }
 
-        env.CreateGlobalVarBindings(declaredVarNames, canBeDeleted: false);
-
-        // B.3.2: Block-level function declarations in sloppy mode get var bindings at global scope
-        if (!_isStrict && !script.Strict)
+        if (annexBFunctions is not null)
         {
-            var annexBFunctions = hoistingScope._annexBFunctionDeclarations;
-            if (annexBFunctions != null)
-            {
-                for (var i = 0; i < annexBFunctions.Count; i++)
-                {
-                    var f = annexBFunctions[i];
-                    var fn = (Key) f.Id!.Name;
-                    if (!env.HasLexicalDeclaration(fn)
-                        && env.CanDeclareGlobalFunction(fn)
-                        && !declaredFunctionNames.Contains(fn))
-                    {
-                        env.CreateGlobalVarBinding(fn, canBeDeleted: false);
-                    }
-                }
-            }
+            InstantiateBlockLevelFunctions(annexBFunctions, env, lexEnv: env, canBeDeleted: false);
         }
 
         return reEvaluation;
+    }
+
+    /// <summary>
+    /// The step for block-level functions which
+    /// <see href="https://tc39.es/ecma262/#sec-globaldeclarationinstantiation">GlobalDeclarationInstantiation</see> and
+    /// <see href="https://tc39.es/ecma262/#sec-evaldeclarationinstantiation">EvalDeclarationInstantiation</see> share:
+    /// declares a variable for each function of <paramref name="candidates"/> that may have one, and remembers in
+    /// <see cref="_annexBFunctionDeclarations"/> which ones have. The candidates are those for which a variable
+    /// statement in the place of the function would be no early error.
+    /// </summary>
+    private void InstantiateBlockLevelFunctions(
+        List<FunctionDeclaration> candidates,
+        Environment varEnv,
+        Environment lexEnv,
+        bool canBeDeleted)
+    {
+        HashSet<FunctionDeclaration>? copied = null;
+        for (var i = 0; i < candidates.Count; i++)
+        {
+            var declaration = candidates[i];
+            Key name = declaration.Id!.Name;
+            if (IsBoundInsideVariableScope(name, lexEnv, varEnv))
+            {
+                continue;
+            }
+
+            // Each of the two leaves a variable alone that exists already, also one which the steps before declared.
+            if (varEnv is GlobalEnvironment globalEnv)
+            {
+                if (globalEnv.HasLexicalDeclaration(name) || !globalEnv.CanDeclareGlobalVar(name))
+                {
+                    continue;
+                }
+
+                globalEnv.CreateGlobalVarBinding(name, canBeDeleted);
+            }
+            else if (!varEnv.HasBinding(name))
+            {
+                varEnv.CreateMutableBinding(name, canBeDeleted);
+                varEnv.InitializeBinding(name, JsValue.Undefined, DisposeHint.Normal);
+            }
+
+            copied ??= [];
+            copied.Add(declaration);
+        }
+
+        _annexBFunctionDeclarations = copied;
+    }
+
+    /// <summary>
+    /// The <c>bindingExists</c> walk of <see href="https://tc39.es/ecma262/#sec-evaldeclarationinstantiation"/>: whether
+    /// a scope between eval code and the variables it declares has the name. A <c>with</c> object does not count, nor
+    /// does the scope of a <c>catch</c> clause.
+    /// </summary>
+    private static bool IsBoundInsideVariableScope(Key name, Environment lexEnv, Environment varEnv)
+    {
+        for (var env = lexEnv; env is not null && !ReferenceEquals(env, varEnv); env = env._outerEnv)
+        {
+            if (env is not (ObjectEnvironment or DeclarativeEnvironment { _catchEnvironment: true }) && env.HasBinding(name))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -5738,11 +5891,20 @@ public sealed partial class Engine : IDisposable
             callerVariables._hasInjectedBindings = true;
         }
 
-        if (!strict && hoistingScope._variablesDeclarations != null)
+        var functionDeclarations = hoistingScope._functionDeclarations;
+        if (!strict && (hoistingScope._variablesDeclarations != null || functionDeclarations != null))
         {
-            void ThrowDuplicateBindingError(Key name) => Throw.SyntaxError(realm, $"Identifier '{name}' has already been declared");
-
             var varNames = script.GetVarNames(hoistingScope);
+            if (functionDeclarations != null)
+            {
+                // The VarDeclaredNames of the specification have the functions as well. The scope shares its list.
+                varNames = new List<Key>(varNames);
+                foreach (var declaration in functionDeclarations)
+                {
+                    varNames.Add(declaration.Id!.Name);
+                }
+            }
+
             if (varEnvRec is GlobalEnvironment globalEnvironmentRecord)
             {
                 for (var i = 0; i < varNames.Count; i++)
@@ -5750,7 +5912,7 @@ public sealed partial class Engine : IDisposable
                     var varName = varNames[i];
                     if (globalEnvironmentRecord.HasLexicalDeclaration(varName))
                     {
-                        ThrowDuplicateBindingError(varName);
+                        ThrowAlreadyDeclared(realm, varName);
                     }
                 }
             }
@@ -5768,7 +5930,7 @@ public sealed partial class Engine : IDisposable
                         var varName = varNames[i];
                         if (thisEnvRec.HasBinding(varName))
                         {
-                            ThrowDuplicateBindingError(varName);
+                            ThrowAlreadyDeclared(realm, varName);
                         }
                     }
                 }
@@ -5790,7 +5952,7 @@ public sealed partial class Engine : IDisposable
                     var varName = varNames[i];
                     if (funcEnv.HasBinding(varName))
                     {
-                        ThrowDuplicateBindingError(varName);
+                        ThrowAlreadyDeclared(realm, varName);
                     }
 
                     // Non-arrow functions always have an implicit "arguments" binding per spec
@@ -5800,7 +5962,7 @@ public sealed partial class Engine : IDisposable
                     if (string.Equals(varName.Name, "arguments", StringComparison.Ordinal)
                         && funcEnv._functionObject._thisMode != FunctionThisMode.Lexical)
                     {
-                        ThrowDuplicateBindingError(varName);
+                        ThrowAlreadyDeclared(realm, varName);
                     }
                 }
             }
@@ -5821,7 +5983,6 @@ public sealed partial class Engine : IDisposable
 
         script.AllPrivateIdentifiersValid(realm, privateIdentifiers);
 
-        var functionDeclarations = hoistingScope._functionDeclarations;
         LinkedList<JintFunctionDefinition>? functionsToInitialize = null;
         HashSet<Key>? declaredFunctionNames = null;
 
@@ -5885,26 +6046,7 @@ public sealed partial class Engine : IDisposable
                 }
             }
 
-            var lexicalDeclarations = hoistingScope._lexicalDeclarations;
-            var lexicalDeclarationsCount = lexicalDeclarations?.Count;
-            for (var i = 0; i < lexicalDeclarationsCount; i++)
-            {
-                boundNames.Clear();
-                var d = lexicalDeclarations![i];
-                d.GetBoundNames(boundNames);
-                for (var j = 0; j < boundNames.Count; j++)
-                {
-                    Key dn = boundNames[j];
-                    if (d.IsConstantDeclaration())
-                    {
-                        lexEnvRec.CreateImmutableBinding(dn, strict: true);
-                    }
-                    else
-                    {
-                        lexEnvRec.CreateMutableBinding(dn, canBeDeleted: false);
-                    }
-                }
-            }
+            InstantiateLexicalDeclarations(hoistingScope, lexEnvRec);
         }
 
         if (functionsToInitialize != null)
@@ -5953,37 +6095,40 @@ public sealed partial class Engine : IDisposable
             }
         }
 
-        // B.3.3: Block-level function declarations in sloppy eval get var bindings
-        if (!strict)
+        _annexBFunctionDeclarations = null;
+        if (!strict && hoistingScope._annexBFunctionDeclarations is { } annexBFunctions)
         {
-            var annexBFunctions = hoistingScope._annexBFunctionDeclarations;
-            if (annexBFunctions != null)
+            InstantiateBlockLevelFunctions(annexBFunctions, varEnvRec, lexEnv, canBeDeleted: true);
+        }
+    }
+
+    /// <summary>
+    /// The step of <see href="https://tc39.es/ecma262/#sec-evaldeclarationinstantiation"/> for the names that the code
+    /// declares at its top level with <c>let</c>, <c>const</c> or <c>class</c>: creates their bindings, which stay
+    /// uninitialized until the declaration runs.
+    /// </summary>
+    internal static void InstantiateLexicalDeclarations(HoistingScope hoistingScope, DeclarativeEnvironment env)
+    {
+        if (hoistingScope._lexicalDeclarations is not { } declarations)
+        {
+            return;
+        }
+
+        var boundNames = new List<Key>();
+        for (var i = 0; i < declarations.Count; i++)
+        {
+            boundNames.Clear();
+            var declaration = declarations[i];
+            declaration.GetBoundNames(boundNames);
+            for (var j = 0; j < boundNames.Count; j++)
             {
-                for (var i = 0; i < annexBFunctions.Count; i++)
+                if (declaration.IsConstantDeclaration())
                 {
-                    var f = annexBFunctions[i];
-                    Key fn = f.Id!.Name;
-                    if (declaredFunctionNames is null || !declaredFunctionNames.Contains(fn))
-                    {
-                        if (varEnvRec is GlobalEnvironment ger)
-                        {
-                            if (!ger.HasLexicalDeclaration(fn) && ger.CanDeclareGlobalFunction(fn))
-                            {
-                                // B.3.3.3: CreateGlobalVarBinding only creates if binding doesn't exist,
-                                // preserving existing property attributes and value.
-                                ger.CreateGlobalVarBinding(fn, canBeDeleted: true);
-                            }
-                        }
-                        else
-                        {
-                            var bindingExists = varEnvRec.HasBinding(fn);
-                            if (!bindingExists)
-                            {
-                                varEnvRec.CreateMutableBinding(fn, canBeDeleted: true);
-                                varEnvRec.InitializeBinding(fn, JsValue.Undefined, DisposeHint.Normal);
-                            }
-                        }
-                    }
+                    env.CreateImmutableBinding(boundNames[j], strict: true);
+                }
+                else
+                {
+                    env.CreateMutableBinding(boundNames[j], canBeDeleted: false);
                 }
             }
         }
@@ -6324,6 +6469,9 @@ public sealed partial class Engine : IDisposable
     private void DisposeCore()
     {
         using var ownership = EnterHostCall();
+#if NET8_0_OR_GREATER
+        using var held = HoldForCycleEnd();
+#endif
 
         AbandonAtomicsAsyncWaiters();
 

@@ -35,8 +35,9 @@ internal sealed partial class IntrinsicTypedArrayPrototype : Prototype
 
     internal IntrinsicTypedArrayPrototype(
         Engine engine,
+        Realm realm,
         ObjectInstance objectPrototype,
-        IntrinsicTypedArrayConstructor constructor) : base(engine, engine.Realm)
+        IntrinsicTypedArrayConstructor constructor) : base(engine, realm)
     {
         _prototype = objectPrototype;
         _constructor = constructor;
@@ -1626,17 +1627,10 @@ internal sealed partial class IntrinsicTypedArrayPrototype : Prototype
     {
         var comparer = TypedArrayComparer.WithFunction(buffer, compareFn);
         var operations = ArrayOperations.ForIntrinsicLength(obj);
-        try
-        {
-            // StableOrder, not a BCL sort: the sort must be stable (spec, since ES2019) and must
-            // terminate even when the script's comparison function is inconsistent. See
-            // SortExtensions.StableOrder.
-            return operations.StableOrder(comparer);
-        }
-        catch (InvalidOperationException e)
-        {
-            throw e.InnerException ?? e;
-        }
+        // StableOrder, not a BCL sort: the sort must be stable (spec, since ES2019) and must
+        // terminate even when the script's comparison function is inconsistent. See
+        // SortExtensions.StableOrder.
+        return operations.StableOrder(comparer);
     }
 
     private sealed class TypedArrayComparer : IComparer<JsValue>

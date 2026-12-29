@@ -1421,20 +1421,11 @@ public class FetchDomainTests
     [Test]
     public async Task ATerminalCommandDuringAReadIsRefusedAndBothSucceedAfterwards()
     {
-        var payload = Encoding.UTF8.GetBytes("gated body");
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var hold = new ResponseHold();
 
         using var server = new LoopbackServer();
         server.MapHtml("/page", "<html><body>ok</body></html>");
-        server.Map("/gated", _ => new LoopbackResponse
-        {
-            RawBody = payload,
-            WriteBodyAsync = async (stream, token) =>
-            {
-                await release.Task.WaitAsync(Bound, token).ConfigureAwait(false);
-                await stream.WriteAsync(payload, token).ConfigureAwait(false);
-            },
-        }.With("Content-Type", "text/plain; charset=utf-8"));
+        server.Map("/gated", _ => LoopbackResponse.Text("gated body").HeldBy(hold));
 
         await using var fixture = await InterceptionFixture.OpenAsync(server);
 
@@ -1466,7 +1457,7 @@ public class FetchDomainTests
                 fixture.Attachment).WaitAsync(Bound))
                 .GetProperty("message").GetString().Should().Be("Invalid state for Fetch.getResponseBody");
 
-            release.SetResult();
+            hold.Release();
 
             var body = (await reading.WaitAsync(Bound)).GetProperty("result");
             Encoding.UTF8.GetString(Convert.FromBase64String(body.GetProperty("body").GetString()!)).Should().Be("gated body");
@@ -1476,7 +1467,7 @@ public class FetchDomainTests
         }
         finally
         {
-            release.TrySetResult();
+            hold.Release();
         }
     }
 
@@ -1487,20 +1478,11 @@ public class FetchDomainTests
     [Test]
     public async Task DisablingDuringAReadStillReleasesTheResponse()
     {
-        var payload = Encoding.UTF8.GetBytes("released anyway");
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var hold = new ResponseHold();
 
         using var server = new LoopbackServer();
         server.MapHtml("/page", "<html><body>ok</body></html>");
-        server.Map("/gated", _ => new LoopbackResponse
-        {
-            RawBody = payload,
-            WriteBodyAsync = async (stream, token) =>
-            {
-                await release.Task.WaitAsync(Bound, token).ConfigureAwait(false);
-                await stream.WriteAsync(payload, token).ConfigureAwait(false);
-            },
-        }.With("Content-Type", "text/plain; charset=utf-8"));
+        server.Map("/gated", _ => LoopbackResponse.Text("released anyway").HeldBy(hold));
 
         await using var fixture = await InterceptionFixture.OpenAsync(server);
 
@@ -1519,7 +1501,7 @@ public class FetchDomainTests
 
             await fixture.Session.ResultAsync("Fetch.disable", "{}", fixture.Attachment).WaitAsync(Bound);
 
-            release.SetResult();
+            hold.Release();
 
             var reply = await reading.WaitAsync(Bound);
             Encoding.UTF8.GetString(Convert.FromBase64String(reply.GetProperty("result").GetProperty("body").GetString()!))
@@ -1529,7 +1511,7 @@ public class FetchDomainTests
         }
         finally
         {
-            release.TrySetResult();
+            hold.Release();
         }
     }
 

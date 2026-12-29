@@ -325,7 +325,7 @@ internal sealed class FunctionEnvironment : DeclarativeEnvironment
             Throw.TypeError(context.Engine.Realm, "object is not iterable");
         }
 
-        BindArrayPatternFromIterator(context, initiallyEmpty, arrayPattern, iterator);
+        BindArrayPatternFromIterator(context, initiallyEmpty, arrayPattern, new IteratorRecord(iterator));
     }
 
     /// <summary>
@@ -408,7 +408,7 @@ internal sealed class FunctionEnvironment : DeclarativeEnvironment
     /// initializer ran, and to close an iterator the elements had run out, which called a `return` it must not
     /// (sebastienros/jint#4406). A parameter list cannot suspend, so nothing here is resumed.
     /// </summary>
-    private void BindArrayPatternFromIterator(EvaluationContext context, bool initiallyEmpty, ArrayPattern arrayPattern, IteratorInstance iterator)
+    private void BindArrayPatternFromIterator(EvaluationContext context, bool initiallyEmpty, ArrayPattern arrayPattern, IteratorRecord iterator)
     {
         var value = new JsValue[1];
         try
@@ -446,15 +446,14 @@ internal sealed class FunctionEnvironment : DeclarativeEnvironment
                 value[0] = !iterator.Done && iterator.TryIteratorStepValue(out var stepped) ? stepped : Undefined;
                 SetFunctionParameter(context, element, value, 0, initiallyEmpty);
             }
+
+            iterator.CloseIfNotDone(CompletionType.Normal);
         }
-        catch (Exception e)
+        finally
         {
             // A step that threw left the record done, and is not closed.
-            iterator.CloseIfNotDone(e);
-            throw;
+            iterator.CloseIfNotDone(CompletionType.Throw);
         }
-
-        iterator.CloseIfNotDone(CompletionType.Normal);
     }
 
     private void BindRestElement(EvaluationContext context, RestElement restElement, JsArray rest, bool initiallyEmpty)

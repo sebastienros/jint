@@ -149,9 +149,14 @@ internal sealed class JsFontFaceSet : JsEventTarget
         }
     }
 
-    internal JsValue Values() => _entries.Values();
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-createsetiterator — the iterator belongs to the realm of this set, also when a
+    /// script of another frame asks.
+    /// </summary>
+    internal JsValue Values() => Owner.Realm.Intrinsics.SetIteratorPrototype.ConstructValueIterator(_entries);
 
-    internal JsValue Entries() => _entries.Entries();
+    /// <inheritdoc cref="Values"/>
+    internal JsValue Entries() => Owner.Realm.Intrinsics.SetIteratorPrototype.ConstructEntryIterator(_entries);
 
     /// <summary>
     /// https://drafts.csswg.org/css-font-loading/#dom-fontfaceset-check — true when rendering

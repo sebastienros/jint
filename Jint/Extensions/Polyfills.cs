@@ -1,6 +1,7 @@
 ﻿using System.Buffers;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -313,6 +314,14 @@ internal static class TypePolyfills
     extension(Type type)
     {
         public bool IsSZArray => type.IsArray && type.GetArrayRank() == 1 && type == type.GetElementType()!.MakeArrayType();
+
+        // Type.IsByRefLike arrived together with it. The compiler marks a ref struct with an attribute that it adds to
+        // the assembly when the framework has none, so only the name of the attribute can be compared.
+        public bool IsByRefLike => type.IsValueType
+                                   && type.CustomAttributes.Any(static x => string.Equals(
+                                       x.AttributeType.FullName,
+                                       "System.Runtime.CompilerServices.IsByRefLikeAttribute",
+                                       StringComparison.Ordinal));
     }
 #endif
 }

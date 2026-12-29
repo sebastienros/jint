@@ -1,0 +1,7 @@
+page: clr
+kind: change
+title: "An object fills a struct that declares a constructor"
+v4: "`host.Move({ x: 1, y: 2 })` was a `TypeError`, or called another overload, for a struct like `Vector2`."
+v5: "Entries fill its default; constructors with parameters and their checks do not run. Overloads take it, and operators with `AllowOperatorOverloading`."
+todo: "Check values such as `{ x: -5 }` in the method. Give an overload with the struct its own name."
+refs: [5229]

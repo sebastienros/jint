@@ -11,25 +11,16 @@ namespace Jint.Native.Iterator;
 /// </summary>
 internal sealed class AsyncFromSyncIterator : ObjectInstance
 {
-    public AsyncFromSyncIterator(Engine engine, IteratorInstance syncIterator) : base(engine)
+    public AsyncFromSyncIterator(Engine engine, Realm realm, IteratorInstance syncIterator) : base(engine)
     {
         SyncIterator = syncIterator;
-        _prototype = engine.Realm.Intrinsics.AsyncFromSyncIteratorPrototype;
+        _prototype = realm.Intrinsics.AsyncFromSyncIteratorPrototype;
     }
 
     /// <summary>
     /// Gets the underlying sync iterator.
     /// </summary>
     internal IteratorInstance SyncIterator { get; }
-
-    /// <summary>
-    /// The completion of the AsyncIteratorClose that calls this wrapper's <c>return</c>
-    /// (<see cref="IteratorInstance.TryStartAsyncClose(CompletionType, out JsValue)"/>). For a sync iterator without a
-    /// <c>return</c>, that function releases the native state, and a throw that closes the loop wins over what a host's
-    /// <c>Dispose</c> throws then. Script never sees a wrapper, so nobody else calls its <c>return</c> but <c>yield*</c>,
-    /// which forwards a return completion.
-    /// </summary>
-    internal CompletionType ClosingCompletion { get; set; } = CompletionType.Normal;
 }
 
 /// <summary>
@@ -103,7 +94,7 @@ internal sealed partial class AsyncFromSyncIteratorPrototype : ObjectInstance
             // its host enumerator - and the IteratorClose of a sync loop reaches it (sebastienros/jint#4408).
             try
             {
-                syncIterator.CloseWithoutReturn(thisObject.ClosingCompletion);
+                syncIterator.CloseWithoutReturn(CompletionType.Normal);
             }
             catch (Exception e) when (ThrowCompletion.Is(e))
             {

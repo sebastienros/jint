@@ -20,7 +20,7 @@ internal sealed class AsyncGeneratorFunctionConstructor : Constructor
         AsyncIteratorPrototype asyncIteratorPrototype)
         : base(engine, realm, _functionName)
     {
-        PrototypeObject = new AsyncGeneratorFunctionPrototype(engine, this, functionConstructor.PrototypeObject, asyncIteratorPrototype);
+        PrototypeObject = new AsyncGeneratorFunctionPrototype(engine, realm, this, functionConstructor.PrototypeObject, asyncIteratorPrototype);
         // https://tc39.es/ecma262/#sec-asyncgeneratorfunction-constructor
         // The AsyncGeneratorFunction constructor has a [[Prototype]] internal slot whose value is %Function%,
         // i.e. the Function constructor itself and not %AsyncGeneratorFunction.prototype%.

@@ -1,6 +1,7 @@
+using Jint.Browser.Dom;
+using Jint.Browser.Events;
 using Jint.Native;
 using Jint.Runtime;
-using Jint.Runtime.Descriptors;
 using Jint.WebApi.Events;
 
 namespace Jint.Browser.Runtime;
@@ -18,11 +19,63 @@ internal static class PageEvents
         => Dispatch(runtime, target, target._realm.Intrinsics.Event.CreateTrustedEvent(
             JsString.Create(type), new EventInit(bubbles, cancelable, Composed: false)));
 
-    /// <summary>Creates a trusted event of <paramref name="type"/> in the runtime's realm.</summary>
-    internal static JsEvent Create(PageRuntime runtime, string type, bool bubbles = false, bool cancelable = false)
-        => runtime.Engine._mainRealm.Intrinsics.Event.CreateTrustedEvent(
-            JsString.Create(type),
-            new EventInit(bubbles, cancelable, Composed: false));
+    /// <summary>
+    /// Fires <c>load</c> or <c>unload</c> at <paramref name="window"/>. Its target is the document, as for a page transition.
+    /// </summary>
+    internal static void FireLoadOrUnload(PageRuntime runtime, JsEventTarget window, string type)
+        => Dispatch(runtime, window, window._realm.Intrinsics.Event.CreateTrustedEvent(JsString.Create(type)), DocumentOf(runtime, window));
+
+    /// <summary>
+    /// The document of <paramref name="window"/>, for the events that HTML fires with the
+    /// <a href="https://dom.spec.whatwg.org/#concept-event-dispatch">legacy target override flag</a>.
+    /// </summary>
+    private static DomNodeObject? DocumentOf(PageRuntime runtime, JsEventTarget window)
+        => runtime.Dom.Find(window._realm) is { Document: { } document } dom ? dom.WrapNode(document) : null;
+
+    /// <summary>Fires <c>popstate</c>, a <c>PopStateEvent</c>, at <paramref name="window"/>.</summary>
+    internal static void FirePopState(PageRuntime runtime, JsEventTarget window, JsValue state)
+    {
+        var events = BrowserEventRealm.Of(runtime.Engine, window._realm);
+        Dispatch(runtime, window, events.CreateTrusted(BrowserEventInterfaces.PopStateEvent, new JsPopStateEvent(
+            runtime.Engine, JsString.Create("popstate"), default, events.TimeStamp, state, hasUaVisualTransition: false)));
+    }
+
+    /// <summary>Fires <c>hashchange</c>, a <c>HashChangeEvent</c>, at <paramref name="window"/>.</summary>
+    internal static void FireHashChange(PageRuntime runtime, JsEventTarget window, string oldUrl, string newUrl)
+    {
+        var events = BrowserEventRealm.Of(runtime.Engine, window._realm);
+        Dispatch(runtime, window, events.CreateTrusted(BrowserEventInterfaces.HashChangeEvent, new JsHashChangeEvent(
+            runtime.Engine, JsString.Create("hashchange"), default, events.TimeStamp, oldUrl, newUrl)));
+    }
+
+    /// <summary>
+    /// Fires <c>pageshow</c> or <c>pagehide</c>, a <c>PageTransitionEvent</c>, at <paramref name="window"/>. It is never
+    /// <c>persisted</c>, because nothing here restores a document from a cache.
+    /// </summary>
+    /// <remarks>
+    /// https://html.spec.whatwg.org/multipage/nav-history-apis.html#the-pagetransitionevent-interface sets <c>bubbles</c> and
+    /// <c>cancelable</c>, and says that neither means anything here.
+    /// </remarks>
+    internal static void FirePageTransition(PageRuntime runtime, JsEventTarget window, string type)
+    {
+        var events = BrowserEventRealm.Of(runtime.Engine, window._realm);
+        Dispatch(runtime, window, events.CreateTrusted(BrowserEventInterfaces.PageTransitionEvent, new JsPageTransitionEvent(
+            runtime.Engine, JsString.Create(type), new EventInit(Bubbles: true, Cancelable: true, Composed: false), events.TimeStamp, persisted: false)),
+            DocumentOf(runtime, window));
+    }
+
+    /// <summary>
+    /// Fires <c>beforeunload</c>, a cancelable <c>BeforeUnloadEvent</c>, at <paramref name="window"/>, and answers whether a
+    /// listener asked to stay on the page.
+    /// </summary>
+    internal static bool FireBeforeUnload(PageRuntime runtime, JsEventTarget window)
+    {
+        var events = BrowserEventRealm.Of(runtime.Engine, window._realm);
+        var ev = events.CreateTrusted(BrowserEventInterfaces.BeforeUnloadEvent, new JsBeforeUnloadEvent(
+            runtime.Engine, JsString.Create("beforeunload"), new EventInit(Bubbles: false, Cancelable: true, Composed: false), events.TimeStamp));
+        Dispatch(runtime, window, ev);
+        return ev.WantsPrompt;
+    }
 
     /// <summary>
     /// Dispatches <paramref name="ev"/> and answers <see langword="false"/> when a listener cancelled it.
@@ -32,11 +85,11 @@ internal static class PageEvents
     /// on to the next listener — so what is caught here is only what a page with no sink would otherwise
     /// erupt with, which must never fault the navigation that dispatched it.
     /// </remarks>
-    internal static bool Dispatch(PageRuntime runtime, JsEventTarget target, JsEvent ev)
+    internal static bool Dispatch(PageRuntime runtime, JsEventTarget target, JsEvent ev, JsEventTarget? targetOverride = null)
     {
         try
         {
-            return target.DispatchEvent(ev);
+            return target.DispatchEvent(ev, targetOverride);
         }
         catch (JavaScriptException exception)
         {
@@ -47,63 +100,4 @@ internal static class PageEvents
             return true;
         }
     }
-
-    /// <summary>Adds an own, read-only data member to an event, the way an interface attribute reads.</summary>
-    /// <remarks>
-    /// Enumerable, because WebIDL's interface members are — the rule
-    /// <c>WebIdlPropertyAttributeTests</c> holds every generated member to — and non-writable, because an
-    /// event's attributes are getters with no setter.
-    /// </remarks>
-    internal static void Member(JsEvent ev, string name, JsValue value)
-        => ev.DefineOwnPropertyUnchecked(name, new PropertyDescriptor(value, PropertyFlag.OnlyEnumerable));
-
-    /// <summary>
-    /// HTML's <c>BeforeUnloadEvent</c>: cancelable, and cancelled by three different things a page may do.
-    /// </summary>
-    /// <remarks>
-    /// <c>returnValue</c> is writable, which is the one member of these events that has to be: assigning a
-    /// non-empty string to it is one of HTML's three ways of asking to stay, alongside
-    /// <c>preventDefault()</c> and returning a value from an <c>onbeforeunload</c> handler. The third is what
-    /// <see cref="JsBeforeUnloadEvent.CancelsOnNonNullHandlerResult"/> is for.
-    /// </remarks>
-    internal static JsBeforeUnloadEvent BeforeUnload(PageRuntime runtime)
-    {
-        var ev = new JsBeforeUnloadEvent(runtime.Engine, JsString.Create("beforeunload"));
-        ev.IsTrusted = true;
-        ev.DefineOwnPropertyUnchecked("returnValue", new PropertyDescriptor(JsString.Empty, PropertyFlag.ConfigurableEnumerableWritable));
-        return ev;
-    }
-
-    /// <summary>Whether a <c>beforeunload</c> event asked the page to stay.</summary>
-    internal static bool AskedToStay(JsBeforeUnloadEvent ev)
-    {
-        if (ev.CanceledFlag)
-        {
-            return true;
-        }
-
-        var returnValue = ev.Get("returnValue");
-        return returnValue.IsString() && returnValue.AsString().Length != 0;
-    }
-}
-
-/// <summary>
-/// <c>beforeunload</c>: the one event whose <c>onbeforeunload</c> handler cancels by returning a value
-/// rather than by returning <see langword="false"/>.
-/// </summary>
-/// <remarks>
-/// It exists as a class only for that override. Everything else about it — the type name, the cancelable
-/// flag, the <c>returnValue</c> member — is set by <see cref="PageEvents.BeforeUnload"/>, and a page cannot
-/// tell it from an <c>Event</c> except by the rule.
-/// </remarks>
-internal sealed class JsBeforeUnloadEvent : JsEvent
-{
-    internal JsBeforeUnloadEvent(Engine engine, JsString type)
-        : base(engine, type, new EventInit(Bubbles: false, Cancelable: true, Composed: false), EventConstructor.TimeStampNow(engine))
-    {
-        _prototype = engine._mainRealm.Intrinsics.Event.PrototypeObject;
-    }
-
-    /// <inheritdoc />
-    internal override bool CancelsOnNonNullHandlerResult => true;
 }

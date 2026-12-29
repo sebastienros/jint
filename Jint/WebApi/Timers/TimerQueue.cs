@@ -166,6 +166,22 @@ internal sealed class TimerQueue
     }
 
     /// <summary>
+    /// Clears the timers of every window whose document is not fully active any more, as
+    /// https://html.spec.whatwg.org/multipage/document-lifecycle.html#unloading-document-cleanup-steps do with the map of active timers.
+    /// </summary>
+    internal void CancelOfInactiveRealms()
+    {
+        // A removal does not end the enumeration of a dictionary.
+        foreach (var pair in _active)
+        {
+            if (!pair.Value.Realm.IsFullyActive)
+            {
+                Cancel(pair.Key);
+            }
+        }
+    }
+
+    /// <summary>
     /// Takes the next timer that is due now, if any. Cancelled entries in front of it are discarded on the
     /// way, which is the other half of <see cref="Cancel"/> being O(1).
     /// </summary>
@@ -283,7 +299,6 @@ internal readonly record struct TimerDue(long Timestamp, long Sequence) : ICompa
 internal sealed class TimerEntry
 {
     private readonly TimerQueue _queue;
-    private readonly Realm _realm;
     private readonly ICallable _callback;
     private readonly JsValue[] _arguments;
     private Action? _job;
@@ -298,7 +313,7 @@ internal sealed class TimerEntry
         EventLoopRegistration registration)
     {
         _queue = queue;
-        _realm = realm;
+        Realm = realm;
         _callback = callback;
         _arguments = arguments;
         RequestedDelay = requestedDelay;
@@ -314,6 +329,9 @@ internal sealed class TimerEntry
             ? new EventLoopRegistration(registration.Generation, MemoryState: null)
             : registration;
     }
+
+    /// <summary>The realm of the window that the timer belongs to.</summary>
+    internal Realm Realm { get; }
 
     /// <summary>The id <c>setTimeout</c> returned, assigned by <see cref="TimerQueue.Schedule"/>.</summary>
     internal int Id { get; set; }
@@ -356,6 +374,14 @@ internal sealed class TimerEntry
             return;
         }
 
+        // A task runs only while its document is fully active, and destroying a document clears its map of active timers
+        // (https://html.spec.whatwg.org/multipage/document-lifecycle.html#destroy-a-document), so an interval ends here too.
+        if (!Realm.IsFullyActive)
+        {
+            _queue.Cancel(Id);
+            return;
+        }
+
         var previousNestingLevel = _queue.NestingLevel;
         _queue.NestingLevel = NestingLevel;
         try
@@ -378,11 +404,11 @@ internal sealed class TimerEntry
         }
         catch (Exception e) when (_queue.Diagnostics is { } diagnostics && ThrowCompletion.Is(e))
         {
-            var exception = ThrowCompletion.ToJavaScriptException(e, _realm);
+            var exception = ThrowCompletion.ToJavaScriptException(e, Realm);
             // WebIDL's "report" behavior is HTML's report an exception, whose step 5 fires an `error` event at
             // the global scope before step 6 reaches the console. A no-op unless the GlobalEvents feature is on
             // and a script is listening; see WebApiEngineState.FireGlobalErrorEvent.
-            _queue.Engine._webApi?.FireGlobalErrorEvent(_realm, exception);
+            _queue.Engine._webApi?.FireGlobalErrorEvent(Realm, exception);
 
             // Only a throw completion, which is exactly the class of failure a script could have caught
             // itself. Everything that exists to bound execution — ExecutionCanceledException,

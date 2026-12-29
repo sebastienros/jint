@@ -92,6 +92,42 @@ public sealed class DomSelectTests
         fixture.Number("select.length").Should().Be(0);
     }
 
+    // https://html.spec.whatwg.org/multipage/form-elements.html#dom-select-remove
+    [TestCase("select.remove()", "false|a,b,c")]
+    [TestCase("select.remove(0)", "true|b,c")]
+    [TestCase("select.remove(1)", "true|a,c")]
+    [TestCase("select.remove('2')", "true|a,b")]
+    [TestCase("select.remove(undefined)", "true|b,c")]
+    [TestCase("select.remove(-1)", "true|a,b,c")]
+    [TestCase("select.remove(3)", "true|a,b,c")]
+    [TestCase("select.options.remove(0)", "true|b,c")]
+    public void RemoveTakesAnOptionWithAnIndexAndTheSelectWithoutOne(string call, string expected)
+    {
+        using var fixture = DomTestFixture.Create(Document);
+        fixture.Evaluate("var select = document.getElementById('select'); var returned = " + call);
+        fixture.Text("[select.parentNode === document.getElementById('form'), Array.from(select.options, o => o.value)].join('|')")
+            .Should().Be(expected);
+        fixture.Bool("returned === undefined").Should().BeTrue();
+    }
+
+    [Test]
+    public void RemovingASelectWithoutAParentDoesNothing()
+    {
+        using var fixture = DomTestFixture.Create(Document);
+        fixture.Evaluate("var select = document.createElement('select'); select.append(new Option('A')); select.remove();");
+        fixture.Bool("select.parentNode === null && select.length === 1").Should().BeTrue();
+    }
+
+    [Test]
+    public void OnlyTheRemoveOfTheOptionsCollectionRequiresAnIndex()
+    {
+        using var fixture = DomTestFixture.Create(Document);
+        fixture.Text("[HTMLSelectElement.prototype.remove.length, HTMLOptionsCollection.prototype.remove.length].join('|')")
+            .Should().Be("0|1");
+        fixture.Text("(() => { try { document.getElementById('select').options.remove(); return 'none'; } catch (e) { return e.name; } })()")
+            .Should().Be("TypeError");
+    }
+
     [Test]
     public async Task SettingSelectedIndexFiresNoInputEventsAndFormResetRestoresDefaults()
     {

@@ -1414,6 +1414,13 @@ internal static partial class DomInterfaces
                     var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, "HTMLButtonElement.popoverTargetElement");
                     return global::Jint.Browser.Dom.BrowserPopovers.SetTargetElement(self.Realm, self.Target, args, "HTMLButtonElement.popoverTargetElement");
                 }))
+            .Method("reportValidity",
+                global::Jint.Browser.Dom.DomFailures.GuardMutation("HTMLButtonElement.reportValidity", static (thisObj, args) =>
+                {
+                    var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, "HTMLButtonElement.reportValidity");
+                    return global::Jint.Browser.Dom.DomConvert.Bool(global::Jint.Browser.Events.BrowserControlValidation.CheckValidity(self.Realm, self.Target));
+                }),
+                length: 0)
             .Method("setCustomValidity",
                 global::Jint.Browser.Dom.DomFailures.GuardMutation("HTMLButtonElement.setCustomValidity", static (thisObj, args) =>
                 {
@@ -1849,6 +1856,13 @@ internal static partial class DomInterfaces
                     var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, "HTMLFieldSetElement.name");
                     return global::Jint.Browser.Dom.DomReflected.HTMLFieldSetElementName.Set(self.Realm, self.Target, args);
                 }))
+            .Method("reportValidity",
+                global::Jint.Browser.Dom.DomFailures.GuardMutation("HTMLFieldSetElement.reportValidity", static (thisObj, args) =>
+                {
+                    var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, "HTMLFieldSetElement.reportValidity");
+                    return global::Jint.Browser.Dom.DomConvert.Bool(global::Jint.Browser.Events.BrowserControlValidation.CheckValidity(self.Realm, self.Target));
+                }),
+                length: 0)
             .Method("setCustomValidity",
                 global::Jint.Browser.Dom.DomFailures.GuardMutation("HTMLFieldSetElement.setCustomValidity", static (thisObj, args) =>
                 {
@@ -2977,6 +2991,13 @@ internal static partial class DomInterfaces
                     var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, "HTMLInputElement.readOnly");
                     return global::Jint.Browser.Dom.DomReflected.HTMLInputElementReadOnly.Set(self.Realm, self.Target, args);
                 }))
+            .Method("reportValidity",
+                global::Jint.Browser.Dom.DomFailures.GuardMutation("HTMLInputElement.reportValidity", static (thisObj, args) =>
+                {
+                    var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, "HTMLInputElement.reportValidity");
+                    return global::Jint.Browser.Dom.DomConvert.Bool(global::Jint.Browser.Events.BrowserControlValidation.CheckValidity(self.Realm, self.Target));
+                }),
+                length: 0)
             .Accessor("required",
                 global::Jint.Browser.Dom.DomFailures.Guard("HTMLInputElement.required", static (thisObj, args) =>
                 {
@@ -3049,6 +3070,13 @@ internal static partial class DomInterfaces
                     return global::Jint.Browser.Dom.DomInputMembers.SetSelectionRange(self.Realm, self.Target, args);
                 }),
                 length: 2)
+            .Method("showPicker",
+                global::Jint.Browser.Dom.DomFailures.GuardMutation("HTMLInputElement.showPicker", static (thisObj, args) =>
+                {
+                    var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, "HTMLInputElement.showPicker");
+                    return global::Jint.Browser.Events.BrowserPickers.ShowPicker(self.Realm, self.Target, "HTMLInputElement.showPicker");
+                }),
+                length: 0)
             .Accessor("size",
                 global::Jint.Browser.Dom.DomFailures.Guard("HTMLInputElement.size", static (thisObj, args) =>
                 {
@@ -4211,6 +4239,13 @@ internal static partial class DomInterfaces
                     var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, "HTMLObjectElement.name");
                     return global::Jint.Browser.Dom.DomReflected.HTMLObjectElementName.Set(self.Realm, self.Target, args);
                 }))
+            .Method("reportValidity",
+                global::Jint.Browser.Dom.DomFailures.GuardMutation("HTMLObjectElement.reportValidity", static (thisObj, args) =>
+                {
+                    var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, "HTMLObjectElement.reportValidity");
+                    return global::Jint.Browser.Dom.DomConvert.Bool(global::Jint.Browser.Events.BrowserControlValidation.CheckValidity(self.Realm, self.Target));
+                }),
+                length: 0)
             .Method("setCustomValidity",
                 global::Jint.Browser.Dom.DomFailures.GuardMutation("HTMLObjectElement.setCustomValidity", static (thisObj, args) =>
                 {
@@ -4518,6 +4553,13 @@ internal static partial class DomInterfaces
                     var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, "HTMLOutputElement.name");
                     return global::Jint.Browser.Dom.DomReflected.HTMLOutputElementName.Set(self.Realm, self.Target, args);
                 }))
+            .Method("reportValidity",
+                global::Jint.Browser.Dom.DomFailures.GuardMutation("HTMLOutputElement.reportValidity", static (thisObj, args) =>
+                {
+                    var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, "HTMLOutputElement.reportValidity");
+                    return global::Jint.Browser.Dom.DomConvert.Bool(global::Jint.Browser.Events.BrowserControlValidation.CheckValidity(self.Realm, self.Target));
+                }),
+                length: 0)
             .Method("setCustomValidity",
                 global::Jint.Browser.Dom.DomFailures.GuardMutation("HTMLOutputElement.setCustomValidity", static (thisObj, args) =>
                 {
@@ -4969,9 +5011,18 @@ internal static partial class DomInterfaces
                 global::Jint.Browser.Dom.DomFailures.GuardMutation("HTMLSelectElement.remove", static (thisObj, args) =>
                 {
                     var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, "HTMLSelectElement.remove");
-                    return global::Jint.Browser.Dom.DomSelectMembers.Remove(self.Realm, self.Target, global::Jint.Browser.Dom.DomConvert.RequiredInt32(args, 0, "HTMLSelectElement.remove"));
+                    return args.Length == 0
+                        ? global::Jint.Browser.Dom.DomChildNodeMembers.Remove(self.Target)
+                        : global::Jint.Browser.Dom.DomSelectMembers.Remove(self.Realm, self.Target, global::Jint.Browser.Dom.DomConvert.RequiredInt32(args, 0, "HTMLSelectElement.remove"));
                 }),
-                length: 1)
+                length: 0)
+            .Method("reportValidity",
+                global::Jint.Browser.Dom.DomFailures.GuardMutation("HTMLSelectElement.reportValidity", static (thisObj, args) =>
+                {
+                    var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, "HTMLSelectElement.reportValidity");
+                    return global::Jint.Browser.Dom.DomConvert.Bool(global::Jint.Browser.Events.BrowserControlValidation.CheckValidity(self.Realm, self.Target));
+                }),
+                length: 0)
             .Accessor("required",
                 global::Jint.Browser.Dom.DomFailures.Guard("HTMLSelectElement.required", static (thisObj, args) =>
                 {
@@ -5007,6 +5058,13 @@ internal static partial class DomInterfaces
                     global::Jint.Browser.Events.BrowserControlValidation.SetCustomValidity(self.Target, global::Jint.Browser.Dom.DomConvert.RequiredText(args, 0, "HTMLSelectElement.setCustomValidity")); return global::Jint.Native.JsValue.Undefined;
                 }),
                 length: 1)
+            .Method("showPicker",
+                global::Jint.Browser.Dom.DomFailures.GuardMutation("HTMLSelectElement.showPicker", static (thisObj, args) =>
+                {
+                    var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, "HTMLSelectElement.showPicker");
+                    return global::Jint.Browser.Events.BrowserPickers.ShowPicker(self.Realm, self.Target, "HTMLSelectElement.showPicker");
+                }),
+                length: 0)
             .Accessor("size",
                 global::Jint.Browser.Dom.DomFailures.Guard("HTMLSelectElement.size", static (thisObj, args) =>
                 {
@@ -6015,6 +6073,13 @@ internal static partial class DomInterfaces
                     var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, "HTMLTextAreaElement.readOnly");
                     return global::Jint.Browser.Dom.DomReflected.HTMLTextAreaElementReadOnly.Set(self.Realm, self.Target, args);
                 }))
+            .Method("reportValidity",
+                global::Jint.Browser.Dom.DomFailures.GuardMutation("HTMLTextAreaElement.reportValidity", static (thisObj, args) =>
+                {
+                    var self = global::Jint.Browser.Dom.DomBindings.Bind<global::Jint.HtmlParser.Element>(thisObj, "HTMLTextAreaElement.reportValidity");
+                    return global::Jint.Browser.Dom.DomConvert.Bool(global::Jint.Browser.Events.BrowserControlValidation.CheckValidity(self.Realm, self.Target));
+                }),
+                length: 0)
             .Accessor("required",
                 global::Jint.Browser.Dom.DomFailures.Guard("HTMLTextAreaElement.required", static (thisObj, args) =>
                 {

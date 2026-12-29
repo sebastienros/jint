@@ -1,5 +1,6 @@
 using Jint.Native;
 using Jint.Runtime;
+using Jint.Runtime.Environments;
 using Jint.Runtime.Interpreter;
 using Jint.Runtime.Interpreter.Expressions;
 using Jint.Runtime.Interpreter.Statements;
@@ -564,6 +565,16 @@ internal sealed class CachedHoistingScope
     public HoistingScope Scope { get; }
     public List<Key> VarNames { get; }
     public DeclarationCache LexNames { get; }
+
+    /// <summary>
+    /// The slots of the script's lexical declarations, null when there are none. Built by the first engine that runs the
+    /// script, because the scope of an eval's source is cached here too and has no use for it. Engines that build it at
+    /// the same time build the same.
+    /// </summary>
+    internal GlobalLexicalLayout? GlobalLexicals
+        => LexNames.Declarations.Count == 0 ? null : _globalLexicals ??= GlobalLexicalLayout.Build(LexNames.Declarations);
+
+    private GlobalLexicalLayout? _globalLexicals;
 }
 
 internal static class AstPreparationExtensions
@@ -610,5 +621,13 @@ internal static class AstPreparationExtensions
         }
 
         return cache.Declarations;
+    }
+
+    /// <summary>
+    /// The slots for <paramref name="lexNames"/>, which are the lexical declarations of <paramref name="script"/>.
+    /// </summary>
+    internal static GlobalLexicalLayout? GetGlobalLexicals(this Script script, List<ScopedDeclaration> lexNames)
+    {
+        return script.UserData is CachedHoistingScope cached ? cached.GlobalLexicals : GlobalLexicalLayout.Build(lexNames);
     }
 }
