@@ -382,6 +382,18 @@ KnownAotGap("JS array -> Collection<short> parameter", static () =>
     Expect(2, engine.Evaluate("taker.countCollection([1, 2])"));
 });
 
+// HostException.CreateStruct makes the struct, with the constructor that it declares if there is one, and what that
+// constructor throws reaches the handler as it was thrown. A struct with no member to set takes no object.
+Probe("JS object -> struct parameter", static () =>
+{
+    var engine = new Engine(static cfg => { cfg.CatchClrExceptions(); cfg.Interop.ExposeDetailedExceptionMessages = true; });
+    engine.SetValue("taker", new StructTaker());
+    Expect("2 x 3", engine.Evaluate("taker.takeExtent({ width: 2, height: 3 })"));
+    Expect("2 x 9", engine.Evaluate("taker.takeStarted({ width: 2 })"));
+    Expect("Error: constructor", engine.Evaluate("try { taker.takeFailing({}); 'no throw' } catch (e) { String(e) }"));
+    Expect("TypeError", engine.Evaluate("try { taker.takeToken({ text: 'a' }); 'no throw' } catch (e) { e.name }"));
+});
+
 Probe("script-built generic CLR type, reference type argument", static () =>
 {
     var engine = new Engine(static cfg => cfg.AllowClr(typeof(Company).Assembly, typeof(string).Assembly));
@@ -787,6 +799,37 @@ public class ListTaker
     public int SumList(List<int> values) { var sum = 0; foreach (var v in values) { sum += v; } return sum; }
     public long SumEnumerable(IEnumerable<long> values) { long sum = 0; foreach (var v in values) { sum += v; } return sum; }
     public int CountCollection(System.Collections.ObjectModel.Collection<short> values) => values.Count;
+}
+
+public class StructTaker
+{
+    public string TakeExtent(Extent value) => $"{value.Width} x {value.Height}";
+    public string TakeStarted(Started value) => $"{value.Width} x {value.Height}";
+    public string TakeFailing(Failing value) => "called";
+    public string TakeToken(Token value) => "called";
+
+    public struct Extent
+    {
+        public int Width { get; set; }
+        public int Height { get; set; }
+    }
+
+    public struct Started()
+    {
+        public int Width { get; set; }
+        public int Height { get; set; } = 9;
+    }
+
+    public struct Failing
+    {
+        public Failing() => throw new InvalidOperationException("constructor");
+        public int Value { get; set; }
+    }
+
+    public readonly struct Token
+    {
+        public string Text => "";
+    }
 }
 
 /// <summary>
