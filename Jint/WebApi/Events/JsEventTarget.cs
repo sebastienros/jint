@@ -798,14 +798,13 @@ internal class JsEventTarget : ObjectInstance
 
         var result = _engine.Call(handler, ev.CurrentTarget, [ev], expression: null);
 
-        // Step 4's BeforeUnloadEvent arm: "if return value is not null, then set event's canceled flag".
-        // Undefined counts as null here — a handler with no return statement must not stop a navigation —
-        // and the event decides, so the engine needs to know nothing about the interface that has the rule.
-        if (ev.CancelsOnNonNullHandlerResult)
+        // `onbeforeunload` is an OnBeforeUnloadEventHandler, whose result is a `DOMString?` whatever event it hears, so
+        // undefined is null and `false` is a string.
+        if (string.Equals(ev.TypeName, "beforeunload", StringComparison.Ordinal))
         {
             if (!result.IsNull() && !result.IsUndefined())
             {
-                ev.SetCanceledFlag();
+                ev.ProcessBeforeUnloadResult(TypeConverter.ToString(result));
             }
 
             return;

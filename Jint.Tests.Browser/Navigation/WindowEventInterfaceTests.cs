@@ -72,6 +72,47 @@ public sealed class WindowEventInterfaceTests
         else (await navigate.Should().ThrowAsync<global::Jint.Browser.NavigationFailedException>()).WithMessage("*beforeunload*");
     }
 
+    // The handler returns a `DOMString?`, so every value but null and undefined becomes a string.
+    [TestCase("() => ({ toString: () => 'stay' })", "true,stay")]
+    [TestCase("() => false", "true,false")]
+    [TestCase("() => ''", "true,")]
+    [TestCase("() => null", "false,")]
+    [TestCase("() => undefined", "false,")]
+    [TestCase("e => { e.returnValue = 'own'; return 'other'; }", "true,own")]
+    [TestCase("e => { e.returnValue = 'own'; }", "false,own")]
+    public async Task TheResultOfTheBeforeUnloadHandlerBecomesTheReturnValue(string handler, string expected)
+    {
+        await using var fixture = await CreateAsync("<p>x");
+        (await fixture.Page.EvaluateAsync<string>($$"""
+            const event = document.createEvent('BeforeUnloadEvent');
+            event.initEvent('beforeunload', false, true);
+            onbeforeunload = {{handler}};
+            dispatchEvent(event);
+            onbeforeunload = null;
+            [event.defaultPrevented, event.returnValue].join()
+            """)).Should().Be(expected);
+        fixture.Page.Errors.Should().BeEmpty();
+    }
+
+    // Its result is a string here too, which is never the `false` that cancels, and only a BeforeUnloadEvent takes it.
+    [Test]
+    public async Task TheBeforeUnloadHandlerCannotCancelAnotherEvent()
+    {
+        await using var fixture = await CreateAsync("<p>x");
+        (await fixture.Page.EvaluateAsync<string>("""
+            const heard = [];
+            const dispatch = value => {
+                onbeforeunload = () => value;
+                heard.push(dispatchEvent(new CustomEvent('beforeunload', { cancelable: true })));
+            };
+            dispatch(false);
+            dispatch({ toString() { heard.push('toString'); return 'stay'; } });
+            onbeforeunload = null;
+            heard.join()
+            """)).Should().Be("true,toString,true");
+        fixture.Page.Errors.Should().BeEmpty();
+    }
+
     private static async Task<LoopbackPage> CreateAsync(string markup)
     {
         var fixture = await LoopbackPage.CreateAsync(server => server.MapHtml("/", markup).MapHtml("/next", "<p>next"));
