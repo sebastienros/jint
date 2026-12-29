@@ -179,7 +179,7 @@ public sealed class ModuleInsertionTests
     private const string Add = """
         <script>
             globalThis.heard = top.heard ??= [];
-            globalThis.release = () => fetch('/release');
+            globalThis.release = top.release;
             globalThis.add = (type, src, text, async = false) => {
                 const script = document.createElement('script');
                 script.type = type;
@@ -193,20 +193,12 @@ public sealed class ModuleInsertionTests
     /// <summary>A page with <c>add(type, src, text, async)</c>, and <c>/slow.js</c> that is held until <c>release()</c>.</summary>
     private static async Task<LoopbackPage> SlowModuleAsync(Action<global::Jint.Browser.BrowserOptions>? configure = null, string markup = "<body>" + Add)
     {
-        var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var hold = new ResponseHold();
         var fixture = await LoopbackPage.CreateAsync(server => server
             .MapHtml("/", markup)
-            .Map("/release", _ => { released.TrySetResult(); return LoopbackResponse.Html(""); })
             .Map("/second.js", static _ => LoopbackResponse.Script("heard.push('second')"))
-            .Map("/slow.js", _ => new LoopbackResponse
-            {
-                Body = "heard.push('slow')",
-                WriteBodyAsync = async (stream, token) =>
-                {
-                    await released.Task.WaitAsync(token);
-                    await stream.WriteAsync("heard.push('slow')"u8.ToArray(), token);
-                },
-            }.With("Content-Type", "text/javascript")), configureBrowser: configure);
+            .Map("/slow.js", _ => LoopbackResponse.Script("heard.push('slow')").HeldBy(hold)), configureBrowser: configure);
+        fixture.LetScriptRelease(hold);
         await fixture.Page.NavigateAsync(fixture.Url("/"));
         return fixture;
     }

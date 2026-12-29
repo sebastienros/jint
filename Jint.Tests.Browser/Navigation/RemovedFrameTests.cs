@@ -192,9 +192,8 @@ public sealed class RemovedFrameTests
                     }, 0);
                 </script>
                 {{markup}}
-                """),
-            configureBrowser: options => options.ConfigureEngine(engineOptions =>
-                engineOptions.Configure(engine => engine.SetValue("release", hold.Release))));
+                """));
+        fixture.LetScriptRelease(hold);
         await fixture.Page.NavigateAsync(fixture.Url("/page"));
         fixture.Page.Errors.Should().BeEmpty();
         return await fixture.Page.EvaluateAsync<string>(

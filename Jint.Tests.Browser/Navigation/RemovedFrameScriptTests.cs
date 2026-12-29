@@ -355,18 +355,12 @@ public sealed class RemovedFrameScriptTests
     [Test]
     public async Task ATimerRunsWhileTheDocumentOfTheFrameIsParsed()
     {
-        await using var fixture = await LoopbackPage.CreateAsync(static server => server
+        var hold = new ResponseHold();
+        await using var fixture = await LoopbackPage.CreateAsync(server => server
             .MapHtml("/", "<script>heard = []</script><iframe src=/child></iframe>")
-            .MapHtml("/child", "<script>setTimeout(() => parent.heard.push('timer'), 0)</script><script src=/slow.js></script>")
-            .Map("/slow.js", static _ => new LoopbackResponse
-            {
-                Body = "parent.heard.push('script')",
-                WriteBodyAsync = static async (stream, token) =>
-                {
-                    await Task.Delay(100, token);
-                    await stream.WriteAsync("parent.heard.push('script')"u8.ToArray(), token);
-                },
-            }.With("Content-Type", "text/javascript")));
+            .MapHtml("/child", "<script>setTimeout(() => { parent.heard.push('timer'); parent.release(); }, 0)</script><script src=/slow.js></script>")
+            .Map("/slow.js", _ => LoopbackResponse.Script("parent.heard.push('script')").HeldBy(hold)));
+        fixture.LetScriptRelease(hold);
         await fixture.Page.NavigateAsync(fixture.Url("/"));
 
         (await fixture.Page.EvaluateAsync<string>("heard.join()")).Should().Be("timer,script");

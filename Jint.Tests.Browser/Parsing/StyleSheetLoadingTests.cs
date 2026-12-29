@@ -208,9 +208,8 @@ public class StyleSheetLoadingTests
                     <link rel="stylesheet" href="/site.css" onload="window.rules = this.sheet.cssRules.length; __ready()">
                     <script src="/probe.js"></script>
                     </head><body></body></html>
-                    """),
-            configureBrowser: options => options.ConfigureEngine(engineOptions =>
-                engineOptions.Configure(engine => engine.SetValue("__ready", hold.Release))));
+                    """));
+        loopback.LetScriptRelease(hold, "__ready");
 
         await loopback.Page.NavigateAsync(loopback.Url("/"));
 
