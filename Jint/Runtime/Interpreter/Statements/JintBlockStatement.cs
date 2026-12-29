@@ -72,8 +72,8 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
         DeclarativeEnvironment? blockEnv = null;
         Environment? oldEnv = null;
         var engine = context.Engine;
-        var suspendable = engine.ExecutionContext.Suspendable;
         var blockState = _blockState;
+        var suspendable = blockState.MaySuspend ? engine.ExecutionContext.Suspendable : null;
         if (blockState.Declarations.Count > 0)
         {
             if (suspendable is { IsResuming: true }

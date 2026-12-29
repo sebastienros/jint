@@ -11,11 +11,12 @@ internal sealed class JintWhileStatement : JintIterationStatement<WhileStatement
     private readonly string? _labelSetName;
     private readonly ProbablyBlockStatement _body;
     private readonly JintExpression _test;
+    private readonly bool _testMaySuspend;
 
     // Tight-lane state, mirroring JintForStatement: a structurally-Normal body executes via
-    // ExecuteDiscarded with no per-statement ceremony. While has no loop-env flattening
-    // machinery, so bodies with lexical declarations (which need a fresh block environment
-    // per iteration) stay on the generic path.
+    // ExecuteDiscarded with no per-statement ceremony, in a loop that cannot suspend. While has
+    // no loop-env flattening machinery, so bodies with lexical declarations (which need a fresh
+    // block environment per iteration) stay on the generic path.
     private readonly bool _tightBodyEligible;
     private readonly JintStatement? _tightSingleStatement;
     private readonly JintStatementList? _tightBodyList;
@@ -25,8 +26,9 @@ internal sealed class JintWhileStatement : JintIterationStatement<WhileStatement
         _labelSetName = statement.LabelSet?.Name;
         _body = new ProbablyBlockStatement(statement.Body);
         _test = JintExpression.Build(statement.Test);
+        _testMaySuspend = SuspensionPoints.MaySuspend(statement.Test);
 
-        if (JintForStatement.IsTightBodyShape(statement.Body))
+        if (!SuspensionPoints.MaySuspend(statement) && JintForStatement.IsTightBodyShape(statement.Body))
         {
             if (_body.BlockStatement is { } bodyBlock)
             {
@@ -52,15 +54,14 @@ internal sealed class JintWhileStatement : JintIterationStatement<WhileStatement
 
     protected override Completion ExecuteInternal(EvaluationContext context)
     {
-        // Same gate as JintForStatement.ForBodyEvaluation: with a structurally-Normal body,
-        // a non-suspendable frame, no per-statement (exact) constraint/debug checks and dead
+        // Same gate as JintForStatement.ForBodyEvaluation: with a structurally-Normal body
+        // that cannot suspend, no per-statement (exact) constraint/debug checks and dead
         // completion values, nothing per iteration remains observable but the test and the
         // body expressions. Amortized constraints stay live through the shared countdown.
         if (_tightBodyEligible
             && !context.CompletionValuesObservable
             && !context.ShouldRunPerStatementChecks
-            && !context.DebugMode
-            && context.Engine.ExecutionContext.Suspendable is null)
+            && !context.DebugMode)
         {
             return TightWhileBody(context);
         }
@@ -83,7 +84,7 @@ internal sealed class JintWhileStatement : JintIterationStatement<WhileStatement
                 var testHeld = _test.GetBooleanValue(context);
 
                 // Asked before the result is used: a yield that suspends can leave a true value behind.
-                if (context.IsSuspended())
+                if (_testMaySuspend && context.IsSuspended())
                 {
                     return SuspendedInOperand(context, _statement);
                 }
