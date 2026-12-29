@@ -1050,7 +1050,7 @@ internal sealed partial class ParserDriver : IDisposable
         if (window is not null)
         {
             if (recordTiming && _runtime.NavigationTiming is { } start) start.LoadEventStart = _runtime.Engine._webApi!.CurrentHighResolutionTime;
-            PageEvents.Fire(_runtime, window, "load");
+            PageEvents.FireLoadOrUnload(_runtime, window, "load");
             if (recordTiming && _runtime.NavigationTiming is { } end)
             {
                 end.LoadEventEnd = _runtime.Engine._webApi!.CurrentHighResolutionTime;
@@ -1123,7 +1123,7 @@ internal sealed partial class ParserDriver : IDisposable
             dom.LoadCompleted = true;
             // The events of a document that is not fully active any more reach nobody (Realm.IsFullyActive).
             SetFrameReadyState(dom, "complete");
-            PageEvents.Fire(_runtime, dom.WindowTarget!, "load");
+            PageEvents.FireLoadOrUnload(_runtime, dom.WindowTarget!, "load");
             PageEvents.FirePageTransition(_runtime, dom.WindowTarget!, "pageshow");
         }
         else

@@ -113,6 +113,30 @@ public sealed class WindowEventInterfaceTests
         fixture.Page.Errors.Should().BeEmpty();
     }
 
+    // The legacy target override flag of https://dom.spec.whatwg.org/#concept-event-dispatch, which HTML sets for four events.
+    [Test]
+    public async Task ALoadAndAnUnloadNameTheDocumentAsTheTarget()
+    {
+        const string ListenForTargets = """
+            <script>
+                for (const type of ['load', 'pageshow', 'popstate', 'hashchange', 'beforeunload', 'pagehide', 'unload']) addEventListener(type, e => {
+                    const target = e.target === document ? 'document' : e.target === window ? 'window' : 'other';
+                    const rest = e.srcElement === e.target && e.currentTarget === window && e.composedPath().join() === String(window);
+                    top.sessionStorage.setItem('heard', `${top.sessionStorage.getItem('heard') ?? ''}${self === top ? '' : 'frame '}${type}:${target}:${rest}\n`);
+                });
+            </script>
+            """;
+        await using var fixture = await CreateAsync(ListenForTargets + $"<iframe srcdoc=\"{System.Net.WebUtility.HtmlEncode(ListenForTargets)}\"></iframe>");
+        await fixture.Page.EvaluateAsync("history.pushState(null, '', '#x'); history.back()");
+        (await fixture.Page.WaitForAsync("sessionStorage.getItem('heard').includes('hashchange')", Jint.Tests.TestBudgets.WedgeCeiling)).Should().BeTrue();
+        await fixture.Page.NavigateAsync(fixture.Url("/next"));
+
+        (await HeardAsync(fixture))!.Split('\n').Should().Equal(
+            "frame load:document:true", "frame pageshow:document:true", "load:document:true", "pageshow:document:true",
+            "popstate:window:true", "hashchange:window:true",
+            "beforeunload:window:true", "pagehide:document:true", "unload:document:true");
+    }
+
     private static async Task<LoopbackPage> CreateAsync(string markup)
     {
         var fixture = await LoopbackPage.CreateAsync(server => server.MapHtml("/", markup).MapHtml("/next", "<p>next"));
