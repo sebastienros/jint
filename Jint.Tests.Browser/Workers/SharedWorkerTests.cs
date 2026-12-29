@@ -662,7 +662,8 @@ public sealed class SharedWorkerTests
     [TestCase("onconnect = e => { const spin=()=>Promise.resolve().then(spin); spin(); };")]
     public async Task SharedWorkerTasksAndMicrotasksRemainBounded(string script)
     {
-        await using var fixture = await Fixture(script, static options => options.LimitTasksByWork());
+        // In real time: a chain of microtasks asks the clock too rarely for LimitTasksByWork, and a slow start ends the same way.
+        await using var fixture = await Fixture(script, static options => options.MaxTaskDuration = TimeSpan.FromMilliseconds(100));
         await fixture.Page.NavigateAsync(fixture.Url("/index.html"));
         await fixture.Page.EvaluateAsync("globalThis.w = new SharedWorker('/worker.js')");
         var deadline = DateTime.UtcNow + _wait;

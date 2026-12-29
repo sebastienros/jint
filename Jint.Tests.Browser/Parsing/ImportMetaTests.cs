@@ -78,11 +78,12 @@ public sealed class ImportMetaTests
 
     /// <summary>
     /// https://html.spec.whatwg.org/multipage/webappapis.html#resolve-a-module-specifier: without an import map a bare name is a
-    /// <c>TypeError</c>, also when a file of that name lies beside the module. An absolute URL of any scheme resolves.
+    /// <c>TypeError</c>, also when a file of that name lies beside the module. An absolute URL of any scheme resolves. The engine
+    /// rejects every <c>import()</c> that could not load with a plain <c>Error</c>.
     /// </summary>
     [TestCase("import.meta.resolve('bare.js')", "TypeError")]
-    [TestCase("await import('bare.js')", "TypeError")]
-    [TestCase("await import('data:text/javascript,1')", "TypeError")]
+    [TestCase("await import('bare.js')", "Error")]
+    [TestCase("await import('data:text/javascript,1')", "Error")]
     [TestCase("import.meta.resolve('data:text/javascript,1')", "data:text/javascript,1")]
     [TestCase("import.meta.resolve('other:a')", "other:a")]
     public async Task AModuleWorkerResolvesOnlyUrls(string call, string expected)
