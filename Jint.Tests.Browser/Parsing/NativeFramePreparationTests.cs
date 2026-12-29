@@ -217,7 +217,7 @@ public sealed class NativeFramePreparationTests
     public async Task ATaskAfterAStoppedTurnFindsTheBodyOfTheOtherFrame()
     {
         ResponseHold first = new(), late = new();
-        bool armed = false, inserted = false, stopped = false;
+        bool armed = false, stopped = false;
         int checks = 0, stop = 0;
         var probe = new Probe();
         await using var fixture = await LoopbackPage.CreateAsync(server => server
@@ -249,18 +249,23 @@ public sealed class NativeFramePreparationTests
             configureBrowser: options => options.ConfigureEngine(engine => engine.AddConstraint(probe)));
         fixture.Page.Observe(new ScriptFunctions(engine => engine
             .SetValue("release", () => late.Release())
-            .SetValue("inserted", () => inserted = true)
+            .SetValue("inserted", () => armed = false)
             .SetValue("arm", () =>
             {
-                // The answer is there before the turn is stopped, so the next one goes on with the document.
+                // The document has arrived before the turn is stopped, so the next one goes on with it.
                 first.Release();
-                SpinWait.SpinUntil(() => fixture.Page.Requests.Any(static request => request is { Status: 200, BodyLength: > 0 } &&
-                    request.Url.EndsWith("/first", StringComparison.Ordinal)), TestBudgets.WedgeCeiling).Should().BeTrue();
+                SpinWait.SpinUntil(() => LoopbackPage.ArrivedFrames(PageRuntime.Find(engine)!) != 0, TestBudgets.WedgeCeiling).Should().BeTrue();
+                // Set here, on the thread of the page: the document before this one can still run checks and timers when its load
+                // has ended.
+                late = new();
+                checks = 0;
+                stopped = false;
                 armed = true;
             })));
         probe.Checking = () =>
         {
-            if (!armed || inserted || ++checks != stop) return;
+            if (!armed || ++checks != stop) return;
+            armed = false;
             stopped = true;
             throw new TimeoutException("stopped by the probe");
         };
@@ -268,9 +273,7 @@ public sealed class NativeFramePreparationTests
         var outcomes = new SortedSet<string>(StringComparer.Ordinal);
         do
         {
-            (first, late) = (new(), new());
-            armed = inserted = stopped = false;
-            checks = 0;
+            first = new();
             stop++;
             await fixture.Page.NavigateAsync(fixture.Url("/")).WaitAsync(TestBudgets.WedgeCeiling);
             outcomes.Add((await fixture.Page.EvaluateAsync<string>(
@@ -278,8 +281,10 @@ public sealed class NativeFramePreparationTests
         } while (stopped);
 
         TestContext.Out.WriteLine(stop + " checks: " + string.Join(" / ", outcomes));
-        stop.Should().BeGreaterThan(10);
-        outcomes.Should().Contain("body: first,late").And.NotContain(static outcome => outcome.Contains("no body", StringComparison.Ordinal));
+        // The turn was stopped before the frame was inserted, and while its document was shown.
+        outcomes.Should().Contain(static outcome => outcome.EndsWith(": first", StringComparison.Ordinal))
+            .And.Contain(static outcome => outcome.EndsWith(": first,", StringComparison.Ordinal))
+            .And.Contain("body: first,late").And.NotContain(static outcome => outcome.Contains("no body", StringComparison.Ordinal));
     }
 
     // A page can insert frames for as long as it lives.
