@@ -409,6 +409,7 @@ internal sealed class GraphModuleLoadPayload : ModuleLoadPayload
 internal sealed class DynamicImportPayload : ModuleLoadPayload
 {
     private readonly Engine _engine;
+    private readonly Realm _realm;
     private readonly ModuleRequest _moduleRequest;
     private readonly Action? _evaluationPending;
 
@@ -421,6 +422,7 @@ internal sealed class DynamicImportPayload : ModuleLoadPayload
     {
         _evaluationPending = evaluationPending;
         _engine = engine;
+        _realm = engine.Realm;
         _moduleRequest = moduleRequest;
         PromiseCapability = promiseCapability;
         Budget = budget ?? new ModuleLoadBudget(engine.Options.Modules);
@@ -438,7 +440,7 @@ internal sealed class DynamicImportPayload : ModuleLoadPayload
             return;
         }
 
-        _engine._host.ContinueDynamicImport(module!, _moduleRequest, PromiseCapability, Budget, _evaluationPending);
+        _engine._host.ContinueDynamicImport(module!, _moduleRequest, PromiseCapability, _realm, Budget, _evaluationPending);
     }
 }
 

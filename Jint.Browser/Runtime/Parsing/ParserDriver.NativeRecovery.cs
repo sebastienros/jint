@@ -15,9 +15,11 @@ internal sealed partial class ParserDriver
     internal bool HasPendingNativeRecovery => !_disposed &&
         (_pendingNativeDocuments.Count != 0 || _drain.Active is not null || _drain.Records.Count != 0 || _pendingFrameDocuments.Count != 0 || HasPendingCssImportRecovery);
 
-    // MetaCursor counts the facts of the record that a drain before this one has handled.
+    // MetaCursor counts the facts of the record that a drain before this one has handled. A host that the parser gives a
+    // shadow root has no record: it stands in the queue itself.
     [StructLayout(LayoutKind.Auto)]
-    private readonly record struct ResourceEnvelope(ResourceWatch Watch, MutationRecord Record, bool ImageDelegated, int MetaCursor = 0);
+    private readonly record struct ResourceEnvelope(ResourceWatch Watch, MutationRecord? Record, bool ImageDelegated, int MetaCursor = 0,
+        Element? ShadowHost = null);
 
     /// <summary>
     /// The records that wait and how far their delivery is. There is one, and one more for each time that frames load in
@@ -155,6 +157,6 @@ internal sealed partial class ParserDriver
     private static void ClearCapturedDocuments(ResourceEnvelope entry)
     {
         entry.Watch.Document.ClearPendingMutationNotifications();
-        foreach (var fact in entry.Record.HtmlMetaInsertions) fact.Document.ClearPendingMutationNotifications();
+        foreach (var fact in entry.Record?.HtmlMetaInsertions ?? []) fact.Document.ClearPendingMutationNotifications();
     }
 }

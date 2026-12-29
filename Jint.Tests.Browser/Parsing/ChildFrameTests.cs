@@ -601,6 +601,80 @@ public class ChildFrameTests
         (await loopback.Page.EvaluateAsync<int>("loads")).Should().Be(1);
     }
 
+    // The parser finds the shadow roots of its step together, and the load of a frame in one of them finds more.
+    [TestCaseSource(nameof(DeclarativeShadowRootsWithFrames))]
+    public async Task AFrameInADeclarativeShadowRootLoads(string markup, string documents)
+    {
+        await using var loopback = await LoopbackPage.CreateAsync(server => server.MapHtml("/", markup));
+        await loopback.Page.NavigateAsync(loopback.Url("/"));
+
+        (await loopback.Page.EvaluateAsync<string>("""
+            const framesOf = root => [...root.querySelectorAll('*')].flatMap(e =>
+                e.localName === 'iframe' ? [e.contentDocument] : e.shadowRoot ? framesOf(e.shadowRoot) : []);
+            const read = root => framesOf(root).map(d => `${d.querySelector('p').textContent}(${read(d)})`).join();
+            read(document)
+            """)).Should().Be(documents);
+        loopback.Page.Errors.Should().BeEmpty();
+    }
+
+    private static IEnumerable<TestCaseData> DeclarativeShadowRootsWithFrames()
+    {
+        yield return new TestCaseData(InShadowRoot("<p>1"), "1()").SetArgDisplayNames("in the page");
+        yield return new TestCaseData(Frame("<p>1" + InShadowRoot("<p>2")), "1(2())").SetArgDisplayNames("in a frame");
+        yield return new TestCaseData(InShadowRoot("<p>1" + InShadowRoot("<p>3")) + InShadowRoot("<p>2"), "1(3()),2()")
+            .SetArgDisplayNames("two, and the frame of the first adds a third");
+
+        static string InShadowRoot(string markup) => $"<div><template shadowrootmode=open>{Frame(markup)}</template></div>";
+        static string Frame(string markup) => $"<iframe srcdoc=\"{System.Net.WebUtility.HtmlEncode(markup)}\"></iframe>";
+    }
+
+    // Each script names the frames before it that have their document. In the second half the parser stops at a script between
+    // the host and its shadow root, so the root comes in a later step than the element it belongs to.
+    [TestCase("<div><root><1></root></div><div><root><2></root></div>", "1(),2(1)")]
+    [TestCase("<1><div><root><2></root></div><3>", "1(),2(1),3(1,2)")]
+    [TestCase("<1><div><root><2></root><3></div><div><root><4></root></div>", "1(),2(1),3(1,2),4(1,2,3)")]
+    [TestCase("<div><stop><root><1></root></div>", "1()")]
+    [TestCase("<div><stop><root><1></root></div><2>", "1(),2(1)")]
+    [TestCase("<div><div><stop><root><1></root></div><root><2></root></div>", "1(),2(1)")]
+    [TestCase("<div><stop><root><1></root></div><div><root><2></root></div><3>", "1(),2(1),3(1,2)")]
+    public async Task FramesInsideAndOutsideOfDeclarativeShadowRootsRunInTheOrderOfTheParser(string layout, string expected)
+    {
+        var body = System.Text.RegularExpressions.Regex.Replace(layout, @"<(\d)>", "<iframe title=$1 srcdoc='<p>$1</p><script>parent.run($1)</script>'></iframe>")
+            .Replace("<root>", "<template shadowrootmode=open>").Replace("</root>", "</template>").Replace("<stop>", "<script>0</script>");
+        await using var loopback = await LoopbackPage.CreateAsync(server => server.MapHtml("/", $$"""
+            <!doctype html>
+            <script>
+            var ran = [];
+            const framesIn = root => [...root.querySelectorAll('*')].flatMap(e =>
+                e.localName === 'iframe' ? [e] : e.shadowRoot ? framesIn(e.shadowRoot) : []);
+            function run(n) {
+                ran.push(`${n}(${framesIn(document).filter(f => f.title < n)
+                    .map(f => f.contentDocument?.querySelector('p')?.textContent).sort()})`);
+            }
+            </script>
+            {{body}}
+            """));
+        await loopback.Page.NavigateAsync(loopback.Url("/"));
+
+        (await loopback.Page.EvaluateAsync<string>("ran.join()")).Should().Be(expected);
+        loopback.Page.Errors.Should().BeEmpty();
+    }
+
+    [TestCase("")]
+    [TestCase("<script>0</script>")]
+    public async Task AStyleSheetInAShadowRootAtTheEndOfThePageApplies(string between)
+    {
+        await using var loopback = await LoopbackPage.CreateAsync(server => server
+            .Map("/sheet.css", _ => LoopbackResponse.Css("p { color: rgb(1, 2, 3) }"))
+            .MapHtml("/", "<!doctype html><script>var heard = []; onload = () => heard.push('window')</script><div id=host>" + between
+                + "<template shadowrootmode=open><p>a</p><link rel=stylesheet href=/sheet.css onload=\"heard.push('sheet')\"></template></div>"));
+        await loopback.Page.NavigateAsync(loopback.Url("/"));
+
+        (await loopback.Page.EvaluateAsync<string>("heard.join() + ' ' + getComputedStyle(host.shadowRoot.querySelector('p')).color"))
+            .Should().Be("sheet,window rgb(1, 2, 3)");
+        loopback.Page.Errors.Should().BeEmpty();
+    }
+
     /// <summary>A page that records the <c>load</c> and <c>error</c> its frame hears, and its own <c>load</c>.</summary>
     private static string FramePage(string source) => $"""
         <!doctype html>

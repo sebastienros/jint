@@ -156,7 +156,14 @@ internal sealed class JsBeforeUnloadEvent : JsEvent
     internal bool WantsPrompt => CanceledFlag || ReturnValue.Length != 0;
 
     /// <inheritdoc />
-    internal override bool CancelsOnNonNullHandlerResult => TypeName == "beforeunload";
+    internal override void ProcessBeforeUnloadResult(string result)
+    {
+        SetCanceledFlag();
+        if (ReturnValue.Length == 0)
+        {
+            ReturnValue = result;
+        }
+    }
 }
 
 /// <summary>

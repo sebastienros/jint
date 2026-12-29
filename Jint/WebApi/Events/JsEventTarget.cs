@@ -1,4 +1,5 @@
 #if NET8_0_OR_GREATER
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using Jint.Native;
 using Jint.Native.Object;
@@ -476,10 +477,16 @@ internal class JsEventTarget : ObjectInstance
     /// reduction of the algorithm to the single-item path «target»; a node takes the whole of it, over the
     /// path its <see cref="GetParent"/> builds.
     /// </summary>
+    /// <param name="ev">The event to dispatch.</param>
+    /// <param name="targetOverride">
+    /// The document that the event names as its target instead of this window: the <i>legacy target override flag</i>, which
+    /// only HTML sets, and only for a window.
+    /// </param>
     /// <returns>False when the event was canceled, which is what <c>dispatchEvent</c> returns.</returns>
-    internal bool DispatchEvent(JsEvent ev)
+    internal bool DispatchEvent(JsEvent ev, JsEventTarget? targetOverride = null)
     {
-        return IsNode || HasEventPath ? EventDispatch.Dispatch(this, ev) : DispatchFlat(ev);
+        Debug.Assert(targetOverride is null || IsGlobalScope && !IsNode && !HasEventPath);
+        return IsNode || HasEventPath ? EventDispatch.Dispatch(this, ev) : DispatchFlat(ev, targetOverride ?? this);
     }
 
     internal virtual bool HasEventPath => false;
@@ -489,13 +496,11 @@ internal class JsEventTarget : ObjectInstance
     /// target produces. See the class remarks for what that reduction does and does not change.
     /// </summary>
     /// <returns>False when the event was canceled, which is what <c>dispatchEvent</c> returns.</returns>
-    private bool DispatchFlat(JsEvent ev)
+    private bool DispatchFlat(JsEvent ev, JsEventTarget target)
     {
-        var targetValue = EventTargetValue;
-
         ev.DispatchFlag = true;
-        ev.Target = targetValue;
-        ev.CurrentTarget = targetValue;
+        ev.Target = target.EventTargetValue;
+        ev.CurrentTarget = EventTargetValue;
         ev.EventPhase = JsEvent.PhaseAtTarget;
 
         try
@@ -798,14 +803,13 @@ internal class JsEventTarget : ObjectInstance
 
         var result = _engine.Call(handler, ev.CurrentTarget, [ev], expression: null);
 
-        // Step 4's BeforeUnloadEvent arm: "if return value is not null, then set event's canceled flag".
-        // Undefined counts as null here — a handler with no return statement must not stop a navigation —
-        // and the event decides, so the engine needs to know nothing about the interface that has the rule.
-        if (ev.CancelsOnNonNullHandlerResult)
+        // `onbeforeunload` is an OnBeforeUnloadEventHandler, whose result is a `DOMString?` whatever event it hears, so
+        // undefined is null and `false` is a string.
+        if (string.Equals(ev.TypeName, "beforeunload", StringComparison.Ordinal))
         {
             if (!result.IsNull() && !result.IsUndefined())
             {
-                ev.SetCanceledFlag();
+                ev.ProcessBeforeUnloadResult(TypeConverter.ToString(result));
             }
 
             return;
