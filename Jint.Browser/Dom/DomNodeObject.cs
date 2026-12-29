@@ -87,7 +87,8 @@ internal class DomNodeObject : JsEventTarget, IDomWrapper
 
         if (DomTarget is Document)
         {
-            return string.Equals(ev.EventType.ToString(), "load", StringComparison.Ordinal)
+            // https://dom.spec.whatwg.org/#interface-document - only the document of the window has it as its parent.
+            return string.Equals(ev.EventType.ToString(), "load", StringComparison.Ordinal) || !ReferenceEquals(DomRealm.Document, DomTarget)
                 ? null
                 : DomRealm.WindowTarget;
         }

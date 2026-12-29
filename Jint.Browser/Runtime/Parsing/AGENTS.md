@@ -69,7 +69,9 @@ and navigation are in [Runtime](../AGENTS.md).
 - After the wait, commit nothing if the frame has navigated again or has left its document.
 - **While its first document is fetched, a frame shows an empty `about:blank`** (`IsInitialAboutBlank`), so that a task finds
   a document in it. It gets no realm until a script asks, no `load`, and does not count against `MaxFrameDocuments`. The
-  document around it waits for the next one. HTML then reuses its window for a document of the same origin. This does not.
+  document around it waits for the next one. The next document gets its window when both have the same origin
+  (`FrameWindows.KeepInitialWindow`), and every later one a new window. So what is installed on a window asks
+  `DomRealm.Document` and does not capture the document.
 - **A frame that leaves its document loses its browsing context** (`DestroyChildNavigable`), so nothing in it is fully active
   any more. A frame that comes back, or only moves, loads its document again. Two removals leave no record in time: one out
   of a document that is itself gone (`FrameOwner`), and one by a task that runs while the drain waits for a style sheet.

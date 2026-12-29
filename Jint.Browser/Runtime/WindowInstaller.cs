@@ -241,7 +241,7 @@ internal static class WindowInstaller
     }
 
     /// <summary>Installs the child global's Window brand and its independent event-handler slots.</summary>
-    internal static void InstallFrame(PageRuntime runtime, DomRealm dom, Document document)
+    internal static void InstallFrame(PageRuntime runtime, DomRealm dom)
     {
         InstallCookieStore(dom);
         Navigation.NavigationRealm.Install(dom);
@@ -251,7 +251,7 @@ internal static class WindowInstaller
         var target = engine._webApi!.GlobalEventTargetFor(realm);
         dom.WindowTarget = target;
         target.IsWindow = true;
-        var named = new WindowNamedProperties(runtime, dom, document);
+        var named = new WindowNamedProperties(runtime, dom);
         var prototype = _frameWindowShape.Instantiate(engine, named);
         var constructor = new WindowInterfaceObject(engine, realm, prototype);
         prototype.DefineOwnPropertyUnchecked("constructor", new PropertyDescriptor(constructor, PropertyFlag.NonEnumerable));

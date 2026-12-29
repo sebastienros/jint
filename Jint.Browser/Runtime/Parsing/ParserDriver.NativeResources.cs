@@ -1103,6 +1103,7 @@ internal sealed partial class ParserDriver
         ApplyDefaultStyle(document, defaultStyle);
         RetireDocumentWatches(previous);
         context.Activate(document);
+        FrameWindows.KeepInitialWindow(_runtime, previous, document);
         EndWorkOfInactiveDocuments();
         var dom = FrameWindows.DocumentRealm(_runtime, document);
         dom.AssociateContext(context);

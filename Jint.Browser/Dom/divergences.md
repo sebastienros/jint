@@ -18,8 +18,8 @@ replaces it as HTML at the existing URL. `Events/PageInputTests` covers executio
 Picker filling uses native temporal-value sanitization and user provenance without inventing a text selection;
 `Events/PageInputTests` and native `InputValueComponentTests` cover form values, trusted events and refusal.
 Child Location navigation uses the existing bounded frame loader, with `Parsing/FrameScriptTests` covering
-parent/source-attribute preservation and supersession. Child history, component setters and stable WindowProxy
-identity remain unsupported. `Element.scroll`, `scrollTo` and `scrollBy` use the existing virtual viewport
+parent/source-attribute preservation and supersession. Child history, component setters and a stable WindowProxy
+identity after the first document of a frame remain unsupported. `Element.scroll`, `scrollTo` and `scrollBy` use the existing virtual viewport
 range; non-scrolling elements still have no overflow range, and smooth scrolling is immediate.
 
 SVG 2's [element hierarchy](https://svgwg.org/svg2-draft/types.html#DOMInterfacesForSVGElements)
