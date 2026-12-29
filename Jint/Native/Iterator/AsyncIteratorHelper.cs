@@ -612,6 +612,7 @@ internal sealed class AsyncFlatMapIterator : AsyncIteratorHelper
         try
         {
             inner.AsyncIteratorClose(Realm, CompletionType.Return, CloseSourceAfterInner, promiseCapability);
+            interruption = null;
         }
         catch (Exception ex) when (Interruption.Note(ex, out interruption))
         {
@@ -698,6 +699,7 @@ internal sealed class AsyncFlatMapIterator : AsyncIteratorHelper
                         // inner iterator's end (sebastienros/jint#4439).
                         self._innerIterator = null;
                         self.RejectWithError(promiseCapability, self.Realm.Intrinsics.TypeError.Construct("Iterator result is not an object"));
+                        interruption = null;
                         return Undefined;
                     }
 

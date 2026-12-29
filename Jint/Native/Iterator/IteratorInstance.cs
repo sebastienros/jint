@@ -288,6 +288,7 @@ internal abstract partial class IteratorInstance : ObjectInstance
             }
 
             leaving = completion;
+            raised = null;
         }
         catch (Exception e) when (Interruption.Note(e, out raised))
         {
@@ -372,6 +373,8 @@ internal abstract partial class IteratorInstance : ObjectInstance
                     completion = CompletionType.Throw;
                 }
             }
+
+            raised = null;
         }
         catch (Exception e) when (Interruption.Note(e, out raised))
         {

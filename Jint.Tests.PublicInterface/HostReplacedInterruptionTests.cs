@@ -127,6 +127,20 @@ public class HostReplacedInterruptionTests
             const source = { __proto__: AsyncIterator.prototype, next() { return { value: 5 }; }, return() { act(); return { }; } };
             show(source.find(() => true)); show(source.take(0).next());
             """),
+        new("async flatMap, return of the inner iterator", """
+            const source = { __proto__: AsyncIterator.prototype, next() { return { value: 1 }; }, return() { record('closed'); return {}; } };
+            const flat = source.flatMap(() => ({ next() { return { value: 5 }; }, return() { act(); return {}; } }));
+            show(flat.next().then(() => flat.return()));
+            """),
+        new("for await over promises of a sync iterator", """
+            const promises = [acts(), 6].values();
+            const source = {
+                [Symbol.iterator]() { return this; },
+                next() { return promises.next(); },
+                return() { record('closed'); return {}; },
+            };
+            show((async () => { for await (const x of source) { record(x); } return 5; })());
+            """),
         new("forEach of an async iterator", "show((async function* () { yield 5; yield 6; })().forEach(() => { act(); }));"),
 
 #if NET8_0_OR_GREATER
@@ -192,6 +206,9 @@ public class HostReplacedInterruptionTests
         new("for-of that an error of its head closes", "record(outcomeOf(() => { for (const { y = actAndThrow() } of failing); }));"),
         new("array pattern that an error closes", "record(outcomeOf(() => { const [x = actAndThrow()] = failing; }));"),
         new("built-in that an error closes", "record(outcomeOf(() => Array.from(failing, actAndThrow)));"),
+        new("for-of that a break closes", "record(outcomeOf(() => { for (const x of failing) { act(); break; } }));"),
+        new("array pattern that ends closes", "record(outcomeOf(() => { const [{ y = act() }] = failing; }));"),
+
         // act() runs while a completion of the script is on its way as an exception.
         new("return in a pattern", "leave(function* () { [o[yield 1]] = closing(act); record('goes on'); });"),
         new("return in a pattern in a block of its own", """
@@ -262,6 +279,22 @@ public class HostReplacedInterruptionTests
             };
             show(AsyncIterator.prototype.reduce.call(source, actsAfter.bind(null, throws), 0));
             """),
+        new("error through the host in the return of an async generator", """
+            const value = () => Object.defineProperty(Promise.resolve(5), 'constructor', { get: actsAfter.bind(null, throws) });
+            const started = (async function* () { yield 5; })(), fresh = (async function* () { yield 5; })();
+            show(started.next()); show(started.return(value())); show(started.next());
+            show(fresh.return(value())); show(fresh.next());
+            """),
+        new("error through the host in the result of a delegate", """
+            const inner = {
+                [Symbol.asyncIterator]() { return this; },
+                next() { return Object.defineProperty({ value: 5 }, 'done', { get: actsAfter.bind(null, throws) }); },
+            };
+            const g = (async function* () { yield* inner; })();
+            show(g.next()); show(g.next());
+            """),
+        new("error through the host in a module", "show(import('throwsThroughHost'));"),
+        new("error through the host in a module that awaits", "show(import('awaitsAndThrowsThroughHost'));"),
 
         // The same clean-up in a member of a .NET object.
         new("error through a delegate", Caught("runs(throws, act)")),
@@ -276,6 +309,10 @@ public class HostReplacedInterruptionTests
         new("error through an indexer", Caught("bag(throws, act).x")),
         new("error through the setter of an indexer", Caught("bag(throws, act).x = 1")),
         new("error through a constructor", Caught("new Made(throws, act)")),
+
+        // An enumerator of the host that fails and then cleans up.
+        new("error of a step of an enumerator", "record(outcomeOf(() => { for (const x of failsInStep(act)) { } }));"),
+        new("error of the disposal of an enumerator", "record(outcomeOf(() => { for (const x of failsInDispose(act)) { break; } }));"),
     ];
 
     private static string Caught(string expression)
@@ -350,6 +387,8 @@ public class HostReplacedInterruptionTests
         engine.SetValue("members", new Func<Action, Action, Members>(static (run, act) => new Members(run, act)));
         engine.SetValue("bag", new Func<Action, Action, Bag>(static (run, act) => new Bag(run, act)));
         engine.SetValue("Made", typeof(Made));
+        engine.SetValue("failsInStep", new Func<Action, IEnumerable<int>>(FailsInStep));
+        engine.SetValue("failsInDispose", new Func<Action, IEnumerable<int>>(FailsInDispose));
         // While the host waits for it, the engine runs what it has left to run. On a slow computer it can end before the wait
         // begins: then the test cannot see such a job, but it does not fail either.
         engine.SetValue("later", new Func<Task>(static () => Task.Delay(30)));
@@ -410,6 +449,8 @@ public class HostReplacedInterruptionTests
         engine.Modules.Add("waits", "import 'awaits'; act(); export const value = 5;");
         engine.Modules.Add("waitsToo", "import 'awaits'; record('waitsToo'); export const value = 6;");
         engine.Modules.Add("disposes", "await using r = { [Symbol.asyncDispose]() { act(); } }; export const value = 5;");
+        engine.Modules.Add("throwsThroughHost", "export const value = actsAfter(() => { throw new Error('of the script'); });");
+        engine.Modules.Add("awaitsAndThrowsThroughHost", "await null; export const value = actsAfter(() => { throw new Error('of the script'); });");
 
         engine.Execute(shape.Script);
         engine.Evaluate("(async () => { await null; return 'works'; })()").UnwrapIfPromise().AsString().Should().Be("works");
@@ -426,6 +467,24 @@ public class HostReplacedInterruptionTests
         finally
         {
             act();
+        }
+    }
+
+    private static IEnumerable<int> FailsInStep(Action act)
+    {
+        RunBoth(static () => throw new IOException("of the enumerator"), act);
+        yield return 1;
+    }
+
+    private static IEnumerable<int> FailsInDispose(Action act)
+    {
+        try
+        {
+            yield return 1;
+        }
+        finally
+        {
+            RunBoth(static () => throw new IOException("of the enumerator"), act);
         }
     }
 

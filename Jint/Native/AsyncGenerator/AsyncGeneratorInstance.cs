@@ -321,15 +321,17 @@ internal sealed class AsyncGeneratorInstance : ObjectInstance, ISuspendable
         JsPromise? promise = null;
         JsValue? error = null;
         Exception? interruption = null;
+        Exception? thrown = null;
         _engine.EnterExecutionContext(in _asyncGeneratorContext);
         try
         {
             promise = PromiseConstructor.ResolveForAwaitToPromise(_engine, value);
             interruption = null;
         }
-        catch (Exception e) when (ThrowCompletion.Is(e, out interruption))
+        catch (Exception e) when (ThrowCompletion.Is(e, out interruption, ref thrown))
         {
-            error = ThrowCompletion.ValueOf(e, _asyncGeneratorContext.Realm);
+            interruption = null;
+            error = ThrowCompletion.ValueOf(thrown, _asyncGeneratorContext.Realm);
         }
         finally
         {
@@ -397,15 +399,17 @@ internal sealed class AsyncGeneratorInstance : ObjectInstance, ISuspendable
         var context = _engine._evaluationContext;
         Completion result;
         Exception? interruption = null;
+        Exception? thrown = null;
 
         try
         {
             result = _generatorBody.Execute(context);
             interruption = null;
         }
-        catch (Exception e) when (ThrowCompletion.Is(e, out interruption))
+        catch (Exception e) when (ThrowCompletion.Is(e, out interruption, ref thrown))
         {
-            var error = ThrowCompletion.ValueOf(e, genContext.Realm);
+            interruption = null;
+            var error = ThrowCompletion.ValueOf(thrown, genContext.Realm);
 
             // Leave context up front so any async dispose work below runs (and its
             // Promise.then callbacks fire) without the generator's execution context
@@ -569,15 +573,17 @@ internal sealed class AsyncGeneratorInstance : ObjectInstance, ISuspendable
         // microtasks.
         JsPromise promise;
         Exception? interruption = null;
+        Exception? thrown = null;
         try
         {
             promise = PromiseConstructor.ResolveForAwaitToPromise(_engine, value);
             interruption = null;
         }
-        catch (Exception e) when (ThrowCompletion.Is(e, out interruption))
+        catch (Exception e) when (ThrowCompletion.Is(e, out interruption, ref thrown))
         {
+            interruption = null;
             _asyncGeneratorState = AsyncGeneratorState.Completed;
-            AsyncGeneratorReject(ThrowCompletion.ValueOf(e, _asyncGeneratorContext.Realm), promiseCapability);
+            AsyncGeneratorReject(ThrowCompletion.ValueOf(thrown, _asyncGeneratorContext.Realm), promiseCapability);
             AsyncGeneratorResumeNext();
             return;
         }

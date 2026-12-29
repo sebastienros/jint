@@ -557,6 +557,7 @@ internal sealed class JintYieldExpression : JintExpression
             {
                 returnValue = IteratorValue(innerObj);
                 leaving = CompletionType.Normal;
+                interruption = null;
                 return null;
             }
 
@@ -614,6 +615,7 @@ internal sealed class JintYieldExpression : JintExpression
                 // Step 7.c.iii: the value received is the return completion's.
                 returnValue = receivedValue;
                 leaving = CompletionType.Return;
+                interruption = null;
                 return null;
             }
 
@@ -631,6 +633,7 @@ internal sealed class JintYieldExpression : JintExpression
             {
                 returnValue = IteratorValue(innerReturnObj);
                 leaving = CompletionType.Return;
+                interruption = null;
                 return null;
             }
 
@@ -848,16 +851,18 @@ internal sealed class JintYieldExpression : JintExpression
             var done = false;
             JsValue value = JsValue.Undefined;
             Exception? interruption = null;
+            Exception? thrown = null;
             try
             {
                 done = IteratorComplete(resultObj);
                 value = IteratorValue(resultObj);
                 interruption = null;
             }
-            catch (Exception e) when (ThrowCompletion.Is(e, out interruption))
+            catch (Exception e) when (ThrowCompletion.Is(e, out interruption, ref thrown))
             {
+                interruption = null;
                 ReleaseAfterForwardedResumption(asyncGenerator, delegationResumeType, CompletionType.Throw, promiseCapability);
-                asyncGenerator.ThrowAfterDelegation(ThrowCompletion.ValueOf(e, engine.Realm), promiseCapability);
+                asyncGenerator.ThrowAfterDelegation(ThrowCompletion.ValueOf(thrown, engine.Realm), promiseCapability);
                 return JsValue.Undefined;
             }
             finally

@@ -2941,6 +2941,7 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
         // (sebastienros/jint#4406). Release disposes once, however often this is reached.
         private protected override void CloseNativeState(CompletionType completion, Exception? interruption)
         {
+            Exception? thrown = null;
             try
             {
                 Release();
@@ -2950,9 +2951,9 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
                 // IteratorClose step 5 (https://tc39.es/ecma262/#sec-iteratorclose): the throw that is closing the
                 // iterator wins over one from the host's Dispose.
             }
-            catch (Exception e) when (HostException.AsksHandler(_engine, e))
+            catch (Exception e) when (HostException.AsksHandler(_engine, e) && ExceptionFilter.Keep(e, ref thrown))
             {
-                HostException.EndCall(_engine, e);
+                HostException.EndCall(_engine, thrown);
             }
         }
 
@@ -2960,6 +2961,7 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
         {
             var completed = false;
             Exception? interruption = null;
+            Exception? thrown = null;
             try
             {
                 var hasNext = _enumerator.MoveNext();
@@ -2980,11 +2982,11 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
                 // (sebastienros/jint#4410).
                 Release();
             }
-            catch (Exception e) when (HostException.AsksHandler(_engine, e))
+            catch (Exception e) when (HostException.AsksHandler(_engine, e) && ExceptionFilter.Keep(e, ref thrown))
             {
                 // The host's enumerator goes first, as in a method of the host that has a foreach.
                 CloseNativeState(CompletionType.Throw, interruption: null);
-                HostException.EndCall(_engine, e);
+                HostException.EndCall(_engine, thrown);
             }
             catch (Exception e) when (Interruption.Note(e, out interruption))
             {

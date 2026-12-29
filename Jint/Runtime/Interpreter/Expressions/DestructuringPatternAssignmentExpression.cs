@@ -461,6 +461,7 @@ internal sealed partial class DestructuringPatternAssignmentExpression : JintExp
             }
 
             completionType = CompletionType.Normal;
+            interruption = null;
         }
         catch (Exception e) when (Interruption.Note(e, out interruption))
         {

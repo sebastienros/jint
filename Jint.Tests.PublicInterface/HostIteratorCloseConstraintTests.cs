@@ -1,6 +1,7 @@
 #nullable enable
 
 using Jint.Runtime;
+using Jint.Runtime.Interop;
 #if NET8_0_OR_GREATER
 using Microsoft.Extensions.Time.Testing;
 #endif
@@ -409,6 +410,43 @@ public class HostIteratorCloseConstraintTests
 
                 break;
         }
+    }
+
+    /// <summary>
+    /// An exception in <c>return</c> that the clean-up of a host function replaced is not leaving: what <c>Dispose</c> raises
+    /// after it is judged by what does leave.
+    /// </summary>
+    [TestCase("throw new Error('body')", "deep(1000)", typeof(MemoryLimitExceededException))]
+    [TestCase("deep(1000)", "stop()", typeof(RecursionDepthOverflowException))]
+    public void AReplacedExceptionInReturnDoesNotDecideWhatDisposeMayRaise(string leaving, string replaced, Type expected)
+    {
+        using var harness = new Harness("HostException");
+        var engine = harness.Engine;
+        engine.SetValue("disposing", new Func<Action, IEnumerable<int>>(Disposing));
+        engine.SetValue("cleansUp", new ClrFunction(engine, "cleansUp", (_, arguments) =>
+        {
+            try
+            {
+                return engine.Call(arguments[0]);
+            }
+            finally
+            {
+                throw new JavaScriptException(engine.Intrinsics.Error, "clean-up failed");
+            }
+        }));
+
+        var thrown = Caught.Exception(() => engine.Evaluate(harness.Script($$"""
+            const items = disposing(() => { reached(); new Array(5000); });
+            Object.getPrototypeOf(items[Symbol.iterator]()).return = () => {
+                reached();
+                try { cleansUp(() => { {{replaced}}; }); } catch { }
+                return {};
+            };
+            for (const x of items) { {{leaving}}; }
+            """)));
+
+        thrown.Should().BeOfType(expected);
+        harness.ReturnCalls.Should().Be(2);
     }
 
     private static IEnumerable<int> Disposing(Action dispose)

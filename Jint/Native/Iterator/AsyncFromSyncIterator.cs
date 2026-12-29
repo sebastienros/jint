@@ -234,6 +234,7 @@ internal sealed partial class AsyncFromSyncIteratorPrototype : ObjectInstance
         try
         {
             valueWrapper = (JsPromise) _engine.Intrinsics.Promise.PromiseResolve(value);
+            interruption = null;
         }
         catch (Exception e) when (ThrowCompletion.Is(e, out interruption, ref thrown))
         {

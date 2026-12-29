@@ -1001,6 +1001,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
                 if (result.Type == CompletionType.Break && (result.Target == null || string.Equals(result.Target, _statement?.LabelSet?.Name, StringComparison.Ordinal)))
                 {
                     completionType = CompletionType.Normal;
+                    interruption = null;
                     if (iteratorKind == IteratorKind.Async)
                     {
                         // step 8.j.ii.3: "If iteratorKind is async, return ? AsyncIteratorClose(

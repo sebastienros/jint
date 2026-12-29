@@ -480,14 +480,16 @@ internal class SourceTextModuleRecord : CyclicModuleRecord
 
             Completion result;
             Exception? interruption = null;
+            Exception? thrown = null;
             try
             {
                 result = _tlaStatementList.Execute(context);
                 interruption = null;
             }
-            catch (Exception e) when (ThrowCompletion.Is(e, out interruption))
+            catch (Exception e) when (ThrowCompletion.Is(e, out interruption, ref thrown))
             {
-                var error = ThrowCompletion.ValueOf(e, _realm);
+                interruption = null;
+                var error = ThrowCompletion.ValueOf(thrown, _realm);
 
                 // Leave the module's execution context up front so the dispose chain's
                 // Promise.then callbacks don't run with it still on the stack — same
