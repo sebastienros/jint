@@ -116,6 +116,11 @@ internal static class Polyfills
         return true;
     }
 
+    // Dictionary<,>.Remove(TKey, out TValue) arrived in .NET Core 2.0 / netstandard2.1.
+    internal static bool Remove<TKey, TValue>(this Dictionary<TKey, TValue> dictionary, TKey key, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out TValue value)
+        where TKey : notnull
+        => dictionary.TryGetValue(key, out value) && dictionary.Remove(key);
+
     internal static unsafe StringBuilder Append(this StringBuilder builder, ReadOnlySpan<char> value)
     {
         // Pinning an empty span yields a null pointer, and Append(char*, int) rejects null even for a

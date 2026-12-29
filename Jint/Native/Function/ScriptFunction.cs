@@ -593,7 +593,7 @@ public sealed class ScriptFunction : Function, IConstructor
     /// occurrence outlives its element. Two fields carry the one- and two-function cases (direct and
     /// mutual tail recursion) without allocating; anything wider spills into the dictionary. Tallied by
     /// <see cref="Function"/> identity rather than by definition — two instances sharing a definition
-    /// are one key to the statistic, so their separate tallies release against the same entry and still
+    /// share one count (RecursionCounts), so their separate tallies release against the same count and still
     /// sum to what was retained.
     /// </para>
     /// </remarks>

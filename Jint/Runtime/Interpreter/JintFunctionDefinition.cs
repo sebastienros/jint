@@ -49,6 +49,11 @@ internal sealed class JintFunctionDefinition
     // State, which every engine that runs a prepared script shares.
     internal Binding[]? _parkedSlots;
 
+    // The activations of all functions with this definition, for Options.Constraints.MaxRecursionDepth. Only
+    // RecursionCounts reads and writes them; like _parkedSlots they rely on a definition belonging to one engine.
+    internal int _activationCount;
+    internal int _recursionEpoch;
+
     // Stores the AST node needed for creating the source text.
     // (This might be different from the Function node, e.g., in the case of class methods.)
     public readonly INode SourceTextNode;
