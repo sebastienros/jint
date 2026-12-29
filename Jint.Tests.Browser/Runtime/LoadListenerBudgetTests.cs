@@ -51,10 +51,11 @@ public sealed class LoadListenerBudgetTests
     }
 
     // The limit drops the task that would fire the event of the element, and the load waits for that.
-    [TestCase("<style>p { color: red }</style>")]
-    [TestCase("<img src=/pixel.gif>")]
-    public Task TheMemoryLimitInAScriptFailsALoadThatWaitsForAnEvent(string element)
-        => FailsAsync($"<!doctype html><body>{element}<script>{Exhaust} exhaust();</script>");
+    [Test, Combinatorial]
+    public Task TheMemoryLimitInAScriptFailsALoadThatWaitsForAnEvent(
+        [Values("<style>p { color: red }</style>", "<img src=/pixel.gif>")] string element,
+        [Values("exhaust()", "document.addEventListener('DOMContentLoaded', exhaust)")] string script)
+        => FailsAsync($"<!doctype html><body>{element}<script>{Exhaust} {script};</script>");
 
     private const string Exhaust = "function exhaust() { const kept = []; while (true) kept.push(new Array(4096).fill(0)); }";
 
