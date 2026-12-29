@@ -113,6 +113,18 @@ public class WptBrowserTestRunner
     [TestCaseSource(nameof(CssGeometryCases))]
     public Task RunsTheCssGeometrySuite(string path) => RunCaseAsync(path);
 
+    [TestCaseSource(nameof(HistoryTraversalCases))]
+    public Task RunsTheHistoryTraversalSuite(string path) => RunCaseAsync(path);
+
+    [TestCaseSource(nameof(HistoryEventOrderCases))]
+    public Task RunsTheHistoryEventOrderSuite(string path) => RunCaseAsync(path);
+
+    [TestCaseSource(nameof(LocationInterfaceCases))]
+    public Task RunsTheLocationInterfaceSuite(string path) => RunCaseAsync(path);
+
+    [TestCaseSource(nameof(DynamicImportCases))]
+    public Task RunsTheDynamicImportSuite(string path) => RunCaseAsync(path);
+
     [TestCaseSource(nameof(WindowNamedAccessCases))]
     public Task RunsTheWindowNamedAccessSuite(string path) => RunCaseAsync(path);
 
@@ -167,6 +179,14 @@ public class WptBrowserTestRunner
     public static IEnumerable<object[]> DomParsingCases() => Cases("domparsing");
 
     public static IEnumerable<object[]> CssGeometryCases() => Cases("css/geometry");
+
+    public static IEnumerable<object[]> HistoryTraversalCases() => Cases("html/browsers/browsing-the-web/history-traversal");
+
+    public static IEnumerable<object[]> HistoryEventOrderCases() => Cases("html/browsers/browsing-the-web/history-traversal/event-order");
+
+    public static IEnumerable<object[]> LocationInterfaceCases() => Cases("html/browsers/history/the-location-interface");
+
+    public static IEnumerable<object[]> DynamicImportCases() => Cases("html/semantics/scripting-1/the-script-element/module/dynamic-import");
 
     public static IEnumerable<object[]> WindowNamedAccessCases() => Cases("html/browsers/the-window-object/named-access-on-the-window-object");
 

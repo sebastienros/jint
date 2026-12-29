@@ -265,6 +265,24 @@ internal static class WptBrowserExclusions
         ("html/dom/partial-updates/*", "a rendering: each compares what a partial update painted"),
         ("html/dom/render-blocking/*", "render-blocking, which needs a rendering to block"),
 
+        // ------------------------------------------------------------ html/browsers/browsing-the-web/history-traversal
+        ("html/browsers/browsing-the-web/history-traversal/*context_name*.html", "window.name over navigations and windows, which nobody has vendored yet"),
+        ("html/browsers/browsing-the-web/history-traversal/window-name-*.html", "window.name over navigations and windows, which nobody has vendored yet"),
+        ("html/browsers/browsing-the-web/history-traversal/history-traversal-*.html", "traverses the history of a frame, which has none of its own here (Jint.Browser/Dom/divergences.md)"),
+
+        // ------------------------------------------------------------ html/browsers/history/the-location-interface
+        ("html/browsers/history/the-location-interface/*.sub.html", "wptserve substitution into a *second* origin, which this server does not have"),
+        ("html/browsers/history/the-location-interface/location-*.html", "the members of Location and what its setters parse, which nobody has vendored yet"),
+        ("html/browsers/history/the-location-interface/same-hash.html", "scrolls to a fragment inside a frame, where a move to a fragment loads the document again (Jint.Browser/Dom/divergences.md)"),
+
+        // ------------------------------------------------------------ html/semantics/scripting-1/the-script-element/module/dynamic-import
+        // What is here asks for the base URL of an import(). The two documents of the first row report nothing: the TypeError of
+        // the string handler reaches the harness. Their siblings with inline scripts report, and are cases.
+        ("html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-base-url-external-*.html", "setTimeout's string handler, which TimerFunctions documents declining"),
+        ("html/semantics/scripting-1/the-script-element/module/dynamic-import/*nonce*", "the nonce of a content security policy, which nobody has vendored yet"),
+        ("html/semantics/scripting-1/the-script-element/module/dynamic-import/*.sub.html", "wptserve substitution into a *second* origin, which this server does not have"),
+        ("html/semantics/scripting-1/the-script-element/module/dynamic-import/*.tentative.html", "upstream marks it tentative: what it asserts is not in a standard yet"),
+
         // ------------------------------------------------------------ html/browsers/the-window-object/named-access-on-the-window-object
         ("html/browsers/the-window-object/named-access-on-the-window-object/*.sub.html", "wptserve substitution into a *second* origin, which this server does not have"),
         ("html/browsers/the-window-object/named-access-on-the-window-object/*.window.js", "a .window.js script, whose generated wrapper this lane does not synthesize"),
@@ -845,6 +863,24 @@ internal static class WptBrowserExclusions
         ["dom/traversal/TreeWalker-traversal-skip-most.html"] = 2,
         ["dom/traversal/TreeWalker-traversal-skip.html"] = 6,
         ["dom/traversal/TreeWalker-walking-outside-a-tree.html"] = 1,
+        ["html/browsers/browsing-the-web/history-traversal/PopStateEvent.html"] = 5,
+        ["html/browsers/browsing-the-web/history-traversal/event-order/after-load-hash-twice.html"] = 1,
+        ["html/browsers/browsing-the-web/history-traversal/event-order/after-load-hash.html"] = 1,
+        ["html/browsers/browsing-the-web/history-traversal/event-order/after-load-pushState.html"] = 1,
+        ["html/browsers/browsing-the-web/history-traversal/event-order/after-load-replaceState.html"] = 1,
+        ["html/browsers/browsing-the-web/history-traversal/event-order/before-load-hash-twice.html"] = 1,
+        ["html/browsers/browsing-the-web/history-traversal/event-order/before-load-hash.html"] = 1,
+        ["html/browsers/browsing-the-web/history-traversal/event-order/before-load-pushState.html"] = 1,
+        ["html/browsers/browsing-the-web/history-traversal/event-order/before-load-replaceState.html"] = 1,
+        ["html/browsers/browsing-the-web/history-traversal/event-order/pushState-inside-popstate.html"] = 1,
+        ["html/browsers/browsing-the-web/history-traversal/event-order/same-document-traverse-immediate.html"] = 1,
+        ["html/browsers/browsing-the-web/history-traversal/event-order/same-document-traverse-wait.html"] = 1,
+        ["html/browsers/browsing-the-web/history-traversal/hash-empty-string.html"] = 3,
+        ["html/browsers/browsing-the-web/history-traversal/hashchange-same-fragment-does-not-fire.html"] = 1,
+        ["html/browsers/browsing-the-web/history-traversal/hashchange_event.html"] = 1,
+        ["html/browsers/browsing-the-web/history-traversal/popstate_event.html"] = 1,
+        ["html/browsers/history/the-location-interface/location_hash_set_empty_string.html"] = 1,
+        ["html/browsers/history/the-location-interface/location_hashchange_infinite_loop.html"] = 1,
         ["html/browsers/the-window-object/named-access-on-the-window-object/basics.html"] = 6,
         ["html/browsers/the-window-object/named-access-on-the-window-object/changing.html"] = 5,
         ["html/browsers/the-window-object/named-access-on-the-window-object/cross-global-npo.html"] = 1,
@@ -940,6 +976,10 @@ internal static class WptBrowserExclusions
         ["html/semantics/forms/the-form-element/form-indexed-element.html"] = 2,
         ["html/semantics/forms/the-form-element/form-length.html"] = 1,
         ["html/semantics/forms/the-form-element/form-nameditem.html"] = 17,
+        ["html/semantics/scripting-1/the-script-element/module/dynamic-import/code-cache-base-url.html"] = 6,
+        ["html/semantics/scripting-1/the-script-element/module/dynamic-import/inline-event-handler.html"] = 1,
+        ["html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-base-url-inline-classic.html"] = 5,
+        ["html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-base-url-inline-module.html"] = 5,
         ["html/semantics/selectors/pseudo-classes/active-disabled.html"] = 5,
         ["html/semantics/selectors/pseudo-classes/checked.html"] = 3,
         ["html/semantics/selectors/pseudo-classes/checked-type-change.html"] = 1,
@@ -1473,6 +1513,14 @@ internal static class WptBrowserExclusions
         new("webidl/ecmascript-binding/window-named-properties-object.html", "[[Set]] (direct)", WptDivergence.NeedsTriage),
     ];
 
+    // ---------------------------------------------------------------- dynamic import: the string handler of a timer
+    private static readonly WptExclusion[] _dynamicImportTheStringHandlerOfATimer =
+    [
+        // The other four tests of each document make their code with eval, the Function constructor or a handler attribute.
+        new("html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-base-url-inline-classic.html", "setTimeout should successfully import", WptDivergence.NeedsTimerStringHandler),
+        new("html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-base-url-inline-module.html", "setTimeout should successfully import", WptDivergence.NeedsTimerStringHandler),
+    ];
+
     /// <summary>The causes this corpus found, each one the exclusions that are it.</summary>
     /// <remarks>
     /// A cause was a comment until it became a value a run could count. Its unique name is the hidden key
@@ -1503,6 +1551,7 @@ internal static class WptBrowserExclusions
         new("domparsing: DOMParser, XMLSerializer and fragment parsing", _domParsingDomParserXmlSerializerAndFragmentParsing),
         new("css/geometry: calc() transforms, DOMRectList and structured clone", _cssGeometryCalcTransformsDomRectListAndStructuredClone),
         new("webidl: the frames of a window on its named properties object", _webIdlTheFramesOfAWindowOnItsNamedPropertiesObject),
+        new("dynamic import: the string handler of a timer", _dynamicImportTheStringHandlerOfATimer),
     ];
 
     /// <summary>
