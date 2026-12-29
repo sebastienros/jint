@@ -138,7 +138,13 @@ internal sealed class JintMemberExpression : JintExpression
     // outermost link and its short circuit is the chain's value, i.e. a real undefined.
     private bool _propagatesShortCircuit;
 
-    public JintMemberExpression(MemberExpression expression) : base(expression)
+    /// <summary>The handler of a member access: this one, or the one of a private name.</summary>
+    internal static JintExpression Build(MemberExpression expression)
+        => JintPrivateMemberExpression.IsPrivateMember(expression)
+            ? new JintPrivateMemberExpression(expression)
+            : new JintMemberExpression(expression);
+
+    private JintMemberExpression(MemberExpression expression) : base(expression)
     {
         _memberExpression = (MemberExpression) _expression;
         _objectExpression = Build(_memberExpression.Object);
@@ -459,22 +465,7 @@ internal sealed class JintMemberExpression : JintExpression
             }
         }
 
-        if (property.IsPrivateName())
-        {
-            return MakePrivateReference(engine, baseValue!, property);
-        }
-
         return context.Engine._referencePool.Rent(baseValue!, property, strict, thisValue: actualThis);
-    }
-
-    /// <summary>
-    /// https://tc39.es/ecma262/#sec-makeprivatereference
-    /// </summary>
-    private static Reference MakePrivateReference(Engine engine, JsValue baseValue, JsValue privateIdentifier)
-    {
-        var privEnv = engine.ExecutionContext.PrivateEnvironment;
-        var privateName = privEnv!.ResolvePrivateIdentifier(privateIdentifier.ToString());
-        return engine._referencePool.Rent(baseValue, privateName!, strict: true, thisValue: null);
     }
 
     /// <summary>

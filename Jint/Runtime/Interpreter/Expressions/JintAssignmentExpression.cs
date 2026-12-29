@@ -45,7 +45,7 @@ internal sealed class JintAssignmentExpression : JintExpression
         DoneOwned,
     }
 
-    private JintAssignmentExpression(AssignmentExpression expression) : base(expression)
+    internal JintAssignmentExpression(AssignmentExpression expression) : base(expression)
     {
         _left = Build((Expression) expression.Left);
         _leftIdentifier = _left as JintIdentifierExpression;
@@ -61,7 +61,19 @@ internal sealed class JintAssignmentExpression : JintExpression
         };
     }
 
+    internal JintExpression LeftExpression => _left;
+
     internal JintExpression RightExpression => _right;
+
+    /// <summary>
+    /// Whether <c>??=</c>, <c>&amp;&amp;=</c> or <c>||=</c> leaves the target as it is, given its value.
+    /// </summary>
+    internal bool KeepsLeftValue(JsValue value) => _operator switch
+    {
+        Operator.NullishCoalescingAssignment => !value.IsNullOrUndefined(),
+        Operator.LogicalAndAssignment => !TypeConverter.ToBoolean(value),
+        _ => TypeConverter.ToBoolean(value),
+    };
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal JsValue ComputeCompoundValue(EvaluationContext context, JsValue originalLeftValue, JsValue rval)
@@ -69,6 +81,11 @@ internal sealed class JintAssignmentExpression : JintExpression
 
     internal static JintExpression Build(AssignmentExpression expression)
     {
+        if (PrivateAssignmentExpression.TryBuild(expression) is { } privateAssignment)
+        {
+            return privateAssignment;
+        }
+
         if (expression.Operator == Operator.Assignment)
         {
             if (expression.Left is DestructuringPattern)
@@ -274,7 +291,7 @@ internal sealed class JintAssignmentExpression : JintExpression
             {
                 case Operator.NullishCoalescingAssignment:
                     {
-                        if (!originalLeftValue.IsNullOrUndefined())
+                        if (KeepsLeftValue(originalLeftValue))
                         {
                             engine._referencePool.Return(lref);
                             return MaterializeIfArguments(originalLeftValue);
@@ -293,7 +310,7 @@ internal sealed class JintAssignmentExpression : JintExpression
 
                 case Operator.LogicalAndAssignment:
                     {
-                        if (!TypeConverter.ToBoolean(originalLeftValue))
+                        if (KeepsLeftValue(originalLeftValue))
                         {
                             engine._referencePool.Return(lref);
                             return MaterializeIfArguments(originalLeftValue);
@@ -312,7 +329,7 @@ internal sealed class JintAssignmentExpression : JintExpression
 
                 case Operator.LogicalOrAssignment:
                     {
-                        if (TypeConverter.ToBoolean(originalLeftValue))
+                        if (KeepsLeftValue(originalLeftValue))
                         {
                             engine._referencePool.Return(lref);
                             return MaterializeIfArguments(originalLeftValue);

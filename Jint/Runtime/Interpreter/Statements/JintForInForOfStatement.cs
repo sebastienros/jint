@@ -213,7 +213,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
                 assignmentPattern = pattern;
                 break;
             case MemberExpression memberExpression:
-                expr = new JintMemberExpression(memberExpression);
+                expr = JintMemberExpression.Build(memberExpression);
                 break;
             default:
                 expr = _leftNode is Expression expression

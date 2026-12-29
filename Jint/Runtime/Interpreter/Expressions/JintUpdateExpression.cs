@@ -42,6 +42,16 @@ internal sealed class JintUpdateExpression : JintExpression
         _evalOrArguments = _leftIdentifier?.HasEvalOrArguments == true;
     }
 
+    /// <summary>
+    /// The general handler, or the one of a private member, which cannot park an object that suspends.
+    /// </summary>
+    internal static JintExpression Build(UpdateExpression expression)
+        => JintPrivateMemberExpression.IsPrivateMember(expression.Argument) && !MaySuspendVisitor.MaySuspend(expression)
+            ? new PrivateUpdateExpression(expression)
+            : new JintUpdateExpression(expression);
+
+    internal JintExpression Argument => _argument;
+
     protected override object EvaluateInternal(EvaluationContext context)
     {
         var fastResult = _leftIdentifier != null
@@ -160,8 +170,7 @@ internal sealed class JintUpdateExpression : JintExpression
 
         reference.AssertValid(engine.Realm);
 
-        // From here on `value` is the operand as read, and once a lane below has converted it, the old numeric value
-        // a postfix update returns.
+        // The operand as read, until ComputeUpdate makes it the old numeric value a postfix update returns.
         var value = engine.GetValue(reference, false);
 
         JsValue? newValue = null;
@@ -175,29 +184,39 @@ internal sealed class JintUpdateExpression : JintExpression
 
         if (!operatorOverloaded)
         {
-            if (value._type == InternalTypes.Integer)
-            {
-                newValue = JsNumber.Create((long) value.AsInteger() + _change);
-            }
-            else if (value._type == InternalTypes.Number)
-            {
-                newValue = JsNumber.Create(((JsNumber) value)._value + _change);
-            }
-            else if (value._type == InternalTypes.BigInt)
-            {
-                newValue = JsBigInt.Create(((JsBigInt) value)._value + _change);
-            }
-            else
-            {
-                value = TypeConverter.ToNumeric(value);
-                newValue = AddChange(value);
-            }
+            newValue = ComputeUpdate(ref value);
         }
 
         engine.PutValue(reference, newValue!);
         engine._referencePool.Return(reference);
 
         return _prefix ? newValue! : value;
+    }
+
+    /// <summary>
+    /// The new value of an operand that is no name. <paramref name="value"/> is the operand as read, and becomes the old
+    /// numeric value, which a postfix update returns. Inlined, so that <c>o.x++</c> keeps it in a register.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal JsValue ComputeUpdate(ref JsValue value)
+    {
+        if (value._type == InternalTypes.Integer)
+        {
+            return JsNumber.Create((long) value.AsInteger() + _change);
+        }
+
+        if (value._type == InternalTypes.Number)
+        {
+            return JsNumber.Create(((JsNumber) value)._value + _change);
+        }
+
+        if (value._type == InternalTypes.BigInt)
+        {
+            return JsBigInt.Create(((JsBigInt) value)._value + _change);
+        }
+
+        value = TypeConverter.ToNumeric(value);
+        return AddChange(value);
     }
 
     private JsValue? UpdateIdentifier(EvaluationContext context)
