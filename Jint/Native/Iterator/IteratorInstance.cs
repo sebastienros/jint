@@ -448,7 +448,8 @@ internal abstract partial class IteratorInstance : ObjectInstance
     /// An abrupt completion of either step propagates. Step 5 — the one that would swallow it —
     /// applies only when the caller's own completion is a throw completion, and a caller holding one
     /// catches it there and skips the Await (<see cref="CloseDiscards"/>). <paramref name="completion"/> is that
-    /// completion, which the native release has to know: under a throw it drops what a host's <c>Dispose</c> throws.
+    /// completion, which the native release has to know: under a throw it drops what a host's <c>Dispose</c> throws. An
+    /// interruption closes with <see cref="Close"/> instead: it goes on, so nothing waits for what <c>return</c> answers.
     /// </para>
     /// <para>
     /// This record is a built-in iterator stepped natively, the loop's record when a script's <c>@@asyncIterator</c>
@@ -459,27 +460,26 @@ internal abstract partial class IteratorInstance : ObjectInstance
     /// <c>return</c> on the iterator was never called.
     /// </para>
     /// </summary>
-    internal virtual bool TryStartAsyncClose(CompletionType completion, Exception? interruption, out JsValue innerResult)
+    internal virtual bool TryStartAsyncClose(CompletionType completion, out JsValue innerResult)
     {
         if (InheritsNoReturnMethod())
         {
-            CloseNativeState(completion, interruption);
+            CloseNativeState(completion, interruption: null);
             innerResult = Undefined;
             return false;
         }
 
-        return TryStartAsyncClose(this, completion, interruption, out innerResult);
+        return TryStartAsyncClose(this, completion, out innerResult);
     }
 
     /// <summary>
     /// AsyncIteratorClose steps 3 and 4.a-4.c (https://tc39.es/ecma262/#sec-asynciteratorclose) for
-    /// <paramref name="iterator"/>; see <see cref="TryStartAsyncClose(CompletionType, Exception, out JsValue)"/>.
+    /// <paramref name="iterator"/>; see <see cref="TryStartAsyncClose(CompletionType, out JsValue)"/>.
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static bool TryStartAsyncClose(
         ObjectInstance iterator,
         CompletionType completion,
-        Exception? interruption,
         out JsValue innerResult)
     {
         ICallable? callable;
@@ -492,7 +492,6 @@ internal abstract partial class IteratorInstance : ObjectInstance
             if (iterator is AsyncFromSyncIterator wrapper)
             {
                 wrapper.ClosingCompletion = completion;
-                wrapper.ClosingInterruption = interruption;
             }
 
             // Step 4.c: Set innerResult to Completion(Call(return, iterator)). The caller awaits it, and releases the
@@ -511,7 +510,7 @@ internal abstract partial class IteratorInstance : ObjectInstance
                 // Reading or calling `return` threw, so the close has nothing to await and that throw is what leaves it:
                 // the native state is released at once, told a throw completion, so that a host's Dispose cannot
                 // replace it.
-                CloseNatively(iterator, CompletionType.Throw, raised ?? interruption);
+                CloseNatively(iterator, CompletionType.Throw, raised);
             }
         }
 
@@ -519,7 +518,7 @@ internal abstract partial class IteratorInstance : ObjectInstance
         {
             // Step 4.b: If return is undefined, return ? completion. A built-in iterator still releases its native
             // state, as a sync close does at the same step.
-            CloseNatively(iterator, completion, interruption);
+            CloseNatively(iterator, completion, interruption: null);
             return false;
         }
 
@@ -653,8 +652,8 @@ internal abstract partial class IteratorInstance : ObjectInstance
         /// https://tc39.es/ecma262/#sec-asynciteratorclose steps 3 and 4.a-4.c, always reading <c>return</c> off the
         /// object this record holds.
         /// </summary>
-        internal override bool TryStartAsyncClose(CompletionType completion, Exception? interruption, out JsValue innerResult)
-            => TryStartAsyncClose(_target, completion, interruption, out innerResult);
+        internal override bool TryStartAsyncClose(CompletionType completion, out JsValue innerResult)
+            => TryStartAsyncClose(_target, completion, out innerResult);
     }
 
     /// <summary>

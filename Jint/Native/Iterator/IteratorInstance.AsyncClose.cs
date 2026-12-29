@@ -9,8 +9,8 @@ namespace Jint.Native.Iterator;
 /// https://tc39.es/ecma262/#sec-asynciteratorclose, the parts every caller shares: steps 5 to 8, which decide what the
 /// close raises once what <c>return</c> answered has settled (<see cref="AsyncIteratorCloseError"/>), and the whole
 /// operation for a built-in, which has no frame to suspend and awaits through a promise reaction instead
-/// (<see cref="AsyncIteratorClose(Realm, CompletionType, Action{JsValue}, IPromiseWaiter, Exception)"/>). Steps 3 to 4.c are
-/// <see cref="TryStartAsyncClose(CompletionType, Exception, out JsValue)"/>, and the native release once the answer settles is
+/// (<see cref="AsyncIteratorClose(Realm, CompletionType, Action{JsValue}, IPromiseWaiter)"/>). Steps 3 to 4.c are
+/// <see cref="TryStartAsyncClose(CompletionType, out JsValue)"/>, and the native release once the answer settles is
 /// <see cref="CloseNativeStateAfterReturn"/>.
 /// </summary>
 internal abstract partial class IteratorInstance
@@ -70,13 +70,11 @@ internal abstract partial class IteratorInstance
     /// <param name="completion">The type of the completion that closes the iterator.</param>
     /// <param name="onClosed">Gets what the close raises.</param>
     /// <param name="waiter">What <paramref name="onClosed"/> settles in the end.</param>
-    /// <param name="interruption">What closes the iterator, when that is no completion but an <see cref="Interruption"/>.</param>
     internal void AsyncIteratorClose(
         Realm realm,
         CompletionType completion,
         Action<JsValue?> onClosed,
-        IPromiseWaiter? waiter,
-        Exception? interruption = null)
+        IPromiseWaiter? waiter)
     {
         var engine = _engine;
 
@@ -85,11 +83,11 @@ internal abstract partial class IteratorInstance
         JsPromise? promise;
         try
         {
-            promise = TryStartAsyncClose(completion, interruption, out var innerResult)
-                ? ResolveReturned(realm, innerResult, interruption)
+            promise = TryStartAsyncClose(completion, out var innerResult)
+                ? ResolveReturned(realm, innerResult)
                 : null;
         }
-        catch (Exception e) when (CloseDiscards(completion, interruption, e))
+        catch (Exception e) when (CloseDiscards(completion, interruption: null, e))
         {
             // Step 5: a throw completion wins.
             onClosed(null);
@@ -117,7 +115,7 @@ internal abstract partial class IteratorInstance
     /// Step 4.d's Await(innerResult). Its PromiseResolve(%Promise%, value) reads a promise's constructor, which may throw,
     /// and that is an abrupt innerResult too, so the native state is released at once.
     /// </summary>
-    private JsPromise ResolveReturned(Realm realm, JsValue innerResult, Exception? interruption)
+    private JsPromise ResolveReturned(Realm realm, JsValue innerResult)
     {
         JsPromise? promise = null;
         Exception? raised = null;
@@ -134,7 +132,7 @@ internal abstract partial class IteratorInstance
         {
             if (promise is null)
             {
-                CloseNativeStateAfterReturn(CompletionType.Throw, raised ?? interruption);
+                CloseNativeStateAfterReturn(CompletionType.Throw, raised);
             }
         }
     }
@@ -189,7 +187,7 @@ internal abstract partial class IteratorInstance
     }
 
     /// <summary>
-    /// <see cref="AsyncIteratorClose(Realm, CompletionType, Action{JsValue}, IPromiseWaiter, Exception)"/> for a caller that answers with
+    /// <see cref="AsyncIteratorClose(Realm, CompletionType, Action{JsValue}, IPromiseWaiter)"/> for a caller that answers with
     /// <paramref name="capability"/>: rejected with the error the close raises, and otherwise settled with
     /// <paramref name="value"/>, rejected for a throw completion (the error it carries) and resolved for any other.
     /// </summary>
@@ -211,12 +209,6 @@ internal abstract partial class IteratorInstance
             }
         }, capability);
     }
-
-    /// <summary>
-    /// AsyncIteratorClose for an <paramref name="interruption"/> that goes on after it, so nothing waits for the answer.
-    /// </summary>
-    internal void CloseInterrupted(Realm realm, Exception interruption)
-        => AsyncIteratorClose(realm, CompletionType.Throw, static _ => { }, waiter: null, interruption);
 
     /// <summary>
     /// Calls the <paramref name="callback"/> of a built-in and takes the PromiseResolve of the Await of its
@@ -267,13 +259,13 @@ internal abstract partial class IteratorInstance
             }
             else if (interruption is not null)
             {
-                CloseInterrupted(realm, interruption);
+                Close(CompletionType.Throw, interruption);
             }
         }
     }
 
     /// <summary>
-    /// The reaction to the Await of <see cref="AsyncIteratorClose(Realm, CompletionType, Action{JsValue}, IPromiseWaiter, Exception)"/>: releases the native
+    /// The reaction to the Await of <see cref="AsyncIteratorClose(Realm, CompletionType, Action{JsValue}, IPromiseWaiter)"/>: releases the native
     /// state now that the answer has settled, then takes steps 5 to 8. It runs in the realm of the built-in that
     /// closes: the <c>TypeError</c> of step 7 belongs to it, and so does what the caller creates once the close is
     /// over. A host's <c>Dispose</c> can throw out of the release only when no throw is leaving the close, and its

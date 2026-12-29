@@ -282,8 +282,8 @@ internal abstract class AsyncIteratorHelper : ObjectInstance, IInterruptedWaiter
     }
 
     /// <summary>
-    /// <see cref="IteratorInstance.CloseInterrupted"/> for the source, unless it is <see cref="Exhausted"/>. Does nothing
-    /// without an <paramref name="interruption"/>.
+    /// Closes the source for an <paramref name="interruption"/>, unless it is <see cref="Exhausted"/>. Does nothing without
+    /// one.
     /// </summary>
     internal void CloseInterrupted(Exception? interruption)
     {
@@ -293,7 +293,7 @@ internal abstract class AsyncIteratorHelper : ObjectInstance, IInterruptedWaiter
         }
 
         End();
-        Iterated.CloseInterrupted(Realm, interruption);
+        Iterated.Close(CompletionType.Throw, interruption);
     }
 
     /// <summary>
@@ -621,7 +621,7 @@ internal sealed class AsyncFlatMapIterator : AsyncIteratorHelper
         {
             if (interruption is not null && !innerClosed)
             {
-                Iterated.CloseInterrupted(Realm, interruption);
+                Iterated.Close(CompletionType.Throw, interruption);
             }
         }
 

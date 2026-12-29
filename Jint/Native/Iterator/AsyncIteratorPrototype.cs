@@ -421,8 +421,8 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
     /// <c>toArray</c> has been handed one value more than <c>MaxArraySize</c> allows: the iterator is closed with a throw
     /// completion, as an abrupt completion of the built-in's own closes it
     /// (https://tc39.es/ecma262/#sec-asynciteratorclose), and the run ends in the same exception every other array
-    /// past the limit raises (sebastienros/jint#4520). The close is started and not awaited: a throw completion lets that
-    /// exception win over what <c>return</c> answers, as it does everywhere a built-in leaves by a throw. The reaction that
+    /// past the limit raises (sebastienros/jint#4520). What <c>return</c> answers is not awaited: a throw completion lets that
+    /// exception win over it, as it does everywhere a built-in leaves by a throw. The reaction that
     /// the exception ends rejects the promise of <c>toArray</c> (<see cref="StepsContinuation"/>). Out of line, so that the
     /// common path of the loop is as it was.
     /// </summary>
@@ -431,7 +431,7 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
     private void StopCollectionPastMaxArraySize(IteratorInstance.ObjectIterator iterated, int count)
     {
         var interruption = ArrayInstance.CreateMaximumArraySizeReachedException(_engine, (ulong) count + 1);
-        iterated.CloseInterrupted(_realm, interruption);
+        iterated.Close(CompletionType.Throw, interruption);
         throw interruption;
     }
 

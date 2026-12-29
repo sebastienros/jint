@@ -561,7 +561,7 @@ public class HostAsyncInterruptionTests
 
     /// <summary>
     /// The error is made while the exception is on its way to the host. Script that ran then could replace the exception, or
-    /// run on after a limit. (A loop that the exception leaves closes its iterator, which can run script, but before that.)
+    /// run on after a limit. (A loop or a built-in that the exception leaves closes its iterator, which can run script, but before that.)
     /// </summary>
     [Test]
     public void NoScriptRunsWhileTheErrorIsMade([Values] Interruption interruption, [ValueSource(nameof(_shapes))] Shape shape)
@@ -717,8 +717,8 @@ public class HostAsyncInterruptionTests
     }
 
     /// <summary>
-    /// A helper has ended, as after a <c>throw</c>, and does not say that it still runs. Its source is left open, because no
-    /// script may run while the exception is on its way.
+    /// A helper has ended, as after a <c>throw</c>, and does not say that it still runs. An interruption of its callback closes
+    /// the source, once. One of the source itself does not (https://tc39.es/ecma262/#sec-iteratornext).
     /// </summary>
     [Test]
     public void AnInterruptedHelperHasEnded(
@@ -742,7 +742,8 @@ public class HostAsyncInterruptionTests
         engine.Execute("helper.next().then(r => { state.log.push(r.value, r.done); }, e => { state.log.push(e.message); });");
         engine.Execute("helper.return().then(r => { state.log.push(r.value, r.done); }, e => { state.log.push(e.message); });");
 
-        engine.Evaluate("state.log.join()").AsString().Should().Be(",true,,true");
+        var closed = helper.Contains("(stop)") && !helper.StartsWith("from(stop)", StringComparison.Ordinal);
+        engine.Evaluate("state.log.join()").AsString().Should().Be(closed ? "closed,,true,,true" : ",true,,true");
     }
 
     /// <summary>

@@ -391,7 +391,7 @@ public sealed partial class ArrayConstructor : Constructor
             {
                 if (interruption is not null)
                 {
-                    iterator.CloseInterrupted(_realm, interruption);
+                    iterator.Close(CompletionType.Throw, interruption);
                 }
             }
 
