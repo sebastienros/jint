@@ -204,6 +204,7 @@ internal static partial class InputDispatcher
             // and the finger whose lifting this event announces is not.
             sequence.Active.RemoveAt(last);
             released ??= contact;
+            if (type == "touchend") realm.NoteUserActivation();
 
             Dispatch(runtime, realm, sequence, contact, type, cancelable, modifiers);
         }

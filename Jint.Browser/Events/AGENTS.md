@@ -37,6 +37,8 @@ attributes) is changed by the algorithm that also fires the events, not by a raw
 - A caller that stands in for a user passes its `FocusOrigin`. It decides `:focus-visible`.
 - **Events from `InputDispatcher` are trusted, because a client stands in for a user.** `element.click()` is not, and its
   default action still runs.
+- New input that is a press, a key or the end of a touch calls `BrowserEventRealm.NoteUserActivation` before its event. Input
+  of the protocol runs while a document loads, that of a `Page` method waits for the load.
 - Handler attributes such as `onclick` need no subscription: the slot compares the attribute's text when it is used.
   `<body onload>` is the exception. It is installed when the parse ends.
 

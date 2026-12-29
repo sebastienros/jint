@@ -22,7 +22,7 @@ internal static class WindowOpen
         var navigation = Navigation(runtime, url, noreferrer, preserveEmpty: true);
         if (IsCurrent(runtime, name, noopener))
         {
-            if (url.Length != 0) runtime.Page.RequestNavigation(navigation.Url, replace: false, engine: runtime.Engine,
+            if (url.Length != 0) runtime.Page.RequestNavigation(navigation.Url, HistoryHandling.Auto, engine: runtime.Engine,
                 referrer: navigation.Referrer);
             // Window open steps: noopener returns null even when the current navigable was chosen.
             return noopener ? JsValue.Null : runtime.Engine._mainRealm.GlobalObject;
@@ -55,7 +55,7 @@ internal static class WindowOpen
     }
 
     internal static CrossPageNavigation Navigation(PageRuntime runtime, string url, bool noreferrer = false,
-        bool replace = false, byte[]? body = null, string? contentType = null, bool preserveEmpty = false)
+        HistoryHandling history = HistoryHandling.Auto, byte[]? body = null, string? contentType = null, bool preserveEmpty = false)
     {
         var baseUrl = runtime.Document is { } document
             ? DomDocumentState.BaseUri(document, runtime.Engine.Constraints.Check, runtime.Dom.CancellationToken)
@@ -65,7 +65,7 @@ internal static class WindowOpen
             ThrowDom(runtime, DomExceptionNames.Syntax, "The URL '" + url + "' cannot be parsed.");
         return new CrossPageNavigation(resolved!, runtime.DocumentUrl,
             noreferrer || !PageUrl.HasOrigin(runtime.DocumentUrl) ? "" : runtime.DocumentUrl, DomDocumentMetadata.CreatorOrigin(runtime.Dom),
-            baseUrl, replace, body, contentType);
+            baseUrl, history, body, contentType);
     }
 
     private static bool IsCurrent(PageRuntime runtime, string name, bool noopener)

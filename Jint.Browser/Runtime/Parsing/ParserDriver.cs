@@ -1064,6 +1064,7 @@ internal sealed partial class ParserDriver : IDisposable
             PageEvents.FirePageTransition(_runtime, window, "pageshow");
         }
 
+        _runtime.CompletelyLoaded = true;
         onPhase?.Invoke(NavigationPhase.Loaded);
     }
 

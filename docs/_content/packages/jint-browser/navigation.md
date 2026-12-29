@@ -82,3 +82,8 @@ await page.ReloadAsync();
 ```
 
 Fragment changes and `pushState` retain the engine and document. A fragment change fires `popstate` at once and then `hashchange`; `pushState` fires neither. Cross-document traversal creates a new engine; there is no back/forward cache. `ReloadAsync` replaces the current document without adding a history entry.
+
+A navigation that a script starts adds an entry, except in these cases, where it replaces the current one as in a browser:
+
+- The document has the URL already. That is also so for a form that posts to its own URL.
+- The document has not finished loading, `load` and `pageshow` listeners included, and the script uses `location` or submits a form. A `location` change adds an entry nevertheless when a user pressed a mouse button or a key, or tapped, in the last five seconds. A link adds an entry at this time too.
