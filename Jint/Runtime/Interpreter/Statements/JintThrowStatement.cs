@@ -18,6 +18,12 @@ internal sealed class JintThrowStatement : JintStatement<ThrowStatement>
     {
         var value = _argument.GetValue(context);
 
+        // Nothing is thrown yet, and the debugger must not hear of it.
+        if (context.IsSuspended())
+        {
+            return SuspendedInOperand(context, _statement);
+        }
+
         if (context.DebugMode)
         {
             context.Engine.Debugger.OnExceptionThrown(value, _argument._expression.Location);
