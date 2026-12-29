@@ -101,7 +101,8 @@ public class BuiltInRealmTests
         }
 
         string.Join(", ", wrong).Should().BeEmpty();
-        checkedObjects.Should().BeGreaterThan(1000);
+        // The walk got to the built-ins. .NET Framework has fewer of them.
+        checkedObjects.Should().BeGreaterThan(900);
     }
 
     [TestCase("Date.prototype.getTime")]
