@@ -310,7 +310,7 @@ public sealed class ScriptFunction : Function, IConstructor
             // Capture funcEnv for end-of-call pool return when bindings can't escape. Direct-recursive
             // functions return their env to a small bounded pool (so each live frame reuses a distinct
             // env); other non-escaping functions use the single-slot pool. Escaping envs are not pooled.
-            if (!state.EnvironmentMayEscape)
+            if (EnvironmentIsReusableWhenInterrupted(state))
             {
                 funcEnv = localEnv;
             }
@@ -328,6 +328,10 @@ public sealed class ScriptFunction : Function, IConstructor
             var context = _engine._evaluationContext;
 
             var result = _functionDefinition.EvaluateBody(context, this, arguments, state);
+            if (!state.EnvironmentMayEscape)
+            {
+                funcEnv = localEnv;
+            }
 
             // For async functions/generators, DisposeResources is deferred to when
             // the body truly completes (AsyncBlockStart/AsyncFunctionResume).
@@ -395,6 +399,15 @@ public sealed class ScriptFunction : Function, IConstructor
             ? "Class constructors cannot be invoked without 'new'"
             : $"Class constructor {name} cannot be invoked without 'new'";
     }
+
+    /// <summary>
+    /// Whether the environment of an activation can serve a later one although a host exception or a limit ended the
+    /// body. A mapped arguments object reads the parameters out of the environment until
+    /// <see cref="JsArguments.FunctionWasCalled"/> detaches it, which such an exception skips: whoever kept the object
+    /// would then see the arguments of the later activation. The debugger can give any function such an object.
+    /// </summary>
+    private bool EnvironmentIsReusableWhenInterrupted(JintFunctionDefinition.State state)
+        => !state.EnvironmentMayEscape && !state.ArgumentsObjectNeeded && !_engine._isDebugMode;
 
     /// <summary>
     /// The end-of-call environment-reuse step, shared by <see cref="Call"/>'s general arm and by
