@@ -258,25 +258,20 @@ internal sealed class PageModuleScriptLoader : AsyncModuleLoader, IAsyncModuleLo
         // from it would let a page name another origin as its own and skip the CORS check below.
         var origin = engine._webApi?.FetchNetwork.Origin;
 
-        var fetched = await SubresourceFetch.LoadAsync(
-            _network,
-            client,
-            new SubresourceRequest(
-                url,
-                referrer,
-                origin,
-                _maxBytes,
-                MaxRedirects,
-                RequestInitiator.Subresource,
-                _emulation.EffectiveUserAgent,
-                PageRequestKind.Script,
-                Jint.WebApi.Performance.ResourceTiming.Start(engine, engine.Realm,
-                    url.Serialize(excludeFragment: true), "script", referrer?.SerializeOrigin(), JsRequest.CredentialsSameOrigin),
-                // A module script is fetched in "cors" mode, so a cross-origin one - a JSON or text import
-                // that would hand script the bytes above all - needs the other origin's consent.
-                EnforceCors: true),
-            _requests,
-            cancellationToken).ConfigureAwait(false);
+        // https://html.spec.whatwg.org/multipage/document-lifecycle.html#abort-a-document drops the tasks of the requests that it
+        // cancels, so an import neither fails nor completes then.
+        var load = PageRuntime.Find(engine)?.LoadToken ?? CancellationToken.None;
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, load);
+        FetchedSubresource fetched;
+        try
+        {
+            fetched = await FetchAsync(engine, client, url, referrer, origin, request.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (load.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken).ConfigureAwait(false);
+            throw;
+        }
 
         // https://html.spec.whatwg.org/multipage/webappapis.html#fetch-a-single-module-script step 13: a
         // module whose MIME type is not a JavaScript one is a failure, unlike a classic script, which is
@@ -297,6 +292,28 @@ internal sealed class PageModuleScriptLoader : AsyncModuleLoader, IAsyncModuleLo
 
         return fetched.Text();
     }
+
+    private Task<FetchedSubresource> FetchAsync(Engine engine, HttpClient client, UrlRecord url, UrlRecord? referrer, UrlRecord? origin,
+        CancellationToken cancellationToken)
+        => SubresourceFetch.LoadAsync(
+            _network,
+            client,
+            new SubresourceRequest(
+                url,
+                referrer,
+                origin,
+                _maxBytes,
+                MaxRedirects,
+                RequestInitiator.Subresource,
+                _emulation.EffectiveUserAgent,
+                PageRequestKind.Script,
+                Jint.WebApi.Performance.ResourceTiming.Start(engine, engine.Realm,
+                    url.Serialize(excludeFragment: true), "script", referrer?.SerializeOrigin(), JsRequest.CredentialsSameOrigin),
+                // A module script is fetched in "cors" mode, so a cross-origin one - a JSON or text import
+                // that would hand script the bytes above all - needs the other origin's consent.
+                EnforceCors: true),
+            _requests,
+            cancellationToken);
 
     /// <summary>How many hops a module's redirect chain may follow.</summary>
     private const int MaxRedirects = 20;

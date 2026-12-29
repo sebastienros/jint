@@ -191,8 +191,8 @@ internal sealed class PageLoop : IDisposable
     /// script — rather than only once it is over: what a page answers to a caller polling it while it loads.
     /// </summary>
     /// <remarks>
-    /// Only for work that reads the document, or runs script as a task may: a request that navigates or writes
-    /// through native seams must use <see cref="PostAsync{T}(Func{Engine, T}, bool)"/>, which a parse never runs.
+    /// Only for work that reads the document, or runs script as a task may, or asks for a navigation, which stops that turn: a
+    /// request that replaces the document or writes through native seams must use <see cref="PostAsync{T}(Func{Engine, T}, bool)"/>, which a parse never runs.
     /// </remarks>
     internal Task<T> PostReentrantAsync<T>(Func<Engine, T> work)
     {

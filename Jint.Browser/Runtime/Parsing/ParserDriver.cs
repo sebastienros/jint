@@ -43,7 +43,7 @@ internal sealed partial class ParserDriver : IDisposable
     private int _queuedLoadWork;
     private int _loadWorkCycle;
     private ExceptionDispatchInfo? _loadFailure;
-    private Queue<(Element Element, string Type, bool AfterParse, Func<bool>? IsCurrent)>? _deferredResourceEvents;
+    private Queue<(Element Element, string Type, bool AfterParse, Func<bool>? IsCurrent, CancellationToken Load)>? _deferredResourceEvents;
     private readonly HashSet<ModuleWait> _pendingModuleWaits = new();
 
     // A supplied position can have an opaque (null) origin; omitted position uses the page default.
@@ -111,6 +111,47 @@ internal sealed partial class ParserDriver : IDisposable
 
     private bool _disposed;
 
+    /// <summary>
+    /// Whether the document is on its way from the first byte to its <c>load</c> event. A stop has something to do only then.
+    /// </summary>
+    internal bool IsLoading { get; private set; }
+
+    private bool _stopRequested;
+
+    // The "active parser was aborted" of the document.
+    private bool _wasStopped;
+
+    /// <summary>
+    /// Stops the load of the document, in a task, because another document takes its place:
+    /// https://html.spec.whatwg.org/multipage/browsing-the-web.html#navigate queues one to
+    /// <a href="https://html.spec.whatwg.org/multipage/document-lifecycle.html#abort-a-document-and-its-descendants">abort
+    /// the document</a>. Called on the loop, from the script that navigates. That script and those that are ready go on.
+    /// </summary>
+    internal void RequestStop()
+    {
+        if (!IsLoading || _stopRequested) return;
+        _stopRequested = true;
+        _resourceTasks.Post(StopLoad);
+    }
+
+    /// <summary>
+    /// The task of <see cref="RequestStop"/>. It cancels what is on its way and says so with <see cref="PageRuntime.LoadToken"/>.
+    /// Each parser on the stack, that of a frame too, then ends where it waits, without an exception and without an event.
+    /// </summary>
+    private void StopLoad()
+    {
+        if (!_stopRequested) return;
+        _stopRequested = false;
+        if (_disposed || !IsLoading) return;
+        _runtime.CancelLoads();
+        foreach (var wait in _pendingModuleWaits.ToArray()) wait.Finish!();
+        // The frames that wait for their turn end as well.
+        PostArrivedFrames();
+    }
+
+    /// <summary>Whether a load ended before its time and the document stays. A document that is being left ends with an exception.</summary>
+    private bool IsStopped(CancellationToken load) => load.IsCancellationRequested && !_cancellationToken.IsCancellationRequested;
+
     /// <summary>Ends the subscriptions and the module waits of this load.</summary>
     public void Dispose()
     {
@@ -140,6 +181,8 @@ internal sealed partial class ParserDriver : IDisposable
         _context = context;
         _runtime.Dom.AssociateContext(context);
         _runtime.Document = document;
+        var loading = _runtime.LoadToken;
+        IsLoading = true;
         try
         {
             // The document exists, is empty and is loading, which is where Chromium runs a client's
@@ -156,7 +199,7 @@ internal sealed partial class ParserDriver : IDisposable
                     + " nodes BrowserOptions.MaxDomNodes allows.");
             }
             onPhase?.Invoke(NavigationPhase.Committed);
-            FinishLoad(document, onPhase);
+            FinishLoad(document, onPhase, loading);
             return new PageLoad(document, context, ScriptsRun);
         }
         catch
@@ -165,6 +208,7 @@ internal sealed partial class ParserDriver : IDisposable
             context.Dispose();
             throw;
         }
+        finally { IsLoading = false; }
     }
 
     /// <summary>Runs the init scripts into the empty document, which counts as being parsed while they run.</summary>
@@ -277,7 +321,7 @@ internal sealed partial class ParserDriver : IDisposable
             {
                 QueueResourceEvent(link, "load", afterParse: false);
             }
-            else if (!_cancellationToken.IsCancellationRequested)
+            else if (!_runtime.LoadToken.IsCancellationRequested)
             {
                 FailSubresource(link, Attribute(link, "href") ?? _url, "The stylesheet could not be processed: " + error.Message);
             }
@@ -322,7 +366,8 @@ internal sealed partial class ParserDriver : IDisposable
     /// <param name="isCurrent">Whether the request still owns this event when it is delivered.</param>
     private void QueueResourceEvent(Element element, string type, bool afterParse, Func<bool>? isCurrent = null)
     {
-        if (_cancellationToken.IsCancellationRequested)
+        var load = _runtime.LoadToken;
+        if (load.IsCancellationRequested)
         {
             return;
         }
@@ -330,7 +375,7 @@ internal sealed partial class ParserDriver : IDisposable
         BeginResourceDelay();
 
         // The processor assigns link.Sheet after the styling service returns, before the next hand-off.
-        PostLoadWork(() => DeliverResourceEvent(element, type, afterParse, isCurrent));
+        PostLoadWork(() => DeliverResourceEvent(element, type, afterParse, isCurrent, load));
     }
 
     private void BeginResourceDelay()
@@ -362,20 +407,20 @@ internal sealed partial class ParserDriver : IDisposable
 
     private bool LoadWorkIsLost => _queuedLoadWork > 0 && _runtime.Engine.HasCycleEnded(_loadWorkCycle);
 
-    private void DeliverResourceEvent(Element element, string type, bool afterParse, Func<bool>? isCurrent)
+    private void DeliverResourceEvent(Element element, string type, bool afterParse, Func<bool>? isCurrent, CancellationToken load)
     {
         // Engine.Execute drains tasks even for a script inserted by another script. Resource events must
         // wait for the outermost script element to return and restore document.currentScript first — and an
         // image's for the tokenizer as well, for the reason QueueResourceEvent gives.
         if (_runtime.CurrentScript is not null || (afterParse && _tokenizing))
         {
-            (_deferredResourceEvents ??= new()).Enqueue((element, type, afterParse, isCurrent));
+            (_deferredResourceEvents ??= new()).Enqueue((element, type, afterParse, isCurrent, load));
             return;
         }
 
         try
         {
-            if (!_cancellationToken.IsCancellationRequested && (isCurrent?.Invoke() ?? true))
+            if (!load.IsCancellationRequested && (isCurrent?.Invoke() ?? true))
             {
                 if (type == "load" && DomFrameMembers.IsFrame(element))
                 {
@@ -422,7 +467,7 @@ internal sealed partial class ParserDriver : IDisposable
                 continue;
             }
 
-            PostLoadWork(() => DeliverResourceEvent(entry.Element, entry.Type, entry.AfterParse, entry.IsCurrent));
+            PostLoadWork(() => DeliverResourceEvent(entry.Element, entry.Type, entry.AfterParse, entry.IsCurrent, entry.Load));
         }
     }
 
@@ -608,6 +653,8 @@ internal sealed partial class ParserDriver : IDisposable
         Action<string>? onFailure = null,
         FetchSource? fetchSource = null)
     {
+        // This is where the parser would wait, so a stop that is on its way as a task comes first. Nothing is asked for then.
+        if (_stopRequested) StopLoad();
         var fetch = StartFetch(url, source, what, kind,
             renderBlocking: _tokenizing && mayPump && (what == "stylesheet" || source.LocalName == "script"), fetchSource);
         return EndFetch(fetch, onFailure ?? (message => FailSubresource(source, url, message)), mayPump);
@@ -624,6 +671,8 @@ internal sealed partial class ParserDriver : IDisposable
         internal CancellationTokenSource? Timeout { get; init; }
         internal Jint.WebApi.Fetch.FetchResourceTiming? Timing { get; init; }
         internal Realm? TimingRealm { get; init; }
+        // The load it belongs to. Nobody hears of a request that ended with it.
+        internal CancellationToken Load { get; init; }
 
         public void Dispose() => Timeout?.Dispose();
     }
@@ -634,6 +683,9 @@ internal sealed partial class ParserDriver : IDisposable
         var target = UrlParser.Parse(url);
         if (target is null || !DataUrl.Is(target) && !PageUrl.IsNetworkScheme(target)) return new ResourceFetch(url, what);
         if (DataUrl.Is(target)) return new ResourceFetch(url, what) { DataUrl = target };
+        var load = _runtime.LoadToken;
+        if (load.IsCancellationRequested)
+            return new ResourceFetch(url, what) { Load = load, Response = Task.FromCanceled<FetchedSubresource>(load) };
 
         // The same record twice, deliberately: as the referrer it is the URL a `Referer` header carries, and
         // as the origin it is kept for its origin alone — the transport compares `SerializeOrigin()` and
@@ -659,10 +711,11 @@ internal sealed partial class ParserDriver : IDisposable
             _runtime.Emulation.EffectiveUserAgent,
             kind,
             timing);
-        var timeout = CancellationTokenSource.CreateLinkedTokenSource(_cancellationToken);
+        var timeout = CancellationTokenSource.CreateLinkedTokenSource(load);
         timeout.CancelAfter(_timeout);
         return new ResourceFetch(url, what)
         {
+            Load = load,
             Response = SubresourceFetch.LoadAsync(_network, _client, request, _requests, timeout.Token),
             Timeout = timeout,
             Timing = timing,
@@ -671,7 +724,8 @@ internal sealed partial class ParserDriver : IDisposable
     }
 
     /// <summary>
-    /// Waits for the answer and takes it. <paramref name="failed"/> hears why nothing came, unless the document is being left.
+    /// Waits for the answer and takes it. <paramref name="failed"/> hears why nothing came, unless the load was stopped or the
+    /// document is being left.
     /// </summary>
     private FetchedBody? EndFetch(ResourceFetch fetch, Action<string> failed, bool mayPump = false)
     {
@@ -691,7 +745,7 @@ internal sealed partial class ParserDriver : IDisposable
                 // The outer native parse owns a CPU turn, while the resource wait owns the
                 // subresource timeout. Nested callback tasks retain their own actual turn bounds.
                 _runtime.Engine.Constraints.Check();
-                using (_runtime.Budget.BeginTurn()) fetched = _pump.PumpUntil(response);
+                using (_runtime.Budget.BeginTurn()) fetched = _pump.PumpUntil(response, fetch.Load);
             }
             else fetched = response.GetAwaiter().GetResult();
             return new FetchedBody(
@@ -699,9 +753,9 @@ internal sealed partial class ParserDriver : IDisposable
                 ResponseUrl(fetched.Url, fetched.Fragment),
                 fetched.ContentType, fetched.LastModified, fetched.DefaultStyle, fetched.Status, fetched.IsDownload);
         }
-        catch (OperationCanceledException) when (_cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (fetch.Load.IsCancellationRequested)
         {
-            // The document is being left or the page is closing; there is nobody left to tell.
+            // The load was stopped, the document is being left or the page is closing; there is nobody left to tell.
             return null;
         }
         catch (OperationCanceledException)
@@ -718,7 +772,7 @@ internal sealed partial class ParserDriver : IDisposable
         finally
         {
             fetch.Dispose();
-            if (fetch.Timing?.Result is { } info && !_cancellationToken.IsCancellationRequested)
+            if (fetch.Timing?.Result is { } info && !fetch.Load.IsCancellationRequested)
             {
                 Jint.WebApi.Performance.ResourceTiming.Add(_runtime.Engine, fetch.TimingRealm!, info);
             }
@@ -980,13 +1034,14 @@ internal sealed partial class ParserDriver : IDisposable
 
     /// <param name="document">The document whose parse ended.</param>
     /// <param name="onPhase">Who hears <c>DOMContentLoaded</c> and <c>Loaded</c>.</param>
+    /// <param name="loading">The token of the load, see <see cref="PageRuntime.LoadToken"/>.</param>
     /// <param name="recordTiming">Whether the navigation-timing entry records the moments.</param>
     /// <param name="isCurrent">
     /// <see langword="null"/> for a navigation's parse, which waits for its resource events by pumping. A
     /// <c>document.open()</c> parse ends in a task and never pumps: it finishes once its last resource event
     /// is delivered, if this still answers <see langword="true"/> by then.
     /// </param>
-    private void FinishLoad(Document document, Action<NavigationPhase>? onPhase, bool recordTiming = true,
+    private void FinishLoad(Document document, Action<NavigationPhase>? onPhase, CancellationToken loading, bool recordTiming = true,
         Func<bool>? isCurrent = null)
     {
         if (_runtime.Document is { } nativeDocument) DomDocumentState.SelectNavigationTarget(_runtime.Dom, nativeDocument);
@@ -1012,9 +1067,15 @@ internal sealed partial class ParserDriver : IDisposable
         _endConstruction?.Invoke();
 
         // Module execution is Browser work and must honor the same scripting policy as classic scripts.
-        if (_runtime.ScriptingEnabled)
+        if (_runtime.ScriptingEnabled && !IsStopped(loading))
         {
             RunModules(document);
+        }
+
+        if (IsStopped(loading))
+        {
+            FinishStoppedLoad(onPhase, recordTiming);
+            return;
         }
 
         var wrapper = _runtime.DocumentWrapper;
@@ -1052,9 +1113,15 @@ internal sealed partial class ParserDriver : IDisposable
         }
 
         // The memory limit ends the wait: in a listener of a frame, or because it dropped a task that the wait is for.
-        while (_pendingResourceEvents > 0 && !HasFailed() && !_cancellationToken.IsCancellationRequested)
+        while (_pendingResourceEvents > 0 && !HasFailed() && !loading.IsCancellationRequested)
         {
-            _pump.PumpUntil(() => _pendingResourceEvents == 0 || HasFailed(), TimeSpan.MaxValue);
+            _pump.PumpUntil(() => _pendingResourceEvents == 0 || HasFailed(), TimeSpan.MaxValue, loading);
+        }
+
+        if (IsStopped(loading))
+        {
+            FinishStoppedLoad(onPhase, recordTiming);
+            return;
         }
 
         _loadFailure?.Throw();
@@ -1088,6 +1155,23 @@ internal sealed partial class ParserDriver : IDisposable
         }
 
         CompleteLoad(onPhase, recordTiming);
+    }
+
+    /// <summary>
+    /// The end of a load that <see cref="StopLoad"/> stopped: steps 2 to 4 of
+    /// https://html.spec.whatwg.org/multipage/parsing.html#abort-a-parser. No <c>DOMContentLoaded</c>, no <c>load</c>, and the
+    /// document never counts as completely loaded.
+    /// </summary>
+    private void FinishStoppedLoad(Action<NavigationPhase>? onPhase, bool recordTiming)
+    {
+        _loadFailure?.Throw();
+
+        // The document stays until the next one comes, and that can fail: what its scripts ask for from here on loads.
+        _wasStopped = true;
+        _runtime.RenewLoads();
+        FlushDeferredResourceEvents();
+        InTurn(() => SetReadyState("complete", recordTiming));
+        onPhase?.Invoke(NavigationPhase.Stopped);
     }
 
     /// <summary>https://html.spec.whatwg.org/multipage/parsing.html#the-end steps 9 onward.</summary>
@@ -1237,6 +1321,7 @@ internal sealed partial class ParserDriver : IDisposable
             return;
         }
 
+        var loading = _runtime.LoadToken;
         var modules = new List<Element>();
         var mapSeen = loader.ImportMapElement is not null;
 
@@ -1287,12 +1372,13 @@ internal sealed partial class ParserDriver : IDisposable
         }
         foreach (var script in modules)
         {
+            if (IsStopped(loading)) return;
             RunModule(loader, script);
         }
 
         void RunNext(int index)
         {
-            if (index < modules.Count) RunModule(loader, modules[index], () => RunNext(index + 1));
+            if (index < modules.Count && !IsStopped(loading)) RunModule(loader, modules[index], () => RunNext(index + 1));
         }
     }
 
@@ -1365,8 +1451,9 @@ internal sealed partial class ParserDriver : IDisposable
             FrameWindows.ForDocument(_runtime, document);
         }
         using var realm = new RealmScope(_runtime.Engine, _runtime.Dom.RealmOfDocument(document).OwningRealm);
+        var load = _runtime.LoadToken;
         var state = _resourceSources.GetValue(script, static _ => new ResourceSource());
-        if (state.ModuleStarted) { completed?.Invoke(); return; }
+        if (state.ModuleStarted || load.IsCancellationRequested) { completed?.Invoke(); return; }
         state.ModuleStarted = true;
         string specifier;
 
@@ -1429,15 +1516,15 @@ internal sealed partial class ParserDriver : IDisposable
 
         if (!MayPumpForModules)
         {
-            AwaitModule(loader, script, specifier, operation, completed);
+            AwaitModule(loader, script, specifier, operation, completed, load);
             return;
         }
 
         // The graph loads over the network and settles into the engine's own job queue, so the loop has to
         // give it turns — the same pump a parser-blocking fetch runs, and the reason a page's timers keep
         // firing while its modules load.
-        var finished = _pump.PumpUntil(() => operation.IsCompleted || !PageRuntime.IsFullyActive(_runtime.Engine, document), _timeout);
-        if (!PageRuntime.IsFullyActive(_runtime.Engine, document))
+        var finished = _pump.PumpUntil(() => operation.IsCompleted || !PageRuntime.IsFullyActive(_runtime.Engine, document), _timeout, load);
+        if (load.IsCancellationRequested || !PageRuntime.IsFullyActive(_runtime.Engine, document))
         {
             completed?.Invoke();
             return;
@@ -1473,7 +1560,7 @@ internal sealed partial class ParserDriver : IDisposable
     }
 
     private void AwaitModule(PageModuleScriptLoader loader, Element script, string specifier,
-        ModuleImportOperation operation, Action? completed)
+        ModuleImportOperation operation, Action? completed, CancellationToken load)
     {
         var engine = _runtime.Engine;
         var document = script.OwnerDocument!;
@@ -1511,7 +1598,7 @@ internal sealed partial class ParserDriver : IDisposable
                 using var scope = new RealmScope(engine, realm);
                 try
                 {
-                    if (!PageRuntime.IsFullyActive(engine, document)) return;
+                    if (load.IsCancellationRequested || !PageRuntime.IsFullyActive(engine, document)) return;
                     if (timedOut)
                     {
                         Report(PageErrorKind.ScriptError, "The module script '" + specifier + "' did not finish loading within "
@@ -1531,7 +1618,7 @@ internal sealed partial class ParserDriver : IDisposable
                 loader.PendingScripts--;
                 EndResourceDelay();
             }
-            if (!_disposed && IsFrameDocument(document) && FrameWindows.ElementOf(document) is { } frame)
+            if (!_disposed && !load.IsCancellationRequested && IsFrameDocument(document) && FrameWindows.ElementOf(document) is { } frame)
                 FinishFrame(frame);
         }
     }

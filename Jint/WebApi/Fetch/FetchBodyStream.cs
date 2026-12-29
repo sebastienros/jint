@@ -196,6 +196,24 @@ internal sealed class FetchBodyStream : IDisposable
     }
 
     /// <summary>
+    /// Cancels the rest of the body and leaves the stream as it is, see <c>WebApiEngineState.DiscardRequests</c>: a read that
+    /// waits stays pending. Engine thread.
+    /// </summary>
+    internal void Discard()
+    {
+        if (_finished)
+        {
+            return;
+        }
+
+        _finished = true;
+        Volatile.Write(ref _discarded, true);
+        CancelTransport();
+    }
+
+    private bool _discarded;
+
+    /// <summary>
     /// https://streams.spec.whatwg.org/#dictdef-underlyingsource — the pull algorithm. Its promise stays
     /// pending until the chunk it asked for has been enqueued, which is what makes the standard's
     /// <c>[[pulling]]</c> guard the backpressure valve for the socket.
@@ -295,7 +313,9 @@ internal sealed class FetchBodyStream : IDisposable
             // Each of those has already settled the engine half; there is nothing to report back — except to
             // the observer, for which this is the only notice that the body ended early. The fetch promise
             // resolved when the headers arrived, so nothing else is left to tell it.
-            _observation?.Failed("The response body was not read to its end.", null);
+            _observation?.Failed(Volatile.Read(ref _discarded)
+                ? "The request was cancelled with its document."
+                : "The response body was not read to its end.", null);
             _resourceTiming?.Complete(_total, failed: true);
         }
         finally

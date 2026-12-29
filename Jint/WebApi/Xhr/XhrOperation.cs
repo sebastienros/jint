@@ -1052,6 +1052,12 @@ internal sealed class XhrOperation : IDisposable
     }
 
     /// <summary>
+    /// Cancels the request and leaves the object in its state without an event, see
+    /// <see cref="WebApiEngineState.DiscardRequests"/>.
+    /// </summary>
+    internal void Discard() => _xhr.DiscardOperation(this);
+
+    /// <summary>
     /// One <c>send()</c>'s response as plain CLR data, classified off the engine thread.
     /// </summary>
     /// <remarks>

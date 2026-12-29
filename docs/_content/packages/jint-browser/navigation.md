@@ -47,6 +47,24 @@ await navigated;
 
 `ClickAsync`, `PressAsync`, and `SubmitFormAsync` capture and await navigation they directly cause.
 
+### When a page navigates while it loads
+
+A script, a link or a form can take a page to another document before the first one has loaded. As in a browser, the first one
+stops loading at the next request it waits for:
+
+- Its open requests are cancelled, also those of `fetch()` and `XMLHttpRequest`, and its scripts hear nothing of them. `Page.Requests` shows them as failed. Scripts and timers go on until the next document commits.
+- `document.readyState` becomes `complete`, but neither `DOMContentLoaded` nor `load` fires.
+- `NavigateAsync` returns the response of the first document, without an exception, and the page shows that incomplete document. To get the next one, wait with `WaitForUrlAsync`.
+- `Page.Errors` gets no entry for it.
+
+A `mailto:` or `tel:` URL, a download and a move to a fragment give the page no other document, so the load goes on. If the next document does not come, the first one stays, incomplete.
+
+The last navigation wins. A script that sets `location` twice loads one document and gets one history entry. The same goes for
+a popup that gets a second URL before the first has arrived. `NavigateAsync` throws `OperationCanceledException` when a script
+starts another navigation before the document of the call has committed.
+
+### JavaScript URLs and frames
+
 JavaScript URLs run their percent-decoded source in the active document. Canceling a link's click prevents
 that execution. A non-string result leaves the document and URL unchanged; a string result replaces the
 document as HTML at the existing URL, without fetching or adding a history entry. Scripting policy and

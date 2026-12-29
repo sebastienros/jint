@@ -95,7 +95,7 @@ internal interface IPageObserver
     {
     }
 
-    /// <summary>The load reached one of its three points.</summary>
+    /// <summary>The load reached one of its points, or was stopped.</summary>
     /// <param name="phase">How far it got.</param>
     /// <param name="loaderId">The document that reached it.</param>
     void Phase(NavigationPhase phase, string loaderId)

@@ -21,6 +21,8 @@ internal sealed partial class ParserDriver
         internal HtmlScriptFrame? Frame { get; set; }
         internal bool ScriptCreated { get; init; }
         internal bool Driving { get; set; }
+        // The load that the parser belongs to. The parser stops with it.
+        internal CancellationToken Load { get; init; }
         internal readonly List<(Element Element, FetchedBody? Source)> Deferred = [];
         internal readonly Dictionary<Element, FetchedBody?> PendingScripts = new();
     }
@@ -84,6 +86,10 @@ internal sealed partial class ParserDriver
     internal void OpenDisplayedDocument(Document document)
     {
         _runtime.Engine.Constraints.Check();
+
+        // Step 7: "If document's active parser was aborted is true, then return document." A script that navigated and writes
+        // afterwards must not empty the document that it leaves.
+        if (_wasStopped) return;
         if (_nativeParses.TryGetValue(document, out var previous))
         {
             // Only a script-created parse can be here: the caller refuses a document whose own parse runs.
@@ -108,7 +114,7 @@ internal sealed partial class ParserDriver
             new HtmlParseOptions { ScriptingEnabled = _runtime.ScriptingEnabled },
             new HtmlDocumentContext(IsSrcdoc: false, AllowDeclarativeShadowRoots: true,
                 ShadowHostContextProvider: new BrowserShadowHostContextProvider(_runtime, WatchParsedShadowRoot)), enableScriptRequests: true);
-        var parse = new NativeParse(document, session, WatchDocument(document).Subscription) { ScriptCreated = true };
+        var parse = new NativeParse(document, session, WatchDocument(document).Subscription) { ScriptCreated = true, Load = _runtime.LoadToken };
         _openGeneration++;
         _nativeParses.Add(document, parse);
         ActiveParsers.AddOrUpdate(document, this);
@@ -205,7 +211,7 @@ internal sealed partial class ParserDriver
                 _runtime.Engine.Constraints.Check();
                 RunNativeClassic(entry.Element, entry.Source);
             }
-            FinishLoad(document, _runtime.DocumentPhase, recordTiming: false,
+            FinishLoad(document, _runtime.DocumentPhase, parse.Load, recordTiming: false,
                 isCurrent: () => generation == _openGeneration);
         });
     }
@@ -244,7 +250,7 @@ internal sealed partial class ParserDriver
             new HtmlDocumentContext(IsSrcdoc: isSrcdoc, AllowDeclarativeShadowRoots: true,
                 ShadowHostContextProvider: new BrowserShadowHostContextProvider(_runtime, WatchParsedShadowRoot)), enableScriptRequests: true);
         var mutations = WatchDocument(document).Subscription;
-        var parse = new NativeParse(document, session, mutations);
+        var parse = new NativeParse(document, session, mutations) { Load = _runtime.LoadToken };
         _nativeParses.Add(document, parse);
         ActiveParsers.Add(document, this);
         var wasTokenizing = _tokenizing;
@@ -253,6 +259,9 @@ internal sealed partial class ParserDriver
         {
             session.AppendInput(markup, isFinal: true);
             Drive(parse, null);
+            // https://html.spec.whatwg.org/multipage/parsing.html#abort-a-parser
+            if (IsStopped(parse.Load))
+                while (session.Abort().Kind == HtmlParseStepKind.Yielded) _runtime.Engine.Constraints.Check();
             // Before the deferred scripts, so a limit in a listener ends that event here already, and they still run.
             InTurn(() =>
             {
@@ -261,10 +270,21 @@ internal sealed partial class ParserDriver
             });
             foreach (var entry in parse.Deferred)
             {
+                if (IsStopped(parse.Load)) break;
                 _runtime.Engine.Constraints.Check();
                 RunNativeClassic(entry.Element, entry.Source);
             }
-            if (IsFrameDocument(document) && CanRunFrame(document) && _runtime.ScriptingEnabled) RunModules(document);
+            if (IsFrameDocument(document))
+            {
+                if (!IsStopped(parse.Load) && CanRunFrame(document) && _runtime.ScriptingEnabled) RunModules(document);
+                if (IsStopped(parse.Load))
+                {
+                    // The document around it goes the same way, so nobody waits for the events of this one.
+                    var dom = FrameWindows.DocumentRealm(_runtime, document);
+                    dom.DomContentLoaded = dom.LoadCompleted = true;
+                    SetFrameReadyState(dom, "complete");
+                }
+            }
         }
         catch
         {
@@ -288,6 +308,7 @@ internal sealed partial class ParserDriver
         {
             RecoverNativeMutationNotifications();
             _runtime.Engine.Constraints.Check();
+            if (IsStopped(parse.Load)) return;
             var step = insertion is null
                 ? parse.Session.Drive(4096, _cancellationToken)
                 : parse.Session.DriveInsertedInput(insertion, 4096, _cancellationToken);
@@ -376,6 +397,7 @@ internal sealed partial class ParserDriver
         {
             parse.Frame = previous;
         }
+        if (IsStopped(parse.Load)) return;
         parse.Session.CompleteHostRequest(request.Id, outcome, _cancellationToken);
         _runtime.Engine.Constraints.Check();
     }

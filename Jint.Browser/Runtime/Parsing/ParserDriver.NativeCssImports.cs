@@ -128,6 +128,7 @@ internal sealed partial class ParserDriver
         var ancestry = new HashSet<string>(StringComparer.Ordinal);
         CssStyleSheet? root = null;
         var active = false;
+        var loading = _runtime.LoadToken;
         CssImportConnectivity? connectivity = null;
         // The optional identity predicate must be O(1): e.g. the exact StyleRequest token.
         // The full eligibility predicate can walk DOM ancestors and is boundary-only.
@@ -234,6 +235,7 @@ internal sealed partial class ParserDriver
                 if (!BoundaryCurrent(import)) return CssImportLoadResult.Stale;
                 if (fetched is not { } body)
                 {
+                    if (loading.IsCancellationRequested) return CssImportLoadResult.Stale;
                     Failed(requested, failure ?? "The imported stylesheet could not be loaded.", attempt, frame);
                     continue;
                 }

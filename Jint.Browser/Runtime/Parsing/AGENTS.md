@@ -13,7 +13,9 @@ and navigation are in [Runtime](../AGENTS.md).
   timers and tasks during the wait. Under a running script it would run them in the middle of that script.
 - Only a parser's scripts, style sheets with their imports, and frame documents pump. Images never do.
 - Each script, module and pumped task takes its own `PageBudget` turn. A navigation has no single time limit.
-- A navigation started by a script does not stop the parse. It commits later, on the loop.
+- **A navigation started by a script stops the load at its next wait**, not between two scripts that are ready. `StopLoad`
+  cancels `PageRuntime.LoadToken`. Work takes that token when it starts and asks its own copy afterwards, because the document
+  gets a new one and can load again. The document's own token would end its scripts. A stop throws nothing and records no error.
 - While a wait pumps, a newer request can replace yours. Compare the request's identity before you use the answer.
 - Report a failed pump through the page's recorder.
 

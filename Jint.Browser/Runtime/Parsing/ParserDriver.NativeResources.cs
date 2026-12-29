@@ -81,6 +81,7 @@ internal sealed partial class ParserDriver
         // Its turn has come: the document loads further down on the stack, or has ended.
         internal bool Committed;
         internal bool Ended;
+        internal CancellationToken Load { get; init; }
         // A navigation from a script ended it before it was shown.
         internal bool Replaced;
     }
@@ -411,6 +412,7 @@ internal sealed partial class ParserDriver
 
     private void WaitForFrames(List<FrameLoad> started)
     {
+        var loading = _runtime.LoadToken;
         try
         {
             if (_runtime.Engine.IsEvaluationInProgress)
@@ -434,7 +436,7 @@ internal sealed partial class ParserDriver
             failure?.Throw();
             if (HaveTheirTurn()) return;
             _runtime.Engine.Constraints.Check();
-            using (_runtime.Budget.BeginTurn()) _pump.PumpUntil(HaveTheirTurn, TimeSpan.MaxValue);
+            using (_runtime.Budget.BeginTurn()) _pump.PumpUntil(HaveTheirTurn, TimeSpan.MaxValue, loading);
         }
         catch
         {
@@ -1070,6 +1072,7 @@ internal sealed partial class ParserDriver
         var load = new FrameLoad(frame, source, creator, url, srcdoc)
         {
             KeepsInitialDocument = blank && initial is not null,
+            Load = _runtime.LoadToken,
             Fetch = blank || srcdoc is not null ? null : StartFetch(url, frame, "frame document", PageRequestKind.Frame),
         };
         if (source.FrameLoad is { } older) EndFrameLoad(older);
@@ -1120,6 +1123,8 @@ internal sealed partial class ParserDriver
     {
         if (load.Committed) return;
         load.Committed = true;
+        // A frame whose request ended with the load of the page keeps the document that it shows.
+        if (IsStopped(load.Load)) EndFrameLoad(load);
         if (load.Ended)
         {
             load.Fetch?.Dispose();
@@ -1348,6 +1353,7 @@ internal sealed partial class ParserDriver
     private void RunInOrder(PageModuleScriptLoader loader, Element script, Action<Action> run)
     {
         var document = script.OwnerDocument!;
+        var load = _runtime.LoadToken;
         _resourceSources.GetValue(script, static _ => new ResourceSource()).RunsInOrder = true;
         loader.PendingScripts++;
         BeginResourceDelay();
@@ -1368,6 +1374,16 @@ internal sealed partial class ParserDriver
                 loader.PendingScripts--;
                 EndResourceDelay();
                 if (_disposed || _cancellationToken.IsCancellationRequested) return;
+                if (load.IsCancellationRequested)
+                {
+                    // Those behind it waited for the same load.
+                    while (loader.InOrder.TryDequeue(out _))
+                    {
+                        loader.PendingScripts--;
+                        EndResourceDelay();
+                    }
+                    return;
+                }
                 if (loader.InOrder.TryPeek(out var next)) PostLoadWork(next);
                 // The load of a frame can have waited only for this script. While it parses, CommitFrame does this at the end.
                 else if (IsFrameDocument(document) && !_nativeParses.ContainsKey(document))

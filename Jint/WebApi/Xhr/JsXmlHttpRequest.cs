@@ -346,6 +346,15 @@ internal sealed class JsXmlHttpRequest : JsXmlHttpRequestEventTarget
         operation.Abandon();
     }
 
+    /// <summary>The object's half of <see cref="XhrOperation.Discard"/>.</summary>
+    internal void DiscardOperation(XhrOperation operation)
+    {
+        if (ReferenceEquals(CurrentOperation, operation))
+        {
+            AbandonOperation();
+        }
+    }
+
     /// <summary>
     /// The <c>timeout</c> attribute coming due, https://xhr.spec.whatwg.org/#dom-xmlhttprequest-send: "set
     /// this's timed out to true and terminate this's fetch controller", and then
