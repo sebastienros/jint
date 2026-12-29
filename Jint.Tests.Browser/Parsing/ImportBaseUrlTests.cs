@@ -274,6 +274,85 @@ public sealed class ImportBaseUrlTests
         (await ResultAsync(fixture, "window")).Should().Be(expected);
     }
 
+    /// <summary>
+    /// https://html.spec.whatwg.org/multipage/webappapis.html#resolve-a-module-specifier: a key and a specifier that are URLs are
+    /// compared as URLs, the key against the base URL of the map and the specifier against that of the module.
+    /// </summary>
+    [TestCase("""{ "imports": { "/js/a.js": "/b.js" } }""", "./a.js", "/b.js")]
+    [TestCase("""{ "imports": { "./a.js": "/b.js" } }""", "/a.js", "/b.js")]
+    [TestCase("""{ "imports": { "./a.js": "/b.js" } }""", "./a.js", "/js/a.js")]
+    [TestCase("""{ "imports": { "/js/": "/later/" } }""", "./x/a.js", "/later/x/a.js")]
+    [TestCase("""{ "imports": { "data:text/": "/later/" } }""", "data:text/a.js", "data:text/a.js")]
+    [TestCase("""{ "imports": { "data:text/a.js": "/b.js" } }""", "data:text/a.js", "/b.js")]
+    [TestCase("""{ "imports": { "a": "/b.js" } }""", "a", "/b.js")]
+    [TestCase("""{ "imports": { "a": "b.js" } }""", "a", "TypeError")]
+    [TestCase("""{ "imports": { "a": 1 } }""", "a", "TypeError")]
+    [TestCase("""{ "imports": { "/js/a.js": "b.js" } }""", "./a.js", "TypeError")]
+    [TestCase("""{ "imports": { "a": "/b/" } }""", "a", "/b/")]
+    [TestCase("""{ "imports": { "lib/": "/b.js" } }""", "lib/a.js", "TypeError")]
+    [TestCase("""{ "imports": { "lib/": "/lib/" } }""", "lib/x/../a.js", "/lib/a.js")]
+    [TestCase("""{ "imports": { "lib/": "/lib/" } }""", "lib/../a.js", "TypeError")]
+    [TestCase("""{ "imports": { "lib/": "/lib/" } }""", "lib//a.js", "TypeError")]
+    [TestCase("""{ "imports": { "lib/": "/lib/", "lib/x/": "/x/", "lib/x/a.js": "/a.js" } }""", "lib/x/a.js", "/a.js")]
+    [TestCase("""{ "imports": { "lib/": "/lib/", "lib/x/": "/x/" } }""", "lib/x/a.js", "/x/a.js")]
+    [TestCase("""{ "imports": { "lib/": "/lib/", "lib/x/": "x/" } }""", "lib/x/a.js", "TypeError")]
+    [TestCase("""{ "imports": { "a": "/b.js" }, "scopes": { "/js/": { "a": "c.js" } } }""", "a", "TypeError")]
+    [TestCase("""{ "imports": { "/js/a.js": "/b.js" }, "scopes": { "/js/": { "/js/a.js": "/c.js" } } }""", "./a.js", "/c.js")]
+    [TestCase("""{ "imports": { "/js/a.js": "/b.js" }, "scopes": { "/js/": { "a": "/c.js" } } }""", "./a.js", "/b.js")]
+    public async Task AnImportMapComparesUrlsAndNames(string map, string specifier, string expected)
+    {
+        await using var fixture = await LoadedAsync($$"""
+            <script type=importmap>{{map}}</script>
+            <base href=/js/>
+            <script type=module>try { window.result = import.meta.resolve('{{specifier}}'); } catch (e) { window.result = e.name; }</script>
+            """);
+
+        (await ResultAsync(fixture, "window")).Should().Be(expected.StartsWith('/') ? fixture.Url(expected) : expected);
+    }
+
+    [TestCase("""{ "scopes": [] }""", "'scopes' is not an object")]
+    [TestCase("""{ "imports": { "": "/b.js" } }""", "empty name")]
+    [TestCase("""{ "imports": { "a": "b.js" } }""", "'imports.a' names 'b.js'")]
+    [TestCase("""{ "imports": { "lib/": "/b.js" } }""", "'imports.lib/' ends with '/'")]
+    public async Task AnEntryOfAnImportMapThatIsNotUsableIsReported(string map, string message)
+    {
+        await using var fixture = await LoadedAsync("<script type=importmap>" + map + "</script>");
+
+        fixture.Page.Errors.Should().ContainSingle().Which.Message.Should().Contain(message);
+    }
+
+    /// <summary>
+    /// https://html.spec.whatwg.org/multipage/scripting.html#prepare-the-script-element fetches the <c>src</c> of a module script
+    /// as it is.
+    /// </summary>
+    [Test]
+    public async Task AnImportMapDoesNotChangeTheSrcOfAScript()
+    {
+        await using var fixture = await LoadedAsync("""
+            <script type=importmap>{ "imports": { "/js/classic.js": "/later/classic.js" } }</script>
+            <script type=module src=/js/classic.js></script>
+            """);
+
+        (await ResultAsync(fixture, "window")).Should().Be("/js/");
+    }
+
+    /// <summary>A module runs after the parse, but what it runs is what it was when it was prepared.</summary>
+    [TestCase("<script type=module id=m>" + Kept + "</script><script>document.getElementById('m').textContent = 'window.result = 1';</script>")]
+    [TestCase("<script type=module id=m>" + Kept + "</script><script>document.getElementById('m').textContent = '';</script>")]
+    [TestCase("<script type=module id=m>" + Kept + "</script><script>document.getElementById('m').src = '/later/classic.js';</script>")]
+    [TestCase("<script type=module id=m src=/js/classic.js></script><script>document.getElementById('m').src = '/later/classic.js';</script>")]
+    [TestCase("<script>for (const set of [{ src: '/dep.js' }, { id: 'm', text: \"" + Kept + "\" }]) document.head.append(Object.assign("
+        + "document.createElement('script'), { type: 'module', async: false }, set)); document.getElementById('m').text = 'window.result = 1';</script>")]
+    public async Task AModuleScriptKeepsWhatItWasPreparedWith(string html)
+    {
+        await using var fixture = await LoadedAsync(html);
+
+        (await fixture.Page.WaitForAsync("window.result", TimeSpan.FromSeconds(30))).Should().BeTrue();
+        (await ResultAsync(fixture, "window")).Should().Be("/js/");
+    }
+
+    private const string Kept = "window.result = '/js/';";
+
     /// <summary>The name of the script is a different thing: an error still names the URL of the document.</summary>
     [Test]
     public async Task AnErrorInASrcdocFrameStillNamesItsDocument()

@@ -53,11 +53,16 @@ internal sealed partial class ParserDriver
         internal Node? StyleRequestRoot;
         internal bool StyleLoaded;
         internal bool ModuleStarted;
-        // The base URL of the document when the module script was prepared.
-        internal string? ModuleBaseUrl;
+        internal PreparedModule? Module;
         internal bool RunsInOrder;
         internal MutationSubscription? ScriptSubscription;
     }
+
+    /// <summary>What a module script was when it was prepared.</summary>
+    /// <param name="BaseUrl">The base URL of its document.</param>
+    /// <param name="Source">Its <c>src</c>, or <see langword="null"/> for an inline one.</param>
+    /// <param name="Text">The text of an inline one.</param>
+    private sealed record PreparedModule(string BaseUrl, string? Source, string? Text);
 
     private sealed class PendingFrameDocument(Element frame, Document document, DomBrowsingContext context, ResourceSource source)
     {
@@ -1330,7 +1335,7 @@ internal sealed partial class ParserDriver
         if (type == NativeScriptType.Module)
         {
             if (ModulesFor(script.OwnerDocument!) is not { } modules) return;
-            KeepBaseUrl(modules, script);
+            PrepareModule(modules, script);
             if (IsAsync()) RunModule(modules, script);
             else RunInOrder(modules, script, ended => RunModule(modules, script, ended, evaluationPending: ended));
             return;
@@ -1351,11 +1356,15 @@ internal sealed partial class ParserDriver
     }
 
     /// <summary>
-    /// https://html.spec.whatwg.org/multipage/scripting.html#prepare-the-script-element takes the base URL of the document for an
-    /// inline module and for the <c>src</c> of another one. The module runs later, and a <c>base</c> element can have come by then.
+    /// https://html.spec.whatwg.org/multipage/scripting.html#prepare-the-script-element takes the text or the <c>src</c>, and the
+    /// base URL of the document for both. The module runs later, and a script or a <c>base</c> element can have changed them by then.
     /// </summary>
-    private void KeepBaseUrl(PageModuleScriptLoader loader, Element script)
-        => _resourceSources.GetValue(script, static _ => new ResourceSource()).ModuleBaseUrl = loader.BaseUrl;
+    private PreparedModule PrepareModule(PageModuleScriptLoader loader, Element script)
+    {
+        var source = Attribute(script, "src") is { Length: > 0 } src ? src : null;
+        return _resourceSources.GetValue(script, static _ => new ResourceSource()).Module =
+            new PreparedModule(loader.BaseUrl, source, source is null ? ScriptTextOf(script) : null);
+    }
 
     // Only a module can end later than its insertion, so a classic script waits here only behind one. A script delays the load
     // until it leaves the list, and it leaves the list however it ends. The next one gets a task of its own, because the failure

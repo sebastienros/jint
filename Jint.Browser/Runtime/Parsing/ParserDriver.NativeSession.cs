@@ -427,7 +427,7 @@ internal sealed partial class ParserDriver
             ReadImportMapEarly(script.OwnerDocument!);
             return HtmlHostRequestOutcome.Finished;
         }
-        if (type == NativeScriptType.Module && ModulesFor(script.OwnerDocument!) is { } modules) KeepBaseUrl(modules, script);
+        if (type == NativeScriptType.Module && ModulesFor(script.OwnerDocument!) is { } modules) PrepareModule(modules, script);
         if (type == NativeScriptType.Module || Attribute(script, "nomodule") is not null)
             return HtmlHostRequestOutcome.Finished;
         if (src is not null)

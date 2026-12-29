@@ -1490,12 +1490,13 @@ internal sealed partial class ParserDriver : IDisposable
         var state = _resourceSources.GetValue(script, static _ => new ResourceSource());
         if (state.ModuleStarted || load.IsCancellationRequested) { completed?.Invoke(); return; }
         state.ModuleStarted = true;
-        var baseUrl = state.ModuleBaseUrl ?? loader.BaseUrl;
+        var prepared = state.Module ?? PrepareModule(loader, script);
+        state.Module = null;
         string specifier;
 
-        if (Attribute(script, "src") is { Length: > 0 } source)
+        if (prepared.Source is { } source)
         {
-            var resolved = PageUrl.Resolve(source, baseUrl);
+            var resolved = PageUrl.Resolve(source, prepared.BaseUrl);
 
             if (resolved is null)
             {
@@ -1508,15 +1509,13 @@ internal sealed partial class ParserDriver : IDisposable
         }
         else
         {
-            var text = ScriptTextOf(script);
-
-            if (string.IsNullOrWhiteSpace(text))
+            if (string.IsNullOrWhiteSpace(prepared.Text))
             {
                 completed?.Invoke();
                 return;
             }
 
-            specifier = loader.AddInline(text, baseUrl);
+            specifier = loader.AddInline(prepared.Text, prepared.BaseUrl);
         }
 
         ScriptsRun++;
@@ -1532,7 +1531,15 @@ internal sealed partial class ParserDriver : IDisposable
             {
                 RecoverNativeMutationNotifications();
                 using var deferred = _runtime.Engine.Tasks.DeferTaskDrain();
-                operation = _runtime.Engine.Modules.StartImport(specifier, referencingModuleLocation: null, evaluationPending);
+                loader.StartingUrl = specifier;
+                try
+                {
+                    operation = _runtime.Engine.Modules.StartImport(specifier, referencingModuleLocation: null, evaluationPending);
+                }
+                finally
+                {
+                    loader.StartingUrl = null;
+                }
             }
         }
         catch (Exception exception) when (PageBudget.IsBudgetFailure(exception))

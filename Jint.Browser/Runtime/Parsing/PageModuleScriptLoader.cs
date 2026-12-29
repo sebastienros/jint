@@ -153,6 +153,11 @@ internal sealed class PageModuleScriptLoader : AsyncModuleLoader, IAsyncModuleLo
 
     internal Element? ImportMapElement { get; set; }
 
+    /// <summary>
+    /// The <c>src</c> of the module script that starts now. An import map is for what scripts import, not for the script element.
+    /// </summary>
+    internal string? StartingUrl { get; set; }
+
     internal int PendingScripts { get; set; }
 
     /// <summary>
@@ -213,8 +218,24 @@ internal sealed class PageModuleScriptLoader : AsyncModuleLoader, IAsyncModuleLo
 
         // The base URL also chooses the scope of the import map.
         var referrer = ReferrerOf(referencingModuleLocation);
-        var mapped = Map?.Resolve(specifier, referrer);
-        var absolute = mapped ?? (PageUrl.IsUrlSpecifier(specifier) ? PageUrl.Resolve(specifier, referrer) : null);
+        var url = PageUrl.ParseSpecifier(specifier, referrer);
+        string? absolute = null;
+
+        if (string.Equals(specifier, StartingUrl, StringComparison.Ordinal))
+        {
+            StartingUrl = null;
+        }
+        else if (Map is { } map)
+        {
+            absolute = map.Resolve(specifier, url, referrer, out var blocked);
+            if (blocked is not null)
+            {
+                Throw.ModuleResolutionException(blocked, specifier, referencingModuleLocation);
+                return default!;
+            }
+        }
+
+        absolute ??= url?.Serialize();
 
         if (absolute is null)
         {

@@ -132,13 +132,15 @@ internal sealed class PageModuleLoader : ModuleLoader, IModuleReferrerSource
             return default!;
         }
 
-        if (!PageUrl.IsUrlSpecifier(specifier) && _workerUrl != (specifier, referencingModuleLocation))
+        var isWorkerUrl = _workerUrl == (specifier, referencingModuleLocation);
+        if (!PageUrl.IsUrlSpecifier(specifier) && !isWorkerUrl)
         {
             Throw.ModuleResolutionException("A bare specifier needs an import map, and a worker has none", specifier, referencingModuleLocation);
             return default!;
         }
 
-        var resolved = PageUrl.Parse(specifier, ReferrerOf(referencingModuleLocation));
+        var referrer = ReferrerOf(referencingModuleLocation);
+        var resolved = isWorkerUrl ? PageUrl.Parse(specifier, referrer) : PageUrl.ParseSpecifier(specifier, referrer);
 
         if (resolved is null)
         {
