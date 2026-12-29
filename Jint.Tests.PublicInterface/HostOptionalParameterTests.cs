@@ -55,8 +55,8 @@ public class HostOptionalParameterTests
         var engine = new Engine();
         engine.SetValue("text", new Func<Defaults, string>(static x => x.Text));
 
-        engine.Evaluate("text({})").AsString().Should().Be(new Defaults().Text).And.Be("0 5 a <null> 1.5 One One 7 0001");
-        engine.Evaluate("text({ Number: 3 })").AsString().Should().Be("0 3 a <null> 1.5 One One 7 0001");
+        engine.Evaluate("text({})").AsString().Should().Be(new Defaults().Text).And.Be("0 5 a <null> 1.5 One One 7 0001 -5 6 7 8 9");
+        engine.Evaluate("text({ Number: 3 })").AsString().Should().Be("0 3 a <null> 1.5 One One 7 0001 -5 6 7 8 9");
     }
 
 #if NET8_0_OR_GREATER
@@ -65,17 +65,30 @@ public class HostOptionalParameterTests
     /// and refuses its own number.
     /// </summary>
     [Test]
-    public void AMethodGetsTheDefaultValueOfANullableEnum()
+    [TestCase("host.Name()", "One")]
+    [TestCase("host.Signed()", "-5")]
+    [TestCase("host.MaybeSigned()", "6")]
+    [TestCase("host.Unsigned()", "7")]
+    [TestCase("host.MaybeUnsigned()", "8")]
+    public void AMethodGetsADefaultValueThatTheMetadataHasAsANumber(string call, string expected)
     {
         var engine = new Engine();
-        engine.SetValue("host", new WithNullableEnum());
+        engine.SetValue("host", new WithDefaultsOfOtherTypes());
 
-        engine.Evaluate("host.Name()").AsString().Should().Be("One");
+        engine.Evaluate(call).AsString().Should().Be(expected);
     }
 
-    public sealed class WithNullableEnum
+    public sealed class WithDefaultsOfOtherTypes
     {
         public string Name(Level? level = Level.One) => $"{level}";
+
+        public string Signed(nint size = -5) => $"{size}";
+
+        public string MaybeSigned(nint? size = 6) => $"{size}";
+
+        public string Unsigned(nuint size = 7) => $"{size}";
+
+        public string MaybeUnsigned(nuint? size = 8) => $"{size}";
     }
 #endif
 
@@ -88,12 +101,19 @@ public class HostOptionalParameterTests
         Level level = Level.One,
         Level? maybeLevel = Level.One,
         int? maybeNumber = 7,
-        DateTime date = default)
+        DateTime date = default,
+        nint native = -5,
+        nint? maybeNative = 6,
+        nuint unsigned = 7,
+        nuint? maybeUnsigned = 8,
+        in int byReference = 9)
     {
+        private readonly int _byReference = byReference;
+
         public int Number { get; set; } = number;
 
         public string Text => FormattableString.Invariant(
-            $"{none} {Number} {name} {nothing ?? "<null>"} {price} {level} {maybeLevel} {maybeNumber} {date:yyyy}");
+            $"{none} {Number} {name} {nothing ?? "<null>"} {price} {level} {maybeLevel} {maybeNumber} {date:yyyy} {native} {maybeNative} {unsigned} {maybeUnsigned} {_byReference}");
     }
 
     public sealed class Settings

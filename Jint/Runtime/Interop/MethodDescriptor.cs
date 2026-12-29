@@ -98,18 +98,27 @@ internal sealed class MethodDescriptor
             }
 
             declared = parameter.DefaultValue;
+            var type = parameter.ParameterType;
+            type = type.IsByRef ? type.GetElementType()! : type;
+            if (declared is not null && !type.IsInstanceOfType(declared))
+            {
+                // The metadata has only a number for these, which is no value of the parameter's type. What else does not fit
+                // is left to the binder.
+                type = Nullable.GetUnderlyingType(type) ?? type;
+                declared = declared switch
+                {
+                    int number when type == typeof(IntPtr) => (IntPtr) number,
+                    uint number when type == typeof(UIntPtr) => (UIntPtr) number,
+                    _ when type.IsEnum => Enum.ToObject(type, declared),
+                    _ => DBNull.Value,
+                };
+            }
         }
         catch (Exception)
         {
             // malformed or otherwise unreadable constant metadata, or the default of a DateTime on the .NET Framework: leave
             // it to the binder
             return DBNull.Value;
-        }
-
-        if (declared is not null && Nullable.GetUnderlyingType(parameter.ParameterType) is { IsEnum: true } enumType)
-        {
-            // reflection gives the number, which is no value of the parameter's type
-            return Enum.ToObject(enumType, declared);
         }
 
         // Missing.Value is what an [Optional] parameter carrying no constant reports, and it is the very
