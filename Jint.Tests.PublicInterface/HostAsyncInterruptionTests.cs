@@ -732,9 +732,12 @@ public class HostAsyncInterruptionTests
             "from(stop).map(x => x)")] string helper)
     {
         var engine = InterruptibleEngine.Create(interruption);
+        // A function of the host, because a limit on statements would end one of the script before it could count.
+        var closed = 0;
+        engine.SetValue("closed", new Action(() => closed++));
         engine.Execute($$"""
             state.log = [];
-            var from = next => ({ __proto__: AsyncIterator.prototype, next, return() { state.log.push('closed'); return { }; } });
+            var from = next => ({ __proto__: AsyncIterator.prototype, next, return: closed });
             var helper = {{helper}};
             """);
 
@@ -742,8 +745,8 @@ public class HostAsyncInterruptionTests
         engine.Execute("helper.next().then(r => { state.log.push(r.value, r.done); }, e => { state.log.push(e.message); });");
         engine.Execute("helper.return().then(r => { state.log.push(r.value, r.done); }, e => { state.log.push(e.message); });");
 
-        var closed = helper.Contains("(stop)") && !helper.StartsWith("from(stop)", StringComparison.Ordinal);
-        engine.Evaluate("state.log.join()").AsString().Should().Be(closed ? "closed,,true,,true" : ",true,,true");
+        engine.Evaluate("state.log.join()").AsString().Should().Be(",true,,true");
+        closed.Should().Be(helper.EndsWith("(stop)", StringComparison.Ordinal) ? 1 : 0);
     }
 
     /// <summary>
