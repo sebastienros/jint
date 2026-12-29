@@ -442,7 +442,7 @@ internal sealed partial class PageDomain : PageDomainBase, IDetachableDomain
             return "net::ERR_BLOCKED_BY_CLIENT";
         }
 
-        if (failure.TimedOut)
+        if (failure.TimedOut || failure.KeepsDocument)
         {
             return "net::ERR_ABORTED";
         }

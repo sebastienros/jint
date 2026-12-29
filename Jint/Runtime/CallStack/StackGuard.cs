@@ -152,6 +152,10 @@ internal sealed class StackGuard
     /// </summary>
     /// <remarks>
     /// <para>
+    /// The algorithms of streams ask it too, where the source of one stream is another. Too deep a one counts
+    /// as rejected, or goes on in a job of its own.
+    /// </para>
+    /// <para>
     /// Reports rather than throws, because the two module algorithms disagree about what failing looks
     /// like: <c>InnerModuleLinking</c> throws and lets <c>Link</c>'s cleanup return the graph to unlinked,
     /// while <c>InnerModuleEvaluation</c> has to hand back a <em>throw completion</em> so

@@ -27,6 +27,9 @@ parser driver in [Parsing](Parsing/AGENTS.md), the box model in [box-model.md](.
   goes on.
 - A nested script gets its own time and gives the outer turn its full time back. Memory does not start again, and neither
   do the statement limits while script runs: `document.write` would renew the limits of its caller.
+- **The tasks that run at the end of an entry share one `MaxTaskDuration` for the whole turn**, in real time. Each has its own
+  budget, so nothing else ends a chain that queues itself. The drain stops after a task, never before its
+  first one, and the loop runs the rest.
 - `ReplaceEngine` ends the turn on the old engine and starts one on the new.
 - Microtasks have their own lane, so that a queued command cannot separate a task from them. Pump with `ProcessTask`, one
   task at a time, so that a busy page cannot hide a close.
@@ -75,6 +78,9 @@ parser driver in [Parsing](Parsing/AGENTS.md), the box model in [box-model.md](.
 - The page runs the `UrlFilter` for the first hop and the transport for each redirect.
 - A subresource (`SubresourceFetch`) uses the credentials mode `same-origin`, and an error status is a failure, except for a
   frame's document. A navigation uses `include` and shows the error document.
+- A 204, a 205 or a download leaves the page as it is (`NavigationFailedException.KeepsDocument`): `NavigateAsync`,
+  `ReloadAsync` and `SubmitFormAsync` throw, and a wait for a navigation ends with `false`. After a script or an input call
+  (`NavigateByInputAsync`) nobody hears the exception, so a download is a page error there, and a 204 is not.
 - One navigation runs at a time. If one that a script started fails, it becomes a page error, or rejects the promise when
   the Navigation API started it.
 - **A move to a fragment is done at once when the request came from the engine the page shows**: `popstate` fires before the
@@ -85,6 +91,8 @@ parser driver in [Parsing](Parsing/AGENTS.md), the box model in [box-model.md](.
   `XMLHttpRequest` and workers alike.
 - History entries that share a document id move without a load. Others load again. Leaving the first `about:blank`
   replaces it.
+- **`Page.ReplacesEntry` alone decides whether a script's navigation adds an entry or replaces one.** A caller passes the
+  `HistoryHandling` that its section of the standard names: `ReplaceBeforeLoad` for `Location` and a form, `Auto` for a link.
 - `PageRuntime.DocumentUrl` is the URL. A script's request resolves against its own realm's base URL.
 
 ## Emulation

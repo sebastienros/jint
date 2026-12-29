@@ -690,8 +690,7 @@ public sealed class PageTaskBudgetTests
     {
         return (browserOptions ?? new BrowserOptions()).ConfigureEngine(options =>
         {
-            options.RemoveConstraints(static constraint => constraint is OperationDeadlineConstraint);
-            options.AddConstraint(() => new OperationDeadlineConstraint(clock));
+            options.UseTaskClock(clock);
             options.Configure(engine => engine.SetValue("spend", () =>
             {
                 clock.Advance();

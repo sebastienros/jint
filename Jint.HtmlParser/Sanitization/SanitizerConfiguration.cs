@@ -415,10 +415,7 @@ internal sealed class SanitizerConfiguration
 
         // The baseline's removeAttributes list is empty; the event handler content attributes are what it
         // behaves as if it held.
-        foreach (var name in SanitizerBuiltins.EventHandlerContentAttributes)
-        {
-            if (RemoveAttribute(SanitizerName.Attribute(name))) result = true;
-        }
+        if (RemoveEventHandlerContentAttributes()) result = true;
 
         if (JavascriptUrls == true)
         {
@@ -427,6 +424,35 @@ internal sealed class SanitizerConfiguration
         }
 
         return result;
+    }
+
+    // The same as RemoveAttribute for each of the names. Every call of a safe method does this, so each list is read once and
+    // not once per name.
+    private bool RemoveEventHandlerContentAttributes()
+    {
+        var modified = Attributes?.RemoveAll(SanitizerBuiltins.IsEventHandlerContentAttribute) > 0;
+        if (Elements is not null)
+        {
+            foreach (var element in Elements)
+            {
+                var removed = element.Attributes?.RemoveAll(SanitizerBuiltins.IsEventHandlerContentAttribute) > 0;
+                if (removed && Attributes is not null) modified = true;
+                element.RemoveAttributes?.RemoveAll(SanitizerBuiltins.IsEventHandlerContentAttribute);
+            }
+        }
+
+        if (Attributes is not null) return modified;
+
+        var known = new HashSet<SanitizerName>(RemoveAttributes!);
+        foreach (var name in SanitizerBuiltins.EventHandlerContentAttributes)
+        {
+            var attribute = SanitizerName.Attribute(name);
+            if (!known.Add(attribute)) continue;
+            RemoveAttributes!.Add(attribute);
+            modified = true;
+        }
+
+        return modified;
     }
 
     /// <summary>

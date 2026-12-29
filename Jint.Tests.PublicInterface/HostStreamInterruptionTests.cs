@@ -137,6 +137,28 @@ public class HostStreamInterruptionTests
                 return [t.writable.abort(1), closed(r)];
             }
             """),
+        new("cancel of a transformer when the readable side is cancelled", """
+            function work() {
+                const t = new TransformStream({ cancel() { stop(); } });
+                const w = t.writable.getWriter();
+                return [Promise.resolve().then(() => t.readable.cancel(1)), closed(w)];
+            }
+            """, WaitsInScript: true),
+        new("cancel of a transformer when both branches of a tee are cancelled", """
+            function work() {
+                const [first, second] = new TransformStream({ cancel() { stop(); } }).readable.tee();
+                const cancelled = first.cancel();
+                Promise.resolve().then(() => second.cancel());
+                return [cancelled];
+            }
+            """),
+        new("cancel of a transformer that a pipe calls", """
+            function work() {
+                const t = new TransformStream({ cancel() { stop(); } });
+                state.passes && t.writable.close();
+                return [t.readable.pipeTo(new WritableStream({ start(c) { state.passes ? null : c.error(1); } }))];
+            }
+            """),
         new("next of an iterable", """
             const values = { [Symbol.asyncIterator]() { return { next() { stop(); return { value: 1, done: false }; } }; } };
             function work() { return [ReadableStream.from(values).getReader().read()]; }

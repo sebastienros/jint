@@ -21,11 +21,10 @@ internal static class DomShadowHostContext
 
 // The parser calls this only at the eligible declarative attachment point. The
 // current cached registry can change after an earlier inline script defines it.
-internal sealed class BrowserShadowHostContextProvider(PageRuntime runtime, Action<Element>? candidate = null) : IHtmlShadowHostContextProvider
+internal sealed class BrowserShadowHostContextProvider(PageRuntime runtime, Action<ShadowRoot> attached) : IHtmlShadowHostContextProvider
 {
     public ShadowAttachmentContext GetShadowAttachmentContext(Element host)
-    {
-        candidate?.Invoke(host);
-        return DomShadowHostContext.Of(host, runtime.CustomElementsIfCreated);
-    }
+        => DomShadowHostContext.Of(host, runtime.CustomElementsIfCreated);
+
+    public void ShadowRootAttached(ShadowRoot root) => attached(root);
 }

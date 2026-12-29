@@ -338,7 +338,7 @@ internal sealed class JintStatementList
     /// <paramref name="statement"/>.
     /// </summary>
     internal static void AttachLocation(Engine engine, Exception exception, Node statement)
-        => ExceptionDataHelper.TryAttachJavaScriptLocation(exception, engine, (engine._lastSyntaxElement ?? statement).Location);
+        => ExceptionDataHelper.TryAttachJavaScriptLocation(exception, engine, engine._lastSyntaxElement ?? statement);
 
     internal static Completion HandleException(EvaluationContext context, Exception exception, JintStatement? s)
     {

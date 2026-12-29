@@ -219,6 +219,7 @@ internal sealed partial class HtmlTreeBuilder
         catch (DomException)
         { InsertAt(location, template); return; }
         ShadowTree.SetDeclarativeTemplateContent(template, root, _templateKeepRegistryNull);
+        _context.ShadowHostContextProvider?.ShadowRootAttached(root);
         Charge(1);
     }
 }

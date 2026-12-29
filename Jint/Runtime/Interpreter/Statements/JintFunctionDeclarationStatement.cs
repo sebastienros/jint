@@ -57,14 +57,9 @@ internal sealed class JintFunctionDeclarationStatement : JintStatement<FunctionD
     {
         var engine = context.Engine;
         var executionContext = engine.ExecutionContext;
-        if (executionContext.Strict)
-        {
-            return;
-        }
-
-        var varEnv = executionContext.VariableEnvironment;
+        var varEnv = FindVariableScopeOfCopy(engine, in executionContext, _statement);
         var blockEnv = executionContext.LexicalEnvironment;
-        if (ReferenceEquals(varEnv, blockEnv) || !IsAliasEligible(engine, in executionContext, _statement))
+        if (varEnv is null || ReferenceEquals(varEnv, blockEnv))
         {
             return;
         }
@@ -75,19 +70,35 @@ internal sealed class JintFunctionDeclarationStatement : JintStatement<FunctionD
     }
 
     /// <summary>
-    /// Whether the instantiation of the running code decided that <paramref name="declaration"/> is copied to a
-    /// variable. The answer belongs to the declaration and not to its name: functions of one name in blocks of
-    /// different depth can differ. It also stays the same while the code runs. A variable that was deleted before the
-    /// function is evaluated comes back with the copy
+    /// The scope with the variable to which <paramref name="declaration"/> is copied, or <see langword="null"/> when the
+    /// instantiation of the running code decided that it is not copied. Strict code copies nothing, except the code that
+    /// the debugger evaluates where strict code is paused.
+    /// <para>
+    /// The answer belongs to the declaration and not to its name: functions of one name in blocks of different depth can
+    /// differ. It also stays the same while the code runs. A variable that was deleted before the function is evaluated
+    /// comes back with the copy
     /// (<see href="https://tc39.es/ecma262/#sec-object-environment-records-setmutablebinding-n-v-s"/>). Shared with the
     /// declaration that is the body of an <c>if</c> statement (<see cref="JintIfStatement"/>).
+    /// </para>
     /// </summary>
-    internal static bool IsAliasEligible(Engine engine, in ExecutionContext executionContext, FunctionDeclaration declaration)
+    internal static Environment? FindVariableScopeOfCopy(
+        Engine engine,
+        in ExecutionContext executionContext,
+        FunctionDeclaration declaration)
     {
-        var copied = executionContext.Function is { _functionDefinition: { } definition }
-            ? definition.Initialize().AnnexBFunctionDeclarations
-            : engine._annexBFunctionDeclarations;
+        if (executionContext.Function is { _functionDefinition: { } definition })
+        {
+            if (executionContext.Strict)
+            {
+                return null;
+            }
 
-        return copied is not null && copied.Contains(declaration);
+            var copied = definition.Initialize().AnnexBFunctionDeclarations;
+            return copied is not null && copied.Contains(declaration) ? executionContext.VariableEnvironment : null;
+        }
+
+        Environment? scope = null;
+        engine._annexBFunctionDeclarations?.TryGetValue(declaration, out scope);
+        return scope;
     }
 }

@@ -150,31 +150,30 @@ internal static class DomMarkupApis
             return;
         }
 
-        List<Element>? hosts = null;
+        List<ShadowRoot>? roots = null;
         var fragment = DomFragmentParser.ParseHtmlWithShadowRoots(realm, html, context, target, runScripts,
-            host => (hosts ??= []).Add(host));
+            root => (roots ??= []).Add(root));
         HtmlSanitizer.Sanitize(fragment, sanitizer, safe, realm.NativeReadCheckpoint, realm.CancellationToken);
         realm.Engine.Constraints.Check();
 
         // A host that the sanitizer removed keeps its root, and the sanitizer has not looked into it: loading it would run its
         // handlers. The insertion can run scripts that move a host, so this is decided before it.
-        hosts?.RemoveAll(host => !ReferenceEquals(
-            ShadowTree.GetRoot(host, composed: true, realm.NativeReadCheckpoint, realm.CancellationToken), fragment));
+        roots?.RemoveAll(root => !ReferenceEquals(
+            ShadowTree.GetRoot(root, composed: true, realm.NativeReadCheckpoint, realm.CancellationToken), fragment));
 
         realm.RecordSubtree(fragment);
         target.ReplaceChildren(fragment);
         CustomElements.CustomElementRegistry.SubtreeCreated(realm, target);
 
-        if (hosts is null)
+        if (roots is null || Runtime.PageRuntime.FindBrowsingContext(realm.Engine, target.OwnerDocument!)?.Parser is not { } parser)
         {
             return;
         }
 
-        var parser = Runtime.PageRuntime.FindBrowsingContext(realm.Engine, target.OwnerDocument!)?.Parser;
-        foreach (var host in hosts)
+        foreach (var root in roots)
         {
-            // Also for a target that is in no document: its images load.
-            if (host.AttachedShadowRoot is { } root && parser is not null)
+            // The page finds the others when it processes the insertion. Images load also where nothing is connected.
+            if (!ShadowTree.IsConnected(root.Host, realm.CancellationToken))
             {
                 parser.WatchShadowRoot(root);
             }

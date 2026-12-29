@@ -24,6 +24,12 @@ public class TaskDrainDeferralTests
         }
 
         public void EndTask() => Depth--;
+
+        public TimeSpan DrainAllowance { get; init; } = TimeSpan.MaxValue;
+
+        public void ChargeDrain(TimeSpan elapsed) => Drains.Add(elapsed);
+
+        internal List<TimeSpan> Drains { get; } = [];
     }
 
     private static Engine CreateEngine(RecordingBudget budget, Action<Options>? configure = null)
@@ -31,6 +37,44 @@ public class TaskDrainDeferralTests
         var engine = new Engine(options => configure?.Invoke(options));
         engine.Tasks.ConfigureTaskBudget(budget);
         return engine;
+    }
+
+    [Test]
+    public void ADrainWithoutTimeLeftStopsAfterOneTaskAndItsReactions()
+    {
+        var budget = new RecordingBudget { DrainAllowance = TimeSpan.Zero };
+        using var engine = CreateEngine(budget);
+        var order = new List<string>();
+        engine.SetValue("record", new Action<string>(order.Add));
+        engine.Tasks.Post(() => engine.Execute("record('first'); Promise.resolve().then(() => record('its reaction'));"));
+        engine.Tasks.Post(() => order.Add("second"));
+        engine.Tasks.Post(() => order.Add("third"));
+
+        engine.Execute("Promise.resolve().then(() => record('reaction'));");
+        order.Should().Equal("reaction", "first", "its reaction");
+        budget.Drains.Should().ContainSingle();
+
+        // The pump of the host runs one task at a time, and no series of them has to end.
+        engine.Tasks.ProcessTask();
+        engine.Tasks.ProcessTask();
+        order.Should().Equal("reaction", "first", "its reaction", "second", "third");
+        budget.Drains.Should().ContainSingle();
+    }
+
+    [Test]
+    public void AnEngineWithoutATaskBudgetRunsEveryTask()
+    {
+        using var engine = new Engine();
+        var count = 0;
+        void Next()
+        {
+            if (++count < 10_000) engine.Tasks.Post(Next);
+        }
+
+        engine.Tasks.Post(Next);
+        engine.Execute("1");
+
+        count.Should().Be(10_000);
     }
 
     [Test]

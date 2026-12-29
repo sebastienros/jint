@@ -1,8 +1,10 @@
 #if NET8_0_OR_GREATER
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using Jint.Native;
 using Jint.Runtime;
 using Jint.WebApi.Events;
+using Jint.WebApi.Streams;
 
 namespace Jint.WebApi.Abort;
 
@@ -133,7 +135,7 @@ internal class JsAbortSignal : JsEventTarget
 
         // Steps 4 and 5: every dependent takes this signal's reason and is marked aborted *before* any abort
         // steps run, so a listener on one dependent already sees every other one as aborted.
-        List<JsAbortSignal>? dependentsToAbort = null;
+        var signals = new List<JsAbortSignal> { this };
         if (_dependentSignals is { } dependents)
         {
             foreach (var dependent in dependents)
@@ -145,7 +147,7 @@ internal class JsAbortSignal : JsEventTarget
 
                 dependent.Aborted = true;
                 dependent.Reason = reason;
-                (dependentsToAbort ??= new List<JsAbortSignal>()).Add(dependent);
+                signals.Add(dependent);
             }
 
             // Nothing can be added to the set once this signal has aborted, so dropping it here is what keeps
@@ -153,47 +155,69 @@ internal class JsAbortSignal : JsEventTarget
             _dependentSignals = null;
         }
 
-        RunAbortSteps();
-
-        if (dependentsToAbort is null)
-        {
-            return;
-        }
-
-        foreach (var dependent in dependentsToAbort)
-        {
-            dependent.RunAbortSteps();
-        }
+        TakeAll(AbortSteps(signals));
     }
 
     /// <summary>
-    /// https://dom.spec.whatwg.org/#run-the-abort-steps.
+    /// Takes each of the steps, also after one that ends with an exception, because each can call script: a listener does, and
+    /// so does the <c>cancel()</c> of a stream whose pipe the signal ends. The first error of script comes out in the end. The
+    /// steps after an interrupted one are taken in a job of their own, once its exception is not on its way any more.
     /// </summary>
-    private void RunAbortSteps()
+    private void TakeAll(IEnumerator<Action> steps)
     {
-        _sourceSignals = null;
-
-        // The engine's own abort algorithm, ahead of every registered one: an operation that only holds the
-        // token — an HTTP request in flight — is stopped before a single line of script runs.
-        _cancellation?.Cancel();
-
-        // Steps 1 and 2. Emptied before the run rather than after it, which is equivalent because the signal
-        // is already aborted and AddAbortAlgorithm therefore refuses everything from here on.
-        var algorithms = _abortAlgorithms;
-        _abortAlgorithms = null;
-        if (algorithms is not null)
+        ExceptionDispatchInfo? error = null;
+        while (steps.MoveNext())
         {
-            foreach (var algorithm in algorithms)
+            try
             {
-                algorithm();
+                StreamPromises.Perform(
+                    _engine,
+                    _realm,
+                    (signal: this, steps),
+                    static x => x.steps.Current(),
+                    static (x, _) => x.signal.TakeAll(x.steps),
+                    waiter: null);
+            }
+            catch (Exception e) when (ThrowCompletion.Is(e))
+            {
+                error ??= ExceptionDispatchInfo.Capture(e);
             }
         }
 
-        // Step 3. A listener that throws is reported to the host's DiagnosticsSink, or — with no sink —
-        // erupts from here, which for controller.abort() is its caller and for AbortSignal.timeout() is the
-        // event-loop pump; see JsEventTarget's remarks. Every algorithm above has already run by then, so the
-        // abort itself is complete in either case.
-        FireEvent(_abortEventName);
+        error?.Throw();
+    }
+
+    /// <summary>
+    /// https://dom.spec.whatwg.org/#run-the-abort-steps for each of <paramref name="signals"/>. The steps of one are looked up
+    /// when those before it have been taken, which can remove an algorithm.
+    /// </summary>
+    private static IEnumerator<Action> AbortSteps(List<JsAbortSignal> signals)
+    {
+        foreach (var signal in signals)
+        {
+            signal._sourceSignals = null;
+
+            // The engine's own abort algorithm, ahead of every registered one: an operation that only holds the
+            // token — an HTTP request in flight — is stopped before a single line of script runs.
+            signal._cancellation?.Cancel();
+
+            // Steps 1 and 2. Emptied before the run rather than after it, which is equivalent because the signal
+            // is already aborted and AddAbortAlgorithm therefore refuses everything from here on.
+            var algorithms = signal._abortAlgorithms;
+            signal._abortAlgorithms = null;
+            if (algorithms is not null)
+            {
+                foreach (var algorithm in algorithms)
+                {
+                    yield return algorithm;
+                }
+            }
+
+            // Step 3. A listener that throws is reported to the host's DiagnosticsSink, or — with no sink —
+            // erupts from here, which for controller.abort() is its caller and for AbortSignal.timeout() is the
+            // event-loop pump; see JsEventTarget's remarks.
+            yield return () => signal.FireEvent(_abortEventName);
+        }
     }
 
     /// <summary>

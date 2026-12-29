@@ -1,5 +1,8 @@
+using System.Collections;
+using System.Reflection;
 using Jint.Browser;
 using Jint.Browser.Runtime;
+using Jint.Browser.Runtime.Parsing;
 
 namespace Jint.Tests.Browser.Navigation;
 
@@ -83,6 +86,16 @@ internal sealed class LoopbackPage : IAsyncDisposable
     internal void LetScriptRelease(ResponseHold hold, string name = "release")
         => Page.Observe(new ReleaseObserver(name, hold.Release));
 
+    /// <summary>
+    /// Gives the scripts of the page a function <c>arrived()</c>, from the next document on. It releases <paramref name="hold"/>
+    /// and blocks until the document of a frame waits for its turn.
+    /// </summary>
+    internal void LetScriptWaitForArrival(ResponseHold hold) => Page.Observe(new ArrivalObserver(hold));
+
+    /// <summary>How many documents of frames have arrived and wait for their turn. Only the thread of the page may ask.</summary>
+    internal static int ArrivedFrames(PageRuntime runtime) => ((IEnumerable) typeof(ParserDriver)
+        .GetField("_arrivedFrames", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(runtime.Parser!)!).Cast<object>().Count();
+
     /// <summary>Opens a second page in the same context, which therefore shares its cookies and storage.</summary>
     internal Task<Page> NewPageAsync() => Context.NewPageAsync();
 
@@ -98,6 +111,15 @@ internal sealed class LoopbackPage : IAsyncDisposable
         await Browser.CloseAsync().ConfigureAwait(false);
         Server.Dispose();
     }
+}
+
+internal sealed class ArrivalObserver(ResponseHold hold) : IPageObserver
+{
+    public void DocumentCreated(PageRuntime runtime, string loaderId) => runtime.Engine.SetValue("arrived", () =>
+    {
+        hold.Release();
+        SpinWait.SpinUntil(() => LoopbackPage.ArrivedFrames(runtime) != 0, Jint.Tests.TestBudgets.WedgeCeiling).Should().BeTrue();
+    });
 }
 
 /// <summary>Gives the scripts of a page a function <paramref name="name"/>, from the next document on.</summary>

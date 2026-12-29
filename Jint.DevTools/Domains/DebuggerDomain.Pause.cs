@@ -524,7 +524,7 @@ internal sealed partial class DebuggerDomain
             CallFrameId = string.Create(CultureInfo.InvariantCulture, $"{serial}.{index}"),
             FunctionName = FunctionName(frame.FunctionName),
             FunctionLocation = FunctionLocation(frame),
-            Location = At(script, location.Start.Line, location.Start.Column),
+            Location = At(script, frame.Position.Line, frame.Position.Column),
             Url = script?.Url ?? ScriptUrl.From(location.SourceFile),
             ScopeChain = Scopes(frame),
             This = _objects.Describe(This(frame), _backtrace),

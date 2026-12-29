@@ -1,6 +1,5 @@
 #nullable enable
 
-using System.Runtime.CompilerServices;
 using Jint.Native;
 using Jint.Native.Object;
 using Jint.Runtime;
@@ -18,7 +17,8 @@ namespace Jint.Tests.PublicInterface;
 /// </remarks>
 public class HostNestedIteratorHelperTests
 {
-    private const int StackSize = 512 * 1024;
+    /// <summary>What the helpers can use, the same on every thread. The time of a test grows with the square of it.</summary>
+    private const int StackLeft = 384 * 1024;
 
     /// <summary>What ends the innermost step.</summary>
     public enum Ending
@@ -95,7 +95,7 @@ public class HostNestedIteratorHelperTests
     /// </summary>
     private static void AnExceptionNeedsNoStackOnItsWay(Ending ending, string method, Func<int, string> script, bool isAsync = false)
     {
-        DedicatedThread.Run(() =>
+        DedicatedThread.RunWithStackLeft(StackLeft, () =>
         {
             var engine = CreateEngine(ending);
             for (var depth = 2; depth <= 100; depth += 2)
@@ -132,27 +132,13 @@ public class HostNestedIteratorHelperTests
             }
 
             engine.Evaluate("6 * 7").AsNumber().Should().Be(42);
-        }, maxStackSize: StackSize);
+        });
     }
 
     private static bool SeeHeadroom(out bool hasHeadroom)
     {
-        hasHeadroom = HasHeadroom();
+        hasHeadroom = DedicatedThread.HasStackReserve();
         return true;
-    }
-
-    /// <summary>Whether the runtime's reserve is left, without which the engine must not go deeper.</summary>
-    private static bool HasHeadroom()
-    {
-        try
-        {
-            RuntimeHelpers.EnsureSufficientExecutionStack();
-            return true;
-        }
-        catch (InsufficientExecutionStackException)
-        {
-            return false;
-        }
     }
 
     [Test]
@@ -169,7 +155,7 @@ public class HostNestedIteratorHelperTests
     /// </summary>
     private static void TheDescentEndsInARangeError(Helper helper, string kind, string method)
     {
-        DedicatedThread.Run(() =>
+        DedicatedThread.RunWithStackLeft(StackLeft, () =>
         {
             var engine = CreateEngine(Ending.HostException);
             var source = new WatchingSource(engine);
@@ -207,7 +193,7 @@ public class HostNestedIteratorHelperTests
 
             engine.Evaluate("String(error)").AsString().Should().Be("RangeError: Maximum call stack size exceeded");
             engine.Evaluate("6 * 7").AsNumber().Should().Be(42);
-        }, maxStackSize: StackSize);
+        });
     }
 
     /// <summary>Its <c>next()</c> and its <c>return()</c> answer the source itself, a result that is not done.</summary>
@@ -226,13 +212,13 @@ public class HostNestedIteratorHelperTests
                 case "next":
                     return _valueOf;
                 case "return":
-                    HadHeadroom &= HasHeadroom();
+                    HadHeadroom &= DedicatedThread.HasStackReserve();
                     return _valueOf;
                 case "done":
-                    HadHeadroom &= HasHeadroom();
+                    HadHeadroom &= DedicatedThread.HasStackReserve();
                     return JsBoolean.False;
                 case "then":
-                    HadHeadroom &= HasHeadroom();
+                    HadHeadroom &= DedicatedThread.HasStackReserve();
                     return JsValue.Undefined;
                 case "value":
                     return JsNumber.Create(1);
@@ -264,7 +250,7 @@ public class HostNestedIteratorHelperTests
             Assert.Catch(() => engine.Execute($"outer.{method}();"));
 
             (GC.GetAllocatedBytesForCurrentThread() - before).Should().BeLessThan(10_000_000);
-        }, maxStackSize: 256 * StackSize);
+        }, maxStackSize: 128 * 1024 * 1024);
     }
 #endif
 

@@ -8,12 +8,14 @@ namespace Jint.Benchmark;
 /// <c>ReadableStream</c> pump throughput — <see cref="WebApiFeatures.Streams"/>,
 /// https://streams.spec.whatwg.org/#rs.
 ///
-/// <para>Three rows over the same 256-chunk source, because the three ways a script drains a stream cost
+/// <para>Four rows over the same 256-chunk source, because the four ways a script drains a stream cost
 /// different things. <see cref="PumpWithReader"/> is the explicit reader loop
 /// (<c>getReader()</c> + <c>await reader.read()</c>), so it measures one promise and one read request per
 /// chunk. <see cref="PumpWithAsyncIteration"/> is <c>for await</c> over the stream itself
 /// (https://streams.spec.whatwg.org/#rs-asynciterator), which adds WebIDL's default asynchronous iterator
-/// object on top of that reader. <see cref="PipeThroughTransform"/> runs the chunks through a
+/// object on top of that reader. <see cref="PipeToSink"/> hands the loop to the engine
+/// (https://streams.spec.whatwg.org/#readable-stream-pipe-to) and calls the sink's <c>write</c> per chunk.
+/// <see cref="PipeThroughTransform"/> runs the chunks through a
 /// <c>TransformStream</c> first (https://streams.spec.whatwg.org/#readable-stream-pipe-to), so each chunk
 /// crosses a writable side, a transformer and a second readable side before the consumer sees it.</para>
 ///
@@ -60,6 +62,7 @@ public class WebApiStreamsBenchmark
 
     private IsolatedScript _pumpWithReader;
     private IsolatedScript _pumpWithAsyncIteration;
+    private IsolatedScript _pipeToSink;
     private IsolatedScript _pipeThroughTransform;
 
     [GlobalSetup]
@@ -92,6 +95,18 @@ public class WebApiStreamsBenchmark
             }
             """,
             "pumpWithAsyncIteration()",
+            ExpectedSum);
+
+        _pipeToSink = Row(
+            """
+
+            async function pipeToSink() {
+                var sum = 0;
+                await makeSource().pipeTo(new WritableStream({ write(chunk) { sum += chunk; } }));
+                return sum;
+            }
+            """,
+            "pipeToSink()",
             ExpectedSum);
 
         // The transform doubles each chunk, so the expected total doubles too — which is what proves the
@@ -129,6 +144,10 @@ public class WebApiStreamsBenchmark
     /// <summary>256 chunks through <c>for await</c> on the stream itself.</summary>
     [Benchmark]
     public JsValue PumpWithAsyncIteration() => _pumpWithAsyncIteration.Run();
+
+    /// <summary>256 chunks through <c>pipeTo()</c> into a <c>WritableStream</c>, with no transform.</summary>
+    [Benchmark]
+    public JsValue PipeToSink() => _pipeToSink.Run();
 
     /// <summary>256 chunks through a <c>TransformStream</c> and out the other side.</summary>
     [Benchmark]

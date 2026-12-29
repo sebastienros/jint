@@ -46,6 +46,16 @@ internal interface IPageObserver
     }
 
     /// <summary>
+    /// A navigation ended without a document, and the page loads nothing else: a <c>204</c>, a download, a refused URL, a
+    /// <c>beforeunload</c> that cancelled it, a failed connection. Not called when a later navigation took its place.
+    /// </summary>
+    /// <param name="loaderId">The identifier that <see cref="NavigationStarted"/> gave.</param>
+    /// <remarks>Runs off the loop, and nothing of the page's document has changed.</remarks>
+    void NavigationStopped(string loaderId)
+    {
+    }
+
+    /// <summary>
     /// The engine of the next document exists, its window is installed, and nothing of the document has been
     /// parsed yet.
     /// </summary>

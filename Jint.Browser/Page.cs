@@ -130,8 +130,15 @@ public sealed partial class Page : IAsyncDisposable
 
     private void InitializeLazyAboutBlank(Engine engine)
     {
-        LoadInto(engine, "about:blank", "", response: null, referrer: "", onPhase: null, NextLoaderId(), creator: null, signalNavigation: false);
-        RecordFirstHistoryEntry(engine);
+        try
+        {
+            LoadInto(engine, "about:blank", "", response: null, referrer: "", onPhase: null, NextLoaderId(), creator: null, signalNavigation: false);
+        }
+        finally
+        {
+            // Also when a limit ended the load.
+            RecordFirstHistoryEntry(engine);
+        }
     }
 
     /// <summary>
@@ -485,8 +492,11 @@ public sealed partial class Page : IAsyncDisposable
     /// <remarks>
     /// <para>
     /// Idle means the engine has no queued job and nothing scheduled — no due timer, no pending animation
-    /// frame, no promise waiting on a background completion. A page with a <c>setInterval</c> is never idle,
-    /// so a timeout is the answer there and not a failure.
+    /// frame. A page with a <c>setInterval</c> is never idle, so a timeout is the answer there and not a failure.
+    /// </para>
+    /// <para>
+    /// <b>A request on its way does not hold it</b>, neither a <c>fetch</c> nor the document of a frame: the work
+    /// comes with the answer. <see cref="WaitForNetworkIdleAsync"/> waits for requests.
     /// </para>
     /// <para>
     /// <b>It is not a way to wait for a navigation.</b> The wait holds the page's thread for its whole

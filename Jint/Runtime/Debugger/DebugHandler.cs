@@ -164,8 +164,21 @@ public class DebugHandler
     /// </summary>
     /// <remarks>
     /// Internally, this is used for evaluating breakpoint conditions, but may also be used for e.g. watch lists
-    /// in a debugger. What the code declares with <c>let</c>, <c>const</c> or <c>class</c> exists for this evaluation
-    /// only.
+    /// in a debugger.
+    /// <para>
+    /// What the code declares with <c>let</c>, <c>const</c> or <c>class</c> exists for this evaluation only. A
+    /// <c>var</c> or a function with a name that is in scope at the paused position uses that variable:
+    /// <c>var x = 7</c> and <c>function x() {}</c> write to it, <c>var x;</c> leaves it as it is, and a write to a
+    /// constant is a <c>TypeError</c>. With any other name it creates a property of the global object, which the next
+    /// evaluation and the script see and <c>delete</c> removes. Where strict code is paused, <c>var q = 7</c> does that
+    /// too, while <c>q = 7</c> for a new name is a <c>ReferenceError</c>. When the evaluated code itself begins with
+    /// <c>'use strict'</c>, all its names exist for this evaluation only. Code that fails keeps what it declared before.
+    /// </para>
+    /// <para>
+    /// Browsers differ in three cases. They refuse a <c>var</c> or a function with the name of a global <c>let</c>. A
+    /// function with the name of a variable of the paused function becomes a global function that the variable hides.
+    /// And a new name is an <c>EvalError</c> in a module, and where a closure uses variables of an outer function.
+    /// </para>
     /// </remarks>
     public JsValue Evaluate(in Prepared<Script> preparedScript)
     {
@@ -258,11 +271,12 @@ public class DebugHandler
             target.PrivateEnvironment,
             target.Realm,
             parserOptions: preparedScript.ParserOptions,
-            strict: target.Strict);
+            strict: target.Strict || StartsWithUseStrict(preparedScript.Program!));
 
         var list = new JintStatementList(null, preparedScript.Program.Body);
         Completion result;
         var previousDebuggerEvaluating = _engine._debuggerEvaluating;
+        var previousAnnexBFunctions = _engine._annexBFunctionDeclarations;
         var previousParserOptions = _engine._parserOptionsOverride;
         var previousParsingConstraints = _engine._parsingConstraintsOverride;
         _engine._debuggerEvaluating = true;
@@ -271,12 +285,7 @@ public class DebugHandler
         _engine.EnterExecutionContext(in debuggerExecutionContext);
         try
         {
-            var declarations = CreateDeclarationScope(preparedScript.Program!, target.LexicalEnvironment);
-            if (declarations is not null)
-            {
-                _engine.UpdateLexicalEnvironment(declarations);
-            }
-
+            DeclareNames(preparedScript.Program!, in debuggerExecutionContext);
             result = list.Execute(context);
         }
         catch (Exception ex) when (!Throw.MustPropagateHostException(ex))
@@ -288,6 +297,7 @@ public class DebugHandler
         {
             _engine.LeaveExecutionContext();
             _engine._debuggerEvaluating = previousDebuggerEvaluating;
+            _engine._annexBFunctionDeclarations = previousAnnexBFunctions;
             _engine._parserOptionsOverride = previousParserOptions;
             _engine._parsingConstraintsOverride = previousParsingConstraints;
 
@@ -311,24 +321,164 @@ public class DebugHandler
     }
 
     /// <summary>
-    /// The scope of the names that the evaluated code declares with <c>let</c>, <c>const</c> or <c>class</c>, or
-    /// <see langword="null"/> when it declares none. As for a direct <c>eval</c>, it is a scope of its own inside the
-    /// paused one: a name can be declared again by the next evaluation, and it hides a variable of the script without
-    /// changing it.
+    /// Declares the names of the evaluated code before its statements run. No specification covers it: the rule is the one
+    /// of the browsers, with the differences that the remarks of <see cref="Evaluate(in Prepared{Script})"/> name.
     /// </summary>
-    private DeclarativeEnvironment? CreateDeclarationScope(Script program, Environment pausedScope)
+    private void DeclareNames(Script program, in Environments.ExecutionContext context)
     {
-        foreach (var statement in program.Body)
+        // The functions of the paused code are none of this code, also when both come from one prepared script.
+        _engine._annexBFunctionDeclarations = null;
+        if (!MayDeclareNames(program))
         {
-            if (statement is VariableDeclaration { Kind: not VariableDeclarationKind.Var } or ClassDeclaration)
+            return;
+        }
+
+        var names = program.GetHoistingScope();
+        var pausedScope = context.LexicalEnvironment;
+        if (StartsWithUseStrict(program))
+        {
+            var ownScope = JintEnvironment.NewDeclarativeEnvironment(_engine, pausedScope);
+            _engine.UpdateLexicalEnvironment(ownScope);
+            _engine.UpdateVariableEnvironment(ownScope);
+            _engine.EvalDeclarationInstantiation(program, names, ownScope, ownScope, context.PrivateEnvironment, strict: true);
+            return;
+        }
+
+        var scope = pausedScope;
+        if (names._lexicalDeclarations is not null)
+        {
+            // A scope inside the paused one: a name can be declared again by the next evaluation, and it hides a
+            // variable of the script without changing it.
+            var lexicalScope = JintEnvironment.NewDeclarativeEnvironment(_engine, pausedScope);
+            Engine.InstantiateLexicalDeclarations(names, lexicalScope);
+            _engine.UpdateLexicalEnvironment(lexicalScope);
+            scope = lexicalScope;
+        }
+
+        if (names._functionDeclarations is { } functions)
+        {
+            // In the order of the code, so that the last function of a name stays.
+            foreach (var declaration in functions)
             {
-                var scope = JintEnvironment.NewDeclarativeEnvironment(_engine, pausedScope);
-                Engine.InstantiateLexicalDeclarations(program.GetHoistingScope(), scope);
-                return scope;
+                var function = context.Realm.Intrinsics.Function.InstantiateFunctionObject(
+                    new JintFunctionDefinition(declaration),
+                    scope,
+                    context.PrivateEnvironment);
+                DeclareFunction(declaration.Id!.Name, function, pausedScope, context.Realm);
             }
         }
 
-        return null;
+        foreach (var name in program.GetVarNames(names))
+        {
+            DeclareVariable(name, pausedScope, context.Realm);
+        }
+
+        if (names._annexBFunctionDeclarations is { } blockFunctions)
+        {
+            var copied = new Dictionary<FunctionDeclaration, Environment>();
+            foreach (var declaration in blockFunctions)
+            {
+                copied[declaration] = DeclareVariable(declaration.Id!.Name, pausedScope, context.Realm);
+            }
+
+            _engine._annexBFunctionDeclarations = copied;
+        }
+    }
+
+    /// <summary>
+    /// Only a statement declares a name, and most evaluations, as every breakpoint condition, are an expression.
+    /// </summary>
+    private static bool MayDeclareNames(Script program)
+    {
+        foreach (var statement in program.Body)
+        {
+            if (statement is not ExpressionStatement)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Whether the code has the directive itself. <see cref="Program.Strict"/> is also true for code that the host
+    /// prepared as strict code.
+    /// </summary>
+    private static bool StartsWithUseStrict(Script program)
+    {
+        if (program.Strict)
+        {
+            foreach (var statement in program.Body)
+            {
+                if (statement is not Directive directive)
+                {
+                    break;
+                }
+
+                if (string.Equals(directive.Value, "use strict", StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// The innermost scope that has <paramref name="name"/>, or the global scope, whether it has the name or not.
+    /// </summary>
+    private static Environment FindScope(Key name, Environment pausedScope)
+    {
+        var scope = pausedScope;
+        while (scope is not GlobalEnvironment && !scope.HasBinding(name))
+        {
+            scope = scope._outerEnv!;
+        }
+
+        return scope;
+    }
+
+    /// <summary>
+    /// Finds the scope of the variable <paramref name="name"/>. A name that is not in scope becomes a property of the
+    /// global object that <c>delete</c> can remove.
+    /// </summary>
+    private static Environment DeclareVariable(Key name, Environment pausedScope, Realm realm)
+    {
+        var scope = FindScope(name, pausedScope);
+        if (scope is GlobalEnvironment global && !global.HasLexicalDeclaration(name))
+        {
+            if (!global.CanDeclareGlobalVar(name))
+            {
+                Throw.TypeError(realm, $"Cannot define global variable '{name}'");
+            }
+
+            global.CreateGlobalVarBinding(name, canBeDeleted: true);
+        }
+
+        return scope;
+    }
+
+    /// <summary>
+    /// Writes <paramref name="function"/> to the variable <paramref name="name"/>, or to a property of the global object
+    /// as a declaration at the top level of a script does.
+    /// </summary>
+    private static void DeclareFunction(Key name, JsValue function, Environment pausedScope, Realm realm)
+    {
+        var scope = FindScope(name, pausedScope);
+        if (scope is GlobalEnvironment global && !global.HasLexicalDeclaration(name))
+        {
+            if (!global.CanDeclareGlobalFunction(name))
+            {
+                Throw.TypeError(realm, $"Cannot define global function '{name}'");
+            }
+
+            global.CreateGlobalFunctionBinding(name, function, canBeDeleted: true);
+            return;
+        }
+
+        scope.SetMutableBinding(name, function, strict: false);
     }
 
     /// <inheritdoc cref="Evaluate(in Prepared{Script})" />

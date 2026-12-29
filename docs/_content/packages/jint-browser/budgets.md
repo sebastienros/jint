@@ -30,7 +30,9 @@ var options = new BrowserOptions
 
 A turn is one posted page call, one task with its microtasks (such as a timer callback), or one inline script. Parsing XML counts too, in a navigation, `DOMParser` or `innerHTML`.
 
-A call of yours over its budget throws `TimeoutException` or `MemoryLimitExceededException`. A script or callback of the page becomes a `PageErrorKind.BudgetExceeded` in `Page.Errors`. The page stays usable in both cases. A turn over `MemoryLimit` also ends everything the page has pending: its timers and every `then` and `await` that has not run yet. Reload the page if it depends on them.
+A call such as `EvaluateAsync` also runs the tasks that are due when its script ends. Together they get `MaxTaskDuration` once more (5 s without a limit), and the page runs the rest after the call. So on a page whose tasks never end, such as a `hashchange` listener that changes the hash again, a call returns its value too, but up to `MaxTaskDuration` after its script has ended, plus the time of the task that runs at that moment.
+
+A call of yours over its budget throws `TimeoutException` or `MemoryLimitExceededException`. A script or callback of the page becomes a `PageErrorKind.BudgetExceeded` in `Page.Errors`. The page stays usable in both cases. A turn over `MemoryLimit` also ends everything the page has pending: its timers and every `then` and `await` that has not run yet. Reload the page if it depends on them. While a page loads, a listener of its `load` over that limit, or one of the other events at the end of a load, also in a frame, fails the navigation with `MemoryLimitExceededException`.
 
 `MaxFrameDocuments` counts every document a frame gets, also `about:blank` and `srcdoc`. A frame that the page moves or puts back loads its document again, and that counts too. The empty document that a frame shows while it loads does not. A frame with a `javascript:`, `mailto:` or `tel:` URL shows an empty document for good, so it counts: raise the limit for a page that makes a new `javascript:` frame for each upload. Over the limit a frame has no document: one frame that is moved more than 15 times ends without one at the default of 16.
 

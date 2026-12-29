@@ -2403,10 +2403,11 @@ public sealed partial class Engine : IDisposable
     /// The block-level functions of the running script or eval code which are copied to a variable when they are
     /// evaluated. <see cref="GlobalDeclarationInstantiation"/> and <see cref="EvalDeclarationInstantiation"/> decide
     /// that once, before the code runs, and <c>JintFunctionDeclarationStatement</c> only asks: what the code has done
-    /// to the variable in the meantime, such as deleting it, does not count. Whoever runs the code puts the previous
+    /// to the variable in the meantime, such as deleting it, does not count. The value is the scope of that variable,
+    /// which only the debugger looks up by name (<c>DebugHandler.Evaluate</c>). Whoever runs the code puts the previous
     /// value back. Function code has the same set in its <c>JintFunctionDefinition.State</c>.
     /// </summary>
-    internal HashSet<FunctionDeclaration>? _annexBFunctionDeclarations;
+    internal Dictionary<FunctionDeclaration, Environment>? _annexBFunctionDeclarations;
 
     /// <summary>
     /// The realm <c>InitializeHostDefinedRealm</c> created for this engine, as opposed to
@@ -5035,18 +5036,17 @@ public sealed partial class Engine : IDisposable
         var previousTryCatchDepth = _tryCatchDepth;
         _tryCatchDepth = 0;
         var completed = false;
-        ScriptPreparationException? tooDeep;
+        Exception? leaving;
         try
         {
             var result = callback(source, state);
             completed = true;
             return result;
         }
-        catch (ScriptPreparationException exception) when (SyntaxNesting.IsTooDeep(exception))
+        catch (Exception exception) when (ThrowCompletion.ChangesForHost(exception))
         {
-            // Leaving the entry, a tree too deep for the stack is the host's failure, not a RangeError for a script
-            // that called the host: see SyntaxNesting. Thrown below, once this block has given the stack back.
-            tooDeep = exception;
+            // Thrown below, once this block has given the stack back.
+            leaving = exception;
         }
         finally
         {
@@ -5086,7 +5086,7 @@ public sealed partial class Engine : IDisposable
             }
         }
 
-        throw SyntaxNesting.RethrowForHost(tooDeep);
+        throw ThrowCompletion.ForHost(leaving, this);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -5114,7 +5114,7 @@ public sealed partial class Engine : IDisposable
         _tryCatchDepth = 0;
         var completed = false;
         var owesCheck = false;
-        ScriptPreparationException? tooDeep;
+        Exception? leaving;
         try
         {
             memoryLimit.Check();
@@ -5123,11 +5123,11 @@ public sealed partial class Engine : IDisposable
             completed = true;
             return result;
         }
-        catch (ScriptPreparationException exception) when (SyntaxNesting.IsTooDeep(exception))
+        catch (Exception exception) when (ThrowCompletion.ChangesForHost(exception))
         {
             // The same boundary as the constraint-only path above.
             memoryLimit.Check();
-            tooDeep = exception;
+            leaving = exception;
         }
         catch (Exception exception) when (ConstraintFailure.Note(exception, out owesCheck))
         {
@@ -5175,7 +5175,7 @@ public sealed partial class Engine : IDisposable
             }
         }
 
-        throw SyntaxNesting.RethrowForHost(tooDeep);
+        throw ThrowCompletion.ForHost(leaving, this);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -5534,7 +5534,7 @@ public sealed partial class Engine : IDisposable
         Environment lexEnv,
         bool canBeDeleted)
     {
-        HashSet<FunctionDeclaration>? copied = null;
+        Dictionary<FunctionDeclaration, Environment>? copied = null;
         for (var i = 0; i < candidates.Count; i++)
         {
             var declaration = candidates[i];
@@ -5560,8 +5560,8 @@ public sealed partial class Engine : IDisposable
                 varEnv.InitializeBinding(name, JsValue.Undefined, DisposeHint.Normal);
             }
 
-            copied ??= [];
-            copied.Add(declaration);
+            copied ??= new();
+            copied[declaration] = varEnv;
         }
 
         _annexBFunctionDeclarations = copied;

@@ -8,7 +8,8 @@
 /// <para>
 /// A response is <b>not</b> a failure. A <c>404</c>, a <c>500</c> and an empty body all navigate: the status
 /// is on <see cref="Page.Response"/> and the body is the document, which is what a browser does and what a
-/// caller scraping an error page needs. This is thrown only when there is nothing to show.
+/// caller scraping an error page needs. This is thrown only when there is nothing to show, which is also so for a <c>204</c>,
+/// a <c>205</c> and a download: the page then keeps the document it has.
 /// </para>
 /// <para>
 /// A page closed while a navigation was in flight ends with <see cref="OperationCanceledException"/> instead,
@@ -44,6 +45,12 @@ public sealed class NavigationFailedException : Exception
         Url = url;
         TimedOut = timedOut;
     }
+
+    /// <summary>Whether the server answered, and its answer leaves the document of the page in place.</summary>
+    internal bool KeepsDocument { get; init; }
+
+    /// <summary>Whether that answer was a download.</summary>
+    internal bool IsDownload { get; init; }
 
     /// <summary>The URL the navigation was aimed at, or the empty string when none was known.</summary>
     public string Url { get; }

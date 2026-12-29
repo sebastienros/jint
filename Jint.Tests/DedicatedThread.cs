@@ -142,6 +142,58 @@ internal static class DedicatedThread
     }
 
     /// <summary>
+    /// Runs <paramref name="action"/> on a dedicated thread with <paramref name="bytes"/> of stack left above the reserve of
+    /// the runtime (<see cref="HasStackReserve"/>), for a test whose time or result depends on how deep a recursion gets. The
+    /// size that a thread asks for does not decide that: it is a minimum, and on Linux a thread can get the larger stack of
+    /// one that has ended.
+    /// </summary>
+    public static void RunWithStackLeft(int bytes, Action action)
+        => Run(
+            () =>
+            {
+                var used = PositionOf(stackalloc byte[1]) - EndOfUsableStack() - bytes;
+                if (used < 0)
+                {
+                    throw new InvalidOperationException($"The stack of the thread is {-used} bytes too small.");
+                }
+
+                WithStackInUse(
+                    (int) used,
+                    () =>
+                    {
+                        action();
+                        return true;
+                    });
+            },
+            maxStackSize: bytes + 512 * 1024);
+
+    /// <summary>Whether the runtime's reserve is left, without which the engine must not go deeper.</summary>
+    public static bool HasStackReserve()
+    {
+        // The form that does not throw is missing on the .NET Framework.
+        try
+        {
+            RuntimeHelpers.EnsureSufficientExecutionStack();
+            return true;
+        }
+        catch (InsufficientExecutionStackException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Goes down in small steps until only the reserve is left, and returns that position.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static long EndOfUsableStack()
+    {
+        Span<byte> step = stackalloc byte[1024];
+        return HasStackReserve() ? EndOfUsableStack() : PositionOf(step);
+    }
+
+    private static long PositionOf(Span<byte> area)
+        => (long) Unsafe.ByteOffset(ref Unsafe.NullRef<byte>(), ref System.Runtime.InteropServices.MemoryMarshal.GetReference(area));
+
+    /// <summary>
     /// Drops a runaway body to the lowest priority, once its join has timed out and not before.
     /// </summary>
     /// <remarks>

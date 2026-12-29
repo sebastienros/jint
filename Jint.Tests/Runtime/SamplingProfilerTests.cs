@@ -182,6 +182,21 @@ public class SamplingProfilerTests
     }
 
     [Test]
+    public void ASampledCallOfAMethodIsAtTheNameAStackShows()
+    {
+        var engine = CreateProfilingEngine();
+        const string Script = """
+            const a = { b() { return this; }, hot() { let s = 0; for (let i = 0; i < 20000; i++) { s += i; } return s; } };
+            a
+              .b()
+                .hot();
+            """;
+        var parsed = Parse(Profile(engine, Script, "chain.js"));
+
+        parsed.FrameLines("(program)").Should().Contain(4);
+    }
+
+    [Test]
     public void ASampledFrameCarriesTheSourceItCameFrom()
     {
         var engine = CreateProfilingEngine();

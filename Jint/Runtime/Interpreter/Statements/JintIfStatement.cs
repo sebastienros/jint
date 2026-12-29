@@ -57,8 +57,9 @@ internal sealed class JintIfStatement : JintStatement<IfStatement>
             }
             else if (testResult)
             {
-                // B.3.2/B.3.3: IfStatement function declarations need runtime AnnexB handling
-                if (_consequentIsFunctionDecl && !context.Engine.ExecutionContext.Strict)
+                // B.3.2/B.3.3: IfStatement function declarations need runtime AnnexB handling. Strict code has none: they
+                // are an early error there. What the debugger evaluates where strict code is paused can have them.
+                if (_consequentIsFunctionDecl)
                 {
                     result = ExecuteAnnexBFunctionDeclaration(context, (FunctionDeclaration) _statement.Consequent);
                 }
@@ -69,7 +70,7 @@ internal sealed class JintIfStatement : JintStatement<IfStatement>
             }
             else if (_alternate != null)
             {
-                if (_alternateIsFunctionDecl && !context.Engine.ExecutionContext.Strict)
+                if (_alternateIsFunctionDecl)
                 {
                     result = ExecuteAnnexBFunctionDeclaration(context, (FunctionDeclaration) _statement.Alternate!);
                 }
@@ -108,7 +109,7 @@ internal sealed class JintIfStatement : JintStatement<IfStatement>
 
     /// <summary>
     /// B.3.4: When an IfStatement's consequent or alternate is a FunctionDeclaration
-    /// in sloppy mode, treat it as if wrapped in a block: create a block-scoped binding
+    /// (sloppy code only), treat it as if wrapped in a block: create a block-scoped binding
     /// for the function, instantiate the function object in that scope, and copy to var scope.
     /// </summary>
     private static Completion ExecuteAnnexBFunctionDeclaration(EvaluationContext context, FunctionDeclaration funcDecl)
@@ -118,7 +119,6 @@ internal sealed class JintIfStatement : JintStatement<IfStatement>
         {
             var engine = context.Engine;
             var executionContext = engine.ExecutionContext;
-            var varEnv = executionContext.VariableEnvironment;
             var outerLexEnv = executionContext.LexicalEnvironment;
 
             // Create a new lexical environment (implicit block scope) for the function declaration
@@ -131,10 +131,8 @@ internal sealed class JintIfStatement : JintStatement<IfStatement>
             blockEnv.InitializeBinding(fn, fo, DisposeHint.Normal);
 
             // Copy to var scope if AnnexB-eligible
-            if (JintFunctionDeclarationStatement.IsAliasEligible(engine, in executionContext, funcDecl))
-            {
-                varEnv.SetMutableBinding(fn, fo, strict: false);
-            }
+            var varEnv = JintFunctionDeclarationStatement.FindVariableScopeOfCopy(engine, in executionContext, funcDecl);
+            varEnv?.SetMutableBinding(fn, fo, strict: false);
         }
 
         return new Completion(CompletionType.Normal, JsEmpty.Instance, funcDecl);

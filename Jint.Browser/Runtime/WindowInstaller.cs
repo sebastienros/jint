@@ -200,10 +200,8 @@ internal static class WindowInstaller
                 ClrFunction.CreateBuiltIn(engine, "get location", (_, _) => LocationOf(engine)),
                 ClrFunction.CreateBuiltIn(engine, "set location", (_, arguments) =>
                 {
-                    PageRuntime.Find(engine)?.Page.RequestNavigation(
-                        TypeConverter.ToString(arguments.At(0)),
-                        replace: false,
-                        engine: engine);
+                    var url = TypeConverter.ToString(arguments.At(0));
+                    if (PageRuntime.Find(engine) is { } page) LocationInstaller.Navigate(page, url);
                     return JsValue.Undefined;
                 }),
                 PropertyFlag.Enumerable | PropertyFlag.ConfigurableSet));
@@ -241,7 +239,7 @@ internal static class WindowInstaller
     }
 
     /// <summary>Installs the child global's Window brand and its independent event-handler slots.</summary>
-    internal static void InstallFrame(PageRuntime runtime, DomRealm dom, Document document)
+    internal static void InstallFrame(PageRuntime runtime, DomRealm dom)
     {
         InstallCookieStore(dom);
         Navigation.NavigationRealm.Install(dom);
@@ -251,7 +249,7 @@ internal static class WindowInstaller
         var target = engine._webApi!.GlobalEventTargetFor(realm);
         dom.WindowTarget = target;
         target.IsWindow = true;
-        var named = new WindowNamedProperties(runtime, dom, document);
+        var named = new WindowNamedProperties(runtime, dom);
         var prototype = _frameWindowShape.Instantiate(engine, named);
         var constructor = new WindowInterfaceObject(engine, realm, prototype);
         prototype.DefineOwnPropertyUnchecked("constructor", new PropertyDescriptor(constructor, PropertyFlag.NonEnumerable));

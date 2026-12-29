@@ -146,6 +146,7 @@ internal static class BrowserEngineFactory
             // classic script. A host that installs its own loader afterwards replaces this one, and the
             // driver then leaves module scripts alone rather than resolving them against a stranger.
             o.UseModules(modules);
+            o.Host.Factory = static _ => new Parsing.ImportMetaHost();
 
             if (options.RecordErrors)
             {

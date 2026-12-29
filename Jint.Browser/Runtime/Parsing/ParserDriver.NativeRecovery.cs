@@ -15,15 +15,14 @@ internal sealed partial class ParserDriver
     internal bool HasPendingNativeRecovery => !_disposed &&
         (_pendingNativeDocuments.Count != 0 || _drain.Active is not null || _drain.Records.Count != 0 || _pendingFrameDocuments.Count != 0 || HasPendingCssImportRecovery);
 
-    // MetaCursor counts the facts of the record that a drain before this one has handled. A host that the parser gives a
-    // shadow root has no record: it stands in the queue itself.
+    // AddedEmpty: the one node that the record adds had nothing in it. MetaCursor counts the facts of the record that a drain
+    // before this one has handled.
     [StructLayout(LayoutKind.Auto)]
-    private readonly record struct ResourceEnvelope(ResourceWatch Watch, MutationRecord? Record, bool ImageDelegated, int MetaCursor = 0,
-        Element? ShadowHost = null);
+    private readonly record struct ResourceEnvelope(ResourceWatch Watch, MutationRecord Record, bool ImageDelegated, bool AddedEmpty, int MetaCursor = 0);
 
     /// <summary>
-    /// The records that wait and how far their delivery is. There is one, and one more for each time that frames load in
-    /// the middle of a delivery (<see cref="LoadFramesDuringDrain"/>).
+    /// The records that wait and how far their delivery is. There is one, and one more for each frame that loads in the middle
+    /// of a delivery (<see cref="CommitFrame"/>).
     /// </summary>
     private sealed class ResourceDrain(ResourceDrain? interrupted)
     {
@@ -34,6 +33,8 @@ internal sealed partial class ParserDriver
         internal bool Draining;
         internal bool Recovering;
         internal List<Node>? Removed;
+        // The frames that started while the drain waited for a style sheet.
+        internal List<FrameLoad>? StartedFrames;
 
         internal bool TryActivate(out ResourceEnvelope entry)
         {
@@ -72,51 +73,6 @@ internal sealed partial class ParserDriver
         if (_pendingNativeDocumentSet.Add(document)) _pendingNativeDocuments.Enqueue(document);
     }
 
-    /// <summary>
-    /// Loads the frames that wait behind the parse of another one: before that parse waits for a script or a style sheet,
-    /// so that the tasks that run meanwhile find them, and for a script of that parse that looks for them.
-    /// </summary>
-    internal void LoadWaitingFrames()
-    {
-        if (_firstWaitingFrame is not { } waiting) return;
-        _firstWaitingFrame = null;
-        try
-        {
-            RecoverNativeMutationNotifications();
-            if (_drain.Draining || _drain.Recovering) LoadFramesDuringDrain();
-        }
-        finally { RestoreWaitingFrames(waiting); }
-    }
-
-    /// <summary>
-    /// Loads the waiting frames when one of them gives the window of <paramref name="document"/> the name. A script reads
-    /// many names that no frame has, and a load runs the scripts of the frames in the middle of it.
-    /// </summary>
-    internal void LoadWaitingFrames(Document document, string name)
-    {
-        for (var waiting = _firstWaitingFrame; waiting is not null; waiting = waiting.Next)
-        {
-            if (!ReferenceEquals(waiting.Value.Document, document) || waiting.Value.Frame.GetAttribute("name") != name ||
-                !DomBrowsingContext.IsInTreeOf(_runtime.Dom, document, waiting.Value.Frame)) continue;
-            LoadWaitingFrames();
-            return;
-        }
-    }
-
-    // A style sheet is fetched in the middle of a drain. The parse of a frame delivers records of its own, so it gets a drain
-    // of its own, and the one that waits finds its state as it left it.
-    private void LoadFramesDuringDrain()
-    {
-        var interrupted = _drain;
-        _drain = new ResourceDrain(interrupted);
-        try { PumpPendingFrameDocuments(); }
-        finally
-        {
-            _drain.MoveRecordsTo(interrupted);
-            _drain = interrupted;
-        }
-    }
-
     /// <summary>Recovers native scheduling only on a healthy, already budgeted page entry.</summary>
     internal void RecoverNativeMutationNotifications()
     {
@@ -139,7 +95,7 @@ internal sealed partial class ParserDriver
             RecoverCssImportNotifications();
         }
         finally { drain.Recovering = false; }
-        PumpPendingFrameDocuments();
+        StartLeftFrames();
     }
 
     private void ClearNativeRecovery()
@@ -151,12 +107,12 @@ internal sealed partial class ParserDriver
         foreach (var pending in _pendingFrameDocuments)
             if (ReferenceEquals(pending.Source.PendingFrame, pending)) pending.Source.PendingFrame = null;
         _pendingFrameDocuments.Clear();
-        _firstWaitingFrame = null;
+        _arrivedFrames.Clear();
     }
 
     private static void ClearCapturedDocuments(ResourceEnvelope entry)
     {
         entry.Watch.Document.ClearPendingMutationNotifications();
-        foreach (var fact in entry.Record?.HtmlMetaInsertions ?? []) fact.Document.ClearPendingMutationNotifications();
+        foreach (var fact in entry.Record.HtmlMetaInsertions) fact.Document.ClearPendingMutationNotifications();
     }
 }

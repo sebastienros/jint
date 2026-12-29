@@ -31,19 +31,19 @@ internal static class DomFragmentParser
     /// <remarks>
     /// https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#set-and-filter-html step 5.
     /// <paramref name="runScripts"/> is <c>SetHTMLUnsafeOptions.runScripts</c>: the <i>Fragment</i> scripting
-    /// mode, whose scripts run once inserted, instead of <i>Inert</i>. Every host a declarative shadow root
-    /// was attached to is reported to <paramref name="shadowHost"/>, which is how the caller finds the roots
-    /// whose resources the page has to watch.
+    /// mode, whose scripts run once inserted, instead of <i>Inert</i>. In a page, <paramref name="attached"/> gets
+    /// every declarative root. Nothing may load in one before the sanitizer has run.
     /// </remarks>
     internal static DocumentFragment ParseHtmlWithShadowRoots(DomRealm realm, string markup, Element context, Node target,
-        bool runScripts, Action<Element> shadowHost)
+        bool runScripts, Action<ShadowRoot> attached)
     {
         realm.Engine.Constraints.Check();
         var mode = !realm.ScriptingEnabled ? HtmlParserScriptingMode.Disabled
             : runScripts ? HtmlParserScriptingMode.Fragment : HtmlParserScriptingMode.Inert;
-        IHtmlShadowHostContextProvider provider = Runtime.PageRuntime.Find(realm.Engine) is { } runtime
-            ? new BrowserShadowHostContextProvider(runtime, shadowHost)
-            : new CandidateOnlyShadowHostContextProvider(shadowHost);
+        // Without a page the parser takes the facts of a host without custom elements.
+        var provider = Runtime.PageRuntime.Find(realm.Engine) is { } runtime
+            ? new BrowserShadowHostContextProvider(runtime, attached)
+            : null;
         var session = HtmlParserSession.CreateFragment(context,
             new HtmlParseOptions { ScriptingEnabled = realm.ScriptingEnabled }, target, mode,
             allowDeclarativeShadowRoots: true, shadowHostContextProvider: provider);
@@ -62,16 +62,6 @@ internal static class DomFragmentParser
                 throw new InvalidOperationException("The native fragment parser returned " + step.Kind + ".");
             realm.Engine.Constraints.Check();
             return session.Fragment!;
-        }
-    }
-
-    /// <summary>A realm with no page: the standalone attachment context, still reporting each host.</summary>
-    private sealed class CandidateOnlyShadowHostContextProvider(Action<Element> shadowHost) : IHtmlShadowHostContextProvider
-    {
-        public ShadowAttachmentContext GetShadowAttachmentContext(Element host)
-        {
-            shadowHost(host);
-            return new ShadowAttachmentContext(host.OwnerDocument!.CustomElementRegistry, false, false);
         }
     }
 

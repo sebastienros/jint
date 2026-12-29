@@ -50,6 +50,7 @@ internal static partial class InputDispatcher
     internal static void DispatchClick(DomNodeObject target, in ClickOptions options)
     {
         var dom = target.DomRealm;
+        BrowserEventRealm.Of(dom.Engine).NoteUserActivation();
 
         // https://html.spec.whatwg.org/multipage/interaction.html#focusing-steps — clicking a focusable
         // element focuses it, and clicking anything else moves focus to the nearest focusable ancestor, which
@@ -175,6 +176,7 @@ internal static partial class InputDispatcher
                 return false;
 
             case MouseInputKind.Pressed:
+                events.NoteUserActivation();
                 Pointer(target, "pointerdown", options, cancelable: true, hitBox);
                 // https://html.spec.whatwg.org/multipage/popover.html#light-dismiss-open-popovers — a trusted
                 // pointerdown remembers which auto popover the press was in, or that it was in none.
@@ -616,6 +618,7 @@ internal static partial class InputDispatcher
         }
 
         if (options.Key == " ") realm.SpacePressTarget = null;
+        if (options.Key != "Escape") realm.NoteUserActivation();
 
         if (!dom.WrapNode(focused).DispatchEvent(KeyEvent(dom, realm, "keydown", options, cancelable: true)))
         {
