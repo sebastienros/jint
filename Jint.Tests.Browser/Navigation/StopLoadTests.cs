@@ -237,6 +237,8 @@ public sealed class StopLoadTests
     [TestCase("idle")]
     [TestCase("predicate")]
     [TestCase("selector")]
+    [TestCase("click")]
+    [TestCase("press")]
     public async Task ACallThatWaitsBehindTheLoadGetsTheStoppedDocument(string kind)
     {
         await using var app = await LeavingPage.CreateAsync(Script, Leave);
@@ -250,6 +252,8 @@ public sealed class StopLoadTests
             "title" => IsAsync(page.TitleAsync(), "app"),
             "idle" => page.WaitForIdleAsync(Ceiling),
             "predicate" => page.WaitForAsync("document.readyState === 'complete'", Ceiling),
+            "click" => page.ClickAsync("#button"),
+            "press" => page.PressAsync("a"),
             _ => page.WaitForSelectorAsync("#link", Ceiling),
         };
         await app.LeaveAsync();
@@ -259,6 +263,64 @@ public sealed class StopLoadTests
         await app.ArriveAsync();
 
         static async Task<bool> IsAsync(Task<string> text, string part) => (await text).Contains(part, StringComparison.Ordinal);
+    }
+
+    /// <summary>The move waits behind the load, and then behind the navigation that stopped it.</summary>
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task GoingBackOrForwardDuringTheLoadEnds(bool forward)
+    {
+        await using var app = await LeavingPage.CreateAsync(Script, Leave);
+        Task loading;
+        if (forward)
+        {
+            app.Held.Release();
+            await app.Page.NavigateAsync(app.Url("/app"));
+            await app.Page.NavigateAsync(app.Url("/start"));
+            app.HoldAgain();
+            loading = app.Page.GoBackAsync(Ceiling);
+        }
+        else
+        {
+            await app.Page.NavigateAsync(app.Url("/start"));
+            loading = app.Page.NavigateAsync(app.Url("/app"));
+        }
+
+        await app.Held.Reached.WaitAsync(Ceiling);
+        var moving = forward ? app.Page.GoForwardAsync(Ceiling) : app.Page.GoBackAsync(Ceiling);
+        await app.LeaveAsync();
+        await loading.WaitAsync(Ceiling);
+        app.Next.Release();
+
+        (await moving.WaitAsync(Ceiling)).Should().BeTrue();
+        (await app.Page.WaitForUrlAsync(app.Url("/start"), Ceiling)).Should().BeTrue();
+        app.Page.Errors.Should().BeEmpty();
+    }
+
+    [Test]
+    public async Task ScriptCanAbortARequestThatWasCancelled()
+    {
+        await using var app = await LeavingPage.CreateAsync("""
+            <script>
+              const controller = new AbortController();
+              fetch('/slow', { signal: controller.signal });
+              const xhr = new XMLHttpRequest();
+              xhr.open('GET', '/slower');
+              xhr.send();
+            </script>
+            """ + Script, Leave);
+        using var slow = new Holds(app, "/slow", "/slower");
+        var loading = app.Page.NavigateAsync(app.Url("/app"));
+        await slow.ReachedAsync();
+        await app.LeaveAsync();
+        await loading.WaitAsync(Ceiling);
+
+        (await app.Page.EvaluateAsync<string>("controller.abort(); xhr.abort(); document.title")).Should().Be("app");
+
+        // Another call, so that a rejection nobody handles has been reported.
+        (await app.LogAsync()).Should().Be(Stopped);
+        await app.ArriveAsync();
+        app.Page.Errors.Should().BeEmpty();
     }
 
     [Test]
@@ -388,6 +450,43 @@ public sealed class StopLoadTests
         }
     }
 
+    [Test]
+    public async Task AClientHearsThatTheNetworkIsIdleAfterTheStop()
+    {
+        using var server = new LoopbackServer();
+        var held = new ResponseHold();
+        var next = new ResponseHold();
+        server
+            .MapHtml("/app", "<title>app</title>" + Script)
+            .Map("/held", _ => LoopbackResponse.Script("").HeldBy(held, headers: true))
+            .Map("/next", _ => LoopbackResponse.Html("").HeldBy(next, headers: true));
+        await using var session = await PageSession.CreateAsync(new BrowserContextOptions { UrlFilter = server.Owns });
+        var client = await session.OpenPageAsync();
+        await session.EnablePageAsync(client);
+        var stops = session.EventsOf("Page.frameStoppedLoading", client).Count;
+        try
+        {
+            await session.ResultAsync("Page.navigate", $$"""{"url":{{JsonSerializer.Serialize(server.Url("/app"))}}}""", client);
+            await held.Reached.WaitAsync(Ceiling);
+            var loader = session.EventsOf("Page.lifecycleEvent", client)[^1].GetProperty("params").GetProperty("loaderId").GetString();
+            await session.EvaluateAsync(Leave, client);
+            await session.EventAsync("Page.frameStoppedLoading", stops, client);
+            await next.Reached.WaitAsync(Ceiling);
+            next.Drop();
+
+            SpinWait.SpinUntil(() => session.EventsOf("Page.lifecycleEvent", client).Any(message =>
+            {
+                var parameters = message.GetProperty("params");
+                return parameters.GetProperty("name").GetString() == "networkIdle" && parameters.GetProperty("loaderId").GetString() == loader;
+            }), Ceiling).Should().BeTrue();
+        }
+        finally
+        {
+            held.Release();
+            next.Release();
+        }
+    }
+
     /// <summary>The page that leaves while it loads. The test says when, with <see cref="LeaveAsync"/>.</summary>
     private sealed class LeavingPage : IAsyncDisposable
     {
@@ -406,6 +505,7 @@ public sealed class StopLoadTests
                   addEventListener('load', () => log.push('load'));
                 </script>
                 <a id=link href=/next>next</a>
+                <button id=button onclick="log.push('clicked')">button</button>
                 <form id=form action=/next></form>
                 <script>
                   const timer = setInterval(() => {
