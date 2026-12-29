@@ -358,6 +358,49 @@ public sealed class StopLoadTests
         app.Page.Errors.Should().BeEmpty();
     }
 
+    /// <summary>
+    /// Each navigation goes on in a task of its own, but its place in the order is that of the call. The one that wins can also be
+    /// one that brings no document, and the page then stays.
+    /// </summary>
+    [TestCase("/204", "/dropped", "/next")]
+    [TestCase("/dropped", "/204", "/next")]
+    [TestCase("/next", "/dropped", "/204")]
+    [TestCase("/next", "/204", "/dropped")]
+    public async Task OnlyTheLastOfThreeNavigationsOfAScriptCounts(string first, string second, string third)
+    {
+        await using var app = await LeavingPage.CreateAsync("", "0");
+        var dropped = new ResponseHold();
+        dropped.Drop();
+        app.Next.Release();
+        app.Server
+            .Map("/204", _ => new LoopbackResponse { Status = 204, Reason = "No Content" })
+            .Map("/dropped", _ => LoopbackResponse.Html("").HeldBy(dropped, headers: true));
+        await app.Page.NavigateAsync(app.Url("/app"));
+
+        // The waits let the task of an earlier navigation go as far as it can.
+        await app.Page.EvaluateAsync($$"""
+            localStorage.asked = 0;
+            addEventListener('beforeunload', () => { localStorage.asked++; });
+            const wait = () => { for (const end = performance.now() + 50; performance.now() < end;) { } };
+            location.href = '{{first}}';
+            wait();
+            link.href = '{{second}}';
+            link.click();
+            wait();
+            location.href = '{{third}}';
+            """);
+
+        SpinWait.SpinUntil(() => app.Received.Contains(third), Ceiling).Should().BeTrue();
+        if (third == "/next") await app.ArriveAsync();
+        if (third == "/dropped") SpinWait.SpinUntil(() => app.Page.Errors.Count != 0, Ceiling).Should().BeTrue();
+        (await app.Page.WaitForNetworkIdleAsync(Ceiling)).Should().BeTrue();
+
+        app.Page.Url.Should().Be(app.Url(third == "/next" ? "/next" : "/app"));
+        app.Received.Should().NotContain(first).And.NotContain(second);
+        (await app.Page.EvaluateAsync<string>("localStorage.asked")).Should().Be("1");
+        app.Page.Errors.Should().HaveCount(third == "/dropped" ? 1 : 0);
+    }
+
     [Test]
     public async Task ALaterNavigationTakesThePlaceOfOneThatWaitsForItsAnswer()
     {

@@ -1050,7 +1050,12 @@ public sealed partial class Page
 
         if (_load is not null || _loop.HasEngine)
         {
-            var stay = await _loop.PostAsync(FireBeforeUnload).ConfigureAwait(false);
+            var stay = await _loop.PostAsync(engine =>
+            {
+                // This waits for the script that navigates, and a later navigation of that script has taken its place by now.
+                request.Ongoing?.ThrowIfCancellationRequested();
+                return FireBeforeUnload(engine);
+            }).ConfigureAwait(false);
             if (stay && request.Options.AllowCancel)
             {
                 throw new NavigationFailedException(href, "Navigation to '" + href + "' was cancelled by the page's beforeunload handler.");
