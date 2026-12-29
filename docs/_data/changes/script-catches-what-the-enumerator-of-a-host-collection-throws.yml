@@ -1,0 +1,7 @@
+page: clr
+kind: change
+title: "`CatchClrExceptions` covers the enumerator of a host collection"
+v4: "What it threw during `for...of`, spread or destructuring went to the host, and script could not catch it."
+v5: "Your handler decides about it, as it does for a method."
+todo: "Refuse the exception in `Interop.ExceptionHandler` to keep it for the host."
+refs: [0]

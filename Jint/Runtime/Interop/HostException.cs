@@ -30,9 +30,20 @@ internal static class HostException
         }
 
         return !Throw.MustPropagateHostException(exception)
-               && engine.Options.Interop.ExceptionHandler != Options.InteropOptions._defaultExceptionHandler
+               && HasHandler(engine)
                && !ReferenceEquals(engine._exceptionLeftToHost, exception);
     }
+
+    /// <summary>
+    /// <see cref="MayReachScript"/> for a boundary where only a handler of the host changes anything: without one every
+    /// exception passes it untouched, and an error of the script (<see cref="ThrowCompletion"/>) always does.
+    /// </summary>
+    internal static bool AsksHandler(Engine engine, Exception exception)
+        => HasHandler(engine) && !ThrowCompletion.Is(exception) && MayReachScript(engine, exception);
+
+    /// <summary>Whether the host has set an <see cref="Options.InteropOptions.ExceptionHandler"/>.</summary>
+    internal static bool HasHandler(Engine engine)
+        => engine.Options.Interop.ExceptionHandler != Options.InteropOptions._defaultExceptionHandler;
 
     /// <summary>
     /// Ends a call whose exception <see cref="MayReachScript"/> let in: with an error of the script, or with the exception.

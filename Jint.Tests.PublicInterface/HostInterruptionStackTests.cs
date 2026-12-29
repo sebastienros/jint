@@ -302,12 +302,18 @@ public class HostInterruptionStackTests
         Shape.Of("dictionary, delete", "delete entries('Remove', once(() => descend(n - 1))).x;"),
         Shape.Of("dictionary, keys", "Object.keys(entries('Keys', once(() => descend(n - 1))));"),
         Shape.Of("dictionary, whether it is read-only", "Object.getOwnPropertyDescriptor(entries('IsReadOnly', once(() => descend(n - 1))), 'x');"),
+        Shape.Of("step of an enumerator", "for (const x of enumerable('MoveNext', () => descend(n - 1))) { }"),
+        Shape.Of("current value of an enumerator", "[...enumerable('Current', () => descend(n - 1))];"),
+        Shape.Of("end of an enumerator", "for (const x of enumerable('Dispose', () => descend(n - 1))) { }"),
+        Shape.Of("close of an enumerator", "for (const x of enumerable('Dispose', () => descend(n - 1))) { break; }"),
         Shape.Of("proxy handler", "host.Callback = () => descend(n - 1); trapped.x;"),
         Shape.Of("function that the host derives", "hostFunction(() => descend(n - 1));"),
         Shape.Of("script that the host runs", "globalThis.next = () => descend(n - 1); evaluate('next();');"),
         Shape.Of("script that the host runs, with a memory limit", "globalThis.next = () => descend(n - 1); evaluate('next();');", configure: LimitMemory),
         Shape.Of("delegate, with an exception handler", "run(() => descend(n - 1));", configure: HandleOtherExceptions),
         Shape.Of("method, with an exception handler", "host.Run(() => descend(n - 1));", configure: HandleOtherExceptions),
+        Shape.Of("step of an enumerator, with an exception handler", "for (const x of enumerable('MoveNext', () => descend(n - 1))) { }", configure: HandleOtherExceptions),
+        Shape.Of("close of an enumerator, with an exception handler", "for (const x of enumerable('Dispose', () => descend(n - 1))) { break; }", configure: HandleOtherExceptions),
         Shape.Of("proxy handler, with an exception handler", "host.Callback = () => descend(n - 1); trapped.x;", configure: HandleOtherExceptions),
         Shape.Of("function that the host derives, with an exception handler", "hostFunction(() => descend(n - 1));", configure: HandleOtherExceptions),
 #endif
@@ -443,6 +449,7 @@ public class HostInterruptionStackTests
         engine.SetValue("Value", typeof(Value));
         engine.SetValue("whenCreated", new Action<Action>(static x => Converted.Created = x));
         engine.SetValue("counted", new Func<Action, object>(static x => new Counted(x)));
+        engine.SetValue("enumerable", new Func<string, Action, object>(static (member, x) => new Enumerable(member, x)));
         engine.SetValue("entries", new Func<string, Action, object>(static (member, x) => new Entries<string>("x", member, x)));
         engine.SetValue("numberedEntries", new Func<string, Action, object>(static (member, x) => new Entries<int>(1, member, x)));
         engine.SetValue("trapped", engine.Advanced.CreateProxy(new JsObject(engine), new Trap(host)));
@@ -545,6 +552,29 @@ public class HostInterruptionStackTests
         public Spot() => Converted.Created?.Invoke();
 
         public int X { get; set; }
+    }
+
+    /// <summary>One value, from an enumerator that calls <paramref name="x"/> in the member named <paramref name="calls"/>.</summary>
+    private sealed class Enumerable(string calls, Action x) : IEnumerable, IEnumerator, IDisposable
+    {
+        private bool _moved;
+
+        public IEnumerator GetEnumerator() => this;
+        public object? Current => Call(1);
+        public bool MoveNext() => Call(!_moved && (_moved = true));
+        public void Dispose() => Call(0);
+        public void Reset() => throw new NotSupportedException();
+
+        private T Call<T>(T answer, [CallerMemberName] string member = "")
+        {
+            // the end of the loop is a step too, and one call is enough
+            if (member == calls && (member != nameof(MoveNext) || answer is true))
+            {
+                x();
+            }
+
+            return answer;
+        }
     }
 
     /// <summary>The engine asks an <see cref="ICollection"/> itself, and one that is only generic through reflection.</summary>

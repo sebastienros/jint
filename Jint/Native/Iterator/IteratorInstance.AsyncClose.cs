@@ -129,9 +129,9 @@ internal abstract partial class IteratorInstance
     /// The step of a built-in that awaits, <c>? IteratorNext(this)</c> and the PromiseResolve of the Await: calls the
     /// [[NextMethod]] that GetIteratorDirect read once (https://tc39.es/ecma262/#sec-getiteratordirect), never <c>next</c>
     /// read again (sebastienros/jint#4419), and normalizes what it answered as a promise. False, with the error created in
-    /// <paramref name="realm"/>, when that threw. A host exception, such as one of a CLR collection's <c>MoveNext</c>,
-    /// counts as thrown when the engine's interop exception handler converts it (<see cref="ErrorOf"/>), and otherwise
-    /// propagates as it is.
+    /// <paramref name="realm"/>, when that threw. A host exception counts as thrown when the engine's interop exception
+    /// handler converts it, in the iterator of a CLR collection or here (<see cref="ErrorOf"/>), and otherwise propagates as
+    /// it is.
     /// </summary>
     internal bool TryCallNextMethod(Realm realm, [NotNullWhen(true)] out JsPromise? answer, [NotNullWhen(false)] out JsValue? error)
     {

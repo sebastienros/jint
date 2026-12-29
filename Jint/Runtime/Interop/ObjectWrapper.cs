@@ -2949,6 +2949,10 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
                 // IteratorClose step 5 (https://tc39.es/ecma262/#sec-iteratorclose): the throw that is closing the
                 // iterator wins over one from the host's Dispose.
             }
+            catch (Exception e) when (HostException.AsksHandler(_engine, e))
+            {
+                HostException.EndCall(_engine, e);
+            }
         }
 
         public override bool TryIteratorStep(out ObjectInstance nextItem)
@@ -2968,6 +2972,17 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
                 }
 
                 completed = true;
+
+                // Done. IteratorClose runs only for an abrupt completion (https://tc39.es/ecma262/#sec-iteratorclose), so
+                // nothing else releases the host's enumerator, which a C# foreach disposes at this point too
+                // (sebastienros/jint#4410).
+                Release();
+            }
+            catch (Exception e) when (HostException.AsksHandler(_engine, e))
+            {
+                // The host's enumerator goes first, as in a method of the host that has a foreach.
+                CloseNativeState(CompletionType.Throw);
+                HostException.EndCall(_engine, e);
             }
             finally
             {
@@ -2981,10 +2996,6 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
                 }
             }
 
-            // Done. IteratorClose runs only for an abrupt completion (https://tc39.es/ecma262/#sec-iteratorclose), so
-            // nothing else releases the host's enumerator, which a C# foreach disposes at this point too
-            // (sebastienros/jint#4410).
-            Release();
             nextItem = IteratorResult.CreateKeyValueIteratorPosition(_engine);
             return false;
         }
