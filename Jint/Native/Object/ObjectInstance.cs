@@ -2903,8 +2903,8 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
             return false;
         }
 
-        return (o._type & InternalTypes.Array) == InternalTypes.Empty
-               || !ArrayInstance.IsArrayIndex(property, out _);
+        // The type, not InternalTypes.Array: Array.prototype stores elements as an array does and lacks the flag.
+        return o is not ArrayInstance || !ArrayInstance.IsArrayIndex(property, out _);
     }
 
     /// <summary>

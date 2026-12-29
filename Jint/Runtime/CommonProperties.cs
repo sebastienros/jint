@@ -16,7 +16,6 @@ internal static class CommonProperties
     internal static readonly JsString Eval = JsString.CachedCreate("eval");
     internal static readonly JsString Get = JsString.CachedCreate("get");
     internal static readonly JsString Has = JsString.CachedCreate("has");
-    internal static readonly JsString Infinity = JsString.CachedCreate("Infinity");
     internal static readonly JsString Keys = JsString.CachedCreate("keys");
     internal static readonly JsString Length = JsString.CachedCreate("length");
     internal static readonly JsString Message = JsString.CachedCreate("message");
