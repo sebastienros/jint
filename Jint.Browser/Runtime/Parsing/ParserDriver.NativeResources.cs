@@ -923,20 +923,34 @@ internal sealed partial class ParserDriver
                 {
                     if (StartFrame(frame, navigationUrl: url) is { } load) WaitForFrames([load]);
                 }
-                finally
+                catch when (source.FrameLoad is null && source.LocationNavigation is null)
                 {
-                    // Nothing comes for this URL, and the older request is gone: about:blank is the document of the frame now.
-                    if (source.FrameLoad is null && DomBrowsingContext.OfFrame(frame)?.Active is { } shown &&
-                        DomDocumentState.Of(shown).IsInitialAboutBlank)
-                    {
-                        FinishInitialDocument(shown);
-                        DomDocumentState.Of(shown).IsInitialAboutBlank = false;
-                        QueueResourceEvent(frame, "load", afterParse: true);
-                    }
+                    KeepDocument(frame, source);
+                    throw;
                 }
             }
             finally { EndResourceDelay(); }
         });
+    }
+
+    /// <summary>
+    /// A navigation that brings no document: it ends the one on its way all the same, and the frame keeps what it shows. When
+    /// that is the first <c>about:blank</c>, nothing else comes now, so the frame has loaded.
+    /// </summary>
+    /// <remarks>https://html.spec.whatwg.org/multipage/browsing-the-web.html#navigate sets the ongoing navigation for every URL.</remarks>
+    private void KeepDocument(Element frame, ResourceSource source)
+    {
+        source.LocationNavigation = null;
+        // A document that is shown already goes on, and its own end follows.
+        if (source.FrameLoad is { Committed: true }) return;
+        if (DomBrowsingContext.OfFrame(frame)?.Active is { } shown && DomDocumentState.Of(shown).IsInitialAboutBlank)
+        {
+            FinishInitialDocument(shown);
+            DomDocumentState.Of(shown).IsInitialAboutBlank = false;
+            QueueResourceEvent(frame, "load", afterParse: true);
+        }
+        // After the event is queued: the document around the frame must not load in between.
+        if (source.FrameLoad is { } older) EndFrameLoad(older);
     }
 
     // The first about:blank stays: it has been complete from the start.
@@ -1011,7 +1025,11 @@ internal sealed partial class ParserDriver
         if (!PageUrl.IsFetchScheme(url))
         {
             Report(PageErrorKind.ReportedError, "'" + url + "' is not a URL a frame can load.", url);
-            if (DomBrowsingContext.OfFrame(frame) is not null) return null;
+            if (DomBrowsingContext.OfFrame(frame) is not null)
+            {
+                KeepDocument(frame, source);
+                return null;
+            }
             url = "about:blank";
         }
         if (refused)
@@ -1019,6 +1037,7 @@ internal sealed partial class ParserDriver
             _requests.RecordNotFetched(url, RequestInitiator.Subresource, PageRequestKind.Frame,
                 "The BrowserOptions.MaxFrameDocuments limit has been reached.");
             if (DomBrowsingContext.OfFrame(frame) is null) creatorContext.AddRefusedFrame(frame);
+            else KeepDocument(frame, source);
             return null;
         }
         _frameDocuments++;
