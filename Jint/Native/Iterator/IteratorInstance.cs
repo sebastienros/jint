@@ -302,26 +302,31 @@ internal abstract partial class IteratorInstance : ObjectInstance
     /// of a host function, script cannot catch, and a close does not drop it either: it goes to the host.
     /// <para>
     /// When an <paramref name="interruption"/> closes the iterator, the host gets that one, which came first and says why
-    /// the run ended. Only a limit or a cancellation takes its place (<see cref="Throw.MustPropagateHostException"/>), so
-    /// that none is ever lost.
+    /// the run ended. A limit or a cancellation (<see cref="Throw.MustPropagateHostException"/>) still takes the place of a
+    /// host exception, so that the host always hears of one. It does not take the place of another limit: a new exception
+    /// out of the <c>finally</c> of every level of a recursion would keep the frames below on the stack, until it overflows.
     /// </para>
     /// </summary>
     internal static bool CloseDiscards(CompletionType completion, Exception? interruption, Exception raised)
         => completion == CompletionType.Throw
-           && (interruption is null ? ThrowCompletion.Is(raised) : !Throw.MustPropagateHostException(raised));
+           && (interruption is null
+               ? ThrowCompletion.Is(raised)
+               : Throw.MustPropagateHostException(interruption) || !Throw.MustPropagateHostException(raised));
 
     /// <summary>
     /// https://tc39.es/ecma262/#sec-iteratorcloseall over what is still <paramref name="open"/>, which is in reverse
     /// List order (step 1). Each iterator leaves <paramref name="open"/> before it is closed, so nothing closes it twice.
     /// <para>
     /// An <see cref="Interruption"/> out of a <c>return</c> ends the operation, and what is open then is closed for that.
-    /// It ends at the next one: script can put a limit into every <c>return</c> of a long List.
+    /// It ends at the next limit, also when a close would drop that one: script can put a limit into every <c>return</c> of
+    /// a long List.
     /// </para>
     /// </summary>
     internal static void CloseAll(IteratorInstance?[] open, CompletionType completion, Exception? interruption = null)
     {
         Exception? error = null;
         Exception? raised = null;
+        var limitIsLeaving = interruption is not null && Throw.MustPropagateHostException(interruption);
         try
         {
             for (var i = open.Length - 1; i >= 0; i--)
@@ -334,7 +339,15 @@ internal abstract partial class IteratorInstance : ObjectInstance
                 open[i] = null;
                 try
                 {
-                    iterator.Close(completion, interruption);
+                    // Without the limit that is leaving, the close raises the next one instead of dropping it.
+                    iterator.Close(completion, limitIsLeaving ? null : interruption);
+                }
+                catch (Exception e) when (limitIsLeaving)
+                {
+                    if (Throw.MustPropagateHostException(e))
+                    {
+                        return;
+                    }
                 }
                 catch (Exception e) when (completion != CompletionType.Throw && ThrowCompletion.Is(e))
                 {

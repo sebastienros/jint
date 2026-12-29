@@ -312,6 +312,23 @@ public class HostIteratorCloseConstraintTests
         harness.ReturnCalls.Should().Be(1);
     }
 
+    /// <summary>A limit does not take the place of another one that is leaving, so a recursion raises only one.</summary>
+    [TestCase("for (const x of iterable) { fail(); }")]
+    [TestCase("const [a = fail()] = iterable;")]
+    [TestCase("Array.from(iterable, fail);")]
+    [TestCase("class P extends Promise { static resolve() { fail(); } } P.all(iterable);")]
+    [TestCase("Iterator.zip([iterable, { [Symbol.iterator]() { return { next: fail }; } }]).next();")]
+    public void ALimitReachedInReturnDoesNotReplaceAnotherLimit(string statements)
+    {
+        using var harness = new Harness("HostException");
+
+        var thrown = Caught.Exception(() => harness.Engine.Evaluate(harness.Script(
+            "fail = () => deep(1000); trip = () => new Array(5000); " + statements)));
+
+        thrown.Should().BeOfType<RecursionDepthOverflowException>();
+        harness.ReturnCalls.Should().Be(1);
+    }
+
     /// <summary>
     /// A host exception from the <c>return</c> of one iterator leaves none of the others open: the close goes on with them,
     /// for that exception, before the host gets it.
@@ -354,7 +371,8 @@ public class HostIteratorCloseConstraintTests
     /// </summary>
     [TestCase("Iterator.zip(list).return();")]
     [TestCase("Iterator.zip([...list, { get [Symbol.iterator]() { return fail(); } }]);")]
-    public void ALimitInEveryReturnOfALongListEndsTheClose(string statements)
+    [TestCase("Iterator.zip([iterable, ...list, { get [Symbol.iterator]() { return deep(1000); } }]);", 1)]
+    public void ALimitInEveryReturnOfALongListEndsTheClose(string statements, int returnCalls = 2)
     {
         using var harness = new Harness("MaxRecursionDepth");
 
@@ -362,7 +380,7 @@ public class HostIteratorCloseConstraintTests
             "const list = Array.from({ length: 500 }, () => iterable); " + statements)));
 
         thrown.Should().BeOfType<RecursionDepthOverflowException>();
-        harness.ReturnCalls.Should().Be(2);
+        harness.ReturnCalls.Should().Be(returnCalls);
     }
 
     /// <summary>The array limit of the asynchronous <c>toArray</c> is raised after the close, and reaches the host too.</summary>

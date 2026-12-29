@@ -46,7 +46,8 @@ Governs `Jint/Native/`: what the ECMAScript specification defines. Objects and p
 - **Step an `IteratorRecord`, and call its `CloseIfNotDone(CompletionType.Throw, interruption)` in a `finally` around the loop.** The
   record knows whether there is anything to close. A `catch` that throws again
   [overflows the stack](../Constraints/AGENTS.md#the-native-stack), so `Interruption.Note` beside the `finally` is what sets
-  `interruption`: a limit or an exception of the host that is leaving already. The host gets that one, and only a limit takes its place.
+  `interruption`: a limit or an exception of the host that is leaving already. The host gets that one, unless it is
+  an exception of the host and `return()` reaches a limit.
 - **When you throw the error after the close, call `Close(CompletionType.Throw)`.**
 - **Put no `catch` around a close.** It drops by itself the errors that script could catch. What still comes out is for the host: a
   limit, a cancellation or the exception of a host function, and a `catch` would hide it.

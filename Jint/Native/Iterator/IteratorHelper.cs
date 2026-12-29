@@ -776,8 +776,8 @@ internal sealed class ZipIterator : ObjectInstance
     /// threw, the TypeError of a strict length mismatch, or an exception that ends the run, a constraint that
     /// tripped in a member's `next` or in a `return` a close was running. The rule is the one a for-of
     /// follows when a constraint trips in its body: the iterators still open are closed, with a throw completion,
-    /// so their `return` runs and only a constraint tripping in one of those replaces what is leaving. An
-    /// iterator that was already closed is not closed again.
+    /// so their `return` runs, and IteratorInstance.CloseDiscards says what one of those replaces. An iterator that was
+    /// already closed is not closed again.
     /// <para>
     /// These closes are IfAbruptCloseIterators inside the helper's closure (https://tc39.es/ecma262/#sec-iteratorzip
     /// step 3), so the generator is still executing while they run: a `return` that calls the helper's own next()
