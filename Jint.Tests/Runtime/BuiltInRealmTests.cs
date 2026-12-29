@@ -119,6 +119,7 @@ public class BuiltInRealmTests
     [TestCase("Uint8Array.prototype.toHex")]
     [TestCase("Uint8Array.prototype.setFromHex")]
     [TestCase("RegExp.prototype.test")]
+    [TestCase("RegExp.prototype.exec", "{}")]
     [TestCase("RegExp.prototype[Symbol.replace]")]
     [TestCase("Iterator.prototype[Symbol.dispose]")]
     [TestCase("Iterator.prototype[Symbol.dispose]", "{ return: 1 }")]
@@ -128,6 +129,10 @@ public class BuiltInRealmTests
         CreateEngine().Evaluate($"check({Quote($"thrownBy(() => g.{method}.call({receiver}))")}, 'g.TypeError')")
             .AsString().Should().Be("true,true,true,true");
     }
+
+    // the constructor of Set, called without new, and with an add that is no function
+    [TestCase("thrownBy(() => g.Set())", "g.TypeError")]
+    [TestCase("thrownBy(() => Reflect.construct(g.Set, [[1]], Object.assign(function () { }, { prototype: {} })))", "g.TypeError")]
 
     // a new Set, for an argument that is a Set and for one that only looks like one
     [TestCase("proto(g.Set.prototype.union.call(new Set([1]), new Set([2])))", "g.Set.prototype")]

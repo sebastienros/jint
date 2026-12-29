@@ -2932,7 +2932,7 @@ internal sealed partial class RegExpPrototype : Prototype
         var r = thisObject as JsRegExp;
         if (r is null)
         {
-            Throw.TypeError(_engine.Realm, "Method RegExp.prototype.exec called on incompatible receiver");
+            Throw.TypeError(_realm, "Method RegExp.prototype.exec called on incompatible receiver");
         }
 
         var s = TypeConverter.ToString(arguments.At(0));

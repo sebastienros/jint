@@ -42,7 +42,7 @@ public sealed partial class SetConstructor : Constructor
             var adder = adderValue as ICallable;
             if (adder is null)
             {
-                Throw.TypeError(_engine.Realm, "add must be callable");
+                Throw.TypeError(_realm, "add must be callable");
             }
 
             var iterable = arguments.At(0).GetIterator(_realm);
@@ -72,7 +72,7 @@ public sealed partial class SetConstructor : Constructor
     {
         if (newTarget.IsUndefined())
         {
-            Throw.TypeError(_engine.Realm, $"Constructor {GetOwnFunctionNameForMessage()} requires 'new'");
+            Throw.TypeError(_realm, $"Constructor {GetOwnFunctionNameForMessage()} requires 'new'");
         }
 
         if (ReferenceEquals(newTarget, this))
