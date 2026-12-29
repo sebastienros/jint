@@ -834,6 +834,8 @@ internal sealed class EcmaAccelerator
     internal readonly int CandidateLiteralOffset;
     internal readonly EcmaFastSet? FirstSet;
     internal readonly bool StartAnchoredNonMultiline;
+    // A repeat holds another repeat, an alternation or a group: backtracking can then try the same text in many ways.
+    internal readonly bool HasNestedRepeat;
     // A superset of the characters that can start a match whose first atom is case-insensitive, or that begins with
     // nullable atoms, which neither CandidateLiteral nor FirstSet covers: without it /ZZQ/i over 64 KiB started the VM
     // at every position.
@@ -1040,6 +1042,7 @@ internal sealed class EcmaAccelerator
 
         // General VM prefilters
         var root = program.Root;
+        HasNestedRepeat = hasAmbiguousRepeat[root];
         if (nodes[root].Kind == EcmaNodeKind.Sequence)
         {
             var right = nodes[nodes[root].Y];

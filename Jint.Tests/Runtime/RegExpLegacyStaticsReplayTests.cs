@@ -20,7 +20,7 @@ public class RegExpLegacyStaticsReplayTests
     public void AReplayThatTimesOutLeavesTheMatchUnreadableAndInputReadable()
     {
         var engine = new Engine(o => o.Constraints.RegexTimeout = TimeSpan.FromMilliseconds(50));
-        var regExp = (JsRegExp) engine.Evaluate("/^(?:a|a)*b/");
+        var regExp = (JsRegExp) engine.Evaluate("/^(?:(?=a)a|a)*b/");
         var subject = new string('a', 30) + "!b";
         engine.Realm.Intrinsics.RegExp.SetLegacyPending(subject, regExp, regExp.Matcher!, 0, find: false);
 

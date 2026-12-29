@@ -413,6 +413,17 @@ internal sealed class EcmaExecutor : IEcmaExecutor
                 {
                     return SearchDfaUnanchored(dfa, input, startAt, lastStart, operation, ref state, groups, out match);
                 }
+
+                // A match is needed with its captures or its length, which the automaton does not give, but it can say in
+                // one pass that there is none, where /^(?:([a-z]+) ?)+$/ tries every way to split a line before it fails.
+                if ((dfa.IsStartAnchored || sticky) && _accelerator.HasNestedRepeat && !positions.IsOnePass)
+                {
+                    var status = SearchDfaAnchored(dfa, input, startAt, SearchOperation.Boolean, ref state, groups, out match);
+                    if (status != RegexSearchStatus.Match)
+                    {
+                        return Finish(status, operation, groups);
+                    }
+                }
             }
 
             return SearchPositions(positions, input, startAt, lastStart, sticky, operation, frames, ref state, groups, out match);

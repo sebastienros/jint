@@ -80,6 +80,8 @@ Three changes in `jint.patch` wait for upstream and are not differences to keep:
     (`/[;}]  (?=c)/`).
   - `EcmaLongRun`, in `EcmaUnitFilters.cs`, reads a repeat of 32 characters or more, and gives it back, without the case
     tables (`/[а-я]+ё/iu`).
+  - `EcmaExecutor.SearchCore` asks the automaton whether there is a match before it looks for the groups of a repeat inside
+    a repeat (`/^(?:([a-z]+) ?)+$/`).
 
 Jint-owned files the tool never touches: `.editorconfig`, this `README.md` and `IR/SourceRange.cs` (the one type of upstream's `IR/SemanticProgram.cs` the flavor needs). Other downlevel gaps
 (`ThrowIfNull`, `ThrowIfNegative[OrZero]`, generic `Enum.IsDefined`, `span.Contains(char)`,

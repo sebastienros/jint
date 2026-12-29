@@ -197,7 +197,7 @@ public class RegExpEngineRegressionTests
     public void SplitWithoutGroupsStillTimesOut()
     {
         var engine = new Engine(o => o.Constraints.RegexTimeout = TimeSpan.FromMilliseconds(50));
-        var act = () => engine.Evaluate("('a'.repeat(30) + '!b,').repeat(20).split(/^(?:a|a)*b/)");
+        var act = () => engine.Evaluate("('a'.repeat(30) + '!b,').repeat(20).split(/^(?:(?=a)a|a)*b/)");
         act.Should().Throw<System.Text.RegularExpressions.RegexMatchTimeoutException>();
     }
 
@@ -632,5 +632,32 @@ public class RegExpEngineRegressionTests
             var input = letters.map(x => x.toUpperCase().repeat(40)).join('-');
             [pattern.test(input + '!'), pattern.test(input + '?'), pattern.exec('я' + input + '!').index].join()
             """).AsString().Should().Be("true,false,1");
+    }
+
+    // A repeat inside a repeat can divide the same text in very many ways. exec asks the automaton whether there is a match
+    // before the backtracking engine looks for the groups.
+    [TestCase("^(?:([a-z]+) ?)+$", ",i", "ab cd ef!", """exec null test false sticky  replace ab cd ef! search -1 split ["ab cd ef!"]""")]
+    [TestCase("^(?:([a-z]+) ?)+$", ",i", "ab cd ef", """exec 0["ab cd ef","ef"] test true sticky 0+8 replace <ab cd ef> search 0 split ["","ef",""]""")]
+    [TestCase("^((?:a|ab)+)(c|bcd)", ",i", "aabbcd", """exec 0["aabbcd","aab","bcd"] test true sticky 0+6 replace <aabbcd> search 0 split ["","aab","bcd",""]""")]
+    [TestCase("^((?:a|ab)+)c", ",i", "aababd", """exec null test false sticky  replace aababd search -1 split ["aababd"]""")]
+    [TestCase("^(?:(a+)|(a)b)+$", ",i", "aaabaab", """exec 0["aaabaab",null,"a"] test true sticky 0+7 replace <aaabaab> search 0 split ["",null,"a",""]""")]
+    [TestCase("(?:(a+)b?)+c", ",i", "aabaac aab", """exec 0["aabaac","aa"] test true sticky 0+6,1+5,3+3,4+2 replace <aabaac> aab search 0 split ["","aa"," aab"]""")]
+    [TestCase("""^(?:(\w+)\s*,?)+$""", ",i", "one, two,three", """exec null test false sticky  replace one, two,three search -1 split ["one, two,three"]""")]
+    [TestCase("""^(?:(\w+)\s*,?)+$""", ",i", "one, two;three", """exec null test false sticky  replace one, two;three search -1 split ["one, two;three"]""")]
+    [TestCase("^(?:(.)|(..))+;", ",i", "abc\u2028d;", "exec null test false sticky  replace abc\u2028d; search -1 split [\"abc\u2028d;\"]")]
+    [TestCase("^(?:([^;]*);?)*x$", ",i", "жё;я;x", """exec 0["жё;я;x","я"] test true sticky 0+6 replace <жё;я;x> search 0 split ["","я",""]""")]
+    [TestCase("^(?:(a*)b?)+$", ",i", "", """exec 0["",""] test true sticky 0+0 replace <> search 0 split []""")]
+    [TestCase("^(?:([a-z]+) ?)+$", "m,im", "ab!\ncd ef", "exec 4[\"cd ef\",\"ef\"] test true sticky 4+5 replace ab!\n<cd ef> search 4 split [\"ab!\\n\",\"ef\",\"\"]")]
+    public void GroupsOfANestedRepeatAreThoseOfTheFirstMatch(string pattern, string flags, string input, string expected)
+        => EverySearchShouldFind(pattern, flags, input, expected);
+
+    [TestCase("^(?:([a-z]+) ?)+$")]
+    [TestCase("^(?:([a-z]+)[ ,]*)*$")]
+    [TestCase("^((?:a|aa)+)$")]
+    public void ExecOfANestedRepeatFailsWithoutTryingEveryDivision(string pattern)
+    {
+        var engine = CreateEngineForExhaustion();
+        engine.SetValue("pattern", pattern);
+        engine.Evaluate("new RegExp(pattern).exec('a'.repeat(200) + '!')").IsNull().Should().BeTrue();
     }
 }
