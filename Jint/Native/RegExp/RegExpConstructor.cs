@@ -705,10 +705,9 @@ public sealed partial class RegExpConstructor : Constructor
 
                 if (next is 'b' or 'B')
                 {
-                    // Zero-width assertion, doesn't affect nullability.
-                    i++;
-                    TryConsumeQuantifier(pattern, ref i, out _);
-                    continue;
+                    // To match the JS behavior, Acornima has to rewrite \b and \B as lookarounds when converting to .NET Regex,
+                    // but this is 7 times slower than without rewriting, so there's no point in using the .NET Regex engine.
+                    return true;
                 }
 
                 // A consuming escape atom; skip the whole escape sequence so that a quantifier
