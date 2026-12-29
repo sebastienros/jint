@@ -1,5 +1,4 @@
 #nullable enable
-using System.Text.Json;
 using Jint.Browser;
 using Jint.Browser.Runtime;
 using Jint.Tests.Browser.DevTools;
@@ -424,20 +423,22 @@ public sealed class StopLoadTests
             .Map("/held", _ => LoopbackResponse.Script("").HeldBy(held, headers: true))
             .Map("/next", _ => LoopbackResponse.Html("<title>next</title>").HeldBy(next, headers: true));
         await using var session = await PageSession.CreateAsync(new BrowserContextOptions { UrlFilter = server.Owns });
-        var client = await session.OpenPageAsync();
+        var page = await session.NewPageAsync();
+        var client = await session.AttachAsync(await session.TargetForAsync(page));
         await session.EnablePageAsync(client);
         await session.ResultAsync("Network.enable", null, client);
         var stops = session.EventsOf("Page.frameStoppedLoading", client).Count;
         var loads = session.EventsOf("Page.loadEventFired", client).Count;
         try
         {
-            await session.ResultAsync("Page.navigate", $$"""{"url":{{JsonSerializer.Serialize(server.Url("/app"))}}}""", client);
+            var loading = page.NavigateAsync(server.Url("/app"));
             await held.Reached.WaitAsync(Ceiling);
             await session.EvaluateAsync(Leave, client);
 
             await session.EventAsync("Page.frameStoppedLoading", stops, client);
             var failed = await session.EventAsync("Network.loadingFailed", 0, client);
             failed.GetProperty("errorText").GetString().Should().Be("net::ERR_ABORTED");
+            await loading.WaitAsync(Ceiling);
             session.EventsOf("Page.loadEventFired", client).Should().HaveCount(loads);
 
             next.Release();
@@ -461,16 +462,18 @@ public sealed class StopLoadTests
             .Map("/held", _ => LoopbackResponse.Script("").HeldBy(held, headers: true))
             .Map("/next", _ => LoopbackResponse.Html("").HeldBy(next, headers: true));
         await using var session = await PageSession.CreateAsync(new BrowserContextOptions { UrlFilter = server.Owns });
-        var client = await session.OpenPageAsync();
+        var page = await session.NewPageAsync();
+        var client = await session.AttachAsync(await session.TargetForAsync(page));
         await session.EnablePageAsync(client);
         var stops = session.EventsOf("Page.frameStoppedLoading", client).Count;
         try
         {
-            await session.ResultAsync("Page.navigate", $$"""{"url":{{JsonSerializer.Serialize(server.Url("/app"))}}}""", client);
+            var loading = page.NavigateAsync(server.Url("/app"));
             await held.Reached.WaitAsync(Ceiling);
-            var loader = session.EventsOf("Page.lifecycleEvent", client)[^1].GetProperty("params").GetProperty("loaderId").GetString();
             await session.EvaluateAsync(Leave, client);
             await session.EventAsync("Page.frameStoppedLoading", stops, client);
+            await loading.WaitAsync(Ceiling);
+            var loader = page.LoaderId;
             await next.Reached.WaitAsync(Ceiling);
             next.Drop();
 
