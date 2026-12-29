@@ -1,4 +1,5 @@
-﻿using System.Net.Http;
+﻿using System.Diagnostics;
+using System.Net.Http;
 using System.Runtime.ExceptionServices;
 using System.Text;
 using Jint.Browser.Runtime;
@@ -696,7 +697,7 @@ public sealed partial class Page
             using var _ = counted;
             try
             {
-                await NavigateCoreAsync(request, isUnheard: true).ConfigureAwait(false);
+                await NavigateCoreAsync(request with { Unattended = true }, isUnheard: true).ConfigureAwait(false);
             }
             catch (NavigationFailedException failure) when (failure.KeepsDocument)
             {
@@ -822,9 +823,13 @@ public sealed partial class Page
                 await _loop.PostAsync(FireBeforeUnload).ConfigureAwait(false);
             }
 
-            await _loop.PostWithoutEngineAsync(engine => Commit(
-                engine,
-                new CommitRequest(url, html, Response: null, HistoryMode.Push, TraversalIndex: -1, Referrer: ReferrerFor(_url), OnPhase: null, LoaderId: loaderId, Creator: creator))).ConfigureAwait(false);
+            var timedOut = await _loop.PostWithoutEngineAsync(engine =>
+            {
+                Commit(engine, new CommitRequest(url, html, Response: null, HistoryMode.Push, TraversalIndex: -1, Referrer: ReferrerFor(_url), OnPhase: null, LoaderId: loaderId, Creator: creator,
+                    LoadLimit: NavigationOptions.Default.Timeout));
+                return LoadTimedOut;
+            }).ConfigureAwait(false);
+            if (timedOut) throw LoadTimeout(url);
         }
         finally
         {
@@ -896,6 +901,7 @@ public sealed partial class Page
             request = replacement;
         }
 
+        var started = Stopwatch.GetTimestamp();
         request = request with { Ongoing = request.Ongoing ?? Volatile.Read(ref _ongoingNavigation).Token };
 
         // The host's address bar fires no navigate event.
@@ -944,7 +950,7 @@ public sealed partial class Page
 
         try
         {
-            return await RunAsync(request, timeout, linked.Token).ConfigureAwait(false);
+            return await RunAsync(request, started, timeout, linked.Token).ConfigureAwait(false);
         }
         catch (NavigationFailedException exception) when (exception.KeepsDocument)
         {
@@ -983,7 +989,7 @@ public sealed partial class Page
     internal void AbortUncommittedNavigations()
         => Interlocked.Exchange(ref _ongoingNavigation, new CancellationTokenSource()).Cancel();
 
-    private async Task<PageResponse?> RunAsync(NavigationRequest request, CancellationTokenSource timeout, CancellationToken cancellationToken)
+    private async Task<PageResponse?> RunAsync(NavigationRequest request, long started, CancellationTokenSource timeout, CancellationToken cancellationToken)
     {
         var current = _url;
         var initiatorUrl = request.InitiatorUrl ?? current;
@@ -1093,15 +1099,31 @@ public sealed partial class Page
         var commit = _loop.PostWithoutEngineAsync(engine =>
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return Commit(engine,
-                new CommitRequest(finalUrl, markup, response, request.History, request.TraversalIndex, referrer, signals.Reached, loaderId,
+
+            // A client of the protocol has a timeout of its own and reads the page while it loads, so nothing waits for ever.
+            var waits = !request.Unattended && request.Options.WaitUntil == WaitUntilState.Load;
+            TimeSpan? limit = request.Options.Timeout == Timeout.InfiniteTimeSpan || !waits && _observer is not null
+                ? null
+                : request.Options.Timeout - Stopwatch.GetElapsedTime(started);
+            Commit(engine,
+                new CommitRequest(finalUrl, markup, response, request.History, request.TraversalIndex, referrer,
+                    // The failure below ends the call then, and not the phase.
+                    phase => signals.Reached(phase == NavigationPhase.Stopped && LoadTimedOut ? NavigationPhase.Committed : phase), loaderId,
                     // Reload also forces a new document for POST and history traversal; those retain their own navigation types.
                     NavigationType: request.History == HistoryMode.Traverse ? 2 : request.Reload && request.Body is null ? 1 : 0,
                     RedirectCount: redirectCount,
                     ContentType: contentType,
                     Creator: creator,
                     NavigationState: request.NavigationState,
-                    ResourceTiming: resourceTiming));
+                    ResourceTiming: resourceTiming,
+                    LoadLimit: limit));
+            if (LoadTimedOut)
+            {
+                var failure = LoadTimeout(href);
+                if (!request.Unattended) throw failure;
+                _recorder.Add(PageErrorKind.ReportedError, failure.Message, "Navigation");
+            }
+            return true;
         });
 
         if (request.Options.WaitUntil == WaitUntilState.Load)
@@ -1200,6 +1222,11 @@ public sealed partial class Page
             _ = _page.ReportNavigationStoppedAsync();
         }
     }
+
+    private bool LoadTimedOut => _loop.CurrentEngine is { } engine && PageRuntime.Find(engine)?.Parser is { LoadTimedOut: true };
+
+    private static NavigationFailedException LoadTimeout(string url)
+        => new(url, "The document of '" + url + "' did not finish loading in time, so its load was stopped.", timedOut: true);
 
     private async Task<FetchedDocument> FetchDocumentAsync(
         UrlRecord target,
@@ -1329,6 +1356,7 @@ public sealed partial class Page
         var runtime = PageRuntime.Find(engine)!;
         runtime.NavigationType = request.NavigationType;
         runtime.NavigationRedirectCount = request.RedirectCount;
+        runtime.LoadLimit = request.LoadLimit;
         LoadInto(engine, request.Url, request.Markup, request.Response, request.Referrer, request.OnPhase, request.LoaderId,
             request.ContentType, request.Creator, request.ResourceTiming);
 
@@ -1716,7 +1744,8 @@ public sealed partial class Page
         bool BrowserUi = false,
         DocumentCreationFacts? Creator = null,
         CancellationToken NavigationCancellation = default,
-        CancellationToken? Ongoing = null);
+        CancellationToken? Ongoing = null,
+        bool Unattended = false);
 
     private DocumentCreationFacts CreationFactsOf(Engine engine, bool includeBaseUrl)
         => _load is { } load
@@ -1743,7 +1772,8 @@ public sealed partial class Page
         string ContentType = Dom.DomContentType.Html,
         DocumentCreationFacts? Creator = null,
         SerializationRecord? NavigationState = null,
-        FetchResourceTiming? ResourceTiming = null);
+        FetchResourceTiming? ResourceTiming = null,
+        TimeSpan? LoadLimit = null);
 
     /// <summary>Mints the identifier the next document carries, unique for the life of the page.</summary>
     private string NextLoaderId()

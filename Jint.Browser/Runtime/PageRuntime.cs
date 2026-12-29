@@ -438,6 +438,9 @@ internal sealed class PageRuntime : Jint.WebApi.IEnvironmentSettingsProvider
     /// </summary>
     internal CancellationTokenSource? Cancellation { get; set; }
 
+    /// <summary>How long the document may take to load, or <see langword="null"/> for no limit. Set before it loads.</summary>
+    internal TimeSpan? LoadLimit { get; set; }
+
     private CancellationTokenSource? _loads;
 
     /// <summary>

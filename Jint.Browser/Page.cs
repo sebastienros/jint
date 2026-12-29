@@ -283,6 +283,9 @@ public sealed partial class Page : IAsyncDisposable
     /// origin's <c>localStorage</c> and cookies exactly as a fetched document would. With no base URL the
     /// origin is opaque.
     /// </remarks>
+    /// <exception cref="NavigationFailedException">
+    /// The document did not finish loading within 30 seconds. The page shows what had come by then.
+    /// </exception>
     /// <exception cref="ObjectDisposedException">The page has been closed.</exception>
     public async Task SetContentAsync(string html, string? baseUrl = null)
     {

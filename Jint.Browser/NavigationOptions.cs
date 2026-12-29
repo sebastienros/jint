@@ -47,6 +47,8 @@ public sealed class NavigationOptions
     /// Exceeding it fails the call with a <see cref="NavigationFailedException"/> and leaves the page on
     /// whichever document it had reached: a timeout during the fetch leaves the previous document in place,
     /// and one during the parse leaves the new one part-built, exactly as the page itself would see it.
+    /// A call that returns before the load has ended, see <see cref="WaitUntil"/>, does not fail any more: the load stops at
+    /// the same moment, and <see cref="Page.Errors"/> says so.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">
     /// The value is neither positive nor <see cref="System.Threading.Timeout.InfiniteTimeSpan"/>.

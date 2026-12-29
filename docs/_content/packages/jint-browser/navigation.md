@@ -18,7 +18,7 @@ var response = await page.NavigateAsync(
 - `DomContentLoaded`: parsing completed and `DOMContentLoaded` fired.
 - `Load`: the window `load` event fired. This is the default.
 
-The timeout covers fetching, parsing, and waiting. `NavigationFailedException` means no usable document was produced, such as a refused URL, transport failure, unsupported content type, or timeout. HTTP error statuses are not navigation failures: a `404` or `500` body is still loaded and returned as a `PageResponse`.
+The timeout covers fetching, parsing, and waiting. When it is over, a document that still loads stops, and the page stays usable. A call that has returned by then, with `Commit` or `DomContentLoaded`, gets an entry in `Page.Errors` instead of an exception. `SetContentAsync` and a navigation that a script starts have the default of 30 seconds. On a page that a protocol client can drive, only the calls of your own that wait for `Load` have this limit. `NavigationFailedException` means no usable document was produced, such as a refused URL, transport failure, unsupported content type, or timeout. HTTP error statuses are not navigation failures: a `404` or `500` body is still loaded and returned as a `PageResponse`.
 
 A `204`, a `205` or a download (`Content-Disposition: attachment`) has no document, so the page keeps the one it shows, with its URL and history, and `NavigateAsync` throws `NavigationFailedException`. `SubmitFormAsync` and `ReloadAsync` throw too. When a script, `ClickAsync` or `PressAsync` started that navigation, `WaitForNavigationAsync` returns `false`, `ClickAsync` still returns `true`, and `Page.Errors` names a download but not a `204`.
 

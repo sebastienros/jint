@@ -116,7 +116,17 @@ internal sealed partial class ParserDriver : IDisposable
     /// </summary>
     internal bool IsLoading { get; private set; }
 
-    private bool _stopRequested;
+    private enum StopReason { None, LeftByThePage, OutOfTime }
+
+    // The first reason stays: a load stops once.
+    private StopReason _stopReason;
+
+    private bool _loadStopped;
+
+    private volatile bool _limitReached;
+
+    /// <summary>Whether <see cref="PageRuntime.LoadLimit"/> has stopped the load, and not a navigation.</summary>
+    internal bool LoadTimedOut => _loadStopped && _stopReason == StopReason.OutOfTime;
 
     // The "active parser was aborted" of the document.
     private bool _wasStopped;
@@ -129,24 +139,48 @@ internal sealed partial class ParserDriver : IDisposable
     /// </summary>
     internal void RequestStop()
     {
-        if (!IsLoading || _stopRequested) return;
-        _stopRequested = true;
+        if (!IsLoading || _stopReason != StopReason.None) return;
+        _stopReason = StopReason.LeftByThePage;
         _resourceTasks.Post(StopLoad);
     }
 
     /// <summary>
-    /// The task of <see cref="RequestStop"/>. It cancels what is on its way and says so with <see cref="PageRuntime.LoadToken"/>.
+    /// The task of <see cref="RequestStop"/> and of <see cref="ReachLimit"/>. It cancels what is on its way and says so with
+    /// <see cref="PageRuntime.LoadToken"/>.
     /// Each parser on the stack, that of a frame too, then ends where it waits, without an exception and without an event.
     /// </summary>
     private void StopLoad()
     {
-        if (!_stopRequested) return;
-        _stopRequested = false;
-        if (_disposed || !IsLoading) return;
+        if (_stopReason == StopReason.None && _limitReached) _stopReason = StopReason.OutOfTime;
+        if (_stopReason == StopReason.None || _loadStopped || _disposed || !IsLoading) return;
+        _loadStopped = true;
         _runtime.CancelLoads();
         foreach (var wait in _pendingModuleWaits.ToArray()) wait.Finish!();
         // The frames that wait for their turn end as well.
         PostArrivedFrames();
+    }
+
+    /// <summary>
+    /// Stops the load as a navigation does when it takes longer than <see cref="PageRuntime.LoadLimit"/>. Without a limit a page
+    /// whose resource events queue the next one would load for ever.
+    /// </summary>
+    private Timer? StartLimit()
+        => _runtime.LoadLimit is { } limit
+            ? new Timer(static state => ((ParserDriver) state!).ReachLimit(), this, limit > TimeSpan.Zero ? limit : TimeSpan.Zero, Timeout.InfiniteTimeSpan)
+            : null;
+
+    /// <summary>On a thread of the pool.</summary>
+    private void ReachLimit()
+    {
+        _limitReached = true;
+        try
+        {
+            _resourceTasks.Post(StopLoad);
+        }
+        catch (ObjectDisposedException)
+        {
+            // The document is gone.
+        }
     }
 
     /// <summary>Whether a load ended before its time and the document stays. A document that is being left ends with an exception.</summary>
@@ -183,6 +217,7 @@ internal sealed partial class ParserDriver : IDisposable
         _runtime.Document = document;
         var loading = _runtime.LoadToken;
         IsLoading = true;
+        using var limit = StartLimit();
         try
         {
             // The document exists, is empty and is loading, which is where Chromium runs a client's
@@ -654,7 +689,7 @@ internal sealed partial class ParserDriver : IDisposable
         FetchSource? fetchSource = null)
     {
         // This is where the parser would wait, so a stop that is on its way as a task comes first. Nothing is asked for then.
-        if (_stopRequested) StopLoad();
+        StopLoad();
         var fetch = StartFetch(url, source, what, kind,
             renderBlocking: _tokenizing && mayPump && (what == "stylesheet" || source.LocalName == "script"), fetchSource);
         return EndFetch(fetch, onFailure ?? (message => FailSubresource(source, url, message)), mayPump);
