@@ -911,7 +911,8 @@ public sealed partial class Page
         }
 
         var started = Stopwatch.GetTimestamp();
-        request = request with { Ongoing = request.Ongoing ?? Volatile.Read(ref _ongoingNavigation).Token };
+        var ongoing = request.Ongoing ?? Volatile.Read(ref _ongoingNavigation).Token;
+        request = request with { Ongoing = ongoing };
 
         // The host's address bar fires no navigate event.
         if (!request.BrowserUi && !request.NavigationEventDispatched)
@@ -919,7 +920,7 @@ public sealed partial class Page
             var prepared = await _loop.PostAsync(engine =>
             {
                 // A later navigation may have come while this one waited for the loop. Its event must not end that one.
-                request.Ongoing.Value.ThrowIfCancellationRequested();
+                ongoing.ThrowIfCancellationRequested();
                 var navigation = PageRuntime.Find(engine)?.Dom.ExistingNavigation;
                 if (navigation is null || PageUrl.Resolve(request.Target, _url) is not { } href)
                     return (Consumed: false, Request: request);
@@ -943,7 +944,7 @@ public sealed partial class Page
         using var timeout = new CancellationTokenSource(request.Options.Timeout);
         var closing = _loop.Closing;
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(
-            timeout.Token, closing, request.NavigationCancellation, request.Ongoing.Value);
+            timeout.Token, closing, request.NavigationCancellation, ongoing);
 
         try
         {
@@ -1762,9 +1763,9 @@ public sealed partial class Page
         long SourceDocumentId = -1,
         bool BrowserUi = false,
         DocumentCreationFacts? Creator = null,
+        bool Unattended = false,
         CancellationToken NavigationCancellation = default,
-        CancellationToken? Ongoing = null,
-        bool Unattended = false);
+        CancellationToken? Ongoing = null);
 
     private DocumentCreationFacts CreationFactsOf(Engine engine, bool includeBaseUrl)
         => _load is { } load
