@@ -191,6 +191,9 @@ public sealed class NativeFramePreparationTests
         async Task<string?> LoadAsync()
         {
             var failure = await Caught.ExceptionAsync(() => fixture.Page.NavigateAsync(fixture.Url("/")));
+            // The page can load before its timer has run, and nothing is on its way then. The idle wait runs what is due, also when
+            // the probe stops it. It does not wait for the document of a frame, which the loop behind it does.
+            if (failure is null) (await fixture.Page.WaitForIdleAsync(TestBudgets.WedgeCeiling)).Should().BeTrue();
             // The turn of the page's own parser was stopped, and the page is gone with it.
             while (failure is null && !await fixture.Page.RunOnLoopAsync(static engine => HasLoaded(PageRuntime.Find(engine)!.Parser!))) await Task.Delay(1);
             stop = 0;
