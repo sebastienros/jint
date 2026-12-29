@@ -60,7 +60,7 @@ internal sealed partial class IntlInstance : ObjectInstance
     [JsFunction]
     private JsArray GetCanonicalLocales(JsValue thisObject, JsValue locales)
     {
-        return new JsArray(_engine, IntlUtilities.CanonicalizeLocaleList(_engine, locales).Select(x => new JsString(x)).ToArray<JsValue>());
+        return new JsArray(_realm.Intrinsics.Array, IntlUtilities.CanonicalizeLocaleList(_engine, locales).Select(x => new JsString(x)).ToArray<JsValue>());
     }
 
     /// <summary>
@@ -100,7 +100,7 @@ internal sealed partial class IntlInstance : ObjectInstance
         // Sort values alphabetically
         System.Array.Sort(values, StringComparer.Ordinal);
 
-        var result = new JsArray(_engine, (uint) values.Length);
+        var result = new JsArray(_realm.Intrinsics.Array, (uint) values.Length);
         for (var i = 0; i < values.Length; i++)
         {
             result.SetIndexValue((uint) i, values[i], updateLength: true);

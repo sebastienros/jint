@@ -464,6 +464,7 @@ ecma262 sec-iterabletolist
 ecma262 sec-iterator-helper-objects
 ecma262 sec-iterator-records
 ecma262 sec-iterator.from
+ecma262 sec-iterator.prototype-%symbol.dispose%
 ecma262 sec-iterator.prototype-%symbol.iterator%
 ecma262 sec-iterator.prototype.constructor
 ecma262 sec-iterator.prototype.drop
@@ -927,6 +928,7 @@ ecma262 sec-value-properties-of-the-math-object
 ecma262 sec-variable-statement-runtime-semantics-evaluation
 ecma262 sec-waiterlist-records
 ecma262 sec-weak-ref-constructor
+ecma262 sec-weakmap-iterable
 ecma262 sec-weakmap-objects
 ecma262 sec-weakmap.prototype.has
 ecma262 sec-weakset-iterable

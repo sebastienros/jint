@@ -39,6 +39,28 @@ public sealed class NodeIteratorTests
         """;
 
     /// <summary>
+    /// https://webidl.spec.whatwg.org/#call-a-user-objects-operation: a filter that is a function is called without a
+    /// <c>this</c>, and one that is an object is the <c>this</c> of its method.
+    /// </summary>
+    [TestCase("function () { 'use strict'; said.push(this === undefined); return 1; }")]
+    [TestCase("function () { said.push(this === globalThis); return 1; }")]
+    [TestCase("{ acceptNode() { said.push(this === filter); return 1; } }")]
+    public void OnlyAnObjectIsTheThisOfItsFilterMethod(string filter)
+    {
+        using var fixture = DomTestFixture.Create(Page);
+
+        fixture.Text($$"""
+            (function () {
+              {{Tree}}
+              const said = [], filter = {{filter}};
+              document.createNodeIterator(root, 1, filter).nextNode();
+              document.createTreeWalker(root, 1, filter).nextNode();
+              return said.join();
+            })()
+            """).Should().Be("true,true");
+    }
+
+    /// <summary>
     /// The value answered is the node the filter looked at, and the reference is retargeted to a node that is
     /// still in the tree — so the traversal can go on.
     /// </summary>

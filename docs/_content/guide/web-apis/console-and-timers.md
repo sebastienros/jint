@@ -67,6 +67,9 @@ Promise reactions run before due timers, and each timer gets its own microtask c
 scheduler tasks, idle-callback timeouts, and `AbortSignal.timeout` share the timer capacity;
 `Options.WebApi.Timers.MaxActiveTimers` defaults to 1,000.
 
+A timer calls its function with the global object as `this`, also in strict code. The callback of `queueMicrotask` gets
+`undefined`.
+
 Hosts that own a loop call `engine.Tasks.ProcessTasks()`. `TimeUntilNextScheduledWork` reports when to pump;
 `WaitForScheduledWork` and `WaitForScheduledWorkAsync` wait but never process work.
 

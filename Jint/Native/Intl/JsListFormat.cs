@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using Jint.Native.Intl.Data;
 using Jint.Native.Object;
+using Jint.Runtime;
 
 namespace Jint.Native.Intl;
 
@@ -79,14 +80,14 @@ internal sealed class JsListFormat : ObjectInstance
     /// <summary>
     /// https://tc39.es/ecma402/#sec-formatlisttoparts
     /// </summary>
-    internal JsArray FormatToParts(Engine engine, string[] list)
+    internal JsArray FormatToParts(Realm realm, string[] list)
     {
         var parts = CreatePartsFromList(list);
-        var result = new JsArray(engine, (uint) parts.Count);
-        var objectPrototype = engine.Realm.Intrinsics.Object.PrototypeObject;
+        var result = new JsArray(realm.Intrinsics.Array, (uint) parts.Count);
+        var objectPrototype = realm.Intrinsics.Object.PrototypeObject;
         for (var i = 0; i < parts.Count; i++)
         {
-            var part = OrdinaryObjectCreate(engine, objectPrototype);
+            var part = OrdinaryObjectCreate(_engine, objectPrototype);
             part.CreateDataPropertyOrThrow("type", parts[i].IsElement ? "element" : "literal");
             part.CreateDataPropertyOrThrow("value", parts[i].Value);
             result.SetIndexValue((uint) i, part, updateLength: false);

@@ -148,7 +148,7 @@ internal class PromiseResolveThenableJob(Engine engine, JsPromise promise, Objec
     internal void Run()
     {
         using var realm = PromiseOperations.EnterJobRealm(_engine, _thenMethod);
-        var resolvingFunctions = new PromiseCapability(_engine, Promise);
+        var resolvingFunctions = new PromiseCapability(_engine, Promise, _engine.Realm);
         Exception? interruption = null;
         try
         {

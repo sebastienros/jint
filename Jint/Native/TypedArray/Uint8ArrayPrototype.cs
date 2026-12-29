@@ -18,9 +18,10 @@ internal sealed partial class Uint8ArrayPrototype : Prototype
 
     public Uint8ArrayPrototype(
         Engine engine,
+        Realm realm,
         IntrinsicTypedArrayPrototype objectPrototype,
         TypedArrayConstructor constructor)
-        : base(engine, engine.Realm)
+        : base(engine, realm)
     {
         _prototype = objectPrototype;
         _constructor = constructor;
@@ -41,9 +42,9 @@ internal sealed partial class Uint8ArrayPrototype : Prototype
         // Reject an immutable backing buffer before reading the options object (https://tc39.es/proposal-immutable-arraybuffer/).
         into._viewedArrayBuffer.AssertNotImmutable();
 
-        var opts = Uint8ArrayConstructor.GetOptionsObject(_engine, options);
-        var alphabet = Uint8ArrayConstructor.GetAndValidateAlphabetOption(_engine, opts);
-        var lastChunkHandling = Uint8ArrayConstructor.GetAndValidateLastChunkHandling(_engine, opts);
+        var opts = Uint8ArrayConstructor.GetOptionsObject(_engine, _realm, options);
+        var alphabet = Uint8ArrayConstructor.GetAndValidateAlphabetOption(_realm, opts);
+        var lastChunkHandling = Uint8ArrayConstructor.GetAndValidateLastChunkHandling(_realm, opts);
 
         var target = GetUint8ArrayBytes(into);
         var result = Uint8ArrayConstructor.FromBase64(_engine, s.ToString(), alphabet.ToString(), lastChunkHandling.ToString(), (uint) target.Length);
@@ -94,8 +95,8 @@ internal sealed partial class Uint8ArrayPrototype : Prototype
     {
         var o = ValidateUint8Array(thisObject);
 
-        var opts = Uint8ArrayConstructor.GetOptionsObject(_engine, options);
-        var alphabet = Uint8ArrayConstructor.GetAndValidateAlphabetOption(_engine, opts);
+        var opts = Uint8ArrayConstructor.GetOptionsObject(_engine, _realm, options);
+        var alphabet = Uint8ArrayConstructor.GetAndValidateAlphabetOption(_realm, opts);
 
         var omitPadding = TypeConverter.ToBoolean(opts.Get("omitPadding"));
 #if NET8_0_OR_GREATER
@@ -155,7 +156,7 @@ internal sealed partial class Uint8ArrayPrototype : Prototype
     {
         if (ta is not JsTypedArray { _arrayElementType: TypedArrayElementType.Uint8 } typedArray)
         {
-            Throw.TypeError(_engine.Realm, "Not a Uint8Array");
+            Throw.TypeError(_realm, "Not a Uint8Array");
             return default;
         }
 

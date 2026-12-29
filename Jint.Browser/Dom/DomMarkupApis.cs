@@ -153,13 +153,34 @@ internal static class DomMarkupApis
             return;
         }
 
-        var fragment = DomFragmentParser.ParseHtmlWithShadowRoots(realm, html, context, target, runScripts);
+        List<ShadowRoot>? roots = null;
+        var fragment = DomFragmentParser.ParseHtmlWithShadowRoots(realm, html, context, target, runScripts,
+            root => (roots ??= []).Add(root));
         HtmlSanitizer.Sanitize(fragment, sanitizer, safe, realm.NativeReadCheckpoint, realm.CancellationToken);
         realm.Engine.Constraints.Check();
+
+        // A host that the sanitizer removed keeps its root, and the sanitizer has not looked into it: loading it would run its
+        // handlers. The insertion can run scripts that move a host, so this is decided before it.
+        roots?.RemoveAll(root => !ReferenceEquals(
+            ShadowTree.GetRoot(root, composed: true, realm.NativeReadCheckpoint, realm.CancellationToken), fragment));
 
         realm.RecordSubtree(fragment);
         target.ReplaceChildren(fragment);
         CustomElements.CustomElementRegistry.SubtreeCreated(realm, target);
+
+        if (roots is null || Runtime.PageRuntime.FindBrowsingContext(realm.Engine, target.OwnerDocument!)?.Parser is not { } parser)
+        {
+            return;
+        }
+
+        foreach (var root in roots)
+        {
+            // The page finds the others when it processes the insertion. Images load also where nothing is connected.
+            if (!ShadowTree.IsConnected(root.Host, realm.CancellationToken))
+            {
+                parser.WatchShadowRoot(root);
+            }
+        }
     }
 
     /// <summary>

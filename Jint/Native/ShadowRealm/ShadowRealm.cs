@@ -429,7 +429,7 @@ public sealed class ShadowRealm : ObjectInstance
         string exportNameString,
         Realm callerRealm)
     {
-        var innerCapability = PromiseConstructor.NewPromiseCapability(_engine, _engine.Realm.Intrinsics.Promise);
+        var innerCapability = PromiseConstructor.NewPromiseCapability(_engine, callerRealm.Intrinsics.Promise);
 
         // var runningContext = _engine.ExecutionContext;
         // 4. If runningContext is not already suspended, suspend runningContext.
@@ -450,7 +450,7 @@ public sealed class ShadowRealm : ObjectInstance
 
         var onFulfilled = new StepsFunction(_engine, callerRealm, exportNameString);
         var onRejected = new ImportValueErrorFunction(_engine, callerRealm);
-        var promiseCapability = PromiseConstructor.NewPromiseCapability(_engine, _engine.Realm.Intrinsics.Promise);
+        var promiseCapability = PromiseConstructor.NewPromiseCapability(_engine, callerRealm.Intrinsics.Promise);
         var value = PromiseOperations.PerformPromiseThen(_engine, (JsPromise) innerCapability.PromiseInstance, onFulfilled, onRejected, promiseCapability);
 
         return value;

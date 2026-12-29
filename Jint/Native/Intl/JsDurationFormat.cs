@@ -2,6 +2,7 @@
 using System.Runtime.InteropServices;
 using System.Text;
 using Jint.Native.Object;
+using Jint.Runtime;
 
 namespace Jint.Native.Intl;
 
@@ -83,14 +84,14 @@ internal sealed class JsDurationFormat : ObjectInstance
     /// <summary>
     /// https://tc39.es/ecma402/#sec-Intl.DurationFormat.prototype.formatToParts
     /// </summary>
-    internal JsArray FormatToParts(Engine engine, in DurationRecord duration)
+    internal JsArray FormatToParts(Realm realm, in DurationRecord duration)
     {
         var parts = PartitionDurationFormatPattern(in duration);
-        var result = new JsArray(engine, (uint) parts.Count);
-        var objectPrototype = engine.Realm.Intrinsics.Object.PrototypeObject;
+        var result = new JsArray(realm.Intrinsics.Array, (uint) parts.Count);
+        var objectPrototype = realm.Intrinsics.Object.PrototypeObject;
         for (var i = 0; i < parts.Count; i++)
         {
-            var part = OrdinaryObjectCreate(engine, objectPrototype);
+            var part = OrdinaryObjectCreate(_engine, objectPrototype);
             part.CreateDataPropertyOrThrow("type", parts[i].Type);
             part.CreateDataPropertyOrThrow("value", parts[i].Value);
             if (parts[i].Unit is { } unit)

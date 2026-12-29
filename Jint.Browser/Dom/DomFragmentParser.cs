@@ -31,18 +31,18 @@ internal static class DomFragmentParser
     /// <remarks>
     /// https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#set-and-filter-html step 5.
     /// <paramref name="runScripts"/> is <c>SetHTMLUnsafeOptions.runScripts</c>: the <i>Fragment</i> scripting
-    /// mode, whose scripts run once inserted, instead of <i>Inert</i>. The page finds the roots in the fragment
-    /// when the caller inserts it. Only one of <paramref name="context"/> itself is in the page before that.
+    /// mode, whose scripts run once inserted, instead of <i>Inert</i>. In a page, <paramref name="attached"/> gets
+    /// every declarative root. Nothing may load in one before the sanitizer has run.
     /// </remarks>
     internal static DocumentFragment ParseHtmlWithShadowRoots(DomRealm realm, string markup, Element context, Node target,
-        bool runScripts)
+        bool runScripts, Action<ShadowRoot> attached)
     {
         realm.Engine.Constraints.Check();
         var mode = !realm.ScriptingEnabled ? HtmlParserScriptingMode.Disabled
             : runScripts ? HtmlParserScriptingMode.Fragment : HtmlParserScriptingMode.Inert;
         // Without a page the parser takes the facts of a host without custom elements.
         var provider = Runtime.PageRuntime.Find(realm.Engine) is { } runtime
-            ? new BrowserShadowHostContextProvider(runtime, runtime.Parser)
+            ? new BrowserShadowHostContextProvider(runtime, attached)
             : null;
         var session = HtmlParserSession.CreateFragment(context,
             new HtmlParseOptions { ScriptingEnabled = realm.ScriptingEnabled }, target, mode,

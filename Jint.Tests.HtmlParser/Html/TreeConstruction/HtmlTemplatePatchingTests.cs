@@ -277,14 +277,37 @@ public partial class HtmlTreeConstructionTests
         ((Element) ordinary.TemplateContent!.FirstChild!).LocalName.Should().Be("i");
     }
 
+    // HTML §13.2.6.4.4: "in the fragment case a top-level template element never attaches a shadow root to the parser's fragment
+    // context element".
+    [TestCase("div", "open")]
+    [TestCase("div", "closed")]
+    [TestCase("body", "open")]
+    [TestCase("template", "open")]
+    public void ATopLevelTemplateOfAFragmentStaysATemplate(string contextName, string mode)
+    {
+        var context = Document.CreateHtml().CreateElement(contextName);
+        var session = HtmlParserSession.CreateFragment(context, target: context.TemplateContent, allowDeclarativeShadowRoots: true);
+        session.AppendInput($"<template shadowrootmode={mode}><p>x</template><i>light</i><template shadowrootmode={mode}><b>y</template>", isFinal: true);
+        DrainPatchToComplete(session, 1);
+
+        context.AttachedShadowRoot.Should().BeNull();
+        session.Fragment!.ChildCount.Should().Be(3);
+        foreach (var (node, content) in new[] { (session.Fragment.FirstChild!, "p"), (session.Fragment.LastChild!, "b") })
+        {
+            var template = (Element) node;
+            template.GetAttribute("shadowrootmode").Should().Be(mode);
+            ((Element) template.TemplateContent!.FirstChild!).LocalName.Should().Be(content);
+        }
+    }
+
     [Test]
-    public void EnabledFragmentDeclarativeShadowAttachesToActualContextAndKeepsRootOwnedChildren()
+    public void ADeclarativeRootInAFragmentKeepsItsChildrenInTheDocumentOfTheContext()
     {
         var owner = Document.CreateHtml();
-        var host = owner.CreateElement("div");
-        var session = HtmlParserSession.CreateFragment(host, allowDeclarativeShadowRoots: true);
-        session.AppendInput("<template shadowrootmode=closed><span a=1>shadow</span></template>light", isFinal: true);
+        var session = HtmlParserSession.CreateFragment(owner.CreateElement("div"), allowDeclarativeShadowRoots: true);
+        session.AppendInput("<div><template shadowrootmode=closed><span a=1>shadow</span></template>light</div>", isFinal: true);
         DrainPatchToComplete(session, 1);
+        var host = (Element) session.Fragment!.FirstChild!;
         var root = host.AttachedShadowRoot!;
         root.Should().NotBeNull();
         root.Host.Should().BeSameAs(host);
@@ -293,9 +316,8 @@ public partial class HtmlTreeConstructionTests
         var child = (Element) root.FirstChild!;
         child.OwnerDocument.Should().BeSameAs(owner);
         child.GetAttributeNode("a")!.OwnerDocument.Should().BeSameAs(owner);
-        session.Fragment!.ChildCount.Should().Be(1);
-        ((Text) session.Fragment.FirstChild!).Data.Should().Be("light");
-        host.ChildCount.Should().Be(0);
+        host.ChildCount.Should().Be(1);
+        ((Text) host.FirstChild!).Data.Should().Be("light");
     }
 
     [Test]

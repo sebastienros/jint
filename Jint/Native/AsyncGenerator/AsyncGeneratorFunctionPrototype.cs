@@ -22,13 +22,14 @@ internal sealed partial class AsyncGeneratorFunctionPrototype : Prototype
 
     internal AsyncGeneratorFunctionPrototype(
         Engine engine,
+        Realm realm,
         AsyncGeneratorFunctionConstructor constructor,
         FunctionPrototype prototype,
-        AsyncIteratorPrototype asyncIteratorPrototype) : base(engine, engine.Realm)
+        AsyncIteratorPrototype asyncIteratorPrototype) : base(engine, realm)
     {
         _constructor = constructor;
         _prototype = prototype;
-        _prototypeObject = new AsyncGeneratorPrototype(engine, engine.Realm, this, asyncIteratorPrototype);
+        _prototypeObject = new AsyncGeneratorPrototype(engine, realm, this, asyncIteratorPrototype);
     }
 
     public AsyncGeneratorPrototype PrototypeObject => _prototypeObject;

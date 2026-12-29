@@ -21,23 +21,31 @@ internal abstract class IteratorHelper : ObjectInstance
     protected GeneratorState State;
     protected int Counter;
 
-    protected IteratorHelper(Engine engine, IteratorInstance.ObjectIterator iterated) : base(engine)
+    /// <summary>
+    /// The realm of the method that made this helper, in which its steps run. The arrays it yields and the errors it raises
+    /// itself belong to it. The errors of <see cref="IteratorInstance"/> about the source, such as a result that is no
+    /// object, still take the running realm.
+    /// </summary>
+    protected readonly Realm Realm;
+
+    protected IteratorHelper(Engine engine, Realm realm, IteratorInstance.ObjectIterator iterated) : base(engine)
     {
         Iterated = new IteratorRecord(iterated);
+        Realm = realm;
         State = GeneratorState.SuspendedStart;
         Counter = 0;
-        _prototype = engine.Realm.Intrinsics.IteratorHelperPrototype;
+        _prototype = realm.Intrinsics.IteratorHelperPrototype;
     }
 
     /// <summary>
     /// Called by IteratorHelperPrototype.next() to get the next value.
     /// </summary>
-    public ObjectInstance Next()
+    public ObjectInstance Next(Realm realm)
     {
         // Check for re-entrant calls
         if (State == GeneratorState.Executing)
         {
-            Throw.TypeError(_engine.Realm, "Generator is already executing");
+            Throw.TypeError(realm, "Generator is already executing");
             return null!;
         }
 
@@ -111,11 +119,11 @@ internal abstract class IteratorHelper : ObjectInstance
     /// helper is executing during that close, so the same re-entrant call is a TypeError.</item>
     /// </list>
     /// </remarks>
-    public ObjectInstance Return()
+    public ObjectInstance Return(Realm realm)
     {
         if (State == GeneratorState.Executing)
         {
-            Throw.TypeError(_engine.Realm, "Generator is already executing");
+            Throw.TypeError(realm, "Generator is already executing");
         }
 
         if (State == GeneratorState.SuspendedStart)
@@ -184,7 +192,7 @@ internal sealed class DropIterator : IteratorHelper
 {
     private long _remaining;
 
-    public DropIterator(Engine engine, IteratorInstance.ObjectIterator iterated, long limit) : base(engine, iterated)
+    public DropIterator(Engine engine, Realm realm, IteratorInstance.ObjectIterator iterated, long limit) : base(engine, realm, iterated)
     {
         _remaining = limit;
     }
@@ -216,7 +224,7 @@ internal sealed class TakeIterator : IteratorHelper
     private readonly long _limit;
     private long _taken;
 
-    public TakeIterator(Engine engine, IteratorInstance.ObjectIterator iterated, long limit) : base(engine, iterated)
+    public TakeIterator(Engine engine, Realm realm, IteratorInstance.ObjectIterator iterated, long limit) : base(engine, realm, iterated)
     {
         _limit = limit;
         _taken = 0;
@@ -249,7 +257,7 @@ internal sealed class FilterIterator : IteratorHelper
 {
     private readonly ICallable _predicate;
 
-    public FilterIterator(Engine engine, IteratorInstance.ObjectIterator iterated, ICallable predicate) : base(engine, iterated)
+    public FilterIterator(Engine engine, Realm realm, IteratorInstance.ObjectIterator iterated, ICallable predicate) : base(engine, realm, iterated)
     {
         _predicate = predicate;
     }
@@ -279,7 +287,7 @@ internal sealed class MapIterator : IteratorHelper
 {
     private readonly ICallable _mapper;
 
-    public MapIterator(Engine engine, IteratorInstance.ObjectIterator iterated, ICallable mapper) : base(engine, iterated)
+    public MapIterator(Engine engine, Realm realm, IteratorInstance.ObjectIterator iterated, ICallable mapper) : base(engine, realm, iterated)
     {
         _mapper = mapper;
     }
@@ -306,7 +314,7 @@ internal sealed class ChunksIterator : IteratorHelper
     private readonly uint _chunkSize;
     private readonly List<JsValue> _buffer;
 
-    public ChunksIterator(Engine engine, IteratorInstance.ObjectIterator iterated, uint chunkSize) : base(engine, iterated)
+    public ChunksIterator(Engine engine, Realm realm, IteratorInstance.ObjectIterator iterated, uint chunkSize) : base(engine, realm, iterated)
     {
         _chunkSize = chunkSize;
         // Deliberately not sized to chunkSize: it can be as large as 2**32 - 1, and the buffer only
@@ -344,7 +352,7 @@ internal sealed class ChunksIterator : IteratorHelper
 
     private JsArray TakeBufferAsArray()
     {
-        var array = _engine.Realm.Intrinsics.Array.ConstructFast(_buffer);
+        var array = Realm.Intrinsics.Array.ConstructFast(_buffer);
         _buffer.Clear();
         return array;
     }
@@ -360,7 +368,7 @@ internal sealed class WindowsIterator : IteratorHelper
     private readonly bool _allowPartial;
     private readonly List<JsValue> _buffer;
 
-    public WindowsIterator(Engine engine, IteratorInstance.ObjectIterator iterated, uint windowSize, bool allowPartial) : base(engine, iterated)
+    public WindowsIterator(Engine engine, Realm realm, IteratorInstance.ObjectIterator iterated, uint windowSize, bool allowPartial) : base(engine, realm, iterated)
     {
         _windowSize = windowSize;
         _allowPartial = allowPartial;
@@ -389,7 +397,7 @@ internal sealed class WindowsIterator : IteratorHelper
             if ((uint) _buffer.Count == _windowSize)
             {
                 // The buffer is retained for the next window, so the yielded array must be a copy.
-                return new StepResult(_engine.Realm.Intrinsics.Array.ConstructFast(_buffer), false);
+                return new StepResult(Realm.Intrinsics.Array.ConstructFast(_buffer), false);
             }
         }
 
@@ -397,7 +405,7 @@ internal sealed class WindowsIterator : IteratorHelper
         // full size - a buffer already at windowSize was yielded as a full window already.
         if (_allowPartial && _buffer.Count > 0 && (uint) _buffer.Count < _windowSize)
         {
-            var partial = _engine.Realm.Intrinsics.Array.ConstructFast(_buffer);
+            var partial = Realm.Intrinsics.Array.ConstructFast(_buffer);
             _buffer.Clear();
             return new StepResult(partial, false);
         }
@@ -416,7 +424,7 @@ internal sealed class FlatMapIterator : IteratorHelper
     private IteratorInstance.ObjectIterator? _innerIterator;
     private bool _innerIteratorClosed;
 
-    public FlatMapIterator(Engine engine, IteratorInstance.ObjectIterator iterated, ICallable mapper) : base(engine, iterated)
+    public FlatMapIterator(Engine engine, Realm realm, IteratorInstance.ObjectIterator iterated, ICallable mapper) : base(engine, realm, iterated)
     {
         _mapper = mapper;
     }
@@ -478,7 +486,7 @@ internal sealed class FlatMapIterator : IteratorHelper
             // Get iterator from mapped value (GetIteratorFlattenable)
             if (mapped is not ObjectInstance mappedObj)
             {
-                Throw.TypeError(_engine.Realm, "flatMap mapper must return an iterable or iterator");
+                Throw.TypeError(Realm, "flatMap mapper must return an iterable or iterator");
                 return StepResult.DoneResult;
             }
 
@@ -494,7 +502,7 @@ internal sealed class FlatMapIterator : IteratorHelper
                 var iterResult = method.Call(mappedObj);
                 if (iterResult is not ObjectInstance iterObj)
                 {
-                    Throw.TypeError(_engine.Realm, "Iterator result is not an object");
+                    Throw.TypeError(Realm, "Iterator result is not an object");
                     return StepResult.DoneResult;
                 }
                 innerIteratorObj = iterObj;
@@ -512,6 +520,7 @@ internal sealed class FlatMapIterator : IteratorHelper
 /// </summary>
 internal sealed class ConcatIterator : ObjectInstance
 {
+    private readonly Realm _realm;
     private readonly List<IterableRecord> _iterables;
     private int _currentIndex;
     private IteratorInstance.ObjectIterator? _currentIterator;
@@ -532,24 +541,25 @@ internal sealed class ConcatIterator : ObjectInstance
         }
     }
 
-    public ConcatIterator(Engine engine, List<IterableRecord> iterables) : base(engine)
+    public ConcatIterator(Engine engine, Realm realm, List<IterableRecord> iterables) : base(engine)
     {
+        _realm = realm;
         _iterables = iterables;
         _currentIndex = 0;
         _currentIterator = null;
         _state = GeneratorState.SuspendedStart;
-        _prototype = engine.Realm.Intrinsics.IteratorHelperPrototype;
+        _prototype = realm.Intrinsics.IteratorHelperPrototype;
     }
 
     /// <summary>
     /// Called by IteratorHelperPrototype.next() to get the next value.
     /// </summary>
-    public ObjectInstance Next()
+    public ObjectInstance Next(Realm realm)
     {
         // Check for re-entrant calls
         if (_state == GeneratorState.Executing)
         {
-            Throw.TypeError(_engine.Realm, "Generator is already executing");
+            Throw.TypeError(realm, "Generator is already executing");
             return null!;
         }
 
@@ -599,7 +609,7 @@ internal sealed class ConcatIterator : ObjectInstance
 
                 if (iterResult is not ObjectInstance iterObj)
                 {
-                    Throw.TypeError(_engine.Realm, "Iterator is not an object");
+                    Throw.TypeError(_realm, "Iterator is not an object");
                     return null!;
                 }
 
@@ -630,12 +640,12 @@ internal sealed class ConcatIterator : ObjectInstance
     /// <summary>
     /// Called by IteratorHelperPrototype.return() to close the helper.
     /// </summary>
-    public ObjectInstance Return()
+    public ObjectInstance Return(Realm realm)
     {
         // Check for re-entrant calls
         if (_state == GeneratorState.Executing)
         {
-            Throw.TypeError(_engine.Realm, "Generator is already executing");
+            Throw.TypeError(realm, "Generator is already executing");
             return null!;
         }
 
@@ -665,6 +675,8 @@ internal sealed class ConcatIterator : ObjectInstance
 /// </summary>
 internal sealed class ZipIterator : ObjectInstance
 {
+    private readonly Realm _realm;
+
     /// <summary>
     /// The members, each replaced by <see langword="null"/> once it leaves the specification's openIters: it is done,
     /// its step threw, or it is being closed.
@@ -680,12 +692,14 @@ internal sealed class ZipIterator : ObjectInstance
 
     public ZipIterator(
         Engine engine,
+        Realm realm,
         List<IteratorInstance.ObjectIterator> iters,
         ZipMode mode,
         IteratorInstance.ObjectIterator? paddingIterator,
         JsValue[]? paddingValues,
         Func<JsValue[], JsValue> finishResults) : base(engine)
     {
+        _realm = realm;
         _iters = iters.ToArray();
         _mode = mode;
         _paddingIterator = paddingIterator;
@@ -693,15 +707,15 @@ internal sealed class ZipIterator : ObjectInstance
         _finishResults = finishResults;
         _state = GeneratorState.SuspendedStart;
         _exhausted = false;
-        _prototype = engine.Realm.Intrinsics.IteratorHelperPrototype;
+        _prototype = realm.Intrinsics.IteratorHelperPrototype;
     }
 
-    public ObjectInstance Next()
+    public ObjectInstance Next(Realm realm)
     {
         // Check for re-entrant calls
         if (_state == GeneratorState.Executing)
         {
-            Throw.TypeError(_engine.Realm, "Generator is already executing");
+            Throw.TypeError(realm, "Generator is already executing");
             return null!;
         }
 
@@ -764,12 +778,12 @@ internal sealed class ZipIterator : ObjectInstance
         }
     }
 
-    public ObjectInstance Return()
+    public ObjectInstance Return(Realm realm)
     {
         // Check for re-entrant calls
         if (_state == GeneratorState.Executing)
         {
-            Throw.TypeError(_engine.Realm, "Generator is already executing");
+            Throw.TypeError(realm, "Generator is already executing");
             return null!;
         }
 
@@ -874,7 +888,7 @@ internal sealed class ZipIterator : ObjectInstance
                                 // Not done - iterators have different lengths
                                 CloseAllIterators(CompletionType.Throw);
                                 _exhausted = true;
-                                Throw.TypeError(_engine.Realm, "Iterators have different lengths");
+                                Throw.TypeError(_realm, "Iterators have different lengths");
                                 return IteratorHelper.StepResult.DoneResult;
                             }
                         }
@@ -888,7 +902,7 @@ internal sealed class ZipIterator : ObjectInstance
                         // first iterator wasn't done (or we'd have returned), so lengths differ
                         CloseAllIterators(CompletionType.Throw);
                         _exhausted = true;
-                        Throw.TypeError(_engine.Realm, "Iterators have different lengths");
+                        Throw.TypeError(_realm, "Iterators have different lengths");
                         return IteratorHelper.StepResult.DoneResult;
                     }
                 }
@@ -913,7 +927,7 @@ internal sealed class ZipIterator : ObjectInstance
             {
                 CloseAllIterators(CompletionType.Throw);
                 _exhausted = true;
-                Throw.TypeError(_engine.Realm, "Iterators have different lengths");
+                Throw.TypeError(_realm, "Iterators have different lengths");
                 return IteratorHelper.StepResult.DoneResult;
             }
         }

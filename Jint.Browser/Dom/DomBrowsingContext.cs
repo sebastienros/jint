@@ -71,11 +71,17 @@ internal sealed class DomBrowsingContext : IDisposable
         if (context._firstOfSeveral is { } kept && kept.Stamp == stamp && kept.Name == name) return kept.Frame;
 
         Element? only = null;
-        List<Element>? several = null;
+        HashSet<Element>? several = null;
+
+        // Script reads names that no frame has in a loop, so many frames ask the constraints. An ordinary page needs no object.
+        var work = (context._children?.Count ?? 0) + (context._refusedFrames?.Count ?? 0) < 256
+            ? null
+            : new DomReadWork(realm.NativeReadCheckpoint, realm.CancellationToken);
         if (context._children is { } children)
         {
             foreach (var child in children)
             {
+                work?.Step();
                 if (child.Name == name) Add(child.FrameElement!);
             }
         }
@@ -83,6 +89,7 @@ internal sealed class DomBrowsingContext : IDisposable
         {
             foreach (var frame in refused)
             {
+                work?.Step();
                 if (frame.GetAttribute("name") == name) Add(frame);
             }
         }

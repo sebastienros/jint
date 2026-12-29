@@ -89,7 +89,7 @@ public class JsArrayBuffer : ObjectInstance
         int srcByteOffset,
         uint srcLength)
     {
-        var targetBuffer = constructor.AllocateArrayBuffer(_engine.Realm.Intrinsics.ArrayBuffer, srcLength);
+        var targetBuffer = constructor.AllocateArrayBuffer(constructor, srcLength);
         AssertNotDetached();
 
         var srcBlock = _arrayBufferData!;

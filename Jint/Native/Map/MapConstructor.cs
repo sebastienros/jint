@@ -45,10 +45,16 @@ public sealed partial class MapConstructor : Constructor
 
         if (arguments.Length > 0 && !arguments[0].IsNullOrUndefined())
         {
-            var adder = ((ObjectInstance) map).Get("set");
+            // Steps 5 and 6 come before step 7 asks for the iterator.
+            var adder = ((ObjectInstance) map).Get("set") as ICallable;
+            if (adder is null)
+            {
+                Throw.TypeError(_realm, "set must be callable");
+            }
+
             var iterator = arguments.At(0).GetIterator(_realm);
 
-            IteratorProtocol.AddEntriesFromIterable(map, iterator, adder);
+            IteratorProtocol.AddEntriesFromIterable(_realm, map, iterator, adder);
         }
 
         return map;
@@ -63,7 +69,7 @@ public sealed partial class MapConstructor : Constructor
 
         if (ReferenceEquals(newTarget, this))
         {
-            return new JsMap(_engine, _realm)
+            return new JsMap(_engine)
             {
                 _prototype = PrototypeObject
             };
@@ -72,7 +78,7 @@ public sealed partial class MapConstructor : Constructor
         var map = OrdinaryCreateFromConstructor(
             newTarget,
             static intrinsics => intrinsics.Map.PrototypeObject,
-            static (Engine engine, Realm realm, object? _) => new JsMap(engine, realm));
+            static (Engine engine, Realm _, object? _) => new JsMap(engine));
 
         return map;
     }

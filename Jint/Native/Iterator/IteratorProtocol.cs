@@ -52,16 +52,11 @@ internal abstract class IteratorProtocol
 
     /// <summary>
     /// https://tc39.es/ecma262/#sec-add-entries-from-iterable
+    /// The error for an entry that is no object belongs to <paramref name="realm"/>, that of the function that adds them.
     /// </summary>
-    internal static void AddEntriesFromIterable(ObjectInstance target, IteratorRecord iterable, object adder)
+    internal static void AddEntriesFromIterable(Realm realm, ObjectInstance target, IteratorRecord iterable, ICallable adder)
     {
-        var callable = adder as ICallable;
-        if (callable is null)
-        {
-            Throw.TypeError(target.Engine.Realm, "adder must be callable");
-        }
-
-        var invoker = CallbackInvoker.Rent(target.Engine, callable, 2);
+        var invoker = CallbackInvoker.Rent(target.Engine, adder, 2);
 
         try
         {
@@ -70,7 +65,7 @@ internal abstract class IteratorProtocol
                 var oi = temp as ObjectInstance;
                 if (oi is null)
                 {
-                    Throw.TypeError(target.Engine.Realm, "iterator's value must be an object");
+                    Throw.TypeError(realm, "iterator's value must be an object");
                 }
 
                 var k = oi.Get(JsString.NumberZeroString);

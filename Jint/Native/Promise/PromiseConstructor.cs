@@ -69,7 +69,7 @@ internal sealed partial class PromiseConstructor : Constructor
                 static (Engine engine, Realm realm, object? _) => new JsPromise(engine, realm));
         }
 
-        var resolvingFunctions = new PromiseCapability(_engine, promise);
+        var resolvingFunctions = new PromiseCapability(_engine, promise, _realm);
         try
         {
             executor.Call(Undefined, resolvingFunctions.ResolveObj, resolvingFunctions.RejectObj);
@@ -106,7 +106,7 @@ internal sealed partial class PromiseConstructor : Constructor
     private JsObject WithResolvers(JsValue thisObject)
     {
         var promiseCapability = NewPromiseCapability(_engine, thisObject);
-        var obj = OrdinaryObjectCreate(_engine, _engine.Realm.Intrinsics.Object.PrototypeObject);
+        var obj = OrdinaryObjectCreate(_engine, _realm.Intrinsics.Object.PrototypeObject);
         obj.CreateDataPropertyOrThrow("promise", promiseCapability.PromiseInstance);
         obj.CreateDataPropertyOrThrow("resolve", promiseCapability.ResolveObj);
         obj.CreateDataPropertyOrThrow("reject", promiseCapability.RejectObj);
@@ -414,8 +414,8 @@ internal sealed partial class PromiseConstructor : Constructor
             if (allSettled)
             {
                 var element = new SettledElement(this, values, index, ResolveIfFinished, resultCapability);
-                var onFulfilled = ClrFunction.CreateBuiltIn(_engine, "", element.Fulfilled, 1, PropertyFlag.Configurable);
-                var onRejected = ClrFunction.CreateBuiltIn(_engine, "", element.Rejected, 1, PropertyFlag.Configurable);
+                var onFulfilled = ClrFunction.CreateBuiltIn(_engine, _realm, "", element.Fulfilled, 1, PropertyFlag.Configurable);
+                var onRejected = ClrFunction.CreateBuiltIn(_engine, _realm, "", element.Rejected, 1, PropertyFlag.Configurable);
 
                 remainingElementsCount++;
 
@@ -435,7 +435,7 @@ internal sealed partial class PromiseConstructor : Constructor
             {
                 var capturedIndex = index;
                 var alreadyCalled = false;
-                var onFulfilled = ClrFunction.CreateBuiltIn(_engine, "", (_, args) =>
+                var onFulfilled = ClrFunction.CreateBuiltIn(_engine, _realm, "", (_, args) =>
                 {
                     if (!alreadyCalled)
                     {
@@ -590,7 +590,7 @@ internal sealed partial class PromiseConstructor : Constructor
 
                     var alreadyCalled = false;
                     var onSuccess =
-                        ClrFunction.CreateBuiltIn(_engine, "", (_, args) =>
+                        ClrFunction.CreateBuiltIn(_engine, _realm, "", (_, args) =>
                         {
                             if (!alreadyCalled)
                             {
@@ -687,8 +687,8 @@ internal sealed partial class PromiseConstructor : Constructor
                 if (thenProps is ICallable thenFunc)
                 {
                     var element = new SettledElement(this, results, index, ResolveIfFinished, capability);
-                    var onSuccess = ClrFunction.CreateBuiltIn(_engine, "", element.Fulfilled, 1, PropertyFlag.Configurable);
-                    var onFailure = ClrFunction.CreateBuiltIn(_engine, "", element.Rejected, 1, PropertyFlag.Configurable);
+                    var onSuccess = ClrFunction.CreateBuiltIn(_engine, _realm, "", element.Fulfilled, 1, PropertyFlag.Configurable);
+                    var onFailure = ClrFunction.CreateBuiltIn(_engine, _realm, "", element.Rejected, 1, PropertyFlag.Configurable);
 
                     thenFunc.Call(item, onSuccess, onFailure);
                 }
@@ -748,7 +748,7 @@ internal sealed partial class PromiseConstructor : Constructor
             {
                 _alreadyCalled = true;
 
-                var result = _constructor._engine.Realm.Intrinsics.Object.Construct(2);
+                var result = _constructor._realm.Intrinsics.Object.Construct(2);
                 result.DefineOwnDataPropertyUnchecked("status", status);
                 result.DefineOwnDataPropertyUnchecked(property, value);
                 _results[_index] = result;
@@ -830,7 +830,7 @@ internal sealed partial class PromiseConstructor : Constructor
                     var alreadyCalled = false;
 
                     var onError =
-                        ClrFunction.CreateBuiltIn(_engine, "", (_, args) =>
+                        ClrFunction.CreateBuiltIn(_engine, _realm, "", (_, args) =>
                         {
                             if (!alreadyCalled)
                             {

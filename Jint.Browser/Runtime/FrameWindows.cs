@@ -111,7 +111,7 @@ internal static class FrameWindows
     }
 
     private static PageModuleScriptLoader? ModuleLoader(PageRuntime runtime, Document document)
-        => runtime.Modules?.ForDocument(DomDocumentState.BaseUri(document, runtime.Engine.Constraints.Check, runtime.Dom.CancellationToken));
+        => runtime.Modules?.ForDocument(() => DomDocumentState.BaseUri(document, runtime.Engine.Constraints.Check, runtime.Dom.CancellationToken));
 
     /// <summary>
     /// Gives <paramref name="document"/> the window of <paramref name="previous"/>, when that is the <c>about:blank</c> a frame

@@ -10,7 +10,7 @@ internal sealed class AsyncDisposableStackConstructor : Constructor
 
     public AsyncDisposableStackConstructor(Engine engine, Realm realm) : base(engine, realm, _name)
     {
-        PrototypeObject = new AsyncDisposableStackPrototype(engine, realm, this, engine.Intrinsics.Object.PrototypeObject);
+        PrototypeObject = new AsyncDisposableStackPrototype(engine, realm, this, realm.Intrinsics.Object.PrototypeObject);
         _length = new PropertyDescriptor(0, PropertyFlag.Configurable);
         _prototypeDescriptor = new PropertyDescriptor(PrototypeObject, PropertyFlag.AllForbidden);
     }

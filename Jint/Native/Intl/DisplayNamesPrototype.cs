@@ -401,7 +401,7 @@ internal sealed partial class DisplayNamesPrototype : Prototype
     {
         var displayNames = ValidateDisplayNames(thisObject);
 
-        var result = OrdinaryObjectCreate(Engine, Engine.Realm.Intrinsics.Object.PrototypeObject);
+        var result = OrdinaryObjectCreate(Engine, _realm.Intrinsics.Object.PrototypeObject);
 
         result.CreateDataPropertyOrThrow("locale", displayNames.Locale);
         result.CreateDataPropertyOrThrow("style", displayNames.Style);

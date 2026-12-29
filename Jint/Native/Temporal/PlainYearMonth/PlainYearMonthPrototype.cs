@@ -300,7 +300,7 @@ internal sealed partial class PlainYearMonthPrototype : Prototype
         if (TemporalHelpers.CompareIsoDates(ym1.IsoDate, ym2.IsoDate) == 0)
         {
             var zeroDuration = new DurationRecord(0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
-            return _engine.Realm.Intrinsics.TemporalDuration.Construct(zeroDuration);
+            return _realm.Intrinsics.TemporalDuration.Construct(zeroDuration);
         }
 
         // Step 7-10: Convert both PlainYearMonth to PlainDate with calendar day-1.
@@ -378,7 +378,7 @@ internal sealed partial class PlainYearMonthPrototype : Prototype
         }
 
         // Step 22: Return result
-        return _engine.Realm.Intrinsics.TemporalDuration.Construct(result);
+        return _realm.Intrinsics.TemporalDuration.Construct(result);
     }
 
 
