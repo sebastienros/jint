@@ -190,8 +190,8 @@ internal static class EventDispatch
         List<EventPathItem> path,
         ref JsEventTarget? activationTarget)
     {
-        // Step 6.3. targetOverride is the target itself: the legacy target override flag is HTML's and is
-        // never given here.
+        // Step 6.3. targetOverride is the target itself. The legacy target override flag is only for a window, which
+        // has no path: JsEventTarget.DispatchEvent takes the document and does not come here.
         Append(path, target, targetRoot, target, relatedTarget, slotInClosedTree: false);
 
         // Steps 6.4 and 6.5.

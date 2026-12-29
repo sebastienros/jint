@@ -121,7 +121,8 @@ public sealed class WindowEventInterfaceTests
             <script>
                 for (const type of ['load', 'pageshow', 'popstate', 'hashchange', 'beforeunload', 'pagehide', 'unload']) addEventListener(type, e => {
                     const target = e.target === document ? 'document' : e.target === window ? 'window' : 'other';
-                    const rest = e.srcElement === e.target && e.currentTarget === window && e.composedPath().join() === String(window);
+                    const path = e.composedPath();
+                    const rest = e.srcElement === e.target && e.currentTarget === window && path.length === 1 && path[0] === window;
                     top.sessionStorage.setItem('heard', `${top.sessionStorage.getItem('heard') ?? ''}${self === top ? '' : 'frame '}${type}:${target}:${rest}\n`);
                 });
             </script>
@@ -135,6 +136,31 @@ public sealed class WindowEventInterfaceTests
             "frame load:document:true", "frame pageshow:document:true", "load:document:true", "pageshow:document:true",
             "popstate:window:true", "hashchange:window:true",
             "beforeunload:window:true", "pagehide:document:true", "unload:document:true");
+    }
+
+    // Only the event that HTML fires at the window has the document as its target. `this` is the window all the same.
+    [Test]
+    public async Task ALoadOfAnElementAndOneThatAScriptDispatchesKeepTheirTarget([Values(false, true)] bool frame)
+    {
+        const string Markup = """
+            <body onload="hear('body', event, this)"><script>
+                const heard = [];
+                const hear = (listener, e, self) => heard.push([listener, e.target === document ? 'document' : e.target === window ? 'window' : e.target.localName,
+                    self === e.currentTarget, self === (e.target.localName ? e.target : window), e.composedPath()[0] === self].join(' '));
+                addEventListener('load', function (e) { hear('window', e, this); });
+            </script>
+            <img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" onload="hear('img', event, this)">
+            <iframe onload="hear('iframe', event, this)"></iframe>
+            <script src="data:text/javascript,0" onload="hear('script', event, this)"></script>
+            """;
+        await using var fixture = await CreateAsync(frame ? $"<iframe srcdoc=\"{System.Net.WebUtility.HtmlEncode(Markup)}\"></iframe>" : Markup);
+        var window = frame ? "frames[0]" : "window";
+        (await fixture.Page.EvaluateAsync<string>($"{window}.eval('heard.sort().join()')")).Should().Be(
+            "body document true true true,iframe iframe true true true,img img true true true,script script true true true,window document true true true");
+
+        (await fixture.Page.EvaluateAsync<string>($"{window}.eval(`heard.length = 0; dispatchEvent(new Event('load')); heard.sort().join()`)"))
+            .Should().Be("body window true true true,window window true true true");
+        fixture.Page.Errors.Should().BeEmpty();
     }
 
     private static async Task<LoopbackPage> CreateAsync(string markup)

@@ -485,7 +485,7 @@ internal class JsEventTarget : ObjectInstance
     /// <returns>False when the event was canceled, which is what <c>dispatchEvent</c> returns.</returns>
     internal bool DispatchEvent(JsEvent ev, JsEventTarget? targetOverride = null)
     {
-        Debug.Assert(targetOverride is null || IsGlobalScope);
+        Debug.Assert(targetOverride is null || IsGlobalScope && !IsNode && !HasEventPath);
         return IsNode || HasEventPath ? EventDispatch.Dispatch(this, ev) : DispatchFlat(ev, targetOverride ?? this);
     }
 
