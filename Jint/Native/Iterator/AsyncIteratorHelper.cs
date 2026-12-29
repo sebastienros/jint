@@ -11,12 +11,19 @@ namespace Jint.Native.Iterator;
 /// Base class for async iterator helper instances (map, filter, take, drop, flatMap).
 /// https://tc39.es/ecma262/#sec-asynciteratorhelper-objects
 /// </summary>
-internal abstract class AsyncIteratorHelper : ObjectInstance
+/// <remarks>
+/// It is what the reactions of its step settle in the end, because an interruption that ends one of them also ends the helper
+/// (<see cref="IInterruptedWaiter.EndInterrupted"/>).
+/// </remarks>
+internal abstract class AsyncIteratorHelper : ObjectInstance, IInterruptedWaiter
 {
     protected readonly IteratorInstance.ObjectIterator Iterated;
     protected GeneratorState State;
     protected int Counter;
     protected bool Exhausted;
+
+    /// <summary>Of the last <see cref="Next"/> that took a step. A helper takes one at a time.</summary>
+    private PromiseCapability? _step;
 
     /// <summary>
     /// The realm the helper was created in, whose errors its steps raise: they run in promise jobs, with no script on the stack.
@@ -52,10 +59,14 @@ internal abstract class AsyncIteratorHelper : ObjectInstance
         State = GeneratorState.Executing;
 
         var promiseCapability = PromiseConstructor.NewPromiseCapability(_engine, _engine.Realm.Intrinsics.Promise);
+        _step = promiseCapability;
 
+        // After an interruption nobody has the promise, but the helper has ended.
+        var completed = false;
         try
         {
             ExecuteStep(promiseCapability);
+            completed = true;
         }
         catch (Exception ex) when (ThrowCompletion.Is(ex))
         {
@@ -66,10 +77,36 @@ internal abstract class AsyncIteratorHelper : ObjectInstance
                 try { Iterated.Close(CompletionType.Throw); } catch (Exception closeError) when (!Throw.MustPropagateHostException(closeError)) { /* ignore */ }
             }
             promiseCapability.Reject(ThrowCompletion.ValueOf(ex, CreationRealm));
+            completed = true;
+        }
+        finally
+        {
+            if (!completed)
+            {
+                End();
+            }
         }
 
         return promiseCapability.PromiseInstance;
     }
+
+    /// <summary>The helper answers done from now on, and does not close the source.</summary>
+    private void End()
+    {
+        State = GeneratorState.Completed;
+        Exhausted = true;
+    }
+
+    /// <summary>
+    /// Ends the helper as after a throw completion, but the source stays open: its <c>return</c> is script.
+    /// </summary>
+    void IInterruptedWaiter.EndInterrupted(Exception exception)
+    {
+        End();
+        ((IInterruptedWaiter) _step!).EndInterrupted(exception);
+    }
+
+    void IPromiseWaiter.AddWaiting(List<JsPromise> waiting) => _step!.AddWaiting(waiting);
 
     /// <summary>
     /// Called by AsyncIteratorHelperPrototype.return() to close the helper.
@@ -131,7 +168,7 @@ internal abstract class AsyncIteratorHelper : ObjectInstance
     /// </summary>
     protected JsPromise CallIteratorNext()
     {
-        var result = Iterated.CallNextMethod();
+        var result = Iterated.CallNextMethodForAwait();
         return (JsPromise) _engine.Realm.Intrinsics.Promise.PromiseResolve(result);
     }
 
@@ -169,8 +206,7 @@ internal abstract class AsyncIteratorHelper : ObjectInstance
     /// </summary>
     protected void ResolveDone(PromiseCapability promiseCapability)
     {
-        State = GeneratorState.Completed;
-        Exhausted = true;
+        End();
         promiseCapability.Resolve(CreateIteratorResult(Undefined, done: true));
     }
 
@@ -179,8 +215,7 @@ internal abstract class AsyncIteratorHelper : ObjectInstance
     /// </summary>
     protected void RejectWithError(PromiseCapability promiseCapability, JsValue error)
     {
-        State = GeneratorState.Completed;
-        Exhausted = true;
+        End();
         try { Iterated.Close(CompletionType.Throw); } catch (Exception closeError) when (!Throw.MustPropagateHostException(closeError)) { /* ignore */ }
         promiseCapability.Reject(error);
     }
@@ -251,7 +286,7 @@ internal sealed class AsyncMapIterator : AsyncIteratorHelper
                     return Undefined;
                 }, 1, PropertyFlag.Configurable);
 
-                PromiseOperations.PerformPromiseThen(self._engine, mappedPromise, new StepFunctionsContinuation(onMappedFulfilled, onMappedRejected, promiseCapability));
+                PromiseOperations.PerformPromiseThen(self._engine, mappedPromise, new StepFunctionsContinuation(onMappedFulfilled, onMappedRejected, self));
                 return Undefined;
             }
             catch (Exception ex) when (ThrowCompletion.Is(ex))
@@ -267,7 +302,7 @@ internal sealed class AsyncMapIterator : AsyncIteratorHelper
             return Undefined;
         }, 1, PropertyFlag.Configurable);
 
-        PromiseOperations.PerformPromiseThen(_engine, nextPromise, new StepFunctionsContinuation(onFulfilled, onRejected, promiseCapability));
+        PromiseOperations.PerformPromiseThen(_engine, nextPromise, new StepFunctionsContinuation(onFulfilled, onRejected, this));
     }
 }
 
@@ -360,7 +395,7 @@ internal sealed class AsyncFilterIterator : AsyncIteratorHelper
                     return Undefined;
                 }, 1, PropertyFlag.Configurable);
 
-                PromiseOperations.PerformPromiseThen(self._engine, selectedPromise, new StepFunctionsContinuation(onSelectedFulfilled, onSelectedRejected, promiseCapability));
+                PromiseOperations.PerformPromiseThen(self._engine, selectedPromise, new StepFunctionsContinuation(onSelectedFulfilled, onSelectedRejected, self));
                 return Undefined;
             }
             catch (Exception ex) when (ThrowCompletion.Is(ex))
@@ -376,7 +411,7 @@ internal sealed class AsyncFilterIterator : AsyncIteratorHelper
             return Undefined;
         }, 1, PropertyFlag.Configurable);
 
-        PromiseOperations.PerformPromiseThen(_engine, nextPromise, new StepFunctionsContinuation(onFulfilled, onRejected, promiseCapability));
+        PromiseOperations.PerformPromiseThen(_engine, nextPromise, new StepFunctionsContinuation(onFulfilled, onRejected, this));
     }
 }
 
@@ -443,7 +478,7 @@ internal sealed class AsyncTakeIterator : AsyncIteratorHelper
             return Undefined;
         }, 1, PropertyFlag.Configurable);
 
-        PromiseOperations.PerformPromiseThen(_engine, nextPromise, new StepFunctionsContinuation(onFulfilled, onRejected, promiseCapability));
+        PromiseOperations.PerformPromiseThen(_engine, nextPromise, new StepFunctionsContinuation(onFulfilled, onRejected, this));
     }
 }
 
@@ -518,7 +553,7 @@ internal sealed class AsyncDropIterator : AsyncIteratorHelper
             return Undefined;
         }, 1, PropertyFlag.Configurable);
 
-        PromiseOperations.PerformPromiseThen(_engine, nextPromise, new StepFunctionsContinuation(onFulfilled, onRejected, promiseCapability));
+        PromiseOperations.PerformPromiseThen(_engine, nextPromise, new StepFunctionsContinuation(onFulfilled, onRejected, this));
     }
 }
 
@@ -604,7 +639,7 @@ internal sealed class AsyncFlatMapIterator : AsyncIteratorHelper
             // and completes the helper. The inner iterator is not closed, then or by a later return().
             var innerIterator = _innerIterator;
             _innerIterator = null;
-            var innerResult = innerIterator.CallNextMethod();
+            var innerResult = innerIterator.CallNextMethodForAwait();
             _innerIterator = innerIterator;
 
             var innerPromise = (JsPromise) _engine.Realm.Intrinsics.Promise.PromiseResolve(innerResult);
@@ -649,7 +684,7 @@ internal sealed class AsyncFlatMapIterator : AsyncIteratorHelper
                 return Undefined;
             }, 1, PropertyFlag.Configurable);
 
-            PromiseOperations.PerformPromiseThen(_engine, innerPromise, new StepFunctionsContinuation(onInnerFulfilled, onInnerRejected, promiseCapability));
+            PromiseOperations.PerformPromiseThen(_engine, innerPromise, new StepFunctionsContinuation(onInnerFulfilled, onInnerRejected, this));
             return;
         }
 
@@ -753,7 +788,7 @@ internal sealed class AsyncFlatMapIterator : AsyncIteratorHelper
                     return Undefined;
                 }, 1, PropertyFlag.Configurable);
 
-                PromiseOperations.PerformPromiseThen(outerSelf._engine, mappedPromise, new StepFunctionsContinuation(onMappedFulfilled, onMappedRejected, promiseCapability));
+                PromiseOperations.PerformPromiseThen(outerSelf._engine, mappedPromise, new StepFunctionsContinuation(onMappedFulfilled, onMappedRejected, outerSelf));
                 return Undefined;
             }
             catch (Exception ex) when (ThrowCompletion.Is(ex))
@@ -769,6 +804,6 @@ internal sealed class AsyncFlatMapIterator : AsyncIteratorHelper
             return Undefined;
         }, 1, PropertyFlag.Configurable);
 
-        PromiseOperations.PerformPromiseThen(_engine, nextPromise, new StepFunctionsContinuation(onFulfilled, onRejected, promiseCapability));
+        PromiseOperations.PerformPromiseThen(_engine, nextPromise, new StepFunctionsContinuation(onFulfilled, onRejected, this));
     }
 }

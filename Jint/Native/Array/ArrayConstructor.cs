@@ -310,7 +310,7 @@ public sealed partial class ArrayConstructor : Constructor
         try
         {
             // Call(iteratorRecord.[[NextMethod]], iteratorRecord.[[Iterator]])
-            var next = iterator.CallNextMethod();
+            var next = iterator.CallNextMethodForAwait();
 
             // The result should be a promise (or wrap it in one)
             var promiseResolve = _realm.Intrinsics.Promise.PromiseResolve(next);
