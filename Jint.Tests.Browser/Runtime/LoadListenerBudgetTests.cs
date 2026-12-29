@@ -66,11 +66,37 @@ public sealed class LoadListenerBudgetTests
         => FailsAsync($"<!doctype html><script>{Exhaust}</script><body>{body}", $"<!doctype html><script>{Exhaust}</script><body>{WaitingModule}");
 
     // The document left, which alone is no failure of its load. The page still goes where it was sent.
-    [TestCase("<script>location = '/next'; exhaust()</script>")]
-    [TestCase("<script>setTimeout(() => { location = '/next'; exhaust(); }, 50)</script><script src=/slow></script>")]
-    [TestCase("<script>document.addEventListener('readystatechange', exhaust); location = '/next'</script>")]
-    public Task TheMemoryLimitFailsALoadThatStopped(string body)
-        => FailsAsync($"<!doctype html><script>{Exhaust}</script><body>{body}", leaves: true);
+    [Test]
+    public Task TheMemoryLimitInAListenerFailsALoadThatStopped()
+        => FailsAsync($"<!doctype html><script>{Exhaust} document.addEventListener('readystatechange', exhaust); location = '/next'</script>", leaves: true);
+
+    // The script is over, and nothing waits for what the limit dropped. The page needs its document when the next one does not come.
+    [Test, Combinatorial]
+    public async Task TheMemoryLimitInAScriptThatLeavesKeepsTheDocument([Values("/next", "/204")] string target, [Values] bool inATimer)
+    {
+        var leave = $"location = '{target}'; exhaust();";
+        var body = inATimer ? $"<script>setTimeout(() => {{ {leave} }}, 50)</script><script src=/slow></script>" : $"<script>{leave}</script>";
+        await using var fixture = await LoopbackPage.CreateAsync(server =>
+            {
+                server.MapHtml("/", $"<!doctype html><title>first</title><script>{Exhaust}</script><body>{body}")
+                    .MapHtml("/slow", "")
+                    .MapHtml("/next", "<!doctype html><title>next</title>")
+                    .Map("/204", static _ => new LoopbackResponse { Status = 204, Reason = "No Content" });
+                server.ResponseDelay = static request => request.Path == "/slow" ? TimeSpan.FromMilliseconds(500) : TimeSpan.Zero;
+            },
+            configureBrowser: static options => options.MemoryLimit = 32_000_000);
+        var page = fixture.Page;
+
+        var response = await page.NavigateAsync(fixture.Url("/")).WaitAsync(TimeSpan.FromSeconds(30));
+
+        response!.Url.Should().Be(fixture.Url("/"));
+        page.Errors.Should().ContainSingle().Which.Kind.Should().Be(PageErrorKind.BudgetExceeded);
+        var title = target == "/next" ? "next" : "first";
+        (await page.WaitForNetworkIdleAsync(TimeSpan.FromSeconds(30))).Should().BeTrue();
+        (await page.WaitForAsync($"document.title === '{title}' && document.readyState === 'complete'", TimeSpan.FromSeconds(30))).Should().BeTrue();
+        fixture.Server.Received.Should().Contain(request => request.Path == target);
+        page.Url.Should().Be(fixture.Url(target == "/next" ? "/next" : "/"));
+    }
 
     private const string WaitingModule = "<script>const module = document.createElement('script'); module.type = 'module'; "
         + "module.textContent = 'await new Promise(() => {})'; document.body.append(module); setTimeout(exhaust, 50)</script>";

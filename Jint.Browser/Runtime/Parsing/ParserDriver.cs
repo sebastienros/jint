@@ -1184,13 +1184,12 @@ internal sealed partial class ParserDriver : IDisposable
     /// </summary>
     private void FinishStoppedLoad(Action<NavigationPhase>? onPhase, bool recordTiming)
     {
+        // Only a listener of the load fails it with the memory limit: the exception takes the document away. After a script or a timer
+        // over the limit nothing waits any more, and the page keeps its document.
+        _loadFailure?.Throw();
+
         // The document stays until the next one comes, and that can fail: what its scripts ask for from here on loads.
         _runtime.RenewLoads();
-
-        // A load that exceeded the memory limit has failed, whatever else stopped it.
-        _loadFailure?.Throw();
-        _runtime.Budget.ThrowIfCycleEnded();
-
         FlushDeferredResourceEvents();
         InTurn(() => SetReadyState("complete", recordTiming));
         onPhase?.Invoke(NavigationPhase.Stopped);
