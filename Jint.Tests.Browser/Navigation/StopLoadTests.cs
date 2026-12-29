@@ -165,11 +165,20 @@ public sealed class StopLoadTests
         app.Page.Errors.Should().BeEmpty();
     }
 
-    /// <summary>The parser had finished before the stop, so nothing aborted it, and the document can be written anew.</summary>
-    [TestCase("<img src=/held>")]
-    [TestCase("<iframe src=/held></iframe>")]
+    /// <summary>
+    /// The parser had finished before the stop, so nothing aborted it, and the document can be written anew. The parser of this
+    /// browser itself waits for a deferred script and for a frame of the markup.
+    /// </summary>
     [TestCase("<script src=/held type=module></script>")]
-    [TestCase("<script src=/held defer></script>")]
+    [TestCase("""
+        <script>
+          document.addEventListener('DOMContentLoaded', () => {
+            const frame = document.createElement('iframe');
+            frame.src = '/held';
+            document.body.append(frame);
+          });
+        </script>
+        """)]
     public async Task ADocumentThatStoppedAfterItsParseCanBeWritten(string held)
     {
         await using var app = await LeavingPage.CreateAsync(held, "location.href = '/204'");

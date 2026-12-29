@@ -52,6 +52,7 @@ public sealed class LoadTimeoutTests
         var page = fixture.Page;
 
         var loading = page.NavigateAsync(fixture.Url("/"), new NavigationOptions { Timeout = Limit });
+        SpinWait.SpinUntil(() => page.Url == fixture.Url("/"), Ceiling).Should().BeTrue();
         var behind = page.EvaluateAsync<string>("document.title + document.readyState + log");
 
         (await Caught.ExceptionAsync(() => loading.WaitAsync(Ceiling)))

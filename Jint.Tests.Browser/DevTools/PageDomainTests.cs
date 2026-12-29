@@ -121,10 +121,11 @@ public class PageDomainTests
     {
         var gate = new ResponseHold();
         using var server = new LoopbackServer();
-        server.MapHtml("/parsing", """
-            <!doctype html><body><form action="/next" onsubmit="window.submitted = true">
+        // The navigation of the input stops the parse, so what is too much has to come before the script that holds it.
+        server.MapHtml("/parsing", "<!doctype html><body>" + (parseFails ? string.Concat(Enumerable.Repeat("<p>too many</p>", 100)) : "") + """
+            <form action="/next" onsubmit="window.submitted = true">
               <input><button>Go</button></form><script src="/gate.js"></script></body>
-            """ + (parseFails ? string.Concat(Enumerable.Repeat("<p>too many</p>", 100)) : ""));
+            """);
         server.MapHtml("/next", "<!doctype html><body>Next</body>");
         server.Map("/gate.js", _ => LoopbackResponse.Script("").HeldBy(gate, headers: true));
         await using var session = await PageSession.CreateAsync(Options(server), new BrowserOptions { MaxDomNodes = 40 });
