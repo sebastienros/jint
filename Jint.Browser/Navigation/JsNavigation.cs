@@ -259,9 +259,11 @@ internal sealed class JsNavigation : JsEventTarget
             tracker?.Committed.Resolve(operation.Entry);
             operation.Transition?.Committed.Resolve(Undefined);
             List<JsNavigationHistoryEntry>? disposed = null;
+            // A set, because a page that moves often has a long history, and every move compares all of it.
+            var kept = VisibleEntries().ToHashSet();
             foreach (var removed in before)
             {
-                if (IndexOf(removed) < 0 && _entries.TryGetValue(removed, out var wrapper))
+                if (!kept.Contains(removed) && _entries.TryGetValue(removed, out var wrapper))
                     (disposed ??= []).Add(wrapper);
             }
             Dispatch(JsNavigationCurrentEntryChangeEvent.CreateTrusted(Owner.Dom, type, from));

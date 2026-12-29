@@ -73,9 +73,9 @@ public sealed partial class Page
     /// <para>
     /// <b>Except when nothing but the fragment changes.</b> A URL equal to the current one but for its
     /// fragment, and carrying a fragment of its own, is a fragment navigation: the document, the engine and
-    /// everything on them stay, a history entry is added, and <c>hashchange</c> fires. Navigating to the same
-    /// URL <i>without</i> a fragment is a reload, which is HTML's own rule and the difference a router
-    /// depends on.
+    /// everything on them stay, a history entry is added, and <c>popstate</c> and <c>hashchange</c> fire.
+    /// Navigating to the same URL <i>without</i> a fragment is a reload, which is HTML's own rule and the
+    /// difference a router depends on.
     /// </para>
     /// </remarks>
     /// <exception cref="NavigationFailedException">There was no document to show.</exception>
@@ -249,9 +249,15 @@ public sealed partial class Page
         CancellationToken navigationCancellation = default)
     {
         engine ??= _loop.CurrentEngine;
+        var resolved = PageUrl.Resolve(url, _url);
+
+        // https://html.spec.whatwg.org/multipage/browsing-the-web.html#navigate, historyHandling "auto": the URL the document
+        // has already replaces its entry. navigation.navigate() decides this itself, because it can ask for "push".
+        replace |= !navigationEventDispatched && !reload && string.Equals(resolved, _url, StringComparison.Ordinal);
+
         if (!navigationEventDispatched && engine is not null
             && PageRuntime.Find(engine)?.Dom.ExistingNavigation is { } navigation
-            && PageUrl.Resolve(url, _url) is { } resolved
+            && resolved is not null
             && PageUrl.Parse(resolved, _url)?.Scheme != "javascript")
         {
             if (navigation.Handle(resolved, reload ? "reload" : replace || _isInitialAboutBlank ? "replace" : "push",
@@ -300,22 +306,21 @@ public sealed partial class Page
     }
 
     /// <summary>
-    /// A same-document fragment navigation, done <b>on the loop</b> rather than through <see cref="Start"/>.
+    /// A same-document fragment navigation, done <b>at once</b> rather than through <see cref="Start"/>.
     /// </summary>
     /// <remarks>
     /// <para>
-    /// HTML's <i>navigate</i> queues a task and its fragment arm neither fetches, replaces the engine nor can
-    /// fail, so there is nothing for the off-loop half of a navigation to do — and going there anyway is
-    /// observable: a page that clicks an <c>&lt;a href="#x"&gt;</c> and then spins zero-delay timers waiting
-    /// for <c>hashchange</c> waits out the whole chain, because the thread hop and the navigation gate put
-    /// the commit behind every timer already due.
+    /// HTML's <i>navigate</i> runs its fragment arm before it returns: it neither fetches, replaces the engine
+    /// nor can fail, so the script that asked reads the new URL in its next statement and <c>popstate</c> has
+    /// fired by then. Only <c>hashchange</c> is a task, and it has to be one of the engine's own queue: a page
+    /// that clicks an <c>&lt;a href="#x"&gt;</c> and then spins zero-delay timers waiting for it would wait
+    /// out the whole chain behind a thread hop and the navigation gate.
     /// <c>dom/events/Event-dispatch-single-activation-behavior.html</c> is written exactly that way and gives
     /// it two turns.
     /// </para>
     /// <para>
-    /// <b>The one question asked is whose document is moving</b>, and it is answered by the engine: HTML's
-    /// <i>navigate to a fragment</i> is a task on the event loop of the document whose URL it is changing, so
-    /// the request is a same-document move exactly when it came from the document the page is showing.
+    /// <b>The one question asked is whose document is moving</b>, and it is answered by the engine: the
+    /// request is a same-document move exactly when it came from the document the page is showing.
     /// Neither the page's own load having returned nor the navigation gate being free is that question —
     /// <see cref="_load"/> is null for the whole of a document's parse and the gate is held by the very
     /// navigation that produced it, so a script running during its own document's parse was refused the
@@ -323,10 +328,8 @@ public sealed partial class Page
     /// of order with everything queued after it, and the corpus file above never saw the <c>hashchange</c>.
     /// </para>
     /// <para>
-    /// A commit already on its way is ordered by the queue rather than by a refusal: a job posted here runs
-    /// before it if it was posted first, and dies with the engine it was posted to if the commit wins —
-    /// which is a document that went away, exactly as a browser drops a fragment move onto a replaced
-    /// document.
+    /// A <c>hashchange</c> still queued when another document is committed dies with the engine it was posted
+    /// to, as a browser drops the tasks of a document that went away.
     /// </para>
     /// </remarks>
     private bool TryFragmentNavigation(Engine engine, string url, bool replace)
@@ -348,8 +351,13 @@ public sealed partial class Page
             return false;
         }
 
-        var history = replace ? HistoryMode.Replace : HistoryMode.Push;
-        engine.Tasks.Post(() => FragmentNavigate(engine, href, history));
+        if (PageRuntime.Find(engine) is { } runtime)
+        {
+            var previous = _url;
+            CommitFragment(runtime, href, replace ? HistoryMode.Replace : HistoryMode.Push);
+            FireFragmentEvents(runtime, previous, href);
+        }
+
         return true;
     }
 
@@ -485,10 +493,20 @@ public sealed partial class Page
             FirePopState(runtime.Engine, traversalState);
             FireHashChange(runtime, oldUrl, newUrl);
         }
-        else if (!classicHistory && !intercepted && PageUrl.FragmentOf(oldUrl) != PageUrl.FragmentOf(newUrl))
+        else if (!classicHistory && !intercepted)
         {
-            runtime.Engine.Tasks.Post(() => FireHashChange(runtime, oldUrl, newUrl));
+            FireFragmentEvents(runtime, oldUrl, newUrl);
         }
+    }
+
+    /// <summary>
+    /// https://html.spec.whatwg.org/multipage/browsing-the-web.html#update-document-for-history-step-application for a move to
+    /// a fragment: <c>popstate</c> at once, with the state of the new entry, which has none, and a task for <c>hashchange</c>.
+    /// </summary>
+    private static void FireFragmentEvents(PageRuntime runtime, string oldUrl, string newUrl)
+    {
+        FirePopState(runtime.Engine, serializedState: null);
+        runtime.Engine.Tasks.Post(() => FireHashChange(runtime, oldUrl, newUrl));
     }
 
     /// <summary>Starts an observed navigation; its task lets remote requests retain their FIFO order.</summary>
@@ -822,7 +840,15 @@ public sealed partial class Page
                     return false;
                 }
 
-                FragmentNavigate(engine, href, request.History);
+                if (PageRuntime.Find(engine) is { } runtime)
+                {
+                    // Both events in this request, so that a host that waited for the navigation finds them fired.
+                    var previous = _url;
+                    CommitFragment(runtime, href, request.History);
+                    FirePopState(engine, serializedState: null);
+                    FireHashChange(runtime, previous, href);
+                }
+
                 return true;
             }).ConfigureAwait(false);
             if (handled)
@@ -1242,35 +1268,12 @@ public sealed partial class Page
     }
 
     /// <summary>
-    /// A fragment navigation: the same document, a new history entry, and <c>hashchange</c>.
+    /// The commit of https://html.spec.whatwg.org/multipage/browsing-the-web.html#navigate-fragid: the same document and a new
+    /// history entry without a state. The caller fires the events.
     /// </summary>
-    private object? FragmentNavigate(Engine engine, string url, HistoryMode history)
-    {
-        if (PageRuntime.Find(engine) is not { } runtime)
-        {
-            return null;
-        }
-
-        var previous = _url;
-
-        if (history == HistoryMode.Replace)
-        {
-            _history.ReplaceState(url, state: null);
-        }
-        else
-        {
-            _history.PushState(url, state: null);
-        }
-
-        _url = url;
-        runtime.DocumentUrl = url;
-        if (runtime.Document is { } document) Dom.DomDocumentState.SelectNavigationTarget(runtime.Dom, document);
-        SignalNavigation();
-        _observer?.SameDocumentNavigated(url, _loaderId);
-
-        FireHashChange(runtime, previous, url);
-        return null;
-    }
+    private void CommitFragment(PageRuntime runtime, string url, HistoryMode history)
+        => CommitNavigationApi(runtime, url, history == HistoryMode.Replace ? "replace" : "push", traversal: null,
+            classicState: null, navigationState: null);
 
     /// <summary>A traversal that stays in the document: <c>popstate</c>, and <c>hashchange</c> if it moved.</summary>
     private void TraverseSameDocument(PageRuntime runtime, int index)
