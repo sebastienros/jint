@@ -14,7 +14,7 @@ namespace Jint.WebApi.Streams;
 /// then goes on for whoever reads the branches. It ends with its original, or when a chunk was on its way to the branches,
 /// see <see cref="EndWithCycle"/>.
 /// </remarks>
-internal abstract class StreamTee : IStreamLockHolder
+internal abstract class StreamTee : IStreamLockHolder, IPromiseWaiter
 {
     private protected readonly Engine _engine;
     private protected readonly Realm _realm;
@@ -64,7 +64,15 @@ internal abstract class StreamTee : IStreamLockHolder
             {
                 ErrorBranches(error);
             }
-        });
+        }, this);
+    }
+
+    /// <summary>Adds the promises that script has of the branches, which an error in the original reaches.</summary>
+    public void AddWaiting(List<JsPromise> waiting)
+    {
+        _branch1.AddWaiting(waiting);
+        _branch2.AddWaiting(waiting);
+        _cancelCapability.AddWaiting(waiting);
     }
 
     /// <summary>
@@ -99,13 +107,22 @@ internal abstract class StreamTee : IStreamLockHolder
 
     private void ResolveCancelPromiseWithComposite()
     {
-        var compositeReason = new JsArray(_engine, [_reason1, _reason2]);
-        var cancelResult = ReadableStreamOperations.Cancel(_stream, compositeReason);
-
-        // Resolving with a promise makes both branches' cancel() promises adopt the underlying source's
-        // outcome, so a source whose cancel() rejects reports that to whichever branch was cancelled last.
-        _cancelCapability.Resolve(cancelResult);
+        CancelOriginal(new JsArray(_engine, [_reason1, _reason2]));
     }
+
+    /// <summary>
+    /// "Resolve cancelPromise with ! ReadableStreamCancel(stream, <paramref name="reason"/>)". Resolving with a promise makes
+    /// both branches' <c>cancel()</c> promises adopt the underlying source's outcome, so a source whose <c>cancel()</c>
+    /// rejects reports that to whichever branch was cancelled last.
+    /// </summary>
+    private protected void CancelOriginal(JsValue reason)
+        => StreamPromises.Perform(
+            _engine,
+            _realm,
+            (_stream, _cancelCapability, reason),
+            static x => x._cancelCapability.Resolve(ReadableStreamOperations.Cancel(x._stream, x.reason)),
+            onInterrupted: null,
+            _cancelCapability);
 
     /// <summary>
     /// Errors the original and both branches when a chunk was read and the job that would pass it on was dropped: nothing

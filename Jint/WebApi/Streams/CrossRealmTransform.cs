@@ -180,7 +180,7 @@ internal static class CrossRealmTransform
             },
             cancelAlgorithm: reason =>
             {
-                var failure = PackAndPostMessageHandlingError(port, _errorType, reason);
+                var failure = PackAndPostMessageHandlingError(stream, port, _errorType, reason);
                 Disentangle(stream, port);
 
                 return failure is null
@@ -295,7 +295,7 @@ internal static class CrossRealmTransform
                         // A fresh one before the post, so the next chunk waits for the next pull.
                         backpressure = StreamPromises.NewPromise(engine, realm);
 
-                        var failure = PackAndPostMessageHandlingError(port, _chunkType, chunk);
+                        var failure = PackAndPostMessageHandlingError(stream, port, _chunkType, chunk);
                         if (failure is null)
                         {
                             return JsValue.Undefined;
@@ -323,7 +323,7 @@ internal static class CrossRealmTransform
             },
             abortAlgorithm: reason =>
             {
-                var failure = PackAndPostMessageHandlingError(port, _errorType, reason);
+                var failure = PackAndPostMessageHandlingError(stream, port, _errorType, reason);
                 Disentangle(stream, port);
 
                 return failure is null
@@ -361,11 +361,22 @@ internal static class CrossRealmTransform
     /// The value the post threw, or <see langword="null"/> when it did not — the completion record the
     /// standard returns, in the one shape a caller here ever inspects.
     /// </returns>
-    private static JsValue? PackAndPostMessageHandlingError(JsMessagePort port, JsString type, JsValue value)
+    private static JsValue? PackAndPostMessageHandlingError(JsStream stream, JsMessagePort port, JsString type, JsValue value)
     {
         try
         {
-            PackAndPostMessage(port, type, value);
+            // The clone reads properties, and a getter is script. When that is interrupted, nobody disentangles the port.
+            StreamPromises.Perform(
+                stream.Engine,
+                stream.Realm,
+                (stream, port, type, value),
+                static x => PackAndPostMessage(x.port, x.type, x.value),
+                static (x, error) =>
+                {
+                    CrossRealmTransformSendError(x.port, error);
+                    Disentangle(x.stream, x.port);
+                },
+                stream);
             return null;
         }
         catch (Exception e) when (ThrowCompletion.Is(e))
