@@ -110,7 +110,8 @@ public sealed class NavigationWithoutDocumentTests
             case "tap":
                 return await page.TapAsync("#link");
             case "key":
-                await page.FocusAsync("#link");
+                // Enter in the only field of the form submits it.
+                await page.FocusAsync("input");
                 return await page.PressAsync("Enter");
             default:
                 var box = (await page.BoundingBoxAsync("#link"))!.Value;

@@ -108,6 +108,7 @@ public sealed class FrameLoadOrderTests
     [TestCase("", "while (true) {}", "")]
     [TestCase("<script>onload = () => { while (true) {} }</script>", "", "load inner,")]
     [TestCase("<script>addEventListener('DOMContentLoaded', () => { while (true) {} })</script>", "", "load inner,")]
+    [TestCase("<script>document.onreadystatechange = () => { while (document.readyState === 'interactive') {} }</script>", "", "load inner,")]
     [TestCase("<script>document.onreadystatechange = () => { while (document.readyState === 'complete') {} }</script>", "", "load inner,")]
     [TestCase("<script>onpageshow = () => { while (true) {} }</script>", "", "load inner,")]
     public async Task ALimitInAListenerOfAFrameDoesNotEndTheLoad(string inner, string listener, string expected)

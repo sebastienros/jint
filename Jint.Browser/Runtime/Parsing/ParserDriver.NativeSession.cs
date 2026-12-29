@@ -253,8 +253,12 @@ internal sealed partial class ParserDriver
         {
             session.AppendInput(markup, isFinal: true);
             Drive(parse, null);
-            if (IsFrameDocument(document)) SetFrameReadyState(FrameWindows.DocumentRealm(_runtime, document), "interactive");
-            else SetReadyState("interactive");
+            // Before the deferred scripts, so a limit in a listener ends that event here already, and they still run.
+            InTurn(() =>
+            {
+                if (IsFrameDocument(document)) SetFrameReadyState(FrameWindows.DocumentRealm(_runtime, document), "interactive");
+                else SetReadyState("interactive");
+            });
             foreach (var entry in parse.Deferred)
             {
                 _runtime.Engine.Constraints.Check();
