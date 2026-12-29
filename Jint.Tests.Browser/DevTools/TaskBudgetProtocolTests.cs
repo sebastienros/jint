@@ -17,8 +17,8 @@ namespace Jint.Tests.Browser.DevTools;
 /// command awaiting a promise whose reaction the budget discarded was never answered at all.
 /// </para>
 /// <para>
-/// The budget is short so the suite is quick; what is asserted is the shape of the answer and the sentence in
-/// it, never how long the stop took.
+/// The budget is one of work, so a slow computer stops nothing else; what is asserted is the shape of the answer
+/// and the sentence in it, never how long the stop took.
 /// </para>
 /// </remarks>
 public class TaskBudgetProtocolTests
@@ -28,7 +28,7 @@ public class TaskBudgetProtocolTests
     [Test]
     public async Task AnEvaluationOverTheBudgetIsAThrownErrorNamingIt()
     {
-        await using var session = await PageSession.CreateAsync(options: new BrowserOptions { MaxTaskDuration = Budget });
+        await using var session = await PageSession.CreateAsync(options: new BrowserOptions().LimitTasksByWork(Budget));
         var attachment = await session.OpenPageAsync();
 
         var result = await session.ResultAsync("Runtime.evaluate", """{"expression":"while (true) { }","returnByValue":true}""", attachment);
@@ -43,7 +43,7 @@ public class TaskBudgetProtocolTests
     [Test]
     public async Task ACallOverTheBudgetIsAThrownErrorNamingIt()
     {
-        await using var session = await PageSession.CreateAsync(options: new BrowserOptions { MaxTaskDuration = Budget });
+        await using var session = await PageSession.CreateAsync(options: new BrowserOptions().LimitTasksByWork(Budget));
         var attachment = await session.OpenPageAsync();
 
         var result = await session.ResultAsync(
@@ -61,7 +61,7 @@ public class TaskBudgetProtocolTests
     [Test]
     public async Task APromiseWhoseReactionTheBudgetStoppedIsAnsweredRatherThanLeftWaiting()
     {
-        await using var session = await PageSession.CreateAsync(options: new BrowserOptions { MaxTaskDuration = Budget });
+        await using var session = await PageSession.CreateAsync(options: new BrowserOptions().LimitTasksByWork(Budget));
         var attachment = await session.OpenPageAsync();
 
         var reply = session.SendAsync(
@@ -145,7 +145,7 @@ public class TaskBudgetProtocolTests
     [Test]
     public async Task TheContextSurvivesTheStopAndThePageStaysDrivable()
     {
-        await using var session = await PageSession.CreateAsync(options: new BrowserOptions { MaxTaskDuration = Budget });
+        await using var session = await PageSession.CreateAsync(options: new BrowserOptions().LimitTasksByWork(Budget));
         var page = await session.NewPageAsync();
         var target = await session.TargetForAsync(page);
         var attachment = await session.AttachAsync(target);

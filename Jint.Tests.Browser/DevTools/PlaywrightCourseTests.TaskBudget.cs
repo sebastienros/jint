@@ -17,7 +17,7 @@ public partial class PlaywrightCourseTests
     [Test]
     public async Task PlaywrightIsToldWhichBudgetStoppedAnEvaluation()
     {
-        await using var lane = await ClientLane.OpenAsync(options: new BrowserOptions { MaxTaskDuration = TimeSpan.FromMilliseconds(200) });
+        await using var lane = await ClientLane.OpenAsync(options: new BrowserOptions().LimitTasksByWork(TimeSpan.FromMilliseconds(200)));
         var page = await lane.Context.NewPageAsync();
 
         var failure = await Caught.ExceptionAsync(() => page.EvaluateAsync<string>("() => { for (;;) { } }"));

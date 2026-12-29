@@ -838,7 +838,7 @@ public class PageDomainTests
         // mailbox, so it runs inside the bracket rather than beside it.
         await using var session = await PageSession.CreateAsync(
             Options(server),
-            new BrowserOptions { MaxTaskDuration = TimeSpan.FromMilliseconds(250) });
+            new BrowserOptions().LimitTasksByWork());
 
         var page = await session.NewPageAsync();
         var target = await session.TargetForAsync(page);

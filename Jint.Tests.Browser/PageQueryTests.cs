@@ -284,7 +284,7 @@ public sealed class PageQueryTests
     [Test]
     public async Task ArgumentAwaitUsesCurrentParserOptionsAndThePageExecutionBudget()
     {
-        var options = new BrowserOptions { MaxTaskDuration = TimeSpan.FromMilliseconds(100) }.ConfigureEngine(engine =>
+        var options = new BrowserOptions().LimitTasksByWork().ConfigureEngine(engine =>
         {
             engine.Strict = true;
             engine.Parsing.MaxSourceLength = 500;
@@ -360,7 +360,7 @@ public sealed class PageQueryTests
     [Test]
     public async Task WaitTimeoutDoesNotSwallowTheExecutionBudget()
     {
-        await using var browser = new NativeBrowser(new BrowserOptions { MaxTaskDuration = TimeSpan.FromMilliseconds(100) });
+        await using var browser = new NativeBrowser(new BrowserOptions().LimitTasksByWork());
         var page = await browser.NewPageAsync();
         var wait = () => page.WaitForAsync("arg=>{while(true){}}", 1, Patience);
         await wait.Should().ThrowAsync<TimeoutException>();

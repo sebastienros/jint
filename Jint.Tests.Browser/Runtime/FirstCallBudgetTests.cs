@@ -1,7 +1,7 @@
 #nullable enable
-using System.Diagnostics;
 using Jint.Browser;
 using Jint.Browser.Runtime;
+using Jint.Constraints;
 using Jint.Runtime;
 using Jint.Tests.Browser.Navigation;
 
@@ -22,10 +22,10 @@ public sealed class FirstCallBudgetTests
         [Values("time", "memory")] string limit,
         [Values] bool untrusted)
     {
-        // No ConfigureEngine: it makes the engine with the page.
+        // No ConfigureEngine, and so no clock of the test: it makes the engine with the page. exhaust() ends the time of the turn.
         await using var fixture = await LoopbackPage.CreateAsync(server => server.MapHtml("/", Document), configureBrowser: options =>
         {
-            if (limit == "time") options.MaxTaskDuration = TimeSpan.FromSeconds(1);
+            if (limit == "time") options.MaxTaskDuration = Ceiling;
             else options.MemoryLimit = 32_000_000;
             if (!untrusted) return;
 
@@ -74,6 +74,7 @@ public sealed class FirstCallBudgetTests
         }
     }
 
+    // The time is real here: the document of a popup loads before the test can reach its page.
     [TestCase("time", "for (const start = performance.now(); performance.now() - start < 4000;) { }")]
     [TestCase("memory", "const all = []; for (let i = 0; i < 2000000; i++) all.push({ i });")]
     public async Task TheFirstDocumentOfAPopupHasTheLimits(string limit, string exhaust)
@@ -104,13 +105,13 @@ public sealed class FirstCallBudgetTests
         public void DocumentCreated(PageRuntime runtime, string loaderId) => runtime.Engine.SetValue("exhaust", () =>
         {
             if (limit == "memory") GC.KeepAlive(new byte[64_000_000]);
-            var started = Stopwatch.GetTimestamp();
-            do
+            // Outside of a turn nothing limits the time, and starting it here would hide that.
+            else if (runtime.Budget.Turn != 0)
             {
-                Thread.Sleep(10);
-                runtime.Engine.Constraints.Check();
+                runtime.Engine.Constraints.Find<OperationDeadlineConstraint>()!.Begin(TimeSpan.FromTicks(1));
+                Thread.Sleep(1);
             }
-            while (limit == "time" && Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(4));
+            runtime.Engine.Constraints.Check();
         });
     }
 }

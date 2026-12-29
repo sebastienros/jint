@@ -18,7 +18,7 @@ public sealed class LoadListenerBudgetTests
     [TestCase("addEventListener('pageshow', () => { while (true) {} })")]
     public async Task ALimitInAListenerDoesNotEndTheLoad(string listener)
     {
-        await using var fixture = await LoadedAsync(listener, options => options.MaxTaskDuration = TimeSpan.FromMilliseconds(100));
+        await using var fixture = await LoadedAsync(listener, static options => options.LimitTasksByWork());
 
         (await fixture.Page.EvaluateAsync<string>("heard.join()")).Should().Be("interactive,DOMContentLoaded,complete,load,pageshow");
         fixture.Page.Errors.Should().ContainSingle().Which.Kind.Should().Be(PageErrorKind.BudgetExceeded);
