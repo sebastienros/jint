@@ -1076,8 +1076,9 @@ internal sealed partial class ParserDriver : IDisposable
     /// </para>
     /// <para>
     /// <b>Only a frame that has a document fires.</b> One whose fetch failed has the unreadable document
-    /// <see cref="LoadFrame"/> gives it, and one with no <c>src</c> has <c>about:blank</c>; one over
-    /// <see cref="BrowserOptions.MaxFrameDocuments"/> has none and hears nothing, because nothing was attempted.
+    /// <see cref="LoadFrame"/> gives it, and one with no <c>src</c>, or with one that no frame loads, has
+    /// <c>about:blank</c>; one over <see cref="BrowserOptions.MaxFrameDocuments"/> has none and hears nothing,
+    /// because nothing was attempted.
     /// </para>
     /// <para>
     /// <see cref="FireAt"/> dispatches completion through Jint's event system.

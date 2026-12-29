@@ -824,7 +824,10 @@ internal sealed partial class ParserDriver
         if (!PageUrl.IsFetchScheme(url))
         {
             Report(PageErrorKind.ReportedError, "'" + url + "' is not a URL a frame can load.", url);
-            return;
+            if (DomBrowsingContext.OfFrame(frame) is not null) return;
+            // A new frame has about:blank from its insertion on, whatever its URL is, and nothing takes the place of it here.
+            // https://html.spec.whatwg.org/multipage/document-sequences.html#create-a-new-child-navigable
+            url = "about:blank";
         }
         var ceiling = _runtime.Options.MaxFrameDocuments;
         if (ceiling <= 0 || _frameDocuments >= ceiling)
