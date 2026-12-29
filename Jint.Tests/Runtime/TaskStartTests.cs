@@ -16,6 +16,8 @@ public sealed class TaskStartTests
             return true;
         }
         public void EndTask() => Depth--;
+        public TimeSpan DrainAllowance => TimeSpan.MaxValue;
+        public void ChargeDrain(TimeSpan elapsed) { }
     }
 
     [Test]

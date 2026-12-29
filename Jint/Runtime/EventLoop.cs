@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -156,6 +157,12 @@ internal interface IEventLoopTaskBudget
 {
     bool BeginTask(bool isTask);
     void EndTask();
+
+    /// <summary>How long the tasks at the end of a host's call may go on now, all of them together, in real time.</summary>
+    TimeSpan DrainAllowance { get; }
+
+    /// <summary>Takes the time of one such series off what is left for the call.</summary>
+    void ChargeDrain(TimeSpan elapsed);
 }
 
 internal sealed record EventLoop
@@ -780,6 +787,26 @@ internal sealed record EventLoop
         }
         _taskCleanup?.Invoke();
 
+        if (singleTask || _taskBudget is not { } budget)
+        {
+            RunTaskSeries(engine, singleTask, allowTaskDrain, interruptionsBefore, started: 0, TimeSpan.MaxValue);
+            return;
+        }
+
+        // Each task has a budget of its own, so none of them ends a chain in which every task queues the next one.
+        var started = Stopwatch.GetTimestamp();
+        try
+        {
+            RunTaskSeries(engine, singleTask, allowTaskDrain, interruptionsBefore, started, budget.DrainAllowance);
+        }
+        finally
+        {
+            budget.ChargeDrain(Stopwatch.GetElapsedTime(started));
+        }
+    }
+
+    private void RunTaskSeries(Engine engine, bool singleTask, bool allowTaskDrain, int interruptionsBefore, long started, TimeSpan allowance)
+    {
         while (true)
         {
             // https://html.spec.whatwg.org/multipage/webappapis.html#event-loop-processing-model
@@ -817,7 +844,7 @@ internal sealed record EventLoop
                     _taskBudget?.EndTask();
                 }
 
-                if (singleTask)
+                if (singleTask || HasUsedUpAllowance())
                 {
                     return;
                 }
@@ -841,11 +868,15 @@ internal sealed record EventLoop
                 _taskBudget?.EndTask();
             }
 
-            if (singleTask)
+            if (singleTask || HasUsedUpAllowance())
             {
                 return;
             }
         }
+
+        // After a task and not before the first one: a wait for a promise drains again and again until the task that settles it
+        // has run. What is left stays queued in its order, for the pump of the host.
+        bool HasUsedUpAllowance() => allowance != TimeSpan.MaxValue && Stopwatch.GetElapsedTime(started) >= allowance;
     }
 
     /// <summary>

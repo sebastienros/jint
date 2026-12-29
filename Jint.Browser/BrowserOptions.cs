@@ -36,6 +36,7 @@ public sealed class BrowserOptions
     internal const long DefaultMaxTotalStorageBytes = 100 * 1024 * 1024;
     private TimeSpan _subresourceTimeout = TimeSpan.FromSeconds(30);
     private int _maxRedirects = 20;
+    internal static readonly TimeSpan DefaultMaxTaskDuration = TimeSpan.FromSeconds(5);
     private TimeSpan? _maxTaskDuration;
     private long? _memoryLimit;
     private int _maxActiveTimers = 1000;
@@ -239,6 +240,11 @@ public sealed class BrowserOptions
     /// allowance, even when they run in the same pump.
     /// </para>
     /// <para>
+    /// The tasks that are due when the script of a <see cref="Page"/> call ends run before the call returns. All of them
+    /// together get this time once more, or the default when there is no bound. The call then returns its value, and the page
+    /// runs the rest afterwards, so a page that queues tasks without end delays a call and does not hang it.
+    /// </para>
+    /// <para>
     /// A <see cref="Page"/> call that exhausts its budget fails with <see cref="TimeoutException"/>.
     /// A pumped task or inline script records <see cref="PageErrorKind.BudgetExceeded"/> in
     /// <see cref="Page.Errors"/>; a protocol evaluation answers a thrown error naming this budget, and any other
@@ -252,7 +258,7 @@ public sealed class BrowserOptions
     /// </remarks>
     public TimeSpan MaxTaskDuration
     {
-        get => _maxTaskDuration ?? TimeSpan.FromSeconds(5);
+        get => _maxTaskDuration ?? DefaultMaxTaskDuration;
         set => _maxTaskDuration = value;
     }
 

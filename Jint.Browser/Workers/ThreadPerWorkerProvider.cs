@@ -2,6 +2,7 @@ using System.Net.Http;
 using Acornima.Ast;
 using Jint.Browser.Dom;
 using Jint.Browser.Runtime;
+using Jint.Browser.Runtime.Parsing;
 using Jint.Constraints;
 using Jint.Native;
 using Jint.Runtime;
@@ -205,6 +206,7 @@ internal sealed class ThreadPerWorkerProvider : WorkerProvider, IClassicWorkerPr
             options.WebApi.Fetch.Referrer = sharedUrl ?? documentUrl;
             options.WebApi.Fetch.Origin = baseUrl.GetLeftPart(UriPartial.Authority);
 
+            options.Host.Factory = static _ => new ImportMetaHost();
             options.Modules.ModuleLoader = new PageModuleLoader(
                 _network,
                 requests,

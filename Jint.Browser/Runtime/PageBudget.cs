@@ -58,6 +58,11 @@ internal sealed class PageBudget : IEventLoopTaskBudget
     private readonly long _memoryLimit;
     private int _depth;
 
+    // What the tasks at the end of the entries of the open turn have taken of it, in real time: a clock of the host can stand
+    // still, and a page whose tasks never end would then never give its thread back.
+    private readonly TimeSpan _drainLimit;
+    private TimeSpan _drained;
+
     // Every turn is numbered, a nested one too, so a stop names the turn it ended rather than the outermost
     // one around it: a parser network wait pumps whole tasks as nested turns of the navigation's request.
     private long _serial;
@@ -77,6 +82,7 @@ internal sealed class PageBudget : IEventLoopTaskBudget
         _memory = memory;
         _turn = turn;
         _memoryLimit = memoryLimit;
+        _drainLimit = turn > TimeSpan.Zero && turn != TimeSpan.MaxValue ? turn : BrowserOptions.DefaultMaxTaskDuration;
     }
 
     /// <summary>The budget bracketing every turn of <paramref name="engine"/>.</summary>
@@ -112,6 +118,11 @@ internal sealed class PageBudget : IEventLoopTaskBudget
     }
 
     void IEventLoopTaskBudget.EndTask() => EndTurn();
+
+    // A turn can enter the engine several times, also from inside its own script, and all of its entries share one allowance.
+    TimeSpan IEventLoopTaskBudget.DrainAllowance => _depth == 0 ? _drainLimit : _drainLimit - _drained;
+
+    void IEventLoopTaskBudget.ChargeDrain(TimeSpan elapsed) => _drained += elapsed;
 
     /// <summary>Gets the number of the innermost turn open now, or zero outside every turn.</summary>
     /// <remarks>
@@ -207,6 +218,7 @@ internal sealed class PageBudget : IEventLoopTaskBudget
 
         if (depth == 1)
         {
+            _drained = TimeSpan.Zero;
             _memory?.Begin();
         }
 
