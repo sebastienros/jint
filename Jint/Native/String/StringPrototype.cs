@@ -893,6 +893,7 @@ internal sealed partial class StringPrototype : StringInstance
     /// Determines if the character at the given position is in a Final_Sigma context.
     /// Final_Sigma: C is preceded by a sequence consisting of a cased letter and then zero or more Case_Ignorable characters,
     /// and C is NOT followed by a sequence consisting of zero or more Case_Ignorable characters and then a cased letter.
+    /// A character with both properties, such as U+0345, is skipped as Case_Ignorable and is not the cased letter.
     /// https://unicode.org/reports/tr21/tr21-5.html#Context
     /// </summary>
     private static bool IsFinalSigmaContext(string s, int index)
@@ -915,13 +916,9 @@ internal sealed partial class StringPrototype : StringInstance
                 step = 1;
             }
 
-            if (JintUnicode.IsCased(cp))
-            {
-                foundCasedBefore = true;
-                break;
-            }
             if (!JintUnicode.IsCaseIgnorable(cp))
             {
+                foundCasedBefore = JintUnicode.IsCased(cp);
                 break;
             }
             i -= step;
@@ -949,13 +946,9 @@ internal sealed partial class StringPrototype : StringInstance
                 step = 1;
             }
 
-            if (JintUnicode.IsCased(cp))
-            {
-                return false; // Found cased letter after, so NOT Final_Sigma
-            }
             if (!JintUnicode.IsCaseIgnorable(cp))
             {
-                break;
+                return !JintUnicode.IsCased(cp); // a cased letter after it, so NOT Final_Sigma
             }
             j += step;
         }

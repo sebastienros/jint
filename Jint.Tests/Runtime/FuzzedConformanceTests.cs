@@ -39,9 +39,11 @@ public class FuzzedConformanceTests
     [InlineData("\u00BA\u03A3", "\u00BA\u03C2")]
     [InlineData("\u24B6\u03A3", "\u24D0\u03C2")] // Other_Uppercase, category So
     [InlineData("\u2160\u03A3", "\u2170\u03C2")] // Other_Uppercase, category Nl
-    [InlineData("\u02B0\u03A3", "\u02B0\u03C2")] // both Cased and Case_Ignorable
+    [InlineData("\u02B0\u03A3", "\u02B0\u03C3")] // both Cased and Case_Ignorable: skipped, so nothing cased precedes
+    [InlineData("A\u02B0\u03A3", "a\u02B0\u03C2")]
+    [InlineData("A\u03A3\u02B0B", "a\u03C3\u02B0b")]
     [InlineData("A\u03A3\u00AA", "a\u03C3\u00AA")] // a cased character follows
-    [InlineData("A\u03A3\u02B0", "a\u03C3\u02B0")]
+    [InlineData("A\u03A3\u02B0", "a\u03C2\u02B0")]
     [InlineData("A.\u03A3", "a.\u03C2")]
     [InlineData("1\u03A3", "1\u03C3")]
     [InlineData("\u05D0\u03A3", "\u05D0\u03C3")] // category Lo without the property
