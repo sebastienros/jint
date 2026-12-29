@@ -72,11 +72,8 @@ internal static class TransferableStreams
 
         CrossRealmTransform.SetUpWritable(writable, port1);
 
-        // Steps 7-8. Nothing observes the pipe's promise — the stream is gone from this realm's point of view
-        // — so it is marked handled rather than left to the rejection tracker.
-        var promise = ReadableStreamPipe.PipeTo(
-            value, writable, preventClose: false, preventAbort: false, preventCancel: false, signal: null);
-        StreamPromises.MarkHandled(promise);
+        // Steps 7-8.
+        ReadableStreamPipe.PipeForTransfer(value, writable);
 
         // StructuredSerializeWithTransfer step 5's last act, done here so it covers the nested case too.
         value.Detached = true;
@@ -114,9 +111,7 @@ internal static class TransferableStreams
 
         CrossRealmTransform.SetUpReadable(readable, port1);
 
-        var promise = ReadableStreamPipe.PipeTo(
-            readable, value, preventClose: false, preventAbort: false, preventCancel: false, signal: null);
-        StreamPromises.MarkHandled(promise);
+        ReadableStreamPipe.PipeForTransfer(readable, value);
 
         value.Detached = true;
 

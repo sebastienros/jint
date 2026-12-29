@@ -48,13 +48,10 @@ internal static class ReadableByteStreamControllerOperations
         }
 
         controller.Pulling = true;
-        var wait = controller.Stream.BeginWait();
 
-        var pullPromise = controller.PullAlgorithm!();
-
-        controller.Stream.EndWaitUpon(
-            wait,
-            pullPromise,
+        controller.Stream.WaitUpon(
+            controller,
+            static controller => controller.PullAlgorithm!(),
             _ =>
             {
                 controller.Pulling = false;
@@ -359,7 +356,7 @@ internal static class ReadableByteStreamControllerOperations
     private static void FillReadRequestFromQueue(JsReadableByteStreamController controller, ReadRequest readRequest)
     {
         var entry = controller.Queue.Dequeue();
-        HandleQueueDrain(controller);
+        HandleQueueDrain(controller, readRequest);
 
         var view = StreamBufferOperations.ConstructUint8Array(controller.Realm, entry.Buffer, entry.ByteOffset, entry.ByteLength);
         readRequest.ChunkSteps(view);
@@ -410,7 +407,7 @@ internal static class ReadableByteStreamControllerOperations
     /// <summary>
     /// https://streams.spec.whatwg.org/#readable-byte-stream-controller-handle-queue-drain
     /// </summary>
-    private static void HandleQueueDrain(JsReadableByteStreamController controller)
+    private static void HandleQueueDrain(JsReadableByteStreamController controller, StreamReadRequest request)
     {
         if (controller.Queue.TotalSize == 0 && controller.CloseRequested)
         {
@@ -419,7 +416,7 @@ internal static class ReadableByteStreamControllerOperations
         }
         else
         {
-            CallPullIfNeeded(controller);
+            controller.CallPullIfNeeded(request);
         }
     }
 
@@ -548,7 +545,7 @@ internal static class ReadableByteStreamControllerOperations
             if (FillPullIntoDescriptorFromQueue(controller, pullIntoDescriptor))
             {
                 var filledView = ConvertPullIntoDescriptor(realm, pullIntoDescriptor);
-                HandleQueueDrain(controller);
+                HandleQueueDrain(controller, readIntoRequest);
                 readIntoRequest.ChunkSteps(filledView);
                 return;
             }
@@ -887,9 +884,14 @@ internal static class ReadableByteStreamControllerOperations
         controller.Queue.Reset();
 
         // Reachable only while the stream is readable, so the algorithm has not been cleared yet.
-        var result = controller.CancelAlgorithm!(reason);
-        ClearAlgorithms(controller);
-        return result;
+        try
+        {
+            return controller.CancelAlgorithm!(reason);
+        }
+        finally
+        {
+            ClearAlgorithms(controller);
+        }
     }
 
     [DoesNotReturn]

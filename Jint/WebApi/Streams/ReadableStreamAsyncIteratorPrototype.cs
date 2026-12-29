@@ -234,9 +234,14 @@ internal sealed partial class ReadableStreamAsyncIteratorPrototype : Prototype
         {
             // Leaving the loop cancels the stream, and the promise the loop awaits is the cancel's — so a
             // source whose cancel() rejects makes `for await…of` throw on its way out.
-            var result = ReadableStreamOperations.ReaderGenericCancel(reader, value);
-            ReleaseLock(reader);
-            return result;
+            try
+            {
+                return ReadableStreamOperations.ReaderGenericCancel(reader, value);
+            }
+            finally
+            {
+                ReleaseLock(reader);
+            }
         }
 
         ReleaseLock(reader);
@@ -280,6 +285,8 @@ internal sealed partial class ReadableStreamAsyncIteratorPrototype : Prototype
             ReleaseLock(_reader);
             _capability.Reject(error);
         }
+
+        public override void AddWaiting(List<JsPromise> waiting) => _capability.AddWaiting(waiting);
     }
 }
 #endif

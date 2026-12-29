@@ -36,15 +36,12 @@ internal static class ReadableStreamDefaultControllerOperations
         }
 
         controller.Pulling = true;
-        var wait = controller.Stream.BeginWait();
 
         // The algorithm is cleared only once the stream is closed or errored, and both of those make
         // ShouldCallPull answer false, so it is still present here.
-        var pullPromise = controller.PullAlgorithm!();
-
-        controller.Stream.EndWaitUpon(
-            wait,
-            pullPromise,
+        controller.Stream.WaitUpon(
+            controller,
+            static controller => controller.PullAlgorithm!(),
             _ =>
             {
                 controller.Pulling = false;
@@ -144,7 +141,13 @@ internal static class ReadableStreamDefaultControllerOperations
             double chunkSize;
             try
             {
-                chunkSize = controller.StrategySizeAlgorithm!(chunk);
+                chunkSize = StreamPromises.Perform(
+                    controller.Engine,
+                    controller.Realm,
+                    (controller, chunk),
+                    static x => x.controller.StrategySizeAlgorithm!(x.chunk),
+                    static (x, error) => Error(x.controller, error),
+                    stream);
             }
             catch (Exception e) when (ThrowCompletion.Is(e))
             {
@@ -226,7 +229,7 @@ internal static class ReadableStreamDefaultControllerOperations
             }
             else
             {
-                CallPullIfNeeded(controller);
+                controller.CallPullIfNeeded(readRequest);
             }
 
             // The chunk steps run last, after the close or the pull: a consumer that reads the final chunk
@@ -247,9 +250,14 @@ internal static class ReadableStreamDefaultControllerOperations
         controller.Queue.Reset();
 
         // Reachable only while the stream is readable, so the algorithm has not been cleared yet.
-        var result = controller.CancelAlgorithm!(reason);
-        ClearAlgorithms(controller);
-        return result;
+        try
+        {
+            return controller.CancelAlgorithm!(reason);
+        }
+        finally
+        {
+            ClearAlgorithms(controller);
+        }
     }
 }
 #endif

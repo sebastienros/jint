@@ -212,7 +212,13 @@ internal static class WritableStreamDefaultControllerOperations
 
         try
         {
-            return sizeAlgorithm(chunk);
+            return StreamPromises.Perform(
+                controller.Engine,
+                controller.Realm,
+                (controller, sizeAlgorithm, chunk),
+                static x => x.sizeAlgorithm(x.chunk),
+                static (x, error) => ErrorIfNeeded(x.controller, error),
+                controller.Stream);
         }
         catch (Exception e) when (ThrowCompletion.Is(e))
         {
@@ -235,16 +241,22 @@ internal static class WritableStreamDefaultControllerOperations
         var stream = controller.Stream;
 
         WritableStreamOperations.MarkCloseRequestInFlight(stream);
-        var wait = stream.BeginWait();
         controller.Queue.Dequeue();
 
-        // Reachable only while the algorithms are present: they are cleared right after this call.
-        var sinkClosePromise = controller.CloseAlgorithm!();
-        ClearAlgorithms(controller);
-
-        stream.EndWaitUpon(
-            wait,
-            sinkClosePromise,
+        stream.WaitUpon(
+            controller,
+            static controller =>
+            {
+                // Reachable only while the algorithms are present: they are cleared right after this call.
+                try
+                {
+                    return controller.CloseAlgorithm!();
+                }
+                finally
+                {
+                    ClearAlgorithms(controller);
+                }
+            },
             _ => WritableStreamOperations.FinishInFlightClose(stream),
             reason => WritableStreamOperations.FinishInFlightCloseWithError(stream, reason));
     }
@@ -257,13 +269,10 @@ internal static class WritableStreamDefaultControllerOperations
         var stream = controller.Stream;
 
         WritableStreamOperations.MarkFirstWriteRequestInFlight(stream);
-        var wait = stream.BeginWait();
 
-        var sinkWritePromise = controller.WriteAlgorithm!(chunk);
-
-        stream.EndWaitUpon(
-            wait,
-            sinkWritePromise,
+        stream.WaitUpon(
+            (controller, chunk),
+            static x => x.controller.WriteAlgorithm!(x.chunk),
             _ =>
             {
                 WritableStreamOperations.FinishInFlightWrite(stream);
@@ -323,9 +332,14 @@ internal static class WritableStreamDefaultControllerOperations
     /// </summary>
     internal static JsPromise AbortSteps(JsWritableStreamDefaultController controller, JsValue reason)
     {
-        var result = controller.AbortAlgorithm!(reason);
-        ClearAlgorithms(controller);
-        return result;
+        try
+        {
+            return controller.AbortAlgorithm!(reason);
+        }
+        finally
+        {
+            ClearAlgorithms(controller);
+        }
     }
 
     /// <summary>

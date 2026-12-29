@@ -45,6 +45,26 @@ internal abstract class JsReadableStreamController : ObjectInstance
     internal abstract void PullSteps(ReadRequest readRequest);
 
     /// <summary>
+    /// ReadableStreamDefaultControllerCallPullIfNeeded or ReadableByteStreamControllerCallPullIfNeeded, see
+    /// https://streams.spec.whatwg.org/#readable-stream-default-controller-call-pull-if-needed and
+    /// https://streams.spec.whatwg.org/#readable-byte-stream-controller-call-pull-if-needed.
+    /// </summary>
+    internal abstract void CallPullIfNeeded();
+
+    /// <summary>
+    /// <see cref="CallPullIfNeeded()"/> for a read whose chunk has left the queue already. It gets no chunk when an
+    /// interruption ends the pull, so it gets the error.
+    /// </summary>
+    internal void CallPullIfNeeded(StreamReadRequest request)
+        => StreamPromises.Perform(
+            Engine,
+            Realm,
+            (controller: this, request),
+            static x => x.controller.CallPullIfNeeded(),
+            static (x, error) => x.request.ErrorSteps(error),
+            request);
+
+    /// <summary>
     /// https://streams.spec.whatwg.org/#rs-controller-private-cancel
     /// </summary>
     internal abstract JsPromise CancelSteps(JsValue reason);
