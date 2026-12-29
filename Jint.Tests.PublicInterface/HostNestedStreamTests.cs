@@ -18,8 +18,11 @@ namespace Jint.Tests.PublicInterface;
 /// </remarks>
 public class HostNestedStreamTests
 {
-    /// <summary>Twice the reserve: the tests take time with the square of the depth that fits.</summary>
-    private const int StackSize = 256 * 1024;
+    /// <summary>
+    /// What the streams can use. Little, and the same on every thread, because the tests take time with the square of the depth
+    /// that fits.
+    /// </summary>
+    private const int StackLeft = 96 * 1024;
 
     private const string Tee = "const [x, y] = inner.tee(); outer = x;";
     private const string TeeCancelled = "const [x, y] = inner.tee(); y.cancel().catch(() => { }); outer = x;";
@@ -54,7 +57,7 @@ public class HostNestedStreamTests
     [Test]
     public void NestedStreamsEndInARangeError([ValueSource(nameof(_chains))] Chain chain)
     {
-        DedicatedThread.Run(() =>
+        DedicatedThread.RunWithStackLeft(StackLeft, () =>
         {
             var engine = CreateEngine();
 
@@ -103,7 +106,7 @@ public class HostNestedStreamTests
             engine.Evaluate("String(thrown)").AsString().Should().Be("undefined", "a method that answers a promise rejects it");
             engine.Evaluate("String(error)").AsString().Should().Be("RangeError: Maximum call stack size exceeded");
             engine.Evaluate("6 * 7").AsNumber().Should().Be(42);
-        }, maxStackSize: StackSize);
+        });
     }
 
     /// <summary>
@@ -113,7 +116,7 @@ public class HostNestedStreamTests
     [Test]
     public void ACloseReachesTheOutermostOfNestedStreams([Values(Tee, Clone)] string wrap)
     {
-        DedicatedThread.Run(() =>
+        DedicatedThread.RunWithStackLeft(StackLeft, () =>
         {
             var engine = CreateEngine();
 
@@ -161,7 +164,7 @@ public class HostNestedStreamTests
             }
 
             engine.Evaluate("6 * 7").AsNumber().Should().Be(42);
-        }, maxStackSize: StackSize);
+        });
     }
 
     /// <summary>At a depth that the stack holds, the branches close with their original and not a job later.</summary>
