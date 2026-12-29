@@ -167,6 +167,7 @@ internal static class SanitizerBuiltins
             Foreign(Namespaces.MathMl, name, "");
         }
 
+        Foreign(Namespaces.MathMl, "a", "href hreflang type");
         Foreign(Namespaces.MathMl, "mo", "fence form largeop lspace maxsize minsize movablelimits rspace separator stretchy symmetric");
         Foreign(Namespaces.MathMl, "mover", "accent");
         Foreign(Namespaces.MathMl, "mpadded", "depth height lspace voffset width");

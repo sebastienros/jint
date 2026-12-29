@@ -213,6 +213,23 @@ public sealed class SanitizerApiTests
         fixture.Text("sc.textContent").Should().Be("");
     }
 
+    // HTML checks href on every MathML element, with and without the XLink namespace, so its list of navigating URL attributes
+    // does not name the MathML a.
+    [TestCase("href='/x' hreflang='en' type='t' title='u'", "undefined", "href=\"/x\" hreflang=\"en\" type=\"t\" title=\"u\"")]
+    [TestCase("href='javascript:x()' type='t'", "undefined", "type=\"t\"")]
+    [TestCase("href=' java&#10;script:x()' type='t'", "undefined", "type=\"t\"")]
+    [TestCase("href='javascript:x()' type='t'", "{ sanitizer: {} }", "type=\"t\"")]
+    [TestCase("xlink:href='javascript:x()' type='t'", "{ sanitizer: {} }", "type=\"t\"")]
+    public void SetHtmlKeepsAMathMlLinkWithoutAJavascriptUrl(string attributes, string options, string expected)
+    {
+        using var fixture = DomTestFixture.Create("<main></main>");
+        fixture.Execute($$"""
+            var m = document.querySelector('main');
+            m.setHTML("<math><a {{attributes}}><mi>b</mi></a></math>", {{options}});
+            """);
+        fixture.Text("m.innerHTML").Should().Be($"<math><a {expected}><mi>b</mi></a></math>");
+    }
+
     // Jint runs none of these. A browser that shows the sanitized markup does.
     [TestCase("onanimationstart")]
     [TestCase("ongotpointercapture")]
