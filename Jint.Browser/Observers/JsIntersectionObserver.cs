@@ -4,6 +4,7 @@ using Jint.Browser.Dom;
 using Jint.Browser.Runtime;
 using Jint.Native;
 using Jint.Native.Object;
+using Jint.Native.Promise;
 using Jint.Runtime;
 
 namespace Jint.Browser.Observers;
@@ -358,6 +359,7 @@ internal sealed class JsIntersectionObserver : ObjectInstance
         {
             var iterator = value.GetIterator(realm, method: method);
 
+            Exception? interruption = null;
             try
             {
                 while (iterator.TryIteratorStepValue(out var item))
@@ -365,11 +367,15 @@ internal sealed class JsIntersectionObserver : ObjectInstance
                     thresholds.Add(Threshold(realm, item));
                 }
             }
+            catch (Exception e) when (Interruption.Note(e, out interruption))
+            {
+                throw;
+            }
             finally
             {
                 // A threshold whose conversion threw closes the iterator; a step that threw left the record done
                 // (sebastienros/jint#4431).
-                iterator.CloseIfNotDone(CompletionType.Throw);
+                iterator.CloseIfNotDone(CompletionType.Throw, interruption);
             }
         }
         else

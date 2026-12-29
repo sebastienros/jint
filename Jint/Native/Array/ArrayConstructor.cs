@@ -105,6 +105,7 @@ public sealed partial class ArrayConstructor : Constructor
         // The list grows with what the source yields, so the limit is checked as it grows and the iterator is closed
         // when it is passed, rather than after the source has been drained (sebastienros/jint#4520).
         var maxLength = _engine.Options.Constraints.MaxArraySize;
+        Exception? interruption = null;
         try
         {
             long index = -1;
@@ -127,6 +128,10 @@ public sealed partial class ArrayConstructor : Constructor
 
             return ConstructFromBuilder(ref builder);
         }
+        catch (Exception e) when (Interruption.Note(e, out interruption))
+        {
+            throw;
+        }
         finally
         {
             builder.Dispose();
@@ -134,7 +139,7 @@ public sealed partial class ArrayConstructor : Constructor
 
             // Only the mapper is the caller's own abrupt completion; a failure inside the step
             // has set the record's [[Done]] and must propagate unclosed (IteratorStepValue).
-            iterator.CloseIfNotDone(CompletionType.Throw);
+            iterator.CloseIfNotDone(CompletionType.Throw, interruption);
         }
     }
 

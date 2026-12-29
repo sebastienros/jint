@@ -2,6 +2,7 @@
 using Jint.Native;
 using Jint.Native.Function;
 using Jint.Native.Object;
+using Jint.Native.Promise;
 using Jint.Native.Symbol;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
@@ -223,6 +224,7 @@ internal sealed partial class WebSocketConstructor : Constructor
         }
 
         var iterator = protocols.GetIterator(_realm, method: iteratorMethod);
+        Exception? interruption = null;
         try
         {
             while (iterator.TryIteratorStepValue(out var value))
@@ -230,9 +232,13 @@ internal sealed partial class WebSocketConstructor : Constructor
                 result.Add(TypeConverter.ToString(value));
             }
         }
+        catch (Exception e) when (Interruption.Note(e, out interruption))
+        {
+            throw;
+        }
         finally
         {
-            iterator.CloseIfNotDone(CompletionType.Throw);
+            iterator.CloseIfNotDone(CompletionType.Throw, interruption);
         }
 
         return result;

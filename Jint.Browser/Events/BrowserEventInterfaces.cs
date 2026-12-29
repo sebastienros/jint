@@ -3,6 +3,7 @@ using Jint.Native.Object;
 using Jint.Runtime;
 using Jint.WebApi.Events;
 using Jint.Browser.Navigation;
+using Jint.Native.Promise;
 using Jint.WebApi.Abort;
 using Jint.WebApi.Files;
 
@@ -1165,6 +1166,7 @@ internal static class BrowserEventInterfaces
         var principal = realm.OwningRealm;
         var iterator = Dom.DomConvert.SequenceIterator(principal, value, "Failed to construct 'FontFaceSetLoadEvent'", "fontfaces", "FontFaceSetLoadEventInit");
         var faces = new List<JsValue>();
+        Exception? interruption = null;
         try
         {
             while (iterator.TryIteratorStepValue(out var item))
@@ -1178,9 +1180,13 @@ internal static class BrowserEventInterfaces
                 faces.Add(item);
             }
         }
+        catch (Exception e) when (Interruption.Note(e, out interruption))
+        {
+            throw;
+        }
         finally
         {
-            iterator.CloseIfNotDone(CompletionType.Throw);
+            iterator.CloseIfNotDone(CompletionType.Throw, interruption);
         }
 
         return [.. faces];

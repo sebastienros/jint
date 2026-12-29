@@ -1,6 +1,7 @@
 #if NET8_0_OR_GREATER
 using Jint.Native;
 using Jint.Native.Array;
+using Jint.Native.Promise;
 using Jint.Runtime;
 
 namespace Jint.WebApi.Crypto;
@@ -63,6 +64,7 @@ internal static class KeyUsages
         var usages = KeyUsage.None;
         var iterator = value.GetIterator(context.Realm);
 
+        Exception? interruption = null;
         try
         {
             while (iterator.TryIteratorStepValue(out var element))
@@ -77,9 +79,13 @@ internal static class KeyUsages
                 usages |= usage;
             }
         }
+        catch (Exception e) when (Interruption.Note(e, out interruption))
+        {
+            throw;
+        }
         finally
         {
-            iterator.CloseIfNotDone(CompletionType.Throw);
+            iterator.CloseIfNotDone(CompletionType.Throw, interruption);
         }
 
         return usages;

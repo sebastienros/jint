@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using Jint.Native;
 using Jint.Native.Iterator;
 using Jint.Native.Object;
+using Jint.Native.Promise;
 using Jint.Runtime;
 
 namespace Jint.WebApi;
@@ -39,6 +40,7 @@ internal static class WebIdlPairSequence
         string notASequence)
     {
         var pairs = new List<WebIdlPair>();
+        Exception? interruption = null;
         try
         {
             while (outer.TryIteratorStepValue(out var element))
@@ -46,9 +48,13 @@ internal static class WebIdlPairSequence
                 pairs.Add(ConvertPair(realm, element, convert, notASequence));
             }
         }
+        catch (Exception e) when (Interruption.Note(e, out interruption))
+        {
+            throw;
+        }
         finally
         {
-            outer.CloseIfNotDone(CompletionType.Throw);
+            outer.CloseIfNotDone(CompletionType.Throw, interruption);
         }
 
         return pairs;
@@ -71,6 +77,7 @@ internal static class WebIdlPairSequence
         string? name = null;
         string? value = null;
         var size = 0;
+        Exception? interruption = null;
         try
         {
             while (inner.TryIteratorStepValue(out var item))
@@ -91,9 +98,13 @@ internal static class WebIdlPairSequence
                 }
             }
         }
+        catch (Exception e) when (Interruption.Note(e, out interruption))
+        {
+            throw;
+        }
         finally
         {
-            inner.CloseIfNotDone(CompletionType.Throw);
+            inner.CloseIfNotDone(CompletionType.Throw, interruption);
         }
 
         return new WebIdlPair(name, value, size);

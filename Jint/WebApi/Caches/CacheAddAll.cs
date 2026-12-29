@@ -105,6 +105,7 @@ internal static class CacheAddAll
         var infos = new List<JsValue>();
         var iterator = requests.GetIterator(realm);
 
+        Exception? interruption = null;
         try
         {
             while (iterator.TryIteratorStepValue(out var value))
@@ -112,9 +113,13 @@ internal static class CacheAddAll
                 infos.Add(CacheOperations.ResolveRequestInfo(value, optional: false)!);
             }
         }
+        catch (Exception e) when (Interruption.Note(e, out interruption))
+        {
+            throw;
+        }
         finally
         {
-            iterator.CloseIfNotDone(CompletionType.Throw);
+            iterator.CloseIfNotDone(CompletionType.Throw, interruption);
         }
 
         return infos;

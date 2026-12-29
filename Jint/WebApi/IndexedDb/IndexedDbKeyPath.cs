@@ -5,6 +5,7 @@ using System.Text;
 using Jint.Native;
 using Jint.Native.Array;
 using Jint.Native.Object;
+using Jint.Native.Promise;
 using Jint.Native.Symbol;
 using Jint.Native.TypedArray;
 using Jint.Runtime;
@@ -27,6 +28,7 @@ internal sealed class IndexedDbKeyPath(string[] paths, bool sequence)
         if (iteratorMethod is not null)
         {
             var iterator = value.GetIterator(realm, method: iteratorMethod);
+            Exception? interruption = null;
             try
             {
                 while (iterator.TryIteratorStepValue(out var item))
@@ -35,10 +37,14 @@ internal sealed class IndexedDbKeyPath(string[] paths, bool sequence)
                     paths.Add(TypeConverter.ToString(item));
                 }
             }
+            catch (Exception e) when (Interruption.Note(e, out interruption))
+            {
+                throw;
+            }
             finally
             {
                 // A step that threw left the record done, and closes nothing (sebastienros/jint#4431).
-                iterator.CloseIfNotDone(CompletionType.Throw);
+                iterator.CloseIfNotDone(CompletionType.Throw, interruption);
             }
         }
         else

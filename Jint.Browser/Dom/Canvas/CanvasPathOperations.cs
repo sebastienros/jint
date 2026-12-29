@@ -1,6 +1,7 @@
 using Jint.Browser.Geometry;
 using Jint.Native;
 using Jint.Native.Object;
+using Jint.Native.Promise;
 using Jint.Native.Symbol;
 using Jint.Runtime;
 
@@ -56,6 +57,7 @@ internal static class CanvasPathOperations
         if (value is ObjectInstance obj && obj.GetMethod(GlobalSymbolRegistry.Iterator) is { } iteratorMethod)
         {
             var iterator = value.GetIterator(owner.Realm, method: iteratorMethod);
+            Exception? interruption = null;
             try
             {
                 while (iterator.TryIteratorStepValue(out var entry))
@@ -64,11 +66,15 @@ internal static class CanvasPathOperations
                     radii.Add(Radius(owner, entry));
                 }
             }
+            catch (Exception e) when (Interruption.Note(e, out interruption))
+            {
+                throw;
+            }
             finally
             {
                 // A failed conversion closes the iterator. A step that threw left the record done, so
                 // CloseIfNotDone closes nothing then (sebastienros/jint#4431).
-                iterator.CloseIfNotDone(Jint.Runtime.CompletionType.Throw);
+                iterator.CloseIfNotDone(Jint.Runtime.CompletionType.Throw, interruption);
             }
         }
         else radii.Add(value.IsUndefined() ? (0, 0) : Radius(owner, value));

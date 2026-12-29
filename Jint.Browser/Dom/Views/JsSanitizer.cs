@@ -4,6 +4,7 @@ using Jint.HtmlParser.Sanitization;
 using Jint.Native;
 using Jint.Native.Array;
 using Jint.Native.Object;
+using Jint.Native.Promise;
 using Jint.Runtime;
 
 namespace Jint.Browser.Dom.Views;
@@ -341,6 +342,7 @@ internal static class SanitizerConversion
 
         var iterator = value.GetIterator(realm);
         var list = new List<T>();
+        Exception? interruption = null;
         try
         {
             while (iterator.TryIteratorStepValue(out var item))
@@ -348,9 +350,13 @@ internal static class SanitizerConversion
                 list.Add(convert(realm, item));
             }
         }
+        catch (Exception e) when (Interruption.Note(e, out interruption))
+        {
+            throw;
+        }
         finally
         {
-            iterator.CloseIfNotDone(CompletionType.Throw);
+            iterator.CloseIfNotDone(CompletionType.Throw, interruption);
         }
 
         return list;

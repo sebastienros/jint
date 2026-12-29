@@ -1,6 +1,7 @@
 using Jint.Browser.Runtime;
 using Jint.Native;
 using Jint.Native.Object;
+using Jint.Native.Promise;
 using Jint.Runtime;
 using Jint.WebApi.Events;
 using Jint.WebApi.StructuredClone;
@@ -289,6 +290,7 @@ internal sealed class JsNotification : JsEventTarget
         {
             var iterator = value.GetIterator(realm, method: iteratorMethod);
             var pattern = new List<uint>();
+            Exception? interruption = null;
             try
             {
                 while (iterator.TryIteratorStepValue(out var item))
@@ -296,11 +298,15 @@ internal sealed class JsNotification : JsEventTarget
                     pattern.Add(TypeConverter.ToUint32(item));
                 }
             }
+            catch (Exception e) when (Interruption.Note(e, out interruption))
+            {
+                throw;
+            }
             finally
             {
                 // An entry whose conversion threw closes the iterator; a step that threw left the record done
                 // (sebastienros/jint#4431).
-                iterator.CloseIfNotDone(CompletionType.Throw);
+                iterator.CloseIfNotDone(CompletionType.Throw, interruption);
             }
 
             return [.. pattern];
@@ -323,6 +329,7 @@ internal sealed class JsNotification : JsEventTarget
         var iterator = Dom.DomConvert.SequenceIterator(realm, value, ConstructFailure, "actions", "NotificationOptions");
         var count = 0;
 
+        Exception? interruption = null;
         try
         {
             while (iterator.TryIteratorStepValue(out var item))
@@ -331,9 +338,13 @@ internal sealed class JsNotification : JsEventTarget
                 count++;
             }
         }
+        catch (Exception e) when (Interruption.Note(e, out interruption))
+        {
+            throw;
+        }
         finally
         {
-            iterator.CloseIfNotDone(CompletionType.Throw);
+            iterator.CloseIfNotDone(CompletionType.Throw, interruption);
         }
 
         return count;

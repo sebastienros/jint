@@ -2,6 +2,7 @@ using Jint.Browser.Dom;
 using Jint.HtmlParser.Css.Values;
 using Jint.Native;
 using Jint.Native.Object;
+using Jint.Native.Promise;
 using Jint.Runtime;
 
 namespace Jint.Browser.Geometry;
@@ -164,6 +165,7 @@ internal static class GeometryConversion
         {
             var iterator = value.GetIterator(owning, method: iteratorMethod);
             var values = new List<double>(16);
+            Exception? interruption = null;
             try
             {
                 while (iterator.TryIteratorStepValue(out var item))
@@ -171,11 +173,15 @@ internal static class GeometryConversion
                     values.Add(TypeConverter.ToNumber(item));
                 }
             }
+            catch (Exception e) when (Interruption.Note(e, out interruption))
+            {
+                throw;
+            }
             finally
             {
                 // An element whose conversion threw closes the iterator; a step that threw left the record done
                 // (sebastienros/jint#4431).
-                iterator.CloseIfNotDone(CompletionType.Throw);
+                iterator.CloseIfNotDone(CompletionType.Throw, interruption);
             }
 
             return FromSequence(owning, values, "Failed to construct '" + interfaceName + "'");

@@ -3,6 +3,7 @@ using Jint.Browser.Dom;
 using Jint.Browser.Runtime;
 using Jint.Native;
 using Jint.Native.Object;
+using Jint.Native.Promise;
 using Jint.Runtime;
 
 namespace Jint.Browser.Observers;
@@ -226,6 +227,7 @@ internal sealed class JsMutationObserver : ObjectInstance, IDisposable
             "MutationObserverInit");
         var names = new List<string>();
 
+        Exception? interruption = null;
         try
         {
             while (iterator.TryIteratorStepValue(out var item))
@@ -233,11 +235,15 @@ internal sealed class JsMutationObserver : ObjectInstance, IDisposable
                 names.Add(TypeConverter.ToString(item));
             }
         }
+        catch (Exception e) when (Interruption.Note(e, out interruption))
+        {
+            throw;
+        }
         finally
         {
             // A name whose conversion threw closes the iterator; a step that threw left the record done
             // (sebastienros/jint#4431).
-            iterator.CloseIfNotDone(CompletionType.Throw);
+            iterator.CloseIfNotDone(CompletionType.Throw, interruption);
         }
 
         return [.. names];

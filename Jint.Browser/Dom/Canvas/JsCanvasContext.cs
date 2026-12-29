@@ -3,6 +3,7 @@ using Jint.HtmlParser;
 using Jint.Native;
 using Jint.Native.Array;
 using Jint.Native.Object;
+using Jint.Native.Promise;
 using Jint.Runtime;
 
 namespace Jint.Browser.Dom.Canvas;
@@ -184,6 +185,7 @@ internal sealed class JsCanvasContext : ObjectInstance
         if (!args[0].IsObject()) Throw.TypeError(Owner.Realm, "Line dash segments must be a sequence.");
         var iterator = args[0].GetIterator(Owner.Realm);
         var values = new List<double>();
+        Exception? interruption = null;
         try
         {
             while (iterator.TryIteratorStepValue(out var value))
@@ -192,11 +194,15 @@ internal sealed class JsCanvasContext : ObjectInstance
                 values.Add(TypeConverter.ToNumber(value));
             }
         }
+        catch (Exception e) when (Interruption.Note(e, out interruption))
+        {
+            throw;
+        }
         finally
         {
             // A failed conversion closes the iterator. A step that threw left the record done, so
             // CloseIfNotDone closes nothing then (sebastienros/jint#4431).
-            iterator.CloseIfNotDone(CompletionType.Throw);
+            iterator.CloseIfNotDone(CompletionType.Throw, interruption);
         }
         foreach (var value in values)
             if (!double.IsFinite(value) || value < 0) return;

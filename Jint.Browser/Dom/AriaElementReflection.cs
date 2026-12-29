@@ -1,6 +1,7 @@
 using Jint.HtmlParser;
 using Jint.Native;
 using Jint.Native.Object;
+using Jint.Native.Promise;
 using Jint.Runtime;
 
 namespace Jint.Browser.Dom;
@@ -253,6 +254,7 @@ internal static class AriaElementReflection
             var references = new List<WeakReference<Element>>();
             var iterator = DomConvert.SequenceIterator(realm.OwningRealm, value, _setFailure);
 
+            Exception? interruption = null;
             try
             {
                 while (iterator.TryIteratorStepValue(out var item))
@@ -268,9 +270,13 @@ internal static class AriaElementReflection
                     references.Add(new WeakReference<Element>(element));
                 }
             }
+            catch (Exception e) when (Interruption.Note(e, out interruption))
+            {
+                throw;
+            }
             finally
             {
-                iterator.CloseIfNotDone(CompletionType.Throw);
+                iterator.CloseIfNotDone(CompletionType.Throw, interruption);
             }
 
             return [.. references];

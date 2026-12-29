@@ -1,5 +1,6 @@
 using Jint.Native;
 using Jint.Native.Object;
+using Jint.Native.Promise;
 using Jint.Runtime;
 using Jint.WebApi.Events;
 
@@ -408,6 +409,7 @@ internal static class EventInitReader
         var iterator = Dom.DomConvert.SequenceIterator(principal, value, "Failed to construct 'TouchEvent'", name.ToString(), "TouchEventInit");
         var touches = new List<JsTouch>();
 
+        Exception? interruption = null;
         try
         {
             while (iterator.TryIteratorStepValue(out var item))
@@ -421,9 +423,13 @@ internal static class EventInitReader
                 touches.Add(touch);
             }
         }
+        catch (Exception e) when (Interruption.Note(e, out interruption))
+        {
+            throw;
+        }
         finally
         {
-            iterator.CloseIfNotDone(CompletionType.Throw);
+            iterator.CloseIfNotDone(CompletionType.Throw, interruption);
         }
 
         return realm.NewTouchList([.. touches]);

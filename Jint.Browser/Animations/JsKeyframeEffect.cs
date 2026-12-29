@@ -5,6 +5,7 @@ using Jint.HtmlParser;
 using Jint.HtmlParser.Css.Values.Properties;
 using Jint.Native;
 using Jint.Native.Object;
+using Jint.Native.Promise;
 using Jint.Native.Symbol;
 using Jint.Runtime;
 using Jint.WebApi.DomException;
@@ -169,6 +170,7 @@ internal sealed class JsKeyframeEffect : JsAnimationEffect
             if (method is not null)
             {
                 var iterator = input.GetIterator(Owner.Realm, method: method);
+                Exception? interruption = null;
                 try
                 {
                     while (iterator.TryIteratorStepValue(out var next))
@@ -193,11 +195,15 @@ internal sealed class JsKeyframeEffect : JsAnimationEffect
                         frames.Add(frame);
                     }
                 }
+                catch (Exception e) when (Interruption.Note(e, out interruption))
+                {
+                    throw;
+                }
                 finally
                 {
                     // A keyframe whose conversion threw closes the iterator, as a WebIDL sequence's element does; a step
                     // that threw left the record done (sebastienros/jint#4431).
-                    iterator.CloseIfNotDone(CompletionType.Throw);
+                    iterator.CloseIfNotDone(CompletionType.Throw, interruption);
                 }
             }
             else

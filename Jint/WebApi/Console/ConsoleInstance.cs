@@ -5,6 +5,7 @@ using System.Text;
 using Jint.Native;
 using Jint.Native.Error;
 using Jint.Native.Object;
+using Jint.Native.Promise;
 using Jint.Runtime;
 using Jint.Runtime.CallStack;
 using Jint.Runtime.Descriptors;
@@ -600,6 +601,7 @@ internal sealed partial class ConsoleInstance : BuiltinShapeObject
         var result = new List<string>();
         var iterator = properties.GetIterator(_realm);
 
+        Exception? interruption = null;
         try
         {
             while (iterator.TryIteratorStepValue(out var value))
@@ -607,9 +609,13 @@ internal sealed partial class ConsoleInstance : BuiltinShapeObject
                 result.Add(TypeConverter.ToString(value));
             }
         }
+        catch (Exception e) when (Interruption.Note(e, out interruption))
+        {
+            throw;
+        }
         finally
         {
-            iterator.CloseIfNotDone(CompletionType.Throw);
+            iterator.CloseIfNotDone(CompletionType.Throw, interruption);
         }
 
         return result;

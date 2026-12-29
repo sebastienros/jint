@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using Jint.Extensions;
 using Jint.Native;
 using Jint.Native.Object;
+using Jint.Native.Promise;
 using Jint.Runtime;
 
 namespace Jint.WebApi.Crypto;
@@ -258,6 +259,7 @@ internal sealed class JsonWebKeyData
         var result = new List<string>();
         var iterator = value.GetIterator(context.Realm);
 
+        Exception? interruption = null;
         try
         {
             while (iterator.TryIteratorStepValue(out var element))
@@ -265,9 +267,13 @@ internal sealed class JsonWebKeyData
                 result.Add(TypeConverter.ToString(element));
             }
         }
+        catch (Exception e) when (Interruption.Note(e, out interruption))
+        {
+            throw;
+        }
         finally
         {
-            iterator.CloseIfNotDone(CompletionType.Throw);
+            iterator.CloseIfNotDone(CompletionType.Throw, interruption);
         }
 
         return result;

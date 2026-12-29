@@ -186,6 +186,12 @@ public class HostReplacedInterruptionTests
             const g = (function* () { const [x = (yield 1, act(), 5)] = values; return x; })();
             try { g.next(); record(JSON.stringify(g.next())); } catch (e) { record('thrown ' + e); }
             """),
+
+        // The host gets the exception of its function in return(), also when another one was on its way before.
+        new("for-of that an error closes", "record(outcomeOf(() => { for (const x of failing) { act(); throw new Error('of the body'); } }));"),
+        new("for-of that an error of its head closes", "record(outcomeOf(() => { for (const { y = actAndThrow() } of failing); }));"),
+        new("array pattern that an error closes", "record(outcomeOf(() => { const [x = actAndThrow()] = failing; }));"),
+        new("built-in that an error closes", "record(outcomeOf(() => Array.from(failing, actAndThrow)));"),
     ];
 
     /// <summary>How the clean-up of the host function fails, in a way that script can catch.</summary>
@@ -244,9 +250,28 @@ public class HostReplacedInterruptionTests
         engine.SetValue("later", new Func<Task>(static () => Task.Delay(30)));
         engine.SetValue("waitFor", new Action<JsValue>(static promise => promise.UnwrapIfPromise()));
         engine.SetValue("numbers", new ActsWhenDisposed(() => engine.Invoke("act")));
+        engine.SetValue("fails", new Action(static () => throw new InvalidOperationException("of return")));
+        engine.SetValue("outcomeOf", new Func<JsValue, string>(function =>
+        {
+            try
+            {
+                engine.Call(function);
+                return "no exception";
+            }
+            catch (Exception e)
+            {
+                return e.GetType().Name + ": " + e.Message;
+            }
+        }));
         engine.Execute($$"""
             state.passes = {{(interrupted ? "false" : "true")}};
             function act() { {{(scriptCatches ? "try { cleansUp(stop); } catch { }" : "cleansUp(stop);")}} }
+            function actAndThrow() { act(); throw new Error('of the script'); }
+            const failing = {
+                [Symbol.iterator]() { return this; },
+                next() { return { done: false, value: {} }; },
+                return() { fails(); },
+            };
             function acts() {
                 return Object.defineProperty(Promise.resolve(5), 'constructor', { get() { act(); return Promise; } });
             }

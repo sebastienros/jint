@@ -1,6 +1,7 @@
 #if NET8_0_OR_GREATER
 using Jint.Native;
 using Jint.Native.Object;
+using Jint.Native.Promise;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
 using Jint.WebApi.DomException;
@@ -160,6 +161,7 @@ internal sealed partial class AbortSignalConstructor : Constructor
         var result = new List<JsAbortSignal>();
         var iterator = signals.GetIterator(_realm);
 
+        Exception? interruption = null;
         try
         {
             while (iterator.TryIteratorStepValue(out var value))
@@ -173,9 +175,13 @@ internal sealed partial class AbortSignalConstructor : Constructor
                 result.Add(signal);
             }
         }
+        catch (Exception e) when (Interruption.Note(e, out interruption))
+        {
+            throw;
+        }
         finally
         {
-            iterator.CloseIfNotDone(CompletionType.Throw);
+            iterator.CloseIfNotDone(CompletionType.Throw, interruption);
         }
 
         return result;
