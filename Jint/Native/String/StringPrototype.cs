@@ -915,12 +915,12 @@ internal sealed partial class StringPrototype : StringInstance
                 step = 1;
             }
 
-            if (IsCased(cp))
+            if (JintUnicode.IsCased(cp))
             {
                 foundCasedBefore = true;
                 break;
             }
-            if (!IsCaseIgnorable(cp))
+            if (!JintUnicode.IsCaseIgnorable(cp))
             {
                 break;
             }
@@ -949,11 +949,11 @@ internal sealed partial class StringPrototype : StringInstance
                 step = 1;
             }
 
-            if (IsCased(cp))
+            if (JintUnicode.IsCased(cp))
             {
                 return false; // Found cased letter after, so NOT Final_Sigma
             }
-            if (!IsCaseIgnorable(cp))
+            if (!JintUnicode.IsCaseIgnorable(cp))
             {
                 break;
             }
@@ -961,58 +961,6 @@ internal sealed partial class StringPrototype : StringInstance
         }
 
         return true;
-    }
-
-    /// <summary>
-    /// Checks if a character is "cased" (has uppercase or lowercase property).
-    /// A character is cased if it has the Lowercase or Uppercase property, or has General_Category=Titlecase_Letter.
-    /// </summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool IsCased(int cp)
-    {
-        // Cased = Lowercase OR Uppercase OR General_Category=Lt
-        if (cp <= 0xFFFF)
-        {
-            var c = (char) cp;
-            return char.IsLetter(c) && (char.IsLower(c) || char.IsUpper(c) || CharUnicodeInfo.GetUnicodeCategory(c) == UnicodeCategory.TitlecaseLetter);
-        }
-
-        var category = CharUnicodeInfo.GetUnicodeCategory(cp);
-        return category is UnicodeCategory.LowercaseLetter
-            or UnicodeCategory.UppercaseLetter
-            or UnicodeCategory.TitlecaseLetter;
-    }
-
-    /// <summary>
-    /// Checks if a character is Case_Ignorable.
-    /// Case_Ignorable characters include: Mn (Nonspacing_Mark), Me (Enclosing_Mark), Cf (Format),
-    /// Lm (Modifier_Letter), Sk (Modifier_Symbol), and characters with Word_Break property MidLetter, MidNumLet, or Single_Quote.
-    /// </summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool IsCaseIgnorable(int cp)
-    {
-        var category = CharUnicodeInfo.GetUnicodeCategory(cp);
-        return category == UnicodeCategory.NonSpacingMark ||      // Mn
-               category == UnicodeCategory.EnclosingMark ||       // Me
-               category == UnicodeCategory.Format ||              // Cf (includes U+180E Mongolian Vowel Separator)
-               category == UnicodeCategory.ModifierLetter ||      // Lm
-               category == UnicodeCategory.ModifierSymbol ||      // Sk
-               cp == 0x0027 ||                                    // APOSTROPHE (Word_Break=Single_Quote)
-               cp == 0x002E ||                                    // FULL STOP (Word_Break=MidNumLet)
-               cp == 0x003A ||                                    // COLON (Word_Break=MidLetter)
-               cp == 0x00B7 ||                                    // MIDDLE DOT (Word_Break=MidLetter)
-               cp == 0x0387 ||                                    // GREEK ANO TELEIA (Word_Break=MidLetter)
-               cp == 0x05F4 ||                                    // HEBREW PUNCTUATION GERSHAYIM (Word_Break=MidLetter)
-               cp == 0x2018 ||                                    // LEFT SINGLE QUOTATION MARK (Word_Break=MidNumLet)
-               cp == 0x2019 ||                                    // RIGHT SINGLE QUOTATION MARK (Word_Break=Single_Quote)
-               cp == 0x2024 ||                                    // ONE DOT LEADER (Word_Break=MidNumLet)
-               cp == 0x2027 ||                                    // HYPHENATION POINT (Word_Break=MidLetter)
-               cp == 0xFE13 ||                                    // PRESENTATION FORM FOR VERTICAL COLON (Word_Break=MidLetter)
-               cp == 0xFE52 ||                                    // SMALL FULL STOP (Word_Break=MidNumLet)
-               cp == 0xFE55 ||                                    // SMALL COLON (Word_Break=MidLetter)
-               cp == 0xFF07 ||                                    // FULLWIDTH APOSTROPHE (Word_Break=MidNumLet)
-               cp == 0xFF0E ||                                    // FULLWIDTH FULL STOP (Word_Break=MidNumLet)
-               cp == 0xFF1A;                                      // FULLWIDTH COLON (Word_Break=MidLetter)
     }
 
     /// <summary>

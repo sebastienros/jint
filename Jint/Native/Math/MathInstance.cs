@@ -949,7 +949,7 @@ internal sealed partial class MathInstance : BuiltinShapeObject
     private static JsValue Hypot(JsValue thisObject, [Rest, ToNumber] ReadOnlySpan<double> values)
     {
         // [Rest, ToNumber] preamble coerces every element first. Any Infinity returns +Infinity
-        // (even if a later value is NaN); otherwise NaN; otherwise sum-of-squares root.
+        // (even if a later value is NaN); otherwise NaN, which the sum carries; otherwise sum-of-squares root.
         for (var i = 0; i < values.Length; i++)
         {
             if (double.IsInfinity(values[i]))
@@ -958,30 +958,37 @@ internal sealed partial class MathInstance : BuiltinShapeObject
             }
         }
 
-        var onlyZero = true;
-        double y = 0;
-        for (var i = 0; i < values.Length; i++)
+        // "Implementations should take care to avoid the loss of precision from overflows and underflows". A sum in
+        // the normal range has lost nothing. For any other the values are scaled by a power of two, which is exact,
+        // to where no square leaves that range.
+        const double TwoPow700 = 5.260135901548374e+210;
+        const double TwoPowMinus700 = 1 / TwoPow700;
+        const double SmallestExactSum = 1.1830521861667747e-271; // 2^-900
+
+        var sum = SumOfSquares(values, 1);
+        if (double.IsInfinity(sum))
         {
-            var number = values[i];
-            if (double.IsNaN(number))
-            {
-                return JsNumber.DoubleNaN;
-            }
-
-            if (onlyZero && number != 0)
-            {
-                onlyZero = false;
-            }
-
-            y += number * number;
+            return System.Math.Sqrt(SumOfSquares(values, TwoPowMinus700)) * TwoPow700;
         }
 
-        if (onlyZero)
+        if (sum < SmallestExactSum)
         {
-            return JsNumber.PositiveZero;
+            return System.Math.Sqrt(SumOfSquares(values, TwoPow700)) * TwoPowMinus700;
         }
 
-        return System.Math.Sqrt(y);
+        return System.Math.Sqrt(sum);
+    }
+
+    private static double SumOfSquares(ReadOnlySpan<double> values, double scale)
+    {
+        double sum = 0;
+        foreach (var value in values)
+        {
+            var scaled = value * scale;
+            sum += scaled * scaled;
+        }
+
+        return sum;
     }
 
     /// <summary>
