@@ -73,6 +73,35 @@ public sealed class FrameLoadOrderTests
             <iframe id=a srcdoc="{{open}}<iframe srcdoc='<p>' onload='parent.heard.push(`load inside`)'></iframe>{{close}}<script>onload = () => parent.heard.push('window a')</script>"></iframe>
             """)).Should().Be("load inside,window a,load a");
 
+    // The listener of the inner frame navigates that frame again, once. The document around it waits for the end of that.
+    [TestCase("inner.contentWindow.location = '/y'", "load inner,y,load inner,load a")]
+    [TestCase("inner.contentWindow.location = 'mailto:a@example.test'", "load inner,load a")]
+    [TestCase("inner.contentWindow.location = '/y'; inner.remove()", "load inner,load a")]
+    [TestCase("inner.contentWindow.location = '/y'", "load inner,load a", 2)]
+    public async Task AFrameWaitsForAnInnerFrameThatNavigatesAgain(string navigate, string expected, int limit = 16)
+    {
+        await using var fixture = await LoopbackPage.CreateAsync(server => server
+                .MapHtml("/y", "<script>top.heard.push('y')</script>")
+                .MapHtml("/inner", "<p>inner")
+                .MapHtml("/a", $$"""
+                    <script>
+                        let loads = 0;
+                        function loaded(inner) {
+                            top.heard.push('load inner');
+                            if (!loads++) { {{navigate}} }
+                        }
+                    </script><iframe src=/inner onload="loaded(this)"></iframe>
+                    """)
+                .MapHtml("/", """
+                    <script>globalThis.heard = []; addEventListener('load', () => heard.push('page'));</script>
+                    <iframe src=/a onload="heard.push('load a')"></iframe>
+                    """),
+            configureBrowser: options => options.MaxFrameDocuments = limit);
+        await fixture.Page.NavigateAsync(fixture.Url("/")).WaitAsync(Jint.Tests.TestBudgets.WedgeCeiling);
+        (await fixture.Page.EvaluateAsync<string>("heard.join()")).Should().Be(expected + ",page");
+        fixture.Page.Errors.Should().HaveCount(navigate.Contains("mailto", StringComparison.Ordinal) ? 1 : 0);
+    }
+
     // The frames behind load before the wait and not in the start of a task, which would wait for their scripts then.
     [TestCase("<link rel=stylesheet href=/slow.css>")]
     [TestCase("<script src=/slow.js></script>")]

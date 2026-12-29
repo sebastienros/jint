@@ -88,7 +88,8 @@ and navigation are in [Runtime](../AGENTS.md).
   the one that starts it.
 - Scripts of the same origin run in the child's `RealmScope`, with its own global and constructors (`FrameWindows`). A
   replaced document keeps the realm it was made in. A `sandbox` attribute stops the frame's scripts, whatever it allows.
-- The first load of a child ends before the window's `load`.
+- The first load of a child ends before the window's `load`. A frame that navigates again (`IsNavigating`) holds the `load` of
+  the document around it, so every navigation has to end in a queued `load` of its frame, also one without a document.
 - **A frame loads in two steps.** `StartFrame` gives it `about:blank` and sends the request, for all frames of a parser step
   together. `CommitFrame` shows the document and runs its scripts, in the order of arrival. **It never runs in the middle of
   a script, except for the frames that this script inserted**: the pump calls it before it takes a task.

@@ -358,6 +358,8 @@ internal sealed partial class ParserDriver : IDisposable
                 if (type == "load" && DomFrameMembers.IsFrame(element))
                 {
                     FinishFrame(element);
+                    // A navigation that has ended without a document can be all that the document around the frame waited for.
+                    if (DomBrowsingContext.Of(element.OwnerDocument)?.FrameElement is { } container) FinishFrame(container);
                 }
                 else
                 {
@@ -1118,9 +1120,9 @@ internal sealed partial class ParserDriver : IDisposable
         {
             if (DomBrowsingContext.OfFrame(element)?.Active is null) continue;
             FinishFrame(element);
-            // A listener can have removed the frame or given it another document.
+            // A listener can have removed the frame, given it another document or asked for one.
             completed &= DomBrowsingContext.OfFrame(element)?.Active is not { } child
-                || !DomDocumentState.Of(child).IsInitialAboutBlank && FrameWindows.DocumentRealm(_runtime, child).LoadCompleted;
+                || !IsNavigating(element) && !DomDocumentState.Of(child).IsInitialAboutBlank && FrameWindows.DocumentRealm(_runtime, child).LoadCompleted;
         }
         return completed;
     }

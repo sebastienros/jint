@@ -951,11 +951,16 @@ internal sealed partial class ParserDriver
         {
             FinishInitialDocument(shown);
             DomDocumentState.Of(shown).IsInitialAboutBlank = false;
-            QueueResourceEvent(frame, "load", afterParse: true);
         }
+        // It fires nothing for a document that has loaded already, but the document around the frame can go on.
+        QueueResourceEvent(frame, "load", afterParse: true);
         // After the event is queued: the document around the frame must not load in between.
         if (source.FrameLoad is { } older) EndFrameLoad(older);
     }
+
+    // https://html.spec.whatwg.org/multipage/document-sequences.html#delaying-load-events-mode
+    private bool IsNavigating(Element frame) => _resourceSources.TryGetValue(frame, out var source) &&
+        (source.LocationNavigation is not null || source.FrameLoad is not null);
 
     // The first about:blank stays: it has been complete from the start.
     private void FinishInitialDocument(Document document) => FrameWindows.DocumentRealm(_runtime, document).DomContentLoaded = true;
