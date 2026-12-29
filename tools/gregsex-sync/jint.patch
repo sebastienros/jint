@@ -144,7 +144,7 @@ index 56bb076709..353f58c98c 100644
      // otherwise per-unit charges reproduce the exact failing offset and consumed work.
      [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
 diff --git a/Jint/Runtime/RegExp/GregsEx/Execution/Backtracking/EcmaAccelerator.cs b/Jint/Runtime/RegExp/GregsEx/Execution/Backtracking/EcmaAccelerator.cs
-index 59f2a251d9..467c519d4a 100644
+index 59f2a251d9..3710ba0530 100644
 --- a/Jint/Runtime/RegExp/GregsEx/Execution/Backtracking/EcmaAccelerator.cs
 +++ b/Jint/Runtime/RegExp/GregsEx/Execution/Backtracking/EcmaAccelerator.cs
 @@ -1,4 +1,10 @@
@@ -158,7 +158,19 @@ index 59f2a251d9..467c519d4a 100644
  using System.Threading;
  using System.Buffers;
  using System.Numerics;
-@@ -2153,31 +2159,12 @@ internal sealed class EcmaAccelerator
+@@ -1077,6 +1083,11 @@ internal sealed class EcmaAccelerator
+                 FirstUnits = EcmaUnitFilters.BuildFirst(program, nodes, root, caseTables, FastSets, out FirstUnitsExcept, out FirstUnitsTryStart);
+             }
+         }
++        else if (CandidateLiteralOffset > 0 && FirstSet is null)
++        {
++            // What EcmaExecutor.AdvanceToFixedLiteral tests a start for when the first atom is no set (/k--(?=x)/i).
++            FirstChars = TryBuildFirstChars(nodes, root, caseTables);
++        }
+ 
+         _positionEligible = EcmaPositionMatcher.MayApply(program, nodes);
+     }
+@@ -2153,31 +2164,12 @@ internal sealed class EcmaAccelerator
                      }
                      if (n.Kind == EcmaNodeKind.Alternative)
                      {
@@ -192,7 +204,7 @@ index 59f2a251d9..467c519d4a 100644
                          continue;
                      }
                  }
-@@ -2217,31 +2204,12 @@ internal sealed class EcmaAccelerator
+@@ -2217,31 +2209,12 @@ internal sealed class EcmaAccelerator
                  }
                  else if (n.Kind == EcmaNodeKind.Alternative)
                  {
@@ -226,7 +238,7 @@ index 59f2a251d9..467c519d4a 100644
                  }
                  else
                  {
-@@ -2406,6 +2374,35 @@ internal sealed class EcmaAccelerator
+@@ -2406,6 +2379,35 @@ internal sealed class EcmaAccelerator
          return true;
      }
  
@@ -262,7 +274,7 @@ index 59f2a251d9..467c519d4a 100644
      private static void FlattenSequence(ReadOnlySpan<EcmaNode> nodes, int id, List<int> items)
      {
          var n = nodes[id];
-@@ -4322,7 +4319,10 @@ internal sealed class EcmaAccelerator
+@@ -4322,7 +4324,10 @@ internal sealed class EcmaAccelerator
  
                  return CompleteSimpleMatch(pos, end, _repeatCaptureGroup, operation, groups, out match);
              }
@@ -275,7 +287,7 @@ index 59f2a251d9..467c519d4a 100644
  
          if (!TryChargeFast(ref state, startAt, input.Length, Math.Max(1, input.Length - startAt)))
 diff --git a/Jint/Runtime/RegExp/GregsEx/Execution/Backtracking/EcmaExecutor.cs b/Jint/Runtime/RegExp/GregsEx/Execution/Backtracking/EcmaExecutor.cs
-index 74fcfa7370..049e20121d 100644
+index 74fcfa7370..42b65ff2e3 100644
 --- a/Jint/Runtime/RegExp/GregsEx/Execution/Backtracking/EcmaExecutor.cs
 +++ b/Jint/Runtime/RegExp/GregsEx/Execution/Backtracking/EcmaExecutor.cs
 @@ -1,5 +1,4 @@
@@ -284,6 +296,72 @@ index 74fcfa7370..049e20121d 100644
  using Jint.Runtime.RegExp.GregsEx.Contracts;
  using Jint.Runtime.RegExp.GregsEx.Contracts.EcmaScript;
  
+@@ -466,7 +465,12 @@ internal sealed class EcmaExecutor : IEcmaExecutor
+         if (_accelerator.CandidateLiteral is { } pfx)
+         {
+             var offset = _accelerator.CandidateLiteralOffset;
+-            var rel = offset > input.Length - candidate ? -1 : input.Slice(candidate + offset).IndexOf(pfx.AsSpan());
++            if (offset > 0)
++            {
++                return AdvanceToFixedLiteral(input, candidate, pfx, offset, ref state);
++            }
++
++            var rel = input.Slice(candidate).IndexOf(pfx.AsSpan());
+             if (rel < 0)
+             {
+                 if (!EcmaAccelerator.TryChargeFast(ref state, candidate, input.Length, Math.Max(1, input.Length - candidate)))
+@@ -591,6 +595,51 @@ internal sealed class EcmaExecutor : IEcmaExecutor
+         return candidate;
+     }
+ 
++    // Advance for a literal at a fixed distance from the start. The literal leads, and where it stands behind a unit no
++    // match starts with, the search goes on at the next unit one can start with and looks for the literal from there. So
++    // the rarer of the two decides how many hits are looked at: /[;}]  (?=c)/ over indented source, /[ab]xy(?=c)/ over xyxy.
++    private int AdvanceToFixedLiteral(ReadOnlySpan<char> input, int candidate, string literal, int offset, ref RunState state)
++    {
++        var set = _accelerator.FirstSet;
++        var chars = _accelerator.FirstChars;
++        while (true)
++        {
++            var rel = offset > input.Length - candidate ? -1 : input.Slice(candidate + offset).IndexOf(literal.AsSpan());
++            var found = false;
++            if (rel >= 0)
++            {
++                var start = input[candidate + rel];
++                found = set is not null ? set.MatchesSingleChar(start)
++                    : chars is null || chars.Contains(start) || (candidate + rel == 0 && _accelerator.FirstCharsTryStart);
++                if (!found)
++                {
++                    rel++;
++                    var rest = input.Slice(candidate + rel);
++                    // A set without SearchValues is scanned unit by unit, which the literal's own search is faster than.
++                    var next = set is null ? rest.IndexOfAny(chars!) : set.SearchValues is null ? 0 : set.FindFirst(rest, Program);
++                    rel = next < 0 ? -1 : rel + next;
++                }
++            }
++
++            // Charged per hit, so that a long input with many of them still sees its deadline.
++            if (rel != 0 && !EcmaAccelerator.TryChargeFast(ref state, candidate, input.Length, rel < 0 ? Math.Max(1, input.Length - candidate) : rel))
++            {
++                return CandidateFailure;
++            }
++
++            if (rel < 0)
++            {
++                return NoCandidate;
++            }
++
++            candidate += rel;
++            if (found)
++            {
++                return candidate;
++            }
++        }
++    }
++
+     // SearchMachine's candidate loop around the position matcher (see EcmaPositionMatcher), which needs no Machine.
+     private RegexSearchStatus SearchPositions(EcmaPositionMatcher matcher, ReadOnlySpan<char> input, int startAt, int lastStart, bool sticky,
+         SearchOperation operation, int frames, ref RunState state, Span<RegexCapture> groups, out RegexMatchRange match)
 diff --git a/Jint/Runtime/RegExp/GregsEx/Execution/Backtracking/EcmaPositionMatcher.cs b/Jint/Runtime/RegExp/GregsEx/Execution/Backtracking/EcmaPositionMatcher.cs
 index d82a9c6def..707ab84177 100644
 --- a/Jint/Runtime/RegExp/GregsEx/Execution/Backtracking/EcmaPositionMatcher.cs

@@ -529,4 +529,26 @@ public class RegExpEngineRegressionTests
     [TestCase("[а-я]+[]", ",i,u,v,iu", "пп", """exec null test false sticky  replace пп search -1 split ["пп"]""")]
     public void AnEmptyClassMatchesNothing(string pattern, string flags, string input, string expected)
         => EverySearchShouldFind(pattern, flags, input, expected);
+
+    // A search for a literal behind one more character looks for the literal first and then at the character before it.
+    // Where most hits have the wrong character there, it goes on to the next place that has a right one. The last rows
+    // have a start that this cannot test, or a second alternative.
+    [TestCase("[;}]  (?=c)", ",i", "a;  b  }  c;  c;c", """exec 7["}  "] test true sticky 7+3,11+3 replace a;  b  <}  >c<;  >c;c search 7 split ["a;  b  ","c","c;c"]""")]
+    [TestCase("([;}])(  )(?=c)", ",i", "  ;  c  }  c", """exec 2[";  ",";","  "] test true sticky 2+3,8+3 replace   <;  >c  <}  >c search 2 split ["  ",";","  ","c  ","}","  ","c"]""")]
+    [TestCase("[ab]xy(?=c)", ",i", "xyxyaxyxybxyc", """exec 9["bxy"] test true sticky 9+3 replace xyxyaxyxy<bxy>c search 9 split ["xyxyaxyxy","c"]""")]
+    [TestCase("[ab]xy(?=c)", ",i", "xyxyxyxy", """exec null test false sticky  replace xyxyxyxy search -1 split ["xyxyxyxy"]""")]
+    [TestCase("""\w{2}tion(?!s)""", ",i", "-tion otion option options action", """exec 12["option"] test true sticky 12+6,27+6 replace -tion otion <option> options <action> search 12 split ["-tion otion "," options ",""]""")]
+    [TestCase(".--(?=x)", ",i", "--x\n--xa--x", "exec 7[\"a--\"] test true sticky 7+3 replace --x\n--x<a-->x search 7 split [\"--x\\n--x\",\"x\"]")]
+    [TestCase("[^-]--(?=x)", ",i", "---xa--x--x", """exec 4["a--"] test true sticky 4+3,7+3 replace ---x<a--><x-->x search 4 split ["---x","","x"]""")]
+    [TestCase("[Ѐ-࿿]--(?=x)", ",i", "a--xж--xж--y", """exec 4["ж--"] test true sticky 4+3 replace a--x<ж-->xж--y search 4 split ["a--x","xж--y"]""")]
+    [TestCase("(?!b)[ab]--(?=x)", ",i", "b--xa--x", """exec 4["a--"] test true sticky 4+3 replace b--x<a-->x search 4 split ["b--x","x"]""")]
+    [TestCase("""\b[ab]--(?=x)""", ",i", "ba--x a--x", """exec 6["a--"] test true sticky 6+3 replace ba--x <a-->x search 6 split ["ba--x ","x"]""")]
+    [TestCase("k--(?=x)", "i", "x--k--yK--X--xk--x", """exec 7["K--"] test true sticky 7+3,14+3 replace x--k--y<K-->X--x<k-->x search 7 split ["x--k--y","X--x","x"]""")]
+    [TestCase("(k)--(?=x)", "i", "--x--x--x", """exec null test false sticky  replace --x--x--x search -1 split ["--x--x--x"]""")]
+    [TestCase("ж--(?=x)", "i", "ж--yЖ--x", """exec 4["Ж--"] test true sticky 4+3 replace ж--y<Ж-->x search 4 split ["ж--y","x"]""")]
+    [TestCase("(?:k)[;]--(?=x)", "i", "k;--K;--x", """exec 4["K;--"] test true sticky 4+4 replace k;--<K;-->x search 4 split ["k;--","x"]""")]
+    [TestCase("[ab]xy(?=c)|q", ",i", "xyaxyc", """exec 2["axy"] test true sticky 2+3 replace xy<axy>c search 2 split ["xy","c"]""")]
+    [TestCase("""[;\}]  (?=c)""", "u,v,iu,iv", "a;  b  }  c", """exec 7["}  "] test true sticky 7+3 replace a;  b  <}  >c search 7 split ["a;  b  ","c"]""")]
+    public void ASearchTestsTheCharacterBeforeALiteral(string pattern, string flags, string input, string expected)
+        => EverySearchShouldFind(pattern, flags, input, expected);
 }

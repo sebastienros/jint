@@ -63,7 +63,7 @@ are upstream since [sebastienros/gregsex#2](https://github.com/sebastienros/greg
   `EcmaAccelerator` repeats it: a global alias would shadow Jint's own `StringSearchValues` (`Jint/Native/Intl`).
 - `ValueStringBuilder` guards the APIs `net472` lacks.
 
-Two changes in `jint.patch` wait for upstream and are not differences to keep:
+Three changes in `jint.patch` wait for upstream and are not differences to keep:
 
 - `EcmaScriptProposals.BufferBoundaries`, in `Public/EcmaScript/EcmaScriptProfile.cs` and
   `Flavors/EcmaScript/Parsing/EcmaCompiler.cs`, admits the assertions `\A`, `\z` and `\Z`
@@ -75,6 +75,9 @@ Two changes in `jint.patch` wait for upstream and are not differences to keep:
   - `Intersects` no longer calls a class that two atoms share disjoint from itself (`/[а-я]+[а-я]1/`).
   - `ExecuteSingleSetRepeat` leaves a run that is too short behind with the whole surrogate pair that ended it
     (`/[^\u{1F600}]{2}/u`).
+- Searches that took too long for what they find. Drop these hunks too when a sync brings the changes in:
+  - `EcmaExecutor.AdvanceToFixedLiteral` looks for the character before a literal as well as for the literal
+    (`/[;}]  (?=c)/`).
 
 Jint-owned files the tool never touches: `.editorconfig`, this `README.md` and `IR/SourceRange.cs` (the one type of upstream's `IR/SemanticProgram.cs` the flavor needs). Other downlevel gaps
 (`ThrowIfNull`, `ThrowIfNegative[OrZero]`, generic `Enum.IsDefined`, `span.Contains(char)`,

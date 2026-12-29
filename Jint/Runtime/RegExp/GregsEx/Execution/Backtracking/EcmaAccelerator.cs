@@ -1083,6 +1083,11 @@ internal sealed class EcmaAccelerator
                 FirstUnits = EcmaUnitFilters.BuildFirst(program, nodes, root, caseTables, FastSets, out FirstUnitsExcept, out FirstUnitsTryStart);
             }
         }
+        else if (CandidateLiteralOffset > 0 && FirstSet is null)
+        {
+            // What EcmaExecutor.AdvanceToFixedLiteral tests a start for when the first atom is no set (/k--(?=x)/i).
+            FirstChars = TryBuildFirstChars(nodes, root, caseTables);
+        }
 
         _positionEligible = EcmaPositionMatcher.MayApply(program, nodes);
     }

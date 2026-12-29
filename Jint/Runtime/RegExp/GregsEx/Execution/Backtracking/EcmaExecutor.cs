@@ -465,7 +465,12 @@ internal sealed class EcmaExecutor : IEcmaExecutor
         if (_accelerator.CandidateLiteral is { } pfx)
         {
             var offset = _accelerator.CandidateLiteralOffset;
-            var rel = offset > input.Length - candidate ? -1 : input.Slice(candidate + offset).IndexOf(pfx.AsSpan());
+            if (offset > 0)
+            {
+                return AdvanceToFixedLiteral(input, candidate, pfx, offset, ref state);
+            }
+
+            var rel = input.Slice(candidate).IndexOf(pfx.AsSpan());
             if (rel < 0)
             {
                 if (!EcmaAccelerator.TryChargeFast(ref state, candidate, input.Length, Math.Max(1, input.Length - candidate)))
@@ -588,6 +593,51 @@ internal sealed class EcmaExecutor : IEcmaExecutor
         }
 
         return candidate;
+    }
+
+    // Advance for a literal at a fixed distance from the start. The literal leads, and where it stands behind a unit no
+    // match starts with, the search goes on at the next unit one can start with and looks for the literal from there. So
+    // the rarer of the two decides how many hits are looked at: /[;}]  (?=c)/ over indented source, /[ab]xy(?=c)/ over xyxy.
+    private int AdvanceToFixedLiteral(ReadOnlySpan<char> input, int candidate, string literal, int offset, ref RunState state)
+    {
+        var set = _accelerator.FirstSet;
+        var chars = _accelerator.FirstChars;
+        while (true)
+        {
+            var rel = offset > input.Length - candidate ? -1 : input.Slice(candidate + offset).IndexOf(literal.AsSpan());
+            var found = false;
+            if (rel >= 0)
+            {
+                var start = input[candidate + rel];
+                found = set is not null ? set.MatchesSingleChar(start)
+                    : chars is null || chars.Contains(start) || (candidate + rel == 0 && _accelerator.FirstCharsTryStart);
+                if (!found)
+                {
+                    rel++;
+                    var rest = input.Slice(candidate + rel);
+                    // A set without SearchValues is scanned unit by unit, which the literal's own search is faster than.
+                    var next = set is null ? rest.IndexOfAny(chars!) : set.SearchValues is null ? 0 : set.FindFirst(rest, Program);
+                    rel = next < 0 ? -1 : rel + next;
+                }
+            }
+
+            // Charged per hit, so that a long input with many of them still sees its deadline.
+            if (rel != 0 && !EcmaAccelerator.TryChargeFast(ref state, candidate, input.Length, rel < 0 ? Math.Max(1, input.Length - candidate) : rel))
+            {
+                return CandidateFailure;
+            }
+
+            if (rel < 0)
+            {
+                return NoCandidate;
+            }
+
+            candidate += rel;
+            if (found)
+            {
+                return candidate;
+            }
+        }
     }
 
     // SearchMachine's candidate loop around the position matcher (see EcmaPositionMatcher), which needs no Machine.
