@@ -4,4 +4,4 @@ title: "An object becomes a host object with its constructor's default values"
 v4: "The parameters of a constructor got `0` or `null` instead of their default values. .NET chose among several such constructors."
 v5: "They get the values that they declare. The first constructor with only optional parameters runs."
 todo: "Check host classes that count on `0` or `null` there."
-refs: [0]
+refs: [5274]

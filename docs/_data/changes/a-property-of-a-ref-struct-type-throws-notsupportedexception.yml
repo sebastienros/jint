@@ -1,4 +1,4 @@
 page: clr
 kind: fix
 title: "A property of a ref struct type throws `NotSupportedException`"
-refs: [0]
+refs: [5274]
