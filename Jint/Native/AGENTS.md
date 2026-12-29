@@ -30,7 +30,8 @@ Governs `Jint/Native/`: what the ECMAScript specification defines. Objects and p
   script or probe the native stack: what can call script goes to `Interruption.HoldBack`, which queues it once the exception is
   not on its way any more. The queue itself can run before that, from a listener that `return()` calls, for example.
 - **A reaction of the engine names what it settles in the end**, as `IPromiseWaiter`. Without that, the promise is reported as an
-  unhandled rejection beside the exception that the host got.
+  unhandled rejection beside the exception that the host got. Derive the reaction from `StepsContinuation`: an interruption that
+  ends it then settles a waiter that is an `IInterruptedWaiter`, as every `PromiseCapability` is.
 - **A promise job runs in the realm of its handler**, so `engine.Realm` is right there. An `IPromiseContinuation` starts in the realm
   of the pump: enter your own with a `RealmScope` before you create anything.
 
