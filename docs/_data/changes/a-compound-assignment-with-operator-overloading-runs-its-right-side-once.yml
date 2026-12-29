@@ -1,0 +1,5 @@
+page: clr
+kind: fix
+title: "With operator overloading, a compound assignment evaluates its right side once"
+also: "the next 4.x"
+refs: [5256]
