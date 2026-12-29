@@ -620,6 +620,71 @@ public class HostStreamCycleEndTests(HostStreamCycleEndTests.CycleEnd end)
         engine.Evaluate("kept.log.join()").AsString().Should().Be(log);
     }
 
+    /// <summary>
+    /// The original of a tee follows its branches, and it can be a branch itself. No depth may end the process, so the way down
+    /// takes no more stack for more levels.
+    /// </summary>
+    [Test]
+    public void AbandoningNestedTeesNeedsNoStackPerLevel()
+    {
+        DedicatedThread.Run(() =>
+        {
+            // The first round compiles methods, which needs stack of its own.
+            EndCycleOfNestedTees(1000);
+            var few = EndCycleOfNestedTees(100);
+            var many = EndCycleOfNestedTees(1000);
+
+            TestContext.Out.WriteLine($"STACK {few} | {many}");
+            // A call for each level took 170 KB more. With the loop it still varies, by up to 17 KB.
+            many.Should().BeLessThan(few + 64 * 1024);
+        }, maxStackSize: DedicatedThread.LargeStackSize);
+    }
+
+    /// <summary>The way down from the branches ends at a transform stream, and takes its writable side along.</summary>
+    [Test]
+    public void ATransformStreamIsErroredWithTheNestedTeesOfItsReadableSide()
+        => Run(
+            """
+            kept.transform = new TransformStream();
+            const [first, second] = kept.transform.readable.tee(), [third, fourth] = first.tee();
+            for (const x of [third, fourth, second]) x.pipeTo(kept.sink());
+            """,
+            "kept.tell('closed', kept.transform.writable.getWriter().closed);")
+            .Should().Equal($"closed: {Abandoned}");
+
+    /// <summary>The bytes of stack that the end of the cycle needs.</summary>
+    private long EndCycleOfNestedTees(int depth)
+    {
+        var engine = CreateEngine();
+        var snapshot = engine.Advanced.CaptureGlobalSnapshot();
+        engine.Execute("kept.outer = kept.idleSource(); kept.others = []; kept.all = [];");
+
+        // The memory limit is one for each call.
+        for (var i = 0; i < depth; i += 50)
+        {
+            engine.Execute("for (let i = 0; i < 50; i++) { const [x, y] = kept.outer.tee(); kept.others.push(y); kept.all.push(y); kept.outer = x; }");
+        }
+
+        // The streams that wait are abandoned from the last one to the first, and the outermost has to take the chain with it.
+        engine.Execute("kept.outer.pipeTo(new WritableStream()).catch(() => { });");
+        for (var i = 0; i < depth; i += 50)
+        {
+            engine.Execute("for (const y of kept.others.splice(0, 50)) y.pipeTo(new WritableStream()).catch(() => { });");
+        }
+
+        engine.Evaluate("kept.controller.desiredSize").IsNumber().Should().BeTrue();
+
+        var used = StackUse.Of(() => EndCycle(engine, snapshot));
+
+        // The size is null for a stream that is errored. The originals in between are locked for good, so script cannot ask
+        // them, but the way to the source goes only through those that are errored.
+        engine.Evaluate("kept.controller.desiredSize").IsNull().Should().BeTrue("the innermost source of {0} levels has to be reached", depth);
+        engine.Execute("var errored = 0; for (const x of [kept.outer, ...kept.all]) x.getReader().closed.catch(e => { errored += e.name === 'AbortError'; });");
+        engine.Tasks.ProcessTasks();
+        engine.Evaluate("errored").AsNumber().Should().Be(depth + 1);
+        return used;
+    }
+
     [Test]
     public void TheErrorSaysWhatEndedTheStream()
     {
@@ -709,6 +774,11 @@ public class HostStreamCycleEndTests(HostStreamCycleEndTests.CycleEnd end)
         engine.Advanced.DiscardInterpreterCaches();
 
         collection?.ExpectNow();
+        EndCycle(engine, snapshot);
+    }
+
+    private void EndCycle(Engine engine, GlobalSnapshot snapshot)
+    {
         if (end == CycleEnd.Restore)
         {
             engine.Advanced.RestoreGlobalSnapshot(snapshot);

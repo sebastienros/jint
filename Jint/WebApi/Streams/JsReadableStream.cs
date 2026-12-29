@@ -134,18 +134,33 @@ internal sealed class JsReadableStream : JsStream
     internal StreamTee? Tee { get; set; }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// A loop, because the original of a tee can be a branch of another one, as deep as script likes. The cycle has ended, so
+    /// no job could go on where the stack runs low.
+    /// </remarks>
     internal override void AbandonSide(JsValue error)
+    {
+        for (var stream = this; stream is not null; stream = stream.AbandonAlone(error))
+        {
+        }
+    }
+
+    /// <summary>Abandons this stream, and returns the original of its tee if that one has to follow.</summary>
+    private JsReadableStream? AbandonAlone(JsValue error)
     {
         if (State == ReadableStreamState.Readable)
         {
             Controller.Error(error);
-            Tee?.OnBranchAbandoned(this, error);
+            return Tee?.OnBranchAbandoned(this, error);
         }
-        else if (InFlightCancel is { } cancel)
+
+        if (InFlightCancel is { } cancel)
         {
             InFlightCancel = null;
             cancel.Reject(error);
         }
+
+        return null;
     }
 
     /// <inheritdoc />

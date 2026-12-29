@@ -3,7 +3,6 @@
 using System.Collections;
 using System.Reflection;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using Jint.Native;
 using Jint.Native.Object;
 using Jint.Runtime;
@@ -631,35 +630,5 @@ public class HostInterruptionStackTests
     private sealed class HostCallback(Engine engine) : HostFunction(engine, "callback")
     {
         protected override JsValue Invoke(JsValue thisObject, JsValue[] arguments) => arguments[0].Call();
-    }
-
-    private static class StackUse
-    {
-        /// <summary>Less than <see cref="DedicatedThread.LargeStackSize"/>, and far more than any run here needs.</summary>
-        private const int Size = 12 * 1024 * 1024;
-
-        /// <summary>The bytes of stack below this call that <paramref name="action"/> has written to.</summary>
-        internal static long Of(Action action)
-        {
-            var area = Clear();
-            action();
-
-            var untouched = 0;
-            while (untouched < Size && Marshal.ReadInt64(area, untouched) == 0)
-            {
-                untouched += sizeof(long);
-            }
-
-            return Size - untouched;
-        }
-
-        /// <summary>Fills the stack below the caller with zeros, and returns the lowest address.</summary>
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static IntPtr Clear()
-        {
-            Span<byte> area = stackalloc byte[Size];
-            area.Clear();
-            return Unsafe.ByteOffset(ref Unsafe.NullRef<byte>(), ref MemoryMarshal.GetReference(area));
-        }
     }
 }
