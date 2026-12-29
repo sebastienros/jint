@@ -223,6 +223,12 @@ public sealed class SanitizerApiTests
     [TestCase("onbegin")]
     [TestCase("onend")]
     [TestCase("onrepeat")]
+    [TestCase("onfocusin")]
+    [TestCase("onbeforecopy")]
+    [TestCase("oncontentvisibilityautostatechange")]
+    [TestCase("ongesturestart")]
+    [TestCase("onbeforescriptexecute")]
+    [TestCase("onsnapchanged")]
     public void SetHtmlRemovesTheHandlersOfOtherSpecifications(string name)
     {
         using var fixture = DomTestFixture.Create("<main></main>");

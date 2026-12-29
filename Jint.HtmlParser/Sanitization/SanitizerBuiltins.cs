@@ -37,9 +37,16 @@ internal static class SanitizerBuiltins
     /// compiles them from markup must remove as well.
     /// </summary>
     /// <remarks>
-    /// The markup can be shown in another browser than Jint.Browser, so the list also has the names that only
-    /// those run: Touch Events, Pointer Events, CSS Animations and Scroll Snap, Fullscreen, Encrypted Media,
-    /// Picture-in-Picture, Gamepad, WebXR and SVG animation, and a few that browsers keep for old pages.
+    /// <para>
+    /// The markup can be shown in another browser than Jint.Browser, so the list also has every name that one of
+    /// those reads from markup. To extend it, compare it with the names that start with <c>on</c> in
+    /// <c>html_attribute_names.json5</c> and <c>svg_attribute_names.json5</c> of Chromium,
+    /// <c>HTMLAttributeNames.in</c> and <c>svgattrs.in</c> of WebKit, and <c>EventNameList.h</c> of Firefox (there
+    /// without the types <c>EventNameType_None</c> and <c>EventNameType_XUL</c>). Last done in December 2026.
+    /// <c>onsnapchanged</c> and <c>onsnapchanging</c> are from the draft of CSS Scroll Snap 2; Chromium has the
+    /// older names <c>onscrollsnapchange</c> and <c>onscrollsnapchanging</c>. <c>onbeforexrselect</c> (WebXR DOM
+    /// Overlays) and the two of Picture-in-Picture are in none of the browser lists.
+    /// </para>
     /// <c>remove unsafe</c> removes each of these as a no-namespace attribute. A host whose event handler
     /// content attributes are a larger set must keep this list a superset of it; Jint.Browser has a test
     /// asserting exactly that.
@@ -70,6 +77,22 @@ internal static class SanitizerBuiltins
         "onscrollsnapchanging", "onsearch", "onwaitingforkey", "onwebkitanimationend",
         "onwebkitanimationiteration", "onwebkitanimationstart", "onwebkitfullscreenchange",
         "onwebkitfullscreenerror", "onwebkittransitionend",
+        "onactivate", "onafterscriptexecute", "onautocomplete", "onautocompleteerror", "onautofill",
+        "onbeforecopy", "onbeforecut", "onbeforefilter", "onbeforeload", "onbeforepaste",
+        "onbeforescriptexecute", "oncontentvisibilityautostatechange", "ondevicechange", "ondomactivate",
+        "ondomattrmodified", "ondomcharacterdatamodified", "ondomfocusin", "ondomfocusout", "ondommousescroll",
+        "ondomnodeinserted", "ondomnodeinsertedintodocument", "ondomnoderemoved",
+        "ondomnoderemovedfromdocument", "ondomsubtreemodified", "ondragexit", "onfocusin", "onfocusout",
+        "ongesturechange", "ongestureend", "ongesturestart", "onimmersivechange", "onimmersiveerror",
+        "oninstallresult", "onloadend", "onlocation", "onmonetization", "onmouselongtap", "onmove",
+        "onmozfullscreenchange", "onmozfullscreenerror", "onmozmousepixelscroll", "onmozpointerlockchange",
+        "onmozpointerlockerror", "onorientationchange", "onpointerlockchange", "onpointerlockerror",
+        "onpromptaction", "onpromptdismiss", "onredraw", "onshow", "onsnapchanged", "onsnapchanging",
+        "onstream", "ontimezonechange", "ontouchforcechange", "onuncapturederror", "onvalidationstatuschange",
+        "onwebkitbeginfullscreen", "onwebkitcurrentplaybacktargetiswirelesschanged", "onwebkitendfullscreen",
+        "onwebkitkeyadded", "onwebkitkeyerror", "onwebkitkeymessage", "onwebkitmouseforcechanged",
+        "onwebkitmouseforcedown", "onwebkitmouseforceup", "onwebkitmouseforcewillbegin", "onwebkitneedkey",
+        "onwebkitplaybacktargetavailabilitychanged", "onwebkitpresentationmodechanged", "onzoom",
     ];
 
     private static readonly SanitizerName[] _nonReplaceable =
