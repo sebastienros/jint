@@ -497,7 +497,7 @@ public class DefaultTypeConverter : ClrTypeConverter
                     }
                 }
 
-                var keys = (IEnumerable<string>) HostException.InvokeEntryMember(typeDescriptor.KeysAccessor.GetMethod!, value)!;
+                var keys = (IEnumerable<string>) HostException.GetValue(engine: null, typeDescriptor.KeysAccessor, value)!;
                 foreach (var key in keys)
                 {
                     if (typeDescriptor.TryGetDictionaryValue(value, key, out var sourceVal))

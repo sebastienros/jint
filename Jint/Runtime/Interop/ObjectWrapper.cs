@@ -2086,7 +2086,7 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
             // ImmutableSortedDictionary return through it is an iterator, not a collection. The collection test comes
             // first because IEnumerable<out T> is variant, so a cast to it costs a CastCache probe where the exact
             // ICollection<T> test is an interface-map scan, and a Dictionary's keys are a collection.
-            var keysValue = HostException.InvokeEntryMember(_typeDescriptor.KeysAccessor!.GetMethod!, Target)!;
+            var keysValue = HostException.GetValue(engine: null, _typeDescriptor.KeysAccessor!, Target)!;
             IEnumerable<string> keys = keysValue as ICollection<string> ?? (IEnumerable<string>) keysValue;
             _engine.CheckAmortizedConstraintsAtHostBoundary();
             // each step pulls from the user dictionary's key enumerator
@@ -2114,7 +2114,7 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
         {
             // a non-string-keyed dictionary implementing only the generic contracts lists its keys as the branch
             // above does, not its CLR members: every other lane answers the keys (#4527)
-            var keys = (IEnumerable) HostException.InvokeEntryMember(keysAccessor.GetMethod!, Target)!;
+            var keys = (IEnumerable) HostException.GetValue(engine: null, keysAccessor, Target)!;
             _engine.CheckAmortizedConstraintsAtHostBoundary();
             foreach (var key in keys)
             {
@@ -2847,7 +2847,7 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
             Throw.TypeError(_engine.Realm, "Cannot read the length of a host object that does not implement the type it is exposed as");
         }
 
-        return HostException.InvokeEntryMember(property.GetMethod!, Target);
+        return HostException.GetValue(engine: null, property, Target);
     }
 
     /// <summary>
