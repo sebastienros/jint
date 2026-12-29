@@ -63,7 +63,8 @@ and navigation are in [Runtime](../AGENTS.md).
 - Check `MaxFrameDocuments` before you create any frame document, `srcdoc` and `about:blank` too.
 - **A frame whose fetch fails gets an empty document of an opaque origin and `load`, never `error`.** A page must not learn
   the difference from another origin's document. `Page.Errors` names the cause.
-- An error status is a document and is shown. A URL such as `mailto:` leaves the frame as it is.
+- An error status is a document and is shown. A URL such as `mailto:` or `javascript:` leaves the document of the frame in
+  place, which is `about:blank` for a new frame.
 - Read the creator's origin, base URL and sandbox flags before the fetch. A pump can change the owner.
 - After the wait, commit nothing if the frame has navigated again or has left its document.
 - **While its first document is fetched, a frame shows an empty `about:blank`** (`IsInitialAboutBlank`), so that a task finds

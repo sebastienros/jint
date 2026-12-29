@@ -583,6 +583,23 @@ public sealed class InputDispatcherTests
         (await page.EvaluateAsync<string>("document.activeElement.id")).Should().Be("body");
     }
 
+    /// <summary>
+    /// https://html.spec.whatwg.org/multipage/interaction.html#attr-tabindex: a navigable container takes the focus without a
+    /// <c>tabindex</c>, and a <c>frame</c> is one.
+    /// </summary>
+    [Test]
+    public async Task TheFramesOfAFramesetTakeTheFocus()
+    {
+        await using var browser = new Browser();
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync("<frameset cols='50%,50%'><frame id=left><frame id=right></frameset>");
+        (await page.EvaluateAsync<string>("right.focus(), document.activeElement.id")).Should().Be("right");
+        await page.PressAsync("Tab", global::Jint.Browser.KeyModifiers.Shift);
+        (await page.EvaluateAsync<string>("document.activeElement.id")).Should().Be("left");
+        await page.PressAsync("Tab");
+        (await page.EvaluateAsync<string>("document.activeElement.id")).Should().Be("right");
+    }
+
     [Test]
     public async Task ShiftTabSkipsControlsThatAreNotRendered()
     {

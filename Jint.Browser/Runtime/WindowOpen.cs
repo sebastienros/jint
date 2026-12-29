@@ -75,21 +75,13 @@ internal static class WindowOpen
             || name.Equals("_top", StringComparison.OrdinalIgnoreCase)
             || !noopener && !name.Equals("_blank", StringComparison.OrdinalIgnoreCase) && name == runtime.WindowName)
             return true;
-        if (!noopener && !name.Equals("_blank", StringComparison.OrdinalIgnoreCase) && runtime.Document is { } document)
+        if (!noopener && !name.Equals("_blank", StringComparison.OrdinalIgnoreCase) && runtime.Document is { } document
+            && FrameWindows.Find(runtime, runtime.Dom, document, name) is not null)
         {
-            var work = new DomReadWork(runtime.Dom.NativeReadCheckpoint, runtime.Dom.CancellationToken);
-            foreach (var element in NodeTraversal.DescendantElements(document, runtime.Dom.CancellationToken))
-            {
-                work.Step();
-                if (element is { NamespaceUri: Namespaces.Html, LocalName: "iframe" or "frame" }
-                    && work.Attribute(element, "name") == name)
-                {
-                    runtime.Recorder.Add(PageErrorKind.ReportedError,
-                        "The target '" + name + "' names a child frame; independent child navigation is not supported, so it loads in the same page.",
-                        "target");
-                    return true;
-                }
-            }
+            runtime.Recorder.Add(PageErrorKind.ReportedError,
+                "The target '" + name + "' names a child frame; independent child navigation is not supported, so it loads in the same page.",
+                "target");
+            return true;
         }
         return false;
     }

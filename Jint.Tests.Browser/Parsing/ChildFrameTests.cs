@@ -431,6 +431,41 @@ public class ChildFrameTests
     }
 
     /// <summary>
+    /// https://html.spec.whatwg.org/multipage/document-sequences.html#create-a-new-child-navigable: a frame has
+    /// <c>about:blank</c> from its insertion on, whatever its URL is. A URL that no frame loads leaves it there, and leaves a
+    /// later document too.
+    /// </summary>
+    [Test]
+    public async Task AFrameWhoseUrlNoFrameLoadsShowsTheEmptyDocument(
+        [Values("javascript:void(0)", "mailto:someone@example.test", "tel:123")] string source, [Values("iframe", "frame")] string kind)
+    {
+        await using var browser = new global::Jint.Browser.Browser();
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync($$"""
+            <!doctype html><body><script>
+            const order = [], frame = document.createElement('{{kind}}');
+            frame.name = 'h';
+            frame.src = '{{source}}';
+            frame.onload = () => order.push('frame');
+            addEventListener('load', () => order.push('window'));
+            document.body.append(frame);
+            order.push(frame.contentDocument?.URL, window.h === frame.contentWindow, length);
+            </script>
+            """);
+        (await page.EvaluateAsync<string>("order.join()")).Should().Be("about:blank,true,1,frame,window");
+        page.Errors.Should().ContainSingle().Which.Message.Should().Contain(source);
+
+        (await page.EvaluateAsync<bool>($$"""
+            (() => {
+                const shown = frame.contentDocument;
+                frame.src = '{{source}}4';
+                return shown !== null && frame.contentDocument === shown && window.h === frame.contentWindow;
+            })()
+            """)).Should().BeTrue();
+        page.Errors.Should().HaveCount(2);
+    }
+
+    /// <summary>
     /// https://html.spec.whatwg.org/multipage/browsing-the-web.html#attempt-to-populate-the-history-entry's-document:
     /// a navigation that ends in a network error, or in content without a DOM, shows a document of an opaque origin,
     /// and the element hears <c>load</c> as it does for any other document, never <c>error</c>.

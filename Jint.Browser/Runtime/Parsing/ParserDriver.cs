@@ -356,9 +356,9 @@ internal sealed partial class ParserDriver : IDisposable
         {
             if (!_cancellationToken.IsCancellationRequested && (isCurrent?.Invoke() ?? true))
             {
-                if (type == "load" && IsHtml(element, "iframe") && element is { } frame)
+                if (type == "load" && DomFrameMembers.IsFrame(element))
                 {
-                    FinishFrame(frame);
+                    FinishFrame(element);
                 }
                 else
                 {
@@ -1076,12 +1076,12 @@ internal sealed partial class ParserDriver : IDisposable
     /// </para>
     /// <para>
     /// <b>Only a frame that has a document fires.</b> One whose fetch failed has the unreadable document
-    /// <see cref="LoadFrame"/> gives it, and one with no <c>src</c> has <c>about:blank</c>; one over
-    /// <see cref="BrowserOptions.MaxFrameDocuments"/> has none and hears nothing, because nothing was attempted.
+    /// <see cref="LoadFrame"/> gives it, and one with no <c>src</c>, or with one that no frame loads, has
+    /// <c>about:blank</c>; one over <see cref="BrowserOptions.MaxFrameDocuments"/> has none and hears nothing,
+    /// because nothing was attempted.
     /// </para>
     /// <para>
-    /// <see cref="FireAt"/> dispatches completion through Jint's event system. A <c>&lt;frame&gt;</c> is not
-    /// here because legacy frame documents are unavailable.
+    /// <see cref="FireAt"/> dispatches completion through Jint's event system.
     /// </para>
     /// </remarks>
     private bool FireFrameLoads(Document document)
@@ -1089,7 +1089,7 @@ internal sealed partial class ParserDriver : IDisposable
         var completed = true;
         foreach (var element in NativeElements(document))
         {
-            if (IsHtml(element, "iframe") && DomBrowsingContext.OfFrame(element)?.Active is not null)
+            if (DomFrameMembers.IsFrame(element) && DomBrowsingContext.OfFrame(element)?.Active is not null)
             {
                 FinishFrame(element);
                 // A listener can have removed the frame or given it another document.

@@ -1031,7 +1031,8 @@ internal static class FocusController
         return element.LocalName switch
         {
             "a" or "area" => Attribute(element, "href", work) is not null,
-            "button" or "select" or "textarea" or "iframe" => true,
+            // The last two are the "navigable containers" of https://html.spec.whatwg.org/multipage/interaction.html#attr-tabindex.
+            "button" or "select" or "textarea" or "iframe" or "frame" => true,
             "input" => (work is null ? HtmlInputTypes.Get(element) : HtmlInputTypes.Parse(work.Attribute(element, "type"))) != HtmlInputType.Hidden,
             _ => element.LocalName is "summary" || ReferenceEquals(ContentEditing.HostOf(element, work), element),
         };
