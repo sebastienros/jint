@@ -99,7 +99,7 @@ internal sealed class JintImportExpression : JintExpression
                         return JsValue.Undefined;
                     }
 
-                    var entries = oi.EnumerableOwnProperties(ObjectInstance.EnumerableOwnPropertyNamesKind.KeyValue);
+                    var entries = oi.EnumerableOwnProperties(context.Engine.Realm, ObjectInstance.EnumerableOwnPropertyNamesKind.KeyValue);
                     attributes.Capacity = (int) entries.GetLength();
                     foreach (var entry in entries)
                     {

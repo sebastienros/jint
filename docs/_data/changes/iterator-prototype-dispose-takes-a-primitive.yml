@@ -1,0 +1,4 @@
+page: language
+kind: fix
+title: "`Symbol.dispose` of an iterator prototype takes a primitive, not `undefined` or `null`"
+refs: [5236]

@@ -6,12 +6,10 @@ namespace Jint.Native;
 
 public sealed class JsMap : ObjectInstance, IEnumerable<KeyValuePair<JsValue, JsValue>>
 {
-    private readonly Realm _realm;
     internal readonly KeyedCollectionData _data;
 
-    internal JsMap(Engine engine, Realm realm) : base(engine)
+    internal JsMap(Engine engine) : base(engine)
     {
-        _realm = realm;
         _data = new KeyedCollectionData();
         // Every Map reaches this constructor, subclass instances included, so the bit is exactly the
         // brand MapPrototype's methods check. It is set here rather than passed through the internal
@@ -102,12 +100,6 @@ public sealed class JsMap : ObjectInstance, IEnumerable<KeyValuePair<JsValue, Js
 
         invoker.Return();
     }
-
-    internal ObjectInstance Iterator() => _realm.Intrinsics.MapIteratorPrototype.ConstructEntryIterator(this);
-
-    internal ObjectInstance Keys() => _realm.Intrinsics.MapIteratorPrototype.ConstructKeyIterator(this);
-
-    internal ObjectInstance Values() => _realm.Intrinsics.MapIteratorPrototype.ConstructValueIterator(this);
 
     public IEnumerator<KeyValuePair<JsValue, JsValue>> GetEnumerator()
     {

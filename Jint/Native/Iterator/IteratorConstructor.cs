@@ -77,7 +77,7 @@ internal sealed partial class IteratorConstructor : Constructor
         }
 
         // 3-6. Create and return the concat iterator
-        return new ConcatIterator(_engine, iterables);
+        return new ConcatIterator(_engine, _realm, iterables);
     }
 
     /// <summary>
@@ -218,7 +218,7 @@ internal sealed partial class IteratorConstructor : Constructor
                 "longest" => ZipMode.Longest,
                 "strict" => ZipMode.Strict,
                 _ => throw new JavaScriptException(
-                    _engine.Realm.Intrinsics.TypeError,
+                    _realm.Intrinsics.TypeError,
                     $"Invalid mode: {modeStr}")
             };
         }
@@ -294,7 +294,7 @@ internal sealed partial class IteratorConstructor : Constructor
             }
 
             // 16. Return IteratorZip(iters, mode, padding, finishResults).
-            result = new ZipIterator(_engine, iters, mode, paddingIterator, paddingValues, FinishResults);
+            result = new ZipIterator(_engine, _realm, iters, mode, paddingIterator, paddingValues, FinishResults);
             return result;
         }
         finally
@@ -312,7 +312,7 @@ internal sealed partial class IteratorConstructor : Constructor
         JsValue FinishResults(JsValue[] values)
         {
             // Create a proper array with correct property descriptors
-            var array = new JsArray(_engine, (uint) values.Length);
+            var array = new JsArray(_realm.Intrinsics.Array, (uint) values.Length);
             for (var i = 0; i < values.Length; i++)
             {
                 array.CreateDataPropertyOrThrow((uint) i, values[i]);
@@ -355,7 +355,7 @@ internal sealed partial class IteratorConstructor : Constructor
                 "longest" => ZipMode.Longest,
                 "strict" => ZipMode.Strict,
                 _ => throw new JavaScriptException(
-                    _engine.Realm.Intrinsics.TypeError,
+                    _realm.Intrinsics.TypeError,
                     $"Invalid mode: {modeStr}")
             };
         }
@@ -428,7 +428,7 @@ internal sealed partial class IteratorConstructor : Constructor
             }
 
             var capturedKeys = keysList.ToArray();
-            result = new ZipIterator(_engine, iters, mode, paddingIterator, paddingValues, values => FinishResults(capturedKeys, values));
+            result = new ZipIterator(_engine, _realm, iters, mode, paddingIterator, paddingValues, values => FinishResults(capturedKeys, values));
             return result;
         }
         finally

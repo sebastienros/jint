@@ -53,6 +53,17 @@ internal sealed class PromiseCapability : IInterruptedWaiter
         PromiseInstance = promise;
     }
 
+    /// <summary>
+    /// The resolving functions of a promise that exists already, for a caller that hands both to script: they are made at
+    /// once, in <paramref name="realm"/>, the one that runs. It need not be the promise's, which is that of
+    /// <c>new.target</c> or, in the job of a thenable, of another function altogether.
+    /// </summary>
+    internal PromiseCapability(Engine engine, JsPromise promise, Realm realm) : this(engine, promise)
+    {
+        _resolveObj = CreateResolvingFunction(realm, rejecting: false);
+        _rejectObj = CreateResolvingFunction(realm, rejecting: true);
+    }
+
     internal PromiseCapability(
         Engine engine,
         JsValue promiseInstance,
@@ -68,17 +79,17 @@ internal sealed class PromiseCapability : IInterruptedWaiter
     /// <summary>
     /// The JS-visible resolve function object, materialized on demand in intrinsic fast mode.
     /// </summary>
-    internal JsValue ResolveObj => _resolveObj ??= CreateResolvingFunction(rejecting: false);
+    internal JsValue ResolveObj => _resolveObj ??= CreateResolvingFunction(_promise!.Realm, rejecting: false);
 
     /// <summary>
     /// The JS-visible reject function object, materialized on demand in intrinsic fast mode.
     /// </summary>
-    internal JsValue RejectObj => _rejectObj ??= CreateResolvingFunction(rejecting: true);
+    internal JsValue RejectObj => _rejectObj ??= CreateResolvingFunction(_promise!.Realm, rejecting: true);
 
     // https://tc39.es/ecma262/#sec-createresolvingfunctions: an anonymous built-in with length 1 sharing this capability's
     // [[AlreadyResolved]] state (Resolve/Reject below carry the guard).
-    private ClrFunction CreateResolvingFunction(bool rejecting)
-        => ClrFunction.CreateBuiltIn(_engine, _engine.Realm, "", rejecting ? RejectSteps : ResolveSteps, 1, PropertyFlag.Configurable);
+    private ClrFunction CreateResolvingFunction(Realm realm, bool rejecting)
+        => ClrFunction.CreateBuiltIn(_engine, realm, "", rejecting ? RejectSteps : ResolveSteps, 1, PropertyFlag.Configurable);
 
     private JsValue ResolveSteps(JsValue thisObject, JsCallArguments arguments)
     {

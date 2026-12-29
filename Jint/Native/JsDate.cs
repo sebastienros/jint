@@ -53,9 +53,9 @@ public sealed class JsDate : ObjectInstance
         _dateValue = dateValue.TimeClip();
     }
 
-    private JsDate(Engine engine, long dateValueMs, DateFlags flags) : base(engine, ObjectClass.Date, InternalTypes.Object | InternalTypes.PlainObject)
+    private JsDate(Engine engine, DatePrototype prototype, long dateValueMs, DateFlags flags) : base(engine, ObjectClass.Date, InternalTypes.Object | InternalTypes.PlainObject)
     {
-        _prototype = engine.Realm.Intrinsics.Date.PrototypeObject;
+        _prototype = prototype;
         _dateValueMs = dateValueMs;
         _dateFlags = flags;
     }
@@ -64,7 +64,7 @@ public sealed class JsDate : ObjectInstance
     /// The `new Date()` fast path: a millisecond value derived from clock ticks is always inside
     /// the clip range, so the TimeClip validation and the double round-trip are unnecessary.
     /// </summary>
-    internal static JsDate CreateForCurrentTime(Engine engine, long dateValueMs) => new(engine, dateValueMs, DateFlags.None);
+    internal static JsDate CreateForCurrentTime(Engine engine, DatePrototype prototype, long dateValueMs) => new(engine, prototype, dateValueMs, DateFlags.None);
 
     public DateTime ToDateTime()
     {

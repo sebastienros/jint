@@ -76,7 +76,7 @@ internal sealed partial class CollatorPrototype : Prototype
     {
         var collator = ValidateCollator(thisObject);
 
-        var result = OrdinaryObjectCreate(Engine, Engine.Realm.Intrinsics.Object.PrototypeObject);
+        var result = OrdinaryObjectCreate(Engine, _realm.Intrinsics.Object.PrototypeObject);
 
         result.CreateDataPropertyOrThrow("locale", collator.Locale);
         result.CreateDataPropertyOrThrow("usage", collator.Usage);

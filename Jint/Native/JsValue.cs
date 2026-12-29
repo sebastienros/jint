@@ -141,7 +141,7 @@ public abstract partial class JsValue : IEquatable<JsValue>
                     }
                     var syncIteratorRecord = GetIterator(realm, GeneratorKind.Sync, syncMethod);
                     // CreateAsyncFromSyncIterator - wrap the sync iterator in an async adapter
-                    var asyncFromSync = new AsyncFromSyncIterator(obj.Engine, syncIteratorRecord.Iterator);
+                    var asyncFromSync = new AsyncFromSyncIterator(obj.Engine, realm, syncIteratorRecord.Iterator);
                     iterator = new IteratorInstance.ObjectIterator(asyncFromSync);
                     return true;
                 }

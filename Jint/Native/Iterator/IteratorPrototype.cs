@@ -395,7 +395,7 @@ internal partial class IteratorPrototype : Prototype
     /// https://tc39.es/ecma262/#sec-get-iterator.prototype.constructor
     /// </summary>
     [JsAccessor("constructor")]
-    private IteratorConstructor ConstructorGet(JsValue thisObject) => _engine.Intrinsics.Iterator;
+    private IteratorConstructor ConstructorGet(JsValue thisObject) => _realm.Intrinsics.Iterator;
 
     /// <summary>
     /// https://tc39.es/ecma262/#sec-set-iterator.prototype.constructor
@@ -403,7 +403,7 @@ internal partial class IteratorPrototype : Prototype
     [JsAccessor("constructor", AccessorKind.Set)]
     private JsValue ConstructorSet(JsValue thisObject, JsValue value)
     {
-        SetterThatIgnoresPrototypeProperties(thisObject, _engine.Intrinsics.IteratorPrototype, CommonProperties.Constructor, value);
+        SetterThatIgnoresPrototypeProperties(thisObject, _realm.Intrinsics.IteratorPrototype, CommonProperties.Constructor, value);
         return Undefined;
     }
 
@@ -421,7 +421,7 @@ internal partial class IteratorPrototype : Prototype
     [JsSymbolAccessor("ToStringTag", AccessorKind.Set)]
     private JsValue ToStringTagSet(JsValue thisObject, JsValue value)
     {
-        SetterThatIgnoresPrototypeProperties(thisObject, _engine.Intrinsics.IteratorPrototype, GlobalSymbolRegistry.ToStringTag, value);
+        SetterThatIgnoresPrototypeProperties(thisObject, _realm.Intrinsics.IteratorPrototype, GlobalSymbolRegistry.ToStringTag, value);
         return Undefined;
     }
 
@@ -474,7 +474,7 @@ internal partial class IteratorPrototype : Prototype
         var iterated = GetIteratorDirect(o);
 
         // Create and return map iterator
-        return new MapIterator(_engine, iterated, mapperCallable);
+        return new MapIterator(_engine, _realm, iterated, mapperCallable);
     }
 
     private static IteratorInstance.ObjectIterator GetIteratorDirect(ObjectInstance objectInstance) => new(objectInstance);
@@ -553,7 +553,7 @@ internal partial class IteratorPrototype : Prototype
         var iterated = GetIteratorDirect(o);
 
         // Create and return filter iterator
-        return new FilterIterator(_engine, iterated, predicateCallable);
+        return new FilterIterator(_engine, _realm, iterated, predicateCallable);
     }
 
     /// <summary>
@@ -577,7 +577,7 @@ internal partial class IteratorPrototype : Prototype
         var iterated = GetIteratorDirect(o);
 
         // Create and return take iterator
-        return new TakeIterator(_engine, iterated, lim);
+        return new TakeIterator(_engine, _realm, iterated, lim);
     }
 
     /// <summary>
@@ -601,7 +601,7 @@ internal partial class IteratorPrototype : Prototype
         var iterated = GetIteratorDirect(o);
 
         // Create and return drop iterator
-        return new DropIterator(_engine, iterated, lim);
+        return new DropIterator(_engine, _realm, iterated, lim);
     }
 
     /// <summary>
@@ -682,7 +682,7 @@ internal partial class IteratorPrototype : Prototype
         // 7. Set iterated to ? GetIteratorDirect(O).
         var iterated = GetIteratorDirect(o);
 
-        return new ChunksIterator(_engine, iterated, size);
+        return new ChunksIterator(_engine, _realm, iterated, size);
     }
 
     /// <summary>
@@ -734,7 +734,7 @@ internal partial class IteratorPrototype : Prototype
         // 9. Set iterated to ? GetIteratorDirect(O).
         var iterated = GetIteratorDirect(o);
 
-        return new WindowsIterator(_engine, iterated, size, allowPartial);
+        return new WindowsIterator(_engine, _realm, iterated, size, allowPartial);
     }
 
     /// <summary>
@@ -792,7 +792,7 @@ internal partial class IteratorPrototype : Prototype
         var iterated = GetIteratorDirect(o);
 
         // Create and return flatMap iterator
-        return new FlatMapIterator(_engine, iterated, mapperCallable);
+        return new FlatMapIterator(_engine, _realm, iterated, mapperCallable);
     }
 
     /// <summary>
@@ -1228,15 +1228,20 @@ internal partial class IteratorPrototype : Prototype
     [JsSymbolFunction("Iterator", Length = 0, Flags = PropertyFlag.NonEnumerable, CaptureField = nameof(_originalIteratorFunction))]
     private static JsValue ToIterator(JsValue thisObject) => thisObject;
 
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-iterator.prototype-%symbol.dispose%
+    /// The receiver need not be an object: GetMethod reads <c>return</c> with GetV, so a primitive is looked up on its
+    /// prototype, and only <c>undefined</c> and <c>null</c> are a <c>TypeError</c>.
+    /// </summary>
     [JsSymbolFunction("Dispose", Length = 0, Flags = PropertyFlag.NonEnumerable)]
-    private static JsValue Dispose(JsValue thisObject)
+    private JsValue Dispose(JsValue thisObject)
     {
-        var method = thisObject.AsObject().GetMethod(CommonProperties.Return);
-        if (method is not null)
-        {
-            method.Call(thisObject, Arguments.Empty);
-        }
+        // 2. Let return be ? GetMethod(O, "return").
+        // 3. If return is not undefined, then
+        //    a. Perform ? Call(return, O, « »).
+        GetMethod(_realm, thisObject, CommonProperties.Return)?.Call(thisObject, Arguments.Empty);
 
+        // 4. Return undefined.
         return Undefined;
     }
 

@@ -188,7 +188,7 @@ internal sealed partial class ReadableStreamConstructor : Constructor
         // CreateAsyncFromSyncIterator, which is also what `for await…of` uses for a synchronous iterable:
         // the wrapper's next() awaits each value, so a sequence of promises yields the values they settle to.
         var syncIterator = asyncIterable.GetIteratorFromMethod(_realm, syncMethod);
-        return new IteratorInstance.ObjectIterator(new AsyncFromSyncIterator(_engine, syncIterator.Iterator));
+        return new IteratorInstance.ObjectIterator(new AsyncFromSyncIterator(_engine, _realm, syncIterator.Iterator));
     }
 
     /// <summary>

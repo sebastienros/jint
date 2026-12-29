@@ -3263,7 +3263,7 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
         }
     }
 
-    internal JsArray EnumerableOwnProperties(EnumerableOwnPropertyNamesKind kind)
+    internal JsArray EnumerableOwnProperties(Realm realm, EnumerableOwnPropertyNamesKind kind)
     {
         var ownKeys = GetOwnPropertyKeys(Types.String);
 
@@ -3280,6 +3280,7 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
         // instead of retaining the over-allocated backing.
         var target = new JsValue[ownKeys.Count];
         var count = 0;
+        var arrayConstructor = realm.Intrinsics.Array;
 
         for (var i = 0; i < ownKeys.Count; i++)
         {
@@ -3311,7 +3312,7 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
                     }
                     else
                     {
-                        target[count++] = new JsArray(_engine, [property, value]);
+                        target[count++] = new JsArray(arrayConstructor, [property, value]);
                     }
                 }
             }
@@ -3319,12 +3320,12 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
 
         if (count == target.Length)
         {
-            return new JsArray(_engine, target);
+            return new JsArray(arrayConstructor, target);
         }
 
         var exact = new JsValue[count];
         System.Array.Copy(target, exact, count);
-        return new JsArray(_engine, exact);
+        return new JsArray(arrayConstructor, exact);
     }
 
     internal enum EnumerableOwnPropertyNamesKind
@@ -3332,22 +3333,6 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
         Key,
         Value,
         KeyValue
-    }
-
-    internal ObjectInstance AssertThisIsObjectInstance(JsValue value, string methodName)
-    {
-        var instance = value as ObjectInstance;
-        if (instance is null)
-        {
-            ThrowIncompatibleReceiver(value, methodName);
-        }
-        return instance!;
-    }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private void ThrowIncompatibleReceiver(JsValue value, string methodName)
-    {
-        Throw.TypeError(_engine.Realm, $"Method {methodName} called on incompatible receiver {value}");
     }
 
     public override bool Equals(object? obj) => Equals(obj as ObjectInstance);

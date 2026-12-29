@@ -61,7 +61,7 @@ internal sealed partial class ListFormatPrototype : Prototype
     {
         var listFormat = ValidateListFormat(thisObject);
         var stringList = StringListFromIterable(list);
-        return listFormat.FormatToParts(Engine, stringList);
+        return listFormat.FormatToParts(_realm, stringList);
     }
 
     /// <summary>
@@ -72,7 +72,7 @@ internal sealed partial class ListFormatPrototype : Prototype
     {
         var listFormat = ValidateListFormat(thisObject);
 
-        var result = OrdinaryObjectCreate(Engine, Engine.Realm.Intrinsics.Object.PrototypeObject);
+        var result = OrdinaryObjectCreate(Engine, _realm.Intrinsics.Object.PrototypeObject);
 
         result.CreateDataPropertyOrThrow("locale", listFormat.Locale);
         result.CreateDataPropertyOrThrow("type", listFormat.ListType);

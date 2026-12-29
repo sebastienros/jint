@@ -20,7 +20,7 @@ internal sealed partial class IntrinsicTypedArrayConstructor : Constructor
         string functionName) : base(engine, realm, new JsString(functionName))
     {
         _prototype = functionPrototype;
-        PrototypeObject = new IntrinsicTypedArrayPrototype(engine, objectPrototype, this);
+        PrototypeObject = new IntrinsicTypedArrayPrototype(engine, realm, objectPrototype, this);
         _length = new PropertyDescriptor(JsNumber.PositiveZero, PropertyFlag.Configurable);
         _prototypeDescriptor = new PropertyDescriptor(PrototypeObject, PropertyFlag.AllForbidden);
     }

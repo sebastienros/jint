@@ -151,7 +151,7 @@ internal sealed partial class JsonInstance : BuiltinShapeObject
             }
             else
             {
-                var keys = obj.EnumerableOwnProperties(EnumerableOwnPropertyNamesKind.Key);
+                var keys = obj.EnumerableOwnProperties(_realm, EnumerableOwnPropertyNamesKind.Key);
                 var entries = parseNode?.Entries;
                 foreach (var p in keys)
                 {
@@ -201,12 +201,19 @@ internal sealed partial class JsonInstance : BuiltinShapeObject
     {
         var jsonString = TypeConverter.ToString(text);
 
+        // The parser creates its objects and raises its errors in the running realm, which has to be this function's.
+        // Nothing of a script runs while it parses.
         var parser = new JsonParser(_engine);
 
         if (reviver.HasCall)
         {
             // Parse with source tracking
-            var parseResult = parser.ParseWithSourceInfo(jsonString);
+            JsonParseResult parseResult;
+            using (new RealmScope(_engine, _realm))
+            {
+                parseResult = parser.ParseWithSourceInfo(jsonString);
+            }
+
             var root = _realm.Intrinsics.Object.Construct(Arguments.Empty);
             var rootName = JsString.Empty;
             root.CreateDataPropertyOrThrow(rootName, parseResult.Value);
@@ -231,8 +238,10 @@ internal sealed partial class JsonInstance : BuiltinShapeObject
         }
         else
         {
-            var unfiltered = parser.Parse(jsonString);
-            return unfiltered;
+            using (new RealmScope(_engine, _realm))
+            {
+                return parser.Parse(jsonString);
+            }
         }
     }
 
@@ -244,7 +253,7 @@ internal sealed partial class JsonInstance : BuiltinShapeObject
             return Undefined;
         }
 
-        var serializer = new JsonSerializer(_engine);
+        var serializer = new JsonSerializer(_engine, _realm);
         return serializer.Serialize(value, replacer, space);
     }
 }

@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using Jint.Native.Object;
+using Jint.Runtime;
 
 namespace Jint.Native.Intl;
 
@@ -95,9 +96,9 @@ internal sealed class JsRelativeTimeFormat : ObjectInstance
     /// <summary>
     /// Formats a relative time value and returns parts.
     /// </summary>
-    internal JsArray FormatToParts(Engine engine, double value, string unit)
+    internal JsArray FormatToParts(Realm realm, double value, string unit)
     {
-        var result = new JsArray(engine);
+        var result = new JsArray(realm.Intrinsics.Array);
         uint index = 0;
 
         var absValue = System.Math.Abs(value);
@@ -106,11 +107,11 @@ internal sealed class JsRelativeTimeFormat : ObjectInstance
 
         if (TryGetSpecialPhrase(absValue, unit, isPast, out var specialPhrase))
         {
-            AddLiteralPart(engine, result, ref index, specialPhrase);
+            AddLiteralPart(realm, result, ref index, specialPhrase);
             return result;
         }
 
-        FormatPatternToParts(engine, result, ref index, GetPattern(absValue, unit, isPast), absValue, unit);
+        FormatPatternToParts(realm, result, ref index, GetPattern(absValue, unit, isPast), absValue, unit);
         return result;
     }
 
@@ -146,7 +147,7 @@ internal sealed class JsRelativeTimeFormat : ObjectInstance
     /// <summary>
     /// Formats a pattern like "in {0} days" or "{0} days ago" to parts.
     /// </summary>
-    private void FormatPatternToParts(Engine engine, JsArray result, ref uint index, string pattern, double value, string unit)
+    private void FormatPatternToParts(Realm realm, JsArray result, ref uint index, string pattern, double value, string unit)
     {
         const string placeholder = "{0}";
         var placeholderIndex = pattern.IndexOf(placeholder, StringComparison.Ordinal);
@@ -154,30 +155,30 @@ internal sealed class JsRelativeTimeFormat : ObjectInstance
         if (placeholderIndex < 0)
         {
             // No placeholder found, treat as literal
-            AddLiteralPart(engine, result, ref index, pattern);
+            AddLiteralPart(realm, result, ref index, pattern);
             return;
         }
 
         // Add literal before placeholder
         if (placeholderIndex > 0)
         {
-            AddLiteralPart(engine, result, ref index, pattern.Substring(0, placeholderIndex));
+            AddLiteralPart(realm, result, ref index, pattern.Substring(0, placeholderIndex));
         }
 
         // Add number parts
-        AddNumberParts(engine, result, ref index, value, unit, CultureInfo, NumberingSystem);
+        AddNumberParts(realm, result, ref index, value, unit, CultureInfo, NumberingSystem);
 
         // Add literal after placeholder
         var afterPlaceholder = placeholderIndex + placeholder.Length;
         if (afterPlaceholder < pattern.Length)
         {
-            AddLiteralPart(engine, result, ref index, pattern.Substring(afterPlaceholder));
+            AddLiteralPart(realm, result, ref index, pattern.Substring(afterPlaceholder));
         }
     }
 
-    private static void AddLiteralPart(Engine engine, JsArray result, ref uint index, string value)
+    private void AddLiteralPart(Realm realm, JsArray result, ref uint index, string value)
     {
-        var part = OrdinaryObjectCreate(engine, engine.Realm.Intrinsics.Object.PrototypeObject);
+        var part = OrdinaryObjectCreate(_engine, realm.Intrinsics.Object.PrototypeObject);
         part.Set("type", "literal");
         part.Set("value", value);
         result.SetIndexValue(index++, part, updateLength: true);
@@ -186,7 +187,7 @@ internal sealed class JsRelativeTimeFormat : ObjectInstance
     /// <summary>
     /// Adds number parts using NumberFormat (per ECMA-402 17.5.2 step 11: use PartitionNumberPattern).
     /// </summary>
-    private void AddNumberParts(Engine engine, JsArray result, ref uint index, double value, string unit, CultureInfo cultureInfo, string numberingSystem)
+    private void AddNumberParts(Realm realm, JsArray result, ref uint index, double value, string unit, CultureInfo cultureInfo, string numberingSystem)
     {
         // Use NumberFormat to get properly formatted parts with grouping separators
         var numberParts = NumberFormat.FormatToParts(value);
@@ -194,7 +195,7 @@ internal sealed class JsRelativeTimeFormat : ObjectInstance
         // Copy parts from NumberFormat, adding "unit" property to each
         foreach (var numberPart in numberParts)
         {
-            var part = OrdinaryObjectCreate(engine, engine.Realm.Intrinsics.Object.PrototypeObject);
+            var part = OrdinaryObjectCreate(_engine, realm.Intrinsics.Object.PrototypeObject);
             part.Set("type", numberPart.Type);
             part.Set("value", numberPart.Value);
             part.Set("unit", unit);

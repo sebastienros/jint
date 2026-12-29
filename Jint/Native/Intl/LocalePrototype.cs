@@ -240,7 +240,7 @@ internal sealed partial class LocalePrototype : Prototype
 
     private JsArray CreateArrayOfOne(string value)
     {
-        var result = new JsArray(Engine, 1);
+        var result = new JsArray(_realm.Intrinsics.Array, 1);
         result.SetIndexValue(0, value, updateLength: true);
         return result;
     }
@@ -253,7 +253,7 @@ internal sealed partial class LocalePrototype : Prototype
             values[i] = JsString.Create(list[i]);
         }
 
-        return new JsArray(Engine, values);
+        return new JsArray(_realm.Intrinsics.Array, values);
     }
 
     /// <summary>
@@ -345,7 +345,7 @@ internal sealed partial class LocalePrototype : Prototype
             return CreateArrayOfOne(preferred);
         }
 
-        return new JsArray(Engine, [JsString.Create(preferred), JsString.Create(native)]);
+        return new JsArray(_realm.Intrinsics.Array, [JsString.Create(preferred), JsString.Create(native)]);
     }
 
     /// <summary>
@@ -391,7 +391,7 @@ internal sealed partial class LocalePrototype : Prototype
     {
         var locale = ValidateLocale(thisObject);
 
-        var result = OrdinaryObjectCreate(Engine, Engine.Realm.Intrinsics.Object.PrototypeObject);
+        var result = OrdinaryObjectCreate(Engine, _realm.Intrinsics.Object.PrototypeObject);
 
         var direction = TextDirectionOfLocale(locale);
         result.CreateDataPropertyOrThrow("direction", direction is null ? Undefined : JsString.Create(direction));
@@ -482,7 +482,7 @@ internal sealed partial class LocalePrototype : Prototype
         // https://tc39.es/ecma402/#sec-weekinfooflocale picks rather than for the region subtag alone.
         var fallbackRegion = weekInfo is null ? WeekData.GetLookupRegion(RegionPreference.Of(locale.Locale)) : null;
 
-        var result = OrdinaryObjectCreate(Engine, Engine.Realm.Intrinsics.Object.PrototypeObject);
+        var result = OrdinaryObjectCreate(Engine, _realm.Intrinsics.Object.PrototypeObject);
 
         // First day of week (1=Monday, 7=Sunday). The fw extension wins over the provider and the data.
         int firstDayNum;
@@ -520,7 +520,7 @@ internal sealed partial class LocalePrototype : Prototype
             weekendDays = WeekData.GetWeekend(fallbackRegion);
         }
 
-        var weekend = new JsArray(Engine, (uint) weekendDays.Length);
+        var weekend = new JsArray(_realm.Intrinsics.Array, (uint) weekendDays.Length);
         for (var i = 0; i < weekendDays.Length; i++)
         {
             weekend.SetIndexValue((uint) i, weekendDays[i], updateLength: true);

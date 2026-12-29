@@ -248,7 +248,7 @@ public sealed partial class ArrayConstructor : Constructor
             // CreateAsyncFromSyncIterator, https://tc39.es/ecma262/#sec-createasyncfromsynciterator: the record around
             // the wrapper, whose [[NextMethod]] is the wrapper's own `next`.
             var syncIterator = asyncItems.GetIterator(_realm, GeneratorKind.Sync, usingSyncIterator!);
-            iterator = new IteratorInstance.ObjectIterator(new AsyncFromSyncIterator(_engine, syncIterator.Iterator));
+            iterator = new IteratorInstance.ObjectIterator(new AsyncFromSyncIterator(_engine, _realm, syncIterator.Iterator));
         }
 
         // If iteratorRecord is not undefined: If IsConstructor(C), let A be ? Construct(C), else ! ArrayCreate(0).
@@ -359,7 +359,7 @@ public sealed partial class ArrayConstructor : Constructor
                 catch (Exception e) when (ThrowCompletion.Is(e))
                 {
                     // Step 8.d.xii: IfAbruptCloseAsyncIterator(defineStatus, iteratorRecord).
-                    iterator.AsyncIteratorClose(CompletionType.Throw, ThrowCompletion.ValueOf(e, _realm), promiseCapability);
+                    iterator.AsyncIteratorClose(_realm, CompletionType.Throw, ThrowCompletion.ValueOf(e, _realm), promiseCapability);
                     return;
                 }
 
@@ -376,7 +376,7 @@ public sealed partial class ArrayConstructor : Constructor
             }
             catch (Exception e) when (ThrowCompletion.Is(e))
             {
-                iterator.AsyncIteratorClose(CompletionType.Throw, ThrowCompletion.ValueOf(e, _realm), promiseCapability);
+                iterator.AsyncIteratorClose(_realm, CompletionType.Throw, ThrowCompletion.ValueOf(e, _realm), promiseCapability);
                 return;
             }
 
@@ -392,19 +392,19 @@ public sealed partial class ArrayConstructor : Constructor
                 }
                 catch (Exception e) when (ThrowCompletion.Is(e))
                 {
-                    iterator.AsyncIteratorClose(CompletionType.Throw, ThrowCompletion.ValueOf(e, _realm), promiseCapability);
+                    iterator.AsyncIteratorClose(_realm, CompletionType.Throw, ThrowCompletion.ValueOf(e, _realm), promiseCapability);
                     return;
                 }
 
                 FromAsyncIteratorLoop(iterator, target, callable, thisArg, promiseCapability, k + 1);
             },
-            reason => iterator.AsyncIteratorClose(CompletionType.Throw, reason, promiseCapability),
+            reason => iterator.AsyncIteratorClose(_realm, CompletionType.Throw, reason, promiseCapability),
             promiseCapability);
         }
         catch (Exception e) when (ThrowCompletion.Is(e))
         {
             // The Await's PromiseResolve reading a promise's constructor threw: an abrupt mappedValue, step 8.d.ix.4.
-            iterator.AsyncIteratorClose(CompletionType.Throw, ThrowCompletion.ValueOf(e, _realm), promiseCapability);
+            iterator.AsyncIteratorClose(_realm, CompletionType.Throw, ThrowCompletion.ValueOf(e, _realm), promiseCapability);
         }
     }
 
@@ -552,6 +552,10 @@ public sealed partial class ArrayConstructor : Constructor
         }
     }
 
+    /// <summary>
+    /// The array-like branch of https://tc39.es/ecma262/#sec-array.from. The length is read once, before the loop: a
+    /// mapper that changes it neither ends the loop earlier nor makes it longer.
+    /// </summary>
     private ObjectInstance ConstructArrayFromArrayLike(
         JsValue thisObj,
         ArrayOperations source,
@@ -587,9 +591,6 @@ public sealed partial class ArrayConstructor : Constructor
             if (callable is not null)
             {
                 value = invoker.Call(thisArg, value, i);
-
-                // function can alter data
-                length = source.GetLongLength();
             }
 
             target.CreateDataPropertyOrThrow(i, value);
@@ -962,9 +963,8 @@ public sealed partial class ArrayConstructor : Constructor
 
         if (c.IsConstructor)
         {
-            var thisRealm = _engine.ExecutionContext.Realm;
             var realmC = GetFunctionRealm(c);
-            if (!ReferenceEquals(thisRealm, realmC))
+            if (!ReferenceEquals(_realm, realmC))
             {
                 if (ReferenceEquals(c, realmC.Intrinsics.Array))
                 {

@@ -11,10 +11,10 @@ namespace Jint.Native.Iterator;
 /// </summary>
 internal sealed class AsyncFromSyncIterator : ObjectInstance
 {
-    public AsyncFromSyncIterator(Engine engine, IteratorInstance syncIterator) : base(engine)
+    public AsyncFromSyncIterator(Engine engine, Realm realm, IteratorInstance syncIterator) : base(engine)
     {
         SyncIterator = syncIterator;
-        _prototype = engine.Realm.Intrinsics.AsyncFromSyncIteratorPrototype;
+        _prototype = realm.Intrinsics.AsyncFromSyncIteratorPrototype;
     }
 
     /// <summary>
