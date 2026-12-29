@@ -99,8 +99,8 @@ public partial class Engine
     /// <summary>
     /// Holds the message ports and the streams that the end of the cycle has to reach, until the result is disposed. The
     /// engine lists them weakly, so begin before anything of the cycle is let go, whether globals, jobs, timers or waits, and
-    /// end after <see cref="EndEvaluationCycle"/>. A collection could otherwise take a port before it is closed, and the stream
-    /// at its other end would never hear of the end.
+    /// end after <see cref="EndEvaluationCycle"/>. A collection in between could otherwise take a stream that only one of
+    /// those holds, or a port with a transferred stream in its queue, and the source of that stream would never hear of the end.
     /// </summary>
     internal CycleEndHold HoldForCycleEnd() => new(_waitingStreams?.GetLive(), _webApi?.GetLiveMessagePorts());
 

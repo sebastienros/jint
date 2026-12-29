@@ -208,6 +208,8 @@ internal sealed partial class ReadableStreamBYOBReaderPrototype : Prototype
             => _capability.Resolve(IteratorResult.CreateValueIteratorPosition(_engine, chunk, JsBoolean.True));
 
         internal override void ErrorSteps(JsValue error) => _capability.Reject(error);
+
+        public override void AddWaiting(List<JsPromise> waiting) => _capability.AddWaiting(waiting);
     }
 }
 #endif

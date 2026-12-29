@@ -139,7 +139,7 @@ internal sealed class ReadableByteStreamTee : StreamTee
         {
             ReadableByteStreamControllerOperations.Error(first, e.Error);
             ReadableByteStreamControllerOperations.Error(second, e.Error);
-            _cancelCapability.Resolve(ReadableStreamOperations.Cancel(_stream, e.Error));
+            CancelOriginal(e.Error);
             clone = null!;
             return false;
         }

@@ -28,7 +28,7 @@ namespace Jint.WebApi.Locks;
 /// rather than in the manager because it only exists once a grant happens.
 /// </para>
 /// </remarks>
-internal sealed class LockOperation
+internal sealed class LockOperation : IInterruptedWaiter
 {
     private readonly Engine _engine;
     private readonly Realm _realm;
@@ -107,8 +107,7 @@ internal sealed class LockOperation
     /// which is what <c>web-locks/ifAvailable.https.any.js</c> asserts in both its synchronous and its
     /// asynchronous form.
     /// </remarks>
-    internal void InvokeWithoutLock()
-        => _released.Resolve(StreamPromises.PromiseCall(_engine, _realm, _callback, JsValue.Undefined, [JsValue.Null]));
+    internal void InvokeWithoutLock() => _released.Resolve(InvokeCallback(JsValue.Null, onInterrupted: null));
 
     /// <summary>
     /// The engine half of https://w3c.github.io/web-locks/#process-the-lock-request-queue's last step: the
@@ -144,7 +143,7 @@ internal sealed class LockOperation
         // "Let r be the result of invoking callback with a new Lock object ...; resolve waiting with r." The
         // WebIDL invocation of a promise-returning callback is what turns a non-promise return value into a
         // resolved promise and a throw into a rejected one.
-        var waiting = StreamPromises.PromiseCall(_engine, _realm, _callback, JsValue.Undefined, [lockObject]);
+        var waiting = InvokeCallback(lockObject, (operation, _) => operation.ReleaseAfterInterruption(held));
 
         // §2.4: "When lock's waiting promise settles (fulfills or rejects) ... release the lock lock; resolve
         // lock's released promise with lock's waiting promise." Resolving with the promise rather than with
@@ -154,7 +153,42 @@ internal sealed class LockOperation
             _engine,
             waiting,
             _ => SettleReleased(held, waiting),
-            _ => SettleReleased(held, waiting));
+            _ => SettleReleased(held, waiting),
+            waiter: this);
+    }
+
+    /// <summary>"The result of invoking callback" with <paramref name="argument"/>.</summary>
+    /// <param name="argument">The lock, or <c>null</c>.</param>
+    /// <param name="onInterrupted">What remains to be done when an interruption ends the callback, in a job of its own.</param>
+    private JsPromise InvokeCallback(JsValue argument, Action<LockOperation, JsValue>? onInterrupted)
+        => StreamPromises.Perform(
+            _engine,
+            _realm,
+            this,
+            operation => StreamPromises.PromiseCall(operation._engine, operation._realm, operation._callback, JsValue.Undefined, [argument]),
+            onInterrupted,
+            waiter: this);
+
+    /// <summary>
+    /// The waiting promise counts as rejected. The released one is rejected at once and not with the lock: a limit on memory
+    /// ends the evaluation cycle, which releases the lock and drops the job that would do both.
+    /// </summary>
+    public void EndInterrupted(Exception exception)
+    {
+        if (!_settled && !_stolen)
+        {
+            _released.RejectInterrupted(exception, _realm, Interruption.OfJob);
+        }
+    }
+
+    public void AddWaiting(List<JsPromise> waiting) => _released.AddWaiting(waiting);
+
+    private void ReleaseAfterInterruption(HeldLockEntry held)
+    {
+        if (!_settled && !_stolen)
+        {
+            Release(held);
+        }
     }
 
     /// <summary>

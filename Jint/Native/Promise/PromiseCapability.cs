@@ -28,7 +28,7 @@ namespace Jint.Native.Promise;
 /// their delegate, and <see cref="Of"/> gets from such a function to the promise it settles.
 /// </para>
 /// </remarks>
-internal sealed class PromiseCapability : IPromiseWaiter
+internal sealed class PromiseCapability : IInterruptedWaiter
 {
     private readonly Engine _engine;
     internal readonly JsValue PromiseInstance;
@@ -155,6 +155,9 @@ internal sealed class PromiseCapability : IPromiseWaiter
             interruption.HoldBack(() => Reject(error), _engine.CaptureEventLoopRegistration());
         }
     }
+
+    void IInterruptedWaiter.EndInterrupted(Exception exception)
+        => RejectInterrupted(exception, _promise?.Realm ?? _engine.Realm, Interruption.OfJob);
 
     public void AddWaiting(List<JsPromise> waiting)
     {
