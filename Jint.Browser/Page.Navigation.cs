@@ -252,9 +252,7 @@ public sealed partial class Page
     {
         engine ??= _loop.CurrentEngine;
 
-        // https://html.spec.whatwg.org/multipage/browsing-the-web.html#navigate returns while the document's unload counter is
-        // above zero.
-        if (!reload && engine is not null && PageRuntime.Find(engine) is { IsUnloading: true } && FragmentTarget(engine, url) is not null)
+        if (IsUnloading(engine))
         {
             return;
         }
@@ -344,7 +342,19 @@ public sealed partial class Page
     /// </remarks>
     private bool TryFragmentNavigation(Engine engine, string url, bool replace)
     {
-        if (FragmentTarget(engine, url) is not { } href)
+        if (_closed || !ReferenceEquals(engine, _loop.CurrentEngine))
+        {
+            return false;
+        }
+
+        var target = PageUrl.Parse(url, _url);
+        if (target?.Fragment is null)
+        {
+            return false;
+        }
+
+        var href = target.Serialize();
+        if (!PageUrl.IsSameDocument(_url, href))
         {
             return false;
         }
@@ -359,18 +369,21 @@ public sealed partial class Page
         return true;
     }
 
-    /// <summary>The URL <paramref name="url"/> resolves to when going there only moves the displayed document to a fragment.</summary>
-    private string? FragmentTarget(Engine engine, string url)
-        => !_closed && ReferenceEquals(engine, _loop.CurrentEngine)
-            && PageUrl.Parse(url, _url) is { Fragment: not null } target
-            && target.Serialize() is var href && PageUrl.IsSameDocument(_url, href)
-                ? href
-                : null;
+    /// <summary>
+    /// https://html.spec.whatwg.org/multipage/browsing-the-web.html#navigate returns while the document's unload counter is above
+    /// zero, wherever the navigation goes.
+    /// </summary>
+    private static bool IsUnloading(Engine? engine) => engine is not null && PageRuntime.Find(engine) is { IsUnloading: true };
 
     /// <summary>The same, for a form submission that ends in a <c>POST</c>.</summary>
     internal void RequestFormPost(string url, byte[] body, string contentType, JsValue? source = null,
         JsValue? formData = null, bool userInitiated = false, string? referrer = null)
     {
+        if (IsUnloading(_loop.CurrentEngine))
+        {
+            return;
+        }
+
         var navigation = PageRuntime.Find(_loop.CurrentEngine!)?.Dom.ExistingNavigation;
         if (navigation?.Handle(url, "push", source: source, formData: formData, userInitiated: userInitiated) == true) return;
         Start(new NavigationRequest(
@@ -524,14 +537,18 @@ public sealed partial class Page
     {
         long lastWaiter;
         lock (_waitersGate) lastWaiter = _lastWaiter;
+
+        // A listener can move again, so this nests as deep as the page likes. A flag and not a catch that throws again: every
+        // level would keep its frames, and a limit that stops the page deep down would overflow the stack.
+        var fired = false;
         try
         {
             FirePopState(runtime.Engine, serializedState: null);
+            fired = true;
         }
-        catch
+        finally
         {
-            SignalNavigation(lastWaiter);
-            throw;
+            if (!fired) SignalNavigation(lastWaiter);
         }
 
         runtime.Engine.Tasks.Post(() =>
