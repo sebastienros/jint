@@ -27,6 +27,9 @@ parser driver in [Parsing](Parsing/AGENTS.md), the box model in [box-model.md](.
   goes on.
 - A nested script gets its own time and gives the outer turn its full time back. Memory does not start again, and neither
   do the statement limits while script runs: `document.write` would renew the limits of its caller.
+- **The tasks that run at the end of an entry share one `MaxTaskDuration` for the whole turn**, in real time. Each has its own
+  budget, so nothing else ends a chain that queues itself. The drain stops after a task, never before its
+  first one, and the loop runs the rest.
 - `ReplaceEngine` ends the turn on the old engine and starts one on the new.
 - Microtasks have their own lane, so that a queued command cannot separate a task from them. Pump with `ProcessTask`, one
   task at a time, so that a busy page cannot hide a close.

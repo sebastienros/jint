@@ -526,6 +526,18 @@ internal static class MathPolyfills
     }
 }
 
+internal static class StopwatchPolyfills
+{
+    extension(System.Diagnostics.Stopwatch)
+    {
+#if !NET8_0_OR_GREATER
+        // Arrived in .NET 7.
+        public static TimeSpan GetElapsedTime(long startingTimestamp)
+            => TimeSpan.FromSeconds((System.Diagnostics.Stopwatch.GetTimestamp() - startingTimestamp) / (double) System.Diagnostics.Stopwatch.Frequency);
+#endif
+    }
+}
+
 internal static class GCPolyfills
 {
     internal static bool AllocatedBytesForCurrentThreadIsSupported
