@@ -44,7 +44,7 @@ internal static class ExceptionDataHelper
     internal static void TryAttachJavaScriptLocation(
         Exception exception,
         Engine engine,
-        in SourceLocation location)
+        Node node)
     {
         try
         {
@@ -56,12 +56,12 @@ internal static class ExceptionDataHelper
 
             if (!data.Contains(JintExceptionDataKeys.Location))
             {
-                data[JintExceptionDataKeys.Location] = JintExceptionLocation.FromSourceLocation(in location);
+                data[JintExceptionDataKeys.Location] = JintExceptionLocation.FromSourceLocation(in node.LocationRef);
             }
 
             if (!data.Contains(JintExceptionDataKeys.CallStack))
             {
-                data[JintExceptionDataKeys.CallStack] = engine.CallStack.BuildCallStackString(engine, location);
+                data[JintExceptionDataKeys.CallStack] = engine.CallStack.BuildCallStackString(engine, node);
             }
         }
         catch

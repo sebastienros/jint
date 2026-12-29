@@ -50,6 +50,29 @@ public class DebuggerPauseLoopTests
     }
 
     /// <summary>
+    /// The frame of a caller is at the name of the method it calls, as in the text of a stack. The protocol counts lines
+    /// and columns from zero.
+    /// </summary>
+    [Test]
+    public async Task TheFrameOfACallerIsAtTheNameOfTheMethod()
+    {
+        await using var session = await AttachedSession.CreateAsync();
+        await session.EnableDebuggerAsync();
+        await session.ResultAsync("Debugger.setBreakpointByUrl", """{"url":"chain.js","lineNumber":1}""");
+
+        var running = session.Target.PostAsync(engine => engine.Execute(
+            "const a = { b() { return this; }, c() {\nreturn 1; } };\na\n  .b()\n    .c();", "chain.js"));
+
+        var paused = await session.EventAsync("Debugger.paused");
+        var caller = paused.GetProperty("callFrames")[1].GetProperty("location");
+        caller.GetProperty("lineNumber").GetInt32().Should().Be(4);
+        caller.GetProperty("columnNumber").GetInt32().Should().Be(5);
+
+        await session.ResultAsync("Debugger.resume");
+        await running;
+    }
+
+    /// <summary>
     /// A client that goes away while the engine is paused has to release it, or the host's thread is wedged
     /// for as long as the process lives.
     /// </summary>

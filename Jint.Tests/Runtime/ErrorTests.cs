@@ -180,7 +180,7 @@ var b = function(v) {
         var e = engine.Evaluate(@"b(7)", "main.js").AsString();
 
         var stack = e;
-        EqualIgnoringNewLineDifferences(@"    at a (custom.js:4:13)
+        EqualIgnoringNewLineDifferences(@"    at a (custom.js:4:16)
     at b (custom.js:11:10)
     at main.js:1:1", stack);
     }
@@ -443,10 +443,10 @@ try { thrower(); } catch (err) { typeof err.stack; }").AsString().Should().Be("u
 
         javaScriptException.Message.Should().Be("Cannot read properties of null (reading 'Name')");
         EqualIgnoringNewLineDifferences(@"    at recursive (<anonymous>:6:44)
-    at recursive (<anonymous>:8:32)
-    at recursive (<anonymous>:8:32)
-    at recursive (<anonymous>:8:32)
-    at <anonymous>:12:17", javaScriptException.JavaScriptStackTrace);
+    at recursive (<anonymous>:8:37)
+    at recursive (<anonymous>:8:37)
+    at recursive (<anonymous>:8:37)
+    at <anonymous>:12:22", javaScriptException.JavaScriptStackTrace);
 
         var expected = new List<string>
         {

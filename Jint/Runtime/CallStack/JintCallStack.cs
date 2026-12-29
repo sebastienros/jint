@@ -297,11 +297,12 @@ internal sealed class JintCallStack
         return string.Join("->", _stack.Select(static cse => cse.ToString()).Reverse());
     }
 
-    internal string BuildCallStackString(Engine engine, SourceLocation location, int excludeTop = 0)
-    {
-        // The live stack is walked directly; only the elements below the excluded top frames are read.
-        return BuildCallStackString(engine, location, _stack._array, _stack._size - excludeTop);
-    }
+    // Both overloads walk the live stack directly.
+    internal string BuildCallStackString(Engine engine, in SourceLocation location)
+        => BuildCallStackString(engine, location, location.Start, _stack._array, _stack._size);
+
+    internal string BuildCallStackString(Engine engine, Node node)
+        => BuildCallStackString(engine, node.Location, StackPosition.Of(node), _stack._array, _stack._size);
 
     /// <summary>
     /// Copies the current call-stack frames (excluding the top <paramref name="excludeTop"/> ones) into a
@@ -323,17 +324,18 @@ internal sealed class JintCallStack
 
     /// <summary>
     /// Renders the implementation-defined stack-trace string from a set of frames. Shared by the live path
-    /// (<see cref="BuildCallStackString(Engine, SourceLocation, int)"/>) and the deferred capture path
+    /// (<see cref="BuildCallStackString(Engine, Node)"/>) and the deferred capture path
     /// (<see cref="ErrorStackCapture"/>) so both produce byte-identical output. <paramref name="frames"/> is
     /// walked from index <paramref name="frameCount"/>-1 down; only that prefix is read (the live array may
     /// hold additional, excluded top frames beyond <paramref name="frameCount"/>).
     /// </summary>
-    internal static string BuildCallStackString(Engine engine, SourceLocation location, CallStackElement[] frames, int frameCount)
+    internal static string BuildCallStackString(Engine engine, SourceLocation location, Position position, CallStackElement[] frames, int frameCount)
     {
         static void AppendLocation(
             ref ValueStringBuilder sb,
             string shortDescription,
             in SourceLocation loc,
+            Position position,
             CallStackElement? element,
             Options.BuildCallStackDelegate? callStackBuilder)
         {
@@ -354,9 +356,9 @@ internal sealed class JintCallStack
 
             sb.Append(loc.SourceFile);
             sb.Append(':');
-            sb.Append(loc.End.Line);
+            sb.Append(position.Line);
             sb.Append(':');
-            sb.Append(loc.Start.Column + 1); // report column number instead of index
+            sb.Append(position.Column + 1); // report column number instead of index
 
             if (hasShortDescription)
             {
@@ -374,9 +376,10 @@ internal sealed class JintCallStack
         var element = index >= 0 ? frames[index] : (CallStackElement?) null;
         var shortDescription = element?.ToString() ?? "";
 
-        AppendLocation(ref builder, shortDescription, in location, element, customCallStackBuilder);
+        AppendLocation(ref builder, shortDescription, in location, position, element, customCallStackBuilder);
 
         location = element?.Location ?? default;
+        position = element?.Position ?? default;
         index--;
 
         while (index >= -1)
@@ -384,9 +387,10 @@ internal sealed class JintCallStack
             element = index >= 0 ? frames[index] : null;
             shortDescription = element?.ToString() ?? "";
 
-            AppendLocation(ref builder, shortDescription, in location, element, customCallStackBuilder);
+            AppendLocation(ref builder, shortDescription, in location, position, element, customCallStackBuilder);
 
             location = element?.Location ?? default;
+            position = element?.Position ?? default;
             index--;
         }
 
@@ -466,17 +470,17 @@ internal sealed class JintCallStack
 internal sealed class ErrorStackCapture
 {
     private readonly Engine _engine;
-    private readonly SourceLocation _location;
+    private readonly Node _node;
     private readonly CallStackElement[] _frames;
 
-    internal ErrorStackCapture(Engine engine, in SourceLocation location, CallStackElement[] frames)
+    internal ErrorStackCapture(Engine engine, Node node, CallStackElement[] frames)
     {
         _engine = engine;
-        _location = location;
+        _node = node;
         _frames = frames;
     }
 
-    internal string Render() => JintCallStack.BuildCallStackString(_engine, _location, _frames, _frames.Length);
+    internal string Render() => JintCallStack.BuildCallStackString(_engine, _node.Location, StackPosition.Of(_node), _frames, _frames.Length);
 
     /// <summary>
     /// The same walk <see cref="Render"/> makes, reported as data instead of as text, for a caller that has
@@ -491,7 +495,8 @@ internal sealed class ErrorStackCapture
     internal List<CallStackFrameInfo> CollectFrames()
     {
         var collected = new List<CallStackFrameInfo>(_frames.Length + 1);
-        var location = _location;
+        var source = _node.LocationRef.SourceFile;
+        var position = StackPosition.Of(_node);
 
         // The stack is one frame behind function-wise when it is processed from expression level, exactly as
         // in BuildCallStackString: each element names the callee whose call the PREVIOUS location sits in.
@@ -500,11 +505,12 @@ internal sealed class ErrorStackCapture
             var element = index >= 0 ? _frames[index] : (CallStackElement?) null;
             collected.Add(new CallStackFrameInfo(
                 element?.ToString() ?? string.Empty,
-                location.SourceFile ?? string.Empty,
-                location.End.Line,
-                location.Start.Column + 1));
+                source ?? string.Empty,
+                position.Line,
+                position.Column + 1));
 
-            location = element?.Location ?? default;
+            source = element?.Location.SourceFile;
+            position = element?.Position ?? default;
         }
 
         return collected;
