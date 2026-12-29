@@ -294,8 +294,7 @@ public sealed class NativeFramePreparationTests
                 added.remove();
             }
             """);
-        var left = await page.RunOnLoopAsync(static engine => ((IEnumerable) typeof(ParserDriver)
-            .GetField("_arrivedFrames", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(PageRuntime.Find(engine)!.Parser!)!).Cast<object>().Count());
+        var left = await page.RunOnLoopAsync(static engine => LoopbackPage.ArrivedFrames(PageRuntime.Find(engine)!));
         left.Should().Be(0);
         page.Errors.Should().BeEmpty();
     }

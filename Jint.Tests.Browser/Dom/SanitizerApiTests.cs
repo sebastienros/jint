@@ -205,6 +205,26 @@ public sealed class SanitizerApiTests
         fixture.Server.Received.Select(request => request.Path).Should().Contain("/kept").And.NotContain("/removed");
     }
 
+    // The parser gives an inner host its root before the sanitizer runs. Nothing may load or run for what the sanitizer removes.
+    [TestCase("undefined", "")]
+    [TestCase("{ sanitizer: { removeElements: ['img'] } }", "")]
+    [TestCase("{ sanitizer: {} }", "/image.png")]
+    public async Task NothingLoadsForWhatTheSanitizerRemovesFromAShadowRoot(string options, string expected)
+    {
+        await using var fixture = await LoopbackPage.CreateAsync(server => server
+            .MapHtml("/", "<div id=q></div>").MapHtml("/frame", "<script>top.ran = 2</script>"));
+        await fixture.Page.NavigateAsync(fixture.Url("/"));
+        await fixture.Page.EvaluateAsync($$"""
+            q.setHTML(`<div><template shadowrootmode=open><p>kept</p><img src="/image.png" onerror="top.ran = 1">
+                <iframe src="/frame"></iframe><script src="/script.js"></script></template></div>`, {{options}})
+            """);
+        await fixture.Page.WaitForNetworkIdleAsync(TestBudgets.WedgeCeiling);
+
+        (await fixture.Page.EvaluateAsync<string>("q.firstChild.shadowRoot.querySelector('p').textContent + typeof ran")).Should().Be("keptundefined");
+        fixture.Server.Received.Select(request => request.Path).Where(path => path is not ("/" or "/favicon.ico"))
+            .Should().Equal(expected.Split(',', StringSplitOptions.RemoveEmptyEntries));
+    }
+
     [Test]
     public void SetHtmlOnAScriptElementDoesNothing()
     {

@@ -42,6 +42,43 @@ public sealed class FrameInitialDocumentTests
     public async Task ANavigationDuringTheFetchReplacesTheRequest()
         => (await LoadAsync("frame.contentWindow.location = '/other'")).Should().Be("load,other");
 
+    // The older answer is there before the script ends, and so before the task of the navigation: arrived() waits for it. The
+    // script behind the frame runs when the navigation has ended, and the page loads after both.
+    [TestCase("frame.contentWindow.location = '/other'; arrived()", "behind other,load,other,page")]
+    [TestCase("frame.contentWindow.location = '/child?2'; frame.contentWindow.location = '/other'; arrived()", "behind other,load,other,page")]
+    [TestCase("frame.contentWindow.location = '/child?2'; frame.src = '/other'; arrived()", "behind other,load,other,page")]
+    [TestCase("frame.contentWindow.location = 'mailto:a@example.test'; arrived()", "behind ,load,,page")]
+    [TestCase("frame.contentWindow.location = 'javascript:1'; arrived()", "behind ,load,,page")]
+    [TestCase("frame.contentWindow.location = '/other'; arrived(); frame.remove()", "behind none,none,page")]
+    [TestCase("frame.contentWindow.location = '/other'; arrived(); frame.remove(); document.body.append(frame)", "behind child,load,child,page")]
+    [TestCase("frame.contentWindow.location = '/other'; arrived()", "behind ,load,,page", 1)]
+    public async Task ANavigationEndsTheRequestInTheCall(string script, string expected, int limit = 16)
+    {
+        var hold = new ResponseHold();
+        await using var fixture = await LoopbackPage.CreateAsync(server => server
+                .Map("/child", _ => LoopbackResponse.Html("child").HeldBy(hold))
+                .MapHtml("/other", "other")
+                .MapHtml("/", $$"""
+                    <body><script>
+                        const heard = [];
+                        const text = () => document.getElementById('frame')?.contentDocument.body.textContent ?? 'none';
+                        addEventListener('load', () => heard.push(text(), 'page'));
+                        setTimeout(() => {
+                            const frame = document.getElementById('frame');
+                            try { {{script}} } catch (e) { heard.push(e.message); }
+                        }, 0);
+                    </script>
+                    <iframe id=frame src=/child onload="heard.push('load')"></iframe>
+                    <script>heard.push('behind ' + text())</script>
+                    """),
+            configureBrowser: options => options.MaxFrameDocuments = limit);
+        fixture.LetScriptWaitForArrival(hold);
+        await fixture.Page.NavigateAsync(fixture.Url("/")).WaitAsync(Jint.Tests.TestBudgets.WedgeCeiling);
+
+        (await fixture.Page.EvaluateAsync<string>("heard.join()")).Should().Be(expected);
+        fixture.Page.Errors.Should().HaveCount(script.Contains(':', StringComparison.Ordinal) ? 1 : 0);
+    }
+
     [Test]
     public async Task AFrameThatLeavesDuringTheFetchHasNone()
         => (await LoadAsync("frame.remove(); heard.push(frame.contentDocument, frames.length)")).Should().Be(",0,none");

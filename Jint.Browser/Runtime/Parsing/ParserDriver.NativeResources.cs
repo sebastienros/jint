@@ -80,6 +80,8 @@ internal sealed partial class ParserDriver
         // Its turn has come: the document loads further down on the stack, or has ended.
         internal bool Committed;
         internal bool Ended;
+        // A navigation from a script ended it before it was shown.
+        internal bool Replaced;
     }
 
     // What a document takes over from the one around its frame. It is read before the fetch, because a task can change it meanwhile.
@@ -438,7 +440,9 @@ internal sealed partial class ParserDriver
             throw;
         }
 
-        bool HaveTheirTurn() => started.TrueForAll(static load => load.Committed || load.Ended);
+        // A navigation from a script ends the load at once, and takes its place in a task.
+        bool HaveTheirTurn() => started.TrueForAll(static load => (load.Committed || load.Ended) &&
+            !(load.Replaced && load.Source.LocationNavigation is not null));
     }
 
     /// <summary>
@@ -893,19 +897,50 @@ internal sealed partial class ParserDriver
     // https://html.spec.whatwg.org/multipage/nav-history-apis.html#location-object-navigate
     internal void NavigateFrame(Document current, string url)
     {
-        if (FrameWindows.ElementOf(current) is not { } frame) return;
+        if (FrameWindows.ElementOf(current) is not { } frame ||
+            !ReferenceEquals(DomBrowsingContext.OfFrame(frame)?.Active, current)) return;
         var source = _resourceSources.GetValue(frame, static _ => new ResourceSource());
         var request = new object();
         source.LocationNavigation = request;
+        // Before the older one ends: the document around the frame must not load in between.
+        BeginResourceDelay();
+        // https://html.spec.whatwg.org/multipage/browsing-the-web.html#navigate sets the ongoing navigation in the call, and that
+        // ends the older one. Its answer can arrive before the task. A document that is shown already goes on.
+        if (source.FrameLoad is { Committed: false } older)
+        {
+            older.Replaced = true;
+            EndFrameLoad(older);
+        }
         _runtime.Engine.Tasks.Post(() =>
         {
-            if (_disposed || !ReferenceEquals(source.LocationNavigation, request)
-                || !ReferenceEquals(DomBrowsingContext.OfFrame(frame)?.Active, current)) return;
-            source.LocationNavigation = null;
-            using var mutation = _runtime.Layout.BeginMutation();
-            if (StartFrame(frame, navigationUrl: url) is { } load) WaitForFrames([load]);
+            try
+            {
+                if (_disposed || !ReferenceEquals(source.LocationNavigation, request)) return;
+                source.LocationNavigation = null;
+                if (!ReferenceEquals(DomBrowsingContext.OfFrame(frame)?.Active, current)) return;
+                using var mutation = _runtime.Layout.BeginMutation();
+                try
+                {
+                    if (StartFrame(frame, navigationUrl: url) is { } load) WaitForFrames([load]);
+                }
+                finally
+                {
+                    // Nothing comes for this URL, and the older request is gone: about:blank is the document of the frame now.
+                    if (source.FrameLoad is null && DomBrowsingContext.OfFrame(frame)?.Active is { } shown &&
+                        DomDocumentState.Of(shown).IsInitialAboutBlank)
+                    {
+                        FinishInitialDocument(shown);
+                        DomDocumentState.Of(shown).IsInitialAboutBlank = false;
+                        QueueResourceEvent(frame, "load", afterParse: true);
+                    }
+                }
+            }
+            finally { EndResourceDelay(); }
         });
     }
+
+    // The first about:blank stays: it has been complete from the start.
+    private void FinishInitialDocument(Document document) => FrameWindows.DocumentRealm(_runtime, document).DomContentLoaded = true;
 
     /// <summary>
     /// Gives a new frame its first document, <c>about:blank</c>, and asks for the one of its URL. It runs no script and waits for
@@ -995,6 +1030,7 @@ internal sealed partial class ParserDriver
             Fetch = blank || srcdoc is not null ? null : StartFetch(url, frame, "frame document", PageRequestKind.Frame),
         };
         if (source.FrameLoad is { } older) EndFrameLoad(older);
+        source.LocationNavigation = null;
         source.FrameLoad = load;
         BeginResourceDelay();
         if (load.Fetch?.Response is { } response)
@@ -1094,9 +1130,9 @@ internal sealed partial class ParserDriver
         if (load.KeepsInitialDocument && DomDocumentState.Of(previous).IsInitialAboutBlank)
         {
             // https://html.spec.whatwg.org/multipage/iframe-embed-object.html#process-the-iframe-attributes: "If url matches
-            // about:blank and initialInsertion is true". It has been complete from the start.
+            // about:blank and initialInsertion is true".
             DomDocumentState.Of(previous).Url = url;
-            FrameWindows.DocumentRealm(_runtime, previous).DomContentLoaded = true;
+            FinishInitialDocument(previous);
             return;
         }
         var document = load.Creator.CreateDocument(url, contentType, unreadable, lastModified);
