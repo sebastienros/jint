@@ -159,6 +159,7 @@ internal sealed class JintTryStatement : JintStatement<TryStatement>
             DestructuringPatternAssignmentExpression.TryGetResumedArgument(context, catchPattern, out var thrownValue);
 
             Completion? bindingCompletion = null;
+            Exception? abruptBinding = null;
             try
             {
                 DestructuringPatternAssignmentExpression.ProcessResumablePattern(
@@ -167,11 +168,11 @@ internal sealed class JintTryStatement : JintStatement<TryStatement>
                     thrownValue ?? JsValue.Undefined,
                     engine.ExecutionContext.LexicalEnvironment);
             }
-            catch (Exception ex) when (ex is JintException && JintStatementList.ShouldCatch(ex) && !context.IsSuspended())
+            catch (Exception ex) when (!context.IsSuspended() && JintStatementList.IsAbruptCompletion(ex, ref abruptBinding))
             {
                 // The binding threw after the frame resumed (or a return() arrived at a yield in it): that is the
                 // catch clause's completion, and the finally block runs with it, outside this CLR handler.
-                bindingCompletion = JintStatementList.HandleException(context, ex, this);
+                bindingCompletion = JintStatementList.HandleException(context, abruptBinding, this);
             }
 
             if (bindingCompletion is { } abrupt)
@@ -306,6 +307,7 @@ internal sealed class JintTryStatement : JintStatement<TryStatement>
                 engine.UpdateLexicalEnvironment(catchEnv);
 
                 var catchParam = _statement.Handler?.Param;
+                Exception? abruptBinding = null;
                 try
                 {
                     if (_catchParameterMaySuspend)
@@ -328,12 +330,12 @@ internal sealed class JintTryStatement : JintStatement<TryStatement>
                         catchParam.BindingInitialization(context, thrownValue, catchEnv);
                     }
                 }
-                catch (Exception ex) when (ex is JintException && JintStatementList.ShouldCatch(ex) && !context.IsSuspended())
+                catch (Exception ex) when (!context.IsSuspended() && JintStatementList.IsAbruptCompletion(ex, ref abruptBinding))
                 {
                     // A throwing binding is the catch clause's abrupt completion (step 6 of CatchClauseEvaluation):
                     // leave the catch environment and hand the throw back, so the finally block still runs first.
                     engine.UpdateLexicalEnvironment(oldEnv);
-                    return JintStatementList.HandleException(context, ex, this);
+                    return JintStatementList.HandleException(context, abruptBinding, this);
                 }
             }
 

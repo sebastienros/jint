@@ -192,6 +192,51 @@ public class HostReplacedInterruptionTests
         new("for-of that an error of its head closes", "record(outcomeOf(() => { for (const { y = actAndThrow() } of failing); }));"),
         new("array pattern that an error closes", "record(outcomeOf(() => { const [x = actAndThrow()] = failing; }));"),
         new("built-in that an error closes", "record(outcomeOf(() => Array.from(failing, actAndThrow)));"),
+        // act() runs while a completion of the script is on its way as an exception.
+        new("return in a pattern", "leave(function* () { [o[yield 1]] = closing(act); record('goes on'); });"),
+        new("return in a pattern in a block of its own", """
+            leave(function* () { try { [o[yield 1]] = closing(act); } finally { record('finally'); } });
+            """),
+        new("return in a pattern in a pattern", "leave(function* () { [[o[yield 1]]] = closing(fails, closing(act)); });"),
+        new("return in a pattern in a loop", "leave(function* () { for (const x of closing(fails)) [o[yield 1]] = closing(act); });"),
+        new("return in the body of a loop", "leave(function* () { for (const x of closing(act)) o.a = 1 + (yield 1); record('goes on'); });"),
+        new("return in the body of a loop in a loop", """
+            leave(function* () { for (const x of closing(fails)) for (const y of closing(act)) o.a = 1 + (yield 1); });
+            """),
+        new("return in a loop with a resource", "leave(function* () { for (using r of [resource]) [o[yield 1]] = closing(act); });"),
+        new("return in the head of a loop with a resource", """
+            leave(function* () { for (using r = resource; [o[yield 1]] = closing(act);) { record('goes on'); } });
+            """),
+        new("return in a catch parameter", """
+            leave(function* () {
+                try { throw closing(act); } catch ([{ x = yield 1 }]) { record('goes on'); } finally { record('finally'); }
+            });
+            """),
+        new("return in a pattern in an async loop", """
+            const g = (async function* () { for await (const x of closing(fails)) [o[yield 1]] = closing(act); })();
+            show(g.next()); show(g.return(5)); show(g.next());
+            """),
+
+        new("error through the host", """
+            try { actsAfter(fails); } catch (e) { record('caught ' + e); } finally { record('finally'); }
+            """),
+        new("error through the host in a longer block", """
+            try { record('starts'); actsAfter(fails); } catch (e) { record('caught ' + e); } finally { record('finally'); }
+            """),
+        new("error through the host in a loop with a resource", """
+            try { for (using r of [resource]) actsAfter(fails); } catch (e) { record('caught ' + e); }
+            """),
+        new("error through the host in the head of a loop with a resource", """
+            try { for (using r = resource; actsAfter(fails);) { } } catch (e) { record('caught ' + e); }
+            """),
+        new("error through the host in a catch parameter", """
+            try {
+                try { throw {}; } catch ({ x = actsAfter(fails) }) { } finally { record('finally'); }
+            } catch (e) { record('caught ' + e); }
+            """),
+        new("error through the host in an async loop", """
+            show((async () => { for await (const x of closing(() => record('closed'))) actsAfter(fails); })());
+            """),
     ];
 
     /// <summary>How the clean-up of the host function fails, in a way that script can catch.</summary>
@@ -245,6 +290,17 @@ public class HostReplacedInterruptionTests
                     : new IOException("clean-up failed");
             }
         }));
+        engine.SetValue("actsAfter", new ClrFunction(engine, "actsAfter", (_, arguments) =>
+        {
+            try
+            {
+                return engine.Call(arguments[0]);
+            }
+            finally
+            {
+                engine.Invoke("act");
+            }
+        }));
         // While the host waits for it, the engine runs what it has left to run. On a slow computer it can end before the wait
         // begins: then the test cannot see such a job, but it does not fail either.
         engine.SetValue("later", new Func<Task>(static () => Task.Delay(30)));
@@ -279,6 +335,23 @@ public class HostReplacedInterruptionTests
                 promise.then(
                     x => record('fulfilled ' + JSON.stringify(x)),
                     e => record('rejected ' + (e.error ? e.error + ' over ' + e.suppressed : e)));
+            }
+
+            const o = {};
+            const resource = { [Symbol.dispose]() { record('disposed'); } };
+            function fails() { throw new Error('of the script'); }
+            function closing(close, value = 1) {
+                return {
+                    [Symbol.iterator]() { return this; },
+                    next() { return { done: false, value }; },
+                    return() { close(); return {}; },
+                };
+            }
+            function leave(generator) {
+                const g = generator();
+                g.next();
+                try { record(JSON.stringify(g.return(5))); } catch (e) { record('thrown ' + e); }
+                record(JSON.stringify(g.next()));
             }
             """);
         engine.Modules.Add("acts", "act(); export const value = 5;");

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using Jint.Collections;
 using Jint.Native;
@@ -143,6 +144,7 @@ internal sealed class JintStatementList
         var lastValue = JsEmpty.Instance;
         var i = suspendable is not null ? suspendable.Data.GetStatementListPosition(this) : 0;
         var temp = _jintStatements!;
+        Exception? abrupt = null;
         try
         {
             for (; i < (uint) temp.Length; i++)
@@ -227,18 +229,14 @@ internal sealed class JintStatementList
                 suspendable?.Data.ClearStatementListPosition(this);
             }
         }
-        catch (Exception ex) when (LeavingOnException(suspendable, ex))
+        catch (Exception ex) when (LeavingOnException(suspendable, ex, ref abrupt))
         {
-            if (ex is JintException)
-            {
-                c = HandleException(context, ex, temp[i].Statement);
-            }
-            else
-            {
-                var locationNode = (Node?) context.Engine._lastSyntaxElement ?? temp[i].Statement._statement;
-                ExceptionDataHelper.TryAttachJavaScriptLocation(ex, context.Engine, locationNode.Location);
-                throw;
-            }
+            c = HandleException(context, abrupt, temp[i].Statement);
+        }
+        catch (Exception ex) when (LacksLocation(ex))
+        {
+            AttachLocation(context, ex, temp[i].Statement);
+            throw;
         }
         finally
         {
@@ -267,21 +265,20 @@ internal sealed class JintStatementList
         Debug.Assert(_statement is null && _jintStatements!.Length == 1 && _jintStatements[0].Statement is JintExpressionStatement);
 
         var statement = _jintStatements![0].Statement;
+        Exception? abrupt = null;
         try
         {
             return statement.Execute(context);
         }
-        // Keep in step with the catch in Execute above. A script's top level has no suspendable, so the
-        // filter is ShouldCatch alone: LeavingOnException would have no resume position to clear.
-        catch (Exception ex) when (ShouldCatch(ex))
+        // Keep in step with the catches in Execute above. A script's top level has no suspendable, so the
+        // filter is IsAbruptCompletion alone: LeavingOnException would have no resume position to clear.
+        catch (Exception ex) when (IsAbruptCompletion(ex, ref abrupt))
         {
-            if (ex is JintException)
-            {
-                return HandleException(context, ex, statement);
-            }
-
-            var locationNode = (Node?) context.Engine._lastSyntaxElement ?? statement._statement;
-            ExceptionDataHelper.TryAttachJavaScriptLocation(ex, context.Engine, locationNode.Location);
+            return HandleException(context, abrupt, statement);
+        }
+        catch (Exception ex) when (LacksLocation(ex))
+        {
+            AttachLocation(context, ex, statement);
             throw;
         }
     }
@@ -289,10 +286,9 @@ internal sealed class JintStatementList
     /// <summary>
     /// Exception filter for <see cref="Execute"/>. It does the bookkeeping every exception leaving this
     /// list owes — clearing the resume position, which the old catch-everything handler did — and then
-    /// answers <see cref="ShouldCatch"/>, so that the exceptions this frame would only rethrow are never
-    /// caught here in the first place.
+    /// answers <see cref="IsAbruptCompletion"/>.
     /// </summary>
-    private bool LeavingOnException(ISuspendable? suspendable, Exception exception)
+    private bool LeavingOnException(ISuspendable? suspendable, Exception exception, [NotNullWhen(true)] ref Exception? abrupt)
     {
         // A suspended frame's resume position outlives an exception in flight through it. The premise this
         // guard replaces was that the suspension path above and an unwind cannot be live at once; they can,
@@ -312,36 +308,51 @@ internal sealed class JintStatementList
             suspendable.Data.ClearStatementListPosition(this);
         }
 
-        return ShouldCatch(exception);
+        return IsAbruptCompletion(exception, ref abrupt);
     }
 
     /// <summary>
-    /// Whether a statement list has anything to do with an exception passing through it, asked from an
-    /// exception filter so that the answer <c>false</c> keeps the frame out of the unwind entirely.
+    /// The exception filter of code that ends with a completion where one arrives as an exception: a throw completion, or
+    /// the return completion that a <see cref="GeneratorReturnException"/> carries. <see cref="HandleException"/> makes the
+    /// completion of <paramref name="abrupt"/>, which is the exception that the filter took.
     /// </summary>
     /// <remarks>
     /// <para>
-    /// Answering <c>false</c> is the point. A statement list wraps every function body and every block,
-    /// so a deep recursion stacks one of these frames per JavaScript call. Catching an exception the
-    /// handler can only rethrow costs a nested exception dispatch at every one of them — roughly 10 KB
-    /// of stack apiece that the runtime cannot reclaim while the dispatch is live — so the engine's own
-    /// <see cref="RecursionDepthOverflowException"/>, raised at exactly the depth
-    /// <c>Options.LimitRecursion</c> asks for, used to overflow the stack on the way out and take
-    /// the host process with it. A filter that declines is answered in the first pass and leaves nothing
-    /// behind, so the same exception now unwinds as far as a JavaScript <c>throw</c> does.
+    /// The handler must not read the variable of its <c>catch</c>. C# stores every exception there that the filter is asked
+    /// about, also one that it declines. That can happen after the filter has taken one: a <c>finally</c> further in calls a
+    /// function of the host, whose exception passes the filter before the clean-up of the host puts another in its place.
     /// </para>
     /// <para>
-    /// The two <c>true</c> arms are the two things this frame really does, and both have to keep matching
-    /// their handler: the exceptions <see cref="HandleException"/> turns into a Throw completion (or, for a
-    /// <see cref="GeneratorReturnException"/>, into the Return completion it carries), and a
-    /// CLR exception that has not been annotated with a JavaScript location yet — the innermost frame
-    /// alone, since the annotation is idempotent and the frames above it would only redo the same test.
+    /// What the filter declines leaves this frame out of the unwind. That is the point of a filter here: a statement list
+    /// wraps every function body and every block, and a handler that only throws again costs about 10 KB of stack in each,
+    /// which the runtime cannot reclaim while the exception is on its way. A <see cref="RecursionDepthOverflowException"/>,
+    /// raised at the depth that <c>Options.LimitRecursion</c> asks for, used to overflow the stack on its way out.
     /// </para>
     /// </remarks>
-    internal static bool ShouldCatch(Exception exception)
-        => exception is GeneratorReturnException
-           || ThrowCompletion.Is(exception)
-           || (exception is not JintException && !ExceptionDataHelper.HasJavaScriptLocation(exception));
+    internal static bool IsAbruptCompletion(Exception exception, [NotNullWhen(true)] ref Exception? abrupt)
+    {
+        if (exception is not GeneratorReturnException && !ThrowCompletion.Is(exception))
+        {
+            return false;
+        }
+
+        abrupt = exception;
+        return true;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="exception"/> is one of .NET that has no JavaScript location yet. Only the innermost statement
+    /// list or block attaches it and throws again; for those further out <see cref="IsAbruptCompletion"/> says why that
+    /// matters.
+    /// </summary>
+    internal static bool LacksLocation(Exception exception)
+        => exception is not JintException && !ExceptionDataHelper.HasJavaScriptLocation(exception);
+
+    internal static void AttachLocation(EvaluationContext context, Exception exception, JintStatement statement)
+    {
+        var node = (Node?) context.Engine._lastSyntaxElement ?? statement._statement;
+        ExceptionDataHelper.TryAttachJavaScriptLocation(exception, context.Engine, node.Location);
+    }
 
     internal static Completion HandleException(EvaluationContext context, Exception exception, JintStatement? s)
     {
