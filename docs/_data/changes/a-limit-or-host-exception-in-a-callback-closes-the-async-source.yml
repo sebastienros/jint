@@ -1,6 +1,0 @@
-page: async
-kind: change
-title: "A limit or host exception in a callback closes the async source"
-v4: "`Array.fromAsync`, the async iterator helpers and `for await` over a synchronous iterable left the source open, without calling `return()`."
-v5: "`return()` runs once before the host gets the exception. Nothing waits for its answer."
-refs: [5274]

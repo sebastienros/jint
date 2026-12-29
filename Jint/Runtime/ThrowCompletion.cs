@@ -34,22 +34,15 @@ internal static class ThrowCompletion
 
     /// <summary>
     /// <see cref="Is(Exception)"/> for a <c>try</c> whose <c>finally</c> has to know of an
-    /// <see cref="Native.Promise.Interruption"/>: it also does what <see cref="Native.Promise.Interruption.Note"/> does. The
-    /// handler sets <paramref name="interruption"/> to <see langword="null"/>, because the filter can be asked again after it
-    /// has taken an exception.
-    /// </summary>
-    internal static bool Is(Exception exception, out Exception? interruption)
-    {
-        interruption = Is(exception) ? null : exception;
-        return interruption is null;
-    }
-
-    /// <summary>
-    /// <see cref="Is(Exception, out Exception)"/> with <see cref="ExceptionFilter.Keep"/>, for a handler that reads the
-    /// exception from <paramref name="thrown"/>.
+    /// <see cref="Native.Promise.Interruption"/>: it also does what <see cref="Native.Promise.Interruption.Note"/> and
+    /// <see cref="ExceptionFilter.Keep"/> do. The handler reads the exception from <paramref name="thrown"/>, and sets
+    /// <paramref name="interruption"/> to <see langword="null"/>, because the filter can be asked again after it has taken one.
     /// </summary>
     internal static bool Is(Exception exception, out Exception? interruption, [NotNullWhen(true)] ref Exception? thrown)
-        => Is(exception, out interruption) && ExceptionFilter.Keep(exception, ref thrown);
+    {
+        Native.Promise.Interruption.Note(exception, out interruption);
+        return interruption is null && ExceptionFilter.Keep(exception, ref thrown);
+    }
 
     /// <summary>
     /// The completion's value: what was thrown, or a new error of <paramref name="realm"/> with the exception's message. Call

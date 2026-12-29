@@ -1,0 +1,4 @@
+page: async
+kind: fix
+title: "A limit or host exception during async iteration closes the source"
+refs: [5274]
