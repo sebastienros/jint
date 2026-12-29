@@ -32,7 +32,7 @@ namespace Jint.Browser.Runtime.Parsing;
 /// <c>./lodash</c> would do.
 /// </para>
 /// </remarks>
-internal sealed class PageModuleScriptLoader : AsyncModuleLoader, IAsyncModuleLoader
+internal sealed class PageModuleScriptLoader : AsyncModuleLoader, IAsyncModuleLoader, IModuleReferrerSource
 {
     private readonly PageNetwork _network;
     private readonly PageNetworkRecorder _requests;
@@ -180,6 +180,12 @@ internal sealed class PageModuleScriptLoader : AsyncModuleLoader, IAsyncModuleLo
         return key;
     }
 
+    /// <summary>
+    /// https://html.spec.whatwg.org/multipage/webappapis.html#resolve-a-module-specifier: the base URL of the script or module that
+    /// asks, and without one the base URL of the document.
+    /// </summary>
+    public string ReferrerOf(string? location) => UrlParser.Parse(location ?? "") is null ? BaseUrl : location!;
+
     /// <inheritdoc />
     public override ResolvedSpecifier Resolve(string? referencingModuleLocation, ModuleRequest moduleRequest)
     {
@@ -196,9 +202,8 @@ internal sealed class PageModuleScriptLoader : AsyncModuleLoader, IAsyncModuleLo
             return new ResolvedSpecifier(moduleRequest, specifier, Uri: null, SpecifierType.RelativeOrAbsolute);
         }
 
-        // https://html.spec.whatwg.org/multipage/webappapis.html#resolve-a-module-specifier: the base URL of the script or module
-        // that asks, which also chooses the scope of the import map, and without one the base URL of the document.
-        var referrer = UrlParser.Parse(referencingModuleLocation ?? "") is null ? BaseUrl : referencingModuleLocation!;
+        // The base URL also chooses the scope of the import map.
+        var referrer = ReferrerOf(referencingModuleLocation);
         var mapped = Map?.Resolve(specifier, referrer);
         var absolute = mapped ?? (IsUrlLike(specifier) ? PageUrl.Resolve(specifier, referrer) : null);
 

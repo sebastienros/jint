@@ -310,6 +310,12 @@ public partial class Engine
 
         internal void LoadImportedModule(IScriptOrModule? referrer, string? referrerLocation, ModuleRequest request, ModuleLoadPayload payload)
         {
+            // Once, at the start: the resolution, a load that is on its way and [[LoadedModules]] have to mean the same base URL.
+            if (referrer is not ModuleRecord && ModuleLoader is IModuleReferrerSource source)
+            {
+                referrerLocation = source.ReferrerOf(referrerLocation);
+            }
+
             var previous = _engine._parsingConstraintsOverride;
             var active = _engine.GetActiveParsingConstraints();
             _engine._parsingConstraintsOverride = referrer is null

@@ -183,6 +183,62 @@ public sealed class ImportBaseUrlTests
         (await fixture.Page.EvaluateAndAwaitAsync<string>("import('./dep.js').then(m => m.from, e => 'failed: ' + e)")).Should().Be("/sub/");
     }
 
+    private const string Changed = "base.href = '/later/'";
+    private const string Moved = "base.remove(); history.pushState(null, '', '/later/')";
+
+    /// <summary>
+    /// A script keeps its base URL, so one specifier always means one module to it. A handler and the host's code have the base
+    /// URL of the document, which can change between two imports.
+    /// </summary>
+    [Test]
+    [Combinatorial]
+    public async Task TheSecondImportFollowsTheBaseUrlOfTheDocument([Values(Changed, Moved)] string change, [Values] bool host)
+    {
+        await using var fixture = await LoadedAsync("""
+            <base id=base href=/sub/>
+            <button id=go onclick="window.result = import('./dep.js').then(m => m.from, e => 'failed: ' + e)">go</button>
+            """);
+
+        async Task<string?> ImportAsync()
+        {
+            if (host) return await fixture.Page.EvaluateAndAwaitAsync<string>("import('./dep.js').then(m => m.from, e => 'failed: ' + e)");
+            await fixture.Page.ClickAsync("#go");
+            return await ResultAsync(fixture, "window");
+        }
+
+        (await ImportAsync()).Should().Be("/sub/");
+        await fixture.Page.EvaluateAsync(change + "; void 0");
+        (await ImportAsync()).Should().Be("/later/");
+        (await ImportAsync()).Should().Be("/later/");
+        fixture.Page.Errors.Should().BeEmpty();
+    }
+
+    [Test]
+    [Combinatorial]
+    public async Task TheBaseUrlIsTheOneOfTheStartOfTheImport([Values(Changed, Moved)] string change, [Values] bool host)
+    {
+        await using var fixture = await LoadedAsync("""
+            <base id=base href=/sub/>
+            <button id=go onclick="(window.results ??= []).push(import('./dep.js').then(m => m.from, e => 'failed: ' + e))">go</button>
+            """);
+        var hold = new ResponseHold();
+        fixture.Server.Map("/sub/dep.js", _ => LoopbackResponse.Script("export const from = '/sub/';").HeldBy(hold));
+
+        Task ImportAsync() => host
+            ? fixture.Page.EvaluateAsync("(window.results ??= []).push(import('./dep.js').then(m => m.from, e => 'failed: ' + e)); void 0")
+            : fixture.Page.ClickAsync("#go");
+
+        await ImportAsync();
+        await hold.Reached;
+        await fixture.Page.EvaluateAsync(change + "; void 0");
+        await ImportAsync();
+        hold.Release();
+
+        (await fixture.Page.EvaluateAndAwaitAsync<string>("Promise.all(results).then(all => all.join())")
+            .WaitAsync(TimeSpan.FromSeconds(30))).Should().Be("/sub/,/later/");
+        fixture.Page.Errors.Should().BeEmpty();
+    }
+
     /// <summary>
     /// https://html.spec.whatwg.org/multipage/webappapis.html#resolve-a-module-specifier: a scope of the import map is chosen by the base URL.
     /// </summary>
