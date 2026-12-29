@@ -1,5 +1,6 @@
 #nullable enable
 
+using System.Runtime.InteropServices;
 using Jint.Native;
 
 namespace Jint.Tests.PublicInterface;
@@ -45,6 +46,49 @@ public class HostOptionalParameterTests
         engine.SetValue("size", new Func<Settings, int>(static x => x.Size));
 
         engine.Evaluate("size({ Size: 3 })").AsNumber().Should().Be(3);
+    }
+
+    /// <summary>The script gives no argument for the constructor, so its parameters have the values that they declare.</summary>
+    [Test]
+    public void AnObjectBecomesAClassWithTheDefaultValuesOfItsConstructor()
+    {
+        var engine = new Engine();
+        engine.SetValue("text", new Func<Defaults, string>(static x => x.Text));
+
+        engine.Evaluate("text({})").AsString().Should().Be(new Defaults().Text).And.Be("0 5 a <null> 1.5 One One 7 0001");
+        engine.Evaluate("text({ Number: 3 })").AsString().Should().Be("0 3 a <null> 1.5 One One 7 0001");
+    }
+
+    /// <summary>The metadata has only the number of such a default value.</summary>
+    [Test]
+    public void AMethodGetsTheDefaultValueOfANullableEnum()
+    {
+        var engine = new Engine();
+        engine.SetValue("host", new WithNullableEnum());
+
+        engine.Evaluate("host.Name()").AsString().Should().Be("One");
+    }
+
+    public sealed class WithNullableEnum
+    {
+        public string Name(Level? level = Level.One) => $"{level}";
+    }
+
+    public sealed class Defaults(
+        [Optional] int none,
+        int number = 5,
+        string name = "a",
+        string? nothing = null,
+        decimal price = 1.5m,
+        Level level = Level.One,
+        Level? maybeLevel = Level.One,
+        int? maybeNumber = 7,
+        DateTime date = default)
+    {
+        public int Number { get; set; } = number;
+
+        public string Text => FormattableString.Invariant(
+            $"{none} {Number} {name} {nothing ?? "<null>"} {price} {level} {maybeLevel} {maybeNumber} {date:yyyy}");
     }
 
     public sealed class Settings

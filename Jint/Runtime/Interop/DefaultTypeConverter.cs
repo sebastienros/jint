@@ -447,7 +447,7 @@ public class DefaultTypeConverter : ClrTypeConverter
             {
                 // a class needs a constructor that can be called without arguments
                 var constructors = type.GetConstructors();
-                var constructorParameters = Array.Empty<object>();
+                object?[] constructorParameters = [];
                 ConstructorInfo? constructor = null;
                 foreach (var candidate in constructors)
                 {
@@ -465,7 +465,9 @@ public class DefaultTypeConverter : ClrTypeConverter
                         var parameterInfos = candidate.GetParameters();
                         if (Array.TrueForAll(parameterInfos, static p => p.IsOptional) && candidate.IsPublic)
                         {
-                            constructorParameters = new object[parameterInfos.Length];
+                            constructorParameters = Array.ConvertAll(
+                                parameterInfos,
+                                static p => MethodDescriptor.ResolveDefaultValue(p) is { } value and not DBNull ? value : null);
                             constructor = candidate;
                             break;
                         }

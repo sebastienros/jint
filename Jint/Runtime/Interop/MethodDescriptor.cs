@@ -81,22 +81,35 @@ internal sealed class MethodDescriptor
         return defaults;
     }
 
-    private static object? ResolveDefaultValue(ParameterInfo parameter)
-    {
-        if (!parameter.HasDefaultValue)
-        {
-            return DBNull.Value;
-        }
+#endif
 
+    /// <summary>
+    /// The value that <paramref name="parameter"/> declares for a call that leaves it out, or <see cref="DBNull.Value"/> when
+    /// there is none that this can supply.
+    /// </summary>
+    internal static object? ResolveDefaultValue(ParameterInfo parameter)
+    {
         object? declared;
         try
         {
+            if (!parameter.HasDefaultValue)
+            {
+                return DBNull.Value;
+            }
+
             declared = parameter.DefaultValue;
         }
         catch (Exception)
         {
-            // malformed or otherwise unreadable constant metadata: leave it to the binder
+            // malformed or otherwise unreadable constant metadata, or the default of a DateTime on the .NET Framework: leave
+            // it to the binder
             return DBNull.Value;
+        }
+
+        if (declared is not null && Nullable.GetUnderlyingType(parameter.ParameterType) is { IsEnum: true } enumType)
+        {
+            // reflection gives the number, which is no value of the parameter's type
+            return Enum.ToObject(enumType, declared);
         }
 
         // Missing.Value is what an [Optional] parameter carrying no constant reports, and it is the very
@@ -109,7 +122,6 @@ internal sealed class MethodDescriptor
 
         return declared;
     }
-#endif
 
     public MethodBase Method { get; }
     public ParameterInfo[] Parameters { get; }
