@@ -178,7 +178,7 @@ public sealed partial class Page
 
         if (captured is { } navigation)
         {
-            await NavigateCoreAsync(navigation with { Options = options ?? NavigationOptions.Default }).ConfigureAwait(false);
+            await NavigateByInputAsync(navigation, options).ConfigureAwait(false);
         }
     }
 

@@ -1146,7 +1146,7 @@ internal sealed partial class ParserDriver
             if (EndFetch(fetch, Failed) is not { } body) { if (!unreadable) return; }
             // Neither is a document, so the frame keeps the one it shows. A first about:blank fires no load then.
             // https://html.spec.whatwg.org/multipage/browsing-the-web.html#attempt-to-populate-the-history-entry's-document
-            else if (body.IsDownload || body.Status is 204 or 205)
+            else if (body.IsDownload || DocumentFetch.IsNoContent(body.Status))
             {
                 if (body.IsDownload) Report(PageErrorKind.ReportedError, "'" + body.Url + "' is a download, which a frame does not show.", load.Url);
                 if (DomBrowsingContext.OfFrame(frame)?.Active is { } shown && DomDocumentState.Of(shown).IsInitialAboutBlank)

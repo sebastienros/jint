@@ -235,7 +235,7 @@ internal static class SubresourceFetch
 #pragma warning restore JINT0002
 
     // https://www.rfc-editor.org/rfc/rfc6266#section-4.1. The typed header is null when a file name in it is not well formed.
-    private static bool IsAttachment(HttpResponseMessage response)
+    internal static bool IsAttachment(HttpResponseMessage response)
     {
         if (!response.Content.Headers.TryGetValues("Content-Disposition", out var values)) return false;
         var value = values.First().AsSpan();

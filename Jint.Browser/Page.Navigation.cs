@@ -57,8 +57,8 @@ public sealed partial class Page
     /// <b>A status is not a failure.</b> A <c>404</c> or a <c>500</c> navigates and its body becomes the
     /// document, which is what a browser does and what a caller scraping an error page needs.
     /// <see cref="NavigationFailedException"/> means there was nothing to show: a refused URL, a transport
-    /// failure, a content type a page cannot render, or the ceiling in
-    /// <see cref="NavigationOptions.Timeout"/>.
+    /// failure, a content type a page cannot render, a <c>204</c>, a <c>205</c> or a download, which leave the
+    /// page as it is, or the ceiling in <see cref="NavigationOptions.Timeout"/>.
     /// </para>
     /// <para>
     /// <b>The document fetch happens off the page's thread</b>, so the page goes on pumping its timers and
@@ -180,8 +180,8 @@ public sealed partial class Page
     /// <summary>Waits for the page's next navigation to commit.</summary>
     /// <param name="timeout">The ceiling on the wait.</param>
     /// <returns>
-    /// <see langword="true"/> when a navigation committed, <see langword="false"/> when the timeout won or
-    /// the page closed first.
+    /// <see langword="true"/> when a navigation committed, <see langword="false"/> when the timeout won, the page
+    /// closed first, or a navigation ended in a <c>204</c>, a <c>205</c> or a download.
     /// </returns>
     /// <remarks>
     /// <para>
@@ -644,7 +644,11 @@ public sealed partial class Page
         {
             try
             {
-                await NavigateCoreAsync(request).ConfigureAwait(false);
+                await NavigateCoreAsync(request, isUnheard: true).ConfigureAwait(false);
+            }
+            catch (NavigationFailedException failure) when (failure.KeepsDocument)
+            {
+                // NavigateCoreAsync has told whom it concerns.
             }
             catch (NavigationFailedException failure)
             {
@@ -730,7 +734,25 @@ public sealed partial class Page
         }
     }
 
-    private async Task<PageResponse?> NavigateCoreAsync(NavigationRequest request)
+    /// <summary>
+    /// Runs the navigation that a click, a tap or a key caused. The input has happened whatever the answer is, so one that
+    /// leaves the page as it is does not fail the call.
+    /// </summary>
+    private async Task NavigateByInputAsync(NavigationRequest navigation, NavigationOptions? options)
+    {
+        try
+        {
+            await NavigateCoreAsync(navigation with { Options = options ?? NavigationOptions.Default }, isUnheard: true).ConfigureAwait(false);
+        }
+        catch (NavigationFailedException failure) when (failure.KeepsDocument)
+        {
+            // A download is a page error by now.
+        }
+    }
+
+    /// <param name="request">Where to go.</param>
+    /// <param name="isUnheard">Whether nobody hears that the answer was no document, so that a download has to be a page error.</param>
+    private async Task<PageResponse?> NavigateCoreAsync(NavigationRequest request, bool isUnheard = false)
     {
         if (request.PreflightFailure is { } failure)
         {
@@ -826,6 +848,13 @@ public sealed partial class Page
         try
         {
             return await RunAsync(request, timeout, linked.Token).ConfigureAwait(false);
+        }
+        catch (NavigationFailedException exception) when (exception.KeepsDocument)
+        {
+            // The promises of the Navigation API stay pending, as in a browser. A page uses a 204 on purpose, so it is no error.
+            if (isUnheard && exception.IsDownload) _recorder.Add(PageErrorKind.ReportedError, exception.Message, exception.Url);
+            FailPendingNavigationWaiters();
+            throw;
         }
         catch (NavigationFailedException exception) when (request.NavigationId != 0)
         {
