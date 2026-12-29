@@ -18,14 +18,20 @@ public sealed class FirstCallBudgetTests
 
     [Test, Combinatorial]
     public async Task TheFirstCallHasTheLimits(
-        [Values("navigate", "content", "evaluate", "loop", "init script")] string call,
-        [Values("time", "memory")] string limit)
+        [Values("navigate", "commit", "content", "evaluate", "loop", "init script")] string call,
+        [Values("time", "memory")] string limit,
+        [Values] bool untrusted)
     {
         // No ConfigureEngine: it makes the engine with the page.
         await using var fixture = await LoopbackPage.CreateAsync(server => server.MapHtml("/", Document), configureBrowser: options =>
         {
             if (limit == "time") options.MaxTaskDuration = TimeSpan.FromSeconds(1);
             else options.MemoryLimit = 32_000_000;
+            if (!untrusted) return;
+
+            // The server of the test is on the private network.
+            options.BlockPrivateNetwork = false;
+            options.ForUntrustedContent();
         });
         var page = fixture.Page;
         page.Observe(new ExhaustObserver(limit));
@@ -33,6 +39,7 @@ public sealed class FirstCallBudgetTests
         var failure = await Caught.ExceptionAsync(() => (call switch
         {
             "navigate" => page.NavigateAsync(fixture.Url("/")),
+            "commit" => page.NavigateAsync(fixture.Url("/"), new NavigationOptions { WaitUntil = WaitUntilState.Commit }),
             "content" => page.SetContentAsync(Document),
             "evaluate" => page.EvaluateAsync("exhaust(); window.escaped = true"),
             "loop" => page.RunOnLoopAsync(engine => engine.Execute("exhaust(); window.escaped = true")),
@@ -45,6 +52,12 @@ public sealed class FirstCallBudgetTests
             // not what the call is about.
             failure.Should().BeNull();
             page.Errors.Should().ContainSingle().Which.Kind.Should().Be(PageErrorKind.BudgetExceeded);
+        }
+        else if (call == "commit")
+        {
+            // The load goes on after the call, so its end is an error of the page. The call has it when both come at once.
+            if (failure is null) SpinWait.SpinUntil(() => page.Errors.Count != 0, Ceiling).Should().BeTrue();
+            else failure.Should().BeOfType<MemoryLimitExceededException>();
         }
         else
         {
@@ -59,6 +72,30 @@ public sealed class FirstCallBudgetTests
             await page.AddInitScriptAsync("addEventListener('load', () => { exhaust(); window.escaped = true; })");
             await page.EvaluateAsync("1");
         }
+    }
+
+    [TestCase("time", "for (const start = performance.now(); performance.now() - start < 4000;) { }")]
+    [TestCase("memory", "const all = []; for (let i = 0; i < 2000000; i++) all.push({ i });")]
+    public async Task TheFirstDocumentOfAPopupHasTheLimits(string limit, string exhaust)
+    {
+        await using var fixture = await LoopbackPage.CreateAsync(server => server
+            .MapHtml("/", "<title>opener</title>")
+            .MapHtml("/popup", "<title>popup</title><script>addEventListener('load', () => { " + exhaust + " window.escaped = true; })</script>"),
+            configureBrowser: options =>
+            {
+                if (limit == "time") options.MaxTaskDuration = TimeSpan.FromSeconds(1);
+                else options.MemoryLimit = 32_000_000;
+            });
+        await fixture.Page.NavigateAsync(fixture.Url("/"));
+        var opened = new TaskCompletionSource<Page>(TaskCreationOptions.RunContinuationsAsynchronously);
+        fixture.Page.Popup += (_, page) => opened.TrySetResult(page);
+
+        await fixture.Page.EvaluateAsync("void open('/popup')");
+        var popup = await opened.Task.WaitAsync(Ceiling);
+
+        // The document has its URL before its load ends, and the call waits behind that load.
+        SpinWait.SpinUntil(() => popup.Url == fixture.Url("/popup"), Ceiling).Should().BeTrue();
+        (await popup.EvaluateAsync<string>("document.title + (window.escaped === undefined)").WaitAsync(Ceiling)).Should().Be("popuptrue");
     }
 
     /// <summary>Gives the page a function <c>exhaust()</c> that uses more than the limit, and returns when nothing stops it.</summary>
