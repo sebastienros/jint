@@ -25,6 +25,9 @@ internal sealed class WeakMapConstructor : Constructor
 
     public WeakMapPrototype PrototypeObject { get; }
 
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-weakmap-iterable
+    /// </summary>
     public override ObjectInstance Construct(JsCallArguments arguments, JsValue newTarget)
     {
         if (newTarget.IsUndefined())
@@ -38,10 +41,16 @@ internal sealed class WeakMapConstructor : Constructor
             static (Engine engine, Realm _, object? _) => new JsWeakMap(engine));
         if (arguments.Length > 0 && !arguments[0].IsNullOrUndefined())
         {
-            var adder = map.Get("set");
+            // Steps 5 and 6 come before step 7 asks for the iterator.
+            var adder = map.Get("set") as ICallable;
+            if (adder is null)
+            {
+                Throw.TypeError(_realm, "set must be callable");
+            }
+
             var iterator = arguments.At(0).GetIterator(_realm);
 
-            IteratorProtocol.AddEntriesFromIterable(map, iterator, adder);
+            IteratorProtocol.AddEntriesFromIterable(_realm, map, iterator, adder);
         }
 
         return map;

@@ -555,6 +555,8 @@ public sealed class InputDispatcherTests
         "document.querySelector('div').shadowRoot.getElementById('at').focus()", "first", "after")]
     [TestCase("<div id=host tabindex=0><template shadowrootmode=open><button id=at>x</button></template></div>",
         "host.shadowRoot.getElementById('at').focus()", "host", "after")]
+    [TestCase("<div id=host tabindex=0></div><script>host.attachShadow({ mode: 'open' }).innerHTML = '<iframe srcdoc=\"<button>x</button>\"></iframe>'</script>",
+        "host.shadowRoot.querySelector('iframe').contentDocument.querySelector('button').focus()", "host", "after")]
     public async Task TabGoesOnFromThePlaceOfAFocusedElementThatIsNotInTheOrder(string markup, string focus, string before, string after)
     {
         await using var browser = new Browser();
@@ -566,6 +568,36 @@ public sealed class InputDispatcherTests
             await page.PressAsync("Tab", modifiers);
             (await page.EvaluateAsync<string>("document.activeElement.id")).Should().Be(expected, modifiers.ToString());
         }
+    }
+
+    // The element that has the focus after keydown is the one that loses it, not the one that the key went to.
+    [TestCase(global::Jint.Browser.KeyModifiers.None, "last")]
+    [TestCase(global::Jint.Browser.KeyModifiers.Shift, "first")]
+    public async Task TabLeavesThePageFromTheEndThatAListenerMovedTheFocusTo(global::Jint.Browser.KeyModifiers modifiers, string end)
+    {
+        await using var browser = new Browser();
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync("<body id=body><button id=first>x</button><button id=middle>x</button><button id=last>x</button>");
+        await page.EvaluateAsync($"(() => {{ middle.onkeydown = () => {end}.focus(); middle.focus(); }})()");
+        await page.PressAsync("Tab", modifiers);
+        (await page.EvaluateAsync<string>("document.activeElement.id")).Should().Be("body");
+    }
+
+    /// <summary>
+    /// https://html.spec.whatwg.org/multipage/interaction.html#attr-tabindex: a navigable container takes the focus without a
+    /// <c>tabindex</c>, and a <c>frame</c> is one.
+    /// </summary>
+    [Test]
+    public async Task TheFramesOfAFramesetTakeTheFocus()
+    {
+        await using var browser = new Browser();
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync("<frameset cols='50%,50%'><frame id=left><frame id=right></frameset>");
+        (await page.EvaluateAsync<string>("right.focus(), document.activeElement.id")).Should().Be("right");
+        await page.PressAsync("Tab", global::Jint.Browser.KeyModifiers.Shift);
+        (await page.EvaluateAsync<string>("document.activeElement.id")).Should().Be("left");
+        await page.PressAsync("Tab");
+        (await page.EvaluateAsync<string>("document.activeElement.id")).Should().Be("right");
     }
 
     [Test]

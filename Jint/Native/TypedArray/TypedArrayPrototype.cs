@@ -17,9 +17,10 @@ internal sealed partial class TypedArrayPrototype : Prototype
 
     internal TypedArrayPrototype(
         Engine engine,
+        Realm realm,
         IntrinsicTypedArrayPrototype objectPrototype,
         TypedArrayConstructor constructor,
-        TypedArrayElementType type) : base(engine, engine.Realm)
+        TypedArrayElementType type) : base(engine, realm)
     {
         _prototype = objectPrototype;
         _constructor = constructor;

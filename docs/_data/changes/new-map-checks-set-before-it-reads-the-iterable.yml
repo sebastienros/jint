@@ -1,0 +1,4 @@
+page: language
+kind: fix
+title: "`new Map` and `new WeakMap` check `set` before they read the iterable"
+refs: [5236]

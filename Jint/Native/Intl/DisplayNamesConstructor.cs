@@ -161,6 +161,6 @@ internal sealed partial class DisplayNamesConstructor : Constructor
             }
         }
 
-        return new JsArray(_engine, supported.ToArray());
+        return new JsArray(_realm.Intrinsics.Array, supported.ToArray());
     }
 }

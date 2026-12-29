@@ -506,6 +506,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
         string? lhsName = null;
 
         var completionType = CompletionType.Normal;
+        Exception? interruption = null;
         var close = false;
         Exception? thrownOutOfAsyncLoop;
 
@@ -1013,6 +1014,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
                 if (result.Type != CompletionType.Continue || (result.Target is { } target && !LabelSetContains(target)))
                 {
                     completionType = result.Type;
+                    interruption = null;
                     if (result.IsAbrupt())
                     {
                         // Same step, for a throw, a return or a jump naming an enclosing label. A
@@ -1039,7 +1041,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
             close = false;
             thrownOutOfAsyncLoop = exception;
         }
-        catch (Exception exception) when (LeavingOnException(exception, out completionType))
+        catch (Exception exception) when (LeavingOnException(exception, out completionType, out interruption))
         {
             // Unreachable: the filter always declines. Kept as a rethrow so that a filter which one day
             // sometimes accepts still leaves this site behaving exactly as it did before it had one.
@@ -1066,10 +1068,10 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
 
             if (close)
             {
-                // IteratorClose discards what `return` raises under a throw completion itself (step 5), and propagates
-                // only what must end the run, a constraint that tripped inside `return` among them; under any other
-                // completion what it raises is the loop's (https://tc39.es/ecma262/#sec-iteratorclose).
-                iteratorRecord.Close(completionType);
+                // Under a throw completion IteratorClose discards itself what `return` throws (step 5), and propagates only
+                // what is for the host; under any other completion what it raises is the loop's
+                // (https://tc39.es/ecma262/#sec-iteratorclose).
+                iteratorRecord.Close(completionType, interruption);
             }
 
             // Park the reusable iteration environment for the next loop entry; reset at park
@@ -1202,8 +1204,8 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
 
     /// <summary>
     /// Exception filter for <see cref="BodyEvaluation"/>, and for the array pattern of a destructuring. It notes the
-    /// completion the <c>finally</c> closes the iterator with, and then <em>always declines</em>, so the frame never
-    /// enters the unwind of an exception it could only rethrow.
+    /// completion the <c>finally</c> closes the iterator with, and the <see cref="Interruption"/> if it is one, and then
+    /// <em>always declines</em>, so the frame never enters the unwind of an exception it could only rethrow.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -1217,9 +1219,9 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
     /// statement lists had been fixed. A filter is answered in the first pass and leaves nothing behind.
     /// </para>
     /// <para>
-    /// <paramref name="completionType"/> can be written from that first pass: it is a local of the invocation being
-    /// unwound, its only reader is that invocation's <c>finally</c>, and an exit that is no exception writes it again.
-    /// Writing it does not recurse, allocate or throw, which is what a filter owes here — see
+    /// Both can be written from that first pass: they are locals of the invocation being
+    /// unwound, their only reader is that invocation's <c>finally</c>, and an exit that is no exception writes them again.
+    /// Writing them does not recurse, allocate or throw, which is what a filter owes here — see
     /// <see cref="ExceptionDataHelper.HasJavaScriptLocation"/>. What the loop has suspended with stays until the
     /// <c>finally</c>, since an exception seen in the first pass may be replaced before it reaches the loop.
     /// </para>
@@ -1245,10 +1247,10 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
     /// still unwinds through every loop untouched.
     /// </para>
     /// </remarks>
-    internal static bool LeavingOnException(Exception exception, out CompletionType completionType)
+    internal static bool LeavingOnException(Exception exception, out CompletionType completionType, out Exception? interruption)
     {
         completionType = exception is GeneratorReturnException ? CompletionType.Return : CompletionType.Throw;
-        return false;
+        return Interruption.Note(exception, out interruption);
     }
 
     /// <summary>
@@ -1538,7 +1540,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
                 return completion;
             }
         }
-        else if (!iteratorRecord.TryStartAsyncClose(out innerResult))
+        else if (!iteratorRecord.TryStartAsyncClose(completion.Type, out innerResult))
         {
             // Step 4.b: If return is undefined, return ? completion.
             return completion;
@@ -1568,18 +1570,15 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
     /// <summary>
     /// AsyncIteratorClose steps 3 and 4.a-4.c for a throw completion: <see langword="false"/> when there is nothing to
     /// await, because <c>return</c> is undefined (step 4.b) or reading or calling it was abrupt — a throw completion
-    /// that step 5 then discards in favour of the loop's own. What is discarded is what
-    /// <see cref="IteratorInstance.Close"/> discards for a throw completion: everything but an exception that ends the
-    /// run (<see cref="Throw.MustPropagateHostException"/>), so a constraint that trips inside <c>return</c> still stops
-    /// the engine.
+    /// that step 5 then discards in favour of the loop's own (<see cref="IteratorInstance.CloseDiscards"/>).
     /// </summary>
     private static bool TryStartAsyncCloseDiscardingAbrupt(IteratorInstance iteratorRecord, out JsValue innerResult)
     {
         try
         {
-            return iteratorRecord.TryStartAsyncClose(out innerResult);
+            return iteratorRecord.TryStartAsyncClose(CompletionType.Throw, out innerResult);
         }
-        catch (Exception e) when (!Throw.MustPropagateHostException(e))
+        catch (Exception e) when (IteratorInstance.CloseDiscards(CompletionType.Throw, interruption: null, e))
         {
             innerResult = JsValue.Undefined;
             return false;
@@ -1903,8 +1902,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
 
             // Handed back as the completion it is rather than raised again, as BodyEvaluation hands back a throw
             // completion: a body's throw has been reported to the debugger once already, where it was thrown. The close
-            // discards what `return` raises itself, and propagates only what must end the run, a constraint that
-            // tripped inside `return` among them.
+            // discards what `return` throws itself, and propagates only what is for the host.
             iteratorRecord.Close(CompletionType.Throw);
             return result;
         }

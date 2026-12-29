@@ -213,17 +213,15 @@ internal sealed class MessageEventConstructor : Constructor
         }
 
         var iterator = value.GetIterator(_realm);
-        var ports = new List<JsValue>();
-        while (iterator.TryIteratorStepValue(out var item))
+        var ports = iterator.ConvertAll(item =>
         {
             if (item is not JsMessagePort)
             {
-                iterator.Close(CompletionType.Throw);
                 Throw.TypeError(_realm, "Failed to construct 'MessageEvent': member ports is not of type 'MessagePort'.");
             }
 
-            ports.Add(item);
-        }
+            return item;
+        });
 
         return ports.Count == 0 ? EmptyPorts : FreezePorts(ports.ToArray());
     }

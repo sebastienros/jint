@@ -597,22 +597,8 @@ internal sealed partial class ConsoleInstance : BuiltinShapeObject
             return null;
         }
 
-        var result = new List<string>();
         var iterator = properties.GetIterator(_realm);
-
-        try
-        {
-            while (iterator.TryIteratorStepValue(out var value))
-            {
-                result.Add(TypeConverter.ToString(value));
-            }
-        }
-        finally
-        {
-            iterator.CloseIfNotDone(CompletionType.Throw);
-        }
-
-        return result;
+        return iterator.ConvertAll(TypeConverter.ToString);
     }
 
     private static string FormatDuration(long startTimestamp)

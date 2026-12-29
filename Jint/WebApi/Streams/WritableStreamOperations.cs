@@ -63,8 +63,41 @@ internal static class WritableStreamOperations
         }
 
         // The controller's signal is aborted first, so a sink that watches it can abandon an in-flight
-        // write before any of the bookkeeping below runs — and before it is asked to abort.
-        stream.Controller.SignalAbort(reason);
+        // write before any of the bookkeeping below runs — and before it is asked to abort. A listener that is
+        // interrupted, or that throws, does not keep the stream from being aborted. Nobody gets the promise of the abort then.
+        JsValue? listenerError = null;
+        try
+        {
+            StreamPromises.Perform(
+                engine,
+                realm,
+                (stream, reason),
+                static x => x.stream.Controller.SignalAbort(x.reason),
+                static (x, _) => StreamPromises.MarkHandled(AbortAfterSignal(x.stream, x.reason)),
+                waiter: null);
+        }
+        catch (Exception e) when (ThrowCompletion.Is(e))
+        {
+            // Without a DiagnosticsSink, which would have got the error of the listener. See JsEventTarget.
+            listenerError = ThrowCompletion.ValueOf(e, realm);
+        }
+
+        // Not in the handler, because it calls the sink, and the handler keeps the frames of the listener on the stack.
+        var aborted = AbortAfterSignal(stream, reason);
+        if (listenerError is null)
+        {
+            return aborted;
+        }
+
+        StreamPromises.MarkHandled(aborted);
+        return StreamPromises.RejectedWith(engine, realm, listenerError);
+    }
+
+    /// <summary>The steps of <see cref="Abort"/> from the second look at the state on.</summary>
+    private static JsPromise AbortAfterSignal(JsWritableStream stream, JsValue reason)
+    {
+        var engine = stream.Engine;
+        var realm = stream.Realm;
 
         // Aborting the signal runs author code (the signal's abort event listeners), which may have closed
         // or errored the stream in the meantime, so the state is re-read.
@@ -215,18 +248,19 @@ internal static class WritableStreamOperations
             return;
         }
 
-        var wait = stream.BeginWait();
-        var promise = WritableStreamDefaultControllerOperations.AbortSteps(stream.Controller, abortRequest.Reason);
-        stream.EndWaitUpon(
-            wait,
-            promise,
+        stream.InFlightAbortRequest = abortRequest;
+        stream.WaitUpon(
+            (stream.Controller, abortRequest.Reason),
+            static x => WritableStreamDefaultControllerOperations.AbortSteps(x.Controller, x.Reason),
             _ =>
             {
+                stream.InFlightAbortRequest = null;
                 abortRequest.Capability.Resolve(JsValue.Undefined);
                 RejectCloseAndClosedPromiseIfNeeded(stream);
             },
             reason =>
             {
+                stream.InFlightAbortRequest = null;
                 abortRequest.Capability.Reject(reason);
                 RejectCloseAndClosedPromiseIfNeeded(stream);
             });
@@ -263,6 +297,8 @@ internal static class WritableStreamOperations
         else if (stream.State == WritableStreamState.Errored)
         {
             // The sink's abort() was running, and this is what waits for it.
+            stream.InFlightAbortRequest?.Capability.Reject(error);
+            stream.InFlightAbortRequest = null;
             RejectCloseAndClosedPromiseIfNeeded(stream);
         }
 

@@ -20,7 +20,7 @@ internal sealed class DataViewConstructor : Constructor
         : base(engine, realm, _functionName)
     {
         _prototype = functionPrototype;
-        PrototypeObject = new DataViewPrototype(engine, this, objectPrototype);
+        PrototypeObject = new DataViewPrototype(engine, realm, this, objectPrototype);
         _length = new PropertyDescriptor(1, PropertyFlag.Configurable);
         _prototypeDescriptor = new PropertyDescriptor(PrototypeObject, PropertyFlag.AllForbidden);
     }

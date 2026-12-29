@@ -21,7 +21,7 @@ public sealed partial class ArrayBufferConstructor : Constructor
         : base(engine, realm, _functionName)
     {
         _prototype = functionPrototype;
-        PrototypeObject = new ArrayBufferPrototype(engine, this, objectPrototype);
+        PrototypeObject = new ArrayBufferPrototype(engine, realm, this, objectPrototype);
         _length = new PropertyDescriptor(1, PropertyFlag.Configurable);
         _prototypeDescriptor = new PropertyDescriptor(PrototypeObject, PropertyFlag.AllForbidden);
     }
@@ -103,11 +103,11 @@ public sealed partial class ArrayBufferConstructor : Constructor
         var obj = OrdinaryCreateFromConstructor(
             constructor,
             static intrinsics => intrinsics.ArrayBuffer.PrototypeObject,
-            static (engine, _, state) =>
+            static (engine, realm, state) =>
             {
                 var buffer = new JsArrayBuffer(engine, [], state.MaxByteLength)
                 {
-                    _arrayBufferData = state.Block ?? (state.ByteLength > 0 ? JsArrayBuffer.CreateByteDataBlock(engine.Realm, state.ByteLength) : []),
+                    _arrayBufferData = state.Block ?? (state.ByteLength > 0 ? JsArrayBuffer.CreateByteDataBlock(realm, state.ByteLength) : []),
                 };
 
                 return buffer;

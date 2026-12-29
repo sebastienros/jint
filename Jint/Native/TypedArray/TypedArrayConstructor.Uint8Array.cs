@@ -43,9 +43,9 @@ public sealed partial class Uint8ArrayConstructor : TypedArrayConstructor
             Throw.TypeError(_realm, "fromBase64 must be called with a string");
         }
 
-        var opts = GetOptionsObject(_engine, options);
-        var alphabet = GetAndValidateAlphabetOption(_engine, opts);
-        var lastChunkHandling = GetAndValidateLastChunkHandling(_engine, opts);
+        var opts = GetOptionsObject(_engine, _realm, options);
+        var alphabet = GetAndValidateAlphabetOption(_realm, opts);
+        var lastChunkHandling = GetAndValidateLastChunkHandling(_realm, opts);
 
         var result = FromBase64(_engine, s.ToString(), alphabet.ToString(), lastChunkHandling.ToString());
         if (result.Error is not null)
@@ -57,7 +57,7 @@ public sealed partial class Uint8ArrayConstructor : TypedArrayConstructor
         return ta;
     }
 
-    internal static JsString GetAndValidateLastChunkHandling(Engine engine, ObjectInstance opts)
+    internal static JsString GetAndValidateLastChunkHandling(Realm realm, ObjectInstance opts)
     {
         var lastChunkHandling = opts.Get("lastChunkHandling");
         if (lastChunkHandling.IsUndefined())
@@ -67,14 +67,14 @@ public sealed partial class Uint8ArrayConstructor : TypedArrayConstructor
 
         if (lastChunkHandling is not JsString s || (s != "loose" && s != "strict" && s != "stop-before-partial"))
         {
-            Throw.TypeError(engine.Realm, "lastChunkHandling must be either 'loose', 'strict' or 'stop-before-partial'");
+            Throw.TypeError(realm, "lastChunkHandling must be either 'loose', 'strict' or 'stop-before-partial'");
             return default;
         }
 
         return s;
     }
 
-    internal static JsString GetAndValidateAlphabetOption(Engine engine, ObjectInstance opts)
+    internal static JsString GetAndValidateAlphabetOption(Realm realm, ObjectInstance opts)
     {
         var alphabet = opts.Get("alphabet");
         if (alphabet.IsUndefined())
@@ -84,7 +84,7 @@ public sealed partial class Uint8ArrayConstructor : TypedArrayConstructor
 
         if (alphabet is not JsString s || (s != "base64" && s != "base64url"))
         {
-            Throw.TypeError(engine.Realm, "alphabet must be either 'base64' or 'base64url'");
+            Throw.TypeError(realm, "alphabet must be either 'base64' or 'base64url'");
             return default;
         }
 
@@ -336,7 +336,7 @@ public sealed partial class Uint8ArrayConstructor : TypedArrayConstructor
         return new FromEncodingResult(bytes, Error: null, read);
     }
 
-    internal static ObjectInstance GetOptionsObject(Engine engine, JsValue options)
+    internal static ObjectInstance GetOptionsObject(Engine engine, Realm realm, JsValue options)
     {
         if (options.IsUndefined())
         {
@@ -348,7 +348,7 @@ public sealed partial class Uint8ArrayConstructor : TypedArrayConstructor
             return options.AsObject();
         }
 
-        Throw.TypeError(engine.Realm, "Invalid options");
+        Throw.TypeError(realm, "Invalid options");
         return default;
     }
 }

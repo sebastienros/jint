@@ -196,7 +196,7 @@ internal sealed partial class HtmlTreeBuilder
 
     private void StartDeclarativeShadowTemplate()
     {
-        var host = _open.Count == 1 && _fragmentShadowHost is { } context ? context : AdjustedCurrent;
+        var host = Current;
         var location = FindAdjustedInsertionLocation(_headInsertionOverride);
         var template = InsertElement("template", PreparedAttributes, attributeWork: _preparedAttributeWork,
             isValue: _preparedIsValue, onlyAddToStack: true);

@@ -35,8 +35,9 @@ internal sealed partial class IntrinsicTypedArrayPrototype : Prototype
 
     internal IntrinsicTypedArrayPrototype(
         Engine engine,
+        Realm realm,
         ObjectInstance objectPrototype,
-        IntrinsicTypedArrayConstructor constructor) : base(engine, engine.Realm)
+        IntrinsicTypedArrayConstructor constructor) : base(engine, realm)
     {
         _prototype = objectPrototype;
         _constructor = constructor;

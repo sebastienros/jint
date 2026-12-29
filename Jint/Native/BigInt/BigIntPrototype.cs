@@ -21,9 +21,10 @@ internal sealed partial class BigIntPrototype : Prototype
 
     internal BigIntPrototype(
         Engine engine,
+        Realm realm,
         BigIntConstructor constructor,
         ObjectPrototype objectPrototype)
-        : base(engine, engine.Realm)
+        : base(engine, realm)
     {
         _prototype = objectPrototype;
         _constructor = constructor;

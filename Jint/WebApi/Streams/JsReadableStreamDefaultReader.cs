@@ -1,5 +1,6 @@
 #if NET8_0_OR_GREATER
 using Jint.Native;
+using Jint.Native.Promise;
 using Jint.Runtime;
 
 namespace Jint.WebApi.Streams;
@@ -16,16 +17,25 @@ namespace Jint.WebApi.Streams;
 /// specification's own consumers (a reader's <c>read()</c>, tee, piping, the async iterator) each keep state
 /// across the three. Exactly one of the three runs per request.
 /// </remarks>
-internal abstract class ReadRequest
+internal abstract class ReadRequest : StreamReadRequest
 {
     /// <summary>Called when a chunk is available for reading.</summary>
     internal abstract void ChunkSteps(JsValue chunk);
 
     /// <summary>Called when no chunks are available because the stream is closed.</summary>
     internal abstract void CloseSteps();
+}
 
+/// <summary>What a <see cref="ReadRequest"/> and a <see cref="ReadIntoRequest"/> share.</summary>
+internal abstract class StreamReadRequest : IPromiseWaiter
+{
     /// <summary>Called when no chunks are available because the stream is errored.</summary>
     internal abstract void ErrorSteps(JsValue error);
+
+    /// <summary>Adds the promise that <see cref="ErrorSteps"/> rejects, if there is one.</summary>
+    public virtual void AddWaiting(List<JsPromise> waiting)
+    {
+    }
 }
 
 /// <summary>
@@ -46,5 +56,15 @@ internal sealed class JsReadableStreamDefaultReader : JsReadableStreamReader
 
     /// <summary>https://streams.spec.whatwg.org/#readablestreamdefaultreader-readrequests</summary>
     internal Queue<ReadRequest> ReadRequests { get; } = new();
+
+    /// <inheritdoc />
+    internal override void AddWaiting(List<JsPromise> waiting)
+    {
+        base.AddWaiting(waiting);
+        foreach (var request in ReadRequests)
+        {
+            request.AddWaiting(waiting);
+        }
+    }
 }
 #endif

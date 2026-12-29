@@ -63,6 +63,16 @@ An iframe whose document cannot be fetched or shown still fires `load`, as in a 
 `contentDocument` is null, and `Page.Errors` says what failed. An error status such as 404 is not a
 failure: the frame shows the document the server sent with it.
 
+A frame does not load a `javascript:`, `mailto:` or `tel:` URL, and `Page.Errors` names it. A new frame then
+shows an empty `about:blank` document and fires `load`; one that has a document keeps it.
+
+A `frame` of a `frameset` loads the document of its `src` in the same way. Each one counts for
+`BrowserOptions.MaxFrameDocuments`.
+
+The `name` attribute gives a frame its name when the frame enters the document. After that only
+`window.name` in the frame changes the name by which the page finds its window. A frame that got no
+document, because `MaxFrameDocuments` was reached, has no window: the name in its attribute finds the element.
+
 ## History
 
 ```csharp
@@ -71,4 +81,4 @@ await page.GoForwardAsync(TimeSpan.FromSeconds(10));
 await page.ReloadAsync();
 ```
 
-Fragment changes and `pushState` retain the engine and document. Cross-document traversal creates a new engine; there is no back/forward cache. `ReloadAsync` replaces the current document without adding a history entry.
+Fragment changes and `pushState` retain the engine and document. A fragment change fires `popstate` at once and then `hashchange`; `pushState` fires neither. Cross-document traversal creates a new engine; there is no back/forward cache. `ReloadAsync` replaces the current document without adding a history entry.

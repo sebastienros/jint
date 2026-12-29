@@ -61,7 +61,7 @@ internal sealed partial class SegmenterPrototype : Prototype
     {
         var segmenter = ValidateSegmenter(thisObject);
 
-        var result = OrdinaryObjectCreate(Engine, Engine.Realm.Intrinsics.Object.PrototypeObject);
+        var result = OrdinaryObjectCreate(Engine, _realm.Intrinsics.Object.PrototypeObject);
 
         result.CreateDataPropertyOrThrow("locale", segmenter.Locale);
         result.CreateDataPropertyOrThrow("granularity", segmenter.Granularity);

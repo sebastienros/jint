@@ -1,5 +1,6 @@
 #if NET8_0_OR_GREATER
 using Jint.Native;
+using Jint.Native.Promise;
 using Jint.Runtime;
 
 namespace Jint.WebApi.Streams;
@@ -182,7 +183,8 @@ internal static class TransformStreamOperations
     /// </summary>
     internal static void Abandon(JsTransformStream stream, JsValue error)
     {
-        Error(stream, error);
+        stream.Readable.AbandonSide(error);
+        ErrorWritableAndUnblockWrite(stream, error);
         stream.Writable.AbandonSide(error);
     }
 
@@ -319,7 +321,13 @@ internal static class TransformStreamOperations
         // one.
         try
         {
-            ReadableStreamDefaultControllerOperations.Enqueue(readableController, chunk);
+            StreamPromises.Perform(
+                controller.Engine,
+                controller.Realm,
+                (stream, chunk),
+                static x => ReadableStreamDefaultControllerOperations.Enqueue(x.stream.Readable.DefaultController, x.chunk),
+                static (x, error) => ErrorWritableAndUnblockWrite(x.stream, error),
+                stream.Writable);
         }
         catch (Exception e) when (ThrowCompletion.Is(e))
         {
@@ -350,12 +358,11 @@ internal static class TransformStreamOperations
         var engine = controller.Engine;
         var realm = controller.Realm;
 
-        var transformPromise = controller.TransformAlgorithm!(chunk);
-
         return StreamPromises.TransformPromiseWith(
             engine,
             realm,
-            transformPromise,
+            (controller, chunk),
+            static x => x.controller.TransformAlgorithm!(x.chunk),
             onFulfilled: null,
             onRejected: reason =>
             {
@@ -430,10 +437,33 @@ internal static class TransformStreamOperations
     private static JsPromise PerformCancelAlgorithm(JsTransformStream stream, JsValue reason)
     {
         var controller = stream.Controller;
-        var promise = controller.CancelAlgorithm?.Invoke(reason) ?? StreamPromises.ResolvedWithUndefined(stream.Engine, stream.Realm);
-        ClearAlgorithms(controller);
-        return promise;
+        try
+        {
+            return controller.CancelAlgorithm?.Invoke(reason) ?? StreamPromises.ResolvedWithUndefined(stream.Engine, stream.Realm);
+        }
+        finally
+        {
+            ClearAlgorithms(controller);
+        }
     }
+
+    /// <summary>
+    /// Performs an algorithm of the transformer that ends the stream, and settles <paramref name="finish"/> with what follows.
+    /// </summary>
+    private static void FinishWith<TState>(
+        JsTransformStream stream,
+        PromiseCapability finish,
+        TState state,
+        Func<TState, JsPromise> algorithm,
+        Action<JsValue> onFulfilled,
+        Action<JsValue> onRejected)
+        => StreamPromises.PerformThen(
+            stream.Engine,
+            stream.Realm,
+            state,
+            algorithm,
+            new VoidPromiseContinuation(onFulfilled, onRejected, finish),
+            stream.Engine.CaptureEventLoopRegistration());
 
     /// <summary>
     /// https://streams.spec.whatwg.org/#transform-stream-default-sink-abort-algorithm
@@ -458,11 +488,11 @@ internal static class TransformStreamOperations
         var finish = StreamPromises.NewPromise(engine, realm);
         controller.FinishCapability = finish;
 
-        var cancelPromise = PerformCancelAlgorithm(stream, reason);
-
-        StreamPromises.UponPromise(
-            engine,
-            cancelPromise,
+        FinishWith(
+            stream,
+            finish,
+            (stream, reason),
+            static x => PerformCancelAlgorithm(x.stream, x.reason),
             _ =>
             {
                 if (readable.State == ReadableStreamState.Errored)
@@ -503,12 +533,21 @@ internal static class TransformStreamOperations
         var finish = StreamPromises.NewPromise(engine, realm);
         controller.FinishCapability = finish;
 
-        var flushPromise = controller.FlushAlgorithm!();
-        ClearAlgorithms(controller);
-
-        StreamPromises.UponPromise(
-            engine,
-            flushPromise,
+        FinishWith(
+            stream,
+            finish,
+            controller,
+            static controller =>
+            {
+                try
+                {
+                    return controller.FlushAlgorithm!();
+                }
+                finally
+                {
+                    ClearAlgorithms(controller);
+                }
+            },
             _ =>
             {
                 if (readable.State == ReadableStreamState.Errored)
@@ -569,12 +608,9 @@ internal static class TransformStreamOperations
         controller.FinishCapability = finish;
 
         // The readable side is closed already, so it is the writable one that waits: it is errored last.
-        var wait = writable.BeginWait();
-        var cancelPromise = PerformCancelAlgorithm(stream, reason);
-
-        writable.EndWaitUpon(
-            wait,
-            cancelPromise,
+        writable.WaitUpon(
+            (stream, reason),
+            static x => PerformCancelAlgorithm(x.stream, x.reason),
             _ =>
             {
                 if (writable.State == WritableStreamState.Errored)

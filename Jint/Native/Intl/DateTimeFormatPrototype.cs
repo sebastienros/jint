@@ -114,11 +114,11 @@ internal sealed partial class DateTimeFormatPrototype : Prototype
             var dateTime = HandleDateTimeNonTemporal(dateTimeFormat, formattable, out var originalYear);
             parts = dateTimeFormat.FormatToParts(dateTime, originalYear);
         }
-        var result = new JsArray(Engine, (uint) parts.Count);
+        var result = new JsArray(_realm.Intrinsics.Array, (uint) parts.Count);
 
         for (var i = 0; i < parts.Count; i++)
         {
-            var partObj = OrdinaryObjectCreate(Engine, Engine.Realm.Intrinsics.Object.PrototypeObject);
+            var partObj = OrdinaryObjectCreate(Engine, _realm.Intrinsics.Object.PrototypeObject);
             partObj.Set("type", parts[i].Type);
             partObj.Set("value", parts[i].Value);
             result.SetIndexValue((uint) i, partObj, updateLength: true);
@@ -684,7 +684,7 @@ internal sealed partial class DateTimeFormatPrototype : Prototype
     {
         var dateTimeFormat = ValidateDateTimeFormat(thisObject);
 
-        var result = OrdinaryObjectCreate(Engine, Engine.Realm.Intrinsics.Object.PrototypeObject);
+        var result = OrdinaryObjectCreate(Engine, _realm.Intrinsics.Object.PrototypeObject);
 
         // Use CreateDataPropertyOrThrow to avoid prototype chain setters
         result.CreateDataPropertyOrThrow("locale", dateTimeFormat.Locale);
@@ -822,11 +822,11 @@ internal sealed partial class DateTimeFormatPrototype : Prototype
     {
         // https://tc39.es/ecma402/#sec-formatdatetimerangetoparts
         var parts = PartitionRange(thisObject, startDate, endDate);
-        var result = new JsArray(Engine, (uint) parts.Count);
+        var result = new JsArray(_realm.Intrinsics.Array, (uint) parts.Count);
         for (var i = 0; i < parts.Count; i++)
         {
             var part = parts[i];
-            var partObj = OrdinaryObjectCreate(Engine, Engine.Realm.Intrinsics.Object.PrototypeObject);
+            var partObj = OrdinaryObjectCreate(Engine, _realm.Intrinsics.Object.PrototypeObject);
             partObj.Set("type", part.Type);
             partObj.Set("value", part.Value);
             partObj.Set("source", part.Source);

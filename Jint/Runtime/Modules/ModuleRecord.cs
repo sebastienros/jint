@@ -54,6 +54,8 @@ public abstract class ModuleRecord : JsValue, IScriptOrModule
 
     public string Location { get; }
 
+    string IScriptOrModule.BaseLocation => Location;
+
     internal ModuleRecord(Engine engine, Realm realm, string location) : base(InternalTypes.Module)
     {
         _engine = engine;

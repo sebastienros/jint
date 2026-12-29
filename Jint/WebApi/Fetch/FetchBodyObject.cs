@@ -438,7 +438,8 @@ internal static class FetchBody
             realm,
             target.Stream!,
             bytes => Settle(engine, realm, target, kind, bytes.WrittenSpan, capability),
-            capability.Reject);
+            capability.Reject,
+            capability);
 
         return capability.PromiseInstance;
     }
@@ -520,7 +521,8 @@ internal static class FetchBody
         Realm realm,
         JsReadableStream stream,
         Action<ArrayBufferWriter<byte>> onBytes,
-        Action<JsValue> onError)
+        Action<JsValue> onError,
+        IPromiseWaiter? waiter = null)
     {
         JsReadableStreamDefaultReader reader;
         try
@@ -535,7 +537,7 @@ internal static class FetchBody
             return;
         }
 
-        new FullyReadRequest(realm, reader, onBytes, onError).Run();
+        new FullyReadRequest(realm, reader, onBytes, onError, waiter).Run();
     }
 
     /// <summary>
@@ -553,6 +555,7 @@ internal static class FetchBody
         private readonly JsReadableStreamDefaultReader _reader;
         private readonly Action<ArrayBufferWriter<byte>> _onBytes;
         private readonly Action<JsValue> _onError;
+        private readonly IPromiseWaiter? _waiter;
         private readonly ArrayBufferWriter<byte> _bytes = new();
 
         private bool _reading;
@@ -563,12 +566,14 @@ internal static class FetchBody
             Realm realm,
             JsReadableStreamDefaultReader reader,
             Action<ArrayBufferWriter<byte>> onBytes,
-            Action<JsValue> onError)
+            Action<JsValue> onError,
+            IPromiseWaiter? waiter)
         {
             _realm = realm;
             _reader = reader;
             _onBytes = onBytes;
             _onError = onError;
+            _waiter = waiter;
         }
 
         internal void Run()
@@ -624,6 +629,8 @@ internal static class FetchBody
             _done = true;
             _onError(error);
         }
+
+        public override void AddWaiting(List<JsPromise> waiting) => _waiter?.AddWaiting(waiting);
 
         private void Fail(JsValue error)
         {

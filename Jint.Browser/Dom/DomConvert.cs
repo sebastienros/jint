@@ -96,9 +96,9 @@ internal static class DomConvert
     /// <remarks>
     /// Both refusals are <c>TypeError</c>s with Chromium's text. <paramref name="operation"/> is its prefix (<c>Failed
     /// to construct 'TouchEvent'</c>); a dictionary member also names <paramref name="member"/> and
-    /// <paramref name="dictionary"/>. The caller converts each element as it steps with
-    /// <see cref="Native.Iterator.IteratorRecord.TryIteratorStepValue"/>, and closes with
-    /// <see cref="Native.Iterator.IteratorRecord.CloseIfNotDone"/> in a <c>finally</c> around the loop, so that only an
+    /// <paramref name="dictionary"/>. The caller converts the elements with
+    /// <see cref="Native.Iterator.IteratorRecord.ConvertAll{T}"/>, or with
+    /// <see cref="Native.Iterator.IteratorRecord.ForEach"/> when it keeps no list of them, so that only an
     /// element that fails to convert closes the iterator (sebastienros/jint#4431; the rule is in
     /// <c>Jint/WebApi/AGENTS.md</c>, "When a sequence conversion closes its iterator").
     /// </remarks>

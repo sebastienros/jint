@@ -996,6 +996,7 @@ internal static class AccessibilityTree
                 case "select":
                 case "textarea":
                 case "iframe":
+                case "frame":
                 case "object":
                 case "embed":
                     return true;

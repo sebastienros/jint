@@ -27,7 +27,7 @@ internal sealed partial class DateConstructor : Constructor
         : base(engine, realm, _functionName)
     {
         _prototype = functionPrototype;
-        PrototypeObject = new DatePrototype(engine, this, objectPrototype);
+        PrototypeObject = new DatePrototype(engine, realm, this, objectPrototype);
         _length = new PropertyDescriptor(7, PropertyFlag.Configurable);
         _prototypeDescriptor = new PropertyDescriptor(PrototypeObject, PropertyFlag.AllForbidden);
         _timeSystem = engine.Options.TimeSystem;
@@ -127,7 +127,7 @@ internal sealed partial class DateConstructor : Constructor
             // to avoid the GetPrototypeFromConstructor property lookup
             if (ReferenceEquals(newTarget, this))
             {
-                return JsDate.CreateForCurrentTime(_engine, nowMs);
+                return JsDate.CreateForCurrentTime(_engine, PrototypeObject, nowMs);
             }
 
             return OrdinaryCreateFromConstructor(
@@ -147,17 +147,13 @@ internal sealed partial class DateConstructor : Constructor
         {
             if (arguments[0] is JsDate date)
             {
-                return Construct(date._dateValue);
+                dv = date._dateValue;
             }
-
-            var v = TypeConverter.ToPrimitive(arguments[0]);
-            if (v.IsString())
+            else
             {
-                var value = ParseFromString(v.ToString());
-                return Construct(value);
+                var v = TypeConverter.ToPrimitive(arguments[0]);
+                dv = v.IsString() ? ParseFromString(v.ToString()) : TypeConverter.ToNumber(v);
             }
-
-            dv = TypeConverter.ToNumber(v);
         }
         else
         {
@@ -195,7 +191,7 @@ internal sealed partial class DateConstructor : Constructor
     public JsDate Construct(long time)
     {
         return OrdinaryCreateFromConstructor(
-            Undefined,
+            this,
             static intrinsics => intrinsics.Date.PrototypeObject,
             static (engine, _, dateValue) => new JsDate(engine, dateValue), time);
     }
@@ -203,7 +199,7 @@ internal sealed partial class DateConstructor : Constructor
     private JsDate Construct(DatePresentation time)
     {
         return OrdinaryCreateFromConstructor(
-            Undefined,
+            this,
             static intrinsics => intrinsics.Date.PrototypeObject,
             static (engine, _, dateValue) => new JsDate(engine, dateValue), time);
     }

@@ -47,8 +47,8 @@ namespace Jint.Browser.Runtime;
 /// <c>Object.prototype</c> and <c>EventTarget.prototype</c>, which sit <i>below</i> this object, so every bare
 /// call to one used to reach the document first — and walked every element looking for a <c>name</c>
 /// attribute. axe-core calls a bare <c>hasOwnProperty</c> about 140 000 times scanning a 3 000-element page,
-/// which made that walk a quarter of the scan and the scan quadratic in the page (#4619). The check is the
-/// specification's, so it is also what stops <c>&lt;div id=hasOwnProperty&gt;</c> shadowing the method.
+/// which made that walk a quarter of the scan and the scan quadratic in the page (#4619). The check is the part of the
+/// specification's that browsers do, so it is also what stops <c>&lt;div id=hasOwnProperty&gt;</c> shadowing the method.
 /// </para>
 /// <para>
 /// <b>It answers names and lists none.</b> https://webidl.spec.whatwg.org/#named-properties-object leaves
@@ -64,7 +64,6 @@ internal sealed class WindowNamedProperties : ObjectInstance
 {
     private readonly PageRuntime _runtime;
     private readonly DomRealm _dom;
-    private readonly ObjectInstance _global;
     private readonly Document? _document;
 
     /// <param name="runtime">The page.</param>
@@ -75,7 +74,6 @@ internal sealed class WindowNamedProperties : ObjectInstance
         var realm = dom.OwningRealm;
         _runtime = runtime;
         _dom = dom;
-        _global = realm.GlobalObject;
         _document = document;
 
         // The field, because the property asks SetPrototypeOf, which refuses every other prototype.
@@ -135,7 +133,7 @@ internal sealed class WindowNamedProperties : ObjectInstance
         return false;
     }
 
-    /// <summary>The frame at an index, or what the document has for a name that nothing else in the chain owns.</summary>
+    /// <summary>The frame at an index, or what the document has for a name that no prototype of this object owns.</summary>
     private bool TryGetNamedValue(string name, out JsValue value)
     {
         value = JsValue.Undefined;
@@ -150,34 +148,24 @@ internal sealed class WindowNamedProperties : ObjectInstance
             return !value.IsUndefined();
         }
 
-        return name.Length != 0 && !IsOwnedFurtherUp(name) && DomWindowNames.TryGet(_dom, document, name, out value);
+        return name.Length != 0 && !IsHidden(name) && DomWindowNames.TryGet(_dom, document, name, out value);
     }
 
     /// <summary>
-    /// Whether an object above this one in the prototype chain owns <paramref name="name"/>, which makes the
-    /// name invisible here.
+    /// Whether a prototype of this object owns <paramref name="name"/>, which makes the name invisible here:
+    /// <c>EventTarget.prototype</c> or <c>Object.prototype</c>.
     /// </summary>
     /// <remarks>
-    /// <para>
-    /// https://webidl.spec.whatwg.org/#dfn-named-property-visibility — run with the global object: an own
-    /// property of the window hides P (step 3), and so does an own property of any prototype on its chain that
-    /// is not a named properties object (step 4). That is the window, <c>Window.prototype</c>,
-    /// <c>EventTarget.prototype</c> and <c>Object.prototype</c>, skipping this object itself.
-    /// </para>
-    /// <para>
-    /// For an identifier read the first two have already been asked by the time this object is, so what saves
-    /// the document walk is the last two; asking all four is what keeps a direct read of this object consistent
-    /// with the identifier. Four own-property probes that run no getter, in place of a walk of every element. A
-    /// page that adds a property to any of them hides an element of that name from then on, which is what the
-    /// algorithm says too. No prototype on the chain can be replaced, so no proxy gets into it and no probe runs
-    /// script.
-    /// </para>
+    /// https://webidl.spec.whatwg.org/#dfn-named-property-visibility also hides a name that the window or <c>Window.prototype</c>
+    /// owns. Chrome, Firefox and Safari do not, and the web-platform test <c>prototype.html</c> asks for what they do. A read
+    /// through the window finds that property first, so only a read of <c>Window.prototype</c> or of this object can tell. Each
+    /// probe is of an own property and runs no getter. No prototype on the chain can be replaced, so no proxy gets into it.
     /// </remarks>
-    private bool IsOwnedFurtherUp(string name)
+    private bool IsHidden(string name)
     {
-        for (var holder = _global; holder is not null; holder = holder.Prototype)
+        for (var holder = Prototype; holder is not null; holder = holder.Prototype)
         {
-            if (holder is not WindowNamedProperties && holder.HasOwnProperty(name))
+            if (holder.HasOwnProperty(name))
             {
                 return true;
             }

@@ -373,9 +373,21 @@ internal sealed class HostStreamCopy : HostStreamBridge, IStreamLockHolder
             ReleaseHostStream();
         }
 
-        CancelSource(error);
-        ReleaseReader();
+        // The source's cancel() is script. The copy fails with its own error also when that is interrupted.
+        StreamPromises.Perform(
+            Engine,
+            Realm,
+            (copy: this, error),
+            static x => x.copy.CancelSource(x.error),
+            static (x, _) => x.copy.EndFailed(x.error),
+            waiter: null);
 
+        EndFailed(error);
+    }
+
+    private void EndFailed(JsValue error)
+    {
+        ReleaseReader();
         _capability.Reject(error);
         _operation.Fail(error);
     }
@@ -460,6 +472,8 @@ internal sealed class HostStreamCopy : HostStreamBridge, IStreamLockHolder
         internal override void CloseSteps() => _copy.OnSourceClosed();
 
         internal override void ErrorSteps(JsValue error) => _copy.OnSourceErrored(error);
+
+        public override void AddWaiting(List<JsPromise> waiting) => _copy._capability.AddWaiting(waiting);
     }
 }
 #endif

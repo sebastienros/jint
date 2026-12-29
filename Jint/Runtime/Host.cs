@@ -142,7 +142,7 @@ public class Host
             return module;
         }
 
-        return Engine.Modules.Load(referrer?.Location, request);
+        return Engine.Modules.Load(referrer?.BaseLocation, request);
     }
 
     /// <summary>
@@ -157,7 +157,7 @@ public class Host
     /// </remarks>
     internal virtual void LoadImportedModule(IScriptOrModule? referrer, ModuleRequest moduleRequest, ModuleLoadPayload payload)
     {
-        Engine.Modules.LoadImportedModule(referrer, referrer?.Location, moduleRequest, payload);
+        Engine.Modules.LoadImportedModule(referrer, referrer?.BaseLocation, moduleRequest, payload);
     }
 
     /// <summary>
@@ -175,7 +175,7 @@ public class Host
     /// </summary>
     /// <param name="referrer">The script or module the request came from, or null.</param>
     /// <param name="referrerLocation">
-    /// The location resolution was performed against. Equal to <c>referrer.Location</c> except for a load the
+    /// The location resolution was performed against. Equal to <c>referrer.BaseLocation</c> except for a load the
     /// host started itself through <c>Engine.Modules.Import</c>, which has a location but no referrer record.
     /// </param>
     /// <param name="moduleRequest">The request that was loaded.</param>
@@ -213,6 +213,7 @@ public class Host
         ModuleRecord module,
         ModuleRequest moduleRequest,
         PromiseCapability payload,
+        Realm importingRealm,
         ModuleLoadBudget budget,
         Action? evaluationPending)
     {
@@ -243,7 +244,7 @@ public class Host
 
         var linkAndEvaluate = ClrFunction.CreateBuiltIn(Engine, "", (thisObj, args) =>
         {
-            LinkAndEvaluateForDynamicImport(module, moduleRequest, payload, evaluationPending);
+            LinkAndEvaluateForDynamicImport(module, moduleRequest, payload, importingRealm, evaluationPending);
             return JsValue.Undefined;
         }, 0, PropertyFlag.Configurable);
 
@@ -262,7 +263,7 @@ public class Host
 
         if (loadResult is not JsPromise loadPromise)
         {
-            LinkAndEvaluateForDynamicImport(module, moduleRequest, payload, evaluationPending);
+            LinkAndEvaluateForDynamicImport(module, moduleRequest, payload, importingRealm, evaluationPending);
             return;
         }
 
@@ -274,8 +275,17 @@ public class Host
     /// <see href="https://tc39.es/ecma262/#sec-ContinueDynamicImport">ContinueDynamicImport</see>.
     /// </summary>
     private void LinkAndEvaluateForDynamicImport(ModuleRecord moduleRecord, ModuleRequest moduleRequest, PromiseCapability payload,
-        Action? evaluationPending)
+        Realm importingRealm, Action? evaluationPending)
     {
+        // A document that has ended runs no module script
+        // (https://html.spec.whatwg.org/multipage/webappapis.html#check-if-we-can-run-script), and the fetch of its import() ended
+        // with it (https://html.spec.whatwg.org/multipage/document-lifecycle.html#abort-a-document). Nothing settles the promise.
+        // The realm of the record can be another one: with a loader of the host, a page and its frames share a module map.
+        if (!importingRealm.IsFullyActive)
+        {
+            return;
+        }
+
         try
         {
             // Link the module if not already linked/linking/evaluating

@@ -14,6 +14,13 @@ namespace Jint.Browser.Dom;
 internal static class DomFrameMembers
 {
     /// <summary>
+    /// Whether an element holds a document of its own: an <c>iframe</c>, or a <c>frame</c>, which
+    /// <a href="https://html.spec.whatwg.org/multipage/obsolete.html#frames">HTML</a> loads the same way.
+    /// </summary>
+    internal static bool IsFrame(Element? element)
+        => element is { NamespaceUri: Namespaces.Html, LocalName: "iframe" or "frame" };
+
+    /// <summary>
     /// https://html.spec.whatwg.org/multipage/iframe-embed-object.html#dom-iframe-contentdocument — the
     /// frame's document, or <see langword="null"/> when it is not same origin with the document asking.
     /// </summary>

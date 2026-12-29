@@ -406,25 +406,16 @@ internal static class EventInitReader
 
         var principal = realm.OwningRealm;
         var iterator = Dom.DomConvert.SequenceIterator(principal, value, "Failed to construct 'TouchEvent'", name.ToString(), "TouchEventInit");
-        var touches = new List<JsTouch>();
-
-        try
+        var touches = iterator.ConvertAll(item =>
         {
-            while (iterator.TryIteratorStepValue(out var item))
+            if (item is not JsTouch touch)
             {
-                if (item is not JsTouch touch)
-                {
-                    Throw.TypeError(principal, "Failed to construct 'TouchEvent': member " + name + " is not of type 'Touch'.");
-                    return null!;
-                }
-
-                touches.Add(touch);
+                Throw.TypeError(principal, "Failed to construct 'TouchEvent': member " + name + " is not of type 'Touch'.");
+                return null!;
             }
-        }
-        finally
-        {
-            iterator.CloseIfNotDone(CompletionType.Throw);
-        }
+
+            return touch;
+        });
 
         return realm.NewTouchList([.. touches]);
     }

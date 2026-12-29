@@ -112,6 +112,41 @@ public class HostReplacedInterruptionTests
             show(g.next()); show(g.return(5)); show(g.next());
             """),
 
+        new("Array.fromAsync", "show(Array.fromAsync([1, 2], async x => { act(); return x; }));"),
+        new("Array.fromAsync of an array-like", "show(Array.fromAsync({ length: 2, 0: 1, 1: 2 }, x => { act(); return x; }));"),
+        new("async iterator helper", """
+            const helper = (async function* () { yield 5; yield 6; })().map(async x => { act(); return x; });
+            show(helper.next()); Promise.resolve().then(async () => { for (let i = 0; i < 20; i++) { await null; } show(helper.next()); });
+            """),
+        new("async iterator helper, first call of its source", """
+            const source = { __proto__: AsyncIterator.prototype, next() { act(); return { value: 5 }; }, return() { record('closed'); return { }; } };
+            const helper = source.take(2);
+            show(helper.next()); Promise.resolve().then(async () => { for (let i = 0; i < 20; i++) { await null; } show(helper.next()); });
+            """),
+        new("async iterator, closed", """
+            const source = { __proto__: AsyncIterator.prototype, next() { return { value: 5 }; }, return() { act(); return { }; } };
+            show(source.find(() => true)); show(source.take(0).next());
+            """),
+        new("forEach of an async iterator", "show((async function* () { yield 5; yield 6; })().forEach(() => { act(); }));"),
+
+#if NET8_0_OR_GREATER
+        new("pull", "show(new ReadableStream({ pull(c) { act(); c.enqueue(5); } }).getReader().read());"),
+        new("size of a source", """
+            let controller;
+            const r = new ReadableStream({ start(c) { controller = c; } }, { highWaterMark: 1, size() { act(); return 1; } }).getReader();
+            try { controller.enqueue(5); } catch (e) { record('thrown ' + e); }
+            show(r.read());
+            """),
+        new("done of an iterable behind a stream", """
+            const values = { [Symbol.asyncIterator]() { return this; }, next() { return { get done() { act(); return false; }, value: 5 }; } };
+            show(ReadableStream.from(values).getReader().read());
+            """),
+        new("write", """
+            const w = new WritableStream({ write() { act(); } }).getWriter();
+            show(w.write(1)); show(w.write(2)); show(w.close());
+            """),
+#endif
+
         new("import", "show(import('acts'));"),
         new("import of a module that awaits", "show(import('awaitsAndActs'));"),
         new("import of a module that acts and awaits", "show(import('actsAndAwaits'));"),
@@ -151,6 +186,12 @@ public class HostReplacedInterruptionTests
             const g = (function* () { const [x = (yield 1, act(), 5)] = values; return x; })();
             try { g.next(); record(JSON.stringify(g.next())); } catch (e) { record('thrown ' + e); }
             """),
+
+        // The host gets the exception of its function in return(), also when another one was on its way before.
+        new("for-of that an error closes", "record(outcomeOf(() => { for (const x of failing) { act(); throw new Error('of the body'); } }));"),
+        new("for-of that an error of its head closes", "record(outcomeOf(() => { for (const { y = actAndThrow() } of failing); }));"),
+        new("array pattern that an error closes", "record(outcomeOf(() => { const [x = actAndThrow()] = failing; }));"),
+        new("built-in that an error closes", "record(outcomeOf(() => Array.from(failing, actAndThrow)));"),
     ];
 
     /// <summary>How the clean-up of the host function fails, in a way that script can catch.</summary>
@@ -178,6 +219,10 @@ public class HostReplacedInterruptionTests
             {
                 options.CatchClrExceptions();
             }
+
+#if NET8_0_OR_GREATER
+            options.UseWebApis();
+#endif
         });
         if (cleanUp == CleanUp.WithAnExceptionThatScriptMayCatch)
         {
@@ -205,9 +250,28 @@ public class HostReplacedInterruptionTests
         engine.SetValue("later", new Func<Task>(static () => Task.Delay(30)));
         engine.SetValue("waitFor", new Action<JsValue>(static promise => promise.UnwrapIfPromise()));
         engine.SetValue("numbers", new ActsWhenDisposed(() => engine.Invoke("act")));
+        engine.SetValue("fails", new Action(static () => throw new InvalidOperationException("of return")));
+        engine.SetValue("outcomeOf", new Func<JsValue, string>(function =>
+        {
+            try
+            {
+                engine.Call(function);
+                return "no exception";
+            }
+            catch (Exception e)
+            {
+                return e.GetType().Name + ": " + e.Message;
+            }
+        }));
         engine.Execute($$"""
             state.passes = {{(interrupted ? "false" : "true")}};
             function act() { {{(scriptCatches ? "try { cleansUp(stop); } catch { }" : "cleansUp(stop);")}} }
+            function actAndThrow() { act(); throw new Error('of the script'); }
+            const failing = {
+                [Symbol.iterator]() { return this; },
+                next() { return { done: false, value: {} }; },
+                return() { fails(); },
+            };
             function acts() {
                 return Object.defineProperty(Promise.resolve(5), 'constructor', { get() { act(); return Promise; } });
             }

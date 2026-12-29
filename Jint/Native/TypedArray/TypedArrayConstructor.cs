@@ -32,8 +32,8 @@ public abstract partial class TypedArrayConstructor : Constructor
         _prototype = functionPrototype;
 
         PrototypeObject = type == TypedArrayElementType.Uint8
-            ? new Uint8ArrayPrototype(engine, objectPrototype, this)
-            : new TypedArrayPrototype(engine, objectPrototype, this, type);
+            ? new Uint8ArrayPrototype(engine, realm, objectPrototype, this)
+            : new TypedArrayPrototype(engine, realm, objectPrototype, this, type);
 
         _length = new PropertyDescriptor(JsNumber.PositiveThree, PropertyFlag.Configurable);
         _prototypeDescriptor = new PropertyDescriptor(PrototypeObject, PropertyFlag.AllForbidden);

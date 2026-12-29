@@ -73,22 +73,12 @@ internal sealed partial class IdbDatabasePrototype : Prototype
         {
             return [TypeConverter.ToString(thisObject)];
         }
-        var names = new List<string>();
         var iterator = thisObject.GetIterator(_realm, method: iteratorMethod);
-        try
+        return iterator.ConvertAll(item =>
         {
-            while (iterator.TryIteratorStepValue(out var item))
-            {
-                _engine.Constraints.Check();
-                names.Add(TypeConverter.ToString(item));
-            }
-        }
-        finally
-        {
-            // A step that threw left the record done, and closes nothing (sebastienros/jint#4431).
-            iterator.CloseIfNotDone(CompletionType.Throw);
-        }
-        return names.ToArray();
+            _engine.Constraints.Check();
+            return TypeConverter.ToString(item);
+        }).ToArray();
     }
 
     [JsFunction(Name = "close", Length = 0, Flags = PropertyFlag.ConfigurableEnumerableWritable)]

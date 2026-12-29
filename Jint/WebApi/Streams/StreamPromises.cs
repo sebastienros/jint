@@ -155,24 +155,136 @@ internal static class StreamPromises
     /// <summary>
     /// "Upon fulfillment of <paramref name="promise"/>" / "upon rejection of <paramref name="promise"/>" —
     /// the specification's <c>uponPromise</c>. The handlers produce no value and the reaction has no result
-    /// promise, exactly as <c>PerformPromiseThen</c> with no capability.
+    /// promise, exactly as <c>PerformPromiseThen</c> with no capability. <paramref name="waiter"/> is what the handlers
+    /// settle in the end.
     /// </summary>
     internal static void UponPromise(
         Engine engine,
         JsPromise promise,
         Action<JsValue>? onFulfilled,
-        Action<JsValue>? onRejected)
+        Action<JsValue>? onRejected,
+        IPromiseWaiter? waiter = null)
     {
-        PromiseOperations.UponPromise(engine, promise, onFulfilled, onRejected);
+        PromiseOperations.UponPromise(engine, promise, onFulfilled, onRejected, waiter);
     }
 
     /// <summary>"Upon fulfillment of <paramref name="promise"/>".</summary>
-    internal static void UponFulfillment(Engine engine, JsPromise promise, Action<JsValue> onFulfilled)
-        => UponPromise(engine, promise, onFulfilled, onRejected: null);
+    internal static void UponFulfillment(Engine engine, JsPromise promise, Action<JsValue> onFulfilled, IPromiseWaiter waiter)
+        => UponPromise(engine, promise, onFulfilled, onRejected: null, waiter);
 
     /// <summary>"Upon rejection of <paramref name="promise"/>".</summary>
-    internal static void UponRejection(Engine engine, JsPromise promise, Action<JsValue> onRejected)
-        => UponPromise(engine, promise, onFulfilled: null, onRejected);
+    internal static void UponRejection(Engine engine, JsPromise promise, Action<JsValue> onRejected, IPromiseWaiter waiter)
+        => UponPromise(engine, promise, onFulfilled: null, onRejected, waiter);
+
+    /// <summary>
+    /// "Let promise be the result of performing <paramref name="algorithm"/>", for an algorithm that can call script, and
+    /// <paramref name="reaction"/> to that promise. An algorithm that an <see cref="Interruption"/> ends answers none. It
+    /// counts as one whose promise is rejected.
+    /// </summary>
+    /// <param name="engine">The engine.</param>
+    /// <param name="realm">The realm of the error.</param>
+    /// <param name="state">What <paramref name="algorithm"/> gets.</param>
+    /// <param name="algorithm">The algorithm.</param>
+    /// <param name="reaction">What follows on it.</param>
+    /// <param name="registration">
+    /// From before the algorithm. When the evaluation cycle ends inside it, the reaction must not run in the next one.
+    /// </param>
+    internal static void PerformThen<TState>(
+        Engine engine,
+        Realm realm,
+        TState state,
+        Func<TState, JsPromise> algorithm,
+        IPromiseContinuation reaction,
+        EventLoopRegistration registration)
+    {
+        var promise = Perform(
+            engine,
+            realm,
+            (engine, state, algorithm, reaction),
+            static x => x.algorithm(x.state),
+            static (x, error) => x.reaction.Invoke(x.engine, error, ReactionType.Reject),
+            reaction);
+
+        PromiseOperations.PerformPromiseThen(engine, promise, reaction, registration);
+    }
+
+    /// <summary>
+    /// Performs steps that can call script and answer no promise, although something follows on them. A throw completion is
+    /// left to the caller. When an <see cref="Interruption"/> ends the steps, a <paramref name="waiter"/> that is an
+    /// <see cref="IInterruptedWaiter"/> is told at once, and <paramref name="onInterrupted"/> gets the error, in a job like a
+    /// reaction to a promise. There is no <paramref name="waiter"/> when what waits does not get this error.
+    /// </summary>
+    internal static TResult Perform<TState, TResult>(
+        Engine engine,
+        Realm realm,
+        TState state,
+        Func<TState, TResult> steps,
+        Action<TState, JsValue>? onInterrupted,
+        IPromiseWaiter? waiter)
+    {
+        var registration = engine.CaptureEventLoopRegistration();
+        TResult result;
+        Exception? interruption = null;
+        try
+        {
+            result = steps(state);
+            interruption = null;
+        }
+        catch (Exception e) when (Interruption.Note(e, out interruption))
+        {
+            throw;
+        }
+        finally
+        {
+            if (interruption is not null)
+            {
+                EndInterrupted(engine, realm, interruption, state, onInterrupted, waiter, registration);
+            }
+        }
+
+        return result;
+    }
+
+    /// <inheritdoc cref="Perform{TState, TResult}"/>
+    internal static void Perform<TState>(
+        Engine engine,
+        Realm realm,
+        TState state,
+        Action<TState> steps,
+        Action<TState, JsValue>? onInterrupted,
+        IPromiseWaiter? waiter)
+        => Perform(
+            engine,
+            realm,
+            (state, steps, onInterrupted),
+            static x =>
+            {
+                x.steps(x.state);
+                return true;
+            },
+            static (x, error) => x.onInterrupted?.Invoke(x.state, error),
+            waiter);
+
+    // Not a part of Perform: the closure would be created there for every call.
+    private static void EndInterrupted<TState>(
+        Engine engine,
+        Realm realm,
+        Exception exception,
+        TState state,
+        Action<TState, JsValue>? onInterrupted,
+        IPromiseWaiter? waiter,
+        EventLoopRegistration registration)
+    {
+        if (onInterrupted is not null)
+        {
+            var promise = NewPromise(engine, realm);
+            var reaction = new VoidPromiseContinuation(onFulfilled: null, error => onInterrupted(state, error), waiter);
+            PromiseOperations.PerformPromiseThen(engine, PromiseOf(promise), reaction, registration);
+            promise.RejectInterrupted(exception, realm, Interruption.OfJob);
+        }
+
+        (waiter as IInterruptedWaiter)?.EndInterrupted(exception);
+    }
 
     /// <summary>
     /// The specification's <c>transformPromiseWith</c>: <c>promise.then(onFulfilled, onRejected)</c> without
@@ -190,6 +302,21 @@ internal static class StreamPromises
     {
         var capability = NewPromise(engine, realm);
         PromiseOperations.PerformPromiseThen(engine, promise, new TransformReaction(capability, onFulfilled, onRejected));
+        return PromiseOf(capability);
+    }
+
+    /// <summary>The same for the promise of an <paramref name="algorithm"/> that can call script, see <see cref="PerformThen"/>.</summary>
+    internal static JsPromise TransformPromiseWith<TState>(
+        Engine engine,
+        Realm realm,
+        TState state,
+        Func<TState, JsPromise> algorithm,
+        Func<JsValue, JsValue>? onFulfilled,
+        Func<JsValue, JsValue>? onRejected)
+    {
+        var capability = NewPromise(engine, realm);
+        var registration = engine.CaptureEventLoopRegistration();
+        PerformThen(engine, realm, state, algorithm, new TransformReaction(capability, onFulfilled, onRejected), registration);
         return PromiseOf(capability);
     }
 
@@ -226,7 +353,7 @@ internal static class StreamPromises
     /// promise, and its abrupt completion rejects it — the whole of <c>PerformPromiseThen</c>'s job step for
     /// a reaction that carries a capability.
     /// </summary>
-    private sealed class TransformReaction : IPromiseContinuation
+    private sealed class TransformReaction : StepsContinuation
     {
         private readonly PromiseCapability _capability;
         private readonly Func<JsValue, JsValue>? _onFulfilled;
@@ -236,13 +363,14 @@ internal static class StreamPromises
             PromiseCapability capability,
             Func<JsValue, JsValue>? onFulfilled,
             Func<JsValue, JsValue>? onRejected)
+            : base(capability)
         {
             _capability = capability;
             _onFulfilled = onFulfilled;
             _onRejected = onRejected;
         }
 
-        public void Invoke(Engine engine, JsValue value, ReactionType type)
+        protected override void Run(Engine engine, JsValue value, ReactionType type)
         {
             var handler = type == ReactionType.Fulfill ? _onFulfilled : _onRejected;
 
@@ -271,8 +399,6 @@ internal static class StreamPromises
                 _capability.Reject(ThrowCompletion.ValueOf(e, PromiseOf(_capability).Realm));
             }
         }
-
-        public void AddWaiting(List<JsPromise> waiting) => _capability.AddWaiting(waiting);
     }
 }
 #endif

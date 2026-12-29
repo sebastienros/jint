@@ -1,5 +1,6 @@
 using Jint.Native.Function;
 using Jint.Native.Object;
+using Jint.Native.Promise;
 using Jint.Native.Symbol;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
@@ -77,7 +78,7 @@ internal sealed partial class IteratorConstructor : Constructor
         }
 
         // 3-6. Create and return the concat iterator
-        return new ConcatIterator(_engine, iterables);
+        return new ConcatIterator(_engine, _realm, iterables);
     }
 
     /// <summary>
@@ -218,7 +219,7 @@ internal sealed partial class IteratorConstructor : Constructor
                 "longest" => ZipMode.Longest,
                 "strict" => ZipMode.Strict,
                 _ => throw new JavaScriptException(
-                    _engine.Realm.Intrinsics.TypeError,
+                    _realm.Intrinsics.TypeError,
                     $"Invalid mode: {modeStr}")
             };
         }
@@ -252,6 +253,7 @@ internal sealed partial class IteratorConstructor : Constructor
         var iterablesIterator = iterablesObj.GetIterator(_realm);
 
         ZipIterator? result = null;
+        Exception? interruption = null;
         try
         {
             while (iterablesIterator.TryIteratorStepValue(out var value))
@@ -290,21 +292,24 @@ internal sealed partial class IteratorConstructor : Constructor
                 }
 
                 // If padding iterator wasn't exhausted, close it
-                paddingRecord.CloseIfNotDone(CompletionType.Normal);
+                paddingRecord.CloseIfNotDone(CompletionType.Normal, interruption: null);
             }
 
             // 16. Return IteratorZip(iters, mode, padding, finishResults).
-            result = new ZipIterator(_engine, iters, mode, paddingIterator, paddingValues, FinishResults);
+            result = new ZipIterator(_engine, _realm, iters, mode, paddingIterator, paddingValues, FinishResults);
             return result;
+        }
+        catch (Exception e) when (Interruption.Note(e, out interruption))
+        {
+            throw;
         }
         finally
         {
             if (result is null)
             {
-                // IfAbruptCloseIterators over [inputIter, ...iters], in reverse. A step of inputIter that threw left it
-                // done, and so did the one that reported its end.
-                CloseIteratorsReverse(iters);
-                iterablesIterator.CloseIfNotDone(CompletionType.Throw);
+                // IfAbruptCloseIterators over [inputIter, ...iters]. A step of inputIter that threw left it done, and so did
+                // the one that reported its end.
+                IteratorInstance.CloseAll([iterablesIterator.Done ? null : iterablesIterator.Iterator, .. iters], CompletionType.Throw, interruption);
             }
         }
 
@@ -312,7 +317,7 @@ internal sealed partial class IteratorConstructor : Constructor
         JsValue FinishResults(JsValue[] values)
         {
             // Create a proper array with correct property descriptors
-            var array = new JsArray(_engine, (uint) values.Length);
+            var array = new JsArray(_realm.Intrinsics.Array, (uint) values.Length);
             for (var i = 0; i < values.Length; i++)
             {
                 array.CreateDataPropertyOrThrow((uint) i, values[i]);
@@ -355,7 +360,7 @@ internal sealed partial class IteratorConstructor : Constructor
                 "longest" => ZipMode.Longest,
                 "strict" => ZipMode.Strict,
                 _ => throw new JavaScriptException(
-                    _engine.Realm.Intrinsics.TypeError,
+                    _realm.Intrinsics.TypeError,
                     $"Invalid mode: {modeStr}")
             };
         }
@@ -391,6 +396,7 @@ internal sealed partial class IteratorConstructor : Constructor
         var keysList = new List<JsValue>();
 
         ZipIterator? result = null;
+        Exception? interruption = null;
         try
         {
             foreach (var key in ownKeys)
@@ -428,15 +434,19 @@ internal sealed partial class IteratorConstructor : Constructor
             }
 
             var capturedKeys = keysList.ToArray();
-            result = new ZipIterator(_engine, iters, mode, paddingIterator, paddingValues, values => FinishResults(capturedKeys, values));
+            result = new ZipIterator(_engine, _realm, iters, mode, paddingIterator, paddingValues, values => FinishResults(capturedKeys, values));
             return result;
+        }
+        catch (Exception e) when (Interruption.Note(e, out interruption))
+        {
+            throw;
         }
         finally
         {
             if (result is null)
             {
                 // Every step above is IfAbruptCloseIterators over the iterators collected so far.
-                CloseIteratorsReverse(iters);
+                IteratorInstance.CloseAll([.. iters], CompletionType.Throw, interruption);
             }
         }
 
@@ -473,19 +483,5 @@ internal sealed partial class IteratorConstructor : Constructor
         // 3. Throw a TypeError exception.
         Throw.TypeError(_realm, "options must be an object or undefined");
         return null;
-    }
-
-    /// <summary>
-    /// https://tc39.es/ecma262/#sec-ifabruptcloseiterators: IteratorCloseAll(<paramref name="iters"/>, completion) for
-    /// the throw completion every caller is leaving with, so each IteratorClose discards what its <c>return</c> raises
-    /// (https://tc39.es/ecma262/#sec-iteratorclose step 5) and the throw stands. What a close still propagates ends the
-    /// run, a constraint that tripped inside <c>return</c> among them, and is not caught here.
-    /// </summary>
-    private static void CloseIteratorsReverse(List<IteratorInstance.ObjectIterator> iters)
-    {
-        for (var i = iters.Count - 1; i >= 0; i--)
-        {
-            iters[i].Close(CompletionType.Throw);
-        }
     }
 }

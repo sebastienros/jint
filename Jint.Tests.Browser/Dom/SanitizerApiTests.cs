@@ -1,5 +1,6 @@
 using Jint.Browser.Events;
 using Jint.HtmlParser.Sanitization;
+using Jint.Tests.Browser.Navigation;
 
 namespace Jint.Tests.Browser.Dom;
 
@@ -83,12 +84,153 @@ public sealed class SanitizerApiTests
         fixture.Text("m.getHTML()").Should().Be("<div></div>");
     }
 
+    private const string Bad = "<img src=x onerror='top.ran = 1'><b onclick='top.ran = 1'>b</b><script>top.ran = 1</script>";
+
+    // Wherever the markup puts its content, the walk looks into every root and every template that it lets stand. The payload
+    // loads and runs in a page, so a handler that is left also shows in what ran.
+    [TestCase("<template shadowrootmode=open>BAD</template>")]
+    [TestCase("<template shadowrootmode=closed>BAD</template>")]
+    [TestCase("<template shadowrootmode=open><template shadowrootmode=open>BAD</template></template>")]
+    [TestCase("<template shadowrootmode=open><div><template shadowrootmode=open>BAD</template></div></template>")]
+    [TestCase("<div><template shadowrootmode=open>BAD</template></div>")]
+    [TestCase("<div><template shadowrootmode=closed>BAD</template></div>")]
+    [TestCase("<div><template shadowrootmode=open>BAD<div><template shadowrootmode=closed>BAD</template></div></template></div>")]
+    [TestCase("<div><template shadowrootmode=open></template><template shadowrootmode=open>BAD</template></div>")]
+    [TestCase("<div><template><div><template shadowrootmode=open>BAD</template></div></template></div>")]
+    [TestCase("<template><template>BAD</template></template>")]
+    [TestCase("<svg><foreignObject><div><template shadowrootmode=open>BAD</template></div></foreignObject></svg>")]
+    [TestCase("<svg><template shadowrootmode=open>BAD</template></svg>")]
+    [TestCase("<math><mi><div><template shadowrootmode=open>BAD</template></div></mi></math>")]
+    [TestCase("<table><template shadowrootmode=open>BAD</template><tr><td><div><template shadowrootmode=open>BAD</template></div></table>")]
+    [TestCase("<?start name=a?>BAD<?end?><template for=a>BAD<div><template shadowrootmode=open>BAD</template></div></template>")]
+    [TestCase("</div></body></html><template shadowrootmode=open>BAD</template>")]
+    public async Task TheSafeMethodsLeaveNoScriptInAnyTree(string markup)
+    {
+        await using var browser = new Browser();
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync("<div id=light></div><div id=host></div><p id=text></p>");
+        var left = await page.EvaluateAsync<string>($$"""
+            (() => {
+                // Every root is kept as the page gets it, also a closed one: the walk below asks the serializer for them.
+                const markup = {{System.Text.Json.JsonSerializer.Serialize(markup.Replace("BAD", Bad, StringComparison.Ordinal))}};
+                const serializable = markup.replaceAll('shadowrootmode', 'shadowrootserializable shadowrootmode');
+                const all = { sanitizer: {} };
+                const root = document.getElementById('host').attachShadow({ mode: 'open', serializable: true });
+                const seen = [];
+                for (const text of [markup, serializable]) {
+                    for (const options of [undefined, all]) {
+                        for (const target of [light, root, document.getElementById('text')]) {
+                            target.setHTML(text, options);
+                            if (target.shadowRoot) seen.push('root on the target');
+                            seen.push(target.getHTML({ serializableShadowRoots: true }));
+                        }
+                        const parsed = Document.parseHTML(text, options);
+                        if (parsed.documentElement.shadowRoot) seen.push('root on html');
+                        seen.push(parsed.documentElement.getHTML({ serializableShadowRoots: true }));
+                    }
+                }
+                return seen.filter(s => /onerror|onclick|<script|root on/.test(s)).join('\n');
+            })()
+            """);
+        await page.WaitForIdleAsync(TestBudgets.WedgeCeiling);
+
+        left.Should().BeEmpty();
+        (await page.EvaluateAsync<string>("typeof ran")).Should().Be("undefined");
+    }
+
+    // HTML lets setHTMLUnsafe attach a root to an element in the markup, never to the element that gets the markup. Only the
+    // methods of the Sanitizer API allow roots at all.
+    [TestCase("q.setHTML(markup, { sanitizer: {} })", "false,true")]
+    [TestCase("q.setHTMLUnsafe(markup)", "false,true")]
+    [TestCase("q.innerHTML = markup", "false,false")]
+    [TestCase("q.insertAdjacentHTML('beforeend', markup)", "false,false")]
+    [TestCase("q.firstChild.outerHTML = markup", "false,false")]
+    public void ATopLevelTemplateGivesTheElementNoShadowRoot(string insert, string expected)
+    {
+        using var fixture = DomTestFixture.Create("<main><p></p></main>");
+        fixture.Execute($$"""
+            var q = document.querySelector('main');
+            var markup = "<template shadowrootmode=open><b>x</b></template><div><template shadowrootmode=open><i>y</i></template></div>";
+            {{insert}};
+            """);
+        fixture.Text("[!!q.shadowRoot, !!q.querySelector('div').shadowRoot].join()").Should().Be(expected);
+        fixture.Text("q.querySelector('template').content.firstChild.localName + q.querySelector('template').getAttribute('shadowrootmode')")
+            .Should().Be("bopen");
+    }
+
+    // The parser gives a host its root before the sanitizer runs. A host that is removed, alone or with what is around it,
+    // keeps that root, and nothing in it may load or run. The image that stays shows that the page loads images at all.
+    [TestCase("<x-y>ROOT</x-y>", "undefined")]
+    [TestCase("<x-y>ROOT</x-y>", "{ sanitizer: { removeElements: ['x-y'] } }")]
+    [TestCase("<nobr><div>ROOT</div></nobr>", "undefined")]
+    [TestCase("<x-y><template shadowrootmode=open><div>ROOT</div></template></x-y>", "undefined")]
+    [TestCase("<object><div>ROOT</div></object>", "{ sanitizer: {} }")]
+    [TestCase("<div>ROOT</div>", "{ sanitizer: { removeElements: ['div'] } }")]
+    [TestCase("<div>ROOT</div>", "{ sanitizer: { replaceWithChildrenElements: ['div'] } }")]
+    [TestCase("<div>ROOT</div>", "{ sanitizer: { removeElements: ['div'] } }", "setHTMLUnsafe")]
+    public async Task NothingLoadsInTheShadowRootOfARemovedHost(string markup, string options, string method = "setHTML")
+    {
+        await using var fixture = await LoopbackPage.CreateAsync(server => server
+            .MapHtml("/", "<div id=light></div><div id=host></div>"));
+        await fixture.Page.NavigateAsync(fixture.Url("/"));
+        await fixture.Page.EvaluateAsync($$"""
+            globalThis.ran = 0;
+            for (const mode of ['open', 'closed']) {
+                const root = `<template shadowrootmode=${mode}><img src="/removed" onerror="top.ran++"><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" onload="top.ran++" onerror="top.ran++"><input type=image src="/removed" onload="top.ran++" onerror="top.ran++"><svg><image href="/removed" onload="top.ran++" onerror="top.ran++"></image></svg></template>`;
+                const shadow = host.shadowRoot ?? host.attachShadow({ mode: 'open' });
+                for (const target of [light, shadow, document.createElement('div')])
+                    target.{{method}}({{System.Text.Json.JsonSerializer.Serialize(markup)}}.replace('ROOT', root), {{options}});
+            }
+            light.setHTML('<section><template shadowrootmode=open><img src="/kept"></template></section>', { sanitizer: {} });
+            """);
+        await fixture.Page.WaitForNetworkIdleAsync(TestBudgets.WedgeCeiling);
+
+        (await fixture.Page.EvaluateAsync<int>("ran")).Should().Be(0);
+        var requested = fixture.Server.Received.Select(request => request.Path).ToArray();
+        requested.Should().Contain("/kept").And.NotContain("/removed");
+    }
+
+    // A host that stays loads its images, also when the target is in no document.
+    [Test]
+    public async Task TheShadowRootOfAHostThatStaysLoadsInADetachedTarget()
+    {
+        await using var fixture = await LoopbackPage.CreateAsync(server => server.MapHtml("/", ""));
+        await fixture.Page.NavigateAsync(fixture.Url("/"));
+        await fixture.Page.EvaluateAsync("""
+            document.createElement('div').setHTML(`<div><template shadowrootmode=open><img src="/kept"></template></div>
+                <object><div><template shadowrootmode=open><img src="/removed"></template></div></object>`, { sanitizer: {} });
+            """);
+        await fixture.Page.WaitForNetworkIdleAsync(TestBudgets.WedgeCeiling);
+
+        fixture.Server.Received.Select(request => request.Path).Should().Contain("/kept").And.NotContain("/removed");
+    }
+
     [Test]
     public void SetHtmlOnAScriptElementDoesNothing()
     {
         using var fixture = DomTestFixture.Create("<main></main>");
         fixture.Execute("var sc = document.createElement('script'); sc.setHTML('alert(1)');");
         fixture.Text("sc.textContent").Should().Be("");
+    }
+
+    // Jint runs none of these. A browser that shows the sanitized markup does.
+    [TestCase("onanimationstart")]
+    [TestCase("ongotpointercapture")]
+    [TestCase("onlostpointercapture")]
+    [TestCase("onpointerrawupdate")]
+    [TestCase("onfullscreenchange")]
+    [TestCase("onwebkitanimationend")]
+    [TestCase("onbegin")]
+    [TestCase("onend")]
+    [TestCase("onrepeat")]
+    public void SetHtmlRemovesTheHandlersOfOtherSpecifications(string name)
+    {
+        using var fixture = DomTestFixture.Create("<main></main>");
+        fixture.Execute($$"""
+            var m = document.querySelector('main');
+            m.setHTML('<p {{name}}="x()" title="t">a</p><svg><set {{name}}="x()"></set></svg>', { sanitizer: {} });
+            """);
+        fixture.Text("m.innerHTML").Should().Be("<p title=\"t\">a</p><svg><set></set></svg>");
     }
 
     [Test]

@@ -1,4 +1,5 @@
 using Jint.Native.Object;
+using Jint.Native.Promise;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
 
@@ -61,7 +62,7 @@ internal sealed partial class ListFormatPrototype : Prototype
     {
         var listFormat = ValidateListFormat(thisObject);
         var stringList = StringListFromIterable(list);
-        return listFormat.FormatToParts(Engine, stringList);
+        return listFormat.FormatToParts(_realm, stringList);
     }
 
     /// <summary>
@@ -72,7 +73,7 @@ internal sealed partial class ListFormatPrototype : Prototype
     {
         var listFormat = ValidateListFormat(thisObject);
 
-        var result = OrdinaryObjectCreate(Engine, Engine.Realm.Intrinsics.Object.PrototypeObject);
+        var result = OrdinaryObjectCreate(Engine, _realm.Intrinsics.Object.PrototypeObject);
 
         result.CreateDataPropertyOrThrow("locale", listFormat.Locale);
         result.CreateDataPropertyOrThrow("type", listFormat.ListType);
@@ -103,6 +104,7 @@ internal sealed partial class ListFormatPrototype : Prototype
 
         // 3. Let list be a new empty List.
         var list = new List<string>();
+        Exception? interruption = null;
         try
         {
             // 4. Repeat,
@@ -124,12 +126,16 @@ internal sealed partial class ListFormatPrototype : Prototype
                 list.Add(next.AsString());
             }
         }
+        catch (Exception e) when (Interruption.Note(e, out interruption))
+        {
+            throw;
+        }
         finally
         {
             //       ii. Return ? IteratorClose(iteratorRecord, error).
             // Under a throw completion nothing the close raises replaces the TypeError
             // (https://tc39.es/ecma262/#sec-iteratorclose step 5).
-            iteratorRecord.CloseIfNotDone(CompletionType.Throw);
+            iteratorRecord.CloseIfNotDone(CompletionType.Throw, interruption);
         }
 
         return list.ToArray();

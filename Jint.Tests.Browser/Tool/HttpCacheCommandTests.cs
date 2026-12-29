@@ -1,4 +1,7 @@
+using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
+using Jint.Tests.Browser.DevTools;
 using Jint.Tests.Browser.Navigation;
 using PuppeteerSharp;
 
@@ -130,23 +133,24 @@ public sealed class HttpCacheCommandTests
                     (await output.WaitForAsync("Ctrl+C to stop.", patience)).Should().BeTrue(error.Text);
                     var match = Regex.Match(output.Text, @"browser: (ws://\S+)", RegexOptions.None, patience);
                     match.Success.Should().BeTrue(output.Text);
-                    await using var browser = await Puppeteer.ConnectAsync(new ConnectOptions { BrowserWSEndpoint = match.Groups[1].Value, DefaultViewport = null }).WaitAsync(patience);
-                    await using var page = await browser.NewPageAsync().WaitAsync(patience);
-                    await page.GoToAsync(origin.Url("/")).WaitAsync(patience);
+                    var conversation = new Conversation(output, error, patience);
+                    await using var browser = await conversation.WaitForAsync(Puppeteer.ConnectAsync(new ConnectOptions { BrowserWSEndpoint = match.Groups[1].Value, DefaultViewport = null }, conversation.Log));
+                    await using var page = await conversation.WaitForAsync(browser.NewPageAsync());
+                    await conversation.WaitForAsync(page.GoToAsync(origin.Url("/")));
                     if (visit == 0)
                     {
-                        await using var second = await browser.NewPageAsync().WaitAsync(patience);
-                        await second.GoToAsync(origin.Url("/")).WaitAsync(patience);
+                        await using var second = await conversation.WaitForAsync(browser.NewPageAsync());
+                        await conversation.WaitForAsync(second.GoToAsync(origin.Url("/")));
                         origin.Received.Count(r => r.Path == "/").Should().Be(1);
-                        await using (var isolated = await browser.CreateBrowserContextAsync().WaitAsync(patience))
+                        await using (var isolated = await conversation.WaitForAsync(browser.CreateBrowserContextAsync()))
                         {
-                            await using var isolatedPage = await isolated.NewPageAsync().WaitAsync(patience);
-                            await isolatedPage.GoToAsync(origin.Url("/")).WaitAsync(patience);
-                            await isolatedPage.GoToAsync(origin.Url("/")).WaitAsync(patience);
+                            await using var isolatedPage = await conversation.WaitForAsync(isolated.NewPageAsync());
+                            await conversation.WaitForAsync(isolatedPage.GoToAsync(origin.Url("/")));
+                            await conversation.WaitForAsync(isolatedPage.GoToAsync(origin.Url("/")));
                             origin.Received.Count(r => r.Path == "/").Should().Be(2);
                         }
-                        await page.SetCacheEnabledAsync(false).WaitAsync(patience);
-                        await page.GoToAsync(origin.Url("/")).WaitAsync(patience);
+                        await conversation.WaitForAsync(page.SetCacheEnabledAsync(false));
+                        await conversation.WaitForAsync(page.GoToAsync(origin.Url("/")));
                         origin.Received.Count(r => r.Path == "/").Should().Be(3);
                     }
                     else origin.Received.Count(r => r.Path == "/").Should().Be(3, "the default visitor's persisted cache survives the serve restart");
@@ -161,6 +165,47 @@ public sealed class HttpCacheCommandTests
             }
         }
         finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    /// <summary>The waits for a client of <c>serve</c>. One that does not end says what each side had to say until then.</summary>
+    private sealed class Conversation(RecordingWriter output, RecordingWriter error, TimeSpan patience)
+    {
+        /// <summary>What the client logs, which includes each message it sends and receives.</summary>
+        internal RecordingLoggerFactory Log { get; } = new();
+
+        internal async Task<T> WaitForAsync<T>(Task<T> step, [CallerArgumentExpression(nameof(step))] string name = "")
+        {
+            await WaitForAsync((Task) step, name);
+            return await step;
+        }
+
+        internal async Task WaitForAsync(Task step, [CallerArgumentExpression(nameof(step))] string name = "")
+        {
+            try
+            {
+                await step.WaitAsync(patience);
+            }
+            catch (TimeoutException exception)
+            {
+                // Also the client's own limit for the target of a new page, which is as long as the patience of this test.
+                throw new TimeoutException(Describe(name), exception);
+            }
+        }
+
+        private string Describe(string step)
+        {
+            var log = Log.Entries.Select(static entry => string.Create(
+                CultureInfo.InvariantCulture,
+                $"  {entry.Time.TotalSeconds:F3} s  {(entry.Message.Length > 400 ? entry.Message[..400] + "..." : entry.Message)}"));
+
+            return $"""
+                {step} did not end within {patience.TotalSeconds} seconds. The thread pool has {ThreadPool.ThreadCount} threads, and {ThreadPool.PendingWorkItemCount} items wait for one.
+                serve wrote:
+                {output.Text}{error.Text}
+                The client logged, with the time since it connected:
+                {string.Join(Environment.NewLine, log)}
+                """;
+        }
     }
 
     private static string TempDirectory()

@@ -1,5 +1,6 @@
 #if NET8_0_OR_GREATER
 using Jint.Native;
+using Jint.Native.Promise;
 using Jint.Runtime;
 
 namespace Jint.WebApi.Streams;
@@ -113,9 +114,21 @@ internal sealed class JsReadableStream : JsStream
     protected override IStreamLockHolder? LockHolder => Reader?.Holder;
 
     /// <inheritdoc />
-    /// <remarks>After <c>close()</c> the source has nothing more to give, so what it still does is of no interest.</remarks>
+    /// <remarks>
+    /// After <c>close()</c> the source has nothing more to give, so what it still does is of no interest. Its <c>cancel()</c>
+    /// is, to whoever has the promise of the stream's.
+    /// </remarks>
     internal override bool HasPendingWork
-        => base.HasPendingWork && State == ReadableStreamState.Readable && !Controller.CloseRequested;
+        => base.HasPendingWork && (InFlightCancel is not null || (State == ReadableStreamState.Readable && !Controller.CloseRequested));
+
+    /// <summary>
+    /// What <see cref="ReadableStreamOperations.Cancel"/> has answered, while the <c>cancel()</c> of the source is running.
+    /// </summary>
+    internal PromiseCapability? InFlightCancel { get; set; }
+
+    /// <inheritdoc />
+    /// <remarks>The pull of a read does not say it: a channel ends that one at once.</remarks>
+    private protected override bool HasPendingRequest => Reader is JsReadableStreamDefaultReader { ReadRequests.Count: > 0 };
 
     /// <summary>The tee this stream is a branch of, or <see langword="null"/>.</summary>
     internal StreamTee? Tee { get; set; }
@@ -128,6 +141,18 @@ internal sealed class JsReadableStream : JsStream
             Controller.Error(error);
             Tee?.OnBranchAbandoned(this, error);
         }
+        else if (InFlightCancel is { } cancel)
+        {
+            InFlightCancel = null;
+            cancel.Reject(error);
+        }
+    }
+
+    /// <inheritdoc />
+    private protected override void AddWaitingOfSide(List<JsPromise> waiting)
+    {
+        Reader?.AddWaiting(waiting);
+        InFlightCancel?.AddWaiting(waiting);
     }
 }
 #endif

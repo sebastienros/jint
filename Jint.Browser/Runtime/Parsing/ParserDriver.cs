@@ -123,7 +123,6 @@ internal sealed partial class ParserDriver : IDisposable
         _resourceWatchReferences.Clear();
         _pendingStyleCompletions.Clear();
         ClearNativeRecovery();
-        _candidateShadowHosts.Clear();
     }
 
     private PageLoad Run(string markup, string contentType, Action<NavigationPhase>? onPhase,
@@ -356,9 +355,9 @@ internal sealed partial class ParserDriver : IDisposable
         {
             if (!_cancellationToken.IsCancellationRequested && (isCurrent?.Invoke() ?? true))
             {
-                if (type == "load" && IsHtml(element, "iframe") && element is { } frame)
+                if (type == "load" && DomFrameMembers.IsFrame(element))
                 {
-                    FinishFrame(frame);
+                    FinishFrame(element);
                 }
                 else
                 {
@@ -804,6 +803,7 @@ internal sealed partial class ParserDriver : IDisposable
         string text;
         string source;
         string location;
+        string? baseUrl = null;
         var line = 1;
 
         if (external)
@@ -820,6 +820,9 @@ internal sealed partial class ParserDriver : IDisposable
             // error recorder still gets the `url:line` string it always did, which is the one a host reads.
             text = ScriptTextOf(element);
             source = DomDocumentState.Of(element.OwnerDocument!).Url;
+            // https://html.spec.whatwg.org/multipage/scripting.html#prepare-the-script-element: the *base URL* of an inline script
+            // is the document's, which a <base> moves and an about:srcdoc or about:blank document has from its creator.
+            baseUrl = BaseUrlOf(element.OwnerDocument!);
             line = LineOf(element, text);
             location = source + ":" + line;
         }
@@ -864,7 +867,7 @@ internal sealed partial class ParserDriver : IDisposable
             {
                 RecoverNativeMutationNotifications();
                 using var deferred = _runtime.Engine.Tasks.DeferTaskDrain();
-                ExecuteClassic(text, source, line);
+                ExecuteClassic(text, source, line, baseUrl);
             }
         }
         catch (JavaScriptException exception)
@@ -1050,7 +1053,7 @@ internal sealed partial class ParserDriver : IDisposable
         if (window is not null)
         {
             if (recordTiming && _runtime.NavigationTiming is { } start) start.LoadEventStart = _runtime.Engine._webApi!.CurrentHighResolutionTime;
-            PageEvents.Fire(_runtime, window, "load");
+            PageEvents.FireLoadOrUnload(_runtime, window, "load");
             if (recordTiming && _runtime.NavigationTiming is { } end)
             {
                 end.LoadEventEnd = _runtime.Engine._webApi!.CurrentHighResolutionTime;
@@ -1076,12 +1079,12 @@ internal sealed partial class ParserDriver : IDisposable
     /// </para>
     /// <para>
     /// <b>Only a frame that has a document fires.</b> One whose fetch failed has the unreadable document
-    /// <see cref="LoadFrame"/> gives it, and one with no <c>src</c> has <c>about:blank</c>; one over
-    /// <see cref="BrowserOptions.MaxFrameDocuments"/> has none and hears nothing, because nothing was attempted.
+    /// <see cref="LoadFrame"/> gives it, and one with no <c>src</c>, or with one that no frame loads, has
+    /// <c>about:blank</c>; one over <see cref="BrowserOptions.MaxFrameDocuments"/> has none and hears nothing,
+    /// because nothing was attempted.
     /// </para>
     /// <para>
-    /// <see cref="FireAt"/> dispatches completion through Jint's event system. A <c>&lt;frame&gt;</c> is not
-    /// here because legacy frame documents are unavailable.
+    /// <see cref="FireAt"/> dispatches completion through Jint's event system.
     /// </para>
     /// </remarks>
     private bool FireFrameLoads(Document document)
@@ -1089,7 +1092,7 @@ internal sealed partial class ParserDriver : IDisposable
         var completed = true;
         foreach (var element in NativeElements(document))
         {
-            if (IsHtml(element, "iframe") && DomBrowsingContext.OfFrame(element)?.Active is not null)
+            if (DomFrameMembers.IsFrame(element) && DomBrowsingContext.OfFrame(element)?.Active is not null)
             {
                 FinishFrame(element);
                 // A listener can have removed the frame or given it another document.
@@ -1123,7 +1126,7 @@ internal sealed partial class ParserDriver : IDisposable
             dom.LoadCompleted = true;
             // The events of a document that is not fully active any more reach nobody (Realm.IsFullyActive).
             SetFrameReadyState(dom, "complete");
-            PageEvents.Fire(_runtime, dom.WindowTarget!, "load");
+            PageEvents.FireLoadOrUnload(_runtime, dom.WindowTarget!, "load");
             PageEvents.FirePageTransition(_runtime, dom.WindowTarget!, "pageshow");
         }
         else
@@ -1183,8 +1186,6 @@ internal sealed partial class ParserDriver : IDisposable
         {
             return;
         }
-
-        loader.BaseUrl = BaseUrlOf(document);
 
         var modules = new List<Element>();
         var mapSeen = loader.ImportMapElement is not null;
@@ -1268,7 +1269,6 @@ internal sealed partial class ParserDriver : IDisposable
             return;
         }
 
-        loader.BaseUrl = BaseUrlOf(document);
         loader.ImportMapElement = script;
         loader.Map = ReadImportMap(script, loader.BaseUrl);
     }
@@ -1315,7 +1315,6 @@ internal sealed partial class ParserDriver : IDisposable
             FrameWindows.ForDocument(_runtime, document);
         }
         using var realm = new RealmScope(_runtime.Engine, _runtime.Dom.RealmOfDocument(document).OwningRealm);
-        loader.BaseUrl = BaseUrlOf(document);
         var state = _resourceSources.GetValue(script, static _ => new ResourceSource());
         if (state.ModuleStarted) { completed?.Invoke(); return; }
         state.ModuleStarted = true;
@@ -1533,7 +1532,7 @@ internal sealed partial class ParserDriver : IDisposable
     /// shareable between engines; React's two files were parsed again for every page. A script that does not
     /// parse is handed to the engine's own parse, which reports the <c>SyntaxError</c> the way it always has.
     /// </remarks>
-    private void ExecuteClassic(string text, string? source, int line)
+    private void ExecuteClassic(string text, string? source, int line, string? baseUrl)
     {
         var engine = _runtime.Engine;
         if (text.Length >= Jint.DevTools.PreparedScriptCache.MinimumLength && _runtime.Options.ShareParsedScripts
@@ -1551,12 +1550,12 @@ internal sealed partial class ParserDriver : IDisposable
 
             if (prepared.IsValid)
             {
-                engine.Execute(prepared);
+                engine.Execute(prepared, baseUrl);
                 return;
             }
         }
 
-        engine.Execute(text, source, ParsingFrom(line));
+        engine.Execute(text, source, ParsingFrom(line), baseUrl);
     }
 
     /// <summary>

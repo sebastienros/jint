@@ -198,6 +198,7 @@ internal sealed class JsNavigation : JsEventTarget
         bool userInitiated = false, MethodTracker? tracker = null)
     {
         if (!Enabled) return false;
+        var waiting = false;
         // HTML prepares to run script around the entire event/commit sequence, not around each listener.
         Engine.EnterExecutionContext(Engine.ExecutionContext);
         try
@@ -254,14 +255,18 @@ internal sealed class JsNavigation : JsEventTarget
             var before = VisibleEntries();
             var from = CurrentEntry!;
             var oldUrl = Runtime!.DocumentUrl;
-            Runtime.Page.CommitNavigationApi(Runtime, url, type, traversal, classicState, tracker?.State);
+            var fragment = type != "traverse" && !classicHistory && ev.InterceptionState == "none";
+            Runtime.Page.CommitNavigationApi(Runtime, url, type, traversal, classicState, tracker?.State, signal: !fragment);
+            waiting = fragment;
             operation.Entry = CurrentEntry!;
             tracker?.Committed.Resolve(operation.Entry);
             operation.Transition?.Committed.Resolve(Undefined);
             List<JsNavigationHistoryEntry>? disposed = null;
+            // A set, because a page that moves often has a long history, and every move compares all of it.
+            var kept = VisibleEntries().ToHashSet();
             foreach (var removed in before)
             {
-                if (IndexOf(removed) < 0 && _entries.TryGetValue(removed, out var wrapper))
+                if (!kept.Contains(removed) && _entries.TryGetValue(removed, out var wrapper))
                     (disposed ??= []).Add(wrapper);
             }
             Dispatch(JsNavigationCurrentEntryChangeEvent.CreateTrusted(Owner.Dom, type, from));
@@ -271,11 +276,14 @@ internal sealed class JsNavigation : JsEventTarget
                     DispatchAt(entry, Owner.Realm.Intrinsics.Event.CreateTrustedEvent(new JsString("dispose")));
             }
             RunHandlers(operation);
-            Page.FireNavigationApiEvents(Runtime, oldUrl, url, type, classicHistory, ev.InterceptionState != "none", traversal?.State);
+            waiting = false;
+            Runtime.Page.FireNavigationApiEvents(Runtime, oldUrl, url, type, fragment, traversal?.State);
             return true;
         }
         finally
         {
+            // A limit ended a listener between the commit and the events of the fragment.
+            if (waiting) Runtime?.Page.SignalNavigation();
             Engine.LeaveExecutionContext();
             Engine.CleanUpAfterRunningScript();
         }

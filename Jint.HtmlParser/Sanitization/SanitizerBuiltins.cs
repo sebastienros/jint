@@ -33,10 +33,13 @@ internal static class SanitizerBuiltins
     /// <summary>
     /// Every event handler content attribute an element can carry: HTML's <c>GlobalEventHandlers</c>,
     /// <c>WindowEventHandlers</c> (the <c>&lt;body&gt;</c> and <c>&lt;frameset&gt;</c> forms) and
-    /// <c>DocumentAndElementEventHandlers</c>, plus Touch Events' four, which a browser that compiles them
-    /// from markup must remove as well.
+    /// <c>DocumentAndElementEventHandlers</c>, plus those that other specifications add, which a browser that
+    /// compiles them from markup must remove as well.
     /// </summary>
     /// <remarks>
+    /// The markup can be shown in another browser than Jint.Browser, so the list also has the names that only
+    /// those run: Touch Events, Pointer Events, CSS Animations and Scroll Snap, Fullscreen, Encrypted Media,
+    /// Picture-in-Picture, Gamepad, WebXR and SVG animation, and a few that browsers keep for old pages.
     /// <c>remove unsafe</c> removes each of these as a no-namespace attribute. A host whose event handler
     /// content attributes are a larger set must keep this list a superset of it; Jint.Browser has a test
     /// asserting exactly that.
@@ -60,6 +63,13 @@ internal static class SanitizerBuiltins
         "ontouchcancel", "ontouchend", "ontouchmove", "ontouchstart", "ontransitioncancel", "ontransitionend",
         "ontransitionrun", "ontransitionstart", "onunhandledrejection", "onunload", "onvolumechange",
         "onwaiting", "onwheel",
+        "onanimationcancel", "onanimationend", "onanimationiteration", "onanimationstart", "onbeforexrselect",
+        "onbegin", "onencrypted", "onend", "onenterpictureinpicture", "onfullscreenchange", "onfullscreenerror",
+        "ongamepadconnected", "ongamepaddisconnected", "ongotpointercapture", "onleavepictureinpicture",
+        "onlostpointercapture", "onmousewheel", "onpointerrawupdate", "onrepeat", "onscrollsnapchange",
+        "onscrollsnapchanging", "onsearch", "onwaitingforkey", "onwebkitanimationend",
+        "onwebkitanimationiteration", "onwebkitanimationstart", "onwebkitfullscreenchange",
+        "onwebkitfullscreenerror", "onwebkittransitionend",
     ];
 
     private static readonly SanitizerName[] _nonReplaceable =

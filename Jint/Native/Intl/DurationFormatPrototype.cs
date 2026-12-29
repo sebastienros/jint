@@ -63,7 +63,7 @@ internal sealed partial class DurationFormatPrototype : Prototype
     {
         var durationFormat = ValidateDurationFormat(thisObject);
         var durationRecord = ToDurationRecord(duration);
-        return durationFormat.FormatToParts(_engine, in durationRecord);
+        return durationFormat.FormatToParts(_realm, in durationRecord);
     }
 
     /// <summary>
@@ -74,7 +74,7 @@ internal sealed partial class DurationFormatPrototype : Prototype
     {
         var durationFormat = ValidateDurationFormat(thisObject);
 
-        var result = OrdinaryObjectCreate(Engine, Engine.Realm.Intrinsics.Object.PrototypeObject);
+        var result = OrdinaryObjectCreate(Engine, _realm.Intrinsics.Object.PrototypeObject);
 
         result.CreateDataPropertyOrThrow("locale", durationFormat.Locale);
         result.CreateDataPropertyOrThrow("numberingSystem", durationFormat.NumberingSystem);

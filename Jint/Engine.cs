@@ -3004,6 +3004,20 @@ public sealed partial class Engine : IDisposable
     }
 
     /// <summary>
+    /// <see cref="Execute(string, string, ScriptParsingOptions)"/> for a script whose <c>import()</c> resolves against
+    /// <paramref name="baseUrl"/> instead of its source name, which stays what errors and stack traces show.
+    /// </summary>
+    internal void Execute(string code, string? source, ScriptParsingOptions? parsingOptions, string? baseUrl)
+    {
+        using var ownership = EnterHostCall();
+        Execute(ParseForExecution(code, source, parsingOptions), baseUrl);
+    }
+
+    /// <inheritdoc cref="Execute(string, string, ScriptParsingOptions, string)"/>
+    internal void Execute(in Prepared<Script> preparedScript, string? baseUrl)
+        => ExecuteForCompletion(in preparedScript, completionValueObservable: false, baseUrl);
+
+    /// <summary>
     /// Shared parse for the source-taking <see cref="Evaluate(string, string, ScriptParsingOptions)"/> and
     /// <see cref="Execute(string, string, ScriptParsingOptions)"/>. Host-supplied parsing options carry a
     /// <see cref="ScriptParsingOptions.SourceOffset"/>, which the engine's own defaults never do, so the
@@ -3036,7 +3050,7 @@ public sealed partial class Engine : IDisposable
     /// Returns the script's completion value directly (a per-frame local), so a re-entrant drain
     /// during <see cref="RunAvailableContinuations"/> cannot clobber it via shared engine state.
     /// </summary>
-    private JsValue ExecuteForCompletion(in Prepared<Script> preparedScript, bool completionValueObservable)
+    private JsValue ExecuteForCompletion(in Prepared<Script> preparedScript, bool completionValueObservable, string? baseUrl = null)
     {
         if (!preparedScript.IsValid)
         {
@@ -3051,7 +3065,7 @@ public sealed partial class Engine : IDisposable
         return ExecuteWithConstraints(
             strict,
             default,
-            new ScriptEvaluationState(this, script, parserOptions, parsingConstraints, completionValueObservable),
+            new ScriptEvaluationState(this, script, parserOptions, parsingConstraints, completionValueObservable, baseUrl),
             static (_, state) =>
             {
                 var constraints = state.ParsingConstraints;
@@ -3061,7 +3075,8 @@ public sealed partial class Engine : IDisposable
                         state.Script,
                         state.Script.Location.SourceFile,
                         constraints,
-                        state.ParserOptions),
+                        state.ParserOptions,
+                        state.BaseUrl),
                     state.ParserOptions,
                     in constraints,
                     state.CompletionValueObservable);
@@ -3074,7 +3089,8 @@ public sealed partial class Engine : IDisposable
         Script Script,
         ParserOptions ParserOptions,
         ParsingConstraints ParsingConstraints,
-        bool CompletionValueObservable);
+        bool CompletionValueObservable,
+        string? BaseUrl);
 
     /// <summary>
     /// https://tc39.es/ecma262/#sec-runtime-semantics-scriptevaluation

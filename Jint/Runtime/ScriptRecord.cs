@@ -5,7 +5,10 @@ internal sealed record ScriptRecord(
     Script EcmaScriptCode,
     string? Location,
     ParsingConstraints ParsingConstraints,
-    ParserOptions? ParserOptions) : IScriptOrModule
+    ParserOptions? ParserOptions,
+    string? BaseUrl = null) : IScriptOrModule
 {
+    string? IScriptOrModule.BaseLocation => BaseUrl ?? Location;
+
     Program IScriptOrModule.Program => EcmaScriptCode;
 }

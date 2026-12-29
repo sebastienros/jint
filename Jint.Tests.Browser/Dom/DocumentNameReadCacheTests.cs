@@ -241,6 +241,86 @@ public sealed class DocumentNameReadCacheTests
     }
 
     /// <summary>
+    /// The same of the frames: a walk only finds the first of several, and once for each change of the document, of a name or
+    /// of the frames that have a window.
+    /// </summary>
+    [Test]
+    public void AReadOfTheNameOfAFrameWalksTheTreeOnlyWhenSeveralFramesShareIt()
+    {
+        var checks = new CheckCounter();
+        using var engine = new Engine(options => options.UseWebApis().AddConstraint(checks));
+        var document = ContentDom.Parse(string.Concat(Enumerable.Repeat("<p>text</p>", 2000)) + string.Concat(Enumerable.Repeat("<iframe></iframe>", 4)));
+        DomBindings.Install(engine);
+        var realm = DomRealm.Of(engine);
+        var page = new DomBrowsingContext(document);
+        var frames = Jint.HtmlParser.NodeTraversal.DescendantElements(document, default).Where(e => e.LocalName == "iframe").ToArray();
+        // The order in which they get their windows is not that of the tree.
+        var last = Load(3, "s");
+        var second = Load(1, "s");
+        Load(2, "own");
+
+        Read("own", frames[2], walks: false);
+        Read("nobody", null, walks: false);
+        Read("s", frames[1], walks: true);
+        Read("own", frames[2], walks: false);
+        Read("s", frames[1], walks: false);
+
+        frames[2].SetAttribute("class", "changed");
+        Read("s", frames[1], walks: true);
+        Read("s", frames[1], walks: false);
+
+        var first = Load(0, "s");
+        Read("s", frames[0], walks: true);
+        first.Name = "own";
+        Read("s", frames[1], walks: true);
+        Read("own", frames[0], walks: true);
+        first.Dispose();
+        Read("own", frames[2], walks: false);
+        Read("s", frames[1], walks: true);
+        second.Name = "";
+        Read("s", frames[3], walks: false);
+        last.Dispose();
+        Read("s", null, walks: false);
+
+        DomBrowsingContext Load(int index, string name)
+        {
+            var context = new DomBrowsingContext(ContentDom.Parse(""), page, frames[index]);
+            context.Name = name;
+            return context;
+        }
+
+        void Read(string name, object? expected, bool walks)
+        {
+            var before = checks.Count;
+            DomBrowsingContext.FindFrame(realm, document, name).Should().BeSameAs(expected);
+            var asked = checks.Count - before;
+            if (walks) asked.Should().BeGreaterThan(7, "only a walk finds the first of several");
+            else asked.Should().BeLessThan(3, $"'{name}' is known without a walk");
+        }
+    }
+
+    /// <summary>A read of a name that no frame has looks at each of them, so many of them ask the constraints of the host.</summary>
+    [Test]
+    public void AReadOfANameThatNoneOfManyFramesHasAsksTheConstraints([Values] bool refused)
+    {
+        var checks = new CheckCounter();
+        using var engine = new Engine(options => options.UseWebApis().AddConstraint(checks));
+        var document = ContentDom.Parse(string.Concat(Enumerable.Repeat("<iframe name=s></iframe>", 2000)));
+        DomBindings.Install(engine);
+        var realm = DomRealm.Of(engine);
+        var page = new DomBrowsingContext(document);
+        foreach (var frame in Jint.HtmlParser.NodeTraversal.DescendantElements(document, default).Where(e => e.LocalName == "iframe").ToArray())
+        {
+            if (refused) page.AddRefusedFrame(frame);
+            else _ = new DomBrowsingContext(ContentDom.Parse(""), page, frame);
+        }
+
+        var before = checks.Count;
+        DomBrowsingContext.FindFrame(realm, document, "nobody").Should().BeNull();
+        (checks.Count - before).Should().BeGreaterThan(6);
+    }
+
+    /// <summary>
     /// A walk of the tree asks the constraints of the host every few hundred nodes, so they tell whether a read made one. A
     /// name that nobody or one element has needs none, also after a change and after the read of another name. A name that
     /// several share needs one after each change.

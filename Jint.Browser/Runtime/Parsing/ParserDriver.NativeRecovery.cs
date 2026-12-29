@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Jint.Browser.Dom;
 using Jint.HtmlParser;
 
 namespace Jint.Browser.Runtime.Parsing;
@@ -14,9 +15,11 @@ internal sealed partial class ParserDriver
     internal bool HasPendingNativeRecovery => !_disposed &&
         (_pendingNativeDocuments.Count != 0 || _drain.Active is not null || _drain.Records.Count != 0 || _pendingFrameDocuments.Count != 0 || HasPendingCssImportRecovery);
 
-    // MetaCursor counts the facts of the record that a drain before this one has handled.
+    // MetaCursor counts the facts of the record that a drain before this one has handled. A host that the parser gives a
+    // shadow root has no record: it stands in the queue itself.
     [StructLayout(LayoutKind.Auto)]
-    private readonly record struct ResourceEnvelope(ResourceWatch Watch, MutationRecord Record, bool ImageDelegated, int MetaCursor = 0);
+    private readonly record struct ResourceEnvelope(ResourceWatch Watch, MutationRecord? Record, bool ImageDelegated, int MetaCursor = 0,
+        Element? ShadowHost = null);
 
     /// <summary>
     /// The records that wait and how far their delivery is. There is one, and one more for each time that frames load in
@@ -85,6 +88,21 @@ internal sealed partial class ParserDriver
         finally { RestoreWaitingFrames(waiting); }
     }
 
+    /// <summary>
+    /// Loads the waiting frames when one of them gives the window of <paramref name="document"/> the name. A script reads
+    /// many names that no frame has, and a load runs the scripts of the frames in the middle of it.
+    /// </summary>
+    internal void LoadWaitingFrames(Document document, string name)
+    {
+        for (var waiting = _firstWaitingFrame; waiting is not null; waiting = waiting.Next)
+        {
+            if (!ReferenceEquals(waiting.Value.Document, document) || waiting.Value.Frame.GetAttribute("name") != name ||
+                !DomBrowsingContext.IsInTreeOf(_runtime.Dom, document, waiting.Value.Frame)) continue;
+            LoadWaitingFrames();
+            return;
+        }
+    }
+
     // A style sheet is fetched in the middle of a drain. The parse of a frame delivers records of its own, so it gets a drain
     // of its own, and the one that waits finds its state as it left it.
     private void LoadFramesDuringDrain()
@@ -139,6 +157,6 @@ internal sealed partial class ParserDriver
     private static void ClearCapturedDocuments(ResourceEnvelope entry)
     {
         entry.Watch.Document.ClearPendingMutationNotifications();
-        foreach (var fact in entry.Record.HtmlMetaInsertions) fact.Document.ClearPendingMutationNotifications();
+        foreach (var fact in entry.Record?.HtmlMetaInsertions ?? []) fact.Document.ClearPendingMutationNotifications();
     }
 }

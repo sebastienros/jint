@@ -279,7 +279,7 @@ internal sealed partial class PlainTimePrototype : Prototype
         }
 
         // Step 9: Return result
-        return _engine.Realm.Intrinsics.TemporalDuration.Construct(result);
+        return _realm.Intrinsics.TemporalDuration.Construct(result);
     }
 
     private static long TimeToNanoseconds(IsoTime time)

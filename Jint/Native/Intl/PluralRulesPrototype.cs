@@ -89,7 +89,7 @@ internal sealed partial class PluralRulesPrototype : Prototype
     {
         var pluralRules = ValidatePluralRules(thisObject);
 
-        var result = OrdinaryObjectCreate(Engine, Engine.Realm.Intrinsics.Object.PrototypeObject);
+        var result = OrdinaryObjectCreate(Engine, _realm.Intrinsics.Object.PrototypeObject);
 
         result.CreateDataPropertyOrThrow("locale", pluralRules.Locale);
         result.CreateDataPropertyOrThrow("type", pluralRules.PluralRuleType);
@@ -105,7 +105,7 @@ internal sealed partial class PluralRulesPrototype : Prototype
 
         // Return plural categories
         var categories = pluralRules.GetPluralCategories();
-        var categoriesArray = new JsArray(_engine, (uint) categories.Length);
+        var categoriesArray = new JsArray(_realm.Intrinsics.Array, (uint) categories.Length);
         for (var i = 0; i < categories.Length; i++)
         {
             categoriesArray.SetIndexValue((uint) i, categories[i], updateLength: true);

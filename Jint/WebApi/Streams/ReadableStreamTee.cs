@@ -79,6 +79,18 @@ internal sealed class ReadableStreamTee : StreamTee
     }
 
     /// <summary>
+    /// Step 3.2: a chunk the serializer refuses — a function, a Symbol, a detached buffer — errors BOTH branches with the
+    /// <c>DataCloneError</c> and cancels the original with it. The first branch is errored too even though its own chunk was
+    /// fine, and <c>reading</c> is deliberately left set: this read is the tee's last.
+    /// </summary>
+    private void OnCloneFailed(JsValue error)
+    {
+        ReadableStreamDefaultControllerOperations.Error(_branch1.DefaultController, error);
+        ReadableStreamDefaultControllerOperations.Error(_branch2.DefaultController, error);
+        CancelOriginal(error);
+    }
+
+    /// <summary>
     /// The read request the shared pull uses. Its chunk steps are deliberately deferred by one microtask:
     /// an error in the original is only observable through the reader's closed promise, which takes a
     /// microtask to react to, and a synchronously available chunk must not overtake it.
@@ -108,18 +120,18 @@ internal sealed class ReadableStreamTee : StreamTee
                 {
                     try
                     {
-                        chunk2 = StructuredCloner.Clone(_tee._engine, _tee._realm, chunk, transferList: null);
+                        // The clone reads properties, and a getter is script.
+                        chunk2 = StreamPromises.Perform(
+                            _tee._engine,
+                            _tee._realm,
+                            (_tee, chunk),
+                            static x => StructuredCloner.Clone(x._tee._engine, x._tee._realm, x.chunk, transferList: null),
+                            static (x, error) => x._tee.OnCloneFailed(error),
+                            _tee);
                     }
                     catch (Exception e) when (ThrowCompletion.Is(e))
                     {
-                        // Step 3.2: a chunk the serializer refuses — a function, a Symbol, a detached buffer —
-                        // errors BOTH branches with the DataCloneError and cancels the original with it. The
-                        // first branch is errored too even though its own chunk was fine, and `reading` is
-                        // deliberately left set: this read is the tee's last.
-                        var error = ThrowCompletion.ValueOf(e, _tee._realm);
-                        ReadableStreamDefaultControllerOperations.Error(_tee._branch1.DefaultController, error);
-                        ReadableStreamDefaultControllerOperations.Error(_tee._branch2.DefaultController, error);
-                        _tee._cancelCapability.Resolve(ReadableStreamOperations.Cancel(_tee._stream, error));
+                        _tee.OnCloneFailed(ThrowCompletion.ValueOf(e, _tee._realm));
                         return;
                     }
                 }

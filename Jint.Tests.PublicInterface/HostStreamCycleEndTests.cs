@@ -153,9 +153,19 @@ public class HostStreamCycleEndTests(HostStreamCycleEndTests.CycleEnd end)
             $"close: {Abandoned}", $"closed: {Abandoned}");
         yield return Case(
             "Abort",
-            "kept.writer = new WritableStream({ abort: kept.never }).getWriter(); kept.writer.abort('stop');",
-            "kept.tell('closed', kept.writer.closed); kept.tell('write', kept.writer.write('a'));",
-            "closed: stop", "write: stop");
+            "kept.writer = new WritableStream({ abort: kept.never }).getWriter(); kept.abort = kept.writer.abort('stop');",
+            "kept.tell('abort', kept.abort); kept.tell('closed', kept.writer.closed); kept.tell('write', kept.writer.write('a'));",
+            $"abort: {Abandoned}", "closed: stop", "write: stop");
+        yield return Case(
+            "Cancel",
+            "kept.stream = new ReadableStream({ cancel: kept.never }); kept.cancel = kept.stream.cancel('stop');",
+            "kept.tell('cancel', kept.cancel); kept.tell('read', kept.stream.getReader().read());",
+            $"cancel: {Abandoned}", "read: done");
+        yield return Case(
+            "CancelOfBothBranchesOfATee",
+            "kept.branches = new ReadableStream({ cancel: kept.never }).tee(); kept.cancels = kept.branches.map(x => x.cancel('stop'));",
+            "kept.tell('first', kept.cancels[0]); kept.tell('second', kept.cancels[1]);",
+            $"first: {Abandoned}", $"second: {Abandoned}");
         yield return Case(
             "AbortBehindAWrite",
             """
@@ -192,10 +202,10 @@ public class HostStreamCycleEndTests(HostStreamCycleEndTests.CycleEnd end)
             "CancelOfATransformer",
             """
             kept.transform = new TransformStream({ cancel: kept.never });
-            kept.transform.readable.cancel('stop');
+            kept.cancel = kept.transform.readable.cancel('stop');
             """,
-            "kept.tell('write', kept.transform.writable.getWriter().write('a'));",
-            $"write: {Abandoned}");
+            "kept.tell('cancel', kept.cancel); kept.tell('write', kept.transform.writable.getWriter().write('a'));",
+            $"cancel: {Abandoned}", $"write: {Abandoned}");
     }
 
     /// <summary>The channel of a transferred stream belongs to its cycle, so the stream ends with it even when it is idle.</summary>

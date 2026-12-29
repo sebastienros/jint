@@ -39,7 +39,8 @@ public class WaitingStreamTests
     [TestCase("kept = new WritableStream({ write() { return pending; } }); kept.getWriter().write('a');", 1)]
     [TestCase("kept = new WritableStream({ close() { return pending; } }); kept.close();", 1)]
     [TestCase("kept = new WritableStream({ abort() { return pending; } }); kept.abort('stop');", 1)]
-    [TestCase("kept = new TransformStream({ cancel() { return pending; } }); kept.readable.cancel('stop');", 1)]
+    [TestCase("kept = new TransformStream({ cancel() { return pending; } }); kept.readable.cancel('stop');", 2)]
+    [TestCase("kept = new ReadableStream({ cancel() { return pending; } }); kept.cancel('stop');", 1)]
     [TestCase("kept = new TransformStream({ flush() { return pending; } }); kept.writable.close();", 1)]
     public void AStreamIsListedUntilItsSourceOrSinkHasSettled(string create, int expected)
     {
@@ -171,7 +172,8 @@ public class WaitingStreamTests
     /// Whether every wait is announced to the engine. Random operations run on streams whose sources, sinks and transformers
     /// answer at once, later or never, break off with an exception of the host, or end the cycle themselves. After each one,
     /// the list has to agree with the slots that the standard keeps for the same thing. After the end of the cycle no stream
-    /// may be left waiting, and every one can be cancelled or aborted.
+    /// may be left waiting. In the end every stream can be cancelled or aborted, whether its cycle has ended or not, and then
+    /// every promise that a stream ever answered has settled, also when an exception broke off what it was for.
     /// </summary>
     [Test]
     public void EveryWaitIsListed()
@@ -186,8 +188,14 @@ public class WaitingStreamTests
             engine.SetValue("trace", new Action<string>(name => trace.Append(' ').Append(name)));
             engine.SetValue("fail", new Action(static () => throw new HostFailureException()));
             GlobalSnapshot? snapshot = null;
+            var finishing = false;
             engine.SetValue("endCycle", new Action(() =>
             {
+                if (finishing)
+                {
+                    return;
+                }
+
                 try
                 {
                     engine.Advanced.RestoreGlobalSnapshot(snapshot!);
@@ -210,10 +218,14 @@ public class WaitingStreamTests
                 Check(waitsAreOver: false);
             }
 
-            trace.Append(" restore");
-            engine.Advanced.RestoreGlobalSnapshot(snapshot);
-            Check(waitsAreOver: true);
+            if (seed % 2 == 0)
+            {
+                trace.Append(" restore");
+                engine.Advanced.RestoreGlobalSnapshot(snapshot);
+                Check(waitsAreOver: true);
+            }
 
+            finishing = true;
             engine.Execute("finish();");
             engine.Evaluate("unsettled").AsNumber().Should().Be(0, "{0}", trace);
 
@@ -254,7 +266,10 @@ public class WaitingStreamTests
             var (started, pulling) = readable.Controller is JsReadableByteStreamController bytes
                 ? (bytes.Started, bytes.Pulling)
                 : (readable.DefaultController.Started, readable.DefaultController.Pulling);
-            return readable.State == ReadableStreamState.Readable && !readable.Controller.CloseRequested && (!started || pulling);
+
+            // The source's cancel() has no slot of its own.
+            return readable.InFlightCancel is not null
+                || (readable.State == ReadableStreamState.Readable && !readable.Controller.CloseRequested && (!started || pulling));
         }
 
         var writable = (JsWritableStream) stream;
@@ -275,7 +290,7 @@ public class WaitingStreamTests
 
     /// <summary>A source that still works for a stream that is closed, closing or errored: listed, and left alone.</summary>
     private static bool IsOfNoInterest(JsStream stream)
-        => stream is JsReadableStream readable
+        => stream is JsReadableStream { InFlightCancel: null } readable
         && (readable.State != ReadableStreamState.Readable || readable.Controller.CloseRequested)
         && stream.Engine.WaitingStreams.GetLive().Contains(stream);
 
@@ -287,8 +302,8 @@ public class WaitingStreamTests
     };
 
     private const string RandomOperations = """
-        var streams = [], transforms = [], readers = [], writers = [], controllers = [], pending = [];
-        const ignore = promise => { promise?.catch?.(() => {}); };
+        var streams = [], transforms = [], readers = [], writers = [], controllers = [], pending = [], asked = [];
+        const ask = promise => { if (promise) { asked.push(promise); promise.catch(() => {}); } };
         const any = list => list[pick(list.length)];
         var calm = false, unsettled = 0;
         const answer = () => {
@@ -319,20 +334,20 @@ public class WaitingStreamTests
                 streams.push(t.readable, t.writable);
             },
             reader() { readers.push(any(streams).getReader(pick(3) ? undefined : { mode: 'byob' })); },
-            read() { ignore(any(readers).read(pick(2) ? undefined : new Uint8Array(2))); },
+            read() { ask(any(readers).read(pick(2) ? undefined : new Uint8Array(2))); },
             releaseReader() { any(readers).releaseLock(); },
-            cancelReader() { ignore(any(readers).cancel('stop')); },
+            cancelReader() { ask(any(readers).cancel('stop')); },
             writer() { writers.push(any(streams).getWriter()); },
-            write() { ignore(any(writers).write(new Uint8Array(1))); },
-            closeWriter() { ignore(any(writers).close()); },
+            write() { ask(any(writers).write(new Uint8Array(1))); },
+            closeWriter() { ask(any(writers).close()); },
             releaseWriter() { any(writers).releaseLock(); },
-            abortWriter() { ignore(any(writers).abort('stop')); },
-            cancel() { ignore(any(streams).cancel('stop')); },
-            abort() { ignore(any(streams).abort('stop')); },
-            close() { ignore(any(streams).close()); },
+            abortWriter() { ask(any(writers).abort('stop')); },
+            cancel() { ask(any(streams).cancel('stop')); },
+            abort() { ask(any(streams).abort('stop')); },
+            close() { ask(any(streams).close()); },
             tee() { streams.push(...any(streams).tee()); },
             pipe() {
-                ignore(any(streams).pipeTo(any(streams), { preventCancel: !pick(2), preventAbort: !pick(2), preventClose: !pick(2) }));
+                ask(any(streams).pipeTo(any(streams), { preventCancel: !pick(2), preventAbort: !pick(2), preventClose: !pick(2) }));
             },
             enqueue() { any(controllers).enqueue(new Uint8Array(1)); },
             closeController() { any(controllers).close(); },
@@ -345,10 +360,15 @@ public class WaitingStreamTests
         };
         const finish = () => {
             calm = true;
+            pending.forEach(x => x.resolve());
             const settle = promise => { unsettled++; promise.then(() => { unsettled--; }, () => { unsettled--; }); };
             for (const s of streams) { settle(s instanceof ReadableStream ? s.cancel('end') : s.abort('end')); }
             for (const r of readers) { settle(r.cancel('end')); settle(r.closed); }
             for (const w of writers) { settle(w.abort('end')); settle(w.closed); }
+
+            // A pipe between two idle streams goes on until one of them ends.
+            for (const c of controllers) { try { c.error('end'); } catch { } }
+            for (const promise of asked) { settle(promise); }
         };
         const names = Object.keys(operations);
         const step = () => {

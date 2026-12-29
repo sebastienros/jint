@@ -25,6 +25,7 @@ public class CreationRealmTests
     [TestCase("const n = new a.ProcessingInstruction('t', 'data'); return n.ownerDocument === a.document && n instanceof a.ProcessingInstruction && !(n instanceof ProcessingInstruction);")]
     [TestCase("const n = new a.ProcessingInstruction('𐀀', 'data'); return n.ownerDocument === a.document && n instanceof a.ProcessingInstruction && !(n instanceof ProcessingInstruction);")]
     [TestCase("const p = new a.ProcessingInstruction('t'); return p.getAttributeNames() instanceof a.Array && !(p.getAttributeNames() instanceof Array);")]
+    [TestCase("const p = Object.getPrototypeOf, f = a.document.fonts, own = p(new a.Set().values()); return own !== p(new Set().values()) && p(f.values()) === own && p(f.entries()) === own && p(f[Symbol.iterator]()) === own;")]
     // Parsed nodes are branded lazily; each native adoption path must capture the brand before moving.
     [TestCase("const n = a.document.getElementById('parsed'); document.body.append(n); return n.firstChild instanceof a.Text && !(n.firstChild instanceof Text) && n.lastChild instanceof a.Comment;")]
     [TestCase("const n = a.document.getElementById('parsed'); const r = document.createRange(); r.selectNodeContents(document.body); r.insertNode(n); return n.firstChild instanceof a.Text && n.lastChild instanceof a.Comment;")]

@@ -9,8 +9,8 @@ namespace Jint.Native.Iterator;
 /// https://tc39.es/ecma262/#sec-asynciteratorclose, the parts every caller shares: steps 5 to 8, which decide what the
 /// close raises once what <c>return</c> answered has settled (<see cref="AsyncIteratorCloseError"/>), and the whole
 /// operation for a built-in, which has no frame to suspend and awaits through a promise reaction instead
-/// (<see cref="AsyncIteratorClose(CompletionType, Action{JsValue}, IPromiseWaiter)"/>). Steps 3 to 4.c are
-/// <see cref="TryStartAsyncClose(out JsValue)"/>, and the native release once the answer settles is
+/// (<see cref="AsyncIteratorClose(Realm, CompletionType, Action{JsValue}, IPromiseWaiter, Exception)"/>). Steps 3 to 4.c are
+/// <see cref="TryStartAsyncClose(CompletionType, out JsValue)"/>, and the native release once the answer settles is
 /// <see cref="CloseNativeStateAfterReturn"/>.
 /// </summary>
 internal abstract partial class IteratorInstance
@@ -54,12 +54,11 @@ internal abstract partial class IteratorInstance
     /// <paramref name="onClosed"/> receives the error the close raises, or null when the completion stands, and runs at
     /// once when there is nothing to await: no <c>return</c> (step 4.b), or reading, calling or awaiting it threw.
     /// <para>
-    /// A <see cref="JavaScriptException"/> from starting the close is innerResult's throw completion. Under a throw
-    /// completion a host exception is discarded with it, as <see cref="Close"/> discards one then, but never one that
-    /// ends the run (<see cref="Throw.MustPropagateHostException"/>): a constraint that trips inside <c>return</c> still
-    /// stops the engine. Under any other completion a host exception, such as a host's <c>Dispose</c> throwing in the
-    /// native release, is what the close raises when the engine's interop exception handler converts it
-    /// (<see cref="ErrorOf"/>), and otherwise propagates as it is.
+    /// A throw completion from starting the close is innerResult's. So is a host exception, of a function that
+    /// <c>return</c> calls or of a host's <c>Dispose</c> in the native release, when the engine's interop exception
+    /// handler converts it (<see cref="ErrorOf"/>). Under a throw completion the close drops either
+    /// (<see cref="CloseDiscards"/>). A host exception that is not converted propagates as it is, and so does what ends
+    /// the run, such as a constraint that trips inside <c>return</c>.
     /// </para>
     /// <para>
     /// A built-in iterator's native state goes as the other asynchronous closes release it: at once without a
@@ -67,30 +66,38 @@ internal abstract partial class IteratorInstance
     /// completion whenever one leaves the close (<see cref="CloseNativeStateAfterReturn"/>).
     /// </para>
     /// </summary>
+    /// <param name="realm">The realm of the built-in that closes the iterator, which what the close creates belongs to.</param>
     /// <param name="completion">The type of the completion that closes the iterator.</param>
     /// <param name="onClosed">Gets what the close raises.</param>
     /// <param name="waiter">What <paramref name="onClosed"/> settles in the end.</param>
-    internal void AsyncIteratorClose(CompletionType completion, Action<JsValue?> onClosed, IPromiseWaiter? waiter)
+    /// <param name="interruption">What closes the iterator, when that is no completion but an <see cref="Interruption"/>.</param>
+    internal void AsyncIteratorClose(
+        Realm realm,
+        CompletionType completion,
+        Action<JsValue?> onClosed,
+        IPromiseWaiter? waiter,
+        Exception? interruption = null)
     {
         var engine = _engine;
-        var realm = engine.Realm;
 
         // Steps 3 to 4.c, and the start of step 4.d. Null for step 4.b: with no `return` there is nothing to await. onClosed
         // runs outside the try, so that nothing it raises is taken for the close's own.
         JsPromise? promise;
         try
         {
-            promise = TryStartAsyncClose(out var innerResult) ? ResolveReturned(innerResult) : null;
+            promise = TryStartAsyncClose(completion, out var innerResult) ? ResolveReturned(realm, innerResult) : null;
         }
-        catch (Exception e) when (completion == CompletionType.Throw && !Throw.MustPropagateHostException(e))
+        catch (Exception e) when (CloseDiscards(completion, interruption, e))
         {
-            // Step 5: a throw completion wins, whatever the exception stands for.
+            // Step 5: a throw completion wins.
             onClosed(null);
             return;
         }
-        catch (Exception e) when (completion != CompletionType.Throw && HostException.MayReachScript(engine, e))
+        catch (Exception e) when (HostException.MayReachScript(engine, e))
         {
-            onClosed(ErrorOf(engine, realm, e));
+            // Step 5 again, for a host exception that has become an error of the script.
+            var error = ErrorOf(engine, realm, e);
+            onClosed(completion == CompletionType.Throw ? null : error);
             return;
         }
 
@@ -108,12 +115,12 @@ internal abstract partial class IteratorInstance
     /// Step 4.d's Await(innerResult). Its PromiseResolve(%Promise%, value) reads a promise's constructor, which may throw,
     /// and that is an abrupt innerResult too, so the native state is released at once.
     /// </summary>
-    private JsPromise ResolveReturned(JsValue innerResult)
+    private JsPromise ResolveReturned(Realm realm, JsValue innerResult)
     {
         JsPromise? promise = null;
         try
         {
-            promise = PromiseConstructor.ResolveForAwaitToPromise(_engine, innerResult);
+            promise = realm.Intrinsics.Promise.ResolveForAwaitToPromise(innerResult);
             return promise;
         }
         finally
@@ -137,7 +144,7 @@ internal abstract partial class IteratorInstance
     {
         try
         {
-            answer = (JsPromise) _engine.Realm.Intrinsics.Promise.PromiseResolve(CallNextMethod());
+            answer = (JsPromise) realm.Intrinsics.Promise.PromiseResolve(CallNextMethod());
             error = null;
             return true;
         }
@@ -175,13 +182,13 @@ internal abstract partial class IteratorInstance
     }
 
     /// <summary>
-    /// <see cref="AsyncIteratorClose(CompletionType, Action{JsValue}, IPromiseWaiter)"/> for a caller that answers with
+    /// <see cref="AsyncIteratorClose(Realm, CompletionType, Action{JsValue}, IPromiseWaiter, Exception)"/> for a caller that answers with
     /// <paramref name="capability"/>: rejected with the error the close raises, and otherwise settled with
     /// <paramref name="value"/>, rejected for a throw completion (the error it carries) and resolved for any other.
     /// </summary>
-    internal void AsyncIteratorClose(CompletionType completion, JsValue value, PromiseCapability capability)
+    internal void AsyncIteratorClose(Realm realm, CompletionType completion, JsValue value, PromiseCapability capability)
     {
-        AsyncIteratorClose(completion, error =>
+        AsyncIteratorClose(realm, completion, error =>
         {
             if (error is not null)
             {
@@ -199,37 +206,35 @@ internal abstract partial class IteratorInstance
     }
 
     /// <summary>
-    /// The reaction to the Await of <see cref="AsyncIteratorClose(CompletionType, Action{JsValue}, IPromiseWaiter)"/>: releases the native
-    /// state now that the answer has settled, then takes steps 5 to 8. It runs in the realm that was running when the
-    /// close started: the <c>TypeError</c> of step 7 belongs to it, and so does what the caller creates once the close is
+    /// The reaction to the Await of <see cref="AsyncIteratorClose(Realm, CompletionType, Action{JsValue}, IPromiseWaiter, Exception)"/>: releases the native
+    /// state now that the answer has settled, then takes steps 5 to 8. It runs in the realm of the built-in that
+    /// closes: the <c>TypeError</c> of step 7 belongs to it, and so does what the caller creates once the close is
     /// over. A host's <c>Dispose</c> can throw out of the release only when no throw is leaving the close, and its
     /// exception is then what the close raises, converted as <see cref="ErrorOf"/> converts one; this
     /// reaction has no capability that would take it otherwise. Declined by the engine's interop exception handler, it
     /// propagates as it is.
     /// </summary>
-    private sealed class AsyncCloseContinuation : IPromiseContinuation
+    private sealed class AsyncCloseContinuation : StepsContinuation
     {
         private readonly IteratorInstance _record;
         private readonly CompletionType _completion;
         private readonly Realm _realm;
         private readonly Action<JsValue?> _onClosed;
-        private readonly IPromiseWaiter? _waiter;
 
         public AsyncCloseContinuation(
             IteratorInstance record,
             CompletionType completion,
             Realm realm,
             Action<JsValue?> onClosed,
-            IPromiseWaiter? waiter)
+            IPromiseWaiter? waiter) : base(waiter)
         {
             _record = record;
             _completion = completion;
             _realm = realm;
             _onClosed = onClosed;
-            _waiter = waiter;
         }
 
-        public void Invoke(Engine engine, JsValue value, ReactionType type)
+        protected override void Run(Engine engine, JsValue value, ReactionType type)
         {
             using var realm = new RealmScope(engine, _realm);
             var error = AsyncIteratorCloseError(_realm, _completion, value, type == ReactionType.Reject);
@@ -244,7 +249,5 @@ internal abstract partial class IteratorInstance
 
             _onClosed(error);
         }
-
-        public void AddWaiting(List<JsPromise> waiting) => _waiter?.AddWaiting(waiting);
     }
 }

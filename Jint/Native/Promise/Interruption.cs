@@ -29,8 +29,9 @@ namespace Jint.Native.Promise;
 /// </para>
 /// <para>
 /// A marked promise is not reported either when no call fails with the exception. A function of the host can catch it,
-/// another exception on the way can take its place, and the engine drops one that <c>return</c> throws while an error of
-/// script closes the iterator, unless it is a limit (<see cref="Throw.MustPropagateHostException"/>).
+/// another exception on the way can take its place, and the engine drops one that <c>return</c> throws while an earlier
+/// one closes the iterator, unless it is a limit and the earlier one is not
+/// (<see cref="Iterator.IteratorInstance.CloseDiscards"/>).
 /// </para>
 /// </remarks>
 internal sealed class Interruption
@@ -260,24 +261,72 @@ internal interface IPromiseWaiter
 }
 
 /// <summary>
-/// Two functions of the engine as the handlers of a promise, for steps that settle <paramref name="waiter"/> in the end.
+/// An <see cref="IPromiseWaiter"/> that leaves it to <see cref="StepsContinuation"/> to notice that an interruption has ended
+/// the steps it waits for. One without this notices by itself.
 /// </summary>
-internal sealed class StepFunctionsContinuation(
-    ClrFunction onFulfilled,
-    ClrFunction onRejected,
-    IPromiseWaiter? waiter) : IPromiseContinuation
+internal interface IInterruptedWaiter : IPromiseWaiter
 {
-    private readonly ClrFunction _onFulfilled = onFulfilled;
-    private readonly ClrFunction _onRejected = onRejected;
+    /// <summary>
+    /// Settles what waits here as after a <c>throw</c>, unless that has happened. <paramref name="exception"/> is on its way to
+    /// the host, so this may run no script and must not probe the native stack.
+    /// </summary>
+    void EndInterrupted(Exception exception);
+}
+
+/// <summary>
+/// The steps of a built-in once a promise it awaits has settled. The reaction has no result, but the steps settle
+/// <paramref name="waiter"/> in the end.
+/// </summary>
+/// <remarks>
+/// For the specification such steps are the rest of an async function, as in
+/// <see href="https://tc39.es/ecma262/#sec-array.fromasync">Array.fromAsync</see>, and its abrupt completion always rejects its
+/// promise. The steps themselves do that for a throw completion. An <see cref="Interruption"/> ends them wherever they are, so
+/// it is noticed here, for all of them.
+/// </remarks>
+internal abstract class StepsContinuation(IPromiseWaiter? waiter) : IPromiseContinuation
+{
     private readonly IPromiseWaiter? _waiter = waiter;
 
     public void Invoke(Engine engine, JsValue value, ReactionType type)
+    {
+        Exception? interruption = null;
+        try
+        {
+            Run(engine, value, type);
+            interruption = null;
+        }
+        catch (Exception e) when (_waiter is IInterruptedWaiter && Interruption.Note(e, out interruption))
+        {
+            throw;
+        }
+        finally
+        {
+            if (interruption is not null)
+            {
+                ((IInterruptedWaiter) _waiter!).EndInterrupted(interruption);
+            }
+        }
+    }
+
+    protected abstract void Run(Engine engine, JsValue value, ReactionType type);
+
+    public void AddWaiting(List<JsPromise> waiting) => _waiter?.AddWaiting(waiting);
+}
+
+/// <summary>Two functions of the engine as the handlers of a promise.</summary>
+internal sealed class StepFunctionsContinuation(
+    ClrFunction onFulfilled,
+    ClrFunction onRejected,
+    IPromiseWaiter? waiter) : StepsContinuation(waiter)
+{
+    private readonly ClrFunction _onFulfilled = onFulfilled;
+    private readonly ClrFunction _onRejected = onRejected;
+
+    protected override void Run(Engine engine, JsValue value, ReactionType type)
         => PromiseOperations.RunReactionJob(
             engine,
             promiseCapability: null,
             type == ReactionType.Fulfill ? _onFulfilled : _onRejected,
             type,
             value);
-
-    public void AddWaiting(List<JsPromise> waiting) => _waiter?.AddWaiting(waiting);
 }

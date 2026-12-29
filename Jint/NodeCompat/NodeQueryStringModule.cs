@@ -106,7 +106,7 @@ internal static class NodeQueryStringModule
         var builtinEncoder = ReferenceEquals(encode, originalEscape);
 
         var fields = new StringBuilder();
-        var keys = obj.EnumerableOwnProperties(ObjectInstance.EnumerableOwnPropertyNamesKind.Key);
+        var keys = obj.EnumerableOwnProperties(obj.Engine.Realm, ObjectInstance.EnumerableOwnPropertyNamesKind.Key);
 
         for (uint i = 0; i < keys.Length; i++)
         {

@@ -269,14 +269,7 @@ internal sealed class LoopbackServer : IDisposable
             await rest.WaitAsync(path, token).ConfigureAwait(false);
         }
 
-        if (response is { Hold: null, WriteBodyAsync: { } writeBody })
-        {
-            await writeBody(stream, token).ConfigureAwait(false);
-        }
-        else
-        {
-            await stream.WriteAsync(body.AsMemory(sent), token).ConfigureAwait(false);
-        }
+        await stream.WriteAsync(body.AsMemory(sent), token).ConfigureAwait(false);
         await stream.FlushAsync(token).ConfigureAwait(false);
     }
 }
@@ -307,9 +300,6 @@ internal sealed class LoopbackResponse
 
     /// <summary>The body as bytes, when the test is about the encoding rather than the text.</summary>
     internal byte[]? RawBody { get; init; }
-
-    /// <summary>Writes the declared body in chunks instead of one write. A new test uses <see cref="HeldBy"/> instead.</summary>
-    internal Func<Stream, CancellationToken, Task>? WriteBodyAsync { get; init; }
 
     /// <summary>What keeps the response back, or <see langword="null"/> for one that is sent at once.</summary>
     internal ResponseHold? Hold { get; private set; }

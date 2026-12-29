@@ -40,21 +40,18 @@ internal static class DomMarkupApis
                     + "': The provided value cannot be converted to a sequence.");
             }
 
-            roots = [];
             var iterator = sequence.GetIterator(realm.OwningRealm);
-            while (iterator.TryIteratorStepValue(out var item))
+            roots = iterator.ConvertAll(item =>
             {
                 if (item is not IDomWrapper { DomTarget: ShadowRoot root })
                 {
-                    // An element that is not a ShadowRoot closes the iterator first (sebastienros/jint#4431).
-                    iterator.Close(CompletionType.Throw);
                     Throw.TypeError(realm.OwningRealm, "Failed to execute '" + member
                         + "': Failed to convert value to 'ShadowRoot'.");
-                    return JsValue.Undefined;
+                    return null!;
                 }
 
-                roots.Add(root);
-            }
+                return root;
+            });
         }
 
         var document = node.OwnerDocument!;
@@ -159,6 +156,11 @@ internal static class DomMarkupApis
         HtmlSanitizer.Sanitize(fragment, sanitizer, safe, realm.NativeReadCheckpoint, realm.CancellationToken);
         realm.Engine.Constraints.Check();
 
+        // A host that the sanitizer removed keeps its root, and the sanitizer has not looked into it: loading it would run its
+        // handlers. The insertion can run scripts that move a host, so this is decided before it.
+        hosts?.RemoveAll(host => !ReferenceEquals(
+            ShadowTree.GetRoot(host, composed: true, realm.NativeReadCheckpoint, realm.CancellationToken), fragment));
+
         realm.RecordSubtree(fragment);
         target.ReplaceChildren(fragment);
         CustomElements.CustomElementRegistry.SubtreeCreated(realm, target);
@@ -171,7 +173,7 @@ internal static class DomMarkupApis
         var parser = Runtime.PageRuntime.FindBrowsingContext(realm.Engine, target.OwnerDocument!)?.Parser;
         foreach (var host in hosts)
         {
-            // A root the sanitizer removed, with its host, was never inserted and loads nothing.
+            // Also for a target that is in no document: its images load.
             if (host.AttachedShadowRoot is { } root && parser is not null)
             {
                 parser.WatchShadowRoot(root);

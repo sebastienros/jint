@@ -1,5 +1,6 @@
 using Jint.Native.Function;
 using Jint.Native.Object;
+using Jint.Native.Promise;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
 
@@ -42,11 +43,12 @@ public sealed partial class SetConstructor : Constructor
             var adder = adderValue as ICallable;
             if (adder is null)
             {
-                Throw.TypeError(_engine.Realm, "add must be callable");
+                Throw.TypeError(_realm, "add must be callable");
             }
 
             var iterable = arguments.At(0).GetIterator(_realm);
 
+            Exception? interruption = null;
             try
             {
                 var args = new JsValue[1];
@@ -57,11 +59,15 @@ public sealed partial class SetConstructor : Constructor
                     _engine.CheckAmortizedConstraintsAfterNativeStep();
                 }
             }
+            catch (Exception e) when (Interruption.Note(e, out interruption))
+            {
+                throw;
+            }
             finally
             {
                 // Step 8.d closes for the adder's own abrupt completion (step 8.c); step 8.a's does
                 // not, and [[Done]] is what tells the two apart on every iteration, not just the first.
-                iterable.CloseIfNotDone(CompletionType.Throw);
+                iterable.CloseIfNotDone(CompletionType.Throw, interruption);
             }
         }
 
@@ -72,7 +78,7 @@ public sealed partial class SetConstructor : Constructor
     {
         if (newTarget.IsUndefined())
         {
-            Throw.TypeError(_engine.Realm, $"Constructor {GetOwnFunctionNameForMessage()} requires 'new'");
+            Throw.TypeError(_realm, $"Constructor {GetOwnFunctionNameForMessage()} requires 'new'");
         }
 
         if (ReferenceEquals(newTarget, this))

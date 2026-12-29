@@ -1,5 +1,5 @@
 diff --git a/Jint/Runtime/RegExp/GregsEx/Contracts/LaneContracts.cs b/Jint/Runtime/RegExp/GregsEx/Contracts/LaneContracts.cs
-index 56bb07670..353f58c98 100644
+index 56bb076709..353f58c98c 100644
 --- a/Jint/Runtime/RegExp/GregsEx/Contracts/LaneContracts.cs
 +++ b/Jint/Runtime/RegExp/GregsEx/Contracts/LaneContracts.cs
 @@ -1,124 +1,22 @@
@@ -144,7 +144,7 @@ index 56bb07670..353f58c98 100644
      // otherwise per-unit charges reproduce the exact failing offset and consumed work.
      [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
 diff --git a/Jint/Runtime/RegExp/GregsEx/Execution/Backtracking/EcmaAccelerator.cs b/Jint/Runtime/RegExp/GregsEx/Execution/Backtracking/EcmaAccelerator.cs
-index 61fb3e12b..d19b99e24 100644
+index 59f2a251d9..467c519d4a 100644
 --- a/Jint/Runtime/RegExp/GregsEx/Execution/Backtracking/EcmaAccelerator.cs
 +++ b/Jint/Runtime/RegExp/GregsEx/Execution/Backtracking/EcmaAccelerator.cs
 @@ -1,4 +1,10 @@
@@ -158,8 +158,124 @@ index 61fb3e12b..d19b99e24 100644
  using System.Threading;
  using System.Buffers;
  using System.Numerics;
+@@ -2153,31 +2159,12 @@ internal sealed class EcmaAccelerator
+                     }
+                     if (n.Kind == EcmaNodeKind.Alternative)
+                     {
+-                        var altList = new List<string>();
+-                        if (!CollectAltBranches(nodes, itemId, altList) || altList.Count < 2)
++                        if (!TryBuildLiteralAltStep(nodes, itemId, capGroup, out var alternatives))
+                         {
+                             return false;
+                         }
+ 
+-                        int minB = int.MaxValue, maxB = 0;
+-                        foreach (var b in altList)
+-                        {
+-                            if (!IsUnicodeSafeLiteral(b))
+-                            {
+-                                return false;
+-                            }
+-
+-                            if (b.Length < minB)
+-                            {
+-                                minB = b.Length;
+-                            }
+-
+-                            if (b.Length > maxB)
+-                            {
+-                                maxB = b.Length;
+-                            }
+-                        }
+-                        parsed.Add(new(AtomicStepKind.LiteralAlt, null, altList.ToArray(), null, null, minB, maxB, capGroup));
++                        parsed.Add(alternatives);
+                         continue;
+                     }
+                 }
+@@ -2217,31 +2204,12 @@ internal sealed class EcmaAccelerator
+                 }
+                 else if (n.Kind == EcmaNodeKind.Alternative)
+                 {
+-                    var altList = new List<string>();
+-                    if (!CollectAltBranches(nodes, itemId, altList) || altList.Count < 2)
++                    if (!TryBuildLiteralAltStep(nodes, itemId, capGroup, out var alternatives))
+                     {
+                         return false;
+                     }
+ 
+-                    int minB = int.MaxValue, maxB = 0;
+-                    foreach (var b in altList)
+-                    {
+-                        if (!IsUnicodeSafeLiteral(b))
+-                        {
+-                            return false;
+-                        }
+-
+-                        if (b.Length < minB)
+-                        {
+-                            minB = b.Length;
+-                        }
+-
+-                        if (b.Length > maxB)
+-                        {
+-                            maxB = b.Length;
+-                        }
+-                    }
+-                    parsed.Add(new(AtomicStepKind.LiteralAlt, null, altList.ToArray(), null, null, minB, maxB, capGroup));
++                    parsed.Add(alternatives);
+                 }
+                 else
+                 {
+@@ -2406,6 +2374,35 @@ internal sealed class EcmaAccelerator
+         return true;
+     }
+ 
++    private bool TryBuildLiteralAltStep(ReadOnlySpan<EcmaNode> nodes, int id, int captureGroup, out AtomicStep step)
++    {
++        step = default;
++        var branches = new List<string>();
++        if (!CollectAltBranches(nodes, id, branches) || branches.Count < 2)
++        {
++            return false;
++        }
++
++        int min = int.MaxValue, max = 0;
++        foreach (var b in branches)
++        {
++            if (!IsUnicodeSafeLiteral(b))
++            {
++                return false;
++            }
++
++            min = Math.Min(min, b.Length);
++            max = Math.Max(max, b.Length);
++        }
++
++        // Longest first, as the scans take one branch and never return for another: a shorter branch that matches at the
++        // same place is a prefix of the longest (forwards, /(a|ab)xy/) or a suffix of it (backwards, /(b|ab)xy/). After
++        // the prefix stands a unit of the longest branch, which cannot begin the literal, and the suffix starts later.
++        branches.Sort(static (x, y) => y.Length.CompareTo(x.Length));
++        step = new(AtomicStepKind.LiteralAlt, null, branches.ToArray(), null, null, min, max, captureGroup);
++        return true;
++    }
++
+     private static void FlattenSequence(ReadOnlySpan<EcmaNode> nodes, int id, List<int> items)
+     {
+         var n = nodes[id];
+@@ -4322,7 +4319,10 @@ internal sealed class EcmaAccelerator
+ 
+                 return CompleteSimpleMatch(pos, end, _repeatCaptureGroup, operation, groups, out match);
+             }
+-            pos += Math.Max(1, unitLen + 1);
++
++            // FindFirst steps over the character that ended the run, under u/v as a whole pair: no match begins at its
++            // trail half (/[^\u{1F600}]{2}/u).
++            pos += unitLen;
+         }
+ 
+         if (!TryChargeFast(ref state, startAt, input.Length, Math.Max(1, input.Length - startAt)))
 diff --git a/Jint/Runtime/RegExp/GregsEx/Execution/Backtracking/EcmaExecutor.cs b/Jint/Runtime/RegExp/GregsEx/Execution/Backtracking/EcmaExecutor.cs
-index f8b74b9af..a094804e7 100644
+index 74fcfa7370..049e20121d 100644
 --- a/Jint/Runtime/RegExp/GregsEx/Execution/Backtracking/EcmaExecutor.cs
 +++ b/Jint/Runtime/RegExp/GregsEx/Execution/Backtracking/EcmaExecutor.cs
 @@ -1,5 +1,4 @@
@@ -168,8 +284,35 @@ index f8b74b9af..a094804e7 100644
  using Jint.Runtime.RegExp.GregsEx.Contracts;
  using Jint.Runtime.RegExp.GregsEx.Contracts.EcmaScript;
  
+diff --git a/Jint/Runtime/RegExp/GregsEx/Execution/Backtracking/EcmaPositionMatcher.cs b/Jint/Runtime/RegExp/GregsEx/Execution/Backtracking/EcmaPositionMatcher.cs
+index d82a9c6def..707ab84177 100644
+--- a/Jint/Runtime/RegExp/GregsEx/Execution/Backtracking/EcmaPositionMatcher.cs
++++ b/Jint/Runtime/RegExp/GregsEx/Execution/Backtracking/EcmaPositionMatcher.cs
+@@ -532,7 +532,8 @@ internal sealed class EcmaPositionMatcher
+                 return a.Bmp is { } ab && (ab[b.Single >> 6] & (1UL << (b.Single & 63))) != 0;
+             }
+ 
+-            if (a.Bmp is { } x && b.Bmp is { } y && !ReferenceEquals(x, y))
++            // Two atoms with equal classes share one bitmap, which intersects itself like any other.
++            if (a.Bmp is { } x && b.Bmp is { } y)
+             {
+                 for (var w = 2; w < x.Length; w++)
+                 {
+@@ -541,11 +542,9 @@ internal sealed class EcmaPositionMatcher
+                         return true;
+                     }
+                 }
+-
+-                return false;
+             }
+ 
+-            return a.Bmp is not null && b.Bmp is not null && (a.Bmp[0] | a.Bmp[1]) != 0;
++            return false;
+         }
+ 
+         // The ordered items that can begin node, an Exit item standing for leaving it; the follow lists of the positions
 diff --git a/Jint/Runtime/RegExp/GregsEx/Flavors/EcmaScript/Parsing/EcmaCompiler.cs b/Jint/Runtime/RegExp/GregsEx/Flavors/EcmaScript/Parsing/EcmaCompiler.cs
-index 7c0ee7fb0..c31bda986 100644
+index 7c0ee7fb08..c31bda9864 100644
 --- a/Jint/Runtime/RegExp/GregsEx/Flavors/EcmaScript/Parsing/EcmaCompiler.cs
 +++ b/Jint/Runtime/RegExp/GregsEx/Flavors/EcmaScript/Parsing/EcmaCompiler.cs
 @@ -94,6 +94,7 @@ internal ref partial struct EcmaParser
@@ -241,7 +384,7 @@ index 7c0ee7fb0..c31bda986 100644
      {
          if (IgnoreCase)
 diff --git a/Jint/Runtime/RegExp/GregsEx/Flavors/EcmaScript/Unicode/EcmaUnicodeData.cs b/Jint/Runtime/RegExp/GregsEx/Flavors/EcmaScript/Unicode/EcmaUnicodeData.cs
-index e91b95c6e..b110ca830 100644
+index e91b95c6ef..b110ca8302 100644
 --- a/Jint/Runtime/RegExp/GregsEx/Flavors/EcmaScript/Unicode/EcmaUnicodeData.cs
 +++ b/Jint/Runtime/RegExp/GregsEx/Flavors/EcmaScript/Unicode/EcmaUnicodeData.cs
 @@ -27,16 +27,21 @@ internal sealed class EcmaUnicodeData : IEcmaUnicodeData
@@ -335,7 +478,7 @@ index e91b95c6e..b110ca830 100644
      public bool IsIdentifierStart(int codePoint) => codePoint is '$' or '_' ||
          Contains(GetIntervals(new(EcmaPropertyKind.Binary, "ID_Start")), codePoint);
 diff --git a/Jint/Runtime/RegExp/GregsEx/Polyfills/StringSearchValues.cs b/Jint/Runtime/RegExp/GregsEx/Polyfills/StringSearchValues.cs
-index 760a53297..6fe4ace17 100644
+index 760a532971..6fe4ace174 100644
 --- a/Jint/Runtime/RegExp/GregsEx/Polyfills/StringSearchValues.cs
 +++ b/Jint/Runtime/RegExp/GregsEx/Polyfills/StringSearchValues.cs
 @@ -2,10 +2,11 @@
@@ -353,7 +496,7 @@ index 760a53297..6fe4ace17 100644
  
  using System.Buffers;
 diff --git a/Jint/Runtime/RegExp/GregsEx/Public/EcmaScript/EcmaScriptProfile.cs b/Jint/Runtime/RegExp/GregsEx/Public/EcmaScript/EcmaScriptProfile.cs
-index f1c666413..6b234d4b0 100644
+index f1c666413c..6b234d4b0c 100644
 --- a/Jint/Runtime/RegExp/GregsEx/Public/EcmaScript/EcmaScriptProfile.cs
 +++ b/Jint/Runtime/RegExp/GregsEx/Public/EcmaScript/EcmaScriptProfile.cs
 @@ -25,11 +25,22 @@ internal enum EcmaScriptFlags
@@ -431,7 +574,7 @@ index f1c666413..6b234d4b0 100644
      /// <summary>Validates flags for the selected Unicode dataset; undefined versions are argument errors.</summary>
      public static bool TryParseFlags(ReadOnlySpan<char> flags, out EcmaScriptProfile? profile,
 diff --git a/Jint/Runtime/RegExp/GregsEx/Text/ValueStringBuilder.cs b/Jint/Runtime/RegExp/GregsEx/Text/ValueStringBuilder.cs
-index 121b2c804..f53bb5870 100644
+index 121b2c804e..f53bb58709 100644
 --- a/Jint/Runtime/RegExp/GregsEx/Text/ValueStringBuilder.cs
 +++ b/Jint/Runtime/RegExp/GregsEx/Text/ValueStringBuilder.cs
 @@ -202,7 +202,7 @@ internal struct ValueStringBuilder : IBufferWriter<char>, IDisposable
