@@ -175,6 +175,65 @@ public sealed class ModuleInsertionTests
         fixture.Page.Errors.Should().BeEmpty();
     }
 
+    // The import of the frame never ends, whoever started it, and the load of the page does not wait for it.
+    [TestCase("<script type=module src=/slow.js></script>")]
+    [TestCase("<script type=module>import '/slow.js'; heard.push('importer')</script>")]
+    [TestCase("<script>add('module', '/slow.js')</script>")]
+    [TestCase("<script>import(top.location.origin + '/slow.js').then(() => heard.push('imported'))</script>")]
+    public async Task APageLoadsWhenAFrameIsRemovedWhileItsModuleLoads(string module)
+    {
+        await using var fixture = await SlowModuleAsync(static options => options.SubresourceTimeout = Jint.Tests.TestBudgets.WedgeCeiling,
+            "<body>" + Add + """
+                <script>
+                    onload = () => heard.push('load');
+                    fetch('/asked').then(response => response.text()).then(() => {
+                        document.querySelector('iframe').remove();
+                        heard.push('removed');
+                    });
+                </script>
+                <iframe srcdoc="<body>
+                """ + Add + module + "\"></iframe>");
+        (await fixture.Page.WaitForAsync("heard.length === 2", Jint.Tests.TestBudgets.WedgeCeiling)).Should().BeTrue();
+
+        await ReleaseAsync(fixture);
+        (await fixture.Page.EvaluateAsync<string>("heard.sort().join()")).Should().Be("load,removed");
+        fixture.Page.Errors.Should().BeEmpty();
+    }
+
+    // With a loader of the host, the page and its frames share one module map, so the record that the page gets can come from
+    // a frame that is gone. Who imports decides, and not who was first.
+    [TestCase("frames[0].load('frame')", "load('page')", "module,frame 1,page 1")]
+    [TestCase("frames[0].load('frame'); load('page')", "", "module,page 1")]
+    public async Task APageImportsAModuleThatARemovedFrameImportedFirst(string before, string after, string heard)
+    {
+        const string Load = "<script>globalThis.heard = top.heard ??= []; globalThis.load = who => import('shared').then(shared => heard.push(`${who} ${shared.value}`));</script>";
+        await using var fixture = await LoopbackPage.CreateAsync(
+            static server => server.MapHtml("/", $"<body>{Load}<iframe srcdoc=\"{Load}\"></iframe>"),
+            configureBrowser: static options => options.ConfigureEngine(static engine => engine.UseModules(new HostModuleLoader())));
+        await fixture.Page.NavigateAsync(fixture.Url("/"));
+
+        if (after.Length != 0)
+        {
+            await fixture.Page.EvaluateAsync(before);
+            (await fixture.Page.WaitForAsync("heard.length === 2", Jint.Tests.TestBudgets.WedgeCeiling)).Should().BeTrue();
+            before = "";
+        }
+        await fixture.Page.EvaluateAsync($"{before}; document.querySelector('iframe').remove(); {after}");
+
+        (await fixture.Page.WaitForIdleAsync(Jint.Tests.TestBudgets.WedgeCeiling)).Should().BeTrue();
+        (await fixture.Page.EvaluateAsync<string>("heard.join()")).Should().Be(heard);
+        fixture.Page.Errors.Should().BeEmpty();
+    }
+
+    private sealed class HostModuleLoader : Jint.Runtime.Modules.ModuleLoader
+    {
+        public override Jint.Runtime.Modules.ResolvedSpecifier Resolve(string? referencingModuleLocation, Jint.Runtime.Modules.ModuleRequest moduleRequest)
+            => new(moduleRequest, moduleRequest.Specifier, Uri: null, Jint.Runtime.Modules.SpecifierType.Bare);
+
+        protected override string LoadModuleContents(Engine engine, Jint.Runtime.Modules.ResolvedSpecifier resolved)
+            => "heard.push('module'); export const value = 1;";
+    }
+
     /// <summary>
     /// Lets the server answer <c>/slow.js</c>, and returns when the page has read the answer, has fetched something else after
     /// it and has nothing left to run.
@@ -219,12 +278,17 @@ public sealed class ModuleInsertionTests
         </script>
         """;
 
-    /// <summary>A page with <c>add(type, src, text, async)</c>, and <c>/slow.js</c> that is held until <c>release()</c>.</summary>
+    /// <summary>
+    /// A page with <c>add(type, src, text, async)</c>, and <c>/slow.js</c> that is held until <c>release()</c>. The server answers
+    /// <c>/asked</c> when it has been asked for <c>/slow.js</c>.
+    /// </summary>
     private static async Task<LoopbackPage> SlowModuleAsync(Action<global::Jint.Browser.BrowserOptions>? configure = null, string markup = "<body>" + Add)
     {
         var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var asked = new ResponseHold();
         var fixture = await LoopbackPage.CreateAsync(server => server
             .MapHtml("/", markup)
+            .Map("/asked", _ => LoopbackResponse.Text("asked").HeldBy(asked, headers: true))
             .Map("/release", _ => { released.TrySetResult(); return LoopbackResponse.Html(""); })
             .Map("/second.js", static _ => LoopbackResponse.Script("heard.push('second')"))
             .Map("/slow.js", _ => new LoopbackResponse
@@ -232,6 +296,7 @@ public sealed class ModuleInsertionTests
                 Body = "heard.push('slow')",
                 WriteBodyAsync = async (stream, token) =>
                 {
+                    asked.Release();
                     await released.Task.WaitAsync(token);
                     await stream.WriteAsync("heard.push('slow')"u8.ToArray(), token);
                 },
