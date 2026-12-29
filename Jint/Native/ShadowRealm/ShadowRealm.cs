@@ -198,6 +198,7 @@ public sealed class ShadowRealm : ObjectInstance
         var evalContext = new ExecutionContext(null, lexEnv, varEnv, null, evalRealm, null, parserOptions: preparedScript.ParserOptions, strict: strictEval);
         _engine.EnterExecutionContext(in evalContext);
 
+        var outerAnnexBFunctions = _engine._annexBFunctionDeclarations;
         Completion result;
         try
         {
@@ -217,6 +218,7 @@ public sealed class ShadowRealm : ObjectInstance
         }
         finally
         {
+            _engine._annexBFunctionDeclarations = outerAnnexBFunctions;
             _engine.LeaveExecutionContext();
         }
 

@@ -863,16 +863,13 @@ public sealed partial class Engine : IDisposable
     internal readonly bool _hasMaxArraySize;
 
     /// <summary>
-    /// The block-level function declarations of the sloppy direct or indirect eval whose body is
-    /// currently running - the Annex B B.3.2 candidates its EvalDeclarationInstantiation considered.
-    /// Null outside an eval body and for a strict one. Set and restored by
-    /// <see cref="Jint.Native.Function.EvalFunction"/>; read by
-    /// <c>JintFunctionDeclarationStatement</c>, which has no other route back to the eval's static
-    /// analysis. Function code answers the same question from its own
-    /// <c>JintFunctionDefinition.State</c> instead, and script/global-eval code from the global
-    /// environment, so this covers only the eval-inside-a-function case.
+    /// The block-level functions of the running script or eval code which are copied to a variable when they are
+    /// evaluated. <see cref="GlobalDeclarationInstantiation"/> and <see cref="EvalDeclarationInstantiation"/> decide
+    /// that once, before the code runs, and <c>JintFunctionDeclarationStatement</c> only asks: what the code has done
+    /// to the variable in the meantime, such as deleting it, does not count. Whoever runs the code puts the previous
+    /// value back. Function code has the same set in its <c>JintFunctionDefinition.State</c>.
     /// </summary>
-    internal List<FunctionDeclaration>? _evalAnnexBFunctions;
+    internal HashSet<FunctionDeclaration>? _annexBFunctionDeclarations;
 
     /// <summary>
     /// The realm <c>InitializeHostDefinedRealm</c> created for this engine, as opposed to
@@ -1201,6 +1198,7 @@ public sealed partial class Engine : IDisposable
         // not clear the whole stack (which desynced the outer run's balanced pops and truncated its
         // subsequently captured stack traces).
         var callStackDepthOnEntry = CallStack.Count;
+        var outerAnnexBFunctions = _annexBFunctionDeclarations;
         try
         {
             var script = scriptRecord.EcmaScriptCode;
@@ -1246,6 +1244,7 @@ public sealed partial class Engine : IDisposable
         }
         finally
         {
+            _annexBFunctionDeclarations = outerAnnexBFunctions;
             LeaveExecutionContext();
         }
     }
@@ -2472,6 +2471,9 @@ public sealed partial class Engine : IDisposable
         // byte-identical to the uncached path.
         var reEvaluation = MarkScriptEvaluated(script);
 
+        var annexBFunctions = _isStrict || script.Strict ? null : hoistingScope._annexBFunctionDeclarations;
+        _annexBFunctionDeclarations = null;
+
         if (functionDeclarations != null)
         {
             for (var i = functionDeclarations.Count - 1; i >= 0; i--)
@@ -2553,27 +2555,77 @@ public sealed partial class Engine : IDisposable
 
         env.CreateGlobalVarBindings(declaredVarNames, canBeDeleted: false);
 
-        // B.3.2: Block-level function declarations in sloppy mode get var bindings at global scope
-        if (!_isStrict && !script.Strict)
+        if (annexBFunctions is not null)
         {
-            var annexBFunctions = hoistingScope._annexBFunctionDeclarations;
-            if (annexBFunctions != null)
-            {
-                for (var i = 0; i < annexBFunctions.Count; i++)
-                {
-                    var f = annexBFunctions[i];
-                    var fn = (Key) f.Id!.Name;
-                    if (!env.HasLexicalDeclaration(fn)
-                        && env.CanDeclareGlobalFunction(fn)
-                        && !declaredFunctionNames.Contains(fn))
-                    {
-                        env.CreateGlobalVarBinding(fn, canBeDeleted: false);
-                    }
-                }
-            }
+            InstantiateBlockLevelFunctions(annexBFunctions, env, lexEnv: env, canBeDeleted: false);
         }
 
         return reEvaluation;
+    }
+
+    /// <summary>
+    /// The step for block-level functions which
+    /// <see href="https://tc39.es/ecma262/#sec-globaldeclarationinstantiation">GlobalDeclarationInstantiation</see> and
+    /// <see href="https://tc39.es/ecma262/#sec-evaldeclarationinstantiation">EvalDeclarationInstantiation</see> share:
+    /// declares a variable for each function of <paramref name="candidates"/> that may have one, and remembers in
+    /// <see cref="_annexBFunctionDeclarations"/> which ones have. The candidates are those for which a variable
+    /// statement in the place of the function would be no early error.
+    /// </summary>
+    private void InstantiateBlockLevelFunctions(
+        List<FunctionDeclaration> candidates,
+        Environment varEnv,
+        Environment lexEnv,
+        bool canBeDeleted)
+    {
+        HashSet<FunctionDeclaration>? copied = null;
+        for (var i = 0; i < candidates.Count; i++)
+        {
+            var declaration = candidates[i];
+            Key name = declaration.Id!.Name;
+            if (IsBoundInsideVariableScope(name, lexEnv, varEnv))
+            {
+                continue;
+            }
+
+            // Each of the two leaves a variable alone that exists already, also one which the steps before declared.
+            if (varEnv is GlobalEnvironment globalEnv)
+            {
+                if (globalEnv.HasLexicalDeclaration(name) || !globalEnv.CanDeclareGlobalVar(name))
+                {
+                    continue;
+                }
+
+                globalEnv.CreateGlobalVarBinding(name, canBeDeleted);
+            }
+            else if (!varEnv.HasBinding(name))
+            {
+                varEnv.CreateMutableBinding(name, canBeDeleted);
+                varEnv.InitializeBinding(name, JsValue.Undefined, DisposeHint.Normal);
+            }
+
+            copied ??= [];
+            copied.Add(declaration);
+        }
+
+        _annexBFunctionDeclarations = copied;
+    }
+
+    /// <summary>
+    /// The <c>bindingExists</c> walk of <see href="https://tc39.es/ecma262/#sec-evaldeclarationinstantiation"/>: whether
+    /// a scope between eval code and the variables it declares has the name. A <c>with</c> object does not count, nor
+    /// does the scope of a <c>catch</c> clause.
+    /// </summary>
+    private static bool IsBoundInsideVariableScope(Key name, Environment lexEnv, Environment varEnv)
+    {
+        for (var env = lexEnv; env is not null && !ReferenceEquals(env, varEnv); env = env._outerEnv)
+        {
+            if (env is not (ObjectEnvironment or DeclarativeEnvironment { _catchEnvironment: true }) && env.HasBinding(name))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -2898,11 +2950,22 @@ public sealed partial class Engine : IDisposable
             callerVariables._hasInjectedBindings = true;
         }
 
-        if (!strict && hoistingScope._variablesDeclarations != null)
+        var functionDeclarations = hoistingScope._functionDeclarations;
+        if (!strict && (hoistingScope._variablesDeclarations != null || functionDeclarations != null))
         {
             void ThrowDuplicateBindingError(Key name) => Throw.SyntaxError(realm, $"Identifier '{name}' has already been declared");
 
             var varNames = script.GetVarNames(hoistingScope);
+            if (functionDeclarations != null)
+            {
+                // The VarDeclaredNames of the specification have the functions as well. The scope shares its list.
+                varNames = new List<Key>(varNames);
+                foreach (var declaration in functionDeclarations)
+                {
+                    varNames.Add(declaration.Id!.Name);
+                }
+            }
+
             if (varEnvRec is GlobalEnvironment globalEnvironmentRecord)
             {
                 for (var i = 0; i < varNames.Count; i++)
@@ -2981,7 +3044,6 @@ public sealed partial class Engine : IDisposable
 
         script.AllPrivateIdentifiersValid(realm, privateIdentifiers);
 
-        var functionDeclarations = hoistingScope._functionDeclarations;
         LinkedList<JintFunctionDefinition>? functionsToInitialize = null;
         HashSet<Key>? declaredFunctionNames = null;
 
@@ -3094,39 +3156,10 @@ public sealed partial class Engine : IDisposable
             }
         }
 
-        // B.3.3: Block-level function declarations in sloppy eval get var bindings
-        if (!strict)
+        _annexBFunctionDeclarations = null;
+        if (!strict && hoistingScope._annexBFunctionDeclarations is { } annexBFunctions)
         {
-            var annexBFunctions = hoistingScope._annexBFunctionDeclarations;
-            if (annexBFunctions != null)
-            {
-                for (var i = 0; i < annexBFunctions.Count; i++)
-                {
-                    var f = annexBFunctions[i];
-                    Key fn = f.Id!.Name;
-                    if (declaredFunctionNames is null || !declaredFunctionNames.Contains(fn))
-                    {
-                        if (varEnvRec is GlobalEnvironment ger)
-                        {
-                            if (!ger.HasLexicalDeclaration(fn) && ger.CanDeclareGlobalFunction(fn))
-                            {
-                                // B.3.3.3: CreateGlobalVarBinding only creates if binding doesn't exist,
-                                // preserving existing property attributes and value.
-                                ger.CreateGlobalVarBinding(fn, canBeDeleted: true);
-                            }
-                        }
-                        else
-                        {
-                            var bindingExists = varEnvRec.HasBinding(fn);
-                            if (!bindingExists)
-                            {
-                                varEnvRec.CreateMutableBinding(fn, canBeDeleted: true);
-                                varEnvRec.InitializeBinding(fn, JsValue.Undefined, DisposeHint.Normal);
-                            }
-                        }
-                    }
-                }
-            }
+            InstantiateBlockLevelFunctions(annexBFunctions, varEnvRec, lexEnv, canBeDeleted: true);
         }
     }
 
