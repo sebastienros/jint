@@ -1,3 +1,4 @@
+using Jint.Runtime.Interpreter;
 using Jint.Runtime.Modules;
 
 namespace Jint;
@@ -260,14 +261,14 @@ internal sealed class HoistingScope
         // any other function declaration) while VarScopedDeclarations does not (so inside a Block it is
         // scoped to that Block).
         // The nesting is passed by reference, as is VisitCore's: a statement nested in another takes a frame of each.
-        private void Visit(Node node, Node? parent, in SyntaxNesting.Unprobed entered, HashSet<string>? enclosingLexicalNames = null, Node? labelHost = null, Node? labelHostParent = null)
+        private void Visit(Node node, Node? parent, in SyntaxNesting.Unprobed entered, LexicalScope? enclosingScope = null, Node? labelHost = null, Node? labelHostParent = null)
         {
             var nesting = entered;
             EnterLevel(in nesting);
 
             // An `else if` is the `else`'s tail position, so a chain of them is walked in this loop rather than one
             // frame deeper per arm. Its arms share the scope the chain sits in: an `if` declares nothing of its own.
-            while (VisitCore(node, parent, in nesting, enclosingLexicalNames, labelHost, labelHostParent) is { } elseIf)
+            while (VisitCore(node, parent, in nesting, enclosingScope, labelHost, labelHostParent) is { } elseIf)
             {
                 parent = node;
                 node = elseIf;
@@ -347,57 +348,11 @@ internal sealed class HoistingScope
         }
 
         /// <returns>The <c>else if</c> of an <c>if</c>, which the caller walks next in place of a recursion.</returns>
-        private Node? VisitCore(Node node, Node? parent, in SyntaxNesting.Unprobed nesting, HashSet<string>? enclosingLexicalNames, Node? labelHost = null, Node? labelHostParent = null)
+        private Node? VisitCore(Node node, Node? parent, in SyntaxNesting.Unprobed nesting, LexicalScope? enclosingScope, Node? labelHost = null, Node? labelHostParent = null)
         {
             Node? elseIf = null;
-            // Collect lexical names from this scope level for AnnexB conflict checking.
-            // These are let/const/class declarations in non-root scopes (blocks, for headers, etc.)
-            // that would prevent a var hoisting from the function declaration's position.
-            HashSet<string>? currentScopeLexicalNames = null;
-            if (parent is not null)
-            {
-                foreach (var child in node.ChildNodes)
-                {
-                    if (child is VariableDeclaration { Kind: not VariableDeclarationKind.Var } lexDecl)
-                    {
-                        CollectBoundNames(lexDecl, ref currentScopeLexicalNames, enclosingLexicalNames);
-                    }
-                    else if (child is ClassDeclaration classDecl && classDecl.Id is not null)
-                    {
-                        EnsureSet(ref currentScopeLexicalNames, enclosingLexicalNames);
-                        currentScopeLexicalNames!.Add(classDecl.Id.Name);
-                    }
-                }
-
-                // For for/for-in/for-of statements, also collect lexical names from the header
-                if (node is ForStatement { Init: VariableDeclaration { Kind: not VariableDeclarationKind.Var } forInit })
-                {
-                    CollectBoundNames(forInit, ref currentScopeLexicalNames, enclosingLexicalNames);
-                }
-                else if (node is ForInStatement { Left: VariableDeclaration { Kind: not VariableDeclarationKind.Var } forInLeft })
-                {
-                    CollectBoundNames(forInLeft, ref currentScopeLexicalNames, enclosingLexicalNames);
-                }
-                else if (node is ForOfStatement { Left: VariableDeclaration { Kind: not VariableDeclarationKind.Var } forOfLeft })
-                {
-                    CollectBoundNames(forOfLeft, ref currentScopeLexicalNames, enclosingLexicalNames);
-                }
-                else if (node is CatchClause catchClause && catchClause.Param is not null and not Identifier)
-                {
-                    // Per B.3.5: Only destructured catch parameters (not simple BindingIdentifier)
-                    // prevent AnnexB var hoisting of the same name.
-                    // Simple catch(e) allows AnnexB hoisting; catch({e}) or catch([e]) blocks it.
-                    var boundNames = new List<Key>();
-                    catchClause.Param.GetBoundNames(boundNames);
-                    foreach (var bn in boundNames)
-                    {
-                        currentScopeLexicalNames ??= enclosingLexicalNames != null ? new HashSet<string>(enclosingLexicalNames, StringComparer.Ordinal) : new HashSet<string>(StringComparer.Ordinal);
-                        currentScopeLexicalNames.Add(bn.Name);
-                    }
-                }
-            }
-
-            var effectiveLexicalNames = currentScopeLexicalNames ?? enclosingLexicalNames;
+            // What the root declares is left out: the instantiation of the code asks for those names itself.
+            var scope = parent is null ? null : LexicalScope.Enter(node, enclosingScope);
 
             // https://tc39.es/ecma262/#sec-module-semantics-static-semantics-lexicallyscopeddeclarations
             // Only a direct child of the module, or an export wrapping one, is a module item; a top-level block or `for` head is not.
@@ -462,35 +417,18 @@ internal sealed class HoistingScope
                     else
                     {
                         // B.3.2/B.3.3: Collect block-level function declarations for AnnexB hoisting
-                        // Only regular function declarations get AnnexB treatment (not generators, async, or async generators)
-                        // But skip if there's a conflicting lexical name in any enclosing scope
+                        // Only regular function declarations get AnnexB treatment (not generators, async, or async generators),
+                        // and only where a VariableStatement in their place would be no early error: not when a scope around
+                        // their block declares the name. The block itself does not count: nothing else that it declares can
+                        // have the name, except a second function. By the wording of B.3.2 neither of two such functions would
+                        // be copied, because a VariableStatement in place of either is an early error beside the other. The
+                        // engines copy both, and so does this. A function that is the body of an `if` is in a block of its own.
                         var funcDecl = (FunctionDeclaration) childNode;
-                        if (!funcDecl.Generator && !funcDecl.Async)
+                        var aroundBlock = host.Type == NodeType.IfStatement ? scope : scope!.Outer;
+                        if (!funcDecl.Generator && !funcDecl.Async && aroundBlock?.Declares(funcDecl.Id!.Name) != true)
                         {
-                            var fnName = funcDecl.Id!.Name;
-                            if (effectiveLexicalNames?.Contains(fnName) != true)
-                            {
-                                _annexBFunctions ??= [];
-                                _annexBFunctions.Add(funcDecl);
-
-                                // Track this function name as a lexical binding so inner scopes
-                                // can't AnnexB-hoist a same-named function (replacing with var
-                                // would conflict with this block-level lexical binding).
-                                // Skip for IfStatement branches - sibling branches (consequent/alternate)
-                                // are not nested scopes and should not block each other.
-                                if (node.Type is not NodeType.IfStatement)
-                                {
-                                    if (effectiveLexicalNames is null)
-                                    {
-                                        effectiveLexicalNames = new HashSet<string>(StringComparer.Ordinal);
-                                    }
-                                    else if (ReferenceEquals(effectiveLexicalNames, enclosingLexicalNames))
-                                    {
-                                        effectiveLexicalNames = new HashSet<string>(enclosingLexicalNames, StringComparer.Ordinal);
-                                    }
-                                    effectiveLexicalNames.Add(fnName);
-                                }
-                            }
+                            _annexBFunctions ??= [];
+                            _annexBFunctions.Add(funcDecl);
                         }
                     }
                 }
@@ -542,32 +480,138 @@ internal sealed class HoistingScope
                 // above can see through it (labels nest, so an already-set host wins).
                 if (childType == NodeType.LabeledStatement)
                 {
-                    Visit(childNode, node, in childNesting, effectiveLexicalNames, labelHost ?? node, labelHost is not null ? labelHostParent : parent);
+                    Visit(childNode, node, in childNesting, scope, labelHost ?? node, labelHost is not null ? labelHostParent : parent);
                 }
                 else
                 {
-                    Visit(childNode, node, in childNesting, effectiveLexicalNames);
+                    Visit(childNode, node, in childNesting, scope);
                 }
             }
 
             return elseIf;
         }
+    }
 
-        private static void EnsureSet(ref HashSet<string>? set, HashSet<string>? source)
+    /// <summary>
+    /// A scope inside the walked code that declares names lexically: a block, the block of a <c>switch</c>, the head of
+    /// a loop, or a <c>catch</c> parameter that is a pattern. The names are collected when the first function in a block
+    /// asks for them, since most code has none.
+    /// </summary>
+    private sealed class LexicalScope
+    {
+        private readonly Node _node;
+        private HashSet<Key>? _names;
+
+        private LexicalScope(Node node, LexicalScope? outer)
         {
-            set ??= source != null ? new HashSet<string>(source, StringComparer.Ordinal) : new HashSet<string>(StringComparer.Ordinal);
+            _node = node;
+            Outer = outer;
         }
 
-        private static void CollectBoundNames(VariableDeclaration decl, ref HashSet<string>? set, HashSet<string>? source)
+        internal LexicalScope? Outer { get; }
+
+        /// <summary>
+        /// The scope that the children of <paramref name="node"/> are in: <paramref name="outer"/>, unless the node opens
+        /// one that declares something. A block with a function of its own always does.
+        /// </summary>
+        internal static LexicalScope? Enter(Node node, LexicalScope? outer)
         {
-            ref readonly var decls = ref decl.Declarations;
-            foreach (var d in decls)
+            var declares = node.Type switch
             {
-                if (d.Id is Identifier id)
+                NodeType.BlockStatement => DeclaresAny(in ((BlockStatement) node).Body),
+                NodeType.SwitchStatement => DeclaresAny((SwitchStatement) node),
+                NodeType.ForStatement or NodeType.ForInStatement or NodeType.ForOfStatement
+                    => HeadOf(node) is VariableDeclaration { Kind: not VariableDeclarationKind.Var },
+                // B.3.4: a parameter that is a single name does not stand in the way of a variable of that name.
+                NodeType.CatchClause => HeadOf(node) is not (null or Identifier),
+                _ => false,
+            };
+
+            return declares ? new LexicalScope(node, outer) : outer;
+        }
+
+        /// <summary>Whether this scope or one around it declares <paramref name="name"/>.</summary>
+        internal bool Declares(Key name)
+        {
+            for (var scope = this; scope is not null; scope = scope.Outer)
+            {
+                if ((scope._names ??= scope.CollectNames()).Contains(name))
                 {
-                    EnsureSet(ref set, source);
-                    set!.Add(id.Name);
+                    return true;
                 }
+            }
+
+            return false;
+        }
+
+        private static Node? HeadOf(Node node) => node switch
+        {
+            ForStatement statement => statement.Init,
+            ForInStatement statement => statement.Left,
+            ForOfStatement statement => statement.Left,
+            CatchClause clause => clause.Param,
+            _ => null,
+        };
+
+        private static bool DeclaresAny(SwitchStatement statement)
+        {
+            foreach (var switchCase in statement.Cases.AsSpan())
+            {
+                if (DeclaresAny(in switchCase.Consequent))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static bool DeclaresAny(ref readonly NodeList<Statement> statements)
+        {
+            foreach (var statement in statements.AsSpan())
+            {
+                // The body of a labelled statement may be a function.
+                if (statement.Type is NodeType.FunctionDeclaration or NodeType.ClassDeclaration or NodeType.LabeledStatement
+                    || statement is VariableDeclaration { Kind: not VariableDeclarationKind.Var })
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private HashSet<Key> CollectNames()
+        {
+            var names = new HashSet<Key>();
+            switch (_node)
+            {
+                case BlockStatement block:
+                    AddNames(names, DeclarationCacheBuilder.Build(block));
+                    break;
+                case SwitchStatement statement:
+                    // All clauses share one scope.
+                    foreach (var switchCase in statement.Cases.AsSpan())
+                    {
+                        AddNames(names, DeclarationCacheBuilder.Build(switchCase));
+                    }
+
+                    break;
+                default:
+                    var boundNames = new List<Key>();
+                    HeadOf(_node).GetBoundNames(boundNames);
+                    names.UnionWith(boundNames);
+                    break;
+            }
+
+            return names;
+        }
+
+        private static void AddNames(HashSet<Key> names, DeclarationCache cache)
+        {
+            foreach (var declaration in cache.Declarations)
+            {
+                names.UnionWith(declaration.BoundNames);
             }
         }
     }
