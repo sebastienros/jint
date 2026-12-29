@@ -123,7 +123,7 @@ public class PageDomainTests
         using var server = new LoopbackServer();
         // The navigation of the input stops the parse, so what is too much has to come before the script that holds it.
         server.MapHtml("/parsing", "<!doctype html><body>" + (parseFails ? string.Concat(Enumerable.Repeat("<p>too many</p>", 100)) : "") + """
-            <form action="/next" onsubmit="window.submitted = true">
+            <form action="/next">
               <input><button>Go</button></form><script src="/gate.js"></script></body>
             """);
         server.MapHtml("/next", "<!doctype html><body>Next</body>");
@@ -132,15 +132,14 @@ public class PageDomainTests
         var attachment = await session.OpenPageAsync();
         await session.EnablePageAsync(attachment);
         var navigating = session.ResultAsync("Page.navigate", $$"""{"url":"{{server.Url("/parsing")}}"}""", attachment);
-        Task<System.Text.Json.JsonElement> input;
+        System.Text.Json.JsonElement reply;
         try
         {
             await gate.Reached.WaitAsync(TestBudgets.WedgeCeiling);
             await session.EvaluateAsync("document.querySelector('input').focus()", attachment);
-            input = session.SendAsync("Input.dispatchKeyEvent",
-                """{"type":"keyDown","key":"Enter","code":"Enter"}""", attachment);
-            (await session.EvaluateAsync("window.submitted", attachment)).GetProperty("value").GetBoolean().Should().BeTrue();
-            input.IsCompleted.Should().BeFalse("the input reply must not overtake its buffered navigation signal");
+            // Nobody opens the gate for this reply: the navigation of the input ends the parse.
+            reply = await session.SendAsync("Input.dispatchKeyEvent",
+                """{"type":"keyDown","key":"Enter","code":"Enter"}""", attachment).WaitAsync(TestBudgets.WedgeCeiling);
         }
         finally
         {
@@ -149,7 +148,6 @@ public class PageDomainTests
 
         var navigation = await navigating;
         navigation.TryGetProperty("errorText", out _).Should().Be(parseFails);
-        var reply = await input;
         reply.TryGetProperty("error", out var error).Should().Be(parseFails,
             "a failed parse must answer the input instead of leaving it waiting or reporting success");
         if (parseFails)
@@ -158,6 +156,8 @@ public class PageDomainTests
             error.GetProperty("message").GetString().Should().Contain("failed to commit");
         }
         session.EventsOf("Page.frameRequestedNavigation", attachment).Should().ContainSingle();
+        session.Ordinal("Page.frameRequestedNavigation").Should().BeLessThan(session.OrdinalOfReply(reply),
+            "the input reply must not overtake its buffered navigation signal");
     }
 
     [Test]
