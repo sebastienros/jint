@@ -2365,16 +2365,14 @@ public sealed partial class Engine : IDisposable
         // handling in Invoke, or the base global context itself). The base context pushed at
         // realm init is never popped, so a top context is always present.
         var previousStrict = strict && ReplaceTopStrict(true);
-        ScriptPreparationException? tooDeep;
+        Exception? leaving = null;
         try
         {
             return callback(source, state);
         }
-        catch (ScriptPreparationException exception) when (SyntaxNesting.IsTooDeep(exception))
+        catch (Exception exception) when (ThrowCompletion.ChangesForHost(exception) && ExceptionFilter.Keep(exception, ref leaving))
         {
-            // Leaving the entry, a tree too deep for the stack is the host's failure, not a RangeError for a script
-            // that called the host: see SyntaxNesting. Thrown below, once this block has given the stack back.
-            tooDeep = exception;
+            // The filter has kept it. It is thrown below, once this block has given the stack back.
         }
         finally
         {
@@ -2390,7 +2388,7 @@ public sealed partial class Engine : IDisposable
             _agent.ClearKeptObjects();
         }
 
-        throw SyntaxNesting.RethrowForHost(tooDeep);
+        throw ThrowCompletion.ForHost(leaving, this);
     }
 
     /// <summary>
