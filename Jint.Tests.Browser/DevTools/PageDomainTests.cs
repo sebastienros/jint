@@ -276,6 +276,79 @@ public class PageDomainTests
         result.GetProperty("frameId").GetString().Should().NotBeNullOrEmpty("a failed navigation still names the frame it was aimed at");
     }
 
+    /// <summary>A client that clicked waits for the end of the load, also when the click gives no document.</summary>
+    [TestCase("204")]
+    [TestCase("refused connection")]
+    [TestCase("beforeunload")]
+    public async Task ANavigationWithoutADocumentStopsLoading(string end)
+    {
+        using var server = new LoopbackServer();
+        using var gone = new LoopbackServer();
+        gone.Dispose();
+        server.MapHtml("/", $$"""
+            <!doctype html><a id=link href="{{(end == "refused connection" ? gone.Url("/") : "/204")}}">link</a>
+            """);
+        server.Map("/204", static _ => new LoopbackResponse { Status = 204, Reason = "No Content" });
+        await using var session = await PageSession.CreateAsync(new BrowserContextOptions { UrlFilter = static _ => true });
+        var page = await session.NewPageAsync();
+        var attachment = await session.AttachAsync(await session.TargetForAsync(page));
+        await session.EnablePageAsync(attachment);
+        await session.ResultAsync("Page.navigate", $$"""{"url":"{{server.Url("/")}}"}""", attachment);
+        await session.EventAsync("Page.frameStoppedLoading", sessionId: attachment);
+
+        if (end == "beforeunload")
+        {
+            await session.EvaluateAsync("void (onbeforeunload = e => e.preventDefault())", attachment);
+            var navigate = async () => await page.NavigateAsync(server.Url("/other"), new NavigationOptions { AllowCancel = true });
+            await navigate.Should().ThrowAsync<NavigationFailedException>();
+        }
+        else
+        {
+            await session.EvaluateAsync("document.getElementById('link').click()", attachment);
+        }
+
+        await session.EventAsync("Page.frameStoppedLoading", index: 1, sessionId: attachment);
+        session.EventsOf("Page.frameStartedLoading", attachment).Should().HaveCount(2);
+        session.EventsOf("Page.frameStoppedLoading", attachment).Should().HaveCount(2);
+        session.EventsOf("Page.frameNavigated", attachment).Should().ContainSingle();
+        var loaderId = (await session.EventAsync("Page.frameStartedNavigating", index: 1, sessionId: attachment)).GetProperty("loaderId").GetString();
+        session.EventsOf("Page.lifecycleEvent", attachment)
+            .Should().NotContain(e => e.GetProperty("params").GetProperty("loaderId").GetString() == loaderId);
+    }
+
+    [TestCase("location = '/next'")]
+    [TestCase("history.pushState(null, '', '/moved')")]
+    public async Task AnAbandonedNavigationStopsLoadingUnlessALaterOneLoads(string script)
+    {
+        var hold = new ResponseHold();
+        using var server = new LoopbackServer();
+        server.MapHtml("/", "start");
+        server.MapHtml("/next", "next");
+        server.Map("/held", _ => LoopbackResponse.Html("held").HeldBy(hold, headers: true));
+        await using var session = await PageSession.CreateAsync(Options(server));
+        var attachment = await session.OpenPageAsync();
+        await session.EnablePageAsync(attachment);
+        await session.ResultAsync("Page.navigate", $$"""{"url":"{{server.Url("/")}}"}""", attachment);
+
+        try
+        {
+            // The Navigation API aborts the older navigation, once the page has used it.
+            await session.EvaluateAsync("void navigation; location = '/held'", attachment);
+            await hold.Reached.WaitAsync(TestBudgets.WedgeCeiling);
+            await session.EvaluateAsync(script, attachment);
+            await session.EventAsync("Page.frameStoppedLoading", index: 1, sessionId: attachment);
+        }
+        finally
+        {
+            hold.Release();
+        }
+
+        var loads = script.StartsWith("location", StringComparison.Ordinal);
+        session.EventsOf("Page.frameStartedLoading", attachment).Should().HaveCount(loads ? 3 : 2);
+        session.EventsOf("Page.frameNavigated", attachment).Should().HaveCount(loads ? 2 : 1);
+        session.EventsOf("Page.frameStoppedLoading", attachment).Should().HaveCount(2);
+    }
+
     [Test]
     public async Task AScriptToEvaluateOnNewDocumentRunsBeforeTheDocumentsOwn()
     {
