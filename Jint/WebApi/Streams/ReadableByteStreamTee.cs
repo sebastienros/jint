@@ -219,7 +219,13 @@ internal sealed class ReadableByteStreamTee : StreamTee
             }, EventLoopJobKind.Task);
         }
 
+        /// <remarks>
+        /// The branches of a very deep tee close one job later, as in <see cref="ReadableStreamTee"/>.
+        /// </remarks>
         internal override void CloseSteps()
+            => StreamPromises.PerformOrQueue(_tee._engine, this, static x => x.CloseBranches());
+
+        private void CloseBranches()
         {
             _tee._reading = false;
 
@@ -310,7 +316,13 @@ internal sealed class ReadableByteStreamTee : StreamTee
             }, EventLoopJobKind.Task);
         }
 
+        /// <remarks>
+        /// The branches of a very deep tee close one job later, as in <see cref="ReadableStreamTee"/>.
+        /// </remarks>
         internal override void CloseSteps(JsValue chunk)
+            => StreamPromises.PerformOrQueue(_tee._engine, (request: this, chunk), static x => x.request.CloseBranches(x.chunk));
+
+        private void CloseBranches(JsValue chunk)
         {
             _tee._reading = false;
 

@@ -41,7 +41,8 @@ Readable, writable, and transform streams are transferable through structured cl
 Both engines must be pumped for a transferred stream to move data. When one of them is disposed or its global
 snapshot is restored, the stream in the other engine fails with a `TypeError` once the chunks that have arrived are
 read. A `read()` or a `write()` that waits is told of it also when nothing else refers to the stream. A wait for
-`closed` alone does not keep a stream alive, so keep the stream or its reader for as long as you wait.
+`closed` alone does not keep a stream alive, and neither does a `pipeTo()` into a transferred stream while its source has
+nothing more to give. So keep the stream, its reader or its writer for as long as you wait.
 
 Text transform streams require both `Encoding` and `Streams`. Compression transform streams require both
 `Compression` and `Streams`; naming only one half installs neither interface.
