@@ -20,11 +20,11 @@ internal sealed class PropertyAccessor : CompilableMemberAccessor
 
     protected override object? ReflectionGetValue(Engine engine, object target)
     {
-        return HostException.Invoke(engine, _propertyInfo.GetMethod!, target, []);
+        return HostException.GetValue(engine, _propertyInfo, target);
     }
 
     protected override void ReflectionSetValue(Engine engine, object target, object? value)
     {
-        HostException.Invoke(engine, _propertyInfo.SetMethod!, target, [value]);
+        HostException.SetValue(engine, _propertyInfo, target, value);
     }
 }

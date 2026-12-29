@@ -233,11 +233,8 @@ public class HostNativeRecursionGuardTests
     /// </summary>
     public static TheoryData<string, string, string, string> IteratorChains => new()
     {
-#if !NETFRAMEWORK
-        // The .NET Framework makes a tail call of these two, so that the chain needs no stack.
         { "Iterator.from", "i = { next() { } }", "i = Iterator.from(i); Object.setPrototypeOf(i, { next: i.next })", "i.next()" },
         { "Iterator.from, return", "i = { next() { } }", "i = Iterator.from(i); Object.setPrototypeOf(i, { next: i.next, return: i.return })", "i.return()" },
-#endif
         { "AsyncIterator.from", "i = { next() { } }", "i = AsyncIterator.from(i); Object.setPrototypeOf(i, { next: i.next })", "i.next()" },
         { "AsyncIterator.from, return", "i = { next() { } }", "i = AsyncIterator.from(i); Object.setPrototypeOf(i, { next: i.next, return: i.return })", "i.return()" },
         { "yield*", "i = [1].values()", "i = (function* (x) { yield* x; })(i)", "i.next()" },
@@ -253,18 +250,27 @@ public class HostNativeRecursionGuardTests
     [MemberData(nameof(IteratorChains))]
     public void AChainOfIteratorsRaisesACatchableErrorAndTheEngineRecovers(string route, string start, string link, string operation)
     {
-        _ = route;
         DedicatedThread.Run(() =>
         {
             using var engine = Guarded();
             engine.Execute($$"""
-                var i, outcome = 'none';
+                var i, outcome = 'pending';
                 const failed = error => { outcome = error.name + ':' + error.message; };
                 {{start}};
                 for (let k = 0; k < 10000; k++) { {{link}}; }
-                try { Promise.resolve({{operation}}).then(undefined, failed); } catch (error) { failed(error); }
+                try { Promise.resolve({{operation}}).then(() => { outcome = 'none'; }, failed); } catch (error) { failed(error); }
                 """);
-            engine.Evaluate("outcome").AsString().Should().Be("RangeError:Maximum call stack size exceeded");
+            var outcome = engine.Evaluate("outcome").AsString();
+            // Iterator.from forwards to the next link with a tail call where the JIT makes one, as the .NET Framework and
+            // Linux x64 do, so that chain needs no stack and ends.
+            if (route.StartsWith("Iterator.from", StringComparison.Ordinal))
+            {
+                outcome.Should().BeOneOf("none", "RangeError:Maximum call stack size exceeded");
+            }
+            else
+            {
+                outcome.Should().Be("RangeError:Maximum call stack size exceeded");
+            }
 
             engine.Evaluate("[...[1, 2].values().map(x => 2 * x)].join()").AsString().Should().Be("2,4");
         }, maxStackSize: 1024 * 1024);

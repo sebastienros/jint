@@ -411,43 +411,40 @@ public class DefaultTypeConverter : ITypeConverter
             var constructorParameters = Array.Empty<object>();
 
             // reference types - return null if no valid constructor is found
-            ConstructorInfo? constructor = null;
             if (!type.IsValueType)
             {
-                foreach (var candidate in constructors)
+                var found = false;
+                foreach (var constructor in constructors)
                 {
-                    if (candidate.GetParameters().Length == 0 && candidate.IsPublic)
+                    if (constructor.GetParameters().Length == 0 && constructor.IsPublic)
                     {
-                        constructor = candidate;
+                        found = true;
                         break;
                     }
                 }
 
-                if (constructor is null)
+                if (!found)
                 {
-                    foreach (var candidate in constructors)
+                    foreach (var constructor in constructors)
                     {
-                        var parameterInfos = candidate.GetParameters();
-                        if (Array.TrueForAll(parameterInfos, static p => p.IsOptional) && candidate.IsPublic)
+                        var parameterInfos = constructor.GetParameters();
+                        if (Array.TrueForAll(parameterInfos, static p => p.IsOptional) && constructor.IsPublic)
                         {
                             constructorParameters = new object[parameterInfos.Length];
-                            constructor = candidate;
+                            found = true;
                             break;
                         }
                     }
                 }
 
-                if (constructor is null)
+                if (!found)
                 {
                     problemMessage = $"No valid constructors found for type {type}";
                     return false;
                 }
             }
 
-            // a value type that gets here has no constructor, so no code of the host runs for it
-            var obj = constructor is null
-                ? Activator.CreateInstance(type)!
-                : HostException.InvokeEntryMember(constructor, target: null, constructorParameters)!;
+            var obj = HostException.CreateInstance(type, constructorParameters)!;
 
             // Check if the target type is also a string-keyed dictionary (e.g. Dictionary<string, object>).
             // In that case, populate the dictionary entries from the source rather than mapping to target members.
@@ -465,7 +462,7 @@ public class DefaultTypeConverter : ITypeConverter
                     }
                 }
 
-                var keys = (IEnumerable<string>) HostException.InvokeEntryMember(typeDescriptor.KeysAccessor.GetMethod!, value)!;
+                var keys = (IEnumerable<string>) HostException.GetValue(engine: null, typeDescriptor.KeysAccessor, value)!;
                 foreach (var key in keys)
                 {
                     if (typeDescriptor.TryGetDictionaryValue(value, key, out var sourceVal))
@@ -519,7 +516,7 @@ public class DefaultTypeConverter : ITypeConverter
         // ChangeType itself.
         if (!propagateException && InteropHelper.ChangeTypeMustFail(value, type, formatProvider))
         {
-            if (TryCastWithOperators(_engine, value, type, valueType, out var cast))
+            if (TryCastWithOperators(value, type, valueType, out var cast))
             {
                 converted = cast;
                 return true;
@@ -541,7 +538,7 @@ public class DefaultTypeConverter : ITypeConverter
         }
 
         // check if we can do a cast with operator overloading; outside the handler, because the operator may call script
-        if (TryCastWithOperators(_engine, value, type, valueType, out var invoke))
+        if (TryCastWithOperators(value, type, valueType, out var invoke))
         {
             converted = invoke;
             return true;
@@ -752,7 +749,7 @@ public class DefaultTypeConverter : ITypeConverter
         return taskFromResultInfo.MakeGenericMethod(target);
     }
 
-    private static bool TryCastWithOperators(Engine engine, object value, Type type, Type valueType, [NotNullWhen(true)] out object? converted)
+    private static bool TryCastWithOperators(object value, Type type, Type valueType, [NotNullWhen(true)] out object? converted)
     {
         var key = new TypeConversionKey(valueType, type);
 
@@ -781,7 +778,7 @@ public class DefaultTypeConverter : ITypeConverter
 
         var castOperator = _knownCastOperators.GetOrAdd(key, CreateValueFactory);
 
-        converted = castOperator is null ? null : HostException.InvokeOrNull(engine, castOperator, target: null, [value]);
+        converted = castOperator is null ? null : HostException.InvokeOrNull(castOperator, target: null, value);
         return converted is not null;
     }
 

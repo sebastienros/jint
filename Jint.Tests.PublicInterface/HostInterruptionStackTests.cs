@@ -283,18 +283,21 @@ public class HostInterruptionStackTests
     [Theory]
     [MemberData(nameof(TheExceptionNeedsNoMoreStackThanTheScriptCases))]
     public void TheExceptionNeedsNoMoreStackThanTheScript(Interruption interruption, Shape shape)
+        => CompareTheStack(interruption, shape);
+
+    private static void CompareTheStack(Interruption interruption, Shape shape, Exception? thrown = null)
     {
         DedicatedThread.Run(
             () =>
             {
                 // The first round compiles methods, which needs stack of its own.
                 Descend(interruption, shape, passes: true);
-                Descend(interruption, shape, passes: false);
+                Descend(interruption, shape, passes: false, thrown);
 
                 var script = Descend(interruption, shape, passes: true);
-                var exception = Descend(interruption, shape, passes: false);
+                var exception = Descend(interruption, shape, passes: false, thrown);
 
-                TestContext.Current.TestOutputHelper!.WriteLine($"STACK {shape} | {interruption} | {script} | {exception}");
+                TestContext.Current.TestOutputHelper!.WriteLine($"STACK {shape} | {interruption} {thrown?.GetType().Name} | {script} | {exception}");
                 exception.Should().BeLessThan(2 * script);
             },
             maxStackSize: DedicatedThread.LargeStackSize);
@@ -311,21 +314,24 @@ public class HostInterruptionStackTests
     [Theory]
     [MemberData(nameof(AnArgumentExceptionNeedsNoMoreStackThanTheScriptCases))]
     public void AnArgumentExceptionNeedsNoMoreStackThanTheScript(Shape shape)
-    {
-        DedicatedThread.Run(
-            () =>
-            {
-                Descend(Interruption.HostException, shape, passes: true);
-                Descend(Interruption.HostException, shape, passes: false, new ArgumentException("of the host"));
+        => CompareTheStack(Interruption.HostException, shape, new ArgumentException("of the host"));
 
-                var script = Descend(Interruption.HostException, shape, passes: true);
-                var exception = Descend(Interruption.HostException, shape, passes: false, new ArgumentException("of the host"));
+    /// <summary>Only a limit of Jint passes these. Any other exception means that the member has no value to give.</summary>
+    public static TheoryData<Shape> ALimitInAMemberThatMayFailNeedsNoMoreStackThanTheScriptCases =>
+    [
+        Shape.Of("indexer in front of a property", IndexerInFront),
+        Shape.Of("indexer in front of a property, with an exception handler", IndexerInFront, configure: HandleOtherExceptions),
+        Shape.Of("conversion operator", ConversionOperator),
+        Shape.Of("conversion operator, with an exception handler", ConversionOperator, configure: HandleOtherExceptions),
+    ];
 
-                TestContext.Current.TestOutputHelper!.WriteLine($"STACK {shape} | ArgumentException | {script} | {exception}");
-                exception.Should().BeLessThan(2 * script);
-            },
-            maxStackSize: DedicatedThread.LargeStackSize);
-    }
+    private const string IndexerInFront = "host.Callback = once(() => descend(n - 1)); hiddenBag.Name;";
+    private const string ConversionOperator = "whenCreated(once(() => descend(n - 1))); host.Take(source);";
+
+    [Theory]
+    [MemberData(nameof(ALimitInAMemberThatMayFailNeedsNoMoreStackThanTheScriptCases))]
+    public void ALimitInAMemberThatMayFailNeedsNoMoreStackThanTheScript(Shape shape)
+        => CompareTheStack(Interruption.StatementLimit, shape);
 
     public static MatrixTheoryData<string, int> TheExceptionNeedsLittleMemoryHoweverDeepItComesFromCases => new(["then getter", "next of an async generator", "disposal of an async function"], [1_000, 4_000]);
 
@@ -399,6 +405,8 @@ public class HostInterruptionStackTests
         var host = new Host();
         engine.SetValue("host", host);
         engine.SetValue("bag", new Bag(host));
+        engine.SetValue("hiddenBag", new HiddenBag(host));
+        engine.SetValue("source", new Source());
         engine.SetValue("Host", typeof(Host));
         engine.SetValue("Value", typeof(Value));
         engine.SetValue("whenCreated", new Action<Action>(static x => Converted.Created = x));
@@ -480,6 +488,18 @@ public class HostInterruptionStackTests
     public sealed class Bag(Host host)
     {
         public int this[string _] => host.Value;
+    }
+
+    /// <summary>The engine calls it by reflection, as it does a type that only this class sees.</summary>
+    private sealed class HiddenBag(Host host)
+    {
+        public object? this[string _] { get { host.Callback(); return null; } }
+        public int Name => 1;
+    }
+
+    public sealed class Source
+    {
+        public static implicit operator Converted(Source _) => new();
     }
 
     /// <summary>The engine makes one from an object of the script.</summary>

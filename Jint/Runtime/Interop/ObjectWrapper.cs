@@ -1202,7 +1202,7 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
             // ImmutableSortedDictionary return through it is an iterator, not a collection. The collection test comes
             // first because IEnumerable<out T> is variant, so a cast to it costs a CastCache probe where the exact
             // ICollection<T> test is an interface-map scan, and a Dictionary's keys are a collection.
-            var keysValue = HostException.InvokeEntryMember(_typeDescriptor.KeysAccessor!.GetMethod!, Target)!;
+            var keysValue = HostException.GetValue(engine: null, _typeDescriptor.KeysAccessor!, Target)!;
             IEnumerable<string> keys = keysValue as ICollection<string> ?? (IEnumerable<string>) keysValue;
             _engine.CheckAmortizedConstraintsAtHostBoundary();
             // each step pulls from the user dictionary's key enumerator
@@ -1688,7 +1688,7 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
     }
 
     private object? ReadLengthProperty()
-        => _typeDescriptor.LengthProperty is { } property ? HostException.InvokeEntryMember(property.GetMethod!, Target) : null;
+        => _typeDescriptor.LengthProperty is { } property ? HostException.GetValue(engine: null, property, Target) : null;
 
     /// <summary>
     /// Resolves the <see cref="ObjectWrapper"/> receiver for the host helper functions above (the

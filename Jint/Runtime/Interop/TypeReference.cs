@@ -74,7 +74,7 @@ public sealed class TypeReference : Constructor, IObjectWrapper
             }
             else if (arguments.Length == 0 && referenceType.IsValueType)
             {
-                result = TypeConverter.ToObject(realm, FromObject(engine, CreateValue(referenceType)));
+                result = TypeConverter.ToObject(realm, FromObject(engine, HostException.CreateInstance(referenceType)));
             }
             else
             {
@@ -225,12 +225,6 @@ public sealed class TypeReference : Constructor, IObjectWrapper
 
         return thisArgument;
     }
-
-    /// <summary>A value without arguments. Its type can have a constructor for that, which is code of the host.</summary>
-    private static object? CreateValue([DynamicallyAccessedMembers(InteropHelper.DefaultDynamicallyAccessedMemberTypes)] Type type)
-        => type.GetConstructor([]) is { } constructor
-            ? HostException.InvokeEntryMember(constructor, target: null)
-            : Activator.CreateInstance(type);
 
     private readonly record struct ObjectCreateState(TypeReference TypeReference, JsCallArguments Arguments);
 

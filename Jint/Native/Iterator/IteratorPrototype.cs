@@ -943,8 +943,6 @@ internal partial class IteratorPrototype : Prototype
 
                 counter++;
             }
-
-            counter++;
         }
         finally
         {
@@ -1082,8 +1080,6 @@ internal partial class IteratorPrototype : Prototype
 
                 counter++;
             }
-
-            counter++;
         }
         finally
         {
@@ -1126,8 +1122,6 @@ internal partial class IteratorPrototype : Prototype
 
                 counter++;
             }
-
-            counter++;
         }
         finally
         {

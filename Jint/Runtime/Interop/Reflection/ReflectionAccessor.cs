@@ -111,7 +111,7 @@ internal abstract class ReflectionAccessor
         }
 
         // first check indexer so we don't confuse inherited properties etc
-        var value = TryReadFromIndexer(engine, target, memberName);
+        var value = TryReadFromIndexer(target, memberName);
 
         if (value is null)
         {
@@ -136,7 +136,7 @@ internal abstract class ReflectionAccessor
 
     protected virtual JsValue? ConstantValue => null;
 
-    private object? TryReadFromIndexer(Engine engine, object target, string memberName)
+    private object? TryReadFromIndexer(object target, string memberName)
     {
         var getter = _indexerGetter;
         if (getter is null)
@@ -154,7 +154,7 @@ internal abstract class ReflectionAccessor
         var compiled = _compiledIndexerGetter;
         if (compiled is null)
         {
-            return HostException.InvokeOrNull(engine, getter, target, [memberName]);
+            return HostException.InvokeOrNull(getter, target, memberName);
         }
 
         try

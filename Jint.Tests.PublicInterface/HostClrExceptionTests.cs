@@ -1,5 +1,6 @@
 #nullable enable
 
+using System.Collections;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using Jint.Native;
@@ -416,6 +417,7 @@ public class HostClrExceptionTests
     [InlineData("read(() => { });")]
     [InlineData("run(() => host.Value);")]
     [InlineData("run(() => read(() => { }));")]
+    [InlineData("call(() => host.Value);")]
     public void TheHandlerIsAskedOnceWhenAFunctionWithACallbackReadsAMember(string script)
     {
         AssertTheHandlerIsAskedOnce(script, static (engine, x) => engine.Execute(x));
@@ -427,6 +429,7 @@ public class HostClrExceptionTests
     [InlineData("read(() => { });")]
     [InlineData("run(() => host.Value);")]
     [InlineData("run(() => read(() => { }));")]
+    [InlineData("call(() => host.Value);")]
     public void TheHandlerIsAskedOnceInAJobOutsideOfACall(string script)
     {
         AssertTheHandlerIsAskedOnce(script, static (engine, x) =>
@@ -443,6 +446,7 @@ public class HostClrExceptionTests
         var asked = 0;
         var (engine, host, failure) = EngineWithUnreadableHost(() => ++asked > 1);
         engine.SetValue("run", new Action<Action>(static x => x()));
+        engine.SetValue("call", new Action<JsValue>(x => engine.Invoke(x)));
         engine.SetValue("read", new Action<Action>(x =>
         {
             x();
@@ -550,6 +554,120 @@ public class HostClrExceptionTests
         public void FailWide<T>(T _, long __) => throw failure;
         public void FailEnum<T>(T _, DayOfWeek __) => throw failure;
         public long Wide { set => throw failure; }
+    }
+
+    /// <summary>
+    /// Reflection wraps what a member throws, and the handler decides about what is inside. The wrapper that the member throws
+    /// itself is its exception.
+    /// </summary>
+    [Theory]
+    [InlineData("hidden.Value;")]
+    [InlineData("hidden.Value = 1;")]
+    [InlineData("hidden.FailGeneric(1);")]
+    [InlineData("fail(null);")]
+    [InlineData("JSON.stringify(hidden);")]
+    public void TheHandlerDecidesAboutATargetInvocationExceptionThatAMemberThrows(string script)
+    {
+        var failure = new TargetInvocationException(new FormatException("host blew up"));
+        var asked = new List<Exception>();
+        var engine = new Engine(options => options.Interop.ExceptionHandler = e =>
+        {
+            asked.Add(e);
+            return e is FormatException;
+        });
+        engine.SetValue("hidden", new Hidden(failure));
+        engine.SetValue("fail", new Action<Hidden?>(_ => throw failure));
+
+        Record.Exception(() => engine.Execute($"try {{ {script} }} catch {{ }}")).Should().BeSameAs(failure);
+        asked.Should().Equal(failure);
+    }
+
+    /// <summary>The engine cannot compile a call to a type that only this class sees, so it uses reflection.</summary>
+    private sealed class Hidden(Exception failure)
+    {
+        public int Value { get => throw failure; set => throw failure; }
+        public void FailGeneric<T>(T _) => throw failure;
+        public object toJSON() => throw failure;
+    }
+
+    /// <summary>
+    /// What a dictionary throws reaches the host in the wrapper of reflection, also when it is asked whether it has the key.
+    /// </summary>
+    [Theory]
+    [InlineData("entries.x;")]
+    [InlineData("delete entries.x;")]
+    [InlineData("entries.hasOwnProperty('x');")]
+    [InlineData("'x' in entries;")]
+    public void AnExceptionOfADictionaryKeepsItsWrapper(string script)
+    {
+        foreach (var entries in new object[] { new Entries<string>(), new Entries<Hidden>() })
+        {
+            var engine = new Engine();
+            engine.SetValue("entries", entries);
+
+            Record.Exception(() => engine.Execute(script)).Should().BeOfType<TargetInvocationException>()
+                .Which.InnerException.Should().BeOfType<FormatException>();
+        }
+    }
+
+    /// <summary>So does what the engine runs to make a value of the host.</summary>
+    [Theory]
+    [InlineData("new FailingStruct();")]
+    [InlineData("taker.takeFailingConstructor({ });")]
+    [InlineData("taker.takeFailingConstructorWithDefault({ });")]
+    [InlineData("taker.takeFailingSetter({ Value: 1 });")]
+    public void AnExceptionOfAValueThatTheEngineMakesKeepsItsWrapper(string script)
+    {
+        var engine = new Engine();
+        engine.SetValue("FailingStruct", typeof(FailingStruct));
+        engine.SetValue("taker", new TakerOfFailing());
+
+        Record.Exception(() => engine.Execute(script)).Should().BeOfType<TargetInvocationException>()
+            .Which.InnerException.Should().BeOfType<FormatException>();
+    }
+
+    public readonly struct FailingStruct
+    {
+        public FailingStruct() => throw new FormatException("host blew up");
+    }
+
+    public sealed class FailingConstructor
+    {
+        public FailingConstructor() => throw new FormatException("host blew up");
+    }
+
+    public sealed class FailingConstructorWithDefault
+    {
+        public FailingConstructorWithDefault(string? _ = null) => throw new FormatException("host blew up");
+    }
+
+    public sealed class FailingSetter
+    {
+        public double Value { set => throw new FormatException("host blew up"); }
+    }
+
+    public sealed class TakerOfFailing
+    {
+        public void TakeFailingConstructor(FailingConstructor _) { }
+        public void TakeFailingConstructorWithDefault(FailingConstructorWithDefault _) { }
+        public void TakeFailingSetter(FailingSetter _) { }
+    }
+
+    public sealed class Entries<T> : IReadOnlyDictionary<string, T>
+    {
+        public T this[string key] => throw new KeyNotFoundException();
+        public IEnumerable<string> Keys => ["x"];
+        public IEnumerable<T> Values => [];
+        public int Count => 1;
+        public bool ContainsKey(string key) => throw new FormatException("host blew up");
+        public IEnumerator<KeyValuePair<string, T>> GetEnumerator() => throw new NotSupportedException();
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
+        public bool TryGetValue(string key, out T value)
+        {
+            value = default!;
+            return false;
+        }
     }
 
     /// <summary>
