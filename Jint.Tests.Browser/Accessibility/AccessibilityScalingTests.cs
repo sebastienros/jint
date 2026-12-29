@@ -166,6 +166,14 @@ public sealed class AccessibilityScalingTests
         IsFocusable(AccessibilityTree.Build(ContentDom.ElementById(document, "inert-btn")!)!).Should().BeFalse();
     }
 
+    /// <summary>What holds a document of its own is focusable without a <c>tabindex</c>.</summary>
+    [TestCase("<iframe id=f></iframe>")]
+    [TestCase("<frameset><frame id=f></frameset>")]
+    public void AFrameIsFocusable(string markup)
+    {
+        IsFocusable(AccessibilityTree.Build(ContentDom.ElementById(PageFixture.Parse(markup), "f")!)!).Should().BeTrue();
+    }
+
     /// <summary>
     /// Verifies that <see cref="AccessibleName"/> invalidates its cached <c>LabelIndex</c> whenever the
     /// document's mutation stamp advances, and that <c>HTMLInputElement.labels</c> short-circuits cleanly

@@ -494,7 +494,7 @@ internal sealed partial class ParserDriver
                 RetireResourceWatch(watch);
             if (node is Element element)
             {
-                if (element is { LocalName: "iframe", NamespaceUri: Namespaces.Html }) DestroyChildNavigable(element);
+                if (DomFrameMembers.IsFrame(element)) DestroyChildNavigable(element);
                 if (seen is not null && (element.LocalName == "style" && element.NamespaceUri is Namespaces.Html or Namespaces.Svg ||
                     element is { LocalName: "link", NamespaceUri: Namespaces.Html }))
                 {
@@ -537,6 +537,7 @@ internal sealed partial class ParserDriver
             source.Signature = null;
             source.FrameNavigation = null;
             source.LocationNavigation = null;
+            DomBrowsingContext.Of(source.FrameOwner)?.RemoveRefusedFrame(frame);
         }
         if (DomBrowsingContext.OfFrame(frame) is not { } context) return;
         if (context.Active is { } document) RetireDocumentWatches(document);
@@ -563,7 +564,7 @@ internal sealed partial class ParserDriver
             case "link":
                 LoadStyleSheet(element);
                 return;
-            case "iframe":
+            case "iframe" or "frame":
                 if (_drain.Draining)
                 {
                     if (element.OwnerDocument is { } document && DomBrowsingContext.Of(document) is { } context &&
@@ -781,11 +782,14 @@ internal sealed partial class ParserDriver
         var creatorOrigin = DomDocumentState.Of(owner).Origin;
         var creatorUrl = DomDocumentState.Of(owner).Url;
         var creatorBaseUrl = BaseUrlOf(owner);
-        var sandboxedOrigin = DomDocumentState.Of(owner).HasSandboxedOrigin || HasSandboxedOrigin(frame);
-        var scriptsBlockedBySandbox = DomDocumentState.Of(owner).ScriptsBlockedBySandbox
-            || Attribute(frame, "sandbox") is not null;
+        // A frame of a frameset has a src only.
+        // https://html.spec.whatwg.org/multipage/obsolete.html#process-the-frame-attributes
+        var isIframe = frame.LocalName == "iframe";
+        var sandbox = isIframe ? Attribute(frame, "sandbox") : null;
+        var sandboxedOrigin = DomDocumentState.Of(owner).HasSandboxedOrigin || HasSandboxedOrigin(sandbox);
+        var scriptsBlockedBySandbox = DomDocumentState.Of(owner).ScriptsBlockedBySandbox || sandbox is not null;
         // location.reload() of a srcdoc document names about:srcdoc, whose markup is the attribute's.
-        var srcdoc = navigationUrl is null || DomDocumentOrigin.MatchesAboutSrcdoc(navigationUrl) ? Attribute(frame, "srcdoc") : null;
+        var srcdoc = isIframe && (navigationUrl is null || DomDocumentOrigin.MatchesAboutSrcdoc(navigationUrl)) ? Attribute(frame, "srcdoc") : null;
         var src = Attribute(frame, "src");
         var url = navigationUrl ?? (srcdoc is not null ? "about:srcdoc"
             : string.IsNullOrEmpty(src) ? "about:blank" : PageUrl.Resolve(src, creatorBaseUrl));
@@ -821,13 +825,17 @@ internal sealed partial class ParserDriver
         if (!PageUrl.IsFetchScheme(url))
         {
             Report(PageErrorKind.ReportedError, "'" + url + "' is not a URL a frame can load.", url);
-            return;
+            if (DomBrowsingContext.OfFrame(frame) is not null) return;
+            // A new frame has about:blank from its insertion on, whatever its URL is, and nothing takes the place of it here.
+            // https://html.spec.whatwg.org/multipage/document-sequences.html#create-a-new-child-navigable
+            url = "about:blank";
         }
         var ceiling = _runtime.Options.MaxFrameDocuments;
         if (ceiling <= 0 || _frameDocuments >= ceiling)
         {
             _requests.RecordNotFetched(url, RequestInitiator.Subresource, PageRequestKind.Frame,
                 "The BrowserOptions.MaxFrameDocuments limit has been reached.");
+            if (DomBrowsingContext.OfFrame(frame) is null) creatorContext.AddRefusedFrame(frame);
             return;
         }
         _frameDocuments++;
@@ -918,9 +926,8 @@ internal sealed partial class ParserDriver
     }
 
     // https://html.spec.whatwg.org/multipage/origin.html#sandboxed-origin-browsing-context-flag
-    private bool HasSandboxedOrigin(Element frame)
+    private bool HasSandboxedOrigin(string? sandbox)
     {
-        var sandbox = Attribute(frame, "sandbox");
         if (sandbox is null) return false;
         var start = 0;
         for (var i = 0; i <= sandbox.Length; i++)

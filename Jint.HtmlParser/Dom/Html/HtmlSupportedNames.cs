@@ -7,13 +7,12 @@ namespace Jint.HtmlParser;
 /// <remarks>
 /// A host asks this before it walks the tree for the named getter of a form
 /// (https://html.spec.whatwg.org/multipage/forms.html#dom-form-nameditem) or of a document
-/// (https://html.spec.whatwg.org/multipage/dom.html#dom-document-nameditem). Those of a document serve its window too, so
-/// the <c>name</c> of a <c>frame</c> is among them. It is built on demand by one walk of the tree. After that a value can
-/// join in three ways, and <see cref="HtmlFormAssociation"/> reports each to <see cref="Include"/>: an element enters a
-/// tree, which for a form is also a control that the parser placed outside a misnested form; an element gets another
-/// <c>id</c> or <c>name</c>; and an element gets the form as its owner, which also covers a custom element that becomes a
-/// control without any write to the tree. No other mutation matters, so the values survive a page that adds its elements
-/// one by one.
+/// (https://html.spec.whatwg.org/multipage/dom.html#dom-document-nameditem). Those of a document serve its window too. It
+/// is built on demand by one walk of the tree. After that a value can join in three ways, and
+/// <see cref="HtmlFormAssociation"/> reports each to <see cref="Include"/>: an element enters a tree, which for a form is
+/// also a control that the parser placed outside a misnested form; an element gets another <c>id</c> or <c>name</c>; and an
+/// element gets the form as its owner, which also covers a custom element that becomes a control without any write to the
+/// tree. No other mutation matters, so the values survive a page that adds its elements one by one.
 /// <para>
 /// Each value that joins those of a document raises <see cref="Document.NameSignal"/>, also one that was there before,
 /// because its element can have been away. So does letting go of the values. A host that has asked for a name and found no
@@ -170,8 +169,6 @@ internal sealed class HtmlSupportedNames
         if (owner is Document)
         {
             GetDocumentNames(element, out id, out name);
-            // Only a window takes this one.
-            if (IsFrame(element)) name = NonEmpty(element, "name");
             return;
         }
 
@@ -195,11 +192,6 @@ internal sealed class HtmlSupportedNames
 
     internal static bool CanNameDocument(Element element)
         => element.NamespaceUri == Namespaces.Html && element.LocalName is "embed" or "form" or "iframe" or "img" or "object";
-
-    /// <summary>Whether an element can add to the names of a document that has them.</summary>
-    internal static bool CanGiveDocument(Element element) => CanNameDocument(element) || IsFrame(element);
-
-    private static bool IsFrame(Element element) => element.LocalName == "frame" && element.NamespaceUri == Namespaces.Html;
 
     private static string? NonEmpty(Element element, string attribute)
         => element.GetAttributeNodeNS(null, attribute)?.Value is { Length: > 0 } value ? value : null;
