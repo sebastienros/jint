@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Jint.Browser.Dom;
 using Jint.HtmlParser;
 
 namespace Jint.Browser.Runtime.Parsing;
@@ -93,7 +94,8 @@ internal sealed partial class ParserDriver
     {
         for (var waiting = _firstWaitingFrame; waiting is not null; waiting = waiting.Next)
         {
-            if (!ReferenceEquals(waiting.Value.Document, document) || waiting.Value.Frame.GetAttribute("name") != name) continue;
+            if (!ReferenceEquals(waiting.Value.Document, document) || waiting.Value.Frame.GetAttribute("name") != name ||
+                !DomBrowsingContext.IsInTreeOf(_runtime.Dom, document, waiting.Value.Frame)) continue;
             LoadWaitingFrames();
             return;
         }

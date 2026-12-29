@@ -45,9 +45,7 @@ internal sealed class DomBrowsingContext : IDisposable
     internal string Name { get; set; } = "";
 
     /// <summary>
-    /// The first frame of <paramref name="document"/>, in tree order, whose navigable has the target name. A frame in a shadow
-    /// tree is none of the <a href="https://html.spec.whatwg.org/multipage/document-sequences.html#document-tree-child-navigables">document-tree
-    /// child navigables</a>.
+    /// The first frame of <paramref name="document"/>, in tree order, whose navigable has the target name.
     /// </summary>
     internal static Element? FindFrame(DomRealm realm, Document document, string name)
     {
@@ -55,14 +53,11 @@ internal sealed class DomBrowsingContext : IDisposable
         Element? only = null;
         foreach (var child in children)
         {
-            if (child.Name != name || !IsInTreeOf(child.FrameElement!)) continue;
+            if (child.Name != name || !IsInTreeOf(realm, document, child.FrameElement!)) continue;
             if (only is not null) return FirstOfSeveral();
             only = child.FrameElement;
         }
         return only;
-
-        bool IsInTreeOf(Element frame) => ReferenceEquals(
-            ShadowTree.GetRoot(frame, composed: false, realm.NativeReadCheckpoint, realm.CancellationToken), document);
 
         Element? FirstOfSeveral()
         {
@@ -73,6 +68,13 @@ internal sealed class DomBrowsingContext : IDisposable
             return null;
         }
     }
+
+    /// <summary>
+    /// Whether a frame is in the tree of the document itself. One in a shadow tree has no name that the window knows:
+    /// https://html.spec.whatwg.org/multipage/document-sequences.html#document-tree-child-navigables.
+    /// </summary>
+    internal static bool IsInTreeOf(DomRealm realm, Document document, Element frame) => ReferenceEquals(
+        ShadowTree.GetRoot(frame, composed: false, realm.NativeReadCheckpoint, realm.CancellationToken), document);
 
     internal void Activate(Document document)
     {

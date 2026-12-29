@@ -143,6 +143,21 @@ public sealed class FrameNameTests
         page.Errors.Should().BeEmpty();
     }
 
+    [Test]
+    public async Task AFrameThatWaitsInAShadowTreeIsNotLoadedEarlyForItsName()
+    {
+        await using var browser = new global::Jint.Browser.Browser();
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync("""<!doctype html><div></div><script>heard = []</script>""");
+        await page.EvaluateAsync("""
+            document.querySelector('div').attachShadow({ mode: 'open' }).innerHTML =
+                `<iframe srcdoc="<script>parent.heard.push(typeof parent.inside, 'asked')</script>"></iframe>
+                <iframe name=inside srcdoc="<script>parent.heard.push('inside runs')</script>"></iframe>`;
+            """);
+        (await page.EvaluateAsync<string>("heard.join()")).Should().Be("undefined,asked,inside runs");
+        page.Errors.Should().BeEmpty();
+    }
+
     private static async Task<string?> RunAsync(string script)
     {
         await using var browser = new global::Jint.Browser.Browser();
