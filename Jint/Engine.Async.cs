@@ -158,8 +158,9 @@ public partial class Engine
             return Task.FromResult(result);
         }
 
-        // Fast path: process any queued microtasks and check if already settled
-        RunAvailableContinuations();
+        // Fast path: process any queued microtasks and check if already settled. The call itself has returned, and an async
+        // entry is always the outermost one, so no exception is on its way any more.
+        RunAvailableContinuationsSince(interruptions: 0);
 
         if (promise.State == PromiseState.Fulfilled)
         {

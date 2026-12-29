@@ -74,8 +74,7 @@ public sealed class TypeReference : Constructor, IObjectWrapper
             }
             else if (arguments.Length == 0 && referenceType.IsValueType)
             {
-                var instance = Activator.CreateInstance(referenceType);
-                result = TypeConverter.ToObject(realm, FromObject(engine, instance));
+                result = TypeConverter.ToObject(realm, FromObject(engine, HostException.CreateInstance(referenceType)));
             }
             else
             {

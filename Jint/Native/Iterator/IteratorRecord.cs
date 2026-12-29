@@ -48,21 +48,15 @@ internal struct IteratorRecord
     /// </summary>
     internal bool TryIteratorStepValue([NotNullWhen(true)] out JsValue? value)
     {
-        try
+        // Done until the step has answered a value, so it stays so for a step that throws and for one that reports done
+        // (IteratorStep step 5.a).
+        Done = true;
+        if (!Iterator.TryStepValue(out value))
         {
-            if (!Iterator.TryStepValue(out value))
-            {
-                // IteratorStep step 5.a: a done result sets [[Done]] as well.
-                Done = true;
-                return false;
-            }
-        }
-        catch
-        {
-            Done = true;
-            throw;
+            return false;
         }
 
+        Done = false;
         return true;
     }
 
@@ -76,21 +70,13 @@ internal struct IteratorRecord
     /// </summary>
     internal bool TryIteratorStepWithoutValue()
     {
-        try
+        Done = true;
+        if (!Iterator.TryStepWithoutValue())
         {
-            if (!Iterator.TryStepWithoutValue())
-            {
-                // IteratorStep step 5.a: a done result sets [[Done]] as well.
-                Done = true;
-                return false;
-            }
-        }
-        catch
-        {
-            Done = true;
-            throw;
+            return false;
         }
 
+        Done = false;
         return true;
     }
 
@@ -99,12 +85,28 @@ internal struct IteratorRecord
     /// IteratorClose, guarded by the record's [[Done]] — the shape the spec writes as
     /// "If <c>iteratorRecord</c>.[[Done]] is <c>false</c>, ... IteratorClose". A step that already
     /// failed (or already reported done) leaves nothing to close.
+    /// <para>
+    /// A loop over the record closes it from a <c>finally</c>, with a throw completion. It needs no other sign that it
+    /// failed: when it has run to its end, or left early after a <see cref="Close"/>, the record is done. From a
+    /// <c>catch</c> that throws again it would keep every frame below on the stack, and a limit or a host exception on
+    /// its way out of a recursion through such loops would overflow it.
+    /// </para>
     /// </summary>
-    internal readonly void CloseIfNotDone(CompletionType completion)
+    internal void CloseIfNotDone(CompletionType completion)
     {
         if (!Done)
         {
-            Iterator.Close(completion);
+            Close(completion);
         }
+    }
+
+    /// <summary>
+    /// IteratorClose for a consumer that knows the record is not done: it is processing a value it was just given. The
+    /// record is done from here on, also when <c>return</c> throws, so nothing closes it twice.
+    /// </summary>
+    internal void Close(CompletionType completion)
+    {
+        Done = true;
+        Iterator.Close(completion);
     }
 }

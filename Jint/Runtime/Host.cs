@@ -323,15 +323,16 @@ public class Host
                     return JsValue.Undefined;
                 }, 0, PropertyFlag.Configurable);
 
-                // Only the evaluation of a cyclic module can be pending.
-                var onEvalRejected = new ClrFunction(Engine, "", (_, _) =>
+                var onEvalRejected = new ClrFunction(Engine, "", (_, evalArgs) =>
                 {
-                    ((CyclicModule) moduleRecord).RejectWaitingImport(payload);
+                    payload.Reject(evalArgs.At(0));
                     return JsValue.Undefined;
                 }, 1, PropertyFlag.Configurable);
 
-                PromiseOperations.PerformPromiseThen(Engine, evaluatePromise,
-                    onEvalFulfilled, onEvalRejected, resultCapability: null!);
+                PromiseOperations.PerformPromiseThen(
+                    Engine,
+                    evaluatePromise,
+                    new StepFunctionsContinuation(onEvalFulfilled, onEvalRejected, payload));
             }
         }
         catch (JavaScriptException ex)
@@ -341,20 +342,29 @@ public class Host
     }
 
     /// <summary>
-    /// Evaluates a module for the <c>import()</c> that settles <paramref name="payload"/>. An exception that interrupts
+    /// Evaluates a module for the <c>import()</c> that settles <paramref name="payload"/>. An <see cref="Interruption"/> of
     /// the evaluation goes on to the host, and takes the promise of the evaluation with it. The importer gets the error
     /// that the module keeps, as every later importer does, and a <see cref="ModuleImportOperation"/> that the host polls ends.
     /// </summary>
     private static JsValue EvaluateForDynamicImport(Module moduleRecord, PromiseCapability payload)
     {
+        Exception? interruption = null;
         try
         {
-            return moduleRecord.Evaluate();
+            var promise = moduleRecord.Evaluate();
+            interruption = null;
+            return promise;
         }
-        catch (Exception) when (moduleRecord is CyclicModule)
+        catch (Exception e) when (Interruption.Note(e, out interruption))
         {
-            ((CyclicModule) moduleRecord).RejectWaitingImport(payload);
             throw;
+        }
+        finally
+        {
+            if (interruption is not null)
+            {
+                payload.RejectInterrupted(interruption, moduleRecord._realm, CyclicModule.InterruptionMessage);
+            }
         }
     }
 
@@ -379,7 +389,7 @@ public class Host
         }
 
         // Evaluate all async deps, collect their promises, and classify states in a single pass.
-        var evaluations = new List<(Module Module, JsPromise Promise)>(asyncDeps.Count);
+        var evalPromises = new List<JsPromise>(asyncDeps.Count);
         var pending = 0;
         JsPromise? firstRejected = null;
 
@@ -390,7 +400,7 @@ public class Host
                 continue;
             }
 
-            evaluations.Add((dep, depPromise));
+            evalPromises.Add(depPromise);
             switch (depPromise.State)
             {
                 case PromiseState.Rejected:
@@ -437,26 +447,26 @@ public class Host
             return JsValue.Undefined;
         }, 0, PropertyFlag.Configurable);
 
-        foreach (var (dep, evalPromise) in evaluations)
+        var onDepRejected = new ClrFunction(Engine, "", (_, depArgs) =>
+        {
+            if (settled)
+            {
+                return JsValue.Undefined;
+            }
+
+            settled = true;
+            payload.Reject(depArgs.At(0));
+            return JsValue.Undefined;
+        }, 1, PropertyFlag.Configurable);
+
+        foreach (var evalPromise in evalPromises)
         {
             if (evalPromise.State != PromiseState.Pending)
             {
                 continue;
             }
 
-            var onDepRejected = new ClrFunction(Engine, "", (_, _) =>
-            {
-                if (settled)
-                {
-                    return JsValue.Undefined;
-                }
-
-                settled = true;
-                ((CyclicModule) dep).RejectWaitingImport(payload);
-                return JsValue.Undefined;
-            }, 1, PropertyFlag.Configurable);
-
-            PromiseOperations.PerformPromiseThen(Engine, evalPromise, onDepFulfilled, onDepRejected, resultCapability: null!);
+            PromiseOperations.PerformPromiseThen(Engine, evalPromise, new StepFunctionsContinuation(onDepFulfilled, onDepRejected, payload));
         }
     }
 

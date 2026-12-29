@@ -6,6 +6,7 @@ using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using Jint.Extensions;
 using Jint.Native;
@@ -443,7 +444,7 @@ public class DefaultTypeConverter : ITypeConverter
                 }
             }
 
-            var obj = Activator.CreateInstance(type, constructorParameters)!;
+            var obj = HostException.CreateInstance(type, constructorParameters)!;
 
             // Check if the target type is also a string-keyed dictionary (e.g. Dictionary<string, object>).
             // In that case, populate the dictionary entries from the source rather than mapping to target members.
@@ -461,7 +462,7 @@ public class DefaultTypeConverter : ITypeConverter
                     }
                 }
 
-                var keys = (IEnumerable<string>) typeDescriptor.KeysAccessor.GetValue(value)!;
+                var keys = (IEnumerable<string>) HostException.GetValue(engine: null, typeDescriptor.KeysAccessor, value)!;
                 foreach (var key in keys)
                 {
                     if (typeDescriptor.TryGetDictionaryValue(value, key, out var sourceVal))
@@ -525,28 +526,31 @@ public class DefaultTypeConverter : ITypeConverter
             return false;
         }
 
+        Exception refusal;
         try
         {
             converted = System.Convert.ChangeType(value, type, formatProvider);
             return true;
         }
-        catch (Exception e)
+        catch (Exception e) when (!Throw.IsEngineLimit(e))
         {
-            // check if we can do a cast with operator overloading
-            if (TryCastWithOperators(value, type, valueType, out var invoke))
-            {
-                converted = invoke;
-                return true;
-            }
-
-            if (propagateException && !_engine.Options.Interop.ExceptionHandler(e))
-            {
-                throw;
-            }
-
-            problemMessage = e.Message;
-            return false;
+            refusal = e;
         }
+
+        // check if we can do a cast with operator overloading; outside the handler, because the operator may call script
+        if (TryCastWithOperators(value, type, valueType, out var invoke))
+        {
+            converted = invoke;
+            return true;
+        }
+
+        if (propagateException && !_engine.Options.Interop.ExceptionHandler(refusal))
+        {
+            ExceptionDispatchInfo.Capture(refusal).Throw();
+        }
+
+        problemMessage = refusal.Message;
+        return false;
     }
 
     private static bool EnumTryParse(Type enumType, string? value, [NotNullWhen(true)] out object? result)
@@ -774,22 +778,8 @@ public class DefaultTypeConverter : ITypeConverter
 
         var castOperator = _knownCastOperators.GetOrAdd(key, CreateValueFactory);
 
-        if (castOperator != null)
-        {
-            try
-            {
-                converted = castOperator.Invoke(null, [value]);
-                return converted is not null;
-            }
-            catch
-            {
-                converted = null;
-                return false;
-            }
-        }
-
-        converted = null;
-        return false;
+        converted = castOperator is null ? null : HostException.InvokeOrNull(castOperator, target: null, value);
+        return converted is not null;
     }
 
 }

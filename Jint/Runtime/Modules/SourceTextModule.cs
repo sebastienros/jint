@@ -467,12 +467,16 @@ internal class SourceTextModule : CyclicModule
             var context = _engine._evaluationContext;
 
             Completion result;
+            Exception? interruption = null;
             try
             {
                 result = _tlaStatementList.Execute(context);
+                interruption = null;
             }
-            catch (JavaScriptException e)
+            catch (Exception e) when (ThrowCompletion.Is(e, out interruption))
             {
+                var error = ThrowCompletion.ValueOf(e, _realm);
+
                 // Leave the module's execution context up front so the dispose chain's
                 // Promise.then callbacks don't run with it still on the stack — same
                 // rationale as the AsyncGenerator path (see AsyncGeneratorInstance).
@@ -482,7 +486,7 @@ internal class SourceTextModule : CyclicModule
                 var cap = capability!;
                 if (!env.HasDisposeResources)
                 {
-                    cap.Reject(e.Error);
+                    cap.Reject(error);
                 }
                 else
                 {
@@ -490,19 +494,22 @@ internal class SourceTextModule : CyclicModule
                         _engine,
                         _realm,
                         env,
-                        new Completion(CompletionType.Throw, e.Error, null!),
+                        new Completion(CompletionType.Throw, error, null!),
                         final => cap.Reject(final.Value),
-                        EndInterruptedEvaluation);
+                        EndInterruptedEvaluation,
+                        cap);
                 }
                 return new Completion(CompletionType.Normal, JsValue.Undefined, null!);
             }
-            catch
+            finally
             {
-                // a raw constraint exception (TimeoutException, ExecutionCanceledException) must
-                // not leak the entered frame: the execution-context depth gates the host-boundary
-                // constraint checks, and a leaked frame would satisfy the gate forever
-                _engine.LeaveExecutionContext();
-                throw;
+                if (interruption is not null)
+                {
+                    // a raw constraint exception (TimeoutException, ExecutionCanceledException) must
+                    // not leak the entered frame: the execution-context depth gates the host-boundary
+                    // constraint checks, and a leaked frame would satisfy the gate forever
+                    _engine.LeaveExecutionContext();
+                }
             }
 
             // Check if we suspended at an await
@@ -531,7 +538,8 @@ internal class SourceTextModule : CyclicModule
                 {
                     DisposeResourcesHelper.DisposeAndThen(_engine, _realm, env, result,
                         final => SettleTla(cap, final),
-                        EndInterruptedEvaluation);
+                        EndInterruptedEvaluation,
+                        cap);
                 }
             }
 
@@ -540,13 +548,9 @@ internal class SourceTextModule : CyclicModule
     }
 
     /// <summary>
-    /// What has to hear of an exception that is no throw completion and ends the body that <paramref name="instance"/>
-    /// runs: the module, when it is a module's body. The promise of an async function stays pending then.
+    /// Whether <paramref name="instance"/> runs the body of this module, and not an async function in it.
     /// </summary>
-    internal static Action<Exception>? InterruptionHandlerOf(AsyncFunctionInstance instance)
-        => instance._savedContext.ScriptOrModule is SourceTextModule module && ReferenceEquals(module._tlaAsyncInstance, instance)
-            ? module.EndInterruptedEvaluation
-            : null;
+    internal bool HasBody(AsyncFunctionInstance instance) => ReferenceEquals(_tlaAsyncInstance, instance);
 
     private static void SettleTla(PromiseCapability capability, Completion final)
     {

@@ -849,14 +849,11 @@ internal abstract class JintBinaryExpression : JintExpression
                     {
                         result = method.Call(engine, null, arguments);
                     }
-                    catch (Exception e)
+                    catch (Exception e) when (HostException.MayReachScript(engine, e))
                     {
-                        // The same normalization every other interop call site uses. Wrapping e.InnerException
-                        // instead reported the wrong exception twice over: MethodDescriptor.Call has already
-                        // unwrapped the invoke, so `e` is the host's own exception and its InnerException is
-                        // that exception's cause - null for the common case, which left MeaningfulException
-                        // with a contentless TargetInvocationException to report.
-                        Throw.MeaningfulException(engine, e as TargetInvocationException ?? new TargetInvocationException(e));
+                        // MethodDescriptor.Call has already unwrapped the invoke, so `e` is the host's own
+                        // exception and its InnerException is that exception's cause.
+                        HostException.EndCall(engine, e);
                         result = null;
                         return false;
                     }

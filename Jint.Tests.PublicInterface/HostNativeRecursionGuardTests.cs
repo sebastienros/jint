@@ -226,6 +226,57 @@ public class HostNativeRecursionGuardTests
     }
 
     /// <summary>
+    /// Iterators over iterators. No script function is called on the way down, only built-in <c>next</c>, <c>return</c> and
+    /// <c>throw</c> methods, so their own probe is all that stands between a chain and the end of the process.
+    /// <see cref="HostNestedIteratorHelperTests"/> has the iterator helpers.
+    /// <c>i</c> is the chain; <c>link</c> puts one more iterator around it.
+    /// </summary>
+    public static TheoryData<string, string, string, string> IteratorChains => new()
+    {
+        { "Iterator.from", "i = { next() { } }", "i = Iterator.from(i); Object.setPrototypeOf(i, { next: i.next })", "i.next()" },
+        { "Iterator.from, return", "i = { next() { } }", "i = Iterator.from(i); Object.setPrototypeOf(i, { next: i.next, return: i.return })", "i.return()" },
+        { "AsyncIterator.from", "i = { next() { } }", "i = AsyncIterator.from(i); Object.setPrototypeOf(i, { next: i.next })", "i.next()" },
+        { "AsyncIterator.from, return", "i = { next() { } }", "i = AsyncIterator.from(i); Object.setPrototypeOf(i, { next: i.next, return: i.return })", "i.return()" },
+        { "yield*", "i = [1].values()", "i = (function* (x) { yield* x; })(i)", "i.next()" },
+        { "for-of in a generator", "i = [1].values()", "i = (function* (x) { for (const y of x) yield y; })(i)", "i.next()" },
+        { "next in a generator", "i = [1].values()", "i = (function* (x) { yield x.next(); })(i)", "i.next()" },
+        { "return in a generator", "i = (function* () { })()", "i = (function* (x) { try { yield; } finally { x.return(); } })(i); i.next()", "i.return()" },
+        { "throw in a generator", "i = (function* () { })()", "i = (function* (x) { try { yield; } catch { x.throw(); } })(i); i.next()", "i.throw()" },
+        { "yield* in an async generator", "i = (async function* () { })()", "i = (async function* (x) { yield* x; })(i)", "i.next()" },
+        { "for await in an async generator", "i = (async function* () { })()", "i = (async function* (x) { for await (const y of x) yield y; })(i)", "i.next()" },
+    };
+
+    [Theory]
+    [MemberData(nameof(IteratorChains))]
+    public void AChainOfIteratorsRaisesACatchableErrorAndTheEngineRecovers(string route, string start, string link, string operation)
+    {
+        DedicatedThread.Run(() =>
+        {
+            using var engine = Guarded();
+            engine.Execute($$"""
+                var i, outcome = 'pending';
+                const failed = error => { outcome = error.name + ':' + error.message; };
+                {{start}};
+                for (let k = 0; k < 10000; k++) { {{link}}; }
+                try { Promise.resolve({{operation}}).then(() => { outcome = 'none'; }, failed); } catch (error) { failed(error); }
+                """);
+            var outcome = engine.Evaluate("outcome").AsString();
+            // Iterator.from forwards to the next link with a tail call where the JIT makes one, as the .NET Framework and
+            // Linux x64 do, so that chain needs no stack and ends.
+            if (route.StartsWith("Iterator.from", StringComparison.Ordinal))
+            {
+                outcome.Should().BeOneOf("none", "RangeError:Maximum call stack size exceeded");
+            }
+            else
+            {
+                outcome.Should().Be("RangeError:Maximum call stack size exceeded");
+            }
+
+            engine.Evaluate("[...[1, 2].values().map(x => 2 * x)].join()").AsString().Should().Be("2,4");
+        }, maxStackSize: 1024 * 1024);
+    }
+
+    /// <summary>
     /// Two recursions across a <c>ShadowRealm</c> boundary, each a native frame per level, where a failure is
     /// copied into a <c>TypeError</c> at every level on its way back up
     /// (https://tc39.es/proposal-shadowrealm/#sec-create-type-error-copy). The probe raised its

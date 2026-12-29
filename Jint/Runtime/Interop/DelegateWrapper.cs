@@ -365,21 +365,21 @@ internal sealed class DelegateWrapper : Function
         try
         {
 #if NET8_0_OR_GREATER
-            result = viaCompiledLane ? invoker!(_d, parameters) : _d.DynamicInvoke(parameters);
+            result = viaCompiledLane ? invoker!(_d, parameters) : _metadata.InvokeByReflection(Engine, _d, parameters);
 #else
             result = _d.DynamicInvoke(parameters);
 #endif
         }
 #if NET8_0_OR_GREATER
         // The compiled lane calls the delegate directly, so a host exception arrives unwrapped; the
-        // DynamicInvoke lane keeps its historical filter so only target exceptions (which it wraps)
+        // reflection lane keeps its historical filter so only target exceptions (which it wraps)
         // are intercepted and a binder failure still surfaces as-is.
-        catch (Exception exception) when (viaCompiledLane || exception is TargetInvocationException)
+        catch (Exception exception) when ((viaCompiledLane && HostException.MayReachScript(Engine, exception)) || exception is TargetInvocationException)
 #else
         catch (TargetInvocationException exception)
 #endif
         {
-            ThrowHostCallFailure(exception);
+            HostException.EndCall(Engine, exception);
             throw;
         }
 
@@ -394,9 +394,9 @@ internal sealed class DelegateWrapper : Function
         {
             result = invoker(_d, argument0);
         }
-        catch (Exception exception)
+        catch (Exception exception) when (HostException.MayReachScript(Engine, exception))
         {
-            ThrowHostCallFailure(exception);
+            HostException.EndCall(Engine, exception);
             throw;
         }
 
@@ -410,26 +410,15 @@ internal sealed class DelegateWrapper : Function
         {
             result = invoker(_d, argument0, argument1);
         }
-        catch (Exception exception)
+        catch (Exception exception) when (HostException.MayReachScript(Engine, exception))
         {
-            ThrowHostCallFailure(exception);
+            HostException.EndCall(Engine, exception);
             throw;
         }
 
         return CompleteHostCall(result);
     }
 #endif
-
-    /// <summary>
-    /// A throwing host call never reaches the post-invoke boundary check, so it is re-checked here: a loop
-    /// of throwing host calls must not stretch the constraint-detection window either.
-    /// </summary>
-    [DoesNotReturn]
-    private void ThrowHostCallFailure(Exception exception)
-    {
-        Engine.CheckAmortizedConstraintsAtHostBoundary();
-        Throw.MeaningfulException(Engine, exception as TargetInvocationException ?? new TargetInvocationException(exception));
-    }
 
     private JsValue CompleteHostCall(object? result)
     {
@@ -555,6 +544,34 @@ internal sealed class DelegateMetadata
     internal bool ParamsElementIsJsValue { get; }
 
 #if NET8_0_OR_GREATER
+    /// <summary>
+    /// <see cref="Delegate.DynamicInvoke"/>, which has no way to leave an exception of the delegate unwrapped. The method
+    /// it calls has one, see <see cref="HostException.Invoke"/>.
+    /// </summary>
+    internal object? InvokeByReflection(Engine engine, Delegate d, object?[] parameters)
+    {
+        if (!RuntimeFeature.IsDynamicCodeSupported)
+        {
+            return d.DynamicInvoke(parameters);
+        }
+
+        // Delegates of different types can have the same target method, and with it this metadata.
+        var type = d.GetType();
+        var method = _invokeMethod;
+        if (method?.DeclaringType != type)
+        {
+            _invokeMethod = method = GetInvokeMethod(type);
+        }
+
+        return HostException.Invoke(engine, method, d, parameters);
+    }
+
+    [UnconditionalSuppressMessage("Trimming", "IL2070:UnrecognizedReflectionPattern",
+        Justification = "The Invoke method of a delegate type is never trimmed.")]
+    private static MethodInfo GetInvokeMethod(Type delegateType) => delegateType.GetMethod("Invoke")!;
+
+    private MethodInfo? _invokeMethod;
+
     /// <summary>
     /// Whether <paramref name="parameters"/> may be handed to a strongly-typed invoker, whose emitted
     /// unbox/castclass per argument is stricter than the reflection binder: the binder accepts any box

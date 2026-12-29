@@ -16,7 +16,7 @@ internal sealed class DynamicObjectAccessor : ReflectionAccessor
 
     public override bool Writable => true;
 
-    protected override object? DoGetValue(object target, string memberName)
+    protected override object? DoGetValue(Engine engine, object target, string memberName)
     {
         var dynamicObject = (DynamicObject) target;
         var getter = _getter ??= new JintGetMemberBinder(memberName, ignoreCase: true);
@@ -24,7 +24,7 @@ internal sealed class DynamicObjectAccessor : ReflectionAccessor
         return result;
     }
 
-    protected override void DoSetValue(object target, string memberName, object? value)
+    protected override void DoSetValue(Engine engine, object target, string memberName, object? value)
     {
         var dynamicObject = (DynamicObject) target;
         var setter = _setter ??= new JintSetMemberBinder(memberName, ignoreCase: true);

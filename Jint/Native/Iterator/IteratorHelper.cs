@@ -11,17 +11,21 @@ namespace Jint.Native.Iterator;
 /// </summary>
 internal abstract class IteratorHelper : ObjectInstance
 {
-    protected readonly IteratorInstance.ObjectIterator Iterated;
+    /// <summary>
+    /// The underlying record. It is done once a step reported DONE, a step completed abruptly, or the helper closed it.
+    /// Every helper spells the step `? IteratorStepValue(iterated)`, outside the IfAbruptCloseIterator that guards the
+    /// call it feeds.
+    /// </summary>
+    protected IteratorRecord Iterated;
+
     protected GeneratorState State;
     protected int Counter;
-    protected bool Exhausted;
 
     protected IteratorHelper(Engine engine, IteratorInstance.ObjectIterator iterated) : base(engine)
     {
-        Iterated = iterated;
+        Iterated = new IteratorRecord(iterated);
         State = GeneratorState.SuspendedStart;
         Counter = 0;
-        Exhausted = false;
         _prototype = engine.Realm.Intrinsics.IteratorHelperPrototype;
     }
 
@@ -58,30 +62,31 @@ internal abstract class IteratorHelper : ObjectInstance
             State = GeneratorState.SuspendedYield;
             return CreateIteratorResult(result.Value, done: false);
         }
-        catch
+        finally
         {
-            // IfAbruptCloseIterator covers the mapper/predicate call, not the step that fed it, and
-            // only applies while the underlying record is still open. Exhausted says it is not: the
-            // step reported DONE, the step itself completed abruptly (which marks the record done and
-            // closes nothing), or the helper already ran an IteratorClose of its own - take's
-            // `Return ? IteratorClose(iterated, ReturnCompletion(undefined))` for a spent limit.
-            // Closing again would invoke "return" where the spec invokes nothing, or a second time,
-            // swallowing whatever the first invocation raised.
-            // The helper is still executing during that close, and completed only afterwards.
-            try
+            // Still executing: the step threw.
+            if (State == GeneratorState.Executing)
             {
-                if (!Exhausted)
-                {
-                    Exhausted = true;
-                    CloseIterator(CompletionType.Throw);
-                }
+                CloseAfterThrow();
             }
-            finally
-            {
-                State = GeneratorState.Completed;
-            }
+        }
+    }
 
-            throw;
+    /// <summary>
+    /// IfAbruptCloseIterator covers the mapper/predicate call, not the step that fed it, and only applies while the
+    /// underlying record is still open. It is not when the helper already ran an IteratorClose of its own - take's
+    /// `Return ? IteratorClose(iterated, ReturnCompletion(undefined))` for a spent limit. The helper is still executing
+    /// during the close, and completed only afterwards.
+    /// </summary>
+    private void CloseAfterThrow()
+    {
+        try
+        {
+            Iterated.CloseIfNotDone(CompletionType.Throw);
+        }
+        finally
+        {
+            State = GeneratorState.Completed;
         }
     }
 
@@ -97,8 +102,8 @@ internal abstract class IteratorHelper : ObjectInstance
     /// closing the underlying iterator there would invoke "return" where the spec invokes nothing, and would
     /// leave the helper going on to yield from an iterator it had just closed.</item>
     /// <item>completed - GeneratorResumeAbrupt answers a return completion with a done result and resumes no
-    /// body, so nothing is left to close. This is not the same question as <see cref="Exhausted"/>, which is
-    /// about the underlying record: a flatMap whose inner iterator stepped abruptly is completed while still
+    /// body, so nothing is left to close. This is not the same question as whether the underlying record is
+    /// done: a flatMap whose inner iterator stepped abruptly is completed while still
     /// holding that inner iterator, and closing it here is precisely what the spec does not do.</item>
     /// <item>suspended-start - step 4 marks the helper completed and then closes, so a call that re-enters from
     /// inside the underlying iterator's own "return" gets a done result.</item>
@@ -136,88 +141,14 @@ internal abstract class IteratorHelper : ObjectInstance
 
     /// <summary>
     /// Closes whatever this helper still holds open, for a <see cref="Return"/> that reached a suspended
-    /// helper. <see cref="Exhausted"/> is what says the underlying record is already done - the step reported
-    /// DONE, the step itself completed abruptly, or the helper ran an IteratorClose of its own - and closing
-    /// again would invoke "return" a second time.
+    /// helper.
     /// </summary>
-    protected virtual void CloseOnReturn()
-    {
-        if (!Exhausted)
-        {
-            Exhausted = true;
-            CloseIterator(CompletionType.Return);
-        }
-    }
+    protected virtual void CloseOnReturn() => Iterated.CloseIfNotDone(CompletionType.Return);
 
     /// <summary>
     /// Override in derived classes to implement the specific iteration logic.
     /// </summary>
     protected abstract StepResult ExecuteStep();
-
-    /// <summary>
-    /// https://tc39.es/ecma262/#sec-iteratorstepvalue
-    /// Gets the next value from the underlying iterator.
-    /// Returns (value, false) if a value is available, or (undefined, true) if done.
-    /// </summary>
-    /// <remarks>
-    /// Every abrupt completion here - a throwing next(), a result that is not an Object, a throwing
-    /// "done" getter, a throwing "value" getter - sets the record's [[Done]] to true and is returned
-    /// as-is, with no IteratorClose. Every helper spells the step `? IteratorStepValue(iterated)`,
-    /// outside the IfAbruptCloseIterator that guards the call it feeds, so marking the record
-    /// Exhausted is what keeps the close in Next from invoking "return" on it. The one step that is
-    /// not an IteratorStepValue is the skip loop of drop, which is <see cref="TryIteratorStepWithoutValue"/>.
-    /// </remarks>
-    protected StepResult IteratorStepValue()
-    {
-        try
-        {
-            if (!Iterated.TryIteratorStep(out var result))
-            {
-                return StepResult.DoneResult;
-            }
-
-            return new StepResult(result.Get(CommonProperties.Value), false);
-        }
-        catch
-        {
-            Exhausted = true;
-            throw;
-        }
-    }
-
-    /// <summary>
-    /// https://tc39.es/ecma262/#sec-iteratorstep
-    /// Steps the underlying iterator for a helper that discards the result: <c>next</c> is called and <c>done</c> is
-    /// read, and the result's <c>value</c> is not, which is the difference between IteratorStep and
-    /// <see cref="IteratorStepValue"/>. Only the skip loop of <c>drop</c> takes it
-    /// (https://tc39.es/ecma262/#sec-iterator.prototype.drop). Answers <see langword="false"/> for the spec's ~done~
-    /// result. The underlying record is always an <see cref="IteratorInstance.ObjectIterator"/>, whose result is the
-    /// script's own object and so has a <c>value</c> that can be a getter or a Proxy trap.
-    /// </summary>
-    /// <remarks>
-    /// An abrupt completion is handled exactly as in <see cref="IteratorStepValue"/>: the record is done, the helper's
-    /// <see cref="Exhausted"/> says so, and nothing is closed.
-    /// </remarks>
-    protected bool TryIteratorStepWithoutValue()
-    {
-        try
-        {
-            return Iterated.TryIteratorStep(out _);
-        }
-        catch
-        {
-            Exhausted = true;
-            throw;
-        }
-    }
-
-    /// <summary>
-    /// Close the underlying iterator.
-    /// </summary>
-    protected void CloseIterator(CompletionType completionType)
-    {
-        Iterated.Close(completionType);
-    }
 
     /// <summary>
     /// Create an iterator result object.
@@ -264,21 +195,15 @@ internal sealed class DropIterator : IteratorHelper
         // its `value` never is, where the loop below reads both (IteratorStepValue).
         while (_remaining > 0)
         {
-            if (!TryIteratorStepWithoutValue())
+            if (!Iterated.TryIteratorStepWithoutValue())
             {
-                Exhausted = true;
                 return StepResult.DoneResult;
             }
             _remaining--;
         }
 
         // Return subsequent elements
-        var result = IteratorStepValue();
-        if (result.Done)
-        {
-            Exhausted = true;
-        }
-        return result;
+        return Iterated.TryIteratorStepValue(out var value) ? new StepResult(value, false) : StepResult.DoneResult;
     }
 }
 
@@ -302,20 +227,17 @@ internal sealed class TakeIterator : IteratorHelper
         // If we've taken enough, close and return done
         if (_taken >= _limit)
         {
-            Exhausted = true;
-            CloseIterator(CompletionType.Normal);
+            Iterated.Close(CompletionType.Normal);
             return StepResult.DoneResult;
         }
 
-        var result = IteratorStepValue();
-        if (result.Done)
+        if (!Iterated.TryIteratorStepValue(out var value))
         {
-            Exhausted = true;
             return StepResult.DoneResult;
         }
 
         _taken++;
-        return result;
+        return new StepResult(value, false);
     }
 }
 
@@ -334,16 +256,8 @@ internal sealed class FilterIterator : IteratorHelper
 
     protected override StepResult ExecuteStep()
     {
-        while (true)
+        while (Iterated.TryIteratorStepValue(out var value))
         {
-            var result = IteratorStepValue();
-            if (result.Done)
-            {
-                Exhausted = true;
-                return StepResult.DoneResult;
-            }
-
-            var value = result.Value;
             var selected = _predicate.Call(Undefined, [value, Counter]);
             Counter++;
 
@@ -352,6 +266,8 @@ internal sealed class FilterIterator : IteratorHelper
                 return new StepResult(value, false);
             }
         }
+
+        return StepResult.DoneResult;
     }
 }
 
@@ -370,14 +286,12 @@ internal sealed class MapIterator : IteratorHelper
 
     protected override StepResult ExecuteStep()
     {
-        var result = IteratorStepValue();
-        if (result.Done)
+        if (!Iterated.TryIteratorStepValue(out var value))
         {
-            Exhausted = true;
             return StepResult.DoneResult;
         }
 
-        var mapped = _mapper.Call(Undefined, [result.Value, Counter]);
+        var mapped = _mapper.Call(Undefined, [value, Counter]);
         Counter++;
         return new StepResult(mapped, false);
     }
@@ -391,7 +305,6 @@ internal sealed class ChunksIterator : IteratorHelper
 {
     private readonly uint _chunkSize;
     private readonly List<JsValue> _buffer;
-    private bool _underlyingDone;
 
     public ChunksIterator(Engine engine, IteratorInstance.ObjectIterator iterated, uint chunkSize) : base(engine, iterated)
     {
@@ -405,30 +318,15 @@ internal sealed class ChunksIterator : IteratorHelper
     {
         // Once the underlying iterator has reported done, never step it again - a trailing partial
         // chunk is yielded from the buffer, and the call after it must not re-enter next().
-        if (_underlyingDone)
+        if (Iterated.Done)
         {
             return StepResult.DoneResult;
         }
 
         var iterations = 0;
-        while (true)
+        while (Iterated.TryIteratorStepValue(out var value))
         {
-            var step = IteratorStepValue();
-            if (step.Done)
-            {
-                _underlyingDone = true;
-                Exhausted = true;
-
-                // If buffer is not empty, yield it as the final, shorter-than-chunkSize chunk.
-                if (_buffer.Count > 0)
-                {
-                    return new StepResult(TakeBufferAsArray(), false);
-                }
-
-                return StepResult.DoneResult;
-            }
-
-            _buffer.Add(step.Value);
+            _buffer.Add(value);
 
             if ((uint) _buffer.Count == _chunkSize)
             {
@@ -442,6 +340,14 @@ internal sealed class ChunksIterator : IteratorHelper
                 _engine.Constraints.Check();
             }
         }
+
+        // If buffer is not empty, yield it as the final, shorter-than-chunkSize chunk.
+        if (_buffer.Count > 0)
+        {
+            return new StepResult(TakeBufferAsArray(), false);
+        }
+
+        return StepResult.DoneResult;
     }
 
     private JsArray TakeBufferAsArray()
@@ -461,7 +367,6 @@ internal sealed class WindowsIterator : IteratorHelper
     private readonly uint _windowSize;
     private readonly bool _allowPartial;
     private readonly List<JsValue> _buffer;
-    private bool _underlyingDone;
 
     public WindowsIterator(Engine engine, IteratorInstance.ObjectIterator iterated, uint windowSize, bool allowPartial) : base(engine, iterated)
     {
@@ -473,32 +378,14 @@ internal sealed class WindowsIterator : IteratorHelper
 
     protected override StepResult ExecuteStep()
     {
-        if (_underlyingDone)
+        if (Iterated.Done)
         {
             return StepResult.DoneResult;
         }
 
         var iterations = 0;
-        while (true)
+        while (Iterated.TryIteratorStepValue(out var value))
         {
-            var step = IteratorStepValue();
-            if (step.Done)
-            {
-                _underlyingDone = true;
-                Exhausted = true;
-
-                // Only "allow-partial" yields a trailing window, and only one that never reached
-                // full size - a buffer already at windowSize was yielded as a full window already.
-                if (_allowPartial && _buffer.Count > 0 && (uint) _buffer.Count < _windowSize)
-                {
-                    var partial = _engine.Realm.Intrinsics.Array.ConstructFast(_buffer);
-                    _buffer.Clear();
-                    return new StepResult(partial, false);
-                }
-
-                return StepResult.DoneResult;
-            }
-
             // Slide before appending, and only once the window is full, so window N+1 drops exactly
             // one element of window N.
             if ((uint) _buffer.Count == _windowSize)
@@ -506,7 +393,7 @@ internal sealed class WindowsIterator : IteratorHelper
                 _buffer.RemoveAt(0);
             }
 
-            _buffer.Add(step.Value);
+            _buffer.Add(value);
 
             if ((uint) _buffer.Count == _windowSize)
             {
@@ -519,6 +406,17 @@ internal sealed class WindowsIterator : IteratorHelper
                 _engine.Constraints.Check();
             }
         }
+
+        // Only "allow-partial" yields a trailing window, and only one that never reached
+        // full size - a buffer already at windowSize was yielded as a full window already.
+        if (_allowPartial && _buffer.Count > 0 && (uint) _buffer.Count < _windowSize)
+        {
+            var partial = _engine.Realm.Intrinsics.Array.ConstructFast(_buffer);
+            _buffer.Clear();
+            return new StepResult(partial, false);
+        }
+
+        return StepResult.DoneResult;
     }
 }
 
@@ -546,15 +444,18 @@ internal sealed class FlatMapIterator : IteratorHelper
         if (_innerIterator is not null && !_innerIteratorClosed)
         {
             _innerIteratorClosed = true;
+            var closed = false;
             try
             {
                 _innerIterator.Close(CompletionType.Return);
+                closed = true;
             }
-            catch when (!Exhausted)
+            finally
             {
-                Exhausted = true;
-                CloseIterator(CompletionType.Throw);
-                throw;
+                if (!closed)
+                {
+                    Iterated.CloseIfNotDone(CompletionType.Throw);
+                }
             }
         }
 
@@ -579,15 +480,13 @@ internal sealed class FlatMapIterator : IteratorHelper
             }
 
             // Get next value from outer iterator
-            var result = IteratorStepValue();
-            if (result.Done)
+            if (!Iterated.TryIteratorStepValue(out var value))
             {
-                Exhausted = true;
                 return StepResult.DoneResult;
             }
 
             // Map the value
-            var mapped = _mapper.Call(Undefined, [result.Value, Counter]);
+            var mapped = _mapper.Call(Undefined, [value, Counter]);
             Counter++;
 
             // Get iterator from mapped value (GetIteratorFlattenable)
@@ -631,7 +530,6 @@ internal sealed class ConcatIterator : ObjectInstance
     private int _currentIndex;
     private IteratorInstance.ObjectIterator? _currentIterator;
     private GeneratorState _state;
-    private bool _exhausted;
 
     /// <summary>
     /// Record for storing captured iterable and its iterator method.
@@ -654,7 +552,6 @@ internal sealed class ConcatIterator : ObjectInstance
         _currentIndex = 0;
         _currentIterator = null;
         _state = GeneratorState.SuspendedStart;
-        _exhausted = false;
         _prototype = engine.Realm.Intrinsics.IteratorHelperPrototype;
     }
 
@@ -683,41 +580,27 @@ internal sealed class ConcatIterator : ObjectInstance
             while (true)
             {
                 // If we have an active inner iterator, get next from it
-                if (_currentIterator is not null)
+                if (_currentIterator is { } current)
                 {
                     // Per spec, use IteratorStepValue, which reads the value property (may throw) and
                     // Yield creates a fresh iterator result object. The step is a bare
                     // `? IteratorStepValue(iteratorRecord)`, so an abrupt one marks the record done
-                    // and propagates without an IteratorClose - hence dropping the record here rather
-                    // than letting the catch below close it.
-                    bool alive;
-                    JsValue innerValue;
-                    try
+                    // and propagates without an IteratorClose - hence dropping the record for the step,
+                    // rather than letting the finally below close it.
+                    _currentIterator = null;
+                    if (current.TryStepValue(out var innerValue))
                     {
-                        alive = _currentIterator.TryIteratorStep(out var result);
-                        innerValue = alive ? result.Get(CommonProperties.Value) : Undefined;
-                    }
-                    catch
-                    {
-                        _currentIterator = null;
-                        _exhausted = true;
-                        throw;
-                    }
-
-                    if (alive)
-                    {
+                        _currentIterator = current;
                         _state = GeneratorState.SuspendedYield;
                         return CreateIteratorResult(innerValue, done: false);
                     }
 
                     // Current iterator exhausted, move to next
-                    _currentIterator = null;
                 }
 
                 // Check if we have more iterables
                 if (_currentIndex >= _iterables.Count)
                 {
-                    _exhausted = true;
                     _state = GeneratorState.Completed;
                     return CreateIteratorResult(Undefined, done: true);
                 }
@@ -735,12 +618,25 @@ internal sealed class ConcatIterator : ObjectInstance
                 _currentIterator = new IteratorInstance.ObjectIterator(iterObj);
             }
         }
-        catch
+        finally
         {
-            _state = GeneratorState.Completed;
-            _currentIterator?.Close(CompletionType.Throw);
-            throw;
+            // Still executing: something above threw.
+            if (_state == GeneratorState.Executing)
+            {
+                _state = GeneratorState.Completed;
+                CloseCurrent(CompletionType.Throw);
+            }
         }
+    }
+
+    /// <summary>
+    /// Closes the active inner iterator, if there is one. It is not active any more by then, so nothing closes it twice.
+    /// </summary>
+    private void CloseCurrent(CompletionType completion)
+    {
+        var current = _currentIterator;
+        _currentIterator = null;
+        current?.Close(completion);
     }
 
     /// <summary>
@@ -756,26 +652,11 @@ internal sealed class ConcatIterator : ObjectInstance
         }
 
         // Set state to Executing during the close operation to detect re-entrancy
-        var previousState = _state;
         _state = GeneratorState.Executing;
 
         try
         {
-            // Only close if we have an active inner iterator and haven't exhausted
-            // Capture and clear _currentIterator to prevent double-close
-            var iteratorToClose = _currentIterator;
-            _currentIterator = null;
-
-            if (iteratorToClose is not null && !_exhausted)
-            {
-                _exhausted = true;
-                iteratorToClose.Close(CompletionType.Return);
-            }
-            else
-            {
-                _exhausted = true;
-            }
-
+            CloseCurrent(CompletionType.Return);
             return CreateIteratorResult(Undefined, done: true);
         }
         finally
@@ -792,12 +673,16 @@ internal sealed class ConcatIterator : ObjectInstance
 
 /// <summary>
 /// Iterator helper for Iterator.zip and Iterator.zipKeyed.
-/// https://tc39.es/proposal-joint-iteration/#sec-iteratorzip
+/// https://tc39.es/ecma262/#sec-iteratorzip
 /// </summary>
 internal sealed class ZipIterator : ObjectInstance
 {
-    private readonly List<IteratorInstance.ObjectIterator> _iters;
-    private readonly List<IteratorInstance.ObjectIterator> _openIters;
+    /// <summary>
+    /// The members, each replaced by <see langword="null"/> once it leaves the specification's openIters: it is done,
+    /// its step threw, or it is being closed.
+    /// </summary>
+    private readonly IteratorInstance.ObjectIterator?[] _iters;
+
     private readonly ZipMode _mode;
     private readonly IteratorInstance.ObjectIterator? _paddingIterator;
     private readonly JsValue[]? _paddingValues;
@@ -813,8 +698,7 @@ internal sealed class ZipIterator : ObjectInstance
         JsValue[]? paddingValues,
         Func<JsValue[], JsValue> finishResults) : base(engine)
     {
-        _iters = iters;
-        _openIters = new List<IteratorInstance.ObjectIterator>(iters);
+        _iters = iters.ToArray();
         _mode = mode;
         _paddingIterator = paddingIterator;
         _paddingValues = paddingValues;
@@ -854,31 +738,41 @@ internal sealed class ZipIterator : ObjectInstance
             _state = GeneratorState.SuspendedYield;
             return CreateIteratorResult(result.Value, done: false);
         }
-        catch
+        finally
         {
-            // IteratorCloseAll(openIters, the throw completion) for whatever leaves the step - a member's `next` that
-            // threw, the TypeError of a strict length mismatch, or an exception that ends the run, a constraint that
-            // tripped in a member's `next` or in a `return` a close above was running. The rule is the one a for-of
-            // follows when a constraint trips in its body: the iterators still open are closed, with a throw completion,
-            // so their `return` runs and only a constraint tripping in one of those replaces what is leaving. An
-            // iterator a close above already took out of the list is not closed again.
-            //
-            // These closes are IfAbruptCloseIterators inside the helper's closure (https://tc39.es/ecma262/#sec-iteratorzip
-            // step 3), so the generator is still executing while they run: a `return` that calls the helper's own next()
-            // or return() meets GeneratorValidate's TypeError (https://tc39.es/ecma262/#sec-generatorvalidate step 6), as
-            // test262's zip/suspended-yield-iterator-close-calls-return.js pins. Marked completed before them instead, a
-            // re-entrant return() closed the list itself and emptied it under this loop.
-            try
+            // Still executing: the step threw.
+            if (_state == GeneratorState.Executing)
             {
-                CloseAllIterators(CompletionType.Throw);
+                CloseAfterThrow();
             }
-            finally
-            {
-                _state = GeneratorState.Completed;
-                _exhausted = true;
-            }
+        }
+    }
 
-            throw;
+    /// <summary>
+    /// IteratorCloseAll(openIters, the throw completion) for whatever leaves the step - a member's `next` that
+    /// threw, the TypeError of a strict length mismatch, or an exception that ends the run, a constraint that
+    /// tripped in a member's `next` or in a `return` a close was running. The rule is the one a for-of
+    /// follows when a constraint trips in its body: the iterators still open are closed, with a throw completion,
+    /// so their `return` runs and only a constraint tripping in one of those replaces what is leaving. An
+    /// iterator that was already closed is not closed again.
+    /// <para>
+    /// These closes are IfAbruptCloseIterators inside the helper's closure (https://tc39.es/ecma262/#sec-iteratorzip
+    /// step 3), so the generator is still executing while they run: a `return` that calls the helper's own next()
+    /// or return() meets GeneratorValidate's TypeError (https://tc39.es/ecma262/#sec-generatorvalidate step 6), as
+    /// test262's zip/suspended-yield-iterator-close-calls-return.js pins. Marked completed before them instead, a
+    /// re-entrant return() closed the members itself, under this loop.
+    /// </para>
+    /// </summary>
+    private void CloseAfterThrow()
+    {
+        try
+        {
+            CloseAllIterators(CompletionType.Throw);
+        }
+        finally
+        {
+            _state = GeneratorState.Completed;
+            _exhausted = true;
         }
     }
 
@@ -923,7 +817,7 @@ internal sealed class ZipIterator : ObjectInstance
 
     private IteratorHelper.StepResult ExecuteStep()
     {
-        var iterCount = _iters.Count;
+        var iterCount = _iters.Length;
 
         // If no iterators, we're done immediately
         if (iterCount == 0)
@@ -940,10 +834,7 @@ internal sealed class ZipIterator : ObjectInstance
         // Step through each iterator
         for (var i = 0; i < iterCount; i++)
         {
-            var iter = _iters[i];
-
-            // Check if this iterator is still open
-            if (!_openIters.Contains(iter))
+            if (_iters[i] is not { } iter)
             {
                 // Already closed, use padding
                 anyDone = true;
@@ -952,31 +843,19 @@ internal sealed class ZipIterator : ObjectInstance
                 continue;
             }
 
-            bool stepDone;
-            ObjectInstance? stepResult = null;
-            try
-            {
-                stepDone = !iter.TryIteratorStep(out stepResult);
-            }
-            catch
-            {
-                // Per spec: If IteratorStepValue throws, remove iter from openIters
-                // then call IteratorCloseAll on remaining
-                _openIters.Remove(iter);
-                throw;
-            }
-
-            if (stepDone)
+            // Per spec: If IteratorStepValue throws or answers done, remove iter from openIters.
+            // Next then calls IteratorCloseAll on the remaining for one that threw.
+            _iters[i] = null;
+            if (!iter.TryStepValue(out var value))
             {
                 // Iterator is done
                 anyDone = true;
                 if (firstDoneIndex < 0) firstDoneIndex = i;
-                _openIters.Remove(iter);
 
                 if (_mode == ZipMode.Shortest)
                 {
                     // Close all other open iterators in reverse order
-                    CloseOpenIteratorsInReverse(i);
+                    CloseAllIterators(CompletionType.Return);
                     _exhausted = true;
                     return IteratorHelper.StepResult.DoneResult;
                 }
@@ -990,29 +869,16 @@ internal sealed class ZipIterator : ObjectInstance
                         // If any is NOT done, close openIters and throw
                         for (var k = 1; k < iterCount; k++)
                         {
-                            var otherIter = _iters[k];
-                            if (!_openIters.Contains(otherIter))
+                            if (_iters[k] is not { } otherIter)
                             {
                                 continue;
                             }
 
-                            bool otherDone;
-                            try
+                            _iters[k] = null;
+                            if (otherIter.TryIteratorStep(out _))
                             {
-                                otherDone = !otherIter.TryIteratorStep(out _);
-                            }
-                            catch
-                            {
-                                _openIters.Remove(otherIter);
-                                throw;
-                            }
+                                _iters[k] = otherIter;
 
-                            if (otherDone)
-                            {
-                                _openIters.Remove(otherIter);
-                            }
-                            else
-                            {
                                 // Not done - iterators have different lengths
                                 CloseAllIterators(CompletionType.Throw);
                                 _exhausted = true;
@@ -1039,18 +905,8 @@ internal sealed class ZipIterator : ObjectInstance
             }
             else
             {
+                _iters[i] = iter;
                 allDone = false;
-                JsValue value;
-                try
-                {
-                    value = stepResult!.Get(CommonProperties.Value);
-                }
-                catch
-                {
-                    // If getting the value throws, remove iter and close others
-                    _openIters.Remove(iter);
-                    throw;
-                }
                 results[i] = value;
             }
         }
@@ -1089,49 +945,6 @@ internal sealed class ZipIterator : ObjectInstance
         return Undefined;
     }
 
-    private void CloseOpenIteratorsInReverse(int upToIndex)
-    {
-        // Per IteratorCloseAll spec with Return completion:
-        // Close all open iterators in reverse order, accumulating the first exception
-        Exception? caughtException = null;
-        var isThrowCompletion = false;
-
-        // Popped from the end, which is IteratorCloseAll's reverse List order, and out of the list before it is closed,
-        // whatever the close raises: see CloseAllIterators.
-        while (_openIters.Count > 0)
-        {
-            var last = _openIters.Count - 1;
-            var openIter = _openIters[last];
-            _openIters.RemoveAt(last);
-
-            // Find the index of this iterator in the original list
-            var originalIndex = _iters.IndexOf(openIter);
-            if (originalIndex != upToIndex && originalIndex != -1)
-            {
-                try
-                {
-                    openIter.Close(isThrowCompletion ? CompletionType.Throw : CompletionType.Normal);
-                }
-                catch (Exception ex) when (!Throw.MustPropagateHostException(ex))
-                {
-                    // Capture the first exception, subsequent ones are ignored. One that ends the run - a constraint
-                    // that tripped inside a `return` - is neither: it propagates at once.
-                    if (caughtException is null)
-                    {
-                        caughtException = ex;
-                        isThrowCompletion = true;
-                    }
-                }
-            }
-        }
-
-        // Rethrow the first captured exception
-        if (caughtException is not null)
-        {
-            throw caughtException;
-        }
-    }
-
     private void CloseAllIterators(CompletionType completionType)
     {
         // Per IteratorCloseAll spec:
@@ -1141,16 +954,18 @@ internal sealed class ZipIterator : ObjectInstance
         Exception? caughtException = null;
         var isThrowCompletion = completionType == CompletionType.Throw;
 
-        // Popped from the end, which is IteratorCloseAll's reverse List order (https://tc39.es/ecma262/#sec-iteratorcloseall
-        // step 1), and never indexed from a count taken before the loop: the list is what a close may have changed.
-        while (_openIters.Count > 0)
+        // From the end, which is IteratorCloseAll's reverse List order (https://tc39.es/ecma262/#sec-iteratorcloseall step 1).
+        for (var i = _iters.Length - 1; i >= 0; i--)
         {
-            // Out of the list before it is closed. A constraint that trips inside its `return` propagates from here
-            // (below), and Next's catch then closes what is still open: an iterator left in the list would be closed a
-            // second time there, while one taken out as it is closed never is, and none still open is skipped.
-            var last = _openIters.Count - 1;
-            var openIter = _openIters[last];
-            _openIters.RemoveAt(last);
+            if (_iters[i] is not { } openIter)
+            {
+                continue;
+            }
+
+            // No longer open before it is closed. A constraint that trips inside its `return` propagates from here
+            // (below), and Next then closes what is still open: an iterator still held here would be closed a
+            // second time there.
+            _iters[i] = null;
 
             try
             {

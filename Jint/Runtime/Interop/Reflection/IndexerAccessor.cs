@@ -287,7 +287,7 @@ internal sealed class IndexerAccessor : ReflectionAccessor
 
     public override bool Writable => _writable;
 
-    protected override object? DoGetValue(object target, string memberName)
+    protected override object? DoGetValue(Engine engine, object target, string memberName)
     {
         if (_getter is null)
         {
@@ -310,16 +310,16 @@ internal sealed class IndexerAccessor : ReflectionAccessor
         {
             var compiled = _compiledGetter;
             return compiled is not null
-                ? InvokeCompiled(compiled, target, _key)
-                : _getter.Invoke(target, _keyParameters);
+                ? InvokeCompiled(engine, compiled, target, _key)
+                : HostException.Invoke(engine, _getter, target, _keyParameters);
         }
-        catch (TargetInvocationException tie) when (tie.InnerException is KeyNotFoundException)
+        catch (Exception exception) when (exception is KeyNotFoundException or TargetInvocationException { InnerException: KeyNotFoundException })
         {
             return JsValue.Undefined;
         }
     }
 
-    protected override void DoSetValue(object target, string memberName, object? value)
+    protected override void DoSetValue(Engine engine, object target, string memberName, object? value)
     {
         if (_setter is null)
         {
@@ -340,7 +340,7 @@ internal sealed class IndexerAccessor : ReflectionAccessor
         if (setter is null || value is null || value.GetType() != MemberType)
         {
             object?[] parameters = [_key, value];
-            _setter.Invoke(target, parameters);
+            HostException.Invoke(engine, _setter, target, parameters);
             return;
         }
 
@@ -348,7 +348,7 @@ internal sealed class IndexerAccessor : ReflectionAccessor
         {
             setter(target, _key, value);
         }
-        catch (Exception exception) when (exception is not TargetInvocationException)
+        catch (Exception exception) when (HostException.NeedsWrapper(engine, exception))
         {
             throw new TargetInvocationException(exception);
         }
@@ -362,11 +362,11 @@ internal sealed class IndexerAccessor : ReflectionAccessor
     /// also what keeps a refusable descriptor out of the interpreter's member lane, which declines dictionaries
     /// (<see cref="ObjectWrapper.TryGetInlineCacheableDescriptor"/>) and could not report one.
     /// </summary>
-    protected override bool RefusesAsReadOnly(TargetInvocationException exception)
+    protected override bool RefusesAsReadOnly(Exception exception)
         => _targetIsDictionary
            && _containsKey is not null
-           && exception.InnerException is NotSupportedException inner
-           && !Throw.MustPropagateHostException(inner);
+           && ((exception as TargetInvocationException)?.InnerException ?? exception) is NotSupportedException refusal
+           && !Throw.MustPropagateHostException(refusal);
 
     public override PropertyDescriptor CreatePropertyDescriptor(Engine engine, object target, string memberName, bool enumerable = true)
     {
@@ -404,19 +404,19 @@ internal sealed class IndexerAccessor : ReflectionAccessor
         var compiled = _compiledContainsKey;
         if (compiled is null)
         {
-            return _containsKey.Invoke(target, _keyParameters) as bool? == true;
+            return HostException.InvokeEntryMember(_containsKey, target, _keyParameters) as bool? == true;
         }
 
         return InvokeCompiled(compiled, target, _key);
     }
 
-    private static object? InvokeCompiled(CompiledKeyedAccessor.KeyedIndexerGetter getter, object target, object key)
+    private static object? InvokeCompiled(Engine engine, CompiledKeyedAccessor.KeyedIndexerGetter getter, object target, object key)
     {
         try
         {
             return getter(target, key);
         }
-        catch (Exception exception) when (exception is not TargetInvocationException)
+        catch (Exception exception) when (HostException.NeedsWrapper(engine, exception))
         {
             // reflection wraps whatever the indexer throws, the compiled delegate rethrows it as-is:
             // normalize so the callers' TargetInvocationException handling stays identical
@@ -430,7 +430,7 @@ internal sealed class IndexerAccessor : ReflectionAccessor
         {
             return predicate(target, key);
         }
-        catch (Exception exception) when (exception is not TargetInvocationException)
+        catch (Exception exception) when (HostException.NeedsWrapper(exception))
         {
             throw new TargetInvocationException(exception);
         }

@@ -39,6 +39,8 @@ internal sealed class HostDefinedContinuation : IPromiseContinuation
             _hooks.Exit(engine, token);
         }
     }
+
+    public void AddWaiting(List<JsPromise> waiting) => _continuation.AddWaiting(waiting);
 }
 
 /// <summary>
@@ -48,23 +50,21 @@ internal sealed class HostDefinedContinuation : IPromiseContinuation
 /// </summary>
 /// <remarks>
 /// One instance serves the fulfill and the reject reaction, which both carry it as their continuation and no
-/// handler or capability of their own. Running it is <see cref="PromiseOperations.RunReactionJob"/>'s handler
-/// path verbatim, except that only the handler call itself sits inside the hooks — resolving the derived
-/// promise does not, as in the spec, so a thenable it adopts captures the state current outside the callback.
+/// handler or capability of their own.
 /// </remarks>
 internal sealed class HostDefinedReactionHandlers : IPromiseContinuation
 {
     private readonly JobCallbackHooks _hooks;
     private readonly object _hostDefined;
-    private readonly ICallable? _onFulfilled;
-    private readonly ICallable? _onRejected;
+    private readonly JsValue _onFulfilled;
+    private readonly JsValue _onRejected;
     private readonly PromiseCapability? _capability;
 
     internal HostDefinedReactionHandlers(
         JobCallbackHooks hooks,
         object hostDefined,
-        ICallable? onFulfilled,
-        ICallable? onRejected,
+        JsValue onFulfilled,
+        JsValue onRejected,
         PromiseCapability? capability)
     {
         _hooks = hooks;
@@ -75,45 +75,19 @@ internal sealed class HostDefinedReactionHandlers : IPromiseContinuation
     }
 
     public void Invoke(Engine engine, JsValue value, ReactionType type)
+        => PromiseOperations.RunReactionJob(
+            engine,
+            _capability,
+            type == ReactionType.Fulfill ? _onFulfilled : _onRejected,
+            type,
+            value,
+            _hooks,
+            _hostDefined);
+
+    public void AddWaiting(List<JsPromise> waiting)
     {
-        var handler = type == ReactionType.Fulfill ? _onFulfilled : _onRejected;
-        if (handler is null)
-        {
-            // e. The handler is empty: the settlement passes through to the derived promise, and there is no
-            // job callback to call.
-            if (type == ReactionType.Fulfill)
-            {
-                _capability?.Resolve(value);
-            }
-            else
-            {
-                _capability?.Reject(value);
-            }
-
-            return;
-        }
-
-        using var realm = PromiseOperations.EnterJobRealm(engine, handler);
-        try
-        {
-            JsValue result;
-
-            // f. Let handlerResult be HostCallJobCallback(handler, undefined, « argument »).
-            var token = _hooks.Enter(engine, _hostDefined);
-            try
-            {
-                result = handler.Call(JsValue.Undefined, value);
-            }
-            finally
-            {
-                _hooks.Exit(engine, token);
-            }
-
-            _capability?.Resolve(result);
-        }
-        catch (Exception e) when (ThrowCompletion.Is(e))
-        {
-            _capability?.Reject(ThrowCompletion.ValueOf(e, ThrowCompletion.RealmOf(engine, handler)));
-        }
+        _capability?.AddWaiting(waiting);
+        PromiseCapability.Of(_onFulfilled)?.AddWaiting(waiting);
+        PromiseCapability.Of(_onRejected)?.AddWaiting(waiting);
     }
 }

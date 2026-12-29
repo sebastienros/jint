@@ -1,5 +1,4 @@
 using System.Runtime.CompilerServices;
-using System.Runtime.ExceptionServices;
 using Jint.Native;
 using Jint.Native.Function;
 using Jint.Runtime.Descriptors;
@@ -74,17 +73,11 @@ public sealed class ClrFunction : Function, IEquatable<ClrFunction>
         {
             return _func(thisObject, arguments);
         }
-        catch (Exception e) when (e is not JavaScriptException && !Throw.MustPropagateHostException(e))
+        catch (Exception e) when (e is not JavaScriptException
+                                  && !Throw.MustPropagateHostException(e)
+                                  && HostException.MayReachScript(_engine, e))
         {
-            if (_engine.Options.Interop.ExceptionHandler(e))
-            {
-                Throw.FromClrException(_engine, e);
-            }
-            else
-            {
-                ExceptionDispatchInfo.Capture(e).Throw();
-            }
-
+            Throw.FromHost(_engine, e);
             return Undefined;
         }
     }

@@ -109,41 +109,26 @@ public sealed partial class ArrayConstructor : Constructor
         {
             var iterations = 0;
             long index = -1;
-            try
+            while (iterator.TryIteratorStepValue(out var jsValue))
             {
-                while (true)
+                if (++iterations % ConstraintCheckInterval == 0)
                 {
-                    if (++iterations % ConstraintCheckInterval == 0)
-                    {
-                        _engine.Constraints.Check();
-                    }
-
-                    if (!iterator.TryIteratorStepValue(out var jsValue))
-                    {
-                        break;
-                    }
-
-                    index++;
-
-                    if ((uint) builder.Length >= maxLength)
-                    {
-                        ArrayInstance.ThrowMaximumArraySizeReachedException(_engine, (ulong) builder.Length + 1);
-                    }
-
-                    if (callable is not null)
-                    {
-                        jsValue = invoker.Call(thisArg, jsValue, index);
-                    }
-
-                    builder.Add(jsValue);
+                    _engine.Constraints.Check();
                 }
-            }
-            catch
-            {
-                // Only the mapper is the caller's own abrupt completion; a failure inside the step
-                // has set the record's [[Done]] and must propagate unclosed (IteratorStepValue).
-                iterator.CloseIfNotDone(CompletionType.Throw);
-                throw;
+
+                index++;
+
+                if ((uint) builder.Length >= maxLength)
+                {
+                    ArrayInstance.ThrowMaximumArraySizeReachedException(_engine, (ulong) builder.Length + 1);
+                }
+
+                if (callable is not null)
+                {
+                    jsValue = invoker.Call(thisArg, jsValue, index);
+                }
+
+                builder.Add(jsValue);
             }
 
             return ConstructFromBuilder(ref builder);
@@ -152,6 +137,10 @@ public sealed partial class ArrayConstructor : Constructor
         {
             builder.Dispose();
             invoker.Return();
+
+            // Only the mapper is the caller's own abrupt completion; a failure inside the step
+            // has set the record's [[Done]] and must propagate unclosed (IteratorStepValue).
+            iterator.CloseIfNotDone(CompletionType.Throw);
         }
     }
 
@@ -368,7 +357,8 @@ public sealed partial class ArrayConstructor : Constructor
                 ProcessAsyncIteratorValue(value, target, callable, thisArg, promiseCapability, capturedK, iterator,
                     () => FromAsyncIteratorLoop(iterator, target, callable, thisArg, promiseCapability, capturedK + 1));
             },
-            reason => promiseCapability.Reject(reason));
+            reason => promiseCapability.Reject(reason),
+            promiseCapability);
         }
         catch (Exception e) when (ThrowCompletion.Is(e))
         {
@@ -417,7 +407,8 @@ public sealed partial class ArrayConstructor : Constructor
                 {
                     AsyncIteratorClose(_engine, iterator);
                     promiseCapability.Reject(reason);
-                });
+                },
+                promiseCapability);
         }
         else
         {
@@ -476,7 +467,8 @@ public sealed partial class ArrayConstructor : Constructor
                 {
                     if (capturedIterator is not null) AsyncIteratorClose(_engine, capturedIterator);
                     promiseCapability.Reject(reason);
-                });
+                },
+                promiseCapability);
             }
             else
             {
@@ -584,7 +576,8 @@ public sealed partial class ArrayConstructor : Constructor
             var capturedK = k;
             PromiseOperations.UponPromise(_engine, (JsPromise) valuePromise,
                 resolvedValue => ProcessArrayLikeMappedValue(arrayLike, resolvedValue, target, callable, thisArg, promiseCapability, capturedK, len),
-                reason => promiseCapability.Reject(reason));
+                reason => promiseCapability.Reject(reason),
+                promiseCapability);
         }
         catch (Exception e) when (ThrowCompletion.Is(e))
         {
@@ -629,7 +622,8 @@ public sealed partial class ArrayConstructor : Constructor
                     // Awaits and nothing else, and the next turn's own Await keeps this from recursing.
                     FromAsyncArrayLikeLoop(arrayLike, target, callable, thisArg, promiseCapability, capturedK + 1, len);
                 },
-                reason => promiseCapability.Reject(reason));
+                reason => promiseCapability.Reject(reason),
+                promiseCapability);
             }
             else
             {

@@ -1440,46 +1440,38 @@ public sealed partial class ArrayPrototype : ArrayInstance
 
         var itemCount = items.Count;
 
-        // don't eat inner exceptions
-        try
+        if (compareFn is null)
         {
-            if (compareFn is null)
-            {
-                SortByCachedStringKeys(items);
-            }
-            else
-            {
-                var comparer = ArrayComparer.WithFunction(_engine, compareFn);
-                // StableOrder, not List<T>.Sort: the spec has required stability since ES2019, and the
-                // sort must terminate however inconsistent the script's comparison function is. See
-                // SortExtensions.StableOrder.
-                items = items.StableOrder(comparer).ToList();
-            }
-
-            for (uint j = 0; j < itemCount; j++)
-            {
-                if (j > 0 && j % ConstraintCheckInterval == 0)
-                {
-                    _engine.Constraints.Check();
-                }
-
-                obj.Set(j, items[(int) j], updateLength: false, throwOnError: true);
-            }
-
-            // Holes (TryGetValue returned false) only need clearing when the input had holes.
-            for (uint j = (uint) itemCount; j < len; ++j)
-            {
-                if (j % ConstraintCheckInterval == 0)
-                {
-                    _engine.Constraints.Check();
-                }
-
-                obj.DeletePropertyOrThrow(j);
-            }
+            SortByCachedStringKeys(items);
         }
-        catch (InvalidOperationException e)
+        else
         {
-            throw e.InnerException ?? e;
+            var comparer = ArrayComparer.WithFunction(_engine, compareFn);
+            // StableOrder, not List<T>.Sort: the spec has required stability since ES2019, and the
+            // sort must terminate however inconsistent the script's comparison function is. See
+            // SortExtensions.StableOrder.
+            items = items.StableOrder(comparer).ToList();
+        }
+
+        for (uint j = 0; j < itemCount; j++)
+        {
+            if (j > 0 && j % ConstraintCheckInterval == 0)
+            {
+                _engine.Constraints.Check();
+            }
+
+            obj.Set(j, items[(int) j], updateLength: false, throwOnError: true);
+        }
+
+        // Holes (TryGetValue returned false) only need clearing when the input had holes.
+        for (uint j = (uint) itemCount; j < len; ++j)
+        {
+            if (j % ConstraintCheckInterval == 0)
+            {
+                _engine.Constraints.Check();
+            }
+
+            obj.DeletePropertyOrThrow(j);
         }
 
         return obj.Target;
@@ -2336,17 +2328,10 @@ public sealed partial class ArrayPrototype : ArrayInstance
     {
         var comparer = ArrayComparer.WithFunction(_engine, compareFn);
 
-        try
-        {
-            // StableOrder, not a BCL sort: the sort must be stable (spec, since ES2019) and must
-            // terminate even when the script's comparison function is inconsistent. See
-            // SortExtensions.StableOrder.
-            return array.StableOrder(comparer);
-        }
-        catch (InvalidOperationException e)
-        {
-            throw e.InnerException ?? e;
-        }
+        // StableOrder, not a BCL sort: the sort must be stable (spec, since ES2019) and must
+        // terminate even when the script's comparison function is inconsistent. See
+        // SortExtensions.StableOrder.
+        return array.StableOrder(comparer);
     }
 
     private ICallable? GetCompareFunction(JsValue compareArg)

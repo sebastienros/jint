@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using Jint.Native;
 using Jint.Runtime;
+using Jint.Runtime.Interop;
 
 namespace Jint.Extensions;
 
@@ -27,7 +28,7 @@ internal static class ReflectionExtensions
             var propertyInfo = (PropertyInfo) memberInfo;
             if (value != null && propertyInfo.PropertyType.IsInstanceOfType(value))
             {
-                propertyInfo.SetValue(forObject, value);
+                HostException.SetValue(engine: null, propertyInfo, forObject, value);
             }
         }
     }

@@ -17,12 +17,12 @@ internal sealed class FieldAccessor : CompilableMemberAccessor
     // FieldAccessException to the host instead of the ordinary non-writable [[Set]] answer.
     public override bool Writable => (_fieldInfo.Attributes & (FieldAttributes.InitOnly | FieldAttributes.Literal)) == (FieldAttributes) 0;
 
-    protected override object? ReflectionGetValue(object target)
+    protected override object? ReflectionGetValue(Engine engine, object target)
     {
         return _fieldInfo.GetValue(target);
     }
 
-    protected override void ReflectionSetValue(object target, object? value)
+    protected override void ReflectionSetValue(Engine engine, object target, object? value)
     {
         _fieldInfo.SetValue(target, value);
     }

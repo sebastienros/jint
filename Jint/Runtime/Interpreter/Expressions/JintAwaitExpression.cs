@@ -3,7 +3,6 @@ using Jint.Native.AsyncFunction;
 using Jint.Native.AsyncGenerator;
 using Jint.Native.Disposable;
 using Jint.Native.Promise;
-using Jint.Runtime.Modules;
 using Environment = Jint.Runtime.Environments.Environment;
 
 namespace Jint.Runtime.Interpreter.Expressions;
@@ -188,6 +187,8 @@ internal sealed class JintAwaitExpression : JintExpression
             _asyncGenerator._awaitSuspended = false;
             _asyncGenerator.AsyncGeneratorContinueForAwait(_capability);
         }
+
+        public void AddWaiting(List<JsPromise> waiting) => _capability.AddWaiting(waiting);
     }
 
     private JsValue SuspendForAwait(EvaluationContext context, AsyncFunctionInstance asyncInstance, JsPromise? promise, JsValue value)
@@ -239,6 +240,7 @@ internal sealed class JintAwaitExpression : JintExpression
         var context = engine._evaluationContext;
 
         Completion result;
+        Exception? interruption = null;
         try
         {
             if (asyncInstance._body is not null)
@@ -253,8 +255,10 @@ internal sealed class JintAwaitExpression : JintExpression
             {
                 result = new Completion(CompletionType.Normal, JsValue.Undefined, null!);
             }
+
+            interruption = null;
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, out interruption))
         {
             var error = ThrowCompletion.ValueOf(e, engine.Realm);
             var env = engine.ExecutionContext.LexicalEnvironment;
@@ -268,14 +272,16 @@ internal sealed class JintAwaitExpression : JintExpression
             DisposeAndSettle(engine, asyncInstance, env, new Completion(CompletionType.Throw, error, null!));
             return;
         }
-        catch (Exception e)
+        finally
         {
-            // a raw constraint exception (TimeoutException, ExecutionCanceledException) must not leak
-            // the entered frame: the execution-context depth gates the host-boundary constraint
-            // checks, and a leaked frame would satisfy the gate forever
-            engine.LeaveExecutionContext();
-            SourceTextModule.InterruptionHandlerOf(asyncInstance)?.Invoke(e);
-            throw;
+            if (interruption is not null)
+            {
+                // a raw constraint exception (TimeoutException, ExecutionCanceledException) must not leak
+                // the entered frame: the execution-context depth gates the host-boundary constraint
+                // checks, and a leaked frame would satisfy the gate forever
+                engine.LeaveExecutionContext();
+                asyncInstance.EndInterrupted(interruption);
+            }
         }
 
         if (asyncInstance._state == AsyncFunctionState.SuspendedAwait)
@@ -314,7 +320,8 @@ internal sealed class JintAwaitExpression : JintExpression
                     Leave();
                     SettleAsyncResumeCompletion(asyncInstance, final);
                 },
-                SourceTextModule.InterruptionHandlerOf(asyncInstance));
+                asyncInstance.EndInterrupted,
+                asyncInstance);
         }
         finally
         {
