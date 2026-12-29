@@ -29,7 +29,10 @@ internal sealed partial class HtmlTreeBuilder
         Charge(1);
         if (_templateHasValidShadowMode)
         {
-            if (!_context.AllowDeclarativeShadowRoots || ReferenceEquals(AdjustedCurrent, _open[0]))
+            // The current node and not the adjusted one: "in the fragment case a top-level template element never attaches a
+            // shadow root to the parser's fragment context element". That root would be outside of the fragment, where no
+            // sanitizer looks. https://html.spec.whatwg.org/multipage/parsing.html#parsing-main-inhead
+            if (!_context.AllowDeclarativeShadowRoots || ReferenceEquals(Current, _open[0]))
             { InsertTokenElement(); return; }
             StartDeclarativeShadowTemplate();
             return;
