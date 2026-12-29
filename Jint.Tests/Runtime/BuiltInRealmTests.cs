@@ -339,6 +339,35 @@ public class BuiltInRealmTests
     }
 
     /// <summary>
+    /// When a host function that throws ends the steps, their promise is rejected with an error of the realm that a
+    /// <c>throw</c> of theirs has.
+    /// </summary>
+    [TestCase("other.Array.fromAsync([1], stop)")]
+    [TestCase("other.AsyncIterator.prototype.forEach.call(source, stop)")]
+    [TestCase("other.AsyncIterator.prototype.map.call(source, stop).next()")]
+    // the next() of this realm, for a helper that the other one made
+    [TestCase("AsyncIterator.prototype.map.call(source, stop).next.call(other.AsyncIterator.prototype.map.call(source, stop))")]
+    public void AnInterruptedBuiltInRejectsWithTheErrorOfItsRealm(string promise)
+    {
+        var engine = CreateEngine();
+        engine.SetValue("stop", new Action(() => throw new InvalidOperationException()));
+
+        var act = () => engine.Execute($$"""
+            const source = { next() { return { done: false, value: 1 }; }, return() { return {}; } };
+            const interrupted = {{promise}};
+            """);
+        act.Should().Throw<InvalidOperationException>();
+
+        engine.Execute("""
+            let outcome = 'pending';
+            interrupted.then(
+                () => { outcome = 'fulfilled'; },
+                e => { outcome = e.constructor.name + (e.constructor === other.Error ? ' of the other realm' : ' of this realm'); });
+            """);
+        engine.Evaluate("outcome").AsString().Should().Be("Error of the other realm");
+    }
+
+    /// <summary>
     /// The promise of <c>importValue</c>
     /// (<a href="https://tc39.es/proposal-shadowrealm/#sec-shadowrealm.prototype.importvalue">ShadowRealm.prototype.importValue</a>).
     /// </summary>

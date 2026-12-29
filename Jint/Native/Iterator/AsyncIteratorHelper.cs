@@ -92,7 +92,7 @@ internal abstract class AsyncIteratorHelper : ObjectInstance, IInterruptedWaiter
     void IInterruptedWaiter.EndInterrupted(Exception exception)
     {
         End();
-        ((IInterruptedWaiter) _step!).EndInterrupted(exception);
+        _step!.RejectInterrupted(exception, Realm, Interruption.OfJob);
     }
 
     void IPromiseWaiter.AddWaiting(List<JsPromise> waiting) => _step!.AddWaiting(waiting);
