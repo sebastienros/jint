@@ -130,8 +130,15 @@ public sealed partial class Page : IAsyncDisposable
 
     private void InitializeLazyAboutBlank(Engine engine)
     {
-        LoadInto(engine, "about:blank", "", response: null, referrer: "", onPhase: null, NextLoaderId(), creator: null, signalNavigation: false);
-        RecordFirstHistoryEntry(engine);
+        try
+        {
+            LoadInto(engine, "about:blank", "", response: null, referrer: "", onPhase: null, NextLoaderId(), creator: null, signalNavigation: false);
+        }
+        finally
+        {
+            // Also when a listener of an init script used up the limit of the turn.
+            RecordFirstHistoryEntry(engine);
+        }
     }
 
     /// <summary>
