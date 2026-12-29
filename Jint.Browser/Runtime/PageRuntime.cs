@@ -310,6 +310,12 @@ internal sealed class PageRuntime : Jint.WebApi.IEnvironmentSettingsProvider
     /// </remarks>
     internal Action<NavigationPhase>? DocumentPhase { get; set; }
 
+    /// <summary>
+    /// https://html.spec.whatwg.org/multipage/document-lifecycle.html#completely-loaded, for the displayed document: its
+    /// <c>load</c> and <c>pageshow</c> have fired. A later <c>document.open()</c> does not take it back.
+    /// </summary>
+    internal bool CompletelyLoaded { get; set; }
+
     internal Node? CurrentScript { get; set; }
 
     /// <summary><c>Window.prototype</c>, which is the global object's <c>[[Prototype]]</c>.</summary>

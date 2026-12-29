@@ -32,7 +32,7 @@ internal sealed class DomLocation(PageRuntime runtime)
     internal JsValue Set(string component, JsValue[] arguments)
     {
         var value = UrlValues.ToUsvString(DomConvert.At(arguments, 0));
-        if (component == "href") runtime.Page.RequestNavigation(value, replace: false, engine: runtime.Engine);
+        if (component == "href") LocationInstaller.Navigate(runtime, value);
         else if (component == "hash") LocationInstaller.WriteHash(runtime, value);
         else LocationInstaller.Write(runtime, value, component switch
         {

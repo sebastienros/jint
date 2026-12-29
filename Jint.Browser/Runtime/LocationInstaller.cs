@@ -26,7 +26,7 @@ internal static class LocationInstaller
 
         Accessor(engine, wrapper, "href",
             static runtime => runtime.DocumentUrl,
-            static (runtime, value) => runtime.Page.RequestNavigation(value, replace: false, engine: runtime.Engine));
+            static (runtime, value) => Navigate(runtime, value));
 
         Accessor(engine, wrapper, "protocol",
             static runtime => Read(runtime, static url => url.SerializeProtocol()),
@@ -61,8 +61,8 @@ internal static class LocationInstaller
         // Read-only: an origin is derived, and HTML declares no setter for it.
         Accessor(engine, wrapper, "origin", static runtime => Read(runtime, static url => url.SerializeOrigin()), setter: null);
 
-        Method(engine, wrapper, "assign", 1, static (runtime, value) => runtime.Page.RequestNavigation(value, replace: false, engine: runtime.Engine));
-        Method(engine, wrapper, "replace", 1, static (runtime, value) => runtime.Page.RequestNavigation(value, replace: true, engine: runtime.Engine));
+        Method(engine, wrapper, "assign", 1, static (runtime, value) => Navigate(runtime, value));
+        Method(engine, wrapper, "replace", 1, static (runtime, value) => runtime.Page.RequestNavigation(value, HistoryHandling.Replace, engine: runtime.Engine));
 
         wrapper.DefineOwnPropertyUnchecked(
             "reload",
@@ -73,7 +73,7 @@ internal static class LocationInstaller
 
                     // reload: the document's URL may already carry a fragment, and re-navigating to it would
                     // otherwise be recognized as a fragment navigation and reload nothing at all.
-                    runtime.Page.RequestNavigation(runtime.DocumentUrl, replace: true, reload: true);
+                    runtime.Page.RequestNavigation(runtime.DocumentUrl, HistoryHandling.Replace, reload: true);
                     return JsValue.Undefined;
                 }),
                 PropertyFlag.OnlyEnumerable));
@@ -85,6 +85,17 @@ internal static class LocationInstaller
                     JsString.Create(PageRuntime.Of(thisObject, "toString").DocumentUrl)),
                 PropertyFlag.OnlyEnumerable));
     }
+
+    /// <summary>
+    /// https://html.spec.whatwg.org/multipage/nav-history-apis.html#location-object-navigate, for every member but
+    /// <c>replace()</c> and <c>reload()</c>: a document that has not completely loaded gives up its entry, unless a user has just
+    /// used the page.
+    /// </summary>
+    internal static void Navigate(PageRuntime runtime, string url)
+        => runtime.Page.RequestNavigation(
+            url,
+            Events.BrowserEventRealm.Of(runtime.Engine).HasTransientActivation ? HistoryHandling.Auto : HistoryHandling.ReplaceBeforeLoad,
+            engine: runtime.Engine);
 
     /// <summary>
     /// A component read: the document's URL through the WHATWG parser, or the empty string for a URL the
@@ -116,7 +127,7 @@ internal static class LocationInstaller
         }
 
         setter(url, value);
-        runtime.Page.RequestNavigation(url.Serialize(), replace: false, engine: runtime.Engine);
+        Navigate(runtime, url.Serialize());
     }
 
     /// <summary>
@@ -172,7 +183,7 @@ internal static class LocationInstaller
         }
 
         // Step 9.
-        runtime.Page.RequestNavigation(url.Serialize(), replace: false, engine: runtime.Engine);
+        Navigate(runtime, url.Serialize());
     }
 
     private static void Accessor(
