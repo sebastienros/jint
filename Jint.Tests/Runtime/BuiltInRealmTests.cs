@@ -134,6 +134,24 @@ public class BuiltInRealmTests
     [TestCase("thrownBy(() => g.Set())", "g.TypeError")]
     [TestCase("thrownBy(() => Reflect.construct(g.Set, [[1]], Object.assign(function () { }, { prototype: {} })))", "g.TypeError")]
 
+    // a new WeakSet with an add that is no function, when a script has read the original one and when none has
+    [TestCase("thrownBy(() => { g.WeakSet.prototype.add = 5; new g.WeakSet([{}]); })", "g.TypeError")]
+    [TestCase("thrownBy(() => Reflect.construct(g.WeakSet, [[{}]], Object.assign(function () { }, { prototype: {} })))", "g.TypeError")]
+    [TestCase("proto(new g.WeakSet([{}]))", "g.WeakSet.prototype")]
+
+    // an exec that answers neither null nor an object, and one that is missing
+    [TestCase("thrownBy(() => g.RegExp.prototype.test.call({ exec() { return 1; } }, ''))", "g.TypeError")]
+    [TestCase("thrownBy(() => g.RegExp.prototype.test.call({}, ''))", "g.TypeError")]
+    [TestCase("thrownBy(() => g.RegExp.prototype[Symbol.search].call({ exec() { return 1; } }, ''))", "g.TypeError")]
+
+    // the options of base64
+    [TestCase("thrownBy(() => g.Uint8Array.fromBase64('', 1))", "g.TypeError")]
+    [TestCase("thrownBy(() => g.Uint8Array.fromBase64('', { alphabet: 'x' }))", "g.TypeError")]
+    [TestCase("thrownBy(() => g.Uint8Array.fromBase64('', { lastChunkHandling: 'x' }))", "g.TypeError")]
+    [TestCase("thrownBy(() => g.Uint8Array.prototype.setFromBase64.call(new Uint8Array(1), '', { lastChunkHandling: 'x' }))", "g.TypeError")]
+    [TestCase("thrownBy(() => g.Uint8Array.prototype.toBase64.call(new Uint8Array(1), 1))", "g.TypeError")]
+    [TestCase("thrownBy(() => g.Uint8Array.prototype.toBase64.call(new Uint8Array(1), { alphabet: 'x' }))", "g.TypeError")]
+
     // the entries of a Map, a WeakMap and Object.fromEntries: one that is no object, and a set that is no function
     [TestCase("thrownBy(() => new g.Map([1]))", "g.TypeError")]
     [TestCase("thrownBy(() => new g.WeakMap([1]))", "g.TypeError")]
@@ -317,6 +335,23 @@ public class BuiltInRealmTests
                 e => { outcome = e.constructor.name + (e.constructor === other.TypeError ? ' of the other realm' : ' of this realm'); });
             """);
         engine.Evaluate("outcome").AsString().Should().Be("TypeError of the other realm");
+    }
+
+    /// <summary>
+    /// The promise of <c>importValue</c>
+    /// (<a href="https://tc39.es/proposal-shadowrealm/#sec-shadowrealm.prototype.importvalue">ShadowRealm.prototype.importValue</a>).
+    /// </summary>
+    [Test]
+    public void ThePromiseOfImportValueBelongsToTheRealmOfTheFunction()
+    {
+        var engine = CreateEngine();
+        engine.Modules.Add("m", "export const x = 1;");
+        engine.Execute("""
+            const promise = other.ShadowRealm.prototype.importValue.call(new ShadowRealm(), 'm', 'x');
+            let imported;
+            promise.then(value => { imported = value; });
+            """);
+        engine.Evaluate("[Object.getPrototypeOf(promise) === other.Promise.prototype, imported].join()").AsString().Should().Be("true,1");
     }
 
     /// <summary>

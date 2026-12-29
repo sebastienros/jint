@@ -22,8 +22,9 @@ internal abstract class IteratorHelper : ObjectInstance
     protected int Counter;
 
     /// <summary>
-    /// The realm of the method that made this helper, in which its steps run: the arrays it yields and the errors of a step
-    /// belong to it.
+    /// The realm of the method that made this helper, in which its steps run. The arrays it yields and the errors it raises
+    /// itself belong to it. The errors of <see cref="IteratorInstance"/> about the source, such as a result that is no
+    /// object, still take the running realm.
     /// </summary>
     protected readonly Realm Realm;
 

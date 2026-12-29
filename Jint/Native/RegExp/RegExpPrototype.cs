@@ -2141,7 +2141,7 @@ internal sealed partial class RegExpPrototype : Prototype
             var result = callable.Call(r, s);
             if (!result.IsNull() && !result.IsObject())
             {
-                Throw.TypeError(r.Engine.Realm, "Method RegExp.prototype.exec called on incompatible receiver");
+                Throw.TypeError(thisRealm, "Method RegExp.prototype.exec called on incompatible receiver");
             }
 
             return result;
@@ -2149,7 +2149,7 @@ internal sealed partial class RegExpPrototype : Prototype
 
         if (ri is null)
         {
-            Throw.TypeError(r.Engine.Realm, "Method RegExp.prototype.exec called on incompatible receiver");
+            Throw.TypeError(thisRealm, "Method RegExp.prototype.exec called on incompatible receiver");
         }
 
         // The built-in exec is called, as RegExpExec step 5 has it, so its realm is the current one.
