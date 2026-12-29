@@ -132,14 +132,15 @@ internal sealed class PageModuleLoader : ModuleLoader, IModuleReferrerSource
             return default!;
         }
 
-        var isWorkerUrl = _workerUrl == (specifier, referencingModuleLocation);
+        // The engine asks with the base URL and not with the location (IModuleReferrerSource), so that is what is compared.
+        var referrer = ReferrerOf(referencingModuleLocation);
+        var isWorkerUrl = _workerUrl is { } worker && worker.Url == specifier && ReferrerOf(worker.Referrer) == referrer;
         if (!PageUrl.IsUrlSpecifier(specifier) && !isWorkerUrl)
         {
             Throw.ModuleResolutionException("A bare specifier needs an import map, and a worker has none", specifier, referencingModuleLocation);
             return default!;
         }
 
-        var referrer = ReferrerOf(referencingModuleLocation);
         var resolved = isWorkerUrl ? PageUrl.Parse(specifier, referrer) : PageUrl.ParseSpecifier(specifier, referrer);
 
         if (resolved is null)
