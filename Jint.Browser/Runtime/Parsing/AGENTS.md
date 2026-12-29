@@ -96,6 +96,7 @@ and navigation are in [Runtime](../AGENTS.md).
   a script, except for the frames that this script inserted**: the pump calls it before it takes a task.
 - The parser waits at the end of its step until its frames have loaded, and so does a script that inserts one. A browser
   waits for neither ([divergences](../../Dom/divergences.md)).
+- Each event at the end of a frame has a turn of its own (`FinishFrame`), so a limit in a listener stops only that listener.
 - Each document is shown in a turn of its own. When a limit stops the turn that waits, a task shows the documents that are on
   their way (`PostArrivedFrames`), so no frame is lost and none is asked for twice.
 - **Between two steps of a parser, start the frames that a stopped turn left, but do not wait for them**

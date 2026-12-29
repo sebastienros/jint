@@ -104,6 +104,28 @@ public sealed class FrameLoadOrderTests
         fixture.Page.Errors.Should().HaveCount(navigate.Contains("mailto", StringComparison.Ordinal) ? 1 : 0);
     }
 
+    // A limit ends the listener and nothing else: the frame, the one around it and the page hear the rest.
+    [TestCase("", "while (true) {}", "")]
+    [TestCase("<script>onload = () => { while (true) {} }</script>", "", "load inner,")]
+    [TestCase("<script>addEventListener('DOMContentLoaded', () => { while (true) {} })</script>", "", "load inner,")]
+    [TestCase("<script>document.onreadystatechange = () => { while (document.readyState === 'complete') {} }</script>", "", "load inner,")]
+    [TestCase("<script>onpageshow = () => { while (true) {} }</script>", "", "load inner,")]
+    public async Task ALimitInAListenerOfAFrameDoesNotEndTheLoad(string inner, string listener, string expected)
+    {
+        await using var fixture = await LoopbackPage.CreateAsync(server => server
+                .MapHtml("/inner", "<p>inner" + inner)
+                .MapHtml("/a", $"<iframe src=/inner onload=\"{listener}; top.heard.push('load inner')\"></iframe>")
+                .MapHtml("/", """
+                    <script>globalThis.heard = []; addEventListener('load', () => heard.push('page'));</script>
+                    <iframe src=/a onload="heard.push('load a')"></iframe>
+                    <iframe srcdoc="<p>b" onload="heard.push('load b')"></iframe>
+                    """),
+            configureBrowser: options => options.MaxTaskDuration = TimeSpan.FromMilliseconds(100));
+        await fixture.Page.NavigateAsync(fixture.Url("/")).WaitAsync(Jint.Tests.TestBudgets.WedgeCeiling);
+        (await fixture.Page.EvaluateAsync<string>("heard.join()")).Should().Be(expected + "load a,load b,page");
+        fixture.Page.Errors.Should().ContainSingle().Which.Kind.Should().Be(global::Jint.Browser.PageErrorKind.BudgetExceeded);
+    }
+
     // The frames behind load before the wait and not in the start of a task, which would wait for their scripts then.
     [TestCase("<link rel=stylesheet href=/slow.css>")]
     [TestCase("<script src=/slow.js></script>")]

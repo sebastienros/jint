@@ -1127,6 +1127,7 @@ internal sealed partial class ParserDriver : IDisposable
         return completed;
     }
 
+    // Each event has a turn of its own, as a script has. A limit in a listener ends that event, and the load goes on.
     private void FinishFrame(Element frame)
     {
         if (!ShadowTree.IsConnected(frame, _cancellationToken) || DomBrowsingContext.OfFrame(frame)?.Active is not { } document ||
@@ -1143,15 +1144,15 @@ internal sealed partial class ParserDriver : IDisposable
             {
                 dom.DomContentLoaded = true;
                 if (_runtime.ScriptingEnabled) Events.EventHandlerContentAttributes.InstallBodyHandlers(dom, document);
-                SetFrameReadyState(dom, "interactive");
-                PageEvents.Fire(_runtime, dom.WrapNode(document), "DOMContentLoaded", bubbles: true);
+                InTurn(() => SetFrameReadyState(dom, "interactive"));
+                InTurn(() => PageEvents.Fire(_runtime, dom.WrapNode(document), "DOMContentLoaded", bubbles: true));
             }
             if (!FireFrameLoads(document) || dom.LoadCompleted) return;
             dom.LoadCompleted = true;
             // The events of a document that is not fully active any more reach nobody (Realm.IsFullyActive).
-            SetFrameReadyState(dom, "complete");
-            PageEvents.FireLoadOrUnload(_runtime, dom.WindowTarget!, "load");
-            PageEvents.FirePageTransition(_runtime, dom.WindowTarget!, "pageshow");
+            InTurn(() => SetFrameReadyState(dom, "complete"));
+            InTurn(() => PageEvents.FireLoadOrUnload(_runtime, dom.WindowTarget!, "load"));
+            InTurn(() => PageEvents.FirePageTransition(_runtime, dom.WindowTarget!, "pageshow"));
         }
         else
         {
@@ -1159,7 +1160,7 @@ internal sealed partial class ParserDriver : IDisposable
             dom.LoadCompleted = true;
         }
         // The element hears the end of a document that it still shows. The document around it waits for neither.
-        if (ReferenceEquals(DomBrowsingContext.OfFrame(frame)?.Active, document)) FireAt(frame, "load");
+        if (ReferenceEquals(DomBrowsingContext.OfFrame(frame)?.Active, document)) InTurn(() => FireAt(frame, "load"));
         if (container is not null) FinishFrame(container);
     }
 
