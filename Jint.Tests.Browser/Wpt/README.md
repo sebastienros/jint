@@ -31,6 +31,9 @@ vendored here yet. Its plugin is [`tools/wpt-scoreboard/`](../../tools/wpt-score
 | `dom/lists/` | 5 | 0 | 189 | 1 |
 | `dom/traversal/` | 13 | 0 | 52 | 0 |
 | `dom/ranges/` | 17 | 0 | 84 | 0 |
+| `html/browsers/browsing-the-web/history-traversal/` | 5 | 0 | 11 | 0 |
+| `html/browsers/browsing-the-web/history-traversal/event-order/` | 11 | 0 | 11 | 0 |
+| `html/browsers/history/the-location-interface/` | 2 | 0 | 2 | 0 |
 | `html/browsers/the-window-object/named-access-on-the-window-object/` | 14 | 0 | 44 | 0 |
 | `html/dom/` | 15 | 0 | 56,745 | 2 |
 | `html/dom/documents/dom-tree-accessors/` | 14 | 0 | 87 | 3 |
@@ -40,6 +43,7 @@ vendored here yet. Its plugin is [`tools/wpt-scoreboard/`](../../tools/wpt-score
 | `html/webappapis/scripting/processing-model-2/` | 25 | 0 | 44 | 0 |
 | `html/semantics/embedded-content/the-img-element/` | 4 | 0 | 99 | 0 |
 | `html/semantics/forms/the-form-element/` | 15 | 0 | 108 | 0 |
+| `html/semantics/scripting-1/the-script-element/module/dynamic-import/` | 4 | 0 | 17 | 2 |
 | `html/semantics/selectors/pseudo-classes/` | 27 | 0 | 122 | 1 |
 | `custom-elements/` | 16 | 0 | 513 | 7 |
 | `custom-elements/parser/` | 8 | 0 | 20 | 6 |
@@ -51,7 +55,7 @@ vendored here yet. Its plugin is [`tools/wpt-scoreboard/`](../../tools/wpt-score
 | `css/geometry/` | 26 | 0 | 827 | 35 |
 | `webidl/ecmascript-binding/` | 1 | 1 | 15 | 3 |
 | `webidl/ecmascript-binding/legacy-platform-object/` | 4 | 0 | 23 | 0 |
-| **total** | **522** | **16** | **68,566** | **395** |
+| **total** | **544** | **16** | **68,607** | **393** |
 
 *Measured on Windows.* **Documents** are `.html` files in this repository; **Synthesized** are the
 `<name>.any.html` wrappers `WptServerWrappers` manufactures for a suite's `.any.js` files, which are bytes
@@ -367,6 +371,16 @@ of it passes. Two tests of `prototype.html` want the object below `Window.protot
 window or `Window.prototype` has too. [Web IDL](https://webidl.spec.whatwg.org/#dfn-named-property-visibility) hides it there,
 and Chrome, Firefox and Safari answer it. This browser does what they do.
 
+## What the history suites and the base URL of `import()` say
+
+`html/browsers/browsing-the-web/history-traversal/`, its `event-order/` and two documents of
+`html/browsers/history/the-location-interface/` ask when `popstate` and `hashchange` fire: `popstate` inside the call that
+moves, `hashchange` in a task after it, and neither for `pushState`. All of it passes.
+
+`html/semantics/scripting-1/the-script-element/module/dynamic-import/` has the documents that ask what an `import()` resolves
+against: the base URL of the script, and that of the document in an event handler attribute. **The two tests that fail give
+`setTimeout` a string.** Jint refuses one on purpose, and the documents whose external script does the same report nothing.
+
 ## What the DOM corpus says about this browser
 
 All **43 assertions in the eight `dom/collections/` documents pass**, with no exclusions.
@@ -599,7 +613,7 @@ different from the engine lane's. **Almost every row is a document that cannot p
 — a harness `ERROR` or `TIMEOUT` — which is what puts it there rather than in the exclusion table: a harness
 error covers the whole file and no per-test exclusion can name it. The rest are the globs upstream's own
 markers and this lane's directory rule earn, and the helper files of documents nothing here runs. They fall
-into thirty-three groups; the counts are rows rather than files, since several are globs. Ninety of
+into thirty-five groups; the counts are rows rather than files, since several are globs. Ninety of
 the rows belong to the six DOM suites, which is what a corpus about every member of every node interface
 costs: half of them are one member reached at file scope. **One more answer is not in this table at
 all**: `WptBrowserExclusions.FrameBodies` names the documents that are vendored and served and never run,
@@ -616,7 +630,7 @@ which is what a fixture sitting beside the cases that load it needs — see belo
 | a focus event that does not arrive | 1 | the one row that is a finding rather than an environment; see its reason |
 | a frame that runs script | 11 | a second **realm** with a document in it — a frame has a window and a document here, and nothing in it runs — and the helper documents of those tests |
 | the WebIDL conformance harness | 2 | `idl_test([…])`, which the engine lane declines for the same reason |
-| the timer's string handler | 2 | `setTimeout("{", 10)`, which `TimerFunctions` documents declining |
+| the timer's string handler | 3 | `setTimeout("{", 10)`, which `TimerFunctions` documents declining |
 | a second origin | 1 | `location.href.replace('://', '://www1.')`, and there is one origin here |
 | a helper of a document above | 2 | the bodies two of those tests load |
 | a `custom-elements/` directory or marker | 12 | `form-associated/` and `registries/` and `state/` (`ElementInternals` and scoped registries), `htmlconstructor/` (both of its documents build their subject in an iframe), the `.tentative.`/`.window.js`/`.xhtml`/`.svg` globs |
@@ -638,6 +652,9 @@ which is what a fixture sitting beside the cases that load it needs — see belo
 | a crash test of the form suite | 1 | a glob over four documents, none of which loads `testharness.js` |
 | a form submitted in or into a frame | 3 | `form-action-submission*.html` with the frames they load, and `form-requestsubmit.html`; child-frame navigation is unsupported, so the submission moves the page |
 | the pseudo-classes suite's four non-cases | 4 | a helper root this corpus does not hold, a `.window.js` glob, and a reftest with its reference |
+| a second origin or upstream's own marker, in the history and import suites | 3 | `.sub.html` and `.tentative.` |
+| a move inside a frame | 2 | a frame has no session history here, and a move to a fragment loads its document again |
+| the rest of the history and import suites | 4 | `window.name` over navigations, the members of `Location` and the nonce of a policy, which nobody has vendored yet |
 | too slow to be a case | 2 | the six `NodeList-static-length-getter-tampered*` documents and their helper: a static `NodeList` re-reads its tampered `length` getter, so each spends between 5.9 s and 18.8 s and one of them crossed the driver's 30 s deadline on a loaded machine |
 
 **A document can also be vendored, served and never run.** `WptBrowserExclusions.FrameBodies` is that

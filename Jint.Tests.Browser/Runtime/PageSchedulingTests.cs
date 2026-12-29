@@ -24,6 +24,34 @@ public sealed class PageSchedulingTests
         (await page.EvaluateAsync<bool>("window.fired")).Should().BeTrue();
     }
 
+    /// <summary>
+    /// https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#timer-initialisation-steps: <c>this</c> is the
+    /// window whose timer it is, also for a function that was made in another one.
+    /// </summary>
+    [TestCase("")]
+    [TestCase("'use strict';")]
+    public async Task ATimerCallsItsCallbackWithItsWindowAsThis(string directive)
+    {
+        await using var browser = new Browser();
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync("<iframe></iframe>");
+
+        await page.EvaluateAsync($$"""
+            window.log = [];
+            const body = "{{directive}} top.log.push(name + ':' + (this === top ? 'page' : this === top.frames[0] ? 'frame' : String(this)))";
+            const ofPage = new Function('name', body), ofFrame = new frames[0].Function('name', body);
+            setTimeout(ofPage, 0, 'page in page');
+            setTimeout(ofFrame, 0, 'frame in page');
+            frames[0].setTimeout(ofPage, 0, 'page in frame');
+            frames[0].setTimeout(ofFrame, 0, 'frame in frame');
+            const id = setInterval(function (name) { {{directive}} clearInterval(id); ofPage.call(this, name); }, 0, 'interval');
+            """);
+        await page.WaitForIdleAsync(TimeSpan.FromSeconds(10));
+
+        (await page.EvaluateAsync<string>("log.join('|')")).Should().Be(
+            "page in page:page|frame in page:page|page in frame:frame|frame in frame:frame|interval:page");
+    }
+
     [Test]
     public async Task AnAnimationFrameFiresWithATimestamp()
     {

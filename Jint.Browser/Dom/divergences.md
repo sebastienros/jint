@@ -18,7 +18,10 @@ replaces it as HTML at the existing URL. `Events/PageInputTests` covers executio
 Picker filling uses native temporal-value sanitization and user provenance without inventing a text selection;
 `Events/PageInputTests` and native `InputValueComponentTests` cover form values, trusted events and refusal.
 Child Location navigation uses the existing bounded frame loader, with `Parsing/FrameScriptTests` covering
-parent/source-attribute preservation and supersession. Child history, component setters and stable WindowProxy
+parent/source-attribute preservation and supersession. A new frame with a `javascript:`, `mailto:` or `tel:` URL
+keeps its empty document and fires `load`. For `mailto:` and `tel:` that goes beyond HTML, which
+[hands the URL to other software](https://html.spec.whatwg.org/multipage/browsing-the-web.html#hand-off-to-external-software)
+and fires nothing (`Parsing/ChildFrameTests`). Child history, component setters and stable WindowProxy
 identity remain unsupported. `Element.scroll`, `scrollTo` and `scrollBy` use the existing virtual viewport
 range; non-scrolling elements still have no overflow range, and smooth scrolling is immediate.
 

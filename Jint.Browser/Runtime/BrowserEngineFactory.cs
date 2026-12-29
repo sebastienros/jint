@@ -49,12 +49,12 @@ internal static class BrowserEngineFactory
         var hasStorage = false;
 
         // The document's own module loader, built before the engine because the engine is built around it.
-        // Its import map and base URL are filled in by the parser driver once the document has been parsed.
+        // The parser driver fills in its import map, and the page runtime below answers its base URL.
         var modules = new Parsing.PageModuleScriptLoader(
             request.Network,
             request.Requests,
             request.Emulation,
-            request.Url,
+            () => request.Url,
             options.MaxSubresourceBytes,
             options.ShareParsedScripts);
 
@@ -193,6 +193,7 @@ internal static class BrowserEngineFactory
         var runtime = PageRuntime.Attach(engine, page, options, recorder, request.Network, request.Requests, request.Emulation, request.Url, request.Referrer);
         runtime.Cancellation = cancellation;
         runtime.Modules = ReferenceEquals(engine.Options.Modules.ModuleLoader, modules) ? modules : null;
+        modules.BaseUrlSource = () => runtime.BaseUri;
 
         // What a script's request resolves a relative URL against and sends as its referrer: the calling
         // realm's document, read when the request is made rather than once here.

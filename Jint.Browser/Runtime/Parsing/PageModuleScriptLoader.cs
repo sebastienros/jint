@@ -32,7 +32,7 @@ namespace Jint.Browser.Runtime.Parsing;
 /// <c>./lodash</c> would do.
 /// </para>
 /// </remarks>
-internal sealed class PageModuleScriptLoader : AsyncModuleLoader, IAsyncModuleLoader
+internal sealed class PageModuleScriptLoader : AsyncModuleLoader, IAsyncModuleLoader, IModuleReferrerSource
 {
     private readonly PageNetwork _network;
     private readonly PageNetworkRecorder _requests;
@@ -47,7 +47,7 @@ internal sealed class PageModuleScriptLoader : AsyncModuleLoader, IAsyncModuleLo
         PageNetwork network,
         PageNetworkRecorder requests,
         EmulationState emulation,
-        string documentUrl,
+        Func<string> baseUrl,
         long maxBytes,
         bool shareParses = false)
     {
@@ -56,7 +56,7 @@ internal sealed class PageModuleScriptLoader : AsyncModuleLoader, IAsyncModuleLo
         _network = network;
         _requests = requests;
         _maxBytes = maxBytes;
-        BaseUrl = documentUrl;
+        BaseUrlSource = baseUrl;
     }
 
     /// <summary>
@@ -135,8 +135,13 @@ internal sealed class PageModuleScriptLoader : AsyncModuleLoader, IAsyncModuleLo
         completion.SetSource(code);
     }
 
-    /// <summary>The document's base URL, which relative specifiers resolve against.</summary>
-    internal string BaseUrl { get; set; }
+    /// <summary>
+    /// The base URL the document has now. An inline module takes it when it is registered, and an <c>import()</c> takes it when
+    /// no script with a URL asks, as from an event handler or from code of the host.
+    /// </summary>
+    internal string BaseUrl => BaseUrlSource();
+
+    internal Func<string> BaseUrlSource { get; set; }
 
     /// <summary>The document's import map, or <see langword="null"/> when it declared none.</summary>
     internal ImportMap? Map { get; set; }
@@ -151,14 +156,14 @@ internal sealed class PageModuleScriptLoader : AsyncModuleLoader, IAsyncModuleLo
     /// </summary>
     internal Queue<Action> InOrder { get; } = new();
 
-    internal PageModuleScriptLoader ForDocument(string url)
-        => new(_network, _requests, _emulation, url, _maxBytes);
+    internal PageModuleScriptLoader ForDocument(Func<string> baseUrl)
+        => new(_network, _requests, _emulation, baseUrl, _maxBytes);
 
     /// <summary>Registers an inline module's source and answers the specifier that names it.</summary>
     internal string AddInline(string source)
     {
-        var url = UrlParser.Parse(BaseUrl);
         var key = BaseUrl;
+        var url = UrlParser.Parse(key);
 
         if (url is not null)
         {
@@ -174,6 +179,12 @@ internal sealed class PageModuleScriptLoader : AsyncModuleLoader, IAsyncModuleLo
         _inline[key] = source;
         return key;
     }
+
+    /// <summary>
+    /// https://html.spec.whatwg.org/multipage/webappapis.html#resolve-a-module-specifier: the base URL of the script or module that
+    /// asks, and without one the base URL of the document.
+    /// </summary>
+    public string ReferrerOf(string? location) => UrlParser.Parse(location ?? "") is null ? BaseUrl : location!;
 
     /// <inheritdoc />
     public override ResolvedSpecifier Resolve(string? referencingModuleLocation, ModuleRequest moduleRequest)
@@ -191,8 +202,9 @@ internal sealed class PageModuleScriptLoader : AsyncModuleLoader, IAsyncModuleLo
             return new ResolvedSpecifier(moduleRequest, specifier, Uri: null, SpecifierType.RelativeOrAbsolute);
         }
 
-        var referrer = referencingModuleLocation ?? BaseUrl;
-        var mapped = Map?.Resolve(specifier, referencingModuleLocation);
+        // The base URL also chooses the scope of the import map.
+        var referrer = ReferrerOf(referencingModuleLocation);
+        var mapped = Map?.Resolve(specifier, referrer);
         var absolute = mapped ?? (IsUrlLike(specifier) ? PageUrl.Resolve(specifier, referrer) : null);
 
         if (absolute is null)

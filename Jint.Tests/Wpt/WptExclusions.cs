@@ -562,6 +562,13 @@ internal enum WptDivergence
     NeedsTriage,
 
     /// <summary>
+    /// The test gives <c>setTimeout</c> or <c>setInterval</c> a string, which HTML compiles as a script. Jint answers a
+    /// <c>TypeError</c> on purpose, as Node does: it would be <c>eval</c> by another name, also for a host that turned string
+    /// compilation off.
+    /// </summary>
+    NeedsTimerStringHandler,
+
+    /// <summary>
     /// <para>
     /// <b>The browser lane's.</b> The test asks a question only a layout answers: where a box is, how large it
     /// is, what is under a point, whether an element scrolled. <c>Jint.Browser</c> renders nothing — that is

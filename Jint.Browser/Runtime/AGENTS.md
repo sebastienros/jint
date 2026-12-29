@@ -77,8 +77,9 @@ parser driver in [Parsing](Parsing/AGENTS.md), the box model in [box-model.md](.
   frame's document. A navigation uses `include` and shows the error document.
 - One navigation runs at a time. If one that a script started fails, it becomes a page error, or rejects the promise when
   the Navigation API started it.
-- **A move to a fragment stays on the loop when the request came from the engine the page shows.** Do not ask `_load` or
-  the navigation gate instead: both look busy while a document's own scripts run.
+- **A move to a fragment is done at once when the request came from the engine the page shows**: `popstate` fires before the
+  call returns, `hashchange` is a task, and `WaitForNavigationAsync` ends after it. Do not ask `_load` or the navigation gate
+  instead: both look busy while a document's own scripts run.
 - `Load` waits for the commit request itself, so that the page's state is published before `NavigateAsync` returns.
 - The client, filter, cookies and storage belong to the context (`PageNetwork`), for documents, subresources, `fetch`,
   `XMLHttpRequest` and workers alike.

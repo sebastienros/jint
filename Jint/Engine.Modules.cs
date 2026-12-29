@@ -306,10 +306,16 @@ public partial class Engine
         /// <see cref="Add(string,string)"/>ed builder.
         /// </remarks>
         internal void LoadImportedModule(IScriptOrModule? referrer, ModuleRequest request, ModuleLoadPayload payload)
-            => LoadImportedModule(referrer, referrer?.Location, request, payload);
+            => LoadImportedModule(referrer, referrer?.BaseLocation, request, payload);
 
         internal void LoadImportedModule(IScriptOrModule? referrer, string? referrerLocation, ModuleRequest request, ModuleLoadPayload payload)
         {
+            // Once, at the start: the resolution, a load that is on its way and [[LoadedModules]] have to mean the same base URL.
+            if (referrer is not ModuleRecord && ModuleLoader is IModuleReferrerSource source)
+            {
+                referrerLocation = source.ReferrerOf(referrerLocation);
+            }
+
             var previous = _engine._parsingConstraintsOverride;
             var active = _engine.GetActiveParsingConstraints();
             _engine._parsingConstraintsOverride = referrer is null
@@ -488,7 +494,7 @@ public partial class Engine
         /// Looks a request up in the referrer's <c>[[LoadedModules]]</c>.
         /// </summary>
         internal bool TryGetLoadedModule(IScriptOrModule? referrer, ModuleRequest request, out ModuleRecord module)
-            => TryGetLoadedModule(referrer, referrer?.Location, request, out module);
+            => TryGetLoadedModule(referrer, referrer?.BaseLocation, request, out module);
 
         internal bool TryGetLoadedModule(IScriptOrModule? referrer, string? referrerLocation, ModuleRequest request, out ModuleRecord module)
         {

@@ -109,7 +109,7 @@ public sealed class HistoryTests
 
         fixture.Page.Url.Should().Be(fixture.Url("/app#section"));
         (await fixture.Page.EvaluateAsync<string>("location.hash")).Should().Be("#section");
-        (await fixture.Page.EvaluateAsync<string>("window.seen.join('|')")).Should().Be("hashchange:#section");
+        (await fixture.Page.EvaluateAsync<string>("window.seen.join('|')")).Should().Be("popstate:null|hashchange:#section");
         fixture.Server.Received.Count(r => r.Path == "/app").Should().Be(1, "a fragment navigation reaches no network");
     }
 
@@ -140,7 +140,7 @@ public sealed class HistoryTests
         (await fixture.Page.EvaluateAsync<double>("history.length"))
             .Should().Be(entries, "an unchanged fragment adds no session history entry");
         (await fixture.Page.EvaluateAsync<string>("window.seen.join('|')"))
-            .Should().Be("hashchange:#section", "the only hashchange is the move that really happened");
+            .Should().Be("popstate:null|hashchange:#section", "the only events are those of the move that really happened");
     }
 
     /// <summary>
@@ -185,7 +185,7 @@ public sealed class HistoryTests
 
         fixture.Page.Url.Should().Be(fixture.Url("/app#"), "the empty fragment is a fragment, so the URL keeps its '#'");
         (await fixture.Page.EvaluateAsync<string>("location.hash")).Should().Be("");
-        (await fixture.Page.EvaluateAsync<string>("window.seen.join('|')")).Should().Be("hashchange:");
+        (await fixture.Page.EvaluateAsync<string>("window.seen.join('|')")).Should().Be("popstate:null|hashchange:");
         fixture.Server.Received.Count(r => r.Path == "/app")
             .Should().Be(1, "an empty fragment is still a fragment navigation, so the document stays");
     }

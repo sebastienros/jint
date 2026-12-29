@@ -19,6 +19,19 @@ public sealed class FrameAnimationFrameTests
             view.eval("requestAnimationFrame(function (t) { heard.push('eval', this === window, arguments.length) })");
             """)).Should().Be("call,true,true,eval,true,1");
 
+    /// <summary>A strict callback has no <c>this</c>, unlike that of a timer. A sloppy one has the window it was made in.</summary>
+    [TestCase("", "frame in page:frame,page in frame:page,frame in frame:frame")]
+    [TestCase("'use strict';", "frame in page:undefined,page in frame:undefined,frame in frame:undefined")]
+    public async Task ACallbackHasNoThis(string directive, string expected)
+        => (await RunAsync($$"""
+            Object.assign(window, { heard, view });
+            const make = (from, name) => new from.Function(
+                `{{directive}} top.heard.push('${name}:' + (this === top ? 'page' : this === top.view ? 'frame' : String(this)))`);
+            view.requestAnimationFrame(make(window, 'page in frame'));
+            view.requestAnimationFrame(make(view, 'frame in frame'));
+            requestAnimationFrame(make(view, 'frame in page'));
+            """)).Should().Be(expected);
+
     [Test]
     public async Task ACallbackThatAsksAgainRunsInTheNextFrame()
         => (await RunAsync("""view.requestAnimationFrame(t => view.requestAnimationFrame(u => heard.push(u > t)));""")).Should().Be("true");

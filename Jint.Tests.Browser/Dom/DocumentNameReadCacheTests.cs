@@ -299,6 +299,27 @@ public sealed class DocumentNameReadCacheTests
         }
     }
 
+    /// <summary>A read of a name that no frame has looks at each of them, so many of them ask the constraints of the host.</summary>
+    [Test]
+    public void AReadOfANameThatNoneOfManyFramesHasAsksTheConstraints([Values] bool refused)
+    {
+        var checks = new CheckCounter();
+        using var engine = new Engine(options => options.UseWebApis().AddConstraint(checks));
+        var document = ContentDom.Parse(string.Concat(Enumerable.Repeat("<iframe name=s></iframe>", 2000)));
+        DomBindings.Install(engine);
+        var realm = DomRealm.Of(engine);
+        var page = new DomBrowsingContext(document);
+        foreach (var frame in Jint.HtmlParser.NodeTraversal.DescendantElements(document, default).Where(e => e.LocalName == "iframe").ToArray())
+        {
+            if (refused) page.AddRefusedFrame(frame);
+            else _ = new DomBrowsingContext(ContentDom.Parse(""), page, frame);
+        }
+
+        var before = checks.Count;
+        DomBrowsingContext.FindFrame(realm, document, "nobody").Should().BeNull();
+        (checks.Count - before).Should().BeGreaterThan(6);
+    }
+
     /// <summary>
     /// A walk of the tree asks the constraints of the host every few hundred nodes, so they tell whether a read made one. A
     /// name that nobody or one element has needs none, also after a change and after the read of another name. A name that

@@ -142,7 +142,7 @@ public class Host
             return module;
         }
 
-        return Engine.Modules.Load(referrer?.Location, request);
+        return Engine.Modules.Load(referrer?.BaseLocation, request);
     }
 
     /// <summary>
@@ -157,7 +157,7 @@ public class Host
     /// </remarks>
     internal virtual void LoadImportedModule(IScriptOrModule? referrer, ModuleRequest moduleRequest, ModuleLoadPayload payload)
     {
-        Engine.Modules.LoadImportedModule(referrer, referrer?.Location, moduleRequest, payload);
+        Engine.Modules.LoadImportedModule(referrer, referrer?.BaseLocation, moduleRequest, payload);
     }
 
     /// <summary>
@@ -175,7 +175,7 @@ public class Host
     /// </summary>
     /// <param name="referrer">The script or module the request came from, or null.</param>
     /// <param name="referrerLocation">
-    /// The location resolution was performed against. Equal to <c>referrer.Location</c> except for a load the
+    /// The location resolution was performed against. Equal to <c>referrer.BaseLocation</c> except for a load the
     /// host started itself through <c>Engine.Modules.Import</c>, which has a location but no referrer record.
     /// </param>
     /// <param name="moduleRequest">The request that was loaded.</param>

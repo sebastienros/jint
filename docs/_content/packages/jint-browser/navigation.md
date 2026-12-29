@@ -81,4 +81,4 @@ await page.GoForwardAsync(TimeSpan.FromSeconds(10));
 await page.ReloadAsync();
 ```
 
-Fragment changes and `pushState` retain the engine and document. Cross-document traversal creates a new engine; there is no back/forward cache. `ReloadAsync` replaces the current document without adding a history entry.
+Fragment changes and `pushState` retain the engine and document. A fragment change fires `popstate` at once and then `hashchange`; `pushState` fires neither. Cross-document traversal creates a new engine; there is no back/forward cache. `ReloadAsync` replaces the current document without adding a history entry.
