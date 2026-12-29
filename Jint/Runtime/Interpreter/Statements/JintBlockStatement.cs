@@ -26,7 +26,7 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
 
     public JintBlockStatement(NestedBlockStatement blockStatement) : base(blockStatement)
     {
-        _blockState = (BlockState) (blockStatement.UserData ??= BuildState(blockStatement));
+        _blockState = GetState(blockStatement);
 
         if (blockStatement.Body.Count == 1)
         {
@@ -39,6 +39,23 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
         {
             _statementList = new JintStatementList(blockStatement, blockStatement.Body, blockLevel: true);
         }
+    }
+
+    /// <summary>
+    /// The state the static analysis left on the node, or a new one. A new one takes the place of the mark that
+    /// <see cref="SuspensionPoints"/> may have left there, and carries it on.
+    /// </summary>
+    private static BlockState GetState(NestedBlockStatement blockStatement)
+    {
+        if (blockStatement.UserData is BlockState blockState)
+        {
+            return blockState;
+        }
+
+        blockState = BuildState(blockStatement);
+        blockState.MaySuspend = SuspensionPoints.MaySuspend(blockStatement);
+        blockStatement.UserData = blockState;
+        return blockState;
     }
 
     internal static BlockState BuildState(BlockStatement blockStatement)
@@ -394,6 +411,12 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
         // own execution just initialized — so the per-iteration reset can be skipped. Meaningful
         // only when SlotNames is non-null; false never affects semantics, it just keeps the reset.
         public readonly bool AllBodySlotsInitBeforeUse;
+
+        /// <summary>
+        /// The answer of <see cref="SuspensionPoints.MaySuspend"/> for the block, whose node this state occupies. Written
+        /// before any handler of the block is built.
+        /// </summary>
+        public bool MaySuspend;
 
         public BlockState(DeclarationCache declarationCache, BlockStatement blockStatement)
         {

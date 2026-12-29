@@ -110,7 +110,7 @@ internal sealed class ClassDefinition
         _class = @class;
         // An await or a yield of the enclosing frame can occur in the decorators, the heritage and the computed keys:
         // the parts of a class evaluated in that frame.
-        _maySuspend = @class.AnyPartEvaluatedInEnclosingFrame(elementDecorators: true, MaySuspendVisitor.MaySuspend);
+        _maySuspend = SuspensionPoints.MaySuspend((Node) @class);
 
         ref readonly var elements = ref _body.Body;
         for (var i = 0; i < elements.Count && !_hasElementDecorators; i++)

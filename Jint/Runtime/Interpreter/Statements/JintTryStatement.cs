@@ -51,7 +51,7 @@ internal sealed class JintTryStatement : JintStatement<TryStatement>
         }
 
         _catchParameterMaySuspend = statement.Handler?.Param is DestructuringPattern catchPattern
-                                    && MaySuspendVisitor.MaySuspend(catchPattern);
+                                    && SuspensionPoints.MaySuspend(catchPattern);
     }
 
     protected override Completion ExecuteInternal(EvaluationContext context)

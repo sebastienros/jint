@@ -19,7 +19,7 @@ namespace Jint.Runtime.Interpreter.Statements;
 /// </para>
 /// <para>
 /// Which handler a return statement gets is decided when it is built, never when it runs: the State of an async
-/// generator marks the generator's own return statements (<see cref="MarkReturnStatements"/>), and
+/// generator marks the generator's own return statements (<see cref="SuspensionPoints.MarkBody"/>), and
 /// <see cref="JintStatement.Build"/> reads the mark. A return statement anywhere else, including one in a function
 /// nested inside an async generator, stays a <see cref="JintReturnStatement"/> and runs exactly what it ran before; the
 /// mark also keeps a literal operand off the two lanes that resolve <c>return &lt;literal&gt;;</c> ahead of time
@@ -37,42 +37,13 @@ internal sealed class JintAsyncGeneratorReturnStatement : JintStatement<ReturnSt
 
     /// <summary>
     /// Whether <paramref name="statement"/> is the <c>return Expression;</c> of an async generator, marked by
-    /// <see cref="MarkReturnStatements"/>.
-    /// </summary>
-    internal static bool IsMarked(ReturnStatement statement) => ReferenceEquals(statement.UserData, Marker.Instance);
-
-    /// <summary>
-    /// Marks every <c>return Expression;</c> that belongs to the async generator whose body is <paramref name="body"/>,
-    /// so that it is built as this handler. A return statement belongs to the nearest function around it, and can only
-    /// stand where a statement can: a function, a class or any other expression starts a body of its own, and is not
-    /// entered.
+    /// <see cref="SuspensionPoints.MarkBody"/>.
     /// </summary>
     /// <remarks>
-    /// The mark is engine-neutral AST metadata, as <see cref="TailCallMarker"/> is, so a prepared script shares it with
-    /// every engine that runs it. It is written while the function's State is built - at preparation time, or by the
-    /// first call under the lock that publishes the State - and so before any engine builds the body. It replaces the
-    /// <see cref="ConstantStatement"/> the static analysis left on a literal return, which is built before the State of
-    /// the function around it.
+    /// The mark replaces the <see cref="ConstantStatement"/> the static analysis left on a literal return, which is built
+    /// before the State of the function around it.
     /// </remarks>
-    internal static void MarkReturnStatements(Node body)
-    {
-        using var nesting = SyntaxNesting.Enter();
-
-        foreach (var child in body.ChildNodes)
-        {
-            switch (child)
-            {
-                case ReturnStatement { Argument: not null } returnStatement:
-                    returnStatement.UserData = Marker.Instance;
-                    break;
-                case IFunction or ClassDeclaration:
-                    break;
-                case Statement or SwitchCase or CatchClause:
-                    MarkReturnStatements(child);
-                    break;
-            }
-        }
-    }
+    internal static bool IsMarked(ReturnStatement statement) => ReferenceEquals(statement.UserData, SuspensionPoints.Mark.AwaitedReturn);
 
     protected override Completion ExecuteInternal(EvaluationContext context)
     {
@@ -126,17 +97,5 @@ internal sealed class JintAsyncGeneratorReturnStatement : JintStatement<ReturnSt
 
         JintAwaitExpression.SuspendAsyncGenerator(engine, generator, this, promise, value);
         return new Completion(CompletionType.Return, JsValue.Undefined, _statement);
-    }
-
-    /// <summary>
-    /// The mark <see cref="MarkReturnStatements"/> leaves on a return statement's <see cref="Node.UserData"/>.
-    /// </summary>
-    private sealed class Marker
-    {
-        internal static readonly Marker Instance = new();
-
-        private Marker()
-        {
-        }
     }
 }

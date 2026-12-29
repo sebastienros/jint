@@ -42,10 +42,9 @@ internal sealed class JintObjectExpression : JintExpression
     // and don't require duplicate checking
     private readonly bool _canBuildFast;
 
-    // True when no property value contains a lexical yield/await (function boundaries excluded),
-    // so evaluating the values can never suspend this frame and the shape-backed build is safe
-    // even inside a generator/async function. Computed only when _canBuildFast.
-    private readonly bool _valuesCannotSuspend;
+    // Whether a property value can suspend the frame. While it is false the shape-backed build is safe, also
+    // inside a generator or an async function.
+    private readonly bool _maySuspend;
 
     // True when the general build path (BuildObjectNormal) should seed its target in incremental
     // shape-building mode: every property is a spread or a plain init data property (whose stores flow
@@ -91,6 +90,7 @@ internal sealed class JintObjectExpression : JintExpression
 
     private JintObjectExpression(ObjectExpression expression) : base(expression)
     {
+        _maySuspend = SuspensionPoints.MaySuspend(expression);
         _canBuildFast = true;
         _shapedNormalTarget = true;
         ref readonly var properties = ref expression.Properties;
@@ -197,16 +197,6 @@ internal sealed class JintObjectExpression : JintExpression
             }
             _fastKeys = keys;
             _fastKeysDistinct = AreKeysDistinct(keys);
-
-            _valuesCannotSuspend = true;
-            for (var i = 0; i < valueExpressions.Length; i++)
-            {
-                if (MaySuspendVisitor.MaySuspend(valueExpressions[i]))
-                {
-                    _valuesCannotSuspend = false;
-                    break;
-                }
-            }
         }
     }
 
@@ -249,12 +239,11 @@ internal sealed class JintObjectExpression : JintExpression
         var engine = context.Engine;
         var suspendable = engine.ExecutionContext.Suspendable;
 
-        // Common case: all keys distinct and either outside any generator/async frame or the property
-        // values provably cannot suspend (no lexical yield/await). Build (or reuse) a shared hidden-class
+        // Common case: all keys distinct and no property value can suspend. Build (or reuse) a shared hidden-class
         // shape and a flat slot array — no per-property PropertyDescriptor, no dictionary. Duplicate-keyed
         // literals (e.g. { a:1, a:2 }) and literals whose values may suspend mid-build fall through to the
         // general dictionary path below.
-        if (_fastKeysDistinct && _fastKeysShapeable && (suspendable is null || _valuesCannotSuspend))
+        if (_fastKeysDistinct && _fastKeysShapeable && !_maySuspend)
         {
             return BuildObjectFastShapeBacked(context, engine);
         }

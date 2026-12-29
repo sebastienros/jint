@@ -76,7 +76,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
         _forBody = statement.Body;
         _iterationKind = IterationKind.Enumerate;
         InitializeLhs(out _lhsKind, out _disposeHint, out _tdzNames, out _destructuring, out _assignmentPattern, out _expr);
-        _patternMaySuspend = _assignmentPattern is not null && MaySuspendVisitor.MaySuspend(_assignmentPattern);
+        _patternMaySuspend = _assignmentPattern is not null && SuspensionPoints.MaySuspend(_assignmentPattern);
         _body = new ProbablyBlockStatement(_forBody);
         _right = JintExpression.Build(_rightExpression);
 
@@ -101,7 +101,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
         _forBody = statement.Body;
         _iterationKind = statement.Await ? IterationKind.AsyncIterate : IterationKind.Iterate;
         InitializeLhs(out _lhsKind, out _disposeHint, out _tdzNames, out _destructuring, out _assignmentPattern, out _expr);
-        _patternMaySuspend = _assignmentPattern is not null && MaySuspendVisitor.MaySuspend(_assignmentPattern);
+        _patternMaySuspend = _assignmentPattern is not null && SuspensionPoints.MaySuspend(_assignmentPattern);
 
         // Only a using or await using head registers resources, and only a body that is not a block can leave as an
         // exception: see DisposingIterationBody. Every other loop runs its body as it always has.
@@ -1324,6 +1324,11 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
     {
         var engine = context.Engine;
 
+        if (HostContractVerification.Enabled)
+        {
+            SuspensionPoints.Verify(engine, _statement!);
+        }
+
         if (asyncInstance is not null)
         {
             // Save iterator and state for resume
@@ -1618,6 +1623,11 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
         catch (Exception e) when (ThrowCompletion.Is(e))
         {
             return FinishAsyncIteratorClose(context, iteratorRecord, completion, ThrowCompletion.ValueOf(e, engine.Realm), rejected: true);
+        }
+
+        if (HostContractVerification.Enabled)
+        {
+            SuspensionPoints.Verify(engine, _statement!);
         }
 
         var data = suspendable.Data.GetOrCreate<ForAwaitSuspendData>(this, iteratorRecord);

@@ -143,6 +143,11 @@ internal static class StatementDisposal
         asyncFn._state = AsyncFunctionState.SuspendedAwait;
         asyncFn._savedContext = engine.ExecutionContext;
 
+        if (HostContractVerification.Enabled)
+        {
+            SuspensionPoints.Verify(engine, suspensionPoint._statement);
+        }
+
         // Await step 3's PerformPromiseThen, with the function's own reaction continuation as an await expression has
         // it: it stores the settled value and resumes the function, which is all a pair of script-invisible handler
         // functions did, without allocating them.

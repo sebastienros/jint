@@ -138,26 +138,8 @@ internal sealed class JintCallExpression : JintExpression
         _fastArgsEligible = !_arguments.HasSpreads && _argCount <= 2;
         _regLaneEligible = !_arguments.HasSpreads && _argCount is >= 1 and <= MaxRegisterArguments;
 
-        _argumentsMaySuspend = ArgumentsMaySuspend(expression.Arguments.AsSpan());
+        _argumentsMaySuspend = SuspensionPoints.AnyMaySuspend(expression.Arguments.AsSpan());
         _delegatesEvaluation = _calleeIsSuper || _argumentsMaySuspend;
-    }
-
-    /// <summary>
-    /// Whether one of <paramref name="arguments"/> contains an <c>await</c> or a <c>yield</c> of the enclosing
-    /// frame, which is what makes a call's handler keep its callee for the resume. Shared with
-    /// <see cref="JintNewExpression"/>.
-    /// </summary>
-    internal static bool ArgumentsMaySuspend(ReadOnlySpan<Expression> arguments)
-    {
-        foreach (var argument in arguments)
-        {
-            if (argument is not null && MaySuspendVisitor.MaySuspend(argument))
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     internal override void EnableShortCircuitPropagation() => _propagatesShortCircuit = true;
@@ -546,7 +528,7 @@ internal sealed class JintCallExpression : JintExpression
     /// <para>
     /// This is <see cref="EvaluateInternal"/>'s generic lane with that bookkeeping added, and none of its fast
     /// lanes: the built-in and register lanes never serve a frame that can suspend, and the member-call lane
-    /// produces the same answer as the generic one. Only a site <see cref="MaySuspendVisitor"/> flags at build
+    /// produces the same answer as the generic one. Only a site <see cref="SuspensionPoints"/> flags at build
     /// time comes here, through the test <c>super(…)</c> always cost, so no other call pays for it. It keeps the
     /// dispatch in sync with the generic lane, and records nothing in the lanes' callee caches.
     /// </para>

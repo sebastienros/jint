@@ -108,7 +108,7 @@ internal sealed class JintVariableDeclaration : JintStatement<VariableDeclaratio
             {
                 Left = left,
                 LeftPattern = pattern,
-                PatternMaySuspend = pattern is not null && MaySuspendVisitor.MaySuspend(pattern),
+                PatternMaySuspend = pattern is not null && SuspensionPoints.MaySuspend(pattern),
                 LeftIdentifierExpression = leftIdentifier,
                 EvalOrArguments = leftIdentifier?.HasEvalOrArguments == true,
                 Init = init,
@@ -122,17 +122,7 @@ internal sealed class JintVariableDeclaration : JintStatement<VariableDeclaratio
             _singleVarSlotDeclaration = _declarations[0];
         }
 
-        if (_declarations.Length > 1)
-        {
-            foreach (var declaration in statement.Declarations)
-            {
-                if (MaySuspendVisitor.MaySuspend(declaration))
-                {
-                    _tracksDeclaratorIndex = true;
-                    break;
-                }
-            }
-        }
+        _tracksDeclaratorIndex = _declarations.Length > 1 && SuspensionPoints.AnyMaySuspend(statement.Declarations.AsSpan());
     }
 
     /// <summary>

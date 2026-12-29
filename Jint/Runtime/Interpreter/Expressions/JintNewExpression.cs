@@ -33,7 +33,7 @@ internal sealed class JintNewExpression : JintExpression
     /// </summary>
     internal static JintExpression Build(NewExpression expression)
     {
-        return JintCallExpression.ArgumentsMaySuspend(expression.Arguments.AsSpan())
+        return SuspensionPoints.AnyMaySuspend(expression.Arguments.AsSpan())
             ? new JintSuspendableNewExpression(expression)
             : new JintNewExpression(expression);
     }

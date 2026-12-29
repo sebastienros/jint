@@ -505,6 +505,7 @@ internal sealed class JintFunctionDefinition
 
     private T BuildBody<T>(EvaluationContext context, Func<IFunction, T> build)
     {
+        VerifyMarked();
         try
         {
             return build(Function);
@@ -526,6 +527,7 @@ internal sealed class JintFunctionDefinition
     [MethodImpl(MethodImplOptions.NoInlining)]
     private T? BuildAsyncBody<T>(EvaluationContext context, PromiseCapability promiseCapability, Func<IFunction, T> build) where T : class
     {
+        VerifyMarked();
         try
         {
             return build(Function);
@@ -537,6 +539,17 @@ internal sealed class JintFunctionDefinition
 
         promiseCapability.Reject(SyntaxNesting.CreateRangeError(context.Engine.Realm));
         return null;
+    }
+
+    /// <summary>
+    /// Fails when the body's handlers are built before the State, whose build tells them what can suspend.
+    /// </summary>
+    private void VerifyMarked()
+    {
+        if (HostContractVerification.Enabled && (Function.Async || Function.Generator) && BuiltState is null)
+        {
+            HostContractVerification.Fail("The body of a function that can suspend is built before its suspension points are marked.");
+        }
     }
 
     /// <summary>
@@ -1156,11 +1169,11 @@ internal sealed class JintFunctionDefinition
             state.IsDirectRecursive = SelfCallAstVisitor.ContainsCallTo(function.Body, name);
         }
 
-        // An async generator's `return Expression;` awaits its value, so its own return statements are built as the
-        // handler that does; marked here, before any engine builds the body.
-        if (function.Async && function.Generator)
+        // Every function that can suspend gets its State here, whoever defines or prepares it, and before any engine
+        // builds its body.
+        if (function.Async || function.Generator)
         {
-            JintAsyncGeneratorReturnStatement.MarkReturnStatements(function.Body);
+            SuspensionPoints.MarkBody(function.Body, asyncGenerator: function.Async && function.Generator);
         }
 
         state.SourceText = new SourceText(fullSourceText);
