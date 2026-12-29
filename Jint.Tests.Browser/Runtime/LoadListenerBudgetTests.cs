@@ -65,6 +65,13 @@ public sealed class LoadListenerBudgetTests
     public Task TheMemoryLimitFailsALoadThatStillWaits(string body)
         => FailsAsync($"<!doctype html><script>{Exhaust}</script><body>{body}", $"<!doctype html><script>{Exhaust}</script><body>{WaitingModule}");
 
+    // The document left, which alone is no failure of its load. The page still goes where it was sent.
+    [TestCase("<script>location = '/next'; exhaust()</script>")]
+    [TestCase("<script>setTimeout(() => { location = '/next'; exhaust(); }, 50)</script><script src=/slow></script>")]
+    [TestCase("<script>document.addEventListener('readystatechange', exhaust); location = '/next'</script>")]
+    public Task TheMemoryLimitFailsALoadThatStopped(string body)
+        => FailsAsync($"<!doctype html><script>{Exhaust}</script><body>{body}", leaves: true);
+
     private const string WaitingModule = "<script>const module = document.createElement('script'); module.type = 'module'; "
         + "module.textContent = 'await new Promise(() => {})'; document.body.append(module); setTimeout(exhaust, 50)</script>";
 
@@ -92,7 +99,7 @@ public sealed class LoadListenerBudgetTests
 
     private const string Exhaust = "function exhaust() { const kept = []; while (true) kept.push(new Array(4096).fill(0)); }";
 
-    private static async Task FailsAsync(string page, string frame = "")
+    private static async Task FailsAsync(string page, string frame = "", bool leaves = false)
     {
         await using var fixture = await LoopbackPage.CreateAsync(server =>
             {
@@ -107,7 +114,8 @@ public sealed class LoadListenerBudgetTests
         var failure = await Caught.ExceptionAsync(() => fixture.Page.NavigateAsync(fixture.Url("/")).WaitAsync(TimeSpan.FromSeconds(30)));
         failure.Should().BeOfType<MemoryLimitExceededException>();
 
-        await fixture.Page.NavigateAsync(fixture.Url("/next")).WaitAsync(Jint.Tests.TestBudgets.WedgeCeiling);
+        if (leaves) (await fixture.Page.WaitForAsync("location.pathname === '/next' && document.readyState === 'complete'", TimeSpan.FromSeconds(30))).Should().BeTrue();
+        else await fixture.Page.NavigateAsync(fixture.Url("/next")).WaitAsync(Jint.Tests.TestBudgets.WedgeCeiling);
         (await fixture.Page.EvaluateAsync<string>("document.title + ' ' + document.readyState")).Should().Be("next complete");
     }
 
