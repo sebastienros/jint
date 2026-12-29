@@ -375,14 +375,16 @@ public sealed partial class ArrayConstructor : Constructor
         void StoreAndContinue(JsValue mappedValue)
         {
             Exception? interruption = null;
+            Exception? thrown = null;
             try
             {
                 target.CreateDataPropertyOrThrow(k, mappedValue);
                 interruption = null;
             }
-            catch (Exception e) when (ThrowCompletion.Is(e, out interruption))
+            catch (Exception e) when (ThrowCompletion.Is(e, out interruption) && ExceptionFilter.Keep(e, ref thrown))
             {
-                iterator.AsyncIteratorClose(_realm, CompletionType.Throw, ThrowCompletion.ValueOf(e, _realm), promiseCapability);
+                interruption = null;
+                iterator.AsyncIteratorClose(_realm, CompletionType.Throw, ThrowCompletion.ValueOf(thrown, _realm), promiseCapability);
                 return;
             }
             finally

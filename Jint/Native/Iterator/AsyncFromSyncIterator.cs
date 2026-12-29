@@ -233,12 +233,14 @@ internal sealed partial class AsyncFromSyncIteratorPrototype : ObjectInstance
         // 3. Let valueWrapper be PromiseResolve(%Promise%, value)
         JsPromise valueWrapper;
         Exception? interruption = null;
+        Exception? thrown = null;
         try
         {
             valueWrapper = (JsPromise) _engine.Intrinsics.Promise.PromiseResolve(value);
         }
-        catch (Exception e) when (ThrowCompletion.Is(e, out interruption))
+        catch (Exception e) when (ThrowCompletion.Is(e, out interruption) && ExceptionFilter.Keep(e, ref thrown))
         {
+            interruption = null;
             // 6. If valueWrapper is an abrupt completion, done is false, and closeOnRejection is true, then
             //    a. Set valueWrapper to IteratorClose(syncIteratorRecord, valueWrapper). A throw completion: the close
             //       discards what `return` throws (https://tc39.es/ecma262/#sec-iteratorclose step 5) and propagates
@@ -248,7 +250,7 @@ internal sealed partial class AsyncFromSyncIteratorPrototype : ObjectInstance
                 syncIteratorRecord.Close(CompletionType.Throw);
             }
             // 7. IfAbruptRejectPromise(valueWrapper, promiseCapability).
-            promiseCapability.Reject(ThrowCompletion.ValueOf(e, _realm));
+            promiseCapability.Reject(ThrowCompletion.ValueOf(thrown, _realm));
             return promiseCapability.PromiseInstance;
         }
         finally

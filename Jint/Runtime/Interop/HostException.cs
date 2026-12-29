@@ -150,15 +150,16 @@ internal static class HostException
     private static object? InvokeCore(Engine? engine, MethodBase method, object? target, object?[] arguments)
     {
 #if NET8_0_OR_GREATER
+        Exception? thrown = null;
         try
         {
             return method is ConstructorInfo constructor
                 ? constructor.Invoke(BindingFlags.DoNotWrapExceptions, binder: null, arguments, culture: null)
                 : method.Invoke(target, BindingFlags.DoNotWrapExceptions, binder: null, arguments, culture: null);
         }
-        catch (Exception e) when (IsWrappedByReflection(engine, e) && Accepts(method, target, arguments))
+        catch (Exception e) when (IsWrappedByReflection(engine, e) && Accepts(method, target, arguments) && ExceptionFilter.Keep(e, ref thrown))
         {
-            throw new TargetInvocationException(e);
+            throw new TargetInvocationException(thrown);
         }
 #else
         return method is ConstructorInfo constructor ? constructor.Invoke(arguments) : method.Invoke(target, arguments);

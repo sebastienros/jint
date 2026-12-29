@@ -317,28 +317,13 @@ internal sealed class JintStatementList
     /// completion of <paramref name="abrupt"/>, which is the exception that the filter took.
     /// </summary>
     /// <remarks>
-    /// <para>
-    /// The handler must not read the variable of its <c>catch</c>. C# stores every exception there that the filter is asked
-    /// about, also one that it declines. That can happen after the filter has taken one: a <c>finally</c> further in calls a
-    /// function of the host, whose exception passes the filter before the clean-up of the host puts another in its place.
-    /// </para>
-    /// <para>
     /// What the filter declines leaves this frame out of the unwind. That is the point of a filter here: a statement list
     /// wraps every function body and every block, and a handler that only throws again costs about 10 KB of stack in each,
     /// which the runtime cannot reclaim while the exception is on its way. A <see cref="RecursionDepthOverflowException"/>,
     /// raised at the depth that <c>Options.LimitRecursion</c> asks for, used to overflow the stack on its way out.
-    /// </para>
     /// </remarks>
     internal static bool IsAbruptCompletion(Exception exception, [NotNullWhen(true)] ref Exception? abrupt)
-    {
-        if (exception is not GeneratorReturnException && !ThrowCompletion.Is(exception))
-        {
-            return false;
-        }
-
-        abrupt = exception;
-        return true;
-    }
+        => (exception is GeneratorReturnException || ThrowCompletion.Is(exception)) && ExceptionFilter.Keep(exception, ref abrupt);
 
     /// <summary>
     /// Whether <paramref name="exception"/> is one of .NET that has no JavaScript location yet. Only the innermost statement

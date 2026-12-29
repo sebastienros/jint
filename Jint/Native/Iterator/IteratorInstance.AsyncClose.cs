@@ -233,16 +233,18 @@ internal abstract partial class IteratorInstance
         [NotNullWhen(true)] out JsPromise? answer)
     {
         Exception? interruption = null;
+        Exception? thrown = null;
         try
         {
             answer = (JsPromise) realm.Intrinsics.Promise.PromiseResolve(callback.Call(thisArg, arguments));
             interruption = null;
             return true;
         }
-        catch (Exception e) when (ThrowCompletion.Is(e, out interruption))
+        catch (Exception e) when (ThrowCompletion.Is(e, out interruption) && ExceptionFilter.Keep(e, ref thrown))
         {
             answer = null;
-            AsyncIteratorClose(realm, CompletionType.Throw, ThrowCompletion.ValueOf(e, realm), capability);
+            interruption = null;
+            AsyncIteratorClose(realm, CompletionType.Throw, ThrowCompletion.ValueOf(thrown, realm), capability);
             return false;
         }
         finally

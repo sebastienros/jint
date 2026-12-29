@@ -12,7 +12,9 @@ namespace Jint.Runtime;
 /// A script's <c>catch</c> sees them because <see cref="Interpreter.JintStatementList"/> converts them. A built-in that
 /// makes something of an abrupt completion itself (IfAbruptRejectPromise and its kin) has to as well, because no statement
 /// need be in between: the callback, the getter or the conversion that threw may be a built-in's too. Catch them as
-/// <c>catch (Exception e) when (ThrowCompletion.Is(e))</c>, never as a <see cref="JavaScriptException"/>.
+/// <c>catch (Exception e) when (ThrowCompletion.Is(e) &amp;&amp; ExceptionFilter.Keep(e, ref thrown))</c>, never as a
+/// <see cref="JavaScriptException"/>, and read <c>thrown</c>: <see cref="ExceptionFilter.Keep"/> says why. Older handlers
+/// that read <c>e</c> can get the wrong exception.
 /// What ends the run, a constraint or a cancellation (<see cref="Throw.MustPropagateHostException"/>), is none of them.
 /// </remarks>
 internal static class ThrowCompletion
@@ -31,7 +33,9 @@ internal static class ThrowCompletion
 
     /// <summary>
     /// <see cref="Is(Exception)"/> for a <c>try</c> whose <c>finally</c> has to know of an
-    /// <see cref="Native.Promise.Interruption"/>: it also does what <see cref="Native.Promise.Interruption.Note"/> does.
+    /// <see cref="Native.Promise.Interruption"/>: it also does what <see cref="Native.Promise.Interruption.Note"/> does. The
+    /// handler sets <paramref name="interruption"/> to <see langword="null"/>, because the filter can be asked again after it
+    /// has taken an exception.
     /// </summary>
     internal static bool Is(Exception exception, out Exception? interruption)
     {

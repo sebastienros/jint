@@ -76,13 +76,14 @@ internal sealed class GeneratedMemberAccessor : ReflectionAccessor
             return false;
         }
 
+        Exception? thrown = null;
         try
         {
             value = getter(target);
         }
-        catch (Exception exception) when (HostException.MayReachScript(engine, exception))
+        catch (Exception exception) when (HostException.MayReachScript(engine, exception) && ExceptionFilter.Keep(exception, ref thrown))
         {
-            HostException.EndCall(engine, exception);
+            HostException.EndCall(engine, thrown);
         }
 
         return true;
@@ -106,13 +107,14 @@ internal sealed class GeneratedMemberAccessor : ReflectionAccessor
             return false;
         }
 
+        Exception? thrown = null;
         try
         {
             return setter(target, value);
         }
-        catch (Exception exception) when (HostException.MayReachScript(engine, exception))
+        catch (Exception exception) when (HostException.MayReachScript(engine, exception) && ExceptionFilter.Keep(exception, ref thrown))
         {
-            HostException.EndCall(engine, exception);
+            HostException.EndCall(engine, thrown);
             return false; // unreachable, EndCall does not return
         }
     }
@@ -125,15 +127,16 @@ internal sealed class GeneratedMemberAccessor : ReflectionAccessor
             return null;
         }
 
+        Exception? thrown = null;
         try
         {
             return getter(target);
         }
-        catch (Exception exception) when (HostException.NeedsWrapper(engine, exception))
+        catch (Exception exception) when (HostException.NeedsWrapper(engine, exception) && ExceptionFilter.Keep(exception, ref thrown))
         {
             // reflection wraps whatever the member throws, a direct call rethrows it as-is: normalize so the
             // callers' TargetInvocationException handling stays identical
-            throw new TargetInvocationException(exception);
+            throw new TargetInvocationException(thrown);
         }
     }
 
@@ -155,13 +158,14 @@ internal sealed class GeneratedMemberAccessor : ReflectionAccessor
             ThrowUnassignable(value);
         }
 
+        Exception? thrown = null;
         try
         {
             setter(target, value);
         }
-        catch (Exception exception) when (HostException.NeedsWrapper(engine, exception))
+        catch (Exception exception) when (HostException.NeedsWrapper(engine, exception) && ExceptionFilter.Keep(exception, ref thrown))
         {
-            throw new TargetInvocationException(exception);
+            throw new TargetInvocationException(thrown);
         }
     }
 

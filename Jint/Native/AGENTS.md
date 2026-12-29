@@ -21,8 +21,9 @@ Governs `Jint/Native/`: what the ECMAScript specification defines. Objects and p
   then throws `ArrayTypeMismatchException`. Index the array, or copy the rest with `Arguments.Slice`.
 - **Take a callback with `GetCallable(realm)`, then use its `Call`.** The extension method `JsValue.Call` is for hosts: for a value
   that is not callable it throws a CLR `ArgumentException`, which script cannot catch, instead of a `TypeError`.
-- **Catch what a callback threw with `catch (Exception e) when (ThrowCompletion.Is(e))`, and take `ThrowCompletion.ValueOf(e, realm)`.**
-  `JavaScriptException` alone misses the errors that are raised where no engine is at hand, such as `ToNumber` of a symbol.
+- **Catch what a callback threw with `catch (Exception e) when (ThrowCompletion.Is(e) && ExceptionFilter.Keep(e, ref thrown))`, and
+  take `ThrowCompletion.ValueOf(thrown, realm)`.** `JavaScriptException` alone misses the errors that are raised where no engine is at
+  hand, such as `ToNumber` of a symbol, and `e` can be [an exception that the filter declined](../Runtime/ExceptionFilter.cs).
 - **A job that has to settle a promise also does it when an [`Interruption`](Promise/Interruption.cs) ends the job**, a limit or an
   exception of the host. Otherwise a later wait for the promise never ends. Call `PromiseCapability.RejectInterrupted` in a `finally`,
   with `Interruption.Note` as the exception filter, or `ThrowCompletion.Is(e, out interruption)` where throw completions are caught too

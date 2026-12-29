@@ -177,14 +177,16 @@ internal sealed class JsPromise : ObjectInstance
 
         JsValue thenProp;
         Exception? interruption = null;
+        Exception? thrown = null;
         try
         {
             thenProp = resultObj.Get("then");
             interruption = null;
         }
-        catch (Exception e) when (ThrowCompletion.Is(e, out interruption))
+        catch (Exception e) when (ThrowCompletion.Is(e, out interruption) && ExceptionFilter.Keep(e, ref thrown))
         {
-            return RejectPromise(ThrowCompletion.ValueOf(e, Realm));
+            interruption = null;
+            return RejectPromise(ThrowCompletion.ValueOf(thrown, Realm));
         }
         finally
         {

@@ -306,16 +306,18 @@ internal abstract class AsyncIteratorHelper : ObjectInstance, IInterruptedWaiter
         Counter++;
 
         Exception? interruption = null;
+        Exception? thrown = null;
         try
         {
             answer = (JsPromise) Realm.Intrinsics.Promise.PromiseResolve(callback.Call(Undefined, new[] { value, (JsValue) counter }));
             interruption = null;
             return true;
         }
-        catch (Exception ex) when (ThrowCompletion.Is(ex, out interruption))
+        catch (Exception ex) when (ThrowCompletion.Is(ex, out interruption) && ExceptionFilter.Keep(ex, ref thrown))
         {
+            interruption = null;
             answer = null;
-            RejectWithError(promiseCapability, ThrowCompletion.ValueOf(ex, Realm));
+            RejectWithError(promiseCapability, ThrowCompletion.ValueOf(thrown, Realm));
             return false;
         }
         finally
@@ -709,6 +711,7 @@ internal sealed class AsyncFlatMapIterator : AsyncIteratorHelper
             var onInnerFulfilled = ClrFunction.CreateBuiltIn(_engine, "", (_, args) =>
             {
                 Exception? interruption = null;
+                Exception? thrown = null;
                 try
                 {
                     var iterResult = args.At(0);
@@ -736,10 +739,11 @@ internal sealed class AsyncFlatMapIterator : AsyncIteratorHelper
                     interruption = null;
                     return Undefined;
                 }
-                catch (Exception ex) when (ThrowCompletion.Is(ex, out interruption))
+                catch (Exception ex) when (ThrowCompletion.Is(ex, out interruption) && ExceptionFilter.Keep(ex, ref thrown))
                 {
+                    interruption = null;
                     self._innerIterator = null;
-                    self.RejectWithError(promiseCapability, ThrowCompletion.ValueOf(ex, self.Realm));
+                    self.RejectWithError(promiseCapability, ThrowCompletion.ValueOf(thrown, self.Realm));
                     return Undefined;
                 }
                 finally
@@ -788,6 +792,7 @@ internal sealed class AsyncFlatMapIterator : AsyncIteratorHelper
             var onMappedFulfilled = ClrFunction.CreateBuiltIn(outerSelf._engine, "", (_, innerArgs) =>
             {
                 Exception? interruption = null;
+                Exception? thrown = null;
                 try
                 {
                     // GetIteratorFlattenable(mapped, async): a TypeError for anything that is not an object, a
@@ -803,9 +808,10 @@ internal sealed class AsyncFlatMapIterator : AsyncIteratorHelper
                     interruption = null;
                     return Undefined;
                 }
-                catch (Exception ex) when (ThrowCompletion.Is(ex, out interruption))
+                catch (Exception ex) when (ThrowCompletion.Is(ex, out interruption) && ExceptionFilter.Keep(ex, ref thrown))
                 {
-                    outerSelf.RejectWithError(promiseCapability, ThrowCompletion.ValueOf(ex, outerSelf.Realm));
+                    interruption = null;
+                    outerSelf.RejectWithError(promiseCapability, ThrowCompletion.ValueOf(thrown, outerSelf.Realm));
                     return Undefined;
                 }
                 finally

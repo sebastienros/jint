@@ -197,11 +197,11 @@ public class HostReplacedInterruptionTests
         new("return in a pattern in a block of its own", """
             leave(function* () { try { [o[yield 1]] = closing(act); } finally { record('finally'); } });
             """),
-        new("return in a pattern in a pattern", "leave(function* () { [[o[yield 1]]] = closing(fails, closing(act)); });"),
-        new("return in a pattern in a loop", "leave(function* () { for (const x of closing(fails)) [o[yield 1]] = closing(act); });"),
+        new("return in a pattern in a pattern", "leave(function* () { [[o[yield 1]]] = closing(throws, closing(act)); });"),
+        new("return in a pattern in a loop", "leave(function* () { for (const x of closing(throws)) [o[yield 1]] = closing(act); });"),
         new("return in the body of a loop", "leave(function* () { for (const x of closing(act)) o.a = 1 + (yield 1); record('goes on'); });"),
         new("return in the body of a loop in a loop", """
-            leave(function* () { for (const x of closing(fails)) for (const y of closing(act)) o.a = 1 + (yield 1); });
+            leave(function* () { for (const x of closing(throws)) for (const y of closing(act)) o.a = 1 + (yield 1); });
             """),
         new("return in a loop with a resource", "leave(function* () { for (using r of [resource]) [o[yield 1]] = closing(act); });"),
         new("return in the head of a loop with a resource", """
@@ -213,33 +213,75 @@ public class HostReplacedInterruptionTests
             });
             """),
         new("return in a pattern in an async loop", """
-            const g = (async function* () { for await (const x of closing(fails)) [o[yield 1]] = closing(act); })();
+            const g = (async function* () { for await (const x of closing(throws)) [o[yield 1]] = closing(act); })();
             show(g.next()); show(g.return(5)); show(g.next());
             """),
 
         new("error through the host", """
-            try { actsAfter(fails); } catch (e) { record('caught ' + e); } finally { record('finally'); }
+            try { actsAfter(throws); } catch (e) { record('caught ' + e); } finally { record('finally'); }
             """),
         new("error through the host in a longer block", """
-            try { record('starts'); actsAfter(fails); } catch (e) { record('caught ' + e); } finally { record('finally'); }
+            try { record('starts'); actsAfter(throws); } catch (e) { record('caught ' + e); } finally { record('finally'); }
             """),
         new("error through the host in a loop with a resource", """
-            try { for (using r of [resource]) actsAfter(fails); } catch (e) { record('caught ' + e); }
+            try { for (using r of [resource]) actsAfter(throws); } catch (e) { record('caught ' + e); }
             """),
         new("error through the host in the head of a loop with a resource", """
-            try { for (using r = resource; actsAfter(fails);) { } } catch (e) { record('caught ' + e); }
+            try { for (using r = resource; actsAfter(throws);) { } } catch (e) { record('caught ' + e); }
             """),
         new("error through the host in a catch parameter", """
             try {
-                try { throw {}; } catch ({ x = actsAfter(fails) }) { } finally { record('finally'); }
+                try { throw {}; } catch ({ x = actsAfter(throws) }) { } finally { record('finally'); }
             } catch (e) { record('caught ' + e); }
             """),
         new("error through the host in an async loop", """
-            show((async () => { for await (const x of closing(() => record('closed'))) actsAfter(fails); })());
+            show((async () => { for await (const x of closing(() => record('closed'))) actsAfter(throws); })());
             """),
+
+        // The engine calls the function of the host itself, with no statement of the script in between.
+        new("error through the host in then", "show(Promise.resolve(1).then(actsAfter.bind(null, throws)));"),
+        new("error through the host in a then method", "show(Promise.resolve({ then: actsAfter.bind(null, throws) }));"),
+        new("error through the host in a then getter", """
+            show(new Promise(resolve => resolve(Object.defineProperty({}, 'then', { get: actsAfter.bind(null, throws) }))));
+            """),
+        new("error through the host after an await", "show((async () => (await null, actsAfter(throws)))());"),
+        new("error through the host in Array.fromAsync", """
+            show(Array.fromAsync(closing(() => record('closed')), actsAfter.bind(null, throws)));
+            """),
+        new("error through the host in an async map", """
+            const source = {
+                async next() { return { done: false, value: 1 }; },
+                async return() { record('closed'); return {}; },
+            };
+            show(AsyncIterator.prototype.map.call(source, actsAfter.bind(null, throws)).next());
+            """),
+        new("error through the host in an async reduce", """
+            const source = {
+                async next() { return { done: false, value: 1 }; },
+                async return() { record('closed'); return {}; },
+            };
+            show(AsyncIterator.prototype.reduce.call(source, actsAfter.bind(null, throws), 0));
+            """),
+
+        // The same clean-up in a member of a .NET object.
+        new("error through a delegate", Caught("runs(throws, act)")),
+        new("error through a delegate with one parameter", Caught("runsOne(throws)")),
+        new("error through a delegate with three parameters", Caught("runsThree(throws, act, 1)")),
+        new("error through a method", Caught("members(throws, act).Method()")),
+        new("error through a generic method", Caught("members(throws, act).Generic(1)")),
+        new("error through a method with an optional parameter", Caught("members(throws, act).Optional()")),
+        new("error through a getter", Caught("members(throws, act).Value")),
+        new("error through a getter of an enum", Caught("members(throws, act).Day")),
+        new("error through a setter", Caught("members(throws, act).Value = 1")),
+        new("error through an indexer", Caught("bag(throws, act).x")),
+        new("error through the setter of an indexer", Caught("bag(throws, act).x = 1")),
+        new("error through a constructor", Caught("new Made(throws, act)")),
     ];
 
-    /// <summary>How the clean-up of the host function fails, in a way that script can catch.</summary>
+    private static string Caught(string expression)
+        => $"try {{ {expression}; }} catch (e) {{ record('caught ' + e); }} finally {{ record('finally'); }}";
+
+    /// <summary>How the clean-up of the host function throws, in a way that script can catch.</summary>
     public enum CleanUp
     {
         WithAnErrorOfScript,
@@ -260,6 +302,7 @@ public class HostReplacedInterruptionTests
         var log = new List<string>();
         var engine = InterruptibleEngine.Create(Interruption.HostException, options =>
         {
+            options.Interop.AllowWrite = true;
             if (cleanUp == CleanUp.WithAnExceptionThatScriptMayCatch)
             {
                 options.CatchClrExceptions();
@@ -301,6 +344,12 @@ public class HostReplacedInterruptionTests
                 engine.Invoke("act");
             }
         }));
+        engine.SetValue("runs", new Action<Action, Action>(RunBoth));
+        engine.SetValue("runsOne", new Action<Action>(run => RunBoth(run, () => engine.Invoke("act"))));
+        engine.SetValue("runsThree", new Action<Action, Action, int>(static (run, act, _) => RunBoth(run, act)));
+        engine.SetValue("members", new Func<Action, Action, Members>(static (run, act) => new Members(run, act)));
+        engine.SetValue("bag", new Func<Action, Action, Bag>(static (run, act) => new Bag(run, act)));
+        engine.SetValue("Made", typeof(Made));
         // While the host waits for it, the engine runs what it has left to run. On a slow computer it can end before the wait
         // begins: then the test cannot see such a job, but it does not fail either.
         engine.SetValue("later", new Func<Task>(static () => Task.Delay(30)));
@@ -339,7 +388,7 @@ public class HostReplacedInterruptionTests
 
             const o = {};
             const resource = { [Symbol.dispose]() { record('disposed'); } };
-            function fails() { throw new Error('of the script'); }
+            function throws() { throw new Error('of the script'); }
             function closing(close, value = 1) {
                 return {
                     [Symbol.iterator]() { return this; },
@@ -366,6 +415,64 @@ public class HostReplacedInterruptionTests
         engine.Evaluate("(async () => { await null; return 'works'; })()").UnwrapIfPromise().AsString().Should().Be("works");
         engine.Execute("record('later call');");
         return log;
+    }
+
+    private static void RunBoth(Action run, Action act)
+    {
+        try
+        {
+            run();
+        }
+        finally
+        {
+            act();
+        }
+    }
+
+    public sealed class Members(Action run, Action act)
+    {
+        public int Value
+        {
+            get
+            {
+                RunBoth(run, act);
+                return 1;
+            }
+            set => RunBoth(run, act);
+        }
+
+        public DayOfWeek Day
+        {
+            get
+            {
+                RunBoth(run, act);
+                return DayOfWeek.Monday;
+            }
+        }
+
+        public void Method() => RunBoth(run, act);
+
+        public void Generic<T>(T value) => RunBoth(run, act);
+
+        public void Optional(int value = 1) => RunBoth(run, act);
+    }
+
+    public sealed class Bag(Action run, Action act)
+    {
+        public int this[string key]
+        {
+            get
+            {
+                RunBoth(run, act);
+                return 1;
+            }
+            set => RunBoth(run, act);
+        }
+    }
+
+    public sealed class Made
+    {
+        public Made(Action run, Action act) => RunBoth(run, act);
     }
 
     private sealed class ActsWhenDisposed(Action act) : IEnumerable<int>
