@@ -1,0 +1,7 @@
+page: errors
+kind: change
+title: "`Debugger.Evaluate` declares functions, and strict code keeps its names"
+v4: "A function declaration declared nothing. In code with `'use strict'`, `var q = 1` created a global variable."
+v5: "A function sets the variable in scope, or a global one. Names of `'use strict'` code last for one evaluation."
+todo: "To keep a value from such code, assign it: `globalThis.q = 1`."
+refs: [5272]
