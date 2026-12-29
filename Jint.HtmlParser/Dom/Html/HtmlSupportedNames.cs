@@ -79,13 +79,17 @@ internal sealed class HtmlSupportedNames
         {
             var work = new HtmlCheckedWork(null, checkpoint, cancellationToken);
             Action? poll = checkpoint is null ? null : () => checkpoint(0);
+            var elements = 0;
             if (root is Element rootElement) names.AddCounted(rootElement, owner, ref work);
             foreach (var element in NodeTraversal.DescendantElements(root, poll, cancellationToken))
             {
+                elements++;
                 names.AddCounted(element, owner, ref work);
             }
             work.Finish();
-            names._limit = names._values.Count * 2 + 64;
+            // The next walk visits the whole tree again, so in a large one more names have to join before it: each pays for at
+            // most eight elements.
+            names._limit = names._values.Count * 2 + 64 + elements / 8;
             names._complete = stamp != ulong.MaxValue && document.MutationStamp == stamp
                 && ReferenceEquals(owner as Document ?? owner.OwnerDocument, document);
         }
