@@ -107,7 +107,7 @@ internal sealed partial class ParserDriver
         var session = new HtmlParserSession(document,
             new HtmlParseOptions { ScriptingEnabled = _runtime.ScriptingEnabled },
             new HtmlDocumentContext(IsSrcdoc: false, AllowDeclarativeShadowRoots: true,
-                ShadowHostContextProvider: new BrowserShadowHostContextProvider(_runtime, RecordCandidateShadowHost)), enableScriptRequests: true);
+                ShadowHostContextProvider: new BrowserShadowHostContextProvider(_runtime, this)), enableScriptRequests: true);
         var parse = new NativeParse(document, session, WatchDocument(document).Subscription) { ScriptCreated = true };
         _openGeneration++;
         _nativeParses.Add(document, parse);
@@ -242,7 +242,7 @@ internal sealed partial class ParserDriver
         var session = new HtmlParserSession(document,
             new HtmlParseOptions { ScriptingEnabled = _runtime.ScriptingEnabled },
             new HtmlDocumentContext(IsSrcdoc: isSrcdoc, AllowDeclarativeShadowRoots: true,
-                ShadowHostContextProvider: new BrowserShadowHostContextProvider(_runtime, RecordCandidateShadowHost)), enableScriptRequests: true);
+                ShadowHostContextProvider: new BrowserShadowHostContextProvider(_runtime, this)), enableScriptRequests: true);
         var mutations = WatchDocument(document).Subscription;
         var parse = new NativeParse(document, session, mutations);
         _nativeParses.Add(document, parse);

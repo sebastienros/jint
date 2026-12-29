@@ -153,30 +153,13 @@ internal static class DomMarkupApis
             return;
         }
 
-        List<Element>? hosts = null;
-        var fragment = DomFragmentParser.ParseHtmlWithShadowRoots(realm, html, context, target, runScripts,
-            host => (hosts ??= []).Add(host));
+        var fragment = DomFragmentParser.ParseHtmlWithShadowRoots(realm, html, context, target, runScripts);
         HtmlSanitizer.Sanitize(fragment, sanitizer, safe, realm.NativeReadCheckpoint, realm.CancellationToken);
         realm.Engine.Constraints.Check();
 
         realm.RecordSubtree(fragment);
         target.ReplaceChildren(fragment);
         CustomElements.CustomElementRegistry.SubtreeCreated(realm, target);
-
-        if (hosts is null)
-        {
-            return;
-        }
-
-        var parser = Runtime.PageRuntime.FindBrowsingContext(realm.Engine, target.OwnerDocument!)?.Parser;
-        foreach (var host in hosts)
-        {
-            // A root the sanitizer removed, with its host, was never inserted and loads nothing.
-            if (host.AttachedShadowRoot is { } root && parser is not null)
-            {
-                parser.WatchShadowRoot(root);
-            }
-        }
     }
 
     /// <summary>

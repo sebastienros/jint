@@ -337,6 +337,8 @@ public partial class HtmlTreeConstructionTests
     {
         internal int Calls;
         internal Element? LastHost;
+        internal readonly List<(ShadowRoot Root, bool Empty)> Attached = [];
+        public void ShadowRootAttached(ShadowRoot root) => Attached.Add((root, root.FirstChild is null));
         public ShadowAttachmentContext GetShadowAttachmentContext(Element host)
         {
             Calls++;
@@ -344,6 +346,18 @@ public partial class HtmlTreeConstructionTests
             if (failure is not null) throw failure;
             return context;
         }
+    }
+
+    // Its content comes after the call, and the root inside after that of the root around it.
+    [Test]
+    public void TheHostHearsOfEachDeclarativeRootBeforeItsContent()
+    {
+        var facts = new ShadowHostFacts(default);
+        var parsed = Parse("<body><div><template shadowrootmode=open>a<p><template shadowrootmode=closed>b</template></p></template></div>", 1,
+            context: new HtmlDocumentContext(AllowDeclarativeShadowRoots: true, ShadowHostContextProvider: facts));
+
+        var outer = ((Element) parsed.Document.DocumentElement!.LastChild!.FirstChild!).AttachedShadowRoot!;
+        facts.Attached.Should().Equal((outer, true), (((Element) outer.LastChild!).AttachedShadowRoot!, true));
     }
 
     [Test]
@@ -356,6 +370,7 @@ public partial class HtmlTreeConstructionTests
         var host = (Element) parsed.Document.DocumentElement!.LastChild!.FirstChild!;
         disabled.Calls.Should().Be(1);
         disabled.LastHost.Should().BeSameAs(host);
+        disabled.Attached.Should().BeEmpty();
         host.AttachedShadowRoot.Should().BeNull();
         ((Element) host.FirstChild!).TemplateContent!.FirstChild.Should().BeOfType<Text>();
 

@@ -1088,7 +1088,8 @@ internal sealed partial class ParserDriver : IDisposable
 
     /// <summary>
     /// https://html.spec.whatwg.org/multipage/iframe-embed-object.html#iframe-load-event-steps — <c>load</c>
-    /// at every frame element whose document arrived, innermost first.
+    /// at every frame element whose document arrived, innermost first. The frames of one document hear it in the order in which
+    /// they were inserted, inside and outside of shadow trees.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -1109,15 +1110,13 @@ internal sealed partial class ParserDriver : IDisposable
     private bool FireFrameLoads(Document document)
     {
         var completed = true;
-        foreach (var element in NativeElements(document))
+        foreach (var element in DomBrowsingContext.Of(document)?.ChildFrames() ?? [])
         {
-            if (DomFrameMembers.IsFrame(element) && DomBrowsingContext.OfFrame(element)?.Active is not null)
-            {
-                FinishFrame(element);
-                // A listener can have removed the frame or given it another document.
-                completed &= DomBrowsingContext.OfFrame(element)?.Active is not { } child
-                    || !DomDocumentState.Of(child).IsInitialAboutBlank && FrameWindows.DocumentRealm(_runtime, child).LoadCompleted;
-            }
+            if (DomBrowsingContext.OfFrame(element)?.Active is null) continue;
+            FinishFrame(element);
+            // A listener can have removed the frame or given it another document.
+            completed &= DomBrowsingContext.OfFrame(element)?.Active is not { } child
+                || !DomDocumentState.Of(child).IsInitialAboutBlank && FrameWindows.DocumentRealm(_runtime, child).LoadCompleted;
         }
         return completed;
     }

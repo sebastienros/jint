@@ -9,6 +9,9 @@ namespace Jint.HtmlParser.Html;
 internal interface IHtmlShadowHostContextProvider
 {
     ShadowAttachmentContext GetShadowAttachmentContext(Element host);
+
+    // The host has its declarative root, and the root is empty. An implementation only records it, as for a mutation.
+    void ShadowRootAttached(ShadowRoot root);
 }
 
 internal readonly record struct HtmlDocumentContext(bool IsSrcdoc = false, bool CannotChangeMode = false,

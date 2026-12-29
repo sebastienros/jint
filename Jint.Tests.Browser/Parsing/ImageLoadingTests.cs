@@ -598,4 +598,28 @@ public class ImageLoadingTests
         (await loopback.Page.EvaluateAsync<string>("a.src")).Should().Be(loopback.Url("/moved.png"));
         (await loopback.Page.EvaluateAsync<int>("a.naturalWidth")).Should().Be(5);
     }
+
+    // https://html.spec.whatwg.org/multipage/images.html#updating-the-image-data waits for a fully active document, and a
+    // script runs only in a document with a browsing context.
+    [TestCase("other.body")]
+    [TestCase("other.body.appendChild(other.createElement('div')).attachShadow({ mode: 'open' })")]
+    public async Task ADocumentWithoutAWindowLoadsNothing(string place)
+    {
+        await using var loopback = await LoopbackPage.CreateAsync(server => server.MapHtml("/", "<!doctype html><p>a"));
+        await loopback.Page.NavigateAsync(loopback.Url("/"));
+
+        await loopback.Page.EvaluateAsync($$"""
+            const other = document.implementation.createHTMLDocument('other'), root = {{place}};
+            root.innerHTML = '<img src="{{loopback.Url("/a.img")}}"><link rel=stylesheet href="{{loopback.Url("/a.css")}}">';
+            const script = other.createElement('script');
+            script.textContent = 'globalThis.ran = true';
+            root.append(script);
+            root.firstChild.src += '?2';
+            """);
+        (await loopback.Page.WaitForNetworkIdleAsync(TestBudgets.WedgeCeiling)).Should().BeTrue();
+
+        loopback.Page.Requests.Should().ContainSingle().Which.Initiator.Should().Be(RequestInitiator.Document);
+        (await loopback.Page.EvaluateAsync<string>("typeof ran")).Should().Be("undefined");
+        loopback.Page.Errors.Should().BeEmpty();
+    }
 }

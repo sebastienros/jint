@@ -144,10 +144,12 @@ public sealed class NativeFramePreparationTests
     // only the one that was loading at that moment can lack its script or its body.
     [TestCase("FRAMES")]
     [TestCase("<body><script>setTimeout(() => document.body.insertAdjacentHTML('beforeend', `FRAMES`), 0)</script>")]
+    [TestCase("<div><template shadowrootmode=open>FRAMES</template></div>")]
+    [TestCase("<body><script>setTimeout(() => document.body.setHTMLUnsafe('<div><template shadowrootmode=open>' + `FRAMES</template></div>`), 0)</script>")]
     public async Task AStoppedTurnNeitherLosesNorRepeatsAFrame(string html)
     {
         var frames = "<iframe srcdoc='<script>top.heard.push(1)</script>'></iframe><iframe src=/b?RUN></iframe>";
-        if (html != "FRAMES") frames = frames.Replace("</script>", "<\\/script>", StringComparison.Ordinal);
+        if (html.Contains("setTimeout", StringComparison.Ordinal)) frames = frames.Replace("</script>", "<\\/script>", StringComparison.Ordinal);
         int checks = 0, stop = 0, run = 0;
         var probe = new Probe();
         await using var fixture = await LoopbackPage.CreateAsync(server => server
@@ -195,7 +197,8 @@ public sealed class NativeFramePreparationTests
             return failure is not null ? null : await fixture.Page.EvaluateAsync<string?>("""
                 (() => {
                     if (!globalThis.heard) return null; // The first script was stopped.
-                    const frames = [...document.querySelectorAll('iframe')];
+                    const roots = [document, ...[...document.querySelectorAll('div')].map(host => host.shadowRoot)];
+                    const frames = roots.flatMap(root => root ? [...root.querySelectorAll('iframe')] : []);
                     return `${frames.length} frames, scripts ${heard.sort()}, ${frames.filter(f => f.contentDocument.body).length} bodies, `;
                 })()
                 """) is { } found

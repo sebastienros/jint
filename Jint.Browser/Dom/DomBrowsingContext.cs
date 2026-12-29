@@ -112,6 +112,12 @@ internal sealed class DomBrowsingContext : IDisposable
     internal static bool IsInTreeOf(DomRealm realm, Document document, Element frame) => ReferenceEquals(
         ShadowTree.GetRoot(frame, composed: false, realm.NativeReadCheckpoint, realm.CancellationToken), document);
 
+    /// <summary>
+    /// The frames of the active document that have a context, also those in its shadow trees, in the order in which they got it.
+    /// A copy, because a listener can remove one.
+    /// </summary>
+    internal Element[] ChildFrames() => _children is null ? [] : Array.ConvertAll(_children.ToArray(), static child => child.FrameElement!);
+
     /// <summary>Keeps a frame of the active document that gets no context.</summary>
     internal void AddRefusedFrame(Element frame)
     {

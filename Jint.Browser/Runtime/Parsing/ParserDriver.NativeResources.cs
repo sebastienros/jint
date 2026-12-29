@@ -104,7 +104,7 @@ internal sealed partial class ParserDriver
 
     private ResourceWatch WatchDocument(Document document) => WatchResourceRoot(document);
 
-    private ResourceWatch WatchResourceRoot(Node root)
+    private ResourceWatch WatchResourceRoot(Node root, bool sweep = true)
     {
         var document = root as Document ?? root.OwnerDocument!;
         if (_resourceWatches.TryGetValue(root, out var existing))
@@ -154,7 +154,7 @@ internal sealed partial class ParserDriver
         };
         _resourceWatches.Add(root, watch);
         _resourceWatchReferences.Add(new(watch));
-        if (--_resourceAttachmentsUntilSweep == 0) CompactResourceWatches();
+        if (--_resourceAttachmentsUntilSweep <= 0 && sweep) CompactResourceWatches();
         return watch;
     }
 
@@ -181,7 +181,9 @@ internal sealed partial class ParserDriver
             imageWatch.Active && ReferenceEquals(imageWatch.Document, watch.Document);
         if (_drain.Draining && record is { Kind: MutationRecordKind.ChildList, TargetWasConnected: true, RemovedNodes.Count: > 0 })
             (_drain.Removed ??= []).AddRange(record.RemovedNodes);
-        _drain.Records.Enqueue(new(watch, record, delegated));
+        // Read on arrival as well: a parser fills the node before the delivery.
+        var addedEmpty = record.AddedNodes is [{ FirstChild: null } added] && added is not Element { AttachedShadowRoot: not null };
+        _drain.Records.Enqueue(new(watch, record, delegated, addedEmpty));
     }
 
     private void RetireResourceWatch(ResourceWatch watch)
@@ -240,16 +242,18 @@ internal sealed partial class ParserDriver
             PageRuntime.FindBrowsingContext(_runtime.Engine, image.OwnerDocument!) is not null)
             WatchResourceRoot(image);
         var root = ShadowTree.GetRoot(node, composed: false, _runtime.Dom.NativeReadCheckpoint, _cancellationToken);
-        if (root is ShadowRoot shadow && IsResourceConnected(shadow.Host)) WatchShadowRoot(shadow);
+        if (root is ShadowRoot shadow && IsResourceConnected(shadow.Host) &&
+            PageRuntime.FindBrowsingContext(_runtime.Engine, shadow.OwnerDocument) is not null) WatchShadowRoot(shadow);
     }
 
-    // The parser is about to give the host a shadow root, and that leaves no mutation record. The place in the queue keeps the
-    // resources of the root in the order of the parser. When the host has a record in the same step, the walk of that record
-    // has found the root already. The content of a template has no watch and loads nothing.
-    private void RecordCandidateShadowHost(Element host)
+    /// <summary>
+    /// Watches a shadow root that a parser has just attached. What comes into it has records from the start, and the queue keeps
+    /// the order of the parser inside and outside of the root. The document of a template's content has no watch: nothing loads there.
+    /// </summary>
+    internal void WatchParsedShadowRoot(ShadowRoot root)
     {
-        if (_resourceWatches.TryGetValue(host.OwnerDocument!, out var watch))
-            _drain.Records.Enqueue(new(watch, Record: null, ImageDelegated: false, ShadowHost: host));
+        // The parser is in the middle of a step, so no limit may stop it here: the sweep comes after the step.
+        if (!_disposed && _resourceWatches.TryGetValue(root.OwnerDocument!, out _)) WatchResourceRoot(root, sweep: false);
     }
 
     private void QueueResourceDrain(ResourceWatch watch)
@@ -283,6 +287,7 @@ internal sealed partial class ParserDriver
     private void ProcessResourceRecords(NativeParse parse)
     {
         WatchDocument(parse.Document);
+        if (_resourceAttachmentsUntilSweep <= 0) CompactResourceWatches();
         DrainResourceRecords();
     }
 
@@ -301,18 +306,7 @@ internal sealed partial class ParserDriver
             var delivered = new HashSet<ResourceWatch>(ReferenceEqualityComparer.Instance);
             while (drain.TryActivate(out var entry))
             {
-                if (entry.Record is not { } record)
-                {
-                    _runtime.Engine.Constraints.Check();
-                    if (entry.Watch.Active && entry.ShadowHost!.AttachedShadowRoot is { } root)
-                    {
-                        WatchResourceRoot(root);
-                        ProcessResourceSubtree(root, seen);
-                    }
-                    drain.Complete();
-                    continue;
-                }
-                var facts = record.HtmlMetaInsertions;
+                var facts = entry.Record.HtmlMetaInsertions;
                 while (drain.MetaCursor < facts.Count)
                 {
                     _runtime.Dom.CancellationToken.ThrowIfCancellationRequested();
@@ -322,7 +316,7 @@ internal sealed partial class ParserDriver
                     // The selector fact committed; a later resource walk must not replay it on retry.
                     drain.MetaCursor++;
                 }
-                ProcessResourceRecord(entry, record, seen, delivered);
+                ProcessResourceRecord(entry, seen, delivered);
                 drain.Complete();
             }
         }
@@ -357,7 +351,7 @@ internal sealed partial class ParserDriver
         if (started is not null) WaitForFrames(started);
     }
 
-    /// <summary>Starts all frames that wait, in the order of the tree. Each one keeps its place until its request is on the way.</summary>
+    /// <summary>Starts all frames that wait, in the order of their insertion. Each one keeps its place until its request is on the way.</summary>
     private void StartPendingFrames(ref List<FrameLoad>? started)
     {
         try
@@ -500,8 +494,9 @@ internal sealed partial class ParserDriver
         pending.Preparing = false;
     }
 
-    private void ProcessResourceRecord(ResourceEnvelope entry, MutationRecord record, HashSet<Node> seen, HashSet<ResourceWatch> delivered)
+    private void ProcessResourceRecord(ResourceEnvelope entry, HashSet<Node> seen, HashSet<ResourceWatch> delivered)
     {
+        var record = entry.Record;
         // A parser slice delivers a record per inserted node; the drain loop's own checks bound it.
         if ((++_resourceRecordChecks & 15) == 0) _runtime.Engine.Constraints.Check();
         if (entry.Watch.Active && delivered.Add(entry.Watch))
@@ -524,7 +519,13 @@ internal sealed partial class ParserDriver
             var removedNodes = record.RemovedNodes;
             for (var i = 0; i < removedNodes.Count; i++) DisassociateResourceSubtree(removedNodes[i], entry.Watch.Document, seen);
             var addedNodes = record.AddedNodes;
-            for (var i = 0; i < addedNodes.Count; i++) ProcessResourceSubtree(addedNodes[i], seen);
+            if (entry.AddedEmpty)
+            {
+                // All that is in it now came later and has records of its own. This keeps the order of the insertions, which is
+                // not the tree order when a host gets a child before its shadow root, or a table a node in front of it.
+                if (addedNodes[0] is Element added && seen.Add(added)) ProcessResourceElement(added);
+            }
+            else for (var i = 0; i < addedNodes.Count; i++) ProcessResourceSubtree(addedNodes[i], seen);
             if (record.Target is Element { LocalName: "style", NamespaceUri: Namespaces.Html or Namespaces.Svg } style)
             {
                 NativeCssStyleSheets.DisassociateOwner(_runtime.Dom.RealmOfDocument(entry.Watch.Document), entry.Watch.Document, style);

@@ -1,5 +1,6 @@
 using Jint.Browser.CustomElements;
 using Jint.Browser.Runtime;
+using Jint.Browser.Runtime.Parsing;
 using Jint.HtmlParser;
 using Jint.HtmlParser.Html;
 
@@ -21,11 +22,10 @@ internal static class DomShadowHostContext
 
 // The parser calls this only at the eligible declarative attachment point. The
 // current cached registry can change after an earlier inline script defines it.
-internal sealed class BrowserShadowHostContextProvider(PageRuntime runtime, Action<Element>? candidate = null) : IHtmlShadowHostContextProvider
+internal sealed class BrowserShadowHostContextProvider(PageRuntime runtime, ParserDriver? parser) : IHtmlShadowHostContextProvider
 {
     public ShadowAttachmentContext GetShadowAttachmentContext(Element host)
-    {
-        candidate?.Invoke(host);
-        return DomShadowHostContext.Of(host, runtime.CustomElementsIfCreated);
-    }
+        => DomShadowHostContext.Of(host, runtime.CustomElementsIfCreated);
+
+    public void ShadowRootAttached(ShadowRoot root) => parser?.WatchParsedShadowRoot(root);
 }

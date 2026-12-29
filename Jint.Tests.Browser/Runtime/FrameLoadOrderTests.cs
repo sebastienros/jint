@@ -65,6 +65,14 @@ public sealed class FrameLoadOrderTests
             <iframe id=b srcdoc="<script>parent.heard.push('b')</script>"></iframe>
             """)).Should().Be("inside,a,b,load a,load b");
 
+    // A frame in a shadow root holds the load of the document around it, as one outside of a root does.
+    [TestCase("<div><template shadowrootmode=open>", "</template></div>")]
+    [TestCase("<div>", "</div>")]
+    public async Task AFrameHearsItsLoadAfterTheFramesInItsDocument(string open, string close)
+        => (await LoadAsync($$"""
+            <iframe id=a srcdoc="{{open}}<iframe srcdoc='<p>' onload='parent.heard.push(`load inside`)'></iframe>{{close}}<script>onload = () => parent.heard.push('window a')</script>"></iframe>
+            """)).Should().Be("load inside,window a,load a");
+
     // The frames behind load before the wait and not in the start of a task, which would wait for their scripts then.
     [TestCase("<link rel=stylesheet href=/slow.css>")]
     [TestCase("<script src=/slow.js></script>")]

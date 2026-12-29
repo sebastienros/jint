@@ -23,6 +23,9 @@ and navigation are in [Runtime](../AGENTS.md).
   fails. Do not catch and drop there.
 - The document watch sets `OmitInertCharacterRecords`, so ordinary text costs nothing. Do not set it for a script's
   `MutationObserver`, which must get every record.
+- **The queue keeps the order of the insertions.** A node that comes in empty is handled alone, because what comes into it
+  later has records of its own. Only a subtree that comes in as a whole is walked, in shadow-including tree order. A shadow root
+  is watched from its attachment on (`WatchParsedShadowRoot`). Load nothing outside of the queue.
 - Template content belongs to an inert document. Load nothing from it.
 - **Queue `load` when the style sheet or image is installed, not when its bytes arrive.** Otherwise a handler finds no
   `sheet` or size. While `currentScript` is set, delivery waits.
