@@ -1,3 +1,5 @@
+using System.Collections.Frozen;
+
 namespace Jint.HtmlParser.Sanitization;
 
 /// <summary>
@@ -94,6 +96,12 @@ internal static class SanitizerBuiltins
         "onwebkitmouseforcedown", "onwebkitmouseforceup", "onwebkitmouseforcewillbegin", "onwebkitneedkey",
         "onwebkitplaybacktargetavailabilitychanged", "onwebkitpresentationmodechanged", "onzoom",
     ];
+
+    private static readonly FrozenSet<string> _eventHandlerContentAttributes =
+        EventHandlerContentAttributes.ToFrozenSet(StringComparer.Ordinal);
+
+    internal static bool IsEventHandlerContentAttribute(SanitizerName attribute)
+        => attribute.Namespace is null && _eventHandlerContentAttributes.Contains(attribute.Name);
 
     private static readonly SanitizerName[] _nonReplaceable =
     [

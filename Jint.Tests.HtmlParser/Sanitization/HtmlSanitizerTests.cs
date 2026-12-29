@@ -35,6 +35,27 @@ public sealed class HtmlSanitizerTests
     }
 
     [Test]
+    public void RemoveUnsafeTakesTheHandlersOutOfEveryList()
+    {
+        var p = SanitizerName.Html("p");
+        SanitizerName click = SanitizerName.Attribute("onclick"), title = SanitizerName.Attribute("title"), id = SanitizerName.Attribute("id");
+        var allowing = new SanitizerConfiguration { Attributes = [title, click], Elements = [new(p, attributes: [id, click])] };
+        var removing = new SanitizerConfiguration { RemoveAttributes = [click, title], Elements = [new(p, removeAttributes: [id])] };
+        allowing.Canonicalize(permissiveDefaults: false);
+        removing.Canonicalize(permissiveDefaults: false);
+
+        allowing.RemoveUnsafe().Should().BeTrue();
+        allowing.RemoveUnsafe().Should().BeFalse();
+        allowing.Attributes.Should().Equal(title);
+        allowing.Elements![0].Attributes.Should().Equal(id);
+
+        removing.RemoveUnsafe().Should().BeTrue();
+        removing.RemoveUnsafe().Should().BeFalse();
+        removing.RemoveAttributes.Should().OnlyHaveUniqueItems().And.HaveCount(SanitizerBuiltins.EventHandlerContentAttributes.Length + 1);
+        removing.Elements![0].RemoveAttributes.Should().Equal(id);
+    }
+
+    [Test]
     public void UnsafeWithEmptyConfigurationKeepsEverything()
     {
         const string Markup = "<p onclick=\"x()\">a<script>b</script><!--c--></p>";
