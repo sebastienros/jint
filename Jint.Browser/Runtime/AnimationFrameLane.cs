@@ -263,7 +263,7 @@ internal sealed class AnimationFrameLane
             {
                 try
                 {
-                    entry.Callback.Call(realm.GlobalObject, arguments);
+                    entry.Callback.Call(JsValue.Undefined, arguments);
                 }
                 finally
                 {

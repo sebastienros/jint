@@ -70,7 +70,8 @@ internal static class NodeFilters
             Throw.TypeError(callbackRealm, "Failed to execute 'acceptNode' on 'NodeFilter': the filter is neither a function nor an object with an acceptNode method.");
         }
 
-        var answer = realm.Engine.Call(callable!, filter, [realm.WrapIdentity(node)]);
+        // https://webidl.spec.whatwg.org/#call-a-user-objects-operation: only a method that was read from the filter gets it as this.
+        var answer = realm.Engine.Call(callable!, filter.HasCall ? JsValue.Undefined : filter, [realm.WrapIdentity(node)]);
 
         return TypeConverter.ToUint32(answer) switch
         {
