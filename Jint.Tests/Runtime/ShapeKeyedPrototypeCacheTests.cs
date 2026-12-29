@@ -4,6 +4,7 @@ using Jint.Native;
 using Jint.Native.Object;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
+using Jint.Runtime.Interpreter.Expressions;
 
 namespace Jint.Tests.Runtime;
 
@@ -41,6 +42,23 @@ public class ShapeKeyedPrototypeCacheTests
             var R = { r: 1 }, P = { p: 1 };
             Object.setPrototypeOf(P, R);
             function make(a) { var o = { a: a }; Object.setPrototypeOf(o, P); return o; }
+            """,
+        // The objects of these take turns, so a site has an entry for one of them while it reads the others.
+        ["two layouts"] = """
+            class Base { }
+            class Leaf extends Base { constructor(a) { super(); this.a = a; if (a % 2 === 1) this.b = 1; } }
+            var P = Leaf.prototype, R = Base.prototype;
+            function make(a) { return new Leaf(a); }
+            """,
+        ["two classes of one layout"] = """
+            var R = { r: 1 }, P = Object.create(R), Q = Object.create(R);
+            function make(a) { var o = { a: a }; Object.setPrototypeOf(o, a % 2 === 1 ? P : Q); return o; }
+            """,
+        ["pairs of three layouts"] = """
+            class Base { }
+            class Leaf extends Base { constructor(a) { super(); this.a = a; var k = (a >> 1) % 3; if (k > 0) this['b' + k] = 1; } }
+            var P = Leaf.prototype, R = Base.prototype;
+            function make(a) { return new Leaf(a); }
             """,
     };
 
@@ -135,7 +153,7 @@ public class ShapeKeyedPrototypeCacheTests
 
     [Test]
     public void AWarmedSiteAgreesWithAnUncachedReadAfterEveryChange(
-        [Values("class", "constructor function", "Object.create", "literal")] string hierarchy,
+        [Values("class", "constructor function", "Object.create", "literal", "two layouts", "two classes of one layout", "pairs of three layouts")] string hierarchy,
         [Values("absent", "method on P", "getter on P", "method on R", "getter on R", "data on Object.prototype")] string member)
     {
         foreach (var change in _changes)
@@ -151,7 +169,7 @@ public class ShapeKeyedPrototypeCacheTests
     /// </summary>
     [Test]
     public void AWarmedSiteAgreesWithAnUncachedReadThroughASeriesOfChanges(
-        [Values("class", "constructor function", "Object.create", "literal")] string hierarchy,
+        [Values("class", "constructor function", "Object.create", "literal", "two layouts", "two classes of one layout", "pairs of three layouts")] string hierarchy,
         [Values("absent", "getter on P", "method on R")] string member)
     {
         for (var seed = 0; seed < 25; seed++)
@@ -181,6 +199,215 @@ public class ShapeKeyedPrototypeCacheTests
         var shape = ((JsObject) engine.Evaluate("items[0]")).ShapeOfOrNull;
         shape.Should().NotBeNull();
         ((JsObject) engine.Evaluate("items[5]")).ShapeOfOrNull.Should().BeSameAs(shape);
+    }
+
+    /// <summary>
+    /// And those of a mixed hierarchy have not, or they would not test what happens between two entries.
+    /// </summary>
+    [TestCase("two layouts", false)]
+    [TestCase("two classes of one layout", true)]
+    [TestCase("pairs of three layouts", false)]
+    public void TheObjectsOfAMixedHierarchyDifferInShapeOrPrototype(string hierarchy, bool sameShape)
+    {
+        using var engine = CreateWarmEngine(hierarchy, "absent");
+        var first = (JsObject) engine.Evaluate("items[1]");
+        var second = (JsObject) engine.Evaluate("items[2]");
+        first.ShapeOfOrNull.Should().NotBeNull();
+        second.ShapeOfOrNull.Should().NotBeNull();
+        ReferenceEquals(first.ShapeOfOrNull, second.ShapeOfOrNull).Should().Be(sameShape);
+        ReferenceEquals(first.Prototype, second.Prototype).Should().Be(!sameShape);
+    }
+
+    /// <summary>
+    /// Objects <c>a1</c>, <c>a2</c>, <c>b1</c>, <c>b2</c>, <c>c1</c> and <c>c2</c> of three kinds, which differ in the
+    /// layout or only in the prototype. Every kind has <c>direct</c> on its own prototype and <c>deep</c> two objects
+    /// further up; nothing has <c>absent</c>.
+    /// </summary>
+    private static Engine CreateKinds(string kinds)
+    {
+        var engine = new Engine();
+        engine.Execute("""
+            class Base { deep() { return 'base'; } }
+            class Middle extends Base { }
+            """);
+        engine.Execute(kinds == "layouts"
+            ? """
+              class A extends Middle { constructor(x) { super(); this.x = x; } direct() { return 'A'; } }
+              const PA = A.prototype, PB = PA;
+              const make = (kind, x) => { const o = new A(x); if (kind !== 'a') o[kind] = x; return o; };
+              """
+            : """
+              class A extends Middle { direct() { return 'A'; } }
+              class B extends Middle { direct() { return 'B'; } }
+              class C extends Middle { direct() { return 'C'; } }
+              const PA = A.prototype, PB = B.prototype;
+              const make = (kind, x) => Object.setPrototypeOf({ x }, { a: PA, b: PB, c: C.prototype }[kind]); // keeps the shape
+              """);
+        engine.Execute("""
+            for (let w = 0; w < 40; w++) for (const kind of 'abc') make(kind, w); // the first objects have a dictionary
+            var a1 = make('a', 1), a2 = make('a', 2), b1 = make('b', 1), b2 = make('b', 2), c1 = make('c', 1), c2 = make('c', 2);
+            var item;
+            """);
+
+        JsObject[] items = [Item(engine, "a1"), Item(engine, "b1"), Item(engine, "c1")];
+        items.Select(static o => o.ShapeOf).Distinct().Should().HaveCount(kinds == "layouts" ? 3 : 1);
+        items.Select(static o => o.Prototype).Distinct().Should().HaveCount(kinds == "layouts" ? 1 : 3);
+        return engine;
+    }
+
+    private static JsObject Item(Engine engine, string name) => (JsObject) engine.Evaluate(name);
+
+    /// <summary>The handler of <c>item.name</c>, with nothing in its caches.</summary>
+    private static JintMemberExpression CreateSite(string name)
+        => (JintMemberExpression) JintExpression.Build(new Parser().ParseExpression("item." + name));
+
+    /// <summary>
+    /// Reads <paramref name="item"/> at the site and compares with a read that has no cache. Returns whether an entry of
+    /// the site answered.
+    /// </summary>
+    private static bool ReadAt(JintMemberExpression site, Engine engine, JsObject item, string name)
+    {
+        var expected = item.Get(name);
+        var answers = item.ShapeOfOrNull is { } shape && site.TryReadInherited(item, shape, out _);
+        engine.SetValue("item", item);
+        site.GetValue(engine._evaluationContext).Should().BeSameAs(expected);
+        return answers;
+    }
+
+    /// <summary>
+    /// Which reads of a new site an entry answers (<c>e</c>), and which walk the prototype chain (<c>-</c>). Two kinds
+    /// have an entry each, in whatever order they come. A third one gets in when it misses twice in a row, and the site
+    /// then keeps the entry it had first.
+    /// </summary>
+    [Test]
+    public void ASiteAnswersTwoKindsOfObjectsFromItsEntries(
+        [Values("layouts", "prototypes")] string kinds,
+        [Values("absent", "direct", "deep")] string name,
+        [Values(
+            "ABABABAB --eeeeee",
+            "AABBAABB -e-eeeee",
+            "ABCABCABCABC ---ee-e-ee-e",
+            "AABBCCAABBCC -e-e--ee--ee",
+            "ABABCABAB --ee-eeee",
+            "ABABCCCCABAB --ee--eee-e-")] string orderAndAnswers)
+    {
+        using var engine = CreateKinds(kinds);
+        var site = CreateSite(name);
+        var order = orderAndAnswers.Split(' ')[0];
+
+        var answers = "";
+        for (var i = 0; i < order.Length; i++)
+        {
+            var item = Item(engine, char.ToLowerInvariant(order[i]) + (i % 2 == 0 ? "1" : "2"));
+            answers += ReadAt(site, engine, item, name) ? 'e' : '-';
+        }
+
+        answers.Should().Be(orderAndAnswers.Split(' ')[1]);
+    }
+
+    /// <summary>
+    /// A change while both entries answer. The next read of every object sees it, and an entry whose chain has changed
+    /// is replaced by that read, so the one after it finds an entry again.
+    /// </summary>
+    [Test]
+    public void AChangeIsSeenWhileASiteHasTwoEntries(
+        [Values("layouts", "prototypes")] string kinds,
+        [Values("absent", "direct", "deep")] string name,
+        [Values(
+            "PA.{0} = () => 'replaced'",
+            "PB.{0} = () => 'replaced'",
+            "Object.defineProperty(PA, '{0}', {{ value: () => 'defined', configurable: true }})",
+            "Middle.prototype.{0} = () => 'in between'",
+            "Base.prototype.{0} = () => 'at the root'",
+            "delete PA.{0}",
+            "delete PB.{0}",
+            "delete Base.prototype.{0}",
+            "Object.setPrototypeOf(PA, {{ {0}: 'new parent' }})",
+            "Object.setPrototypeOf(Middle.prototype, null)",
+            "a1.{0} = 'own'",
+            "Object.setPrototypeOf(a1, {{ {0}: 'other' }})",
+            "Object.setPrototypeOf(b1, {{ {0}: 'other' }})",
+            "Object.setPrototypeOf(a1, PB)")] string change)
+    {
+        using var engine = CreateKinds(kinds);
+        var site = CreateSite(name);
+        JsObject[] items = [Item(engine, "a1"), Item(engine, "b1"), Item(engine, "a2"), Item(engine, "b2")];
+        foreach (var item in items)
+        {
+            ReadAt(site, engine, item, name);
+        }
+
+        foreach (var item in items)
+        {
+            ReadAt(site, engine, item, name).Should().BeTrue("both kinds have an entry before the change");
+        }
+
+        engine.Execute(string.Format(System.Globalization.CultureInfo.InvariantCulture, change, name));
+
+        foreach (var item in items)
+        {
+            ReadAt(site, engine, item, name);
+        }
+
+        // a2 and b2 still have the layout and prototype of the entries
+        ReadAt(site, engine, items[2], name).Should().BeTrue();
+        ReadAt(site, engine, items[3], name).Should().BeTrue();
+        ReadAt(site, engine, items[0], name);
+        ReadAt(site, engine, items[1], name);
+    }
+
+    /// <summary>
+    /// An object whose prototype is a function, a class or an array gets an entry of its own although it has a layout.
+    /// Reading it again leaves that entry alone, also when the entry of the layout is there for another prototype.
+    /// </summary>
+    [TestCase("class { static m() { return 'R'; } }")]
+    [TestCase("Object.assign(function () { }, { m() { return 'R'; } })")]
+    [TestCase("Object.assign([], { m() { return 'R'; } })")]
+    public void AnObjectKeepsItsEntryBesideTheEntryOfItsLayout(string prototype)
+    {
+        using var engine = new Engine();
+        engine.Execute($$"""
+            const make = p => Object.setPrototypeOf({ a: 1 }, p);
+            var s = make({ m() { return 'S'; } }), r = make({{prototype}});
+            """);
+        var s = Item(engine, "s");
+        var r = Item(engine, "r");
+        r.ShapeOf.Should().BeSameAs(s.ShapeOf);
+        var site = CreateSite("m");
+        ReadAt(site, engine, s, "m");
+        ReadAt(site, engine, r, "m");
+
+        for (var i = 0; i < 3; i++)
+        {
+            // asks the entries of the layout, as the read does before it comes to the entry of the object
+            site.TryReadInherited(r, r.ShapeOf, out _).Should().BeFalse();
+            site.HasInheritedEntryOf(r).Should().BeTrue();
+            ReadAt(site, engine, r, "m");
+        }
+
+        ReadAt(site, engine, s, "m").Should().BeTrue();
+        site.HasInheritedEntryOf(r).Should().BeFalse();
+    }
+
+    /// <summary>
+    /// An object with a dictionary has an entry of its own, which leaves the entry of a layout in place.
+    /// </summary>
+    [Test]
+    public void AnObjectWithoutALayoutLeavesTheEntryOfALayout()
+    {
+        using var engine = CreateKinds("layouts");
+        engine.Execute("var d1 = make('a', 1), d2 = make('a', 2); delete d1.x; delete d2.x;");
+        Item(engine, "d1").ShapeOfOrNull.Should().BeNull();
+        var site = CreateSite("deep");
+
+        ReadAt(site, engine, Item(engine, "a1"), "deep");
+        for (var i = 0; i < 3; i++)
+        {
+            ReadAt(site, engine, Item(engine, "d1"), "deep");
+            ReadAt(site, engine, Item(engine, "a2"), "deep").Should().BeTrue();
+            ReadAt(site, engine, Item(engine, "d2"), "deep");
+            ReadAt(site, engine, Item(engine, "a1"), "deep").Should().BeTrue();
+        }
     }
 
     [Test]

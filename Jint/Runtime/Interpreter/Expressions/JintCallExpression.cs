@@ -91,7 +91,7 @@ internal sealed class JintCallExpression : JintExpression
     // the AST shared by a Prepared<Script> — see the INVARIANT in JintStatement.Build. Unlike a realm
     // intrinsic, which is rooted anyway, a ScriptFunction drags its closure environment along — the
     // same retention a warmed member-read site already has for the holder of an inherited member
-    // (JintMemberExpression._cachedProtoHolder).
+    // (JintMemberExpression._inherited).
     private Function? _regProbedCallee;
     private ScriptFunction? _regCallee;
     private JintFunctionDefinition.State? _regState;
