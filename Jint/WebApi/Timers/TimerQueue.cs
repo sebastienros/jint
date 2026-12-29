@@ -400,7 +400,10 @@ internal sealed class TimerEntry
             // Through Engine.Call rather than ICallable.Call, so the callback gets a call-stack frame of its
             // own: this is where the engine is entered, and a frame nothing pushed is a frame absent from
             // every stack trace, from console.trace and from the debugger's call stack.
-            _queue.Engine.Call(_callback, JsValue.Undefined, _arguments, expression: null);
+            //
+            // "with callback this value set to thisArg", which is the global object of the realm whose timer it is:
+            // https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#timer-initialisation-steps
+            _queue.Engine.Call(_callback, Realm.GlobalObject, _arguments, expression: null);
         }
         catch (Exception e) when (_queue.Diagnostics is { } diagnostics && ThrowCompletion.Is(e))
         {

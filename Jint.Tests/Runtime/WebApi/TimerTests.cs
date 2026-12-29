@@ -471,6 +471,42 @@ public class TimerTests
         Log(engine).Should().Be("script,micro1,promise,micro2,timeout");
     }
 
+    /// <summary>
+    /// https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#timer-initialisation-steps: the handler is invoked
+    /// "with callback this value set to thisArg", which is the global object.
+    /// </summary>
+    [TestCase("setTimeout(function (a) { 'use strict'; log.push(a + (this === globalThis)); }, 0, 'x:');")]
+    [TestCase("setTimeout(function (a) { log.push(a + (this === globalThis)); }, 0, 'x:');")]
+    [TestCase("var id = setInterval(function (a) { 'use strict'; clearInterval(id); log.push(a + (this === globalThis)); }, 0, 'x:');")]
+    [TestCase("setTimeout.call(undefined, function (a) { 'use strict'; log.push(a + (this === globalThis)); }, 0, 'x:');")]
+    public void ATimerCallsItsCallbackWithTheGlobalObjectAsThis(string script)
+    {
+        var (engine, _) = TimerEngine();
+
+        engine.Execute(script);
+
+        Log(engine).Should().Be("x:true");
+    }
+
+    [Test]
+    public void ATimerLeavesABoundOrLexicalThisAlone()
+    {
+        var (engine, _) = TimerEngine();
+
+        engine.Execute("""
+            var o = {
+                name: 'o',
+                run() {
+                    setTimeout(() => log.push(this.name), 0);
+                    setTimeout(function () { log.push(this.name); }.bind(this), 0);
+                }
+            };
+            o.run();
+            """);
+
+        Log(engine).Should().Be("o,o");
+    }
+
     [Test]
     public void QueueMicrotaskCallsTheCallbackWithNoArgumentsAndUndefinedThis()
     {
