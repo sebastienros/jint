@@ -72,6 +72,21 @@ public sealed class TypeReference : Constructor, IObjectWrapper
 
     private readonly record struct MethodResolverState(Engine Engine, JsCallArguments Arguments);
 
+    /// <summary>What stands for the parameter at <paramref name="index"/> when the script leaves it out.</summary>
+    private static JsValue? DefaultArgument(Engine engine, MethodDescriptor method, int index)
+    {
+        if (method.GetDefaultValue(index) is IntPtr or UIntPtr)
+        {
+            // No JavaScript value converts to these. For undefined, MethodDescriptor.TryCall takes the declared value itself.
+            return Undefined;
+        }
+
+        // A parameter typed as one kind of JsValue is left null, as for a method: its default is no value of that kind but
+        // the JavaScript null.
+        var defaultValue = FromObject(engine, method.Parameters[index].DefaultValue);
+        return method.AcceptsJsValue(index, defaultValue) ? defaultValue : null;
+    }
+
     public override ObjectInstance Construct(JsCallArguments arguments, JsValue newTarget)
     {
         static ObjectInstance ObjectCreator(Engine engine, Realm realm, ObjectCreateState state)
@@ -181,10 +196,7 @@ public sealed class TypeReference : Constructor, IObjectWrapper
 
                                 if (arguments.Length - 1 < i || arguments[i].IsUndefined())
                                 {
-                                    // A parameter typed as one kind of JsValue is left null, as for a method: its
-                                    // default is no value of that kind but the JavaScript null.
-                                    var defaultValue = FromObject(engine, currentParameter.DefaultValue);
-                                    newArguments[i] = method.AcceptsJsValue(i, defaultValue) ? defaultValue : null!;
+                                    newArguments[i] = DefaultArgument(engine, method, i)!;
                                 }
                             }
                         }
