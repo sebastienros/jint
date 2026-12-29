@@ -324,7 +324,7 @@ public class JavaScriptException : JintException
             var errObj = Error.IsObject() ? Error.AsObject() : null;
             if (errObj is null)
             {
-                _callStack = engine.CallStack.BuildCallStackString(engine, location);
+                _callStack = engine.CallStack.BuildCallStackString(engine, in location);
                 return;
             }
 
@@ -351,7 +351,7 @@ public class JavaScriptException : JintException
                     return;
                 }
 
-                _callStack = engine.CallStack.BuildCallStackString(engine, location);
+                _callStack = engine.CallStack.BuildCallStackString(engine, in location);
                 jsError._stack = JsString.Create(_callStack);
                 jsError._stackCapture = null;
                 return;
@@ -364,7 +364,7 @@ public class JavaScriptException : JintException
                 return;
             }
 
-            _callStack = engine.CallStack.BuildCallStackString(engine, location);
+            _callStack = engine.CallStack.BuildCallStackString(engine, in location);
             recorded.Remove(errObj);
             recorded.Add(errObj, _callStack);
         }

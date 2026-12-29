@@ -120,7 +120,7 @@ internal sealed class SamplingProfiler
 
         // The node an error would be reported against, which is the finest-grained position the engine
         // maintains: the line executing inside the innermost script frame.
-        var innermost = engine._lastSyntaxElement?.Location ?? default;
+        var innermost = StackPosition.Of(engine._lastSyntaxElement);
 
         // The program's own executing position is the call site of the outermost function on the stack,
         // and the innermost position when there is none because the program itself is what is running.
@@ -145,16 +145,12 @@ internal sealed class SamplingProfiler
     }
 
     /// <summary>
-    /// The location of the call expression that pushed <paramref name="element"/>, which lies in the
-    /// <em>caller's</em> source. Deliberately not <see cref="CallStackElement.Location"/>, which falls back
+    /// The position of the call that pushed <paramref name="element"/>, which lies in the
+    /// <em>caller's</em> source. Deliberately not <see cref="CallStackElement.Position"/>, which falls back
     /// to the callee's own declaration when there is no call expression — a position in the wrong function,
     /// and the profile would report it as a line of the caller.
     /// </summary>
-    private static SourceLocation CallSiteOf(CallStackElement element)
-    {
-        var expression = element.Expression;
-        return expression is null ? default : expression._expression.Location;
-    }
+    private static Position CallSiteOf(CallStackElement element) => StackPosition.OfCallee(element.Expression);
 
     private int InternFunc(Function function)
     {
@@ -175,16 +171,16 @@ internal sealed class SamplingProfiler
         return index;
     }
 
-    private int InternFrame(int func, SourceLocation position)
+    private int InternFrame(int func, Position position)
     {
         var line = NoPosition;
         var column = NoPosition;
         if (position != default)
         {
-            line = position.Start.Line;
+            line = position.Line;
 
             // One-based, matching the column Jint puts in a stack trace; the parser's is an index.
-            column = position.Start.Column + 1;
+            column = position.Column + 1;
         }
 
         var frame = new SampledFrame(func, line, column);

@@ -34,6 +34,18 @@ internal readonly struct CallStackElement : IEquatable<CallStackElement>
         }
     }
 
+    /// <summary>
+    /// The point of <see cref="Location"/> that a stack trace shows.
+    /// </summary>
+    public Position Position
+    {
+        get
+        {
+            var position = StackPosition.OfCallee(Expression);
+            return position != default ? position : Location.Start;
+        }
+    }
+
     public NodeList<Node>? Arguments => Function._functionDefinition?.Function.Params;
 
     /// <summary>

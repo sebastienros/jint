@@ -63,6 +63,29 @@ internal static class ThrowCompletion
         SyntaxErrorException => realm.Intrinsics.SyntaxError,
         _ => null
     };
+
+    /// <summary>
+    /// Whether <paramref name="exception"/> leaves an entry of the host as another one, which <see cref="ForHost"/>
+    /// answers. Asked from exception filters, so it neither allocates nor throws.
+    /// </summary>
+    internal static bool ChangesForHost(Exception exception)
+        => exception is TypeErrorException or RangeErrorException or SyntaxErrorException || SyntaxNesting.IsTooDeep(exception);
+
+    /// <summary>
+    /// What the host gets for an exception that no statement list has seen, because the host called a built-in itself: the
+    /// JavaScript error it stands for. A tree too deep for the stack is the host's failure and stays what it is, not a
+    /// RangeError for a script that called the host: see <see cref="SyntaxNesting"/>.
+    /// </summary>
+    internal static Exception ForHost(Exception exception, Engine engine)
+    {
+        if (exception is ScriptPreparationException tooDeep)
+        {
+            return SyntaxNesting.RethrowForHost(tooDeep);
+        }
+
+        var node = (exception as TypeErrorException)?.Node ?? engine._lastSyntaxElement;
+        return new JavaScriptException(ValueOf(exception, engine.Realm)).SetJavaScriptLocation(node?.Location ?? default);
+    }
 #if NET8_0_OR_GREATER
 
     /// <summary>

@@ -236,7 +236,7 @@ internal sealed class JintStatementList
             else
             {
                 var locationNode = (Node?) context.Engine._lastSyntaxElement ?? temp[i].Statement._statement;
-                ExceptionDataHelper.TryAttachJavaScriptLocation(ex, context.Engine, locationNode.Location);
+                ExceptionDataHelper.TryAttachJavaScriptLocation(ex, context.Engine, locationNode);
                 throw;
             }
         }
@@ -281,7 +281,7 @@ internal sealed class JintStatementList
             }
 
             var locationNode = (Node?) context.Engine._lastSyntaxElement ?? statement._statement;
-            ExceptionDataHelper.TryAttachJavaScriptLocation(ex, context.Engine, locationNode.Location);
+            ExceptionDataHelper.TryAttachJavaScriptLocation(ex, context.Engine, locationNode);
             throw;
         }
     }

@@ -18,6 +18,7 @@ public sealed class CallFrame
         CallStackElement? element,
         in CallStackExecutionContext context,
         in SourceLocation location,
+        Position position,
         JsValue? returnValue,
         int index,
         long generation)
@@ -26,6 +27,7 @@ public sealed class CallFrame
         _context = context;
         _engine = context.LexicalEnvironment._engine;
         _location = location;
+        Position = position;
         ReturnValue = returnValue;
         Index = index;
         _generation = generation;
@@ -98,6 +100,11 @@ public sealed class CallFrame
     /// Currently executing source location in this call frame.
     /// </summary>
     public ref SourceLocation Location => ref _location;
+
+    /// <summary>
+    /// The point of <see cref="Location"/> that a stack trace shows for this frame.
+    /// </summary>
+    internal Position Position { get; }
 
     /// <summary>
     /// The scope chain of this call frame.

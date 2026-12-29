@@ -321,7 +321,7 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
             else
             {
                 var locationNode = (Node?) context.Engine._lastSyntaxElement ?? _singleStatement!._statement;
-                ExceptionDataHelper.TryAttachJavaScriptLocation(ex, context.Engine, locationNode.Location);
+                ExceptionDataHelper.TryAttachJavaScriptLocation(ex, context.Engine, locationNode);
                 throw;
             }
         }
