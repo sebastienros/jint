@@ -73,9 +73,10 @@ public sealed class ShadowRealm : ObjectInstance
     public JsValue ImportValue(string specifier, string exportName)
     {
         using var ownership = _engine.EnterHostCall();
+        var interruptionsOnEntry = _engine._interruptionCount;
         var callerRealm = _engine.Realm;
         var value = ShadowRealmImportValue(specifier, exportName, callerRealm);
-        _engine.RunAvailableContinuations();
+        _engine.RunAvailableContinuationsSince(interruptionsOnEntry);
         return value;
     }
 
@@ -310,6 +311,7 @@ public sealed class ShadowRealm : ObjectInstance
             strict: strictEval);
         _engine.EnterExecutionContext(in evalContext);
 
+        var outerAnnexBFunctions = _engine._annexBFunctionDeclarations;
         Completion result;
         try
         {
@@ -329,6 +331,7 @@ public sealed class ShadowRealm : ObjectInstance
         }
         finally
         {
+            _engine._annexBFunctionDeclarations = outerAnnexBFunctions;
             _engine.LeaveExecutionContext();
         }
 

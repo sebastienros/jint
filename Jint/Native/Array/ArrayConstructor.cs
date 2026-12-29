@@ -108,31 +108,21 @@ public sealed partial class ArrayConstructor : Constructor
         try
         {
             long index = -1;
-            try
+            while (iterator.TryIteratorStepValue(out var jsValue))
             {
-                while (iterator.TryIteratorStepValue(out var jsValue))
+                index++;
+
+                if ((uint) builder.Length >= maxLength)
                 {
-                    index++;
-
-                    if ((uint) builder.Length >= maxLength)
-                    {
-                        ArrayInstance.ThrowMaximumArraySizeReachedException(_engine, (ulong) builder.Length + 1);
-                    }
-
-                    if (callable is not null)
-                    {
-                        jsValue = invoker.Call(thisArg, jsValue, index);
-                    }
-
-                    builder.Add(jsValue);
+                    ArrayInstance.ThrowMaximumArraySizeReachedException(_engine, (ulong) builder.Length + 1);
                 }
-            }
-            catch
-            {
-                // Only the mapper is the caller's own abrupt completion; a failure inside the step
-                // has set the record's [[Done]] and must propagate unclosed (IteratorStepValue).
-                iterator.CloseIfNotDone(CompletionType.Throw);
-                throw;
+
+                if (callable is not null)
+                {
+                    jsValue = invoker.Call(thisArg, jsValue, index);
+                }
+
+                builder.Add(jsValue);
             }
 
             return ConstructFromBuilder(ref builder);
@@ -141,6 +131,10 @@ public sealed partial class ArrayConstructor : Constructor
         {
             builder.Dispose();
             invoker.Return();
+
+            // Only the mapper is the caller's own abrupt completion; a failure inside the step
+            // has set the record's [[Done]] and must propagate unclosed (IteratorStepValue).
+            iterator.CloseIfNotDone(CompletionType.Throw);
         }
     }
 
@@ -330,7 +324,8 @@ public sealed partial class ArrayConstructor : Constructor
 
                 ProcessAsyncIteratorValue(value, target, callable, thisArg, promiseCapability, capturedK, iterator);
             },
-            reason => promiseCapability.Reject(reason));
+            reason => promiseCapability.Reject(reason),
+            promiseCapability);
         }
         catch (Exception e) when (ThrowCompletion.Is(e))
         {
@@ -410,7 +405,8 @@ public sealed partial class ArrayConstructor : Constructor
 
                 FromAsyncIteratorLoop(iterator, target, callable, thisArg, promiseCapability, k + 1);
             },
-            reason => iterator.AsyncIteratorClose(CompletionType.Throw, reason, promiseCapability));
+            reason => iterator.AsyncIteratorClose(CompletionType.Throw, reason, promiseCapability),
+            promiseCapability);
         }
         catch (Exception e) when (ThrowCompletion.Is(e))
         {
@@ -502,7 +498,8 @@ public sealed partial class ArrayConstructor : Constructor
             var capturedK = k;
             PromiseOperations.UponPromise(_engine, (JsPromise) valuePromise,
                 resolvedValue => ProcessArrayLikeMappedValue(arrayLike, resolvedValue, target, callable, thisArg, promiseCapability, capturedK, len),
-                reason => promiseCapability.Reject(reason));
+                reason => promiseCapability.Reject(reason),
+                promiseCapability);
         }
         catch (Exception e) when (ThrowCompletion.Is(e))
         {
@@ -547,7 +544,8 @@ public sealed partial class ArrayConstructor : Constructor
                     // Awaits and nothing else, and the next turn's own Await keeps this from recursing.
                     FromAsyncArrayLikeLoop(arrayLike, target, callable, thisArg, promiseCapability, capturedK + 1, len);
                 },
-                reason => promiseCapability.Reject(reason));
+                reason => promiseCapability.Reject(reason),
+                promiseCapability);
             }
             else
             {

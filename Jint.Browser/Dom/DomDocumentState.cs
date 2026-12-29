@@ -30,6 +30,12 @@ internal sealed class DomDocumentState
     internal bool HasSandboxedOrigin { get; set; }
     internal bool ScriptsBlockedBySandbox { get; set; }
 
+    /// <summary>
+    /// Whether this is the <c>about:blank</c> document that a frame shows while the document of its <c>src</c> is fetched
+    /// (https://html.spec.whatwg.org/multipage/dom.html#is-initial-about:blank). No load event ever comes for it.
+    /// </summary>
+    internal bool IsInitialAboutBlank { get; set; }
+
     internal string Url { get; set; } = "about:blank";
     internal string Referrer { get; set; } = "";
     internal string ReadyState { get; set; } = "complete";

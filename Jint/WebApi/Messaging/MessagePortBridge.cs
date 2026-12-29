@@ -141,6 +141,9 @@ internal sealed class MessagePortEndpoint
     /// </summary>
     private JsMessagePort? _boundPort;
 
+    /// <summary>Whether <see cref="_boundPort"/> is told when <see cref="Peer"/> closes. Guarded by <see cref="_gate"/>.</summary>
+    private bool _reportsPeerClose;
+
     private volatile bool _closed;
 
     /// <summary>
@@ -256,7 +259,35 @@ internal sealed class MessagePortEndpoint
         lock (_gate)
         {
             _boundPort = null;
+            _reportsPeerClose = false;
         }
+    }
+
+    /// <summary>
+    /// Has the bound port woken when <see cref="Peer"/> closes. Bound engine's thread. A peer that has closed before this
+    /// call wakes nobody, and because both sides pass this gate the caller then sees it as <see cref="Closed"/>.
+    /// </summary>
+    internal void ReportPeerClose()
+    {
+        lock (_gate)
+        {
+            _reportsPeerClose = true;
+        }
+    }
+
+    /// <summary>
+    /// <see cref="Peer"/> has closed. <b>Runs on the thread of the engine that closed it</b>, so like <see cref="Post"/> it
+    /// only asks the engine of this side to look.
+    /// </summary>
+    private void OnPeerClosed()
+    {
+        JsMessagePort? port;
+        lock (_gate)
+        {
+            port = _reportsPeerClose ? _boundPort : null;
+        }
+
+        port?.RequestDelivery();
     }
 
     /// <summary>
@@ -269,6 +300,10 @@ internal sealed class MessagePortEndpoint
     /// dropped message may itself be carrying a transferred side, which would otherwise sit unbound forever
     /// while its own peer went on posting into it. Those are closed too, transitively, from a work list rather
     /// than by recursion: the chain is as deep as a script cares to nest undelivered transfers.
+    /// <para>
+    /// The other end of each side that closes is told when it asked for that (<see cref="ReportPeerClose"/>), which only
+    /// the port of a transferred stream does. HTML tells nobody.
+    /// </para>
     /// </remarks>
     internal void Close()
     {
@@ -280,11 +315,13 @@ internal sealed class MessagePortEndpoint
         while (true)
         {
             List<SerializationRecord>? discarded = null;
+            var closed = false;
 
             lock (endpoint._gate)
             {
                 if (!endpoint._closed)
                 {
+                    closed = true;
                     endpoint._closed = true;
                     endpoint._boundPort = null;
 
@@ -294,6 +331,12 @@ internal sealed class MessagePortEndpoint
                         endpoint._queue.Clear();
                     }
                 }
+            }
+
+            if (closed)
+            {
+                // Outside the lock: no call holds the gates of two sides.
+                endpoint.Peer?.OnPeerClosed();
             }
 
             if (discarded is not null)

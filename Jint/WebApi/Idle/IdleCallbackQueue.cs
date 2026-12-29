@@ -272,7 +272,8 @@ internal sealed class IdleCallbackQueue
 
     /// <summary>
     /// The queue's first entry that has not been cancelled, discarding the marked ones on the way — the other
-    /// half of <see cref="Cancel"/> being O(1).
+    /// half of <see cref="Cancel"/> being O(1). An entry whose document is not fully active any more goes too, because
+    /// its task is not runnable: https://html.spec.whatwg.org/multipage/webappapis.html#concept-task-runnable.
     /// </summary>
     private IdleCallbackEntry? TakeRunnable()
     {
@@ -288,7 +289,10 @@ internal sealed class IdleCallbackQueue
             _byHandle.Remove(candidate.Handle);
             candidate.Cancelled = true;
             CancelTimeoutTimer(candidate);
-            return candidate;
+            if (candidate.Realm.IsFullyActive)
+            {
+                return candidate;
+            }
         }
 
         return null;

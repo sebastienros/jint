@@ -619,7 +619,6 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
                             if (!doneVal.IsUndefined() && TypeConverter.ToBoolean(doneVal))
                             {
                                 // step 8.e: "If done is true, return iterationResult" — no close
-                                suspendable?.Data.Clear(this);
                                 return new Completion(CompletionType.Normal, v, _statement!);
                             }
                         }
@@ -662,8 +661,6 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
                         // step 8.e: "If done is true, return iterationResult" — no close. An
                         // iterator that runs out is not closed; only an abrupt completion of the
                         // binding or the body (below) reaches IteratorClose.
-                        // Clean up suspend data on normal completion
-                        suspendable?.Data.Clear(this);
                         return new Completion(CompletionType.Normal, v, _statement!);
                     }
 
@@ -1010,7 +1007,6 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
                         return CloseAsyncIterator(context, iteratorRecord, new Completion(CompletionType.Normal, v, _statement!));
                     }
 
-                    suspendable?.Data.Clear(this);
                     return new Completion(CompletionType.Normal, v, _statement!);
                 }
 
@@ -1029,7 +1025,6 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
                         }
 
                         close = true;
-                        suspendable?.Data.Clear(this);
                         return result;
                     }
                 }
@@ -1044,7 +1039,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
             close = false;
             thrownOutOfAsyncLoop = exception;
         }
-        catch (Exception exception) when (LeavingOnException(suspendable, exception, out completionType))
+        catch (Exception exception) when (LeavingOnException(exception, out completionType))
         {
             // Unreachable: the filter always declines. Kept as a rethrow so that a filter which one day
             // sometimes accepts still leaves this site behaving exactly as it did before it had one.
@@ -1060,10 +1055,17 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
             // `return` that threw skipped it, and the catch around the loop saw the loop's bindings.
             engine.UpdateLexicalEnvironment(oldEnv);
 
+            // A loop that is left for good leaves nothing to resume; one whose frame suspended does. Cleared here and not
+            // in the filter above, because an exception a filter saw may never leave the loop: a host's own finally can
+            // put an error in its place that the body catches, and a generator that went on without the data started the
+            // loop over at its next yield.
+            if (suspendable is not null && (close || !suspendable.IsSuspended))
+            {
+                suspendable.Data.Clear(this);
+            }
+
             if (close)
             {
-                suspendable?.Data.Clear(this);
-
                 // IteratorClose discards what `return` raises under a throw completion itself (step 5), and propagates
                 // only what must end the run, a constraint that tripped inside `return` among them; under any other
                 // completion what it raises is the loop's (https://tc39.es/ecma262/#sec-iteratorclose).
@@ -1199,9 +1201,8 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
     }
 
     /// <summary>
-    /// Exception filter for <see cref="BodyEvaluation"/>. It performs the bookkeeping every exception
-    /// leaving the loop owes — recording the throw completion the <c>finally</c> below closes the iterator
-    /// with, and dropping the loop's suspend data — and then <em>always declines</em>, so the frame never
+    /// Exception filter for <see cref="BodyEvaluation"/>, and for the array pattern of a destructuring. It notes the
+    /// completion the <c>finally</c> closes the iterator with, and then <em>always declines</em>, so the frame never
     /// enters the unwind of an exception it could only rethrow.
     /// </summary>
     /// <remarks>
@@ -1216,18 +1217,11 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
     /// statement lists had been fixed. A filter is answered in the first pass and leaves nothing behind.
     /// </para>
     /// <para>
-    /// Both halves of the bookkeeping are safe to do from that first pass.
-    /// <paramref name="completionType"/> is a local of the invocation being unwound, and its only reader is
-    /// that same invocation's <c>finally</c>, which runs later in the second pass either way — the catch
-    /// handler this replaces also assigned it before that <c>finally</c> could see it. The suspend data
-    /// keyed by this statement is written and read only by <see cref="BodyEvaluation"/> itself, on entry
-    /// and resume paths that cannot be running while an exception is in flight through it; and no script
-    /// code runs in between to reach them, because Jint evaluates a JavaScript <c>finally</c> block as
-    /// forward interpretation of a parked completion (<c>JintTryStatement.ExecuteFinalizer</c>) rather than
-    /// from a CLR <c>finally</c>, so a CLR unwind through the interpreter carries interpreter bookkeeping
-    /// only. Clearing it is a dictionary removal: it does not recurse, does not allocate and cannot throw,
-    /// which is the contract a filter owes here — see
-    /// <see cref="ExceptionDataHelper.HasJavaScriptLocation"/>.
+    /// <paramref name="completionType"/> can be written from that first pass: it is a local of the invocation being
+    /// unwound, its only reader is that invocation's <c>finally</c>, and an exit that is no exception writes it again.
+    /// Writing it does not recurse, allocate or throw, which is what a filter owes here — see
+    /// <see cref="ExceptionDataHelper.HasJavaScriptLocation"/>. What the loop has suspended with stays until the
+    /// <c>finally</c>, since an exception seen in the first pass may be replaced before it reaches the loop.
     /// </para>
     /// <para>
     /// What the loop still does on the way out is unchanged. The <c>finally</c> reads the very
@@ -1251,10 +1245,9 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
     /// still unwinds through every loop untouched.
     /// </para>
     /// </remarks>
-    private bool LeavingOnException(ISuspendable? suspendable, Exception exception, out CompletionType completionType)
+    internal static bool LeavingOnException(Exception exception, out CompletionType completionType)
     {
         completionType = exception is GeneratorReturnException ? CompletionType.Return : CompletionType.Throw;
-        suspendable?.Data.Clear(this);
         return false;
     }
 
@@ -1452,6 +1445,8 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
 
             JintAwaitExpression.AsyncFunctionResume(engine, _asyncInstance);
         }
+
+        public void AddWaiting(List<JsPromise> waiting) => ((IPromiseWaiter) _asyncInstance).AddWaiting(waiting);
     }
 
     /// <summary>
@@ -1493,6 +1488,8 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
             // Resume the current request's execution (queue is empty – cannot use AsyncGeneratorResumeNext)
             _asyncGenerator.AsyncGeneratorContinueForAwait(_capability);
         }
+
+        public void AddWaiting(List<JsPromise> waiting) => _capability.AddWaiting(waiting);
     }
 
     /// <summary>
@@ -1752,6 +1749,8 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
 
             JintAwaitExpression.AsyncFunctionResume(engine, _asyncInstance);
         }
+
+        public void AddWaiting(List<JsPromise> waiting) => ((IPromiseWaiter) _asyncInstance).AddWaiting(waiting);
     }
 
     /// <summary>
@@ -1786,6 +1785,8 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
             _asyncGenerator._awaitSuspended = false;
             _asyncGenerator.AsyncGeneratorContinueForAwait(_capability);
         }
+
+        public void AddWaiting(List<JsPromise> waiting) => _capability.AddWaiting(waiting);
     }
 
     /// <summary>

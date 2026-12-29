@@ -410,13 +410,16 @@ internal sealed class DynamicImportPayload : ModuleLoadPayload
 {
     private readonly Engine _engine;
     private readonly ModuleRequest _moduleRequest;
+    private readonly Action? _evaluationPending;
 
     internal DynamicImportPayload(
         Engine engine,
         ModuleRequest moduleRequest,
         PromiseCapability promiseCapability,
-        ModuleLoadBudget? budget = null)
+        ModuleLoadBudget? budget = null,
+        Action? evaluationPending = null)
     {
+        _evaluationPending = evaluationPending;
         _engine = engine;
         _moduleRequest = moduleRequest;
         PromiseCapability = promiseCapability;
@@ -435,7 +438,7 @@ internal sealed class DynamicImportPayload : ModuleLoadPayload
             return;
         }
 
-        _engine._host.ContinueDynamicImport(module!, _moduleRequest, PromiseCapability, Budget);
+        _engine._host.ContinueDynamicImport(module!, _moduleRequest, PromiseCapability, Budget, _evaluationPending);
     }
 }
 

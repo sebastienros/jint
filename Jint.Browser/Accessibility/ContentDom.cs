@@ -15,7 +15,13 @@ internal static partial class ContentDom
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(html);
-        var document = Document.CreateHtml();
+        return ParseInto(Document.CreateHtml(), html, options, checkpoint, cancellationToken);
+    }
+
+    /// <summary>The same for a document that its caller made.</summary>
+    internal static Document ParseInto(Document document, string html, HtmlParseOptions? options = null,
+        Action? checkpoint = null, CancellationToken cancellationToken = default)
+    {
         var session = new HtmlParserSession(document, options ?? new HtmlParseOptions { ScriptingEnabled = false },
             scriptingMode: HtmlParserScriptingMode.Inert);
         session.AppendInput(html, isFinal: true);

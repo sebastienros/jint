@@ -137,21 +137,12 @@ public sealed class NativeDocumentMetadataTests
     private static async Task ChangeAFrameDuringItsFetchAsync(bool sandboxed, string change, Action<PageRuntime, Element, int> assert)
     {
         var requests = 0;
-        var bodyReleased = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var response = new LoopbackResponse
-        {
-            Body = "<p>child</p>",
-            WriteBodyAsync = async (stream, token) =>
-            {
-                await bodyReleased.Task.WaitAsync(token);
-                await stream.WriteAsync(System.Text.Encoding.UTF8.GetBytes("<p>child</p>"), token);
-            },
-        }.With("Content-Type", "text/html");
+        var hold = new ResponseHold();
         await using var fixture = await LoopbackPage.CreateAsync(server => server
             .Map("/child", _ =>
             {
                 Interlocked.Increment(ref requests);
-                return response;
+                return LoopbackResponse.Html("<p>child</p>").HeldBy(hold);
             })
             .MapHtml("/", $$"""
                 <iframe id=o></iframe>
@@ -165,7 +156,7 @@ public sealed class NativeDocumentMetadataTests
                 }, 0);
                 </script>
                 """ + "<iframe id=f " + (sandboxed ? "sandbox " : "") + "src=/child></iframe>"));
-        fixture.Page.Observe(new FetchPumpObserver(bodyReleased));
+        fixture.Page.Observe(new FetchPumpObserver(hold));
         try
         {
             await fixture.Page.NavigateAsync(fixture.Url("/")).WaitAsync(Jint.Tests.TestBudgets.WedgeCeiling);
@@ -180,15 +171,15 @@ public sealed class NativeDocumentMetadataTests
         }
         finally
         {
-            bodyReleased.TrySetResult();
+            hold.Release();
         }
     }
 
-    private sealed class FetchPumpObserver(TaskCompletionSource release) : IPageObserver
+    private sealed class FetchPumpObserver(ResponseHold hold) : IPageObserver
     {
         public void DocumentCreated(PageRuntime runtime, string loaderId)
         {
-            runtime.Engine.SetValue("releaseFrameBody", (Action) (() => release.TrySetResult()));
+            runtime.Engine.SetValue("releaseFrameBody", (Action) hold.Release);
             runtime.Engine.SetValue("hostOtherDocument", runtime.Dom.WrapNodeValue(Document.CreateHtml()));
         }
     }

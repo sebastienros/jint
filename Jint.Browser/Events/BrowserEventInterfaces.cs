@@ -1178,10 +1178,9 @@ internal static class BrowserEventInterfaces
                 faces.Add(item);
             }
         }
-        catch
+        finally
         {
             iterator.CloseIfNotDone(CompletionType.Throw);
-            throw;
         }
 
         return [.. faces];

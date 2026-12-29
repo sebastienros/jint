@@ -52,19 +52,8 @@ internal abstract class AsyncIteratorHelper : ObjectInstance
 
         var promiseCapability = PromiseConstructor.NewPromiseCapability(_engine, realm.Intrinsics.Promise);
 
-        try
-        {
-            ExecuteStep(promiseCapability);
-        }
-        catch (Exception ex) when (ThrowCompletion.Is(ex))
-        {
-            // A step that fails synchronously is one IfAbruptCloseAsyncIterator guards, flatMap's inner IteratorNext and
-            // the Await of what it answered: the source's own step rejects through CallIteratorNext without throwing, and
-            // leaves the source open.
-            State = GeneratorState.Completed;
-            CloseSource(promiseCapability, CompletionType.Throw, ThrowCompletion.ValueOf(ex, CreationRealm));
-        }
-
+        // A step that fails rejects the promise and does not throw.
+        ExecuteStep(promiseCapability);
         return promiseCapability.PromiseInstance;
     }
 
@@ -116,40 +105,18 @@ internal abstract class AsyncIteratorHelper : ObjectInstance
 
     /// <summary>
     /// The helper's <c>? Await(? IteratorNext(iterated))</c>
-    /// (https://tc39.es/proposal-async-iterator-helpers/#sec-asynciteratorprototype.map): calls the [[NextMethod]] that
-    /// GetIteratorDirect read once (https://tc39.es/ecma262/#sec-getiteratordirect) and normalizes the result as a
-    /// promise. It never reads <c>next</c> again, so a getter on it runs once and a <c>next</c> replaced mid-iteration is
-    /// not called (sebastienros/jint#4419). Answers null when the call threw, having rejected the capability through
-    /// <see cref="RejectSourceStep"/>.
-    /// <para>
-    /// A host exception from the step, such as a CLR collection's <c>MoveNext</c>, is a failed step too when the engine's
-    /// interop exception handler converts it (<see cref="IteratorInstance.TryConvertHostException"/>). A step taken
-    /// inside a promise reaction would otherwise hand the conversion to a reaction with no capability, and the helper's
-    /// promise would stay pending (sebastienros/jint#4500). Declined by the handler, it propagates as it is.
-    /// </para>
+    /// (https://tc39.es/proposal-async-iterator-helpers/#sec-asynciteratorprototype.map) up to the Await. Answers null when
+    /// the step failed, having rejected the capability through <see cref="RejectSourceStep"/>. See
+    /// <see cref="IteratorInstance.TryCallNextMethod"/>.
     /// </summary>
     protected JsPromise? CallIteratorNext(PromiseCapability promiseCapability)
     {
-        try
+        if (!Iterated.TryCallNextMethod(Realm, out var answer, out var error))
         {
-            var result = Iterated.CallNextMethod();
-            return (JsPromise) Realm.Intrinsics.Promise.PromiseResolve(result);
-        }
-        catch (Exception ex) when (ThrowCompletion.Is(ex))
-        {
-            RejectSourceStep(promiseCapability, ThrowCompletion.ValueOf(ex, CreationRealm));
-            return null;
-        }
-        catch (Exception e) when (!Throw.MustPropagateHostException(e))
-        {
-            if (!IteratorInstance.TryConvertHostException(_engine, e, out var error))
-            {
-                throw;
-            }
-
             RejectSourceStep(promiseCapability, error);
-            return null;
         }
+
+        return answer;
     }
 
     /// <summary>
@@ -348,7 +315,7 @@ internal sealed class AsyncMapIterator : AsyncIteratorHelper
                     return Undefined;
                 }, 1, PropertyFlag.Configurable);
 
-                PromiseOperations.PerformPromiseThen(self._engine, mappedPromise, onMappedFulfilled, onMappedRejected, null!);
+                PromiseOperations.PerformPromiseThen(self._engine, mappedPromise, new StepFunctionsContinuation(onMappedFulfilled, onMappedRejected, promiseCapability));
                 return Undefined;
             }
             catch (Exception ex) when (ThrowCompletion.Is(ex))
@@ -358,7 +325,7 @@ internal sealed class AsyncMapIterator : AsyncIteratorHelper
             }
         }, 1, PropertyFlag.Configurable);
 
-        PromiseOperations.PerformPromiseThen(_engine, nextPromise, onFulfilled, CreateSourceStepRejectedHandler(promiseCapability), null!);
+        PromiseOperations.PerformPromiseThen(_engine, nextPromise, new StepFunctionsContinuation(onFulfilled, CreateSourceStepRejectedHandler(promiseCapability), promiseCapability));
     }
 }
 
@@ -436,7 +403,7 @@ internal sealed class AsyncFilterIterator : AsyncIteratorHelper
                     return Undefined;
                 }, 1, PropertyFlag.Configurable);
 
-                PromiseOperations.PerformPromiseThen(self._engine, selectedPromise, onSelectedFulfilled, onSelectedRejected, null!);
+                PromiseOperations.PerformPromiseThen(self._engine, selectedPromise, new StepFunctionsContinuation(onSelectedFulfilled, onSelectedRejected, promiseCapability));
                 return Undefined;
             }
             catch (Exception ex) when (ThrowCompletion.Is(ex))
@@ -446,7 +413,7 @@ internal sealed class AsyncFilterIterator : AsyncIteratorHelper
             }
         }, 1, PropertyFlag.Configurable);
 
-        PromiseOperations.PerformPromiseThen(_engine, nextPromise, onFulfilled, CreateSourceStepRejectedHandler(promiseCapability), null!);
+        PromiseOperations.PerformPromiseThen(_engine, nextPromise, new StepFunctionsContinuation(onFulfilled, CreateSourceStepRejectedHandler(promiseCapability), promiseCapability));
     }
 }
 
@@ -496,7 +463,7 @@ internal sealed class AsyncTakeIterator : AsyncIteratorHelper
             return Undefined;
         }, 1, PropertyFlag.Configurable);
 
-        PromiseOperations.PerformPromiseThen(_engine, nextPromise, onFulfilled, CreateSourceStepRejectedHandler(promiseCapability), null!);
+        PromiseOperations.PerformPromiseThen(_engine, nextPromise, new StepFunctionsContinuation(onFulfilled, CreateSourceStepRejectedHandler(promiseCapability), promiseCapability));
     }
 }
 
@@ -557,7 +524,7 @@ internal sealed class AsyncDropIterator : AsyncIteratorHelper
             return Undefined;
         }, 1, PropertyFlag.Configurable);
 
-        PromiseOperations.PerformPromiseThen(_engine, nextPromise, onFulfilled, CreateSourceStepRejectedHandler(promiseCapability), null!);
+        PromiseOperations.PerformPromiseThen(_engine, nextPromise, new StepFunctionsContinuation(onFulfilled, CreateSourceStepRejectedHandler(promiseCapability), promiseCapability));
     }
 }
 
@@ -617,7 +584,7 @@ internal sealed class AsyncFlatMapIterator : AsyncIteratorHelper
             {
                 self.Iterated.AsyncIteratorClose(CompletionType.Throw, innerError, promiseCapability);
             }
-        });
+        }, promiseCapability);
 
         return promiseCapability.PromiseInstance;
     }
@@ -632,38 +599,27 @@ internal sealed class AsyncFlatMapIterator : AsyncIteratorHelper
         // If we have an inner iterator, consume from it first
         if (_innerIterator is not null)
         {
-            // IteratorNext(innerIterator) (https://tc39.es/proposal-async-iterator-helpers/#sec-asynciteratorprototype.flatmap)
-            // calls the [[NextMethod]] GetIteratorFlattenable read once, never `next` read again; one that was not
-            // callable fails the step with a TypeError (sebastienros/jint#4419).
-            JsPromise innerPromise;
+            JsPromise? innerPromise = null;
+            JsValue? stepError;
             try
             {
-                var innerResult = _innerIterator.CallNextMethod();
-                innerPromise = (JsPromise) Realm.Intrinsics.Promise.PromiseResolve(innerResult);
+                _innerIterator.TryCallNextMethod(Realm, out innerPromise, out stepError);
             }
-            catch (Exception e) when (ThrowCompletion.Is(e))
+            finally
             {
-                // IfAbruptCloseAsyncIterator(innerNextPromise, iterated), and the same for innerNext, whose Await reads a
-                // promise's constructor in PromiseResolve: whoever catches this closes the outer iterator and completes
-                // the helper. The inner iterator is not closed, then or by a later return(); a throwing PromiseResolve
-                // used to leave it set, so a return() afterwards called its `return` (sebastienros/jint#4500).
-                _innerIterator = null;
-                throw;
-            }
-            catch (Exception e) when (!Throw.MustPropagateHostException(e))
-            {
-                // A host exception from the inner step, such as a CLR collection's MoveNext behind the async-from-sync
-                // wrapper, which lets it through: converted as its function would convert it, it fails the step as a
-                // JavaScript throw does. The step usually runs in a promise reaction with no capability to reject, which
-                // left the helper's promise pending (sebastienros/jint#4500). Declined by the handler, it propagates as it
-                // is.
-                _innerIterator = null;
-                if (!IteratorInstance.TryConvertHostException(_engine, e, out var error))
+                if (innerPromise is null)
                 {
-                    throw;
+                    // The inner iterator is not closed, then or by a later return() (sebastienros/jint#4500).
+                    _innerIterator = null;
                 }
+            }
 
-                RejectWithError(promiseCapability, error);
+            if (innerPromise is null)
+            {
+                // IfAbruptCloseAsyncIterator(innerNextPromise, iterated)
+                // (https://tc39.es/proposal-async-iterator-helpers/#sec-asynciteratorprototype.flatmap), and the same for
+                // innerNext, whose Await reads a promise's constructor in PromiseResolve.
+                RejectWithError(promiseCapability, stepError!);
                 return;
             }
 
@@ -711,7 +667,7 @@ internal sealed class AsyncFlatMapIterator : AsyncIteratorHelper
                 return Undefined;
             }, 1, PropertyFlag.Configurable);
 
-            PromiseOperations.PerformPromiseThen(_engine, innerPromise, onInnerFulfilled, onInnerRejected, null!);
+            PromiseOperations.PerformPromiseThen(_engine, innerPromise, new StepFunctionsContinuation(onInnerFulfilled, onInnerRejected, promiseCapability));
             return;
         }
 
@@ -779,7 +735,7 @@ internal sealed class AsyncFlatMapIterator : AsyncIteratorHelper
                     return Undefined;
                 }, 1, PropertyFlag.Configurable);
 
-                PromiseOperations.PerformPromiseThen(outerSelf._engine, mappedPromise, onMappedFulfilled, onMappedRejected, null!);
+                PromiseOperations.PerformPromiseThen(outerSelf._engine, mappedPromise, new StepFunctionsContinuation(onMappedFulfilled, onMappedRejected, promiseCapability));
                 return Undefined;
             }
             catch (Exception ex) when (ThrowCompletion.Is(ex))
@@ -789,6 +745,6 @@ internal sealed class AsyncFlatMapIterator : AsyncIteratorHelper
             }
         }, 1, PropertyFlag.Configurable);
 
-        PromiseOperations.PerformPromiseThen(_engine, nextPromise, onFulfilled, CreateSourceStepRejectedHandler(promiseCapability), null!);
+        PromiseOperations.PerformPromiseThen(_engine, nextPromise, new StepFunctionsContinuation(onFulfilled, CreateSourceStepRejectedHandler(promiseCapability), promiseCapability));
     }
 }

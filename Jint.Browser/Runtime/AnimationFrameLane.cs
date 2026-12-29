@@ -1,3 +1,5 @@
+using Jint.Browser.Dom;
+using Jint.HtmlParser;
 using Jint.Native;
 using Jint.Runtime;
 using Jint.WebApi.Timers;
@@ -16,6 +18,11 @@ namespace Jint.Browser.Runtime;
 /// callback, so a page that requests a frame from inside a frame costs one timer, not one per callback.
 /// </para>
 /// <para>
+/// The windows of the page's frames share the lane, as documents of one event loop share one
+/// <a href="https://html.spec.whatwg.org/multipage/webappapis.html#update-the-rendering">update of the rendering</a>. It
+/// runs their callbacks document by document, and those of a document that is not fully active any more never run.
+/// </para>
+/// <para>
 /// A callback that throws is recorded and the rest of the batch still runs, which is what a browser does: the
 /// callbacks of one frame are independent of each other — and each of them returns to a microtask checkpoint,
 /// for the reason <see cref="Engine.CleanUpAfterRunningScript"/> gives.
@@ -30,7 +37,8 @@ internal sealed class AnimationFrameLane
 {
     private readonly PageRuntime _runtime;
     private readonly List<Entry> _pending = [];
-    private readonly HashSet<int> _cancelledDuringFrame = [];
+    private readonly HashSet<Handle> _cancelledDuringFrame = [];
+    private readonly List<DomRealm> _windowsRun = [];
     private int _nextId;
     private bool _scheduled;
     private bool _running;
@@ -49,31 +57,34 @@ internal sealed class AnimationFrameLane
     /// <summary>Whether a <c>requestAnimationFrame</c> callback is waiting for the next frame.</summary>
     internal bool HasCallbacks => _pending.Count != 0;
 
-    /// <summary>Queues <paramref name="callback"/> for the next frame and answers its cancellation handle.</summary>
-    internal int Request(ICallable callback)
+    /// <summary>
+    /// Queues <paramref name="callback"/> of <paramref name="window"/> for the next frame and answers its cancellation handle.
+    /// </summary>
+    internal int Request(DomRealm window, ICallable callback)
     {
         var id = ++_nextId;
-        _pending.Add(new Entry(id, callback));
+        _pending.Add(new Entry(new Handle(window, id), callback));
         Refresh();
         return id;
     }
 
-    /// <summary>Drops a queued callback. An unknown handle is ignored, as the specification requires.</summary>
+    /// <summary>Drops a queued callback. A handle that <paramref name="window"/> did not get is ignored.</summary>
     /// <remarks>
     /// A cancellation from inside the frame that is running counts too: HTML's "run the animation frame
     /// callbacks" skips an id cancelled by an earlier callback of the same frame, so the running batch is
     /// filtered as it goes rather than settled before it starts.
     /// </remarks>
-    internal void Cancel(int id)
+    internal void Cancel(DomRealm window, int id)
     {
+        var handle = new Handle(window, id);
         if (_running)
         {
-            _cancelledDuringFrame.Add(id);
+            _cancelledDuringFrame.Add(handle);
         }
 
         for (var i = 0; i < _pending.Count; i++)
         {
-            if (_pending[i].Id == id)
+            if (_pending[i].Handle == handle)
             {
                 _pending.RemoveAt(i);
                 Refresh();
@@ -125,7 +136,8 @@ internal sealed class AnimationFrameLane
         // limit, say — would otherwise leave the lane believing a frame is coming and never ask for another.
         _timerId = timers.Schedule(new TimerEntry(
             timers,
-            _runtime.Engine.Realm,
+            // Not the running realm: a script of a frame can be the first to ask, and a removed frame's timer does not run.
+            _runtime.Engine._mainRealm,
             new Batch(this),
             [],
             (long) _runtime.Options.AnimationFrameInterval.TotalMilliseconds,
@@ -145,8 +157,8 @@ internal sealed class AnimationFrameLane
         }
 
         _cancelledDuringFrame.Clear();
+        _windowsRun.Clear();
 
-        var global = _runtime.Engine._mainRealm.GlobalObject;
         var now = _runtime.Now;
         FrameTime = now;
         JsValue[] arguments = [JsNumber.Create(now)];
@@ -161,44 +173,16 @@ internal sealed class AnimationFrameLane
             }
 
             // Animation events precede rAF; callbacks requested by those events belong to this frame.
-            // A callback requesting another callback, however, queues it for the next frame.
-            var batch = _pending.ToArray();
-            _pending.Clear();
-            foreach (var entry in batch)
+            while (NextWindow() is { } window)
             {
-                if (_cancelledDuringFrame.Contains(entry.Id))
-                {
-                    continue;
-                }
-
-                try
-                {
-                    try
-                    {
-                        entry.Callback.Call(global, arguments);
-                    }
-                    finally
-                    {
-                        // HTML invokes an animation frame callback the way it invokes an event listener, so
-                        // the same cleanup is owed: the whole batch is one job, and each callback therefore
-                        // returns to an empty JavaScript execution context stack, which is a microtask
-                        // checkpoint. Without it a reaction the first callback queued would run after the
-                        // last callback of the frame.
-                        // https://html.spec.whatwg.org/multipage/webappapis.html#clean-up-after-running-script
-                        _runtime.Engine.CleanUpAfterRunningScript();
-                    }
-                }
-                catch (JavaScriptException exception)
-                {
-                    _runtime.Recorder.Add(
-                        PageErrorKind.UncaughtCallbackError,
-                        PageRecorder.Diagnostics.Describe(exception.Error, exception),
-                        "AnimationFrame");
-                }
+                _windowsRun.Add(window);
+                RunCallbacks(window, arguments);
             }
         }
         finally
         {
+            // Nothing else would drop these, and the lane would ask for frames for them without end.
+            _pending.RemoveAll(static entry => !entry.Handle.Window.OwningRealm.IsFullyActive);
             FramesRun++;
             FrameTime = null;
             _running = false;
@@ -207,7 +191,105 @@ internal sealed class AnimationFrameLane
         }
     }
 
-    private readonly record struct Entry(int Id, ICallable Callback);
+    /// <summary>
+    /// The next document in the order of
+    /// <a href="https://html.spec.whatwg.org/multipage/webappapis.html#update-the-rendering">update the rendering</a> that
+    /// has callbacks. Asked after each document, because a callback of the page can ask a frame, whose turn is still to come.
+    /// </summary>
+    private DomRealm? NextWindow()
+    {
+        var last = _windowsRun.Count != 0 && _windowsRun[^1] is { OwningRealm.IsFullyActive: true } window ? window : null;
+        DomRealm? next = null;
+        foreach (var entry in _pending)
+        {
+            var candidate = entry.Handle.Window;
+            if (ReferenceEquals(candidate, next) || _windowsRun.Contains(candidate) || !candidate.OwningRealm.IsFullyActive)
+            {
+                continue;
+            }
+
+            if ((last is null || CompareDocuments(last, candidate) < 0) && (next is null || CompareDocuments(candidate, next) < 0))
+            {
+                next = candidate;
+            }
+        }
+
+        return next;
+    }
+
+    // A document comes after the one that contains it, and the frames of one document come in tree order.
+    private static int CompareDocuments(DomRealm first, DomRealm second)
+    {
+        var left = FramesAround(first);
+        var right = FramesAround(second);
+        for (var i = 0; i < left.Count && i < right.Count; i++)
+        {
+            if (!ReferenceEquals(left[i], right[i]))
+            {
+                return DomNodeMembers.IsBefore(left[i], right[i]) ? -1 : 1;
+            }
+        }
+
+        return left.Count.CompareTo(right.Count);
+    }
+
+    /// <summary>The frame elements that a window is in, the outermost first. The page's own window has none.</summary>
+    private static List<Element> FramesAround(DomRealm window)
+    {
+        List<Element> frames = [];
+        for (var context = DomBrowsingContext.Of(window.Document); context?.FrameElement is { } frame; context = context.Parent)
+        {
+            frames.Add(frame);
+        }
+
+        frames.Reverse();
+        return frames;
+    }
+
+    private void RunCallbacks(DomRealm window, JsValue[] arguments)
+    {
+        // A callback requesting another callback queues it for the next frame.
+        var batch = _pending.FindAll(entry => ReferenceEquals(entry.Handle.Window, window));
+        _pending.RemoveAll(entry => ReferenceEquals(entry.Handle.Window, window));
+        var realm = window.OwningRealm;
+        foreach (var entry in batch)
+        {
+            if (_cancelledDuringFrame.Contains(entry.Handle) || !realm.IsFullyActive)
+            {
+                continue;
+            }
+
+            try
+            {
+                try
+                {
+                    entry.Callback.Call(realm.GlobalObject, arguments);
+                }
+                finally
+                {
+                    // HTML invokes an animation frame callback the way it invokes an event listener, so
+                    // the same cleanup is owed: the whole batch is one job, and each callback therefore
+                    // returns to an empty JavaScript execution context stack, which is a microtask
+                    // checkpoint. Without it a reaction the first callback queued would run after the
+                    // last callback of the frame.
+                    // https://html.spec.whatwg.org/multipage/webappapis.html#clean-up-after-running-script
+                    _runtime.Engine.CleanUpAfterRunningScript();
+                }
+            }
+            catch (JavaScriptException exception)
+            {
+                _runtime.Recorder.Add(
+                    PageErrorKind.UncaughtCallbackError,
+                    PageRecorder.Diagnostics.Describe(exception.Error, exception),
+                    "AnimationFrame");
+            }
+        }
+    }
+
+    /// <summary>What <c>requestAnimationFrame</c> answered, and the window that it answered.</summary>
+    private readonly record struct Handle(DomRealm Window, int Id);
+
+    private readonly record struct Entry(Handle Handle, ICallable Callback);
 
     /// <summary>
     /// What the timer queue calls: one entry per frame, holding the lane rather than any one callback.

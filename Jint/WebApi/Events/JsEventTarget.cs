@@ -141,6 +141,13 @@ internal class JsEventTarget : ObjectInstance
     internal virtual bool IsNode => false;
 
     /// <summary>
+    /// The realm of the <i>targetGlobal</i> of
+    /// <a href="https://dom.spec.whatwg.org/#concept-event-listener-inner-invoke">inner invoke</a>: the target's own realm,
+    /// or for a node the realm of its node document, which is another one after an adoption.
+    /// </summary>
+    internal virtual Realm TargetGlobalRealm => _realm;
+
+    /// <summary>
     /// The target half of https://dom.spec.whatwg.org/#default-passive-value: whether this target is a
     /// <c>Window</c>, a document, a document element or a body element.
     /// </summary>
@@ -597,14 +604,22 @@ internal class JsEventTarget : ObjectInstance
                 RemoveListener(listener);
             }
 
+            // DOM inner invoke uses the callback's associated realm for current event and exception
+            // reporting, even when the EventTarget belongs to another window.
+            var callbackRealm = (listener.Callback as ObjectInstance)?.CreationRealm ?? _realm;
+
+            // "If targetGlobal or listenerGlobal is a Window object whose associated Document is not fully active, then
+            // continue." Asked at each listener, because the one before it can have removed the frame or moved the node.
+            if (!callbackRealm.IsFullyActive || !TargetGlobalRealm.IsFullyActive)
+            {
+                continue;
+            }
+
             if (listener.Passive)
             {
                 ev.InPassiveListenerFlag = true;
             }
 
-            // DOM inner invoke uses the callback's associated realm for current event and exception
-            // reporting, even when the EventTarget belongs to another window.
-            var callbackRealm = (listener.Callback as ObjectInstance)?.CreationRealm ?? _realm;
             var window = _engine._webApi?.GlobalEventTargetIfCreatedFor(callbackRealm) is { IsWindow: true } windowScope
                 ? windowScope : null;
 

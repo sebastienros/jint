@@ -1091,9 +1091,7 @@ public sealed partial class Page
             return false;
         }
 
-        var ev = PageEvents.BeforeUnload(runtime);
-        PageEvents.Dispatch(runtime, window, ev);
-        return PageEvents.AskedToStay(ev);
+        return PageEvents.FireBeforeUnload(runtime, window);
     }
 
     private void Unload(Engine engine)
@@ -1105,10 +1103,7 @@ public sealed partial class Page
         runtime.IsUnloading = true;
         if (_load is not null && engine._webApi?.GlobalEventTarget is { } window)
         {
-            var pageHide = PageEvents.Create(runtime, "pagehide");
-            PageEvents.Member(pageHide, "persisted", JsBoolean.False);
-            PageEvents.Dispatch(runtime, window, pageHide);
-
+            PageEvents.FirePageTransition(runtime, window, "pagehide");
             PageEvents.Fire(runtime, window, "unload");
         }
         runtime.Dom.ExistingNavigation?.Unload();
@@ -1313,9 +1308,7 @@ public sealed partial class Page
             ? new Jint.WebApi.StructuredClone.StructuredDeserializer(engine, engine._mainRealm, sharedRecord: true).Deserialize(record)
             : JsValue.Null;
 
-        var ev = PageEvents.Create(runtime, "popstate");
-        PageEvents.Member(ev, "state", state);
-        PageEvents.Dispatch(runtime, window, ev);
+        PageEvents.FirePopState(runtime, window, state);
     }
 
     private static void FireHashChange(PageRuntime runtime, string oldUrl, string newUrl)
@@ -1330,10 +1323,7 @@ public sealed partial class Page
             return;
         }
 
-        var ev = PageEvents.Create(runtime, "hashchange");
-        PageEvents.Member(ev, "oldURL", JsString.Create(oldUrl));
-        PageEvents.Member(ev, "newURL", JsString.Create(newUrl));
-        PageEvents.Dispatch(runtime, window, ev);
+        PageEvents.FireHashChange(runtime, window, oldUrl, newUrl);
     }
 
     /// <summary>

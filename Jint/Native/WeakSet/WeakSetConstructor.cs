@@ -84,24 +84,18 @@ internal sealed class WeakSetConstructor : Constructor
             try
             {
                 var args = new JsValue[1];
-                do
+                while (iterable.TryIteratorStepValue(out var nextValue))
                 {
-                    if (!iterable.TryIteratorStepValue(out var nextValue))
-                    {
-                        return set;
-                    }
-
                     args[0] = nextValue;
                     adder.Call(set, args);
                     _engine.CheckAmortizedConstraintsAfterNativeStep();
-                } while (true);
+                }
             }
-            catch
+            finally
             {
                 // Step 8.d closes for the adder's own abrupt completion (step 8.c); step 8.a's does
                 // not, and [[Done]] is what tells the two apart on every iteration, not just the first.
                 iterable.CloseIfNotDone(CompletionType.Throw);
-                throw;
             }
         }
 

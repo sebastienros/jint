@@ -39,6 +39,12 @@ internal sealed partial class DedicatedWorkerGlobalScopePrototype : Prototype
         _constructor = constructor;
     }
 
+    /// <summary>
+    /// This is a <c>[Global]</c> interface, so the prototype cannot be replaced:
+    /// https://webidl.spec.whatwg.org/#interface-prototype-object
+    /// </summary>
+    internal override bool SetPrototypeOf(JsValue value) => SetImmutablePrototype(value);
+
     protected override void Initialize()
     {
         CreateProperties_Generated();

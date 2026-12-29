@@ -32,114 +32,91 @@ internal static class PromiseOperations
     // The job's state is carried by the queued (reaction, type, argument) triple itself instead of a
     // captured closure — see EventLoopJob. The reaction takes its capability and the handler of the type out of
     // its fields; a ContinuationReaction, which has neither, runs without coming here.
+    //
+    // hooks and hostDefined are those of a handler whose HostMakeJobCallback captured something. Only the handler runs
+    // inside them, as in the spec, so a thenable that the derived promise adopts captures the state outside of them.
     internal static void RunReactionJob(
         Engine engine,
         PromiseCapability? promiseCapability,
         JsValue handler,
         ReactionType type,
-        JsValue value)
+        JsValue value,
+        JobCallbackHooks? hooks = null,
+        object? hostDefined = null)
     {
-        if (handler is ICallable callable)
+        var callable = handler as ICallable;
+        using var realm = callable is null ? default : EnterJobRealm(engine, callable);
+        Exception? interruption = null;
+        try
         {
-            using var realm = EnterJobRealm(engine, callable);
-            try
+            if (callable is not null)
             {
-                var result = callable.Call(JsValue.Undefined, value);
-                // If promiseCapability is undefined, just return (spec step g)
-                promiseCapability?.Resolve(result);
+                try
+                {
+                    var result = hooks is null
+                        ? callable.Call(JsValue.Undefined, value)
+                        : CallJobCallback(engine, hooks, hostDefined!, callable, value);
+
+                    // If promiseCapability is undefined, just return (spec step g)
+                    promiseCapability?.Resolve(result);
+                }
+                catch (Exception e) when (ThrowCompletion.Is(e))
+                {
+                    // If promiseCapability is undefined, this is an assertion failure per spec
+                    // but we need to handle it gracefully
+                    promiseCapability?.Reject(ThrowCompletion.ValueOf(e, ((ObjectInstance) callable).CreationRealm));
+                }
             }
-            catch (Exception e) when (ThrowCompletion.Is(e))
+            else if (type == ReactionType.Fulfill)
             {
-                // If promiseCapability is undefined, this is an assertion failure per spec
-                // but we need to handle it gracefully
-                promiseCapability?.Reject(ThrowCompletion.ValueOf(e, ((ObjectInstance) callable).CreationRealm));
+                promiseCapability?.Resolve(value);
             }
+            else
+            {
+                promiseCapability?.Reject(value);
+            }
+
+            interruption = null;
         }
-        else
+        catch (Exception e) when (promiseCapability is not null && Interruption.Note(e, out interruption))
         {
-            // If no handler, capability must be defined per spec
-            switch (type)
+            throw;
+        }
+        finally
+        {
+            if (interruption is not null)
             {
-                case ReactionType.Fulfill:
-                    promiseCapability?.Resolve(value);
-                    break;
-
-                case ReactionType.Reject:
-                    promiseCapability?.Reject(value);
-                    break;
-
-                default:
-                    throw new ArgumentOutOfRangeException(nameof(type), "Unknown reaction type");
+                promiseCapability!.RejectInterrupted(interruption, engine.Realm, Interruption.OfJob);
             }
         }
     }
 
-    // https://tc39.es/ecma262/#sec-newpromiseresolvethenablejob
-    // The abstract operation NewPromiseResolveThenableJob takes arguments promiseToResolve, thenable, and then. It performs the following steps when called:
-    //
-    // 1. Let job be a new Job Abstract Closure with no parameters that captures promiseToResolve,
-    // thenable, and then and performs the following steps when called:
+    // https://tc39.es/ecma262/#sec-hostcalljobcallback
+    private static JsValue CallJobCallback(Engine engine, JobCallbackHooks hooks, object hostDefined, ICallable callback, JsValue value)
+    {
+        var token = hooks.Enter(engine, hostDefined);
+        try
+        {
+            return callback.Call(JsValue.Undefined, value);
+        }
+        finally
+        {
+            hooks.Exit(engine, token);
+        }
+    }
 
-    //  a. Let resolvingFunctions be CreateResolvingFunctions(promiseToResolve).
-    //  b. Let thenCallResult be HostCallJobCallback(then, thenable, « resolvingFunctions.[[Resolve]], resolvingFunctions.[[Reject]] »).
-    //  c. If thenCallResult is an abrupt completion, then
-    //      i. Let status be Call(resolvingFunctions.[[Reject]], undefined, « thenCallResult.[[Value]] »).
-    //      ii. Return Completion(status).
-    //  d. Return Completion(thenCallResult).
-    // .....Realm stuff....
-    // 6. Return the Record { [[Job]]: job, [[Realm]]: thenRealm }.
+    // https://tc39.es/ecma262/#sec-newpromiseresolvethenablejob
     //
     // The caller's step — https://tc39.es/ecma262/#sec-promise-resolve-functions step 14, "Let thenJobCallback be
     // HostMakeJobCallback(thenAction)" — happens here too, so that thenMethod is the job callback's [[Callback]]
     // and the captured state, when there is any, is its [[HostDefined]].
     internal static Action NewPromiseResolveThenableJob(Engine engine, JsPromise promise, ObjectInstance thenable, ICallable thenMethod)
     {
-        if (engine._jobCallbacks is { } hooks && hooks.Capture(engine) is { } hostDefined)
-        {
-            return () =>
-            {
-                using var realm = EnterJobRealm(engine, thenMethod);
-                var (resolve, reject) = promise.CreateResolvingFunctions(engine.Realm);
+        var job = engine._jobCallbacks is { } hooks && hooks.Capture(engine) is { } hostDefined
+            ? new HostDefinedThenableJob(engine, promise, thenable, thenMethod, hooks, hostDefined)
+            : new PromiseResolveThenableJob(engine, promise, thenable, thenMethod);
 
-                JsValue? error = null;
-
-                // b. Let thenCallResult be HostCallJobCallback(then, thenable, « resolve, reject »).
-                var token = hooks.Enter(engine, hostDefined);
-                try
-                {
-                    thenMethod.Call(thenable, resolve as JsValue, reject);
-                }
-                catch (Exception e) when (ThrowCompletion.Is(e))
-                {
-                    error = ThrowCompletion.ValueOf(e, ((ObjectInstance) thenMethod).CreationRealm);
-                }
-                finally
-                {
-                    hooks.Exit(engine, token);
-                }
-
-                // c. If thenCallResult is an abrupt completion, reject — outside the job callback, as in the spec.
-                if (error is not null)
-                {
-                    reject.Call(JsValue.Undefined, [error]);
-                }
-            };
-        }
-
-        return () =>
-        {
-            using var realm = EnterJobRealm(engine, thenMethod);
-            var (resolve, reject) = promise.CreateResolvingFunctions(engine.Realm);
-
-            try
-            {
-                thenMethod.Call(thenable, resolve as JsValue, reject);
-            }
-            catch (Exception e) when (ThrowCompletion.Is(e))
-            {
-                reject.Call(JsValue.Undefined, [ThrowCompletion.ValueOf(e, ((ObjectInstance) thenMethod).CreationRealm)]);
-            }
-        };
+        return job.Run;
     }
 
     /// <summary>
@@ -333,16 +310,14 @@ internal static class PromiseOperations
         JsValue onRejected,
         PromiseCapability? resultCapability)
     {
-        var fulfill = onFulfilled as ICallable;
-        var reject = onRejected as ICallable;
-        if (fulfill is null && reject is null)
+        if (onFulfilled is not ICallable && onRejected is not ICallable)
         {
             return null;
         }
 
         var hooks = engine._jobCallbacks!;
         return hooks.Capture(engine) is { } hostDefined
-            ? new HostDefinedReactionHandlers(hooks, hostDefined, fulfill, reject, resultCapability)
+            ? new HostDefinedReactionHandlers(hooks, hostDefined, onFulfilled, onRejected, resultCapability)
             : null;
     }
 
@@ -351,7 +326,8 @@ internal static class PromiseOperations
     /// do ...", the shape most specification algorithms attach to a promise in: engine-internal handlers, no
     /// result promise. <see cref="PerformPromiseThen(Engine, JsPromise, IPromiseContinuation)"/> with a
     /// <see cref="VoidPromiseContinuation"/>, which is what an algorithm should reach for instead of building
-    /// a pair of JavaScript functions no script can ever see.
+    /// a pair of JavaScript functions no script can ever see. An algorithm that settles one promise in the end names it as
+    /// <paramref name="waiter"/>; without one, an <see cref="Interruption"/> does not know that it waits.
     /// </summary>
     /// <remarks>
     /// A JavaScript exception raised by a handler has nowhere to go — there is no result capability to
@@ -362,8 +338,9 @@ internal static class PromiseOperations
         Engine engine,
         JsPromise promise,
         Action<JsValue>? onFulfilled,
-        Action<JsValue>? onRejected)
+        Action<JsValue>? onRejected,
+        IPromiseWaiter? waiter = null)
     {
-        PerformPromiseThen(engine, promise, new VoidPromiseContinuation(onFulfilled, onRejected));
+        PerformPromiseThen(engine, promise, new VoidPromiseContinuation(onFulfilled, onRejected, waiter));
     }
 }

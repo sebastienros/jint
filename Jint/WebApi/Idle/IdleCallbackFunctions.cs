@@ -1,5 +1,6 @@
 #if NET8_0_OR_GREATER
 using Jint.Native;
+using Jint.Native.Global;
 using Jint.Native.Object;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
@@ -57,7 +58,7 @@ internal sealed class IdleCallbackFunctions
     /// https://w3c.github.io/requestidlecallback/#dom-window-requestidlecallback
     /// </summary>
     internal ClrFunction RequestIdleCallback =>
-        _requestIdleCallback ??= Operation("requestIdleCallback", 1, (_, arguments) => Request(arguments));
+        _requestIdleCallback ??= Operation("requestIdleCallback", 1, (thisObject, arguments) => Request(thisObject, arguments));
 
     /// <summary>
     /// https://w3c.github.io/requestidlecallback/#dom-window-cancelidlecallback
@@ -72,7 +73,7 @@ internal sealed class IdleCallbackFunctions
     private ClrFunction Operation(string name, int length, JsCallDelegate body)
         => ClrFunction.CreateBuiltIn(_engine, _realm, name, body, length, PropertyFlag.Configurable);
 
-    private JsValue Request(JsCallArguments arguments)
+    private JsValue Request(JsValue thisObject, JsCallArguments arguments)
     {
         if (arguments.At(0) is not ICallable callback)
         {
@@ -99,7 +100,7 @@ internal sealed class IdleCallbackFunctions
             Throw.JavaScriptException(_engine, quotaExceeded, in location);
         }
 
-        return JsNumber.Create(_callbacks.Request(_realm, callback, timeout));
+        return JsNumber.Create(_callbacks.Request(GlobalObject.RealmOfReceiver(thisObject, _realm), callback, timeout));
     }
 
     /// <summary>

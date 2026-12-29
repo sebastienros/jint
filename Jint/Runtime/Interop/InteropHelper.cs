@@ -556,7 +556,7 @@ internal sealed class InteropHelper
             Convert.ChangeType(value, targetType, CultureInfo.InvariantCulture);
             return true;
         }
-        catch
+        catch (Exception e) when (!Throw.MustPropagateHostException(e))
         {
             // nope
             return false;

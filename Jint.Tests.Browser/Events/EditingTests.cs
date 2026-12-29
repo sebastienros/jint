@@ -278,6 +278,70 @@ public sealed class EditingTests
     }
 
     /// <summary>
+    /// https://html.spec.whatwg.org/multipage/interaction.html#focus-update-steps — <c>change</c> needs an edit of the
+    /// user and a value other than the one at the focus. A step is a key, or <c>=</c> and the value that a script writes.
+    /// </summary>
+    [TestCase("input", "=x", "")]
+    [TestCase("textarea", "=x", "")]
+    [TestCase("input", "=x Enter", "")]
+    [TestCase("input", "k =", "")]
+    [TestCase("input", "k =z", "z")]
+    [TestCase("textarea", "k =z", "z")]
+    [TestCase("input", "=x k", "xk")]
+    // The commit takes the edit with it, so the write after it stands alone.
+    [TestCase("input", "k Enter =z", "k")]
+    [TestCase("input", "k Enter =z k", "k,zk")]
+    public async Task AWriteOfAScriptIsNoEditThatABlurCommits(string control, string steps, string expected)
+    {
+        await using var browser = new Browser();
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync($$"""
+            <{{control}} id='t' required></{{control}}>
+            <script>
+              const changes = [], t = document.getElementById('t');
+              t.addEventListener('change', () => changes.push(t.value));
+              t.focus();
+            </script>
+            """);
+
+        foreach (var step in steps.Split(' '))
+        {
+            if (step[0] == '=') await page.EvaluateAsync($"t.value = '{step[1..]}'");
+            else await BrowserTestAccess.DispatchKeyAsync(page, step);
+        }
+
+        await page.EvaluateAsync("t.blur()");
+        (await page.EvaluateAsync<string>("changes.join()")).Should().Be(expected);
+        // The commit is also what makes :user-valid and :user-invalid match.
+        (await page.EvaluateAsync<bool>("t.matches(':user-valid, :user-invalid')")).Should().Be(expected.Length != 0);
+    }
+
+    // The choice of an option fires its events itself, so the blur has nothing left to commit.
+    [TestCase("", "")]
+    [TestCase("two", "two")]
+    public async Task ASelectFiresNoChangeOnBlur(string choice, string expected)
+    {
+        await using var browser = new Browser();
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync("""
+            <select id='t'><option>one<option>two<option>three</select>
+            <script>
+              const changes = [], t = document.getElementById('t');
+              t.addEventListener('change', () => changes.push(t.value));
+              t.focus();
+            </script>
+            """);
+
+        if (choice.Length != 0) await page.SelectAsync("#t", choice);
+        else await page.EvaluateAsync("t.value = 'three'");
+        // The choice of an option queues its events.
+        (await page.WaitForIdleAsync(Jint.Tests.TestBudgets.WedgeCeiling)).Should().BeTrue();
+        (await page.EvaluateAsync<bool>("document.activeElement === t")).Should().BeTrue();
+        await page.EvaluateAsync("t.blur()");
+        (await page.EvaluateAsync<string>("changes.join()")).Should().Be(expected);
+    }
+
+    /// <summary>
     /// https://w3c.github.io/input-events/#event-type-beforeinput — every command fires it, so cancelling it
     /// refuses a deletion exactly as it refuses an insertion, and <c>input</c> does not follow.
     /// </summary>

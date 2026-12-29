@@ -326,10 +326,13 @@ public class WebApiFetchTests
     public void RefusesMoreConcurrentRequestsThanTheHostAllows()
     {
         var handler = new StubHandler { Hang = true };
-        var engine = WebEngine(handler, f =>
+
+        // The deadline runs before the handler is called, so a short one can pass first on a busy machine. The two
+        // requests in flight end when the engine is disposed.
+        using var engine = WebEngine(handler, f =>
         {
             f.MaxConcurrentRequests = 2;
-            f.Timeout = TimeSpan.FromMilliseconds(50);
+            f.Timeout = TransportSignalCeiling;
         });
 
         // Three at once: the third is refused rather than queued.
@@ -617,11 +620,12 @@ public class WebApiFetchTests
         {
             fetch.HttpClient = new HttpClient(handler);
             fetch.MaxConcurrentRequests = 1;
-            fetch.Timeout = TimeSpan.FromMilliseconds(50);
+            fetch.Timeout = TransportSignalCeiling;
         });
 
-        var first = new Engine(options);
-        var second = new Engine(options);
+        // The requests in flight end when their engines are disposed.
+        using var first = new Engine(options);
+        using var second = new Engine(options);
 
         first.Execute("fetch('https://example.org/1');");
         second.Execute("var outcome; fetch('https://example.org/2').then(() => outcome = 'resolved', e => outcome = e.name);");

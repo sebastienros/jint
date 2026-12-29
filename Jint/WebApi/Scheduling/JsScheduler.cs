@@ -28,11 +28,15 @@ namespace Jint.WebApi.Scheduling;
 /// </remarks>
 internal sealed class JsScheduler : ObjectInstance
 {
-    private JsScheduler(Engine engine, SchedulerQueue tasks, TimerQueue timers) : base(engine, ObjectClass.Object)
+    private JsScheduler(Engine engine, Realm realm, SchedulerQueue tasks, TimerQueue timers) : base(engine, ObjectClass.Object)
     {
+        Realm = realm;
         Tasks = tasks;
         Timers = timers;
     }
+
+    /// <summary>The realm of the window or worker that this is the <c>scheduler</c> of. Its tasks run for that one.</summary>
+    internal Realm Realm { get; }
 
     /// <summary>The prioritized task queues, https://wicg.github.io/scheduling-apis/#scheduler-task-queue.</summary>
     internal SchedulerQueue Tasks { get; }
@@ -51,7 +55,7 @@ internal sealed class JsScheduler : ObjectInstance
             return null!;
         }
 
-        return new JsScheduler(engine, tasks, timers)
+        return new JsScheduler(engine, realm, tasks, timers)
         {
             _prototype = realm.Intrinsics.Scheduler.PrototypeObject,
         };

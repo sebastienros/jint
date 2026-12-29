@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
-using System.Runtime.ExceptionServices;
 using Jint.Native.Object;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
@@ -74,26 +73,6 @@ public abstract partial class Function : ObjectInstance, ICallable
     /// </summary>
     private protected static bool ClrExceptionsBubble(Engine engine)
         => engine.Options.Interop.ExceptionHandler == Options.InteropOptions._defaultExceptionHandler;
-
-    /// <summary>
-    /// Offers a CLR exception that escaped host code to the configured interop exception handler: converted
-    /// into a catchable JavaScript error when it accepts, rethrown with its original stack when it declines.
-    /// Never returns — the <see cref="JsValue"/> return type only lets a <c>catch</c> block be an expression.
-    /// </summary>
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private protected static JsValue TranslateClrException(Engine engine, Exception e)
-    {
-        if (engine.Options.Interop.ExceptionHandler(e))
-        {
-            Throw.FromClrException(engine, e);
-        }
-        else
-        {
-            ExceptionDispatchInfo.Capture(e).Throw();
-        }
-
-        return Undefined;
-    }
 
     internal Function(
         Engine engine,

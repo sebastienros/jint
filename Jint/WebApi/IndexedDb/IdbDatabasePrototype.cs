@@ -83,11 +83,10 @@ internal sealed partial class IdbDatabasePrototype : Prototype
                 names.Add(TypeConverter.ToString(item));
             }
         }
-        catch
+        finally
         {
             // A step that threw left the record done, and closes nothing (sebastienros/jint#4431).
             iterator.CloseIfNotDone(CompletionType.Throw);
-            throw;
         }
         return names.ToArray();
     }

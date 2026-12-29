@@ -112,10 +112,9 @@ internal static class CacheAddAll
                 infos.Add(CacheOperations.ResolveRequestInfo(value, optional: false)!);
             }
         }
-        catch
+        finally
         {
             iterator.CloseIfNotDone(CompletionType.Throw);
-            throw;
         }
 
         return infos;
@@ -313,6 +312,8 @@ internal static class CacheAddAll
             }
 
             public void Invoke(Engine engine, JsValue value, ReactionType type) => _join.Settle(_index, value, type);
+
+            public void AddWaiting(List<JsPromise> waiting) => _join._capability.AddWaiting(waiting);
         }
     }
 }

@@ -83,26 +83,16 @@ public sealed class NativeCssImportLoadingTests
     [Test]
     public async Task InlineTextRoundTripsAtArrivalRetireAGraphBeforeDeferredResourceDelivery()
     {
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var hold = new ResponseHold();
         var requests = 0;
-        var held = 0;
         const string body = "p{color:red}";
         await using var fixture = await LoopbackPage.CreateAsync(server => server
             .MapHtml("/", "<style id=s>p{display:block}</style>")
             .Map("/child.css", _ => LoopbackResponse.Css("@import '/pending.css';"))
             .Map("/pending.css", _ =>
             {
-                if (Interlocked.Increment(ref requests) != 1) return LoopbackResponse.Css(body);
-                Volatile.Write(ref held, 1);
-                return new LoopbackResponse
-                {
-                    Body = body,
-                    WriteBodyAsync = async (stream, token) =>
-                    {
-                        await release.Task.WaitAsync(token);
-                        await stream.WriteAsync(Encoding.UTF8.GetBytes(body), token);
-                    }
-                }.With("Content-Type", "text/css");
+                var response = LoopbackResponse.Css(body);
+                return Interlocked.Increment(ref requests) == 1 ? response.HeldBy(hold) : response;
             }));
         var observer = new ImportRuntimeObserver();
         fixture.Page.Observe(observer);
@@ -118,17 +108,18 @@ public sealed class NativeCssImportLoadingTests
                 NativeCssStyleSheets.Install(owner.OwnerDocument!, owner, original, fixture.Url("/"), fixture.Url("/"), work);
                 var source = NativeCssStyleSheets.CaptureImportSource(owner.OwnerDocument!, owner, work)!;
                 engine.SetValue("importText", original);
-                var draining = typeof(ParserDriver).GetField("_drainingResourceRecords", BindingFlags.Instance | BindingFlags.NonPublic)!;
-                var previous = (bool) draining.GetValue(driver)!;
-                draining.SetValue(driver, true);
+                var drain = typeof(ParserDriver).GetField("_drain", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(driver)!;
+                var draining = drain.GetType().GetField("Draining", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                var previous = (bool) draining.GetValue(drain)!;
+                draining.SetValue(drain, true);
                 void MutateWhenHeld()
                 {
-                    if (Volatile.Read(ref held) == 0) { engine.Tasks.Post(MutateWhenHeld); return; }
+                    if (!hold.Reached.IsCompleted) { engine.Tasks.Post(MutateWhenHeld); return; }
                     try
                     {
                         engine.Execute("window.oldPending=s.sheet.cssRules[0].styleSheet.cssRules[0]; s.textContent='p{color:blue}'; s.textContent=importText;");
                     }
-                    finally { release.TrySetResult(); }
+                    finally { hold.Release(); }
                 }
                 engine.Tasks.Post(MutateWhenHeld);
                 try
@@ -141,7 +132,7 @@ public sealed class NativeCssImportLoadingTests
                 }
                 finally
                 {
-                    draining.SetValue(driver, previous);
+                    draining.SetValue(drain, previous);
                     typeof(ParserDriver).GetMethod("DrainResourceRecords", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(driver, null);
                 }
                 return true;
@@ -149,7 +140,7 @@ public sealed class NativeCssImportLoadingTests
             (await fixture.Page.WaitForIdleAsync(Jint.Tests.TestBudgets.WedgeCeiling)).Should().BeTrue();
             fixture.Page.Errors.Should().BeEmpty();
         }
-        finally { release.TrySetResult(); }
+        finally { hold.Release(); }
     }
 
     [TestCase(8, 64)]
@@ -398,8 +389,7 @@ public sealed class NativeCssImportLoadingTests
     [TestCase("round-trip")]
     public async Task DescendantPublicationFollowsSourceAndOwnershipIdentityDuringAGatedFetch(string change)
     {
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var requested = 0;
+        var hold = new ResponseHold();
         var pendingRequests = 0;
         const string body = "p{color:red}";
         await using var fixture = await LoopbackPage.CreateAsync(server => server
@@ -431,19 +421,10 @@ public sealed class NativeCssImportLoadingTests
             {
                 // A replacement graph can start while the old graph's fetch pumps. Only its old
                 // response is gated: a current replacement must be able to finish independently.
-                if (Interlocked.Increment(ref pendingRequests) != 1) return LoopbackResponse.Css(body);
-                Volatile.Write(ref requested, 1);
-                return new LoopbackResponse
-                {
-                    Body = body,
-                    WriteBodyAsync = async (stream, token) =>
-                    {
-                        await release.Task.WaitAsync(token);
-                        await stream.WriteAsync(Encoding.UTF8.GetBytes(body), token);
-                    }
-                }.With("Content-Type", "text/css");
+                var response = LoopbackResponse.Css(body);
+                return Interlocked.Increment(ref pendingRequests) == 1 ? response.HeldBy(hold) : response;
             }));
-        fixture.Page.Observe(new ImportGateObserver(release, () => Volatile.Read(ref requested) != 0));
+        fixture.Page.Observe(new ImportGateObserver(hold));
         try
         {
             await fixture.Page.NavigateAsync(fixture.Url("/")).WaitAsync(Jint.Tests.TestBudgets.WedgeCeiling);
@@ -455,7 +436,7 @@ public sealed class NativeCssImportLoadingTests
                 (await fixture.Page.EvaluateAsync<bool>("s.sheet!==root && s.sheet.cssRules[0].styleSheet.cssRules[0].styleSheet!==null")).Should().BeTrue();
             fixture.Page.Errors.Should().BeEmpty();
         }
-        finally { release.TrySetResult(); }
+        finally { hold.Release(); }
     }
 
     [Test]
@@ -489,40 +470,31 @@ public sealed class NativeCssImportLoadingTests
     public async Task ClosingDuringAQueuedImportFetchReleasesTheTaskWithoutAnOwnerEvent()
     {
         var events = 0;
-        var requested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        const string body = "p{color:red}";
+        var hold = new ResponseHold();
         await using var fixture = await LoopbackPage.CreateAsync(server => server
             .MapHtml("/", "<style id=s>p{display:block}</style>")
-            .Map("/pending.css", _ => new LoopbackResponse
-            {
-                Body = body,
-                WriteBodyAsync = async (stream, token) =>
-                {
-                    requested.TrySetResult();
-                    await release.Task.WaitAsync(token);
-                    await stream.WriteAsync(Encoding.UTF8.GetBytes(body), token);
-                }
-            }.With("Content-Type", "text/css")),
+            .Map("/pending.css", _ => LoopbackResponse.Css("p{color:red}").HeldBy(hold)),
             configureBrowser: options => options.ConfigureEngine(engineOptions =>
                 engineOptions.Configure(engine => engine.SetValue("recordCssEvent", (Action) (() => Interlocked.Increment(ref events))))));
         try
         {
             await fixture.Page.NavigateAsync(fixture.Url("/"));
-            await fixture.Page.EvaluateAsync("s.onload=recordCssEvent; s.onerror=recordCssEvent; s.sheet.insertRule(\"@import 'pending.css';\",0)");
-            await requested.Task.WaitAsync(Jint.Tests.TestBudgets.WedgeCeiling);
+            // Not awaited here: it returns only when the import has been fetched, and the page has to close before that.
+            var inserting = fixture.Page.EvaluateAsync("s.onload=recordCssEvent; s.onerror=recordCssEvent; s.sheet.insertRule(\"@import 'pending.css';\",0)");
+            await hold.Reached.WaitAsync(Jint.Tests.TestBudgets.WedgeCeiling);
             await fixture.Page.CloseAsync().WaitAsync(Jint.Tests.TestBudgets.WedgeCeiling);
+            await inserting.Awaiting(static task => task).Should().ThrowAsync<OperationCanceledException>("closing the page ends the fetch");
             Volatile.Read(ref events).Should().Be(0);
         }
-        finally { release.TrySetResult(); }
+        finally { hold.Release(); }
     }
 
-    private sealed class ImportGateObserver(TaskCompletionSource release, Func<bool> requested) : IPageObserver
+    private sealed class ImportGateObserver(ResponseHold hold) : IPageObserver
     {
         public void DocumentCreated(PageRuntime runtime, string loaderId)
         {
-            runtime.Engine.SetValue("childRequested", requested);
-            runtime.Engine.SetValue("releaseCssBody", (Action) (() => release.TrySetResult()));
+            runtime.Engine.SetValue("childRequested", (Func<bool>) (() => hold.Reached.IsCompleted));
+            runtime.Engine.SetValue("releaseCssBody", (Action) hold.Release);
         }
     }
 

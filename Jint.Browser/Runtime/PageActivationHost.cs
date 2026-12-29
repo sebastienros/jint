@@ -74,14 +74,14 @@ internal sealed class PageActivationHost : BrowserActivationHost
 
     /// <summary>
     /// https://html.spec.whatwg.org/multipage/input.html#show-the-picker,-if-applicable for
-    /// <c>&lt;input type=file&gt;</c>. A headless host has no picker, so the click is recorded as something a
-    /// page asked for and nobody answered; the protocol's own file-chooser interception (campaign item C5)
+    /// <c>&lt;input type=file&gt;</c>. A headless host has no picker, so the click or the <c>showPicker()</c> is recorded
+    /// as something a page asked for and nobody answered; the protocol's own file-chooser interception (campaign item C5)
     /// replaces the body without moving the seam.
     /// </summary>
     internal override void OpenFileChooser(BrowserEventRealm realm, Element input)
         => _runtime.Recorder.Add(
             PageErrorKind.ReportedError,
-            "A file chooser was opened by clicking an <input type=file>, and this version has no file chooser "
+            "A file chooser was opened for an <input type=file>, and this version has no file chooser "
             + "to open; the file list is unchanged.",
             input.GetAttribute("id") is { Length: > 0 } id ? id : input.GetAttribute("name") ?? "input");
 }

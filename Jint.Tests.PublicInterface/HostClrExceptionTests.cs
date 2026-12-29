@@ -1,7 +1,9 @@
 #nullable enable
 
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using Jint.Native;
+using Jint.Native.Object;
 using Jint.Runtime;
 using Jint.Runtime.Interop;
 
@@ -345,6 +347,335 @@ public class HostClrExceptionTests
         exception.Error.AsObject().Get("message").AsString().Should().Be("A host operation failed.");
         JintException.TryGetClrException(exception, out var clrException).Should().BeTrue();
         clrException.Should().BeSameAs(original);
+    }
+
+    [TestCase("[2, 1].sort(fail);")]
+    [TestCase("[2, 1].toSorted(fail);")]
+    [TestCase("Array.prototype.sort.call({ length: 2, 0: 2, 1: 1 }, fail);")]
+    [TestCase("new Uint8Array([2, 1]).sort(fail);")]
+    [TestCase("new Uint8Array([2, 1]).toSorted(fail);")]
+    public void AnExceptionThatScriptMayNotCatchLeavesASortAsItIs(string script)
+    {
+        var failure = new InvalidOperationException("host blew up", new HostFailure("root cause"));
+        var engine = new Engine();
+        engine.SetValue("fail", new Func<int, int, int>((_, _) => throw failure));
+
+        Invoking(() => engine.Execute(script)).Should().Throw<InvalidOperationException>().Which.Should().BeSameAs(failure);
+    }
+
+    /// <summary>
+    /// The exception passes four calls into the host on its way out. Once it is clear at the first of them that it is for the
+    /// host, the others do not ask again.
+    /// </summary>
+    [TestCase(false)]
+    [TestCase(true)]
+    public void TheHandlerIsAskedOnceForAnExceptionThatGoesToTheHost(bool isCancellation)
+    {
+        // A cancellation stays with the host whatever the handler says.
+        Exception failure = isCancellation ? new OperationCanceledException() : new HostFailure("host blew up");
+        var asked = new List<Exception>();
+        var engine = new Engine(options => options.Interop.ExceptionHandler = exception =>
+        {
+            asked.Add(exception);
+            return isCancellation;
+        });
+        engine.SetValue("boom", new Action(() => throw failure));
+        engine.SetValue("run", new Action<Action>(static x => x()));
+        engine.SetValue("host", new Caller());
+        const string Script = "run(() => host.Call(() => run(boom)));";
+
+        Invoking(() => engine.Execute(Script)).Should().Throw<Exception>().Which.Should().BeSameAs(failure);
+        asked.Should().Equal(failure);
+
+        Invoking(() => engine.Execute(Script)).Should().Throw<Exception>().Which.Should().BeSameAs(failure);
+        asked.Should().Equal(failure, failure);
+    }
+
+    /// <summary>The host reads the member itself, so there is no call of the engine that could end.</summary>
+    [Test]
+    public void TheHandlerIsAskedEachTimeTheHostReadsAMember()
+    {
+        var asked = 0;
+        var (engine, host, failure) = EngineWithUnreadableHost(() =>
+        {
+            asked++;
+            return false;
+        });
+
+        Caught.Exception(() => host.Get("Value")).Should().BeSameAs(failure);
+        asked.Should().Be(1);
+
+        Caught.Exception(() => host.Get("Value")).Should().BeSameAs(failure);
+        asked.Should().Be(2);
+
+        Caught.Exception(() => engine.Evaluate("host.Value;")).Should().BeSameAs(failure);
+        asked.Should().Be(3);
+    }
+
+    /// <summary>
+    /// A function of the host that takes a callback lends the engine to it, so nobody owns the engine while it reads the member.
+    /// The call of the script goes on all the same.
+    /// </summary>
+    [Test]
+    public void TheHandlerIsAskedOnceWhenAFunctionWithACallbackReadsAMember()
+    {
+        var asked = 0;
+        var (engine, host, failure) = EngineWithUnreadableHost(() => ++asked > 1);
+        engine.SetValue("read", new Action<Action>(x =>
+        {
+            x();
+            host.Get("Value");
+        }));
+
+        Caught.Exception(() => engine.Execute("var caught; try { read(() => { }); } catch (e) { caught = e; }")).Should().BeSameAs(failure);
+
+        asked.Should().Be(1);
+        engine.GetValue("caught").IsUndefined().Should().BeTrue();
+    }
+
+    private static (Engine Engine, ObjectInstance Host, Exception Failure) EngineWithUnreadableHost(Func<bool> scriptMayCatch)
+    {
+        var failure = new HostFailure("host blew up");
+        var engine = new Engine(options => options.Interop.ExceptionHandler = _ => scriptMayCatch());
+        engine.SetValue("host", new Unreadable(failure));
+        return (engine, engine.GetValue("host").AsObject(), failure);
+    }
+
+    public sealed class Unreadable(Exception failure)
+    {
+        public int Value => throw failure;
+    }
+
+    /// <summary>What a function of the host throws instead is another exception, so the handler decides about it too.</summary>
+    [Test]
+    public void TheHandlerIsAskedForAnExceptionThatTakesThePlaceOfOneItLeft()
+    {
+        var engine = new Engine(options => options.Interop.ExceptionHandler = static exception => exception is FormatException);
+        engine.SetValue("boom", new Action(() => throw new HostFailure("host blew up")));
+        engine.SetValue("replace", new Action<Action>(static x =>
+        {
+            try
+            {
+                x();
+            }
+            catch (HostFailure e)
+            {
+                throw new FormatException("replaced", e);
+            }
+        }));
+
+        var error = Invoking(() => engine.Execute("replace(boom);")).Should().Throw<JavaScriptException>().Which;
+
+        JintException.TryGetClrException(error, out var clrException).Should().BeTrue();
+        clrException.Should().BeOfType<FormatException>();
+    }
+
+    public sealed class Caller
+    {
+        public void Call(Action x) => x();
+    }
+
+    /// <summary>
+    /// Reflection reports arguments that do not fit with an <see cref="ArgumentException"/> too, but these fit. Only a
+    /// converter of the host has an argument for a parameter by reference, or one that reflection still has to widen.
+    /// </summary>
+    [TestCase("fail(1);")]
+    [TestCase("failWide(1);")]
+    [TestCase("host.Fail(1);")]
+    [TestCase("host.FailGeneric(1, 1);")]
+    [TestCase("host.FailWide(1, 1);")]
+    [TestCase("host.FailEnum(1, 1);")]
+    [TestCase("host.Wide = 1;")]
+    public void AnArgumentExceptionOfAMemberThatReflectionCallsIsForTheHandler(string call)
+    {
+        var failure = new ArgumentException("host blew up");
+        var engine = new Engine(options =>
+        {
+            options.Interop.ExceptionHandler = e => ReferenceEquals(e, failure);
+            options.Interop.ExposeDetailedExceptionMessages = true;
+            options.Interop.AllowWrite = true;
+            options.SetTypeConverter(static e => new LooseConverter(e));
+        });
+        engine.SetValue("fail", new ByReference(new Failing(failure).Fail));
+        engine.SetValue("failWide", new Action<long>(_ => throw failure));
+        engine.SetValue("host", new Failing(failure));
+
+        engine.Evaluate($"let message; try {{ {call} }} catch (e) {{ message = e.message; }} message;").AsString().Should().Be("host blew up");
+    }
+
+    /// <summary>The engine makes a struct without arguments in a way of its own.</summary>
+    [Test]
+    public void AnExceptionOfAConstructorIsForTheHandler(
+        [Values(typeof(FailingStruct), typeof(FailingClass))] Type type,
+        [Values] bool scriptMayCatch)
+    {
+        var failure = FailingStruct.Failure;
+        var engine = new Engine(options =>
+        {
+            options.Interop.ExceptionHandler = e => scriptMayCatch && ReferenceEquals(e, failure);
+            options.Interop.ExposeDetailedExceptionMessages = true;
+        });
+        engine.SetValue("Failing", type);
+
+        const string Script = "let message; try { new Failing(); } catch (e) { message = e.message; } message;";
+        if (scriptMayCatch)
+        {
+            engine.Evaluate(Script).AsString().Should().Be("host blew up");
+        }
+        else
+        {
+            Caught.Exception(() => engine.Evaluate(Script)).Should().BeSameAs(failure);
+        }
+    }
+
+    public readonly struct FailingStruct
+    {
+        internal static readonly Exception Failure = new InvalidOperationException("host blew up");
+
+        public FailingStruct() => throw Failure;
+    }
+
+    public sealed class FailingClass
+    {
+        public FailingClass() => throw FailingStruct.Failure;
+    }
+
+    private delegate void ByReference(ref double value);
+
+    /// <summary>Its values are not of the type they are for, but reflection takes them.</summary>
+    private sealed class LooseConverter(Engine engine) : DefaultTypeConverter(engine)
+    {
+        public override bool TryConvert(object? value, Type type, IFormatProvider formatProvider, [NotNullWhen(true)] out object? converted)
+        {
+            var other = type.IsByRef ? type.GetElementType()! : type;
+            if (type == typeof(long) || type.IsEnum)
+            {
+                other = typeof(int);
+            }
+
+            return base.TryConvert(value, other, formatProvider, out converted);
+        }
+    }
+
+    public sealed class Failing(Exception failure)
+    {
+        public void Fail(ref double _) => throw failure;
+        public void FailGeneric<T>(T _, ref double __) => throw failure;
+        public void FailWide<T>(T _, long __) => throw failure;
+        public void FailEnum<T>(T _, DayOfWeek __) => throw failure;
+        public long Wide { set => throw failure; }
+    }
+
+    /// <summary>
+    /// Members of the host whose failure only means that they have no value to give: an indexer in front of a property, a
+    /// conversion operator, and <see cref="IConvertible"/> while an overload is chosen. Each calls the script's
+    /// <c>called</c>.
+    /// </summary>
+    private static readonly string[] _membersThatMayFail =
+        ["bag.Name", "hiddenBag.Name", "taker.Take(source)", "taker.Choose(number)"];
+
+    [Test]
+    public void ALimitInsideAMemberThatMayFailReachesTheHost(
+        [ValueSource(nameof(_membersThatMayFail))] string member,
+        [Values("spin();", "deep();", "cancel(); spin();")] string called)
+    {
+        using var cancellation = new CancellationTokenSource();
+        var engine = EngineWithMembersThatMayFail(called, options =>
+        {
+            options.LimitStatements(1_000);
+            options.Constraints.MaxRecursionDepth = 32;
+            options.ObserveCancellation(cancellation.Token);
+        });
+        engine.SetValue("cancel", new Action(cancellation.Cancel));
+
+        var failure = Caught.Exception(() => engine.Execute($"var caught; try {{ {member}; }} catch (e) {{ caught = e; }}"));
+
+        failure.Should().BeOfType(called switch
+        {
+            "spin();" => typeof(StatementsCountOverflowException),
+            "deep();" => typeof(RecursionDepthOverflowException),
+            _ => typeof(ExecutionCanceledException),
+        });
+        engine.GetValue("caught").IsUndefined().Should().BeTrue();
+    }
+
+    [TestCase("bag.Name", "property")]
+    [TestCase("hiddenBag.Name", "property")]
+    [TestCase("taker.Take(source)", "TypeError: No public methods with the specified arguments were found.")]
+    [TestCase("taker.Choose(number)", "TypeError: No public methods with the specified arguments were found.")]
+    public void AnErrorInsideAMemberThatMayFailMeansThatItHasNoValue(string member, string expected)
+    {
+        var engine = EngineWithMembersThatMayFail("throw new Error('no value');");
+
+        engine.Evaluate($"let result; try {{ result = {member}; }} catch (e) {{ result = String(e); }} result;").AsString().Should().Be(expected);
+    }
+
+    private static Engine EngineWithMembersThatMayFail(string called, Action<Options>? configure = null)
+    {
+        var engine = new Engine(options => configure?.Invoke(options));
+        engine.Execute($"function spin() {{ for (;;) {{ }} }} function deep() {{ deep(); }} function called() {{ {called} }}");
+        var call = new Action(() => engine.Invoke("called"));
+        engine.SetValue("bag", new Bag(call));
+        engine.SetValue("hiddenBag", new HiddenBag(call));
+        engine.SetValue("taker", new Taker());
+        engine.SetValue("source", new Source(call));
+        engine.SetValue("number", new Number(call));
+        return engine;
+    }
+
+    public sealed class Bag(Action call)
+    {
+        public string this[string _] { get { call(); return "indexer"; } }
+        public string Name => "property";
+    }
+
+    /// <summary>The engine cannot compile a call to a type that only this class sees, so it uses reflection.</summary>
+    private sealed class HiddenBag(Action call)
+    {
+        public string this[string _] { get { call(); return "indexer"; } }
+        public string Name => "property";
+    }
+
+    public sealed class Taker
+    {
+        public string Take(Target _) => "taken";
+        public string Choose(int _) => "number";
+        public string Choose(Target _) => "target";
+    }
+
+    public sealed class Target;
+
+    public sealed class Source(Action call)
+    {
+        private readonly Action _call = call;
+
+        public static implicit operator Target(Source source)
+        {
+            source._call();
+            return new Target();
+        }
+    }
+
+    public sealed class Number(Action call) : IConvertible
+    {
+        public int ToInt32(IFormatProvider? provider) { call(); return 1; }
+
+        public TypeCode GetTypeCode() => TypeCode.Object;
+        public bool ToBoolean(IFormatProvider? provider) => throw new InvalidCastException();
+        public byte ToByte(IFormatProvider? provider) => throw new InvalidCastException();
+        public char ToChar(IFormatProvider? provider) => throw new InvalidCastException();
+        public DateTime ToDateTime(IFormatProvider? provider) => throw new InvalidCastException();
+        public decimal ToDecimal(IFormatProvider? provider) => throw new InvalidCastException();
+        public double ToDouble(IFormatProvider? provider) => throw new InvalidCastException();
+        public short ToInt16(IFormatProvider? provider) => throw new InvalidCastException();
+        public long ToInt64(IFormatProvider? provider) => throw new InvalidCastException();
+        public sbyte ToSByte(IFormatProvider? provider) => throw new InvalidCastException();
+        public float ToSingle(IFormatProvider? provider) => throw new InvalidCastException();
+        public string ToString(IFormatProvider? provider) => throw new InvalidCastException();
+        public object ToType(Type conversionType, IFormatProvider? provider) => throw new InvalidCastException();
+        public ushort ToUInt16(IFormatProvider? provider) => throw new InvalidCastException();
+        public uint ToUInt32(IFormatProvider? provider) => throw new InvalidCastException();
+        public ulong ToUInt64(IFormatProvider? provider) => throw new InvalidCastException();
     }
 
     [Test]

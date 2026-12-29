@@ -145,6 +145,12 @@ internal sealed class PageModuleScriptLoader : AsyncModuleLoader, IAsyncModuleLo
 
     internal int PendingScripts { get; set; }
 
+    /// <summary>
+    /// What runs the inserted scripts that are not async, the running one first:
+    /// https://html.spec.whatwg.org/multipage/scripting.html#list-of-scripts-that-will-execute-in-order-as-soon-as-possible.
+    /// </summary>
+    internal Queue<Action> InOrder { get; } = new();
+
     internal PageModuleScriptLoader ForDocument(string url)
         => new(_network, _requests, _emulation, url, _maxBytes);
 

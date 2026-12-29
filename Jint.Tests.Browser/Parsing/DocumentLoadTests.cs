@@ -65,16 +65,11 @@ public class DocumentLoadTests
     [Test]
     public async Task TimersFireWhileAParserBlockingScriptIsOnItsWay()
     {
-        using var ticked = new ManualResetEventSlim();
+        // The answer waits for the timer rather than for a time, so no machine is too slow for it.
+        var hold = new ResponseHold();
         await using var loopback = await LoopbackPage.CreateAsync(
             server => server
-                .Map("/slow.js", _ =>
-                {
-                    // The answer waits for the timer rather than for a time, so no machine is too slow for it.
-                    // Without a tick it still comes, before the page gives up on the script, and finds none.
-                    ticked.Wait(TimeSpan.FromSeconds(20));
-                    return LoopbackResponse.Script("window.ticksWhenSlowRan = window.ticks;");
-                })
+                .Map("/slow.js", _ => LoopbackResponse.Script("window.ticksWhenSlowRan = window.ticks;").HeldBy(hold))
                 .MapHtml("/", """
                     <!doctype html><html><head>
                     <script>
@@ -85,7 +80,7 @@ public class DocumentLoadTests
                     </head><body>done</body></html>
                     """),
             configureBrowser: options => options.ConfigureEngine(
-                o => o.Configure(engine => engine.SetValue("ticked", new Action(ticked.Set)))));
+                o => o.Configure(engine => engine.SetValue("ticked", new Action(hold.Release)))));
 
         await loopback.Page.NavigateAsync(loopback.Url("/"));
 

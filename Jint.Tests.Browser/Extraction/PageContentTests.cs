@@ -137,11 +137,7 @@ public sealed class PageContentTests
         {
             // A request that never answers, so the page never goes quiet. The timeout is what has to end the
             // wait; a wait that could only end when the network did would hang a caller for ever.
-            server.Map("/hang", _ =>
-            {
-                Thread.Sleep(TimeSpan.FromSeconds(30));
-                return LoopbackResponse.Text("too late");
-            });
+            server.Map("/hang", _ => LoopbackResponse.Text("too late").HeldBy(new ResponseHold(), headers: true));
 
             server.MapHtml("/", "<!doctype html><html><body><script>fetch('/hang');</script></body></html>");
         });

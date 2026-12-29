@@ -113,6 +113,7 @@ internal static class WptCensus
         ("XMLHttpRequest", "xhr/"),
         ("Web Locks", "web-locks/"),
         ("Console", "console/"),
+        ("Web IDL", "webidl/"),
     ];
 
     private static readonly ConcurrentDictionary<string, Counts> _observed = new(StringComparer.Ordinal);

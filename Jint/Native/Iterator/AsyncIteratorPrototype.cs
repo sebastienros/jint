@@ -96,41 +96,6 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
     private static IteratorInstance.ObjectIterator GetIteratorDirect(ObjectInstance objectInstance) => new(objectInstance);
 
     /// <summary>
-    /// https://tc39.es/ecma262/#sec-iteratorclose
-    /// Close an iterator by calling its return() method directly.
-    /// </summary>
-    private static void IteratorClose(ObjectInstance obj, CompletionType completionType)
-    {
-        // See the identical helper on IteratorPrototype: step 4 runs before innerResult is
-        // inspected, so neither the GetMethod of step 2 nor the call of step 3.c may replace the
-        // error that triggered the close - but an exception that ends the run, a constraint that
-        // tripped inside "return", is no such error and propagates (Throw.MustPropagateHostException).
-        ICallable? returnMethod;
-        try
-        {
-            returnMethod = obj.GetMethod(CommonProperties.Return);
-        }
-        catch (Exception e) when (completionType == CompletionType.Throw && !Throw.MustPropagateHostException(e))
-        {
-            return;
-        }
-
-        if (returnMethod is null)
-        {
-            return;
-        }
-
-        try
-        {
-            returnMethod.Call(obj, Arguments.Empty);
-        }
-        catch (Exception e) when (completionType == CompletionType.Throw && !Throw.MustPropagateHostException(e))
-        {
-            // Ignore errors from return when completion is throw
-        }
-    }
-
-    /// <summary>
     /// Validates thisObject is an ObjectInstance and extracts a callable argument.
     /// Closes the iterator on validation failure.
     /// </summary>
@@ -143,16 +108,7 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
             return null!;
         }
 
-        try
-        {
-            callable = GetCallable(arg);
-        }
-        catch
-        {
-            IteratorClose(o, CompletionType.Throw);
-            throw;
-        }
-
+        callable = IteratorPrototype.GetCallableOrClose(_realm, o, arg);
         return o;
     }
 
@@ -169,84 +125,12 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
             return null!;
         }
 
-        double numLimit;
-        try
-        {
-            numLimit = TypeConverter.ToNumber(arg);
-        }
-        catch
-        {
-            IteratorClose(o, CompletionType.Throw);
-            throw;
-        }
-
-        if (double.IsNaN(numLimit))
-        {
-            IteratorClose(o, CompletionType.Throw);
-            Throw.RangeError(_realm, "NaN must be positive");
-            limit = 0;
-            return null!;
-        }
-
-        // Kept in lockstep with the synchronous Iterator.prototype.take/drop: a finite limit above
-        // 2**53 - 1 is a RangeError, while Infinity stays valid as an unbounded limit. test262 has
-        // no AsyncIterator directory, so nothing upstream pins this - the two validators agreeing does.
-        if (double.IsFinite(numLimit) && numLimit > NumberConstructor.MaxSafeInteger)
-        {
-            IteratorClose(o, CompletionType.Throw);
-            Throw.RangeError(_realm, $"{TypeConverter.ToString(numLimit)} exceeds the maximum safe integer");
-            limit = 0;
-            return null!;
-        }
-
-        var integerLimit = TypeConverter.ToIntegerOrInfinity(numLimit);
-
-        if (integerLimit < 0)
-        {
-            IteratorClose(o, CompletionType.Throw);
-            Throw.RangeError(_realm, $"{TypeConverter.ToString(integerLimit)} must be positive");
-            limit = 0;
-            return null!;
-        }
-
-        limit = double.IsPositiveInfinity(integerLimit) ? long.MaxValue : (long) integerLimit;
+        // test262 has no AsyncIterator directory, so nothing upstream pins this.
+        limit = IteratorPrototype.ReadLimit(_realm, o, arg);
         return o;
     }
 
     // ---- Shared async iteration infrastructure ----
-
-    /// <summary>
-    /// A consuming method's <c>Await(? IteratorNext(iterated))</c>: calls the [[NextMethod]] that GetIteratorDirect read
-    /// once (https://tc39.es/ecma262/#sec-getiteratordirect), never <c>next</c> read again (sebastienros/jint#4419), and
-    /// normalizes the result as a promise. Returns null and rejects the capability on failure: a host exception from the
-    /// step, such as a CLR collection's <c>MoveNext</c>, included, when the engine's interop exception handler converts
-    /// it (<see cref="IteratorInstance.TryConvertHostException"/>). A later step runs inside a promise reaction, whose
-    /// conversion would reach no one and leave the promise pending (sebastienros/jint#4500). Declined by the handler, it
-    /// propagates as it is.
-    /// </summary>
-    private JsPromise? CallIteratorNext(IteratorInstance.ObjectIterator iterated, PromiseCapability promiseCapability)
-    {
-        try
-        {
-            var result = iterated.CallNextMethod();
-            return (JsPromise) _realm.Intrinsics.Promise.PromiseResolve(result);
-        }
-        catch (Exception ex) when (ThrowCompletion.Is(ex))
-        {
-            promiseCapability.Reject(ThrowCompletion.ValueOf(ex, _realm));
-            return null;
-        }
-        catch (Exception e) when (!Throw.MustPropagateHostException(e))
-        {
-            if (!IteratorInstance.TryConvertHostException(_engine, e, out var error))
-            {
-                throw;
-            }
-
-            promiseCapability.Reject(error);
-            return null;
-        }
-    }
 
     /// <summary>
     /// Shared async iteration loop. Calls next() on the iterator, extracts done/value,
@@ -260,10 +144,10 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
         Action<JsValue, int, PromiseCapability> onValue,
         int counter = 0)
     {
-        var nextPromise = CallIteratorNext(iterated, promiseCapability);
-        if (nextPromise is null)
+        if (!iterated.TryCallNextMethod(_realm, out var nextPromise, out var stepError))
         {
-            return; // Already rejected
+            promiseCapability.Reject(stepError);
+            return;
         }
 
         var capturedCounter = counter;
@@ -303,7 +187,7 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
             return Undefined;
         }, 1, PropertyFlag.Configurable);
 
-        PromiseOperations.PerformPromiseThen(_engine, nextPromise, onFulfilled, onRejected, null!);
+        PromiseOperations.PerformPromiseThen(_engine, nextPromise, new StepFunctionsContinuation(onFulfilled, onRejected, promiseCapability));
     }
 
     /// <summary>
@@ -332,7 +216,7 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
             return Undefined;
         }, 1, PropertyFlag.Configurable);
 
-        PromiseOperations.PerformPromiseThen(_engine, resultPromise, onFulfilled, onRejected, null!);
+        PromiseOperations.PerformPromiseThen(_engine, resultPromise, new StepFunctionsContinuation(onFulfilled, onRejected, promiseCapability));
     }
 
     // ---- Symbol methods ----
@@ -555,7 +439,7 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void StopCollectionPastMaxArraySize(IteratorInstance.ObjectIterator iterated, int count)
     {
-        iterated.AsyncIteratorClose(CompletionType.Throw, static _ => { });
+        iterated.AsyncIteratorClose(CompletionType.Throw, static _ => { }, waiter: null);
         ArrayInstance.ThrowMaximumArraySizeReachedException(_engine, (ulong) count + 1);
     }
 

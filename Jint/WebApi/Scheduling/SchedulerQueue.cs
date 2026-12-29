@@ -235,7 +235,7 @@ internal sealed class SchedulerQueue
         var task = TakeNextTask();
         if (task is null)
         {
-            // Everything left had been aborted; TakeNextTask dropped the empty queues on its way through.
+            // Everything left had been aborted, or its document has ended; TakeNextTask dropped the empty queues on its way through.
             return;
         }
 
@@ -361,7 +361,7 @@ internal sealed class SchedulerTaskQueue
     internal void Append(SchedulerTask task) => _tasks.Enqueue(task);
 
     /// <summary>
-    /// The queue's first runnable task, discarding aborted ones on the way — which is what makes an abort
+    /// The queue's first runnable task, discarding the others on the way — which is what makes an abort
     /// O(1): the abort steps only mark the task and settle its promise, and the queue drops it when it
     /// surfaces.
     /// </summary>
@@ -369,7 +369,7 @@ internal sealed class SchedulerTaskQueue
     {
         while (_tasks.TryPeek(out var candidate))
         {
-            if (!candidate.Cancelled)
+            if (candidate.IsRunnable)
             {
                 return candidate;
             }
@@ -406,6 +406,7 @@ internal sealed class SchedulerTaskQueue
 internal sealed class SchedulerTask
 {
     private readonly SchedulerQueue _scheduler;
+    private readonly Realm _realm;
     private readonly PromiseCapability _capability;
     private readonly ICallable? _callback;
     private readonly JsAbortSignal? _abortSource;
@@ -416,17 +417,18 @@ internal sealed class SchedulerTask
     private int _timerId;
 
     internal SchedulerTask(
-        SchedulerQueue scheduler,
+        JsScheduler scheduler,
         PromiseCapability capability,
         ICallable? callback,
         in SchedulingState state,
         bool isContinuation)
     {
-        _scheduler = scheduler;
+        _scheduler = scheduler.Tasks;
+        _realm = scheduler.Realm;
         _capability = capability;
         _callback = callback;
         _abortSource = state.AbortSource;
-        _memoryState = scheduler.Engine.CaptureMemoryLimitState();
+        _memoryState = _scheduler.Engine.CaptureMemoryLimitState();
         State = state;
         IsContinuation = isContinuation;
     }
@@ -450,6 +452,13 @@ internal sealed class SchedulerTask
     /// and a delayed task that is marked before its delay elapses is never enqueued at all.
     /// </summary>
     internal bool Cancelled { get; private set; }
+
+    /// <summary>
+    /// https://wicg.github.io/scheduling-apis/#scheduler-task-queue-first-runnable-task: a task whose document is not fully active stays
+    /// behind. That document does not come back, so the queue lets go of the task. Its promise is still pending, and an
+    /// abort rejects it.
+    /// </summary>
+    internal bool IsRunnable => !Cancelled && _realm.IsFullyActive;
 
     /// <summary>
     /// "If signal is not null, then add handle's abort steps to signal" — step 10 of

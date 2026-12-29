@@ -86,12 +86,11 @@ internal static class FileApi
                 AppendBlobPart(writer, element);
             }
         }
-        catch
+        finally
         {
             // A part whose conversion threw closes the iterator; a step that threw left the record done
             // (sebastienros/jint#4431).
             iterator.CloseIfNotDone(CompletionType.Throw);
-            throw;
         }
 
         return writer.WrittenSpan.ToArray();

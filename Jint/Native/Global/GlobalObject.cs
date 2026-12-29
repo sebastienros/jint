@@ -30,6 +30,36 @@ public sealed partial class GlobalObject : ObjectInstance
         _realm = realm;
     }
 
+    /// <summary>
+    /// The realm of the window that an operation of a window is called on. A function can be borrowed from another window:
+    /// <c>frame.contentWindow.setTimeout.call(window, f)</c> sets a timer of <c>window</c>. Without a receiver, or with one
+    /// that is no global object, it is the realm that the function comes from
+    /// (https://webidl.spec.whatwg.org/#dfn-create-operation-function).
+    /// </summary>
+    internal static Realm RealmOfReceiver(JsValue thisObject, Realm functionRealm)
+        => thisObject is GlobalObject global ? global._realm : functionRealm;
+
+    private bool _hasFixedPrototype;
+
+    /// <summary>
+    /// Makes <paramref name="global"/> the global object of a <c>[Global]</c> interface, a window or a worker's scope: it gets
+    /// the interface's prototype object, and no other one after that. The global object of a plain engine implements no
+    /// interface, so its prototype stays an ordinary one. https://webidl.spec.whatwg.org/#platform-object-setprototypeof
+    /// A global of a type of the host's own (<c>Host.CreateGlobalObject</c>) gets the prototype too, but another one can still
+    /// replace it: only this class has the state that refuses.
+    /// </summary>
+    internal static void InstallPrototype(ObjectInstance global, ObjectInstance prototype)
+    {
+        global._prototype = prototype;
+        if (global is GlobalObject own)
+        {
+            own._hasFixedPrototype = true;
+        }
+    }
+
+    internal override bool SetPrototypeOf(JsValue value)
+        => _hasFixedPrototype ? SetImmutablePrototype(value) : base.SetPrototypeOf(value);
+
     [JsFunction(Name = "toString", Length = 1)]
     private JsValue ToStringString(JsValue thisObject)
     {
@@ -827,6 +857,10 @@ uriError:
             if (strict)
             {
                 Throw.ReferenceNameError(_realm, property.Name);
+            }
+            if (!Extensible)
+            {
+                return false;
             }
             var fresh = new PropertyDescriptor(value, PropertyFlag.ConfigurableEnumerableWritable | PropertyFlag.MutableBinding);
             // binding names are identifiers, so a still-shaped global takes the hybrid side dictionary
