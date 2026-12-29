@@ -73,6 +73,9 @@ internal sealed class PageLoop : IDisposable
     private PageBudget.TurnScope _turn;
     private bool _inTurn;
 
+    // Whether the request that runs has the budget of a turn. A new page has no engine to open one on, so this is not _inTurn.
+    private bool _bracketed;
+
     /// <param name="name">What the loop's thread is called.</param>
     /// <param name="idle">The ceiling on a park with nothing due.</param>
     /// <param name="engineFactory">Builds the first engine, on the loop thread.</param>
@@ -425,7 +428,6 @@ internal sealed class PageLoop : IDisposable
         // turn the request opened has to be closed on the engine it was opened on. Building the replacement
         // then costs the outgoing turn nothing, which also means the first script of the new document meets
         // a full budget rather than one an engine construction already spent.
-        var bracketed = _inTurn;
         EndTurn();
 
         var replacement = factory();
@@ -436,7 +438,7 @@ internal sealed class PageLoop : IDisposable
 
         // The rest of the request — the parse, its inline scripts, DOMContentLoaded and load — is a turn of
         // the engine that will run it.
-        BeginTurn(bracketed);
+        BeginTurn(_bracketed);
 
         if (previous is not null)
         {
@@ -464,7 +466,22 @@ internal sealed class PageLoop : IDisposable
         _tasks = engine.Tasks;
         _budget = PageRuntime.Find(engine)?.Budget;
         _engine = engine;
-        _onInitialEngine?.Invoke(engine);
+
+        // The first document runs script too, that of an init script, and no request has opened its turn yet.
+        BeginTurn(bracketed: true);
+        try
+        {
+            _onInitialEngine?.Invoke(engine);
+        }
+        catch (Exception exception) when (PageBudget.IsBudgetFailure(exception))
+        {
+            // The caller asked for something else than this document, so its call goes on.
+            _onPumpError(exception);
+        }
+        finally
+        {
+            EndTurn();
+        }
         return engine;
     }
 
@@ -676,6 +693,7 @@ internal sealed class PageLoop : IDisposable
             _turns++;
         }
 
+        _bracketed = bracketed;
         BeginTurn(bracketed);
     }
 
@@ -709,6 +727,7 @@ internal sealed class PageLoop : IDisposable
     /// </remarks>
     private void EndLoopTurn(bool updateRendering = true)
     {
+        _bracketed = false;
         EndTurn();
 
         if (_engine is not { } engine)

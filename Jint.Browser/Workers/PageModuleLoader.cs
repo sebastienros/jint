@@ -34,8 +34,10 @@ namespace Jint.Browser.Workers;
 /// resolving it to a URL nobody asked for.
 /// </para>
 /// </remarks>
-internal sealed class PageModuleLoader : ModuleLoader
+internal sealed class PageModuleLoader : ModuleLoader, IModuleReferrerSource
 {
+    // The base URL of each module that was redirected, by its key.
+    private readonly Dictionary<string, string> _baseUrls = new(StringComparer.Ordinal);
     private readonly PageNetwork _network;
     private readonly PageNetworkRecorder _requests;
     private HttpClient _client;
@@ -109,6 +111,13 @@ internal sealed class PageModuleLoader : ModuleLoader
         return JsValue.Undefined;
     }
 
+    /// <summary>
+    /// https://html.spec.whatwg.org/multipage/webappapis.html#fetch-a-single-module-script: the base URL of a module is the URL of
+    /// its response.
+    /// </summary>
+    public string ReferrerOf(string? location)
+        => location is null ? _baseUrl.AbsoluteUri : _baseUrls.GetValueOrDefault(location, location);
+
     /// <inheritdoc />
     public override ResolvedSpecifier Resolve(string? referencingModuleLocation, ModuleRequest moduleRequest)
     {
@@ -120,8 +129,7 @@ internal sealed class PageModuleLoader : ModuleLoader
             return default!;
         }
 
-        var relativeTo = referencingModuleLocation ?? _baseUrl.AbsoluteUri;
-        var resolved = PageUrl.Parse(specifier, relativeTo);
+        var resolved = PageUrl.Parse(specifier, ReferrerOf(referencingModuleLocation));
 
         if (resolved is null || !PageUrl.IsNetworkScheme(resolved) || PageUrl.ToUri(resolved) is not { } uri)
         {
@@ -244,6 +252,11 @@ internal sealed class PageModuleLoader : ModuleLoader
                 exchange.Response.Content.Headers.ContentType?.MediaType ?? ""))
             {
                 throw new InvalidOperationException("'" + uri + "' did not return a JavaScript MIME type.");
+            }
+
+            if (cors && exchange.RequestUri != uri)
+            {
+                _baseUrls[uri.AbsoluteUri] = exchange.RequestUri.AbsoluteUri;
             }
 
             if (isMainScript)

@@ -119,5 +119,7 @@ public class EngineRetirementTests
     {
         public bool BeginTask(bool isTask) => true;
         public void EndTask() { }
+        public TimeSpan DrainAllowance => TimeSpan.MaxValue;
+        public void ChargeDrain(TimeSpan elapsed) { }
     }
 }

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net.Http;
 using Jint.HtmlParser;
 using Jint.Runtime;
@@ -38,6 +39,10 @@ internal sealed class PageModuleScriptLoader : AsyncModuleLoader, IAsyncModuleLo
     private readonly PageNetworkRecorder _requests;
     private readonly EmulationState _emulation;
     private readonly Dictionary<string, string> _inline = new(StringComparer.Ordinal);
+
+    // The base URL of each module whose key is another one: an inline module, and one that was redirected. The second is
+    // written on the thread that fetched it.
+    private readonly ConcurrentDictionary<string, string> _baseUrls = new(StringComparer.Ordinal);
     private readonly long _maxBytes;
     private readonly bool _shareParses;
 
@@ -162,7 +167,8 @@ internal sealed class PageModuleScriptLoader : AsyncModuleLoader, IAsyncModuleLo
     /// <summary>Registers an inline module's source and answers the specifier that names it.</summary>
     internal string AddInline(string source)
     {
-        var key = BaseUrl;
+        var baseUrl = BaseUrl;
+        var key = baseUrl;
         var url = UrlParser.Parse(key);
 
         if (url is not null)
@@ -177,6 +183,7 @@ internal sealed class PageModuleScriptLoader : AsyncModuleLoader, IAsyncModuleLo
 
         _inlineCount++;
         _inline[key] = source;
+        _baseUrls[key] = baseUrl;
         return key;
     }
 
@@ -184,7 +191,10 @@ internal sealed class PageModuleScriptLoader : AsyncModuleLoader, IAsyncModuleLo
     /// https://html.spec.whatwg.org/multipage/webappapis.html#resolve-a-module-specifier: the base URL of the script or module that
     /// asks, and without one the base URL of the document.
     /// </summary>
-    public string ReferrerOf(string? location) => UrlParser.Parse(location ?? "") is null ? BaseUrl : location!;
+    public string ReferrerOf(string? location)
+        => location is not null && _baseUrls.TryGetValue(location, out var baseUrl) ? baseUrl
+            : UrlParser.Parse(location ?? "") is null ? BaseUrl
+            : location!;
 
     /// <inheritdoc />
     public override ResolvedSpecifier Resolve(string? referencingModuleLocation, ModuleRequest moduleRequest)
@@ -276,6 +286,13 @@ internal sealed class PageModuleScriptLoader : AsyncModuleLoader, IAsyncModuleLo
             throw new InvalidOperationException(
                 "'" + fetched.Url + "' answered with a '" + (fetched.ContentType ?? "")
                 + "' content type, and a module script has to be served as JavaScript.");
+        }
+
+        // https://html.spec.whatwg.org/multipage/webappapis.html#fetch-a-single-module-script: the base URL of the module is the
+        // URL of its response.
+        if (!string.Equals(fetched.Url, url.Serialize(excludeFragment: true), StringComparison.Ordinal))
+        {
+            _baseUrls[resolved.Key] = fetched.Fragment is null ? fetched.Url : fetched.Url + "#" + fetched.Fragment;
         }
 
         return fetched.Text();
