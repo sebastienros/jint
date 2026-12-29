@@ -245,24 +245,33 @@ public class SupportedNamesTests
         HtmlSupportedNames.For(form, form).Should().BeNull();
     }
 
+    /// <summary>
+    /// The values of an element that is renamed again and again are let go, so that they do not pile up. Each time costs a walk
+    /// of the tree, and in a large tree that has to happen less often.
+    /// </summary>
     [Test]
-    public void ValuesOfRenamedControlsDoNotPileUp()
+    public void ValuesOfARenamedElementDoNotPileUp([Values] bool ofDocument, [Values(0, 8_000)] int others)
     {
         var document = Document.CreateHtml();
+        var main = document.CreateElement("main");
+        document.AppendChild(main);
+        for (var i = 0; i < others; i++) main.AppendChild(document.CreateElement("p"));
         var form = document.CreateElement("form");
-        document.AppendChild(form);
-        var input = document.CreateElement("input");
-        form.AppendChild(input);
-        var builds = 0;
+        main.AppendChild(form);
+        var renamed = document.CreateElement(ofDocument ? "img" : "input");
+        form.AppendChild(renamed);
+        var walks = 0;
         for (var i = 0; i < 10_000; i++)
         {
-            input.SetAttribute("name", "n" + i);
-            if (HtmlSupportedNames.For(form, document) is not null) continue;
-            HtmlSupportedNames.Build(form, document, null, default);
-            builds++;
+            renamed.SetAttribute("name", "n" + i);
+            if ((ofDocument ? HtmlSupportedNames.For(document) : HtmlSupportedNames.For(form, document)) is not null) continue;
+            if (ofDocument) HtmlSupportedNames.Build(document, null, default);
+            else HtmlSupportedNames.Build(form, document, null, default);
+            walks++;
         }
 
-        builds.Should().BeInRange(100, 200);
+        if (others == 0) walks.Should().BeInRange(100, 200);
+        else walks.Should().BeInRange(5, 1 + 10_000 * 8 / others, "after the first walk, a name pays for at most eight elements");
     }
 
     [Test]
