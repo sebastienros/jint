@@ -98,7 +98,7 @@ internal abstract class AsyncIteratorHelper : ObjectInstance
         }
 
         Exhausted = true;
-        Iterated.AsyncIteratorClose(completion, value, promiseCapability);
+        Iterated.AsyncIteratorClose(Realm, completion, value, promiseCapability);
     }
 
     protected abstract void ExecuteStep(PromiseCapability promiseCapability);
@@ -140,7 +140,7 @@ internal abstract class AsyncIteratorHelper : ObjectInstance
         }
         catch (Exception ex) when (ThrowCompletion.Is(ex))
         {
-            RejectSourceStep(promiseCapability, ThrowCompletion.ValueOf(ex, CreationRealm));
+            RejectSourceStep(promiseCapability, ThrowCompletion.ValueOf(ex, Realm));
             result = null;
             return false;
         }
@@ -168,7 +168,7 @@ internal abstract class AsyncIteratorHelper : ObjectInstance
         }
         catch (Exception ex) when (ThrowCompletion.Is(ex))
         {
-            RejectSourceStep(promiseCapability, ThrowCompletion.ValueOf(ex, CreationRealm));
+            RejectSourceStep(promiseCapability, ThrowCompletion.ValueOf(ex, Realm));
             value = Undefined;
             return false;
         }
@@ -296,7 +296,7 @@ internal sealed class AsyncMapIterator : AsyncIteratorHelper
                 }
                 catch (Exception ex) when (ThrowCompletion.Is(ex))
                 {
-                    self.RejectWithError(promiseCapability, ThrowCompletion.ValueOf(ex, self.CreationRealm));
+                    self.RejectWithError(promiseCapability, ThrowCompletion.ValueOf(ex, self.Realm));
                     return Undefined;
                 }
 
@@ -320,7 +320,7 @@ internal sealed class AsyncMapIterator : AsyncIteratorHelper
             }
             catch (Exception ex) when (ThrowCompletion.Is(ex))
             {
-                self.RejectWithError(promiseCapability, ThrowCompletion.ValueOf(ex, self.CreationRealm));
+                self.RejectWithError(promiseCapability, ThrowCompletion.ValueOf(ex, self.Realm));
                 return Undefined;
             }
         }, 1, PropertyFlag.Configurable);
@@ -376,7 +376,7 @@ internal sealed class AsyncFilterIterator : AsyncIteratorHelper
                 }
                 catch (Exception ex) when (ThrowCompletion.Is(ex))
                 {
-                    self.RejectWithError(promiseCapability, ThrowCompletion.ValueOf(ex, self.CreationRealm));
+                    self.RejectWithError(promiseCapability, ThrowCompletion.ValueOf(ex, self.Realm));
                     return Undefined;
                 }
 
@@ -408,7 +408,7 @@ internal sealed class AsyncFilterIterator : AsyncIteratorHelper
             }
             catch (Exception ex) when (ThrowCompletion.Is(ex))
             {
-                self.RejectWithError(promiseCapability, ThrowCompletion.ValueOf(ex, self.CreationRealm));
+                self.RejectWithError(promiseCapability, ThrowCompletion.ValueOf(ex, self.Realm));
                 return Undefined;
             }
         }, 1, PropertyFlag.Configurable);
@@ -574,15 +574,15 @@ internal sealed class AsyncFlatMapIterator : AsyncIteratorHelper
         _innerIterator = null;
         Exhausted = true;
         var self = this;
-        inner.AsyncIteratorClose(CompletionType.Return, innerError =>
+        inner.AsyncIteratorClose(Realm, CompletionType.Return, innerError =>
         {
             if (innerError is null)
             {
-                self.Iterated.AsyncIteratorClose(CompletionType.Return, doneResult, promiseCapability);
+                self.Iterated.AsyncIteratorClose(self.Realm, CompletionType.Return, doneResult, promiseCapability);
             }
             else
             {
-                self.Iterated.AsyncIteratorClose(CompletionType.Throw, innerError, promiseCapability);
+                self.Iterated.AsyncIteratorClose(self.Realm, CompletionType.Throw, innerError, promiseCapability);
             }
         }, promiseCapability);
 
@@ -655,7 +655,7 @@ internal sealed class AsyncFlatMapIterator : AsyncIteratorHelper
                 catch (Exception ex) when (ThrowCompletion.Is(ex))
                 {
                     self._innerIterator = null;
-                    self.RejectWithError(promiseCapability, ThrowCompletion.ValueOf(ex, self.CreationRealm));
+                    self.RejectWithError(promiseCapability, ThrowCompletion.ValueOf(ex, self.Realm));
                     return Undefined;
                 }
             }, 1, PropertyFlag.Configurable);
@@ -700,7 +700,7 @@ internal sealed class AsyncFlatMapIterator : AsyncIteratorHelper
                 }
                 catch (Exception ex) when (ThrowCompletion.Is(ex))
                 {
-                    outerSelf.RejectWithError(promiseCapability, ThrowCompletion.ValueOf(ex, outerSelf.CreationRealm));
+                    outerSelf.RejectWithError(promiseCapability, ThrowCompletion.ValueOf(ex, outerSelf.Realm));
                     return Undefined;
                 }
 
@@ -724,7 +724,7 @@ internal sealed class AsyncFlatMapIterator : AsyncIteratorHelper
                     }
                     catch (Exception ex) when (ThrowCompletion.Is(ex))
                     {
-                        outerSelf.RejectWithError(promiseCapability, ThrowCompletion.ValueOf(ex, outerSelf.CreationRealm));
+                        outerSelf.RejectWithError(promiseCapability, ThrowCompletion.ValueOf(ex, outerSelf.Realm));
                         return Undefined;
                     }
                 }, 1, PropertyFlag.Configurable);
@@ -740,7 +740,7 @@ internal sealed class AsyncFlatMapIterator : AsyncIteratorHelper
             }
             catch (Exception ex) when (ThrowCompletion.Is(ex))
             {
-                outerSelf.RejectWithError(promiseCapability, ThrowCompletion.ValueOf(ex, outerSelf.CreationRealm));
+                outerSelf.RejectWithError(promiseCapability, ThrowCompletion.ValueOf(ex, outerSelf.Realm));
                 return Undefined;
             }
         }, 1, PropertyFlag.Configurable);

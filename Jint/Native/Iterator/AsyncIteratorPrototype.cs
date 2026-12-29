@@ -212,7 +212,7 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
 
         var onRejected = ClrFunction.CreateBuiltIn(_engine, "", (_, innerArgs) =>
         {
-            iterated.AsyncIteratorClose(CompletionType.Throw, innerArgs.At(0), promiseCapability);
+            iterated.AsyncIteratorClose(_realm, CompletionType.Throw, innerArgs.At(0), promiseCapability);
             return Undefined;
         }, 1, PropertyFlag.Configurable);
 
@@ -374,7 +374,7 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
                 catch (Exception ex) when (ThrowCompletion.Is(ex))
                 {
                     // IfAbruptCloseAsyncIterator(result, iterated).
-                    iterated.AsyncIteratorClose(CompletionType.Throw, ThrowCompletion.ValueOf(ex, _realm), cap);
+                    iterated.AsyncIteratorClose(_realm, CompletionType.Throw, ThrowCompletion.ValueOf(ex, _realm), cap);
                     return;
                 }
 
@@ -439,7 +439,7 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void StopCollectionPastMaxArraySize(IteratorInstance.ObjectIterator iterated, int count)
     {
-        iterated.AsyncIteratorClose(CompletionType.Throw, static _ => { }, waiter: null);
+        iterated.AsyncIteratorClose(_realm, CompletionType.Throw, static _ => { }, waiter: null);
         ArrayInstance.ThrowMaximumArraySizeReachedException(_engine, (ulong) count + 1);
     }
 
@@ -475,7 +475,7 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
             shouldStop: (resolved, value, cap) =>
             {
                 if (!TypeConverter.ToBoolean(resolved)) return false;
-                iterated.AsyncIteratorClose(CompletionType.Normal, JsBoolean.True, cap);
+                iterated.AsyncIteratorClose(_realm, CompletionType.Normal, JsBoolean.True, cap);
                 return true;
             });
 
@@ -500,7 +500,7 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
             shouldStop: (resolved, value, cap) =>
             {
                 if (TypeConverter.ToBoolean(resolved)) return false;
-                iterated.AsyncIteratorClose(CompletionType.Normal, JsBoolean.False, cap);
+                iterated.AsyncIteratorClose(_realm, CompletionType.Normal, JsBoolean.False, cap);
                 return true;
             });
 
@@ -525,7 +525,7 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
             shouldStop: (resolved, value, cap) =>
             {
                 if (!TypeConverter.ToBoolean(resolved)) return false;
-                iterated.AsyncIteratorClose(CompletionType.Normal, value, cap);
+                iterated.AsyncIteratorClose(_realm, CompletionType.Normal, value, cap);
                 return true;
             });
 
@@ -557,7 +557,7 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
                 catch (Exception ex) when (ThrowCompletion.Is(ex))
                 {
                     // IfAbruptCloseAsyncIterator(result, iterated).
-                    iterated.AsyncIteratorClose(CompletionType.Throw, ThrowCompletion.ValueOf(ex, _realm), cap);
+                    iterated.AsyncIteratorClose(_realm, CompletionType.Throw, ThrowCompletion.ValueOf(ex, _realm), cap);
                     return;
                 }
 

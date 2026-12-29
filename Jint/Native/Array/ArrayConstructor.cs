@@ -366,7 +366,7 @@ public sealed partial class ArrayConstructor : Constructor
                 catch (Exception e) when (ThrowCompletion.Is(e))
                 {
                     // Step 8.d.xii: IfAbruptCloseAsyncIterator(defineStatus, iteratorRecord).
-                    iterator.AsyncIteratorClose(CompletionType.Throw, ThrowCompletion.ValueOf(e, _realm), promiseCapability);
+                    iterator.AsyncIteratorClose(_realm, CompletionType.Throw, ThrowCompletion.ValueOf(e, _realm), promiseCapability);
                     return;
                 }
 
@@ -383,7 +383,7 @@ public sealed partial class ArrayConstructor : Constructor
             }
             catch (Exception e) when (ThrowCompletion.Is(e))
             {
-                iterator.AsyncIteratorClose(CompletionType.Throw, ThrowCompletion.ValueOf(e, _realm), promiseCapability);
+                iterator.AsyncIteratorClose(_realm, CompletionType.Throw, ThrowCompletion.ValueOf(e, _realm), promiseCapability);
                 return;
             }
 
@@ -399,19 +399,19 @@ public sealed partial class ArrayConstructor : Constructor
                 }
                 catch (Exception e) when (ThrowCompletion.Is(e))
                 {
-                    iterator.AsyncIteratorClose(CompletionType.Throw, ThrowCompletion.ValueOf(e, _realm), promiseCapability);
+                    iterator.AsyncIteratorClose(_realm, CompletionType.Throw, ThrowCompletion.ValueOf(e, _realm), promiseCapability);
                     return;
                 }
 
                 FromAsyncIteratorLoop(iterator, target, callable, thisArg, promiseCapability, k + 1);
             },
-            reason => iterator.AsyncIteratorClose(CompletionType.Throw, reason, promiseCapability),
+            reason => iterator.AsyncIteratorClose(_realm, CompletionType.Throw, reason, promiseCapability),
             promiseCapability);
         }
         catch (Exception e) when (ThrowCompletion.Is(e))
         {
             // The Await's PromiseResolve reading a promise's constructor threw: an abrupt mappedValue, step 8.d.ix.4.
-            iterator.AsyncIteratorClose(CompletionType.Throw, ThrowCompletion.ValueOf(e, _realm), promiseCapability);
+            iterator.AsyncIteratorClose(_realm, CompletionType.Throw, ThrowCompletion.ValueOf(e, _realm), promiseCapability);
         }
     }
 

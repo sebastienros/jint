@@ -226,7 +226,9 @@ public class BuiltInRealmTests
     [TestCase("proto(g.ArrayBuffer.prototype.transferToImmutable.call(new ArrayBuffer(8)))", "g.ArrayBuffer.prototype")]
     [TestCase("proto(g.ArrayBuffer.prototype.sliceToImmutable.call(new ArrayBuffer(8)))", "g.ArrayBuffer.prototype")]
     [TestCase("proto(g.Iterator.prototype.chunks.call([1].values(), 1).next().value)", "g.Array.prototype")]
+    [TestCase("proto(g.Iterator.prototype.chunks.call([1].values(), 2).next().value)", "g.Array.prototype")]
     [TestCase("proto(g.Iterator.prototype.windows.call([1].values(), 1).next().value)", "g.Array.prototype")]
+    [TestCase("proto(g.Iterator.prototype.windows.call([1].values(), 2, 'allow-partial').next().value)", "g.Array.prototype")]
     [TestCase("proto(g.Iterator.zip([[1], [2]]).next().value)", "g.Array.prototype")]
     [TestCase("proto(proto(g.Iterator.concat([1])))", "g.Iterator.prototype")]
     [TestCase("proto(g.AsyncIterator.prototype.toArray.call((async function* () { })()))", "g.Promise.prototype")]
@@ -241,6 +243,66 @@ public class BuiltInRealmTests
     [TestCase("g.AsyncIterator.prototype.constructor", "g.AsyncIterator")]
     public void WhatABuiltInOfAProposalCreatesBelongsToItsRealm(string actual, string expected)
         => WhatABuiltInCreatesBelongsToItsRealm(actual, expected);
+
+    // the checks of the arguments
+    [TestCase("g.Iterator.prototype.map.call([1].values(), 1)")]
+    [TestCase("g.Iterator.prototype.take.call([1].values(), NaN)", "RangeError")]
+    [TestCase("g.Iterator.prototype.drop.call([1].values(), -1)", "RangeError")]
+    [TestCase("g.AsyncIterator.prototype.map.call({ next() { } }, 1)")]
+    [TestCase("g.AsyncIterator.prototype.take.call({ next() { } }, NaN)", "RangeError")]
+
+    // the step of a helper
+    [TestCase("g.Iterator.prototype.flatMap.call([1].values(), x => x).next()")]
+    [TestCase("g.Iterator.prototype.flatMap.call([1].values(), x => ({ [Symbol.iterator]() { return 1; } })).next()")]
+    [TestCase("g.Iterator.concat({ [Symbol.iterator]() { return 1; } }).next()")]
+    [TestCase("g.Iterator.zip([[], [1]], { mode: 'strict' }).next()")]
+    [TestCase("g.Iterator.zip([[1], []], { mode: 'strict' }).next()")]
+
+    // a call of a helper that is running
+    [TestCase("const h = g.Iterator.prototype.map.call([1].values(), () => h.next()); h.next()")]
+    [TestCase("const h = g.Iterator.prototype.map.call([1].values(), () => h.return()); h.next()")]
+    [TestCase("const h = g.Iterator.concat({ [Symbol.iterator]() { return { next() { h.next(); } }; } }); h.next()")]
+    [TestCase("const h = g.Iterator.concat({ [Symbol.iterator]() { return { next() { h.return(); } }; } }); h.next()")]
+    [TestCase("const h = g.Iterator.zip([{ next() { h.next(); } }]); h.next()")]
+    [TestCase("const h = g.Iterator.zip([{ next() { h.return(); } }]); h.next()")]
+    public void AnIteratorHelperThrowsTheErrorOfItsRealm(string script, string error = "TypeError")
+    {
+        CreateEngine().Evaluate($"check({Quote($"thrownBy(() => {{ {script}; }})")}, 'g.{error}')")
+            .AsString().Should().Be("true,true,true,true");
+    }
+
+    /// <summary>
+    /// An asynchronous helper rejects in a job, long after the method was called.
+    /// </summary>
+    // a return() that answers no object
+    [TestCase("other.AsyncIterator.prototype.some.call(source, () => true)")]
+    [TestCase("other.AsyncIterator.prototype.every.call(source, () => false)")]
+    [TestCase("other.AsyncIterator.prototype.find.call(source, () => true)")]
+    [TestCase("other.AsyncIterator.prototype.take.call(source, 0).next()")]
+    [TestCase("other.AsyncIterator.prototype.map.call(source, x => x).return()")]
+    [TestCase("(async () => { const h = other.AsyncIterator.prototype.flatMap.call(source, () => source); await h.next(); await h.return(); })()")]
+
+    // an error that is raised where no realm is known, and that the helper makes
+    [TestCase("other.AsyncIterator.prototype.map.call({ next: noRealm }, x => x).next()")]
+    [TestCase("other.AsyncIterator.prototype.map.call(source, noRealm).next()")]
+    [TestCase("other.AsyncIterator.prototype.filter.call(source, noRealm).next()")]
+    [TestCase("other.AsyncIterator.prototype.flatMap.call(source, noRealm).next()")]
+    [TestCase("other.AsyncIterator.prototype.flatMap.call(source, () => ({ next: noRealm })).next()")]
+    [TestCase("other.AsyncIterator.prototype.map.call({ next: () => Object.defineProperty({}, 'done', { get: noRealm }) }, x => x).next()")]
+    [TestCase("other.AsyncIterator.prototype.map.call({ next: () => Object.defineProperty({}, 'value', { get: noRealm }) }, x => x).next()")]
+    public void AnAsyncIteratorHelperRejectsWithTheErrorOfItsRealm(string promise)
+    {
+        var engine = CreateEngine();
+        engine.Execute($$"""
+            let outcome = 'pending';
+            const source = { next() { return { done: false, value: 1 }; }, return() { return 1; } };
+            const noRealm = other.Math.abs.bind(null, Symbol());
+            {{promise}}.then(
+                () => { outcome = 'fulfilled'; },
+                e => { outcome = e.constructor.name + (e.constructor === other.TypeError ? ' of the other realm' : ' of this realm'); });
+            """);
+        engine.Evaluate("outcome").AsString().Should().Be("TypeError of the other realm");
+    }
 
     /// <summary>
     /// The settled objects of <c>Promise.allSettled</c> are made in a job, which runs in the realm of its handler.

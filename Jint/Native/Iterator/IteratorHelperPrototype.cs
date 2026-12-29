@@ -45,17 +45,17 @@ internal sealed partial class IteratorHelperPrototype : Prototype
         // 1. Return ? GeneratorResume(this value, undefined, "Iterator Helper").
         if (thisObject is IteratorHelper helper)
         {
-            return helper.Next();
+            return helper.Next(_realm);
         }
 
         if (thisObject is ConcatIterator concatIterator)
         {
-            return concatIterator.Next();
+            return concatIterator.Next(_realm);
         }
 
         if (thisObject is ZipIterator zipIterator)
         {
-            return zipIterator.Next();
+            return zipIterator.Next(_realm);
         }
 
         Throw.TypeError(_realm, "Method Iterator Helper.prototype.next called on incompatible receiver");
@@ -75,17 +75,17 @@ internal sealed partial class IteratorHelperPrototype : Prototype
         // 2. Perform ? RequireInternalSlot(O, [[UnderlyingIterator]]).
         if (thisObject is IteratorHelper helper)
         {
-            return helper.Return();
+            return helper.Return(_realm);
         }
 
         if (thisObject is ConcatIterator concatIterator)
         {
-            return concatIterator.Return();
+            return concatIterator.Return(_realm);
         }
 
         if (thisObject is ZipIterator zipIterator)
         {
-            return zipIterator.Return();
+            return zipIterator.Return(_realm);
         }
 
         Throw.TypeError(_realm, "Method Iterator Helper.prototype.return called on incompatible receiver");

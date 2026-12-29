@@ -21,7 +21,10 @@ internal abstract class IteratorHelper : ObjectInstance
     protected GeneratorState State;
     protected int Counter;
 
-    /// <summary>The realm of the method that made this helper, which the arrays it yields belong to.</summary>
+    /// <summary>
+    /// The realm of the method that made this helper, in which its steps run: the arrays it yields and the errors of a step
+    /// belong to it.
+    /// </summary>
     protected readonly Realm Realm;
 
     protected IteratorHelper(Engine engine, Realm realm, IteratorInstance.ObjectIterator iterated) : base(engine)
@@ -36,12 +39,12 @@ internal abstract class IteratorHelper : ObjectInstance
     /// <summary>
     /// Called by IteratorHelperPrototype.next() to get the next value.
     /// </summary>
-    public ObjectInstance Next()
+    public ObjectInstance Next(Realm realm)
     {
         // Check for re-entrant calls
         if (State == GeneratorState.Executing)
         {
-            Throw.TypeError(_engine.Realm, "Generator is already executing");
+            Throw.TypeError(realm, "Generator is already executing");
             return null!;
         }
 
@@ -115,11 +118,11 @@ internal abstract class IteratorHelper : ObjectInstance
     /// helper is executing during that close, so the same re-entrant call is a TypeError.</item>
     /// </list>
     /// </remarks>
-    public ObjectInstance Return()
+    public ObjectInstance Return(Realm realm)
     {
         if (State == GeneratorState.Executing)
         {
-            Throw.TypeError(_engine.Realm, "Generator is already executing");
+            Throw.TypeError(realm, "Generator is already executing");
         }
 
         if (State == GeneratorState.SuspendedStart)
@@ -482,7 +485,7 @@ internal sealed class FlatMapIterator : IteratorHelper
             // Get iterator from mapped value (GetIteratorFlattenable)
             if (mapped is not ObjectInstance mappedObj)
             {
-                Throw.TypeError(_engine.Realm, "flatMap mapper must return an iterable or iterator");
+                Throw.TypeError(Realm, "flatMap mapper must return an iterable or iterator");
                 return StepResult.DoneResult;
             }
 
@@ -498,7 +501,7 @@ internal sealed class FlatMapIterator : IteratorHelper
                 var iterResult = method.Call(mappedObj);
                 if (iterResult is not ObjectInstance iterObj)
                 {
-                    Throw.TypeError(_engine.Realm, "Iterator result is not an object");
+                    Throw.TypeError(Realm, "Iterator result is not an object");
                     return StepResult.DoneResult;
                 }
                 innerIteratorObj = iterObj;
@@ -516,6 +519,7 @@ internal sealed class FlatMapIterator : IteratorHelper
 /// </summary>
 internal sealed class ConcatIterator : ObjectInstance
 {
+    private readonly Realm _realm;
     private readonly List<IterableRecord> _iterables;
     private int _currentIndex;
     private IteratorInstance.ObjectIterator? _currentIterator;
@@ -538,6 +542,7 @@ internal sealed class ConcatIterator : ObjectInstance
 
     public ConcatIterator(Engine engine, Realm realm, List<IterableRecord> iterables) : base(engine)
     {
+        _realm = realm;
         _iterables = iterables;
         _currentIndex = 0;
         _currentIterator = null;
@@ -548,12 +553,12 @@ internal sealed class ConcatIterator : ObjectInstance
     /// <summary>
     /// Called by IteratorHelperPrototype.next() to get the next value.
     /// </summary>
-    public ObjectInstance Next()
+    public ObjectInstance Next(Realm realm)
     {
         // Check for re-entrant calls
         if (_state == GeneratorState.Executing)
         {
-            Throw.TypeError(_engine.Realm, "Generator is already executing");
+            Throw.TypeError(realm, "Generator is already executing");
             return null!;
         }
 
@@ -603,7 +608,7 @@ internal sealed class ConcatIterator : ObjectInstance
 
                 if (iterResult is not ObjectInstance iterObj)
                 {
-                    Throw.TypeError(_engine.Realm, "Iterator is not an object");
+                    Throw.TypeError(_realm, "Iterator is not an object");
                     return null!;
                 }
 
@@ -634,12 +639,12 @@ internal sealed class ConcatIterator : ObjectInstance
     /// <summary>
     /// Called by IteratorHelperPrototype.return() to close the helper.
     /// </summary>
-    public ObjectInstance Return()
+    public ObjectInstance Return(Realm realm)
     {
         // Check for re-entrant calls
         if (_state == GeneratorState.Executing)
         {
-            Throw.TypeError(_engine.Realm, "Generator is already executing");
+            Throw.TypeError(realm, "Generator is already executing");
             return null!;
         }
 
@@ -669,6 +674,8 @@ internal sealed class ConcatIterator : ObjectInstance
 /// </summary>
 internal sealed class ZipIterator : ObjectInstance
 {
+    private readonly Realm _realm;
+
     /// <summary>
     /// The members, each replaced by <see langword="null"/> once it leaves the specification's openIters: it is done,
     /// its step threw, or it is being closed.
@@ -691,6 +698,7 @@ internal sealed class ZipIterator : ObjectInstance
         JsValue[]? paddingValues,
         Func<JsValue[], JsValue> finishResults) : base(engine)
     {
+        _realm = realm;
         _iters = iters.ToArray();
         _mode = mode;
         _paddingIterator = paddingIterator;
@@ -701,12 +709,12 @@ internal sealed class ZipIterator : ObjectInstance
         _prototype = realm.Intrinsics.IteratorHelperPrototype;
     }
 
-    public ObjectInstance Next()
+    public ObjectInstance Next(Realm realm)
     {
         // Check for re-entrant calls
         if (_state == GeneratorState.Executing)
         {
-            Throw.TypeError(_engine.Realm, "Generator is already executing");
+            Throw.TypeError(realm, "Generator is already executing");
             return null!;
         }
 
@@ -769,12 +777,12 @@ internal sealed class ZipIterator : ObjectInstance
         }
     }
 
-    public ObjectInstance Return()
+    public ObjectInstance Return(Realm realm)
     {
         // Check for re-entrant calls
         if (_state == GeneratorState.Executing)
         {
-            Throw.TypeError(_engine.Realm, "Generator is already executing");
+            Throw.TypeError(realm, "Generator is already executing");
             return null!;
         }
 
@@ -879,7 +887,7 @@ internal sealed class ZipIterator : ObjectInstance
                                 // Not done - iterators have different lengths
                                 CloseAllIterators(CompletionType.Throw);
                                 _exhausted = true;
-                                Throw.TypeError(_engine.Realm, "Iterators have different lengths");
+                                Throw.TypeError(_realm, "Iterators have different lengths");
                                 return IteratorHelper.StepResult.DoneResult;
                             }
                         }
@@ -893,7 +901,7 @@ internal sealed class ZipIterator : ObjectInstance
                         // first iterator wasn't done (or we'd have returned), so lengths differ
                         CloseAllIterators(CompletionType.Throw);
                         _exhausted = true;
-                        Throw.TypeError(_engine.Realm, "Iterators have different lengths");
+                        Throw.TypeError(_realm, "Iterators have different lengths");
                         return IteratorHelper.StepResult.DoneResult;
                     }
                 }
@@ -918,7 +926,7 @@ internal sealed class ZipIterator : ObjectInstance
             {
                 CloseAllIterators(CompletionType.Throw);
                 _exhausted = true;
-                Throw.TypeError(_engine.Realm, "Iterators have different lengths");
+                Throw.TypeError(_realm, "Iterators have different lengths");
                 return IteratorHelper.StepResult.DoneResult;
             }
         }
