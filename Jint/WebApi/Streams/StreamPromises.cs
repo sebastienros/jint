@@ -179,7 +179,8 @@ internal static class StreamPromises
     /// <summary>
     /// "Let promise be the result of performing <paramref name="algorithm"/>", for an algorithm that can call script, and
     /// <paramref name="reaction"/> to that promise. An algorithm that an <see cref="Interruption"/> ends answers none. It
-    /// counts as one whose promise is rejected.
+    /// counts as one whose promise is rejected. So does one that the stack has no room for: the source of a stream can be
+    /// another stream, as deep as script likes, and a throw from here would leave each of them waiting.
     /// </summary>
     /// <param name="engine">The engine.</param>
     /// <param name="realm">The realm of the error.</param>
@@ -200,13 +201,16 @@ internal static class StreamPromises
         var promise = Perform(
             engine,
             realm,
-            (engine, state, algorithm, reaction),
-            static x => x.algorithm(x.state),
+            (engine, realm, state, algorithm, reaction),
+            static x => x.engine._stackGuard.HasGraphRecursionHeadroom() ? x.algorithm(x.state) : TooDeep(x.engine, x.realm),
             static (x, error) => x.reaction.Invoke(x.engine, error, ReactionType.Reject),
             reaction);
 
         PromiseOperations.PerformPromiseThen(engine, promise, reaction, registration);
     }
+
+    private static JsPromise TooDeep(Engine engine, Realm realm)
+        => RejectedWith(engine, realm, realm.Intrinsics.RangeError.Construct("Maximum call stack size exceeded"), handled: true);
 
     /// <summary>
     /// Performs steps that can call script and answer no promise, although something follows on them. A throw completion is
