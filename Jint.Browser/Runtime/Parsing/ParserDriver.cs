@@ -1,4 +1,5 @@
 using System.Net.Http;
+using System.Runtime.ExceptionServices;
 using Acornima;
 using Jint.Browser.Dom;
 using Jint.HtmlParser;
@@ -39,6 +40,9 @@ internal sealed partial class ParserDriver : IDisposable
     private bool _tokenizing;
     private int _pendingResourceEvents;
     private TaskCompletionSource? _resourceEventsCompleted;
+    private int _queuedLoadWork;
+    private int _loadWorkCycle;
+    private ExceptionDispatchInfo? _loadFailure;
     private Queue<(Element Element, string Type, bool AfterParse, Func<bool>? IsCurrent)>? _deferredResourceEvents;
     private readonly HashSet<ModuleWait> _pendingModuleWaits = new();
 
@@ -326,7 +330,7 @@ internal sealed partial class ParserDriver : IDisposable
         BeginResourceDelay();
 
         // The processor assigns link.Sheet after the styling service returns, before the next hand-off.
-        _runtime.Engine.Tasks.Post(() => DeliverResourceEvent(element, type, afterParse, isCurrent));
+        PostLoadWork(() => DeliverResourceEvent(element, type, afterParse, isCurrent));
     }
 
     private void BeginResourceDelay()
@@ -339,6 +343,24 @@ internal sealed partial class ParserDriver : IDisposable
     {
         if (--_pendingResourceEvents == 0) _resourceEventsCompleted!.TrySetResult();
     }
+
+    /// <summary>
+    /// Queues a task that the load waits for. Call it on the page loop. The memory limit drops such a task, and
+    /// <see cref="LoadWorkIsLost"/> says so to whoever waits.
+    /// </summary>
+    private void PostLoadWork(Action work)
+    {
+        var cycle = _runtime.Engine.EventLoopGeneration;
+        _runtime.Engine.Tasks.Post(() =>
+        {
+            _queuedLoadWork--;
+            work();
+        });
+        // One that is lost is never counted down, so the cycle stays the one that ended.
+        if (_queuedLoadWork++ == 0) _loadWorkCycle = cycle;
+    }
+
+    private bool LoadWorkIsLost => _queuedLoadWork > 0 && _runtime.Engine.HasCycleEnded(_loadWorkCycle);
 
     private void DeliverResourceEvent(Element element, string type, bool afterParse, Func<bool>? isCurrent)
     {
@@ -400,7 +422,7 @@ internal sealed partial class ParserDriver : IDisposable
                 continue;
             }
 
-            _runtime.Engine.Tasks.Post(() => DeliverResourceEvent(entry.Element, entry.Type, entry.AfterParse, entry.IsCurrent));
+            PostLoadWork(() => DeliverResourceEvent(entry.Element, entry.Type, entry.AfterParse, entry.IsCurrent));
         }
     }
 
@@ -985,7 +1007,7 @@ internal sealed partial class ParserDriver : IDisposable
 
         // https://html.spec.whatwg.org/multipage/parsing.html#the-end step 2. Browser owns readiness and
         // its events; native tree construction does not advance the page lifecycle.
-        // A limit in a listener ends that event, here and in CompleteLoad, and the load goes on (InTurn).
+        // A time limit in a listener ends that event, here and in CompleteLoad, and the load goes on (InTurn).
         InTurn(() => SetReadyState("interactive", recordTiming));
         _endConstruction?.Invoke();
 
@@ -1029,12 +1051,18 @@ internal sealed partial class ParserDriver : IDisposable
             return;
         }
 
-        while (_pendingResourceEvents > 0 && !_cancellationToken.IsCancellationRequested)
+        // The memory limit ends the wait: in a listener of a frame, or because it dropped a task that the wait is for.
+        while (_pendingResourceEvents > 0 && !HasFailed() && !_cancellationToken.IsCancellationRequested)
         {
-            _pump.PumpUntil(_resourceEventsCompleted!.Task);
+            _pump.PumpUntil(() => _pendingResourceEvents == 0 || HasFailed(), TimeSpan.MaxValue);
         }
 
+        _loadFailure?.Throw();
+        if (_pendingResourceEvents > 0 && LoadWorkIsLost) _runtime.Engine.EventLoop.ThrowIfCycleEnded(_loadWorkCycle);
+
         CompleteLoad(onPhase, recordTiming);
+
+        bool HasFailed() => _loadFailure is not null || LoadWorkIsLost;
     }
 
     /// <summary>
@@ -1124,7 +1152,7 @@ internal sealed partial class ParserDriver : IDisposable
         return completed;
     }
 
-    // Each event has a turn of its own, as a script has. A limit in a listener ends that event, and the load goes on.
+    // Each event has a turn of its own, as a script has. A time limit in a listener ends that event, and the load goes on (InTurn).
     private void FinishFrame(Element frame)
     {
         if (!ShadowTree.IsConnected(frame, _cancellationToken) || DomBrowsingContext.OfFrame(frame)?.Active is not { } document ||

@@ -39,9 +39,10 @@ public sealed class FirstCallBudgetTests
             _ => InitScriptAsync(),
         }).WaitAsync(Ceiling));
 
-        if (call is "navigate" or "content" or "init script")
+        if (call == "init script" || limit == "time" && call is "navigate" or "content")
         {
-            // The limit ends the listener of load and not the load, here and in the first about:blank, where the init script ran.
+            // The time limit ends the listener of load and not the load. The init script ran in the first about:blank, which is
+            // not what the call is about.
             failure.Should().BeNull();
             page.Errors.Should().ContainSingle().Which.Kind.Should().Be(PageErrorKind.BudgetExceeded);
         }

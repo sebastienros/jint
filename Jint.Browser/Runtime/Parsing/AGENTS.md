@@ -50,8 +50,11 @@ and navigation are in [Runtime](../AGENTS.md).
   until it has started or failed. They are not among the modules that run at the end of the parse.
 - The end of a load, in this order: `interactive`, deferred scripts, upgrades, modules, `DOMContentLoaded`, frames and
   resource events, `complete`, `load`, `pageshow`.
-- Each event at the end of a load has a turn of its own, for the page (`FinishLoad`) and for a frame (`FinishFrame`). A limit
-  in a listener ends that event only, and `Page.Errors` names it.
+- Each event at the end of a load has a turn of its own, for the page (`FinishLoad`) and for a frame (`FinishFrame`). A time
+  limit in a listener ends that event only, and `Page.Errors` names it. The memory limit fails the load, because it ends the
+  evaluation cycle and drops the queued tasks (`InTurn`).
+- Queue a task that holds back `load` with `PostLoadWork`. Otherwise the load waits for ever once the memory limit has
+  dropped it.
 - A custom element from the parser is upgraded after its insertion, when the session yields `CustomElementReactions`. It is
   not constructed before its attributes exist.
 

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using Jint.Browser.Dom;
 using Jint.Browser.Styling;
 using Jint.HtmlParser;
@@ -425,10 +426,12 @@ internal sealed partial class ParserDriver
                 return;
             }
             // Its own first: what is inside a frame belongs to the parse of that frame, and the frames behind it come after both.
+            ExceptionDispatchInfo? failure = null;
             foreach (var load in _arrivedFrames)
             {
-                if (started.Contains(load)) CommitInTurn(load);
+                if (started.Contains(load)) CommitInTurn(load, ref failure);
             }
+            failure?.Throw();
             if (HaveTheirTurn()) return;
             _runtime.Engine.Constraints.Check();
             using (_runtime.Budget.BeginTurn()) _pump.PumpUntil(HaveTheirTurn, TimeSpan.MaxValue);
@@ -440,9 +443,9 @@ internal sealed partial class ParserDriver
             throw;
         }
 
-        // A navigation from a script ends the load at once, and takes its place in a task.
-        bool HaveTheirTurn() => started.TrueForAll(static load => (load.Committed || load.Ended) &&
-            !(load.Replaced && load.Source.LocationNavigation is not null));
+        // A navigation from a script ends the load at once, and takes its place in a task, unless that task is lost.
+        bool HaveTheirTurn() => started.TrueForAll(load => (load.Committed || load.Ended) &&
+            !(load.Replaced && load.Source.LocationNavigation is not null && !LoadWorkIsLost));
     }
 
     /// <summary>
@@ -451,24 +454,44 @@ internal sealed partial class ParserDriver
     /// </summary>
     private void CommitArrivedFrames()
     {
-        while (!_disposed && !_runtime.Engine.IsEvaluationInProgress && _arrivedFrames.TryDequeue(out var load)) CommitInTurn(load);
+        ExceptionDispatchInfo? failure = null;
+        while (!_disposed && !_runtime.Engine.IsEvaluationInProgress && _arrivedFrames.TryDequeue(out var load)) CommitInTurn(load, ref failure);
+        failure?.Throw();
     }
 
-    private void CommitInTurn(FrameLoad load)
+    // A failure waits for the frames behind it: a task that would show them later is dropped when the memory limit ends the cycle.
+    private void CommitInTurn(FrameLoad load, ref ExceptionDispatchInfo? failure)
     {
         if (load.Committed) return;
-        // What a stopped turn left can wait for a style sheet and run tasks. They must not find the document without a body.
-        if (HasPendingNativeRecovery) InTurn(RecoverNativeMutationNotifications);
-        InTurn(() => CommitFrame(load));
+        try
+        {
+            // What a stopped turn left can wait for a style sheet and run tasks. They must not find the document without a body.
+            try { if (HasPendingNativeRecovery) InTurn(RecoverNativeMutationNotifications); }
+            finally { InTurn(() => CommitFrame(load)); }
+        }
+        catch (Exception exception) when (PageBudget.IsBudgetFailure(exception)) { failure ??= ExceptionDispatchInfo.Capture(exception); }
     }
 
+    /// <summary>
+    /// Runs a part of a load in a turn of its own. A limit that stops it is recorded, and the load goes on. The memory limit goes to
+    /// the caller: it ends the evaluation cycle too, and nothing is left then to finish the load with.
+    /// </summary>
     private void InTurn(Action work)
     {
         try
         {
             using (_runtime.Budget.BeginTurn()) work();
         }
-        catch (Exception exception) when (PageBudget.IsBudgetFailure(exception)) { OnPumpError(exception); }
+        catch (Exception exception) when (PageBudget.IsBudgetFailure(exception))
+        {
+            if (_runtime.Budget.CycleEnded)
+            {
+                // A wait of the parser records what a task throws and goes on, so FinishLoad asks for it.
+                _loadFailure ??= ExceptionDispatchInfo.Capture(exception);
+                throw;
+            }
+            OnPumpError(exception);
+        }
     }
 
     // For a document that nobody waits for: the turn that started it was stopped. A wait of the parser takes it as well.
@@ -915,7 +938,7 @@ internal sealed partial class ParserDriver
             older.Replaced = true;
             EndFrameLoad(older);
         }
-        _runtime.Engine.Tasks.Post(() =>
+        PostLoadWork(() =>
         {
             try
             {
@@ -1345,10 +1368,10 @@ internal sealed partial class ParserDriver
                 loader.PendingScripts--;
                 EndResourceDelay();
                 if (_disposed || _cancellationToken.IsCancellationRequested) return;
-                if (loader.InOrder.TryPeek(out var next)) _runtime.Engine.Tasks.Post(next);
+                if (loader.InOrder.TryPeek(out var next)) PostLoadWork(next);
                 // The load of a frame can have waited only for this script. While it parses, CommitFrame does this at the end.
                 else if (IsFrameDocument(document) && !_nativeParses.ContainsKey(document))
-                    _runtime.Engine.Tasks.Post(() => { if (FrameWindows.ElementOf(document) is { } frame) FinishFrame(frame); });
+                    PostLoadWork(() => { if (FrameWindows.ElementOf(document) is { } frame) FinishFrame(frame); });
             }
         }
     }
