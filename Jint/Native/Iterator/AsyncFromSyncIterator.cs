@@ -24,12 +24,15 @@ internal sealed class AsyncFromSyncIterator : ObjectInstance
 
     /// <summary>
     /// The completion of the AsyncIteratorClose that calls this wrapper's <c>return</c>
-    /// (<see cref="IteratorInstance.TryStartAsyncClose(CompletionType, out JsValue)"/>). For a sync iterator without a
+    /// (<see cref="IteratorInstance.TryStartAsyncClose(CompletionType, Exception, out JsValue)"/>). For a sync iterator without a
     /// <c>return</c>, that function releases the native state, and a throw that closes the loop wins over what a host's
     /// <c>Dispose</c> throws then. Script never sees a wrapper, so nobody else calls its <c>return</c> but <c>yield*</c>,
     /// which forwards a return completion.
     /// </summary>
     internal CompletionType ClosingCompletion { get; set; } = CompletionType.Normal;
+
+    /// <summary>What closes the loop beside <see cref="ClosingCompletion"/>, when that is an <see cref="Interruption"/>.</summary>
+    internal Exception? ClosingInterruption { get; set; }
 }
 
 /// <summary>
@@ -103,7 +106,7 @@ internal sealed partial class AsyncFromSyncIteratorPrototype : ObjectInstance
             // its host enumerator - and the IteratorClose of a sync loop reaches it (sebastienros/jint#4408).
             try
             {
-                syncIterator.CloseWithoutReturn(thisObject.ClosingCompletion);
+                syncIterator.CloseWithoutReturn(thisObject.ClosingCompletion, thisObject.ClosingInterruption);
             }
             catch (Exception e) when (ThrowCompletion.Is(e))
             {
@@ -229,11 +232,12 @@ internal sealed partial class AsyncFromSyncIteratorPrototype : ObjectInstance
 
         // 3. Let valueWrapper be PromiseResolve(%Promise%, value)
         JsPromise valueWrapper;
+        Exception? interruption = null;
         try
         {
             valueWrapper = (JsPromise) _engine.Intrinsics.Promise.PromiseResolve(value);
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, out interruption))
         {
             // 6. If valueWrapper is an abrupt completion, done is false, and closeOnRejection is true, then
             //    a. Set valueWrapper to IteratorClose(syncIteratorRecord, valueWrapper). A throw completion: the close
@@ -246,6 +250,14 @@ internal sealed partial class AsyncFromSyncIteratorPrototype : ObjectInstance
             // 7. IfAbruptRejectPromise(valueWrapper, promiseCapability).
             promiseCapability.Reject(ThrowCompletion.ValueOf(e, _realm));
             return promiseCapability.PromiseInstance;
+        }
+        finally
+        {
+            // An interruption is no completion, but it ends the iteration as one does.
+            if (interruption is not null && !done && closeOnRejection)
+            {
+                syncIteratorRecord.Close(CompletionType.Throw, interruption);
+            }
         }
 
         // 8-9. Let onFulfilled be CreateBuiltinFunction(unwrap, 1, "", « »).

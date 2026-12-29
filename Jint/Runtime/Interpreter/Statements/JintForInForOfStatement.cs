@@ -1498,7 +1498,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
                 return completion;
             }
         }
-        else if (!iteratorRecord.TryStartAsyncClose(completion.Type, out innerResult))
+        else if (!iteratorRecord.TryStartAsyncClose(completion.Type, interruption: null, out innerResult))
         {
             // Step 4.b: If return is undefined, return ? completion.
             return completion;
@@ -1534,7 +1534,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
     {
         try
         {
-            return iteratorRecord.TryStartAsyncClose(CompletionType.Throw, out innerResult);
+            return iteratorRecord.TryStartAsyncClose(CompletionType.Throw, interruption: null, out innerResult);
         }
         catch (Exception e) when (IteratorInstance.CloseDiscards(CompletionType.Throw, interruption: null, e))
         {

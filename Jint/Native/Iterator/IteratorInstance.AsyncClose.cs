@@ -10,7 +10,7 @@ namespace Jint.Native.Iterator;
 /// close raises once what <c>return</c> answered has settled (<see cref="AsyncIteratorCloseError"/>), and the whole
 /// operation for a built-in, which has no frame to suspend and awaits through a promise reaction instead
 /// (<see cref="AsyncIteratorClose(Realm, CompletionType, Action{JsValue}, IPromiseWaiter, Exception)"/>). Steps 3 to 4.c are
-/// <see cref="TryStartAsyncClose(CompletionType, out JsValue)"/>, and the native release once the answer settles is
+/// <see cref="TryStartAsyncClose(CompletionType, Exception, out JsValue)"/>, and the native release once the answer settles is
 /// <see cref="CloseNativeStateAfterReturn"/>.
 /// </summary>
 internal abstract partial class IteratorInstance
@@ -85,7 +85,9 @@ internal abstract partial class IteratorInstance
         JsPromise? promise;
         try
         {
-            promise = TryStartAsyncClose(completion, out var innerResult) ? ResolveReturned(realm, innerResult) : null;
+            promise = TryStartAsyncClose(completion, interruption, out var innerResult)
+                ? ResolveReturned(realm, innerResult, interruption)
+                : null;
         }
         catch (Exception e) when (CloseDiscards(completion, interruption, e))
         {
@@ -115,19 +117,24 @@ internal abstract partial class IteratorInstance
     /// Step 4.d's Await(innerResult). Its PromiseResolve(%Promise%, value) reads a promise's constructor, which may throw,
     /// and that is an abrupt innerResult too, so the native state is released at once.
     /// </summary>
-    private JsPromise ResolveReturned(Realm realm, JsValue innerResult)
+    private JsPromise ResolveReturned(Realm realm, JsValue innerResult, Exception? interruption)
     {
         JsPromise? promise = null;
+        Exception? raised = null;
         try
         {
             promise = realm.Intrinsics.Promise.ResolveForAwaitToPromise(innerResult);
             return promise;
         }
+        catch (Exception e) when (Interruption.Note(e, out raised))
+        {
+            throw;
+        }
         finally
         {
             if (promise is null)
             {
-                CloseNativeStateAfterReturn(CompletionType.Throw);
+                CloseNativeStateAfterReturn(CompletionType.Throw, raised ?? interruption);
             }
         }
     }
@@ -203,6 +210,48 @@ internal abstract partial class IteratorInstance
                 capability.Resolve(value);
             }
         }, capability);
+    }
+
+    /// <summary>
+    /// AsyncIteratorClose for an <paramref name="interruption"/> that goes on after it, so nothing waits for the answer.
+    /// </summary>
+    internal void CloseInterrupted(Realm realm, Exception interruption)
+        => AsyncIteratorClose(realm, CompletionType.Throw, static _ => { }, waiter: null, interruption);
+
+    /// <summary>
+    /// Calls the <paramref name="callback"/> of a built-in and takes the PromiseResolve of the Await of its
+    /// <paramref name="answer"/>, with IfAbruptCloseAsyncIterator
+    /// (https://tc39.es/proposal-async-iterator-helpers/#sec-ifabruptcloseasynciterator) for both. False when that has
+    /// closed the iterator, and rejects <paramref name="capability"/>. An interruption closes it as well.
+    /// </summary>
+    internal bool TryCallAwaited(
+        Realm realm,
+        ICallable callback,
+        JsValue thisArg,
+        JsCallArguments arguments,
+        PromiseCapability capability,
+        [NotNullWhen(true)] out JsPromise? answer)
+    {
+        Exception? interruption = null;
+        try
+        {
+            answer = (JsPromise) realm.Intrinsics.Promise.PromiseResolve(callback.Call(thisArg, arguments));
+            interruption = null;
+            return true;
+        }
+        catch (Exception e) when (ThrowCompletion.Is(e, out interruption))
+        {
+            answer = null;
+            AsyncIteratorClose(realm, CompletionType.Throw, ThrowCompletion.ValueOf(e, realm), capability);
+            return false;
+        }
+        finally
+        {
+            if (interruption is not null)
+            {
+                CloseInterrupted(realm, interruption);
+            }
+        }
     }
 
     /// <summary>

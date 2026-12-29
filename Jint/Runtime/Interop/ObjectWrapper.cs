@@ -8,6 +8,7 @@ using Jint.Native;
 using Jint.Native.Array;
 using Jint.Native.Iterator;
 using Jint.Native.Object;
+using Jint.Native.Promise;
 using Jint.Native.Symbol;
 using Jint.Runtime.Descriptors;
 using Jint.Runtime.Descriptors.Specialized;
@@ -2938,13 +2939,13 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
 
         // The native close IteratorClose reaches when the iterator is left early, after a `return` or in place of one
         // (sebastienros/jint#4406). Release disposes once, however often this is reached.
-        private protected override void CloseNativeState(CompletionType completion)
+        private protected override void CloseNativeState(CompletionType completion, Exception? interruption)
         {
             try
             {
                 Release();
             }
-            catch (Exception e) when (completion == CompletionType.Throw && !Throw.MustPropagateHostException(e))
+            catch (Exception e) when (completion == CompletionType.Throw && IsKeptFrom(interruption, e))
             {
                 // IteratorClose step 5 (https://tc39.es/ecma262/#sec-iteratorclose): the throw that is closing the
                 // iterator wins over one from the host's Dispose.
@@ -2958,6 +2959,7 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
         public override bool TryIteratorStep(out ObjectInstance nextItem)
         {
             var completed = false;
+            Exception? interruption = null;
             try
             {
                 var hasNext = _enumerator.MoveNext();
@@ -2981,8 +2983,12 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
             catch (Exception e) when (HostException.AsksHandler(_engine, e))
             {
                 // The host's enumerator goes first, as in a method of the host that has a foreach.
-                CloseNativeState(CompletionType.Throw);
+                CloseNativeState(CompletionType.Throw, interruption: null);
                 HostException.EndCall(_engine, e);
+            }
+            catch (Exception e) when (Interruption.Note(e, out interruption))
+            {
+                throw;
             }
             finally
             {
@@ -2992,7 +2998,7 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
                 // close, never IteratorClose: no `return` is read or called for a step that failed.
                 if (!completed)
                 {
-                    CloseNativeState(CompletionType.Throw);
+                    CloseNativeState(CompletionType.Throw, interruption);
                 }
             }
 

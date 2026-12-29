@@ -198,12 +198,10 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
     /// </summary>
     private void ChainCallbackResult(
         IteratorInstance.ObjectIterator iterated,
-        JsValue callbackResult,
+        JsPromise resultPromise,
         PromiseCapability promiseCapability,
         Action<JsValue> onResolved)
     {
-        var resultPromise = (JsPromise) _realm.Intrinsics.Promise.PromiseResolve(callbackResult);
-
         var onFulfilled = ClrFunction.CreateBuiltIn(_engine, "", (_, innerArgs) =>
         {
             onResolved(innerArgs.At(0));
@@ -366,15 +364,8 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
                     return;
                 }
 
-                JsValue newAccumulator;
-                try
+                if (!iterated.TryCallAwaited(_realm, reducer, Undefined, [capturedAccumulator, value, (JsValue) idx], cap, out var newAccumulator))
                 {
-                    newAccumulator = reducer.Call(Undefined, new[] { capturedAccumulator, value, (JsValue) idx });
-                }
-                catch (Exception ex) when (ThrowCompletion.Is(ex))
-                {
-                    // IfAbruptCloseAsyncIterator(result, iterated).
-                    iterated.AsyncIteratorClose(_realm, CompletionType.Throw, ThrowCompletion.ValueOf(ex, _realm), cap);
                     return;
                 }
 
@@ -440,7 +431,7 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
     private void StopCollectionPastMaxArraySize(IteratorInstance.ObjectIterator iterated, int count)
     {
         var interruption = ArrayInstance.CreateMaximumArraySizeReachedException(_engine, (ulong) count + 1);
-        iterated.AsyncIteratorClose(_realm, CompletionType.Throw, static _ => { }, waiter: null, interruption);
+        iterated.CloseInterrupted(_realm, interruption);
         throw interruption;
     }
 
@@ -550,15 +541,8 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
             onDone: (_, cap) => onDone(cap),
             onValue: (value, idx, cap) =>
             {
-                JsValue callResult;
-                try
+                if (!iterated.TryCallAwaited(_realm, callback, Undefined, [value, (JsValue) idx], cap, out var callResult))
                 {
-                    callResult = callback.Call(Undefined, new[] { value, (JsValue) idx });
-                }
-                catch (Exception ex) when (ThrowCompletion.Is(ex))
-                {
-                    // IfAbruptCloseAsyncIterator(result, iterated).
-                    iterated.AsyncIteratorClose(_realm, CompletionType.Throw, ThrowCompletion.ValueOf(ex, _realm), cap);
                     return;
                 }
 

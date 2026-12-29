@@ -62,6 +62,8 @@ public class HostIteratorCloseConstraintTests
                 };
             },
         };
+        const helpers = AsyncIterator.prototype;
+        function asyncIterator() { return asyncIterable[Symbol.asyncIterator](); }
         function poisonedPromise() {
             const promise = Promise.resolve(1);
             Object.defineProperty(promise, 'constructor', { get: fail });
@@ -120,6 +122,22 @@ public class HostIteratorCloseConstraintTests
         ["Promise.any"] = new("class P extends Promise { static resolve() { fail(); } } await P.any(iterable);"),
         ["Promise.race"] = new("class P extends Promise { static resolve() { fail(); } } await P.race(iterable);"),
         ["Array.fromAsync"] = new("await Array.fromAsync(asyncIterable, fail);"),
+        ["Array.fromAsync, answer of the mapper"] = new("await Array.fromAsync(asyncIterable, poisonedPromise);"),
+        ["Array.fromAsync, storing a value"] = new("await Array.fromAsync.call(function () { return new Proxy({}, { defineProperty: fail }); }, asyncIterable);"),
+        ["Array.fromAsync, storing a mapped value"] = new("await Array.fromAsync.call(function () { return new Proxy({}, { defineProperty: fail }); }, asyncIterable, x => x);"),
+        ["AsyncIterator.prototype.map"] = new("await helpers.map.call(asyncIterator(), fail).next();"),
+        ["AsyncIterator.prototype.filter"] = new("await helpers.filter.call(asyncIterator(), fail).next();"),
+        ["AsyncIterator.prototype.flatMap"] = new("await helpers.flatMap.call(asyncIterator(), fail).next();"),
+        ["AsyncIterator.prototype.flatMap, opening the inner iterator"] = new("await helpers.flatMap.call(asyncIterator(), () => ({ get [Symbol.asyncIterator]() { return fail(); } })).next();"),
+        ["AsyncIterator.prototype.flatMap, step of the inner iterator"] = new("await helpers.flatMap.call(asyncIterator(), () => ({ next() { return fail(); } })).next();"),
+        ["AsyncIterator.prototype.flatMap, result of the inner iterator"] = new("await helpers.flatMap.call(asyncIterator(), () => ({ next() { return { get done() { return fail(); } }; } })).next();"),
+        ["AsyncIterator.prototype.reduce"] = new("await helpers.reduce.call(asyncIterator(), fail, 0);"),
+        ["AsyncIterator.prototype.reduce, answer of the reducer"] = new("await helpers.reduce.call(asyncIterator(), poisonedPromise, 0);"),
+        ["AsyncIterator.prototype.forEach"] = new("await helpers.forEach.call(asyncIterator(), fail);"),
+        ["AsyncIterator.prototype.forEach, answer of the callback"] = new("await helpers.forEach.call(asyncIterator(), poisonedPromise);"),
+        ["AsyncIterator.prototype.some"] = new("await helpers.some.call(asyncIterator(), fail);"),
+        ["AsyncIterator.prototype.every"] = new("await helpers.every.call(asyncIterator(), fail);"),
+        ["AsyncIterator.prototype.find"] = new("await helpers.find.call(asyncIterator(), fail);"),
     };
 
     /// <summary>The bodies a site runs in: the script itself, and each kind of function that suspends.</summary>
@@ -294,9 +312,116 @@ public class HostIteratorCloseConstraintTests
             thrown.Should().BeOfType<RecursionDepthOverflowException>();
         }
 
-        // What is leaving closes the iterator, whether or not a script can catch it. These two do not close it yet.
-        var open = site is "Array.fromAsync" or "for await over a value whose constructor throws";
-        harness.ReturnCalls.Should().Be(open ? 0 : 1);
+        // What is leaving closes the iterator, whether or not a script can catch it.
+        harness.ReturnCalls.Should().Be(1);
+    }
+
+    /// <summary>A source that fails by itself is not closed, also when script cannot catch what it fails with.</summary>
+    [TestCase("const mapped = helpers.map.call(source(), x => x); mapped.next().then(() => mapped.next());")]
+    [TestCase("helpers.filter.call(source(), x => false).next();")]
+    [TestCase("helpers.flatMap.call(source(), x => []).next();")]
+    [TestCase("helpers.reduce.call(source(), x => x, 0);")]
+    [TestCase("helpers.forEach.call(source(), x => x);")]
+    [TestCase("Array.fromAsync({ [Symbol.asyncIterator]: source }, x => x);")]
+    public void AnInterruptionOfTheStepOfAnAsyncSourceDoesNotCloseIt(string statements)
+    {
+        using var harness = new Harness("throw");
+
+        var thrown = Caught.Exception(() => harness.Engine.Evaluate(harness.Script("""
+            function source() {
+                let steps = 0;
+                return {
+                    next() { if (steps++ === 1) stopFirst(); return Promise.resolve({ value: 1, done: false }); },
+                    return() { reached(); return {}; },
+                };
+            }
+
+            """ + statements)));
+
+        thrown.Should().BeOfType<InvalidOperationException>().Which.Message.Should().Be("the first");
+        harness.ReturnCalls.Should().Be(0);
+    }
+
+    /// <summary>The source of <c>flatMap</c> is closed also when the <c>return</c> of the inner iterator ends in an interruption.</summary>
+    [Test]
+    public void AnInterruptionOfTheInnerReturnClosesTheSourceOfAnAsyncFlatMap()
+    {
+        using var harness = new Harness("throw");
+
+        var thrown = Caught.Exception(() => harness.Engine.Evaluate(harness.Script("""
+            const flat = helpers.flatMap.call(asyncIterator(), () => ({
+                next() { return { value: 1, done: false }; },
+                return() { stopFirst(); },
+            }));
+            flat.next().then(() => flat.return());
+            """)));
+
+        thrown.Should().BeOfType<InvalidOperationException>().Which.Message.Should().Be("the first");
+        harness.ReturnCalls.Should().Be(1);
+    }
+
+    /// <summary>
+    /// What the <c>Dispose</c> of a host enumerator raises takes the place of what closes the iterator only as what
+    /// <c>return</c> raises does: a limit, unless another one is leaving. A host exception from it is dropped.
+    /// </summary>
+    [Test]
+    public void OnlyTheFirstLimitTakesThePlaceOfWhatDisposesAnEnumerator(
+        [Values(
+            "for (const x of items) { fail(); }",
+            "const [a, b = fail()] = items;",
+            "Array.from(items, fail);",
+            "Iterator.from(items).forEach(fail);",
+            "const i = items[Symbol.iterator](); i.throw = fail; const g = (function* () { yield* i; })(); g.next(); g.throw(1);",
+            "(async () => { for await (const x of items) { fail(); } })();")] string statements,
+        [Values("a limit", "a host exception", "an error")] string leaving,
+        [Values("a limit", "a host exception")] string raised)
+    {
+        using var harness = new Harness("HostException");
+        harness.Engine.SetValue("disposing", new Func<Action, IEnumerable<int>>(Disposing));
+
+        var fail = leaving switch { "a limit" => "() => deep(1000)", "a host exception" => "stopFirst", _ => "() => { throw new Error('body'); }" };
+        var dispose = raised == "a limit" ? "new Array(5000)" : "stop()";
+        var isAsync = statements.StartsWith("(async", StringComparison.Ordinal);
+        var thrown = Caught.Exception(() => harness.Engine.Evaluate(harness.Script(
+            $"fail = {fail}; const items = disposing(() => {{ reached(); {dispose}; }}); {statements}")));
+
+        harness.ReturnCalls.Should().Be(1);
+        switch (leaving, raised)
+        {
+            case ("a limit", _):
+                thrown.Should().BeOfType<RecursionDepthOverflowException>();
+                break;
+            case (_, "a limit"):
+                thrown.Should().BeOfType<MemoryLimitExceededException>();
+                break;
+            case ("a host exception", _):
+                thrown.Should().BeOfType<InvalidOperationException>().Which.Message.Should().Be("the first");
+                break;
+            default:
+                if (isAsync)
+                {
+                    thrown.Should().BeNull();
+                }
+                else
+                {
+                    thrown.Should().BeOfType<JavaScriptException>().Which.Message.Should().Be("body");
+                }
+
+                break;
+        }
+    }
+
+    private static IEnumerable<int> Disposing(Action dispose)
+    {
+        try
+        {
+            yield return 1;
+            yield return 2;
+        }
+        finally
+        {
+            dispose();
+        }
     }
 
     /// <summary>A limit reached in <c>return</c> does take the place of a host exception, so no limit is ever lost.</summary>

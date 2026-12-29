@@ -349,6 +349,16 @@ public class HostInterruptionStackTests
         Shape.Of("current value of an enumerator", "[...enumerable('Current', () => descend(n - 1))];"),
         Shape.Of("end of an enumerator", "for (const x of enumerable('Dispose', () => descend(n - 1))) { }"),
         Shape.Of("close of an enumerator", "for (const x of enumerable('Dispose', () => descend(n - 1))) { break; }"),
+        Shape.Of("for-of, closed by an enumerator", "for (const x of enumerable('Dispose', () => stop())) descend(n - 1);"),
+        Shape.Of("Array.from, closed by an enumerator", "Array.from(enumerable('Dispose', () => stop()), () => descend(n - 1));"),
+        Shape.Of("array pattern, closed by an enumerator", "const [{ x = descend(n - 1) }] = enumerable('Dispose', () => stop());"),
+        Shape.Of("yield*, throw, closed by an enumerator", """
+            const i = enumerable('Dispose', () => stop())[Symbol.iterator]();
+            i.throw = () => { descend(n - 1); return { done: true }; };
+            const g = (function* () { yield* i; })();
+            g.next();
+            g.throw(1);
+            """),
         Shape.Of("proxy handler", "host.Callback = () => descend(n - 1); trapped.x;"),
         Shape.Of("function that the host derives", "hostFunction(() => descend(n - 1));"),
         Shape.Of("script that the host runs", "globalThis.next = () => descend(n - 1); evaluate('next();');"),
