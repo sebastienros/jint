@@ -235,7 +235,7 @@ internal sealed class JintStatementList
         }
         catch (Exception ex) when (LacksLocation(ex))
         {
-            AttachLocation(context, ex, temp[i].Statement);
+            AttachLocation(context.Engine, ex, temp[i].Statement._statement);
             throw;
         }
         finally
@@ -278,7 +278,7 @@ internal sealed class JintStatementList
         }
         catch (Exception ex) when (LacksLocation(ex))
         {
-            AttachLocation(context, ex, statement);
+            AttachLocation(context.Engine, ex, statement._statement);
             throw;
         }
     }
@@ -333,11 +333,12 @@ internal sealed class JintStatementList
     internal static bool LacksLocation(Exception exception)
         => exception is not JintException && !ExceptionDataHelper.HasJavaScriptLocation(exception);
 
-    internal static void AttachLocation(EvaluationContext context, Exception exception, JintStatement statement)
-    {
-        var node = (Node?) context.Engine._lastSyntaxElement ?? statement._statement;
-        ExceptionDataHelper.TryAttachJavaScriptLocation(exception, context.Engine, node.Location);
-    }
+    /// <summary>
+    /// Tells a CLR exception that leaves script where the script was: at the last node that ran, or else at
+    /// <paramref name="statement"/>.
+    /// </summary>
+    internal static void AttachLocation(Engine engine, Exception exception, Node statement)
+        => ExceptionDataHelper.TryAttachJavaScriptLocation(exception, engine, (engine._lastSyntaxElement ?? statement).Location);
 
     internal static Completion HandleException(EvaluationContext context, Exception exception, JintStatement? s)
     {

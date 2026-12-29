@@ -222,7 +222,9 @@ internal abstract partial class IteratorInstance
     /// Calls the <paramref name="callback"/> of a built-in and takes the PromiseResolve of the Await of its
     /// <paramref name="answer"/>, with IfAbruptCloseAsyncIterator
     /// (https://tc39.es/proposal-async-iterator-helpers/#sec-ifabruptcloseasynciterator) for both. False when that has
-    /// closed the iterator, and rejects <paramref name="capability"/>. An interruption closes it as well.
+    /// closed the iterator, and rejects <paramref name="capability"/>. An interruption closes it as well. For a
+    /// <paramref name="helper"/> over this iterator both go through it, because its <c>return()</c> may have closed the
+    /// iterator in the meantime.
     /// </summary>
     internal bool TryCallAwaited(
         Realm realm,
@@ -230,7 +232,8 @@ internal abstract partial class IteratorInstance
         JsValue thisArg,
         JsCallArguments arguments,
         PromiseCapability capability,
-        [NotNullWhen(true)] out JsPromise? answer)
+        [NotNullWhen(true)] out JsPromise? answer,
+        AsyncIteratorHelper? helper = null)
     {
         Exception? interruption = null;
         Exception? thrown = null;
@@ -240,16 +243,29 @@ internal abstract partial class IteratorInstance
             interruption = null;
             return true;
         }
-        catch (Exception e) when (ThrowCompletion.Is(e, out interruption) && ExceptionFilter.Keep(e, ref thrown))
+        catch (Exception e) when (ThrowCompletion.Is(e, out interruption, ref thrown))
         {
             answer = null;
             interruption = null;
-            AsyncIteratorClose(realm, CompletionType.Throw, ThrowCompletion.ValueOf(thrown, realm), capability);
+            var error = ThrowCompletion.ValueOf(thrown, realm);
+            if (helper is null)
+            {
+                AsyncIteratorClose(realm, CompletionType.Throw, error, capability);
+            }
+            else
+            {
+                helper.RejectWithError(capability, error);
+            }
+
             return false;
         }
         finally
         {
-            if (interruption is not null)
+            if (helper is not null)
+            {
+                helper.CloseInterrupted(interruption);
+            }
+            else if (interruption is not null)
             {
                 CloseInterrupted(realm, interruption);
             }

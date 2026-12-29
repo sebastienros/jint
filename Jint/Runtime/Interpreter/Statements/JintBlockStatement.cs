@@ -318,7 +318,7 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
         }
         catch (Exception ex) when (JintStatementList.LacksLocation(ex))
         {
-            JintStatementList.AttachLocation(context, ex, _singleStatement!);
+            JintStatementList.AttachLocation(context.Engine, ex, _singleStatement!._statement);
             throw;
         }
 

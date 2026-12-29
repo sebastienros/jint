@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Jint.Native;
 using Jint.Native.Error;
 
@@ -42,6 +43,13 @@ internal static class ThrowCompletion
         interruption = Is(exception) ? null : exception;
         return interruption is null;
     }
+
+    /// <summary>
+    /// <see cref="Is(Exception, out Exception)"/> with <see cref="ExceptionFilter.Keep"/>, for a handler that reads the
+    /// exception from <paramref name="thrown"/>.
+    /// </summary>
+    internal static bool Is(Exception exception, out Exception? interruption, [NotNullWhen(true)] ref Exception? thrown)
+        => Is(exception, out interruption) && ExceptionFilter.Keep(exception, ref thrown);
 
     /// <summary>
     /// The completion's value: what was thrown, or a new error of <paramref name="realm"/> with the exception's message. Call

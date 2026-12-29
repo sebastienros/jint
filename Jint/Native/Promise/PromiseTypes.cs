@@ -156,7 +156,7 @@ internal class PromiseResolveThenableJob(Engine engine, JsPromise promise, Objec
             CallThen(resolvingFunctions.ResolveObj, resolvingFunctions.RejectObj);
             interruption = null;
         }
-        catch (Exception e) when (ThrowCompletion.Is(e, out interruption) && ExceptionFilter.Keep(e, ref thrown))
+        catch (Exception e) when (ThrowCompletion.Is(e, out interruption, ref thrown))
         {
             interruption = null;
             resolvingFunctions.Reject(ThrowCompletion.ValueOf(thrown, ((ObjectInstance) _thenMethod).CreationRealm));

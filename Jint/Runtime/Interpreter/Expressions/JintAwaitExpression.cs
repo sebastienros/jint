@@ -260,7 +260,7 @@ internal sealed class JintAwaitExpression : JintExpression
 
             interruption = null;
         }
-        catch (Exception e) when (ThrowCompletion.Is(e, out interruption) && ExceptionFilter.Keep(e, ref thrown))
+        catch (Exception e) when (ThrowCompletion.Is(e, out interruption, ref thrown))
         {
             interruption = null;
             var error = ThrowCompletion.ValueOf(thrown, engine.Realm);

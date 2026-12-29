@@ -275,7 +275,7 @@ internal abstract class AsyncIteratorHelper : ObjectInstance, IInterruptedWaiter
     /// closes the source with the throw completion and, once what <c>return</c> answered has settled, rejects with the
     /// error, which nothing the close does replaces. The helper is completed.
     /// </summary>
-    protected void RejectWithError(PromiseCapability promiseCapability, JsValue error)
+    internal void RejectWithError(PromiseCapability promiseCapability, JsValue error)
     {
         State = GeneratorState.Completed;
         CloseSource(promiseCapability, CompletionType.Throw, error);
@@ -285,7 +285,7 @@ internal abstract class AsyncIteratorHelper : ObjectInstance, IInterruptedWaiter
     /// <see cref="IteratorInstance.CloseInterrupted"/> for the source, unless it is <see cref="Exhausted"/>. Does nothing
     /// without an <paramref name="interruption"/>.
     /// </summary>
-    protected void CloseInterrupted(Exception? interruption)
+    internal void CloseInterrupted(Exception? interruption)
     {
         if (interruption is null || Exhausted)
         {
@@ -297,34 +297,10 @@ internal abstract class AsyncIteratorHelper : ObjectInstance, IInterruptedWaiter
     }
 
     /// <summary>
-    /// <see cref="IteratorInstance.TryCallAwaited"/> for the source, which a <c>return()</c> of this helper may have closed
-    /// in the meantime.
+    /// <see cref="IteratorInstance.TryCallAwaited"/> for the source, with the counter of this helper.
     /// </summary>
     protected bool TryCallAwaited(ICallable callback, JsValue value, PromiseCapability promiseCapability, [NotNullWhen(true)] out JsPromise? answer)
-    {
-        var counter = Counter;
-        Counter++;
-
-        Exception? interruption = null;
-        Exception? thrown = null;
-        try
-        {
-            answer = (JsPromise) Realm.Intrinsics.Promise.PromiseResolve(callback.Call(Undefined, new[] { value, (JsValue) counter }));
-            interruption = null;
-            return true;
-        }
-        catch (Exception ex) when (ThrowCompletion.Is(ex, out interruption) && ExceptionFilter.Keep(ex, ref thrown))
-        {
-            interruption = null;
-            answer = null;
-            RejectWithError(promiseCapability, ThrowCompletion.ValueOf(thrown, Realm));
-            return false;
-        }
-        finally
-        {
-            CloseInterrupted(interruption);
-        }
-    }
+        => Iterated.TryCallAwaited(Realm, callback, Undefined, [value, (JsValue) Counter++], promiseCapability, out answer, this);
 
     /// <summary>
     /// A failure of the source's own step — its <c>next</c> throwing, the promise it answered rejecting or settling to
@@ -739,7 +715,7 @@ internal sealed class AsyncFlatMapIterator : AsyncIteratorHelper
                     interruption = null;
                     return Undefined;
                 }
-                catch (Exception ex) when (ThrowCompletion.Is(ex, out interruption) && ExceptionFilter.Keep(ex, ref thrown))
+                catch (Exception ex) when (ThrowCompletion.Is(ex, out interruption, ref thrown))
                 {
                     interruption = null;
                     self._innerIterator = null;
@@ -808,7 +784,7 @@ internal sealed class AsyncFlatMapIterator : AsyncIteratorHelper
                     interruption = null;
                     return Undefined;
                 }
-                catch (Exception ex) when (ThrowCompletion.Is(ex, out interruption) && ExceptionFilter.Keep(ex, ref thrown))
+                catch (Exception ex) when (ThrowCompletion.Is(ex, out interruption, ref thrown))
                 {
                     interruption = null;
                     outerSelf.RejectWithError(promiseCapability, ThrowCompletion.ValueOf(thrown, outerSelf.Realm));

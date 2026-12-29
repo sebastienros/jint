@@ -381,7 +381,7 @@ public sealed partial class ArrayConstructor : Constructor
                 target.CreateDataPropertyOrThrow(k, mappedValue);
                 interruption = null;
             }
-            catch (Exception e) when (ThrowCompletion.Is(e, out interruption) && ExceptionFilter.Keep(e, ref thrown))
+            catch (Exception e) when (ThrowCompletion.Is(e, out interruption, ref thrown))
             {
                 interruption = null;
                 iterator.AsyncIteratorClose(_realm, CompletionType.Throw, ThrowCompletion.ValueOf(thrown, _realm), promiseCapability);
