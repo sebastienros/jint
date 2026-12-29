@@ -36,6 +36,9 @@ internal sealed class DomBrowsingContext : IDisposable
     // Of the active document. Those of a document that was replaced are gone with it.
     private List<DomBrowsingContext>? _children;
 
+    // The frames of the active document that have no context, because BrowserOptions.MaxFrameDocuments was reached.
+    private HashSet<Element>? _refusedFrames;
+
     // The answer for the last name that several frames had. The children of a node are a linked list, so a comparison of two
     // places in the tree walks them as well. Good until the document changes, or a frame of it gets a context or a name.
     private (string Name, ulong Stamp, Element Frame)? _firstOfSeveral;
@@ -57,7 +60,9 @@ internal sealed class DomBrowsingContext : IDisposable
     } = "";
 
     /// <summary>
-    /// The first frame of <paramref name="document"/>, in tree order, whose navigable has the target name.
+    /// The first frame of <paramref name="document"/>, in tree order, whose navigable has the target name. One that got no
+    /// navigable for the limit of the host has its <c>name</c> attribute instead: a page finds its element by it, and a link
+    /// or a form to it opens no other page.
     /// </summary>
     internal static Element? FindFrame(DomRealm realm, Document document, string name)
     {
@@ -72,6 +77,13 @@ internal sealed class DomBrowsingContext : IDisposable
             foreach (var child in children)
             {
                 if (child.Name == name) Add(child.FrameElement!);
+            }
+        }
+        if (context._refusedFrames is { } refused)
+        {
+            foreach (var frame in refused)
+            {
+                if (frame.GetAttribute("name") == name) Add(frame);
             }
         }
         if (several is null) return only;
@@ -100,6 +112,19 @@ internal sealed class DomBrowsingContext : IDisposable
     internal static bool IsInTreeOf(DomRealm realm, Document document, Element frame) => ReferenceEquals(
         ShadowTree.GetRoot(frame, composed: false, realm.NativeReadCheckpoint, realm.CancellationToken), document);
 
+    /// <summary>Keeps a frame of the active document that gets no context.</summary>
+    internal void AddRefusedFrame(Element frame)
+    {
+        (_refusedFrames ??= []).Add(frame);
+        _firstOfSeveral = null;
+    }
+
+    /// <summary>Forgets a frame that leaves the active document.</summary>
+    internal void RemoveRefusedFrame(Element frame)
+    {
+        if (_refusedFrames?.Remove(frame) == true) _firstOfSeveral = null;
+    }
+
     internal void Activate(Document document)
     {
         ArgumentNullException.ThrowIfNull(document);
@@ -110,6 +135,7 @@ internal sealed class DomBrowsingContext : IDisposable
         if (!ReferenceEquals(Active, document))
         {
             _children = null;
+            _refusedFrames = null;
             _firstOfSeveral = null;
         }
         document._browserBrowsingContext = this;

@@ -70,7 +70,8 @@ A `frame` of a `frameset` loads the document of its `src` in the same way. Each 
 `BrowserOptions.MaxFrameDocuments`.
 
 The `name` attribute gives a frame its name when the frame enters the document. After that only
-`window.name` in the frame changes the name by which the page finds its window.
+`window.name` in the frame changes the name by which the page finds its window. A frame that got no
+document, because `MaxFrameDocuments` was reached, has no window: the name in its attribute finds the element.
 
 ## History
 

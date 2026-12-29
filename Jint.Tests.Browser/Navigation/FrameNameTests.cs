@@ -97,6 +97,36 @@ public sealed class FrameNameTests
             """)).Should().Be("true,true,true,true");
     }
 
+    /// <summary>
+    /// A frame over the limit of the host has no window to keep a name on, so its attribute is its name for as long as it is
+    /// in the document, and the element is the answer.
+    /// </summary>
+    [Test]
+    public async Task TheNameOfAFrameOverTheLimitAnswersItsElement()
+    {
+        await using var browser = new global::Jint.Browser.Browser(new global::Jint.Browser.BrowserOptions { MaxFrameDocuments = 1 });
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync("<iframe name=both></iframe><iframe name=both></iframe><iframe name=only></iframe>");
+        (await page.EvaluateAsync<string>("""
+            (() => {
+                const heard = [], [first, second, third] = document.querySelectorAll('iframe');
+                heard.push(window.only === third, 'only' in window, window.both === first.contentWindow, length);
+                document.body.prepend(second);
+                heard.push(window.both === second);
+                third.name = 'renamed';
+                heard.push(window.renamed === third, 'only' in window);
+                third.remove();
+                heard.push('renamed' in window);
+                document.body.append(third);
+                heard.push(window.renamed === third);
+                document.body.appendChild(document.createElement('div')).attachShadow({ mode: 'open' }).append(third);
+                heard.push('renamed' in window);
+                return heard.join();
+            })()
+            """)).Should().Be("true,true,true,1,true,true,false,false,true,false");
+        page.Errors.Should().BeEmpty();
+    }
+
     [Test]
     public async Task AFrameInAShadowTreeHasANameThatTheWindowDoesNotFind()
     {

@@ -62,7 +62,8 @@ internal static class FrameWindows
     }
 
     /// <summary>
-    /// The first frame of <paramref name="document"/>, in tree order, whose window has the name, or <see langword="null"/>.
+    /// The first frame of <paramref name="document"/>, in tree order, whose window has the name, or <see langword="null"/>. The
+    /// one lookup for the names of a window and for the target of a link, a form and <c>open()</c>.
     /// </summary>
     internal static Element? Find(PageRuntime runtime, DomRealm realm, Document document, string name)
     {

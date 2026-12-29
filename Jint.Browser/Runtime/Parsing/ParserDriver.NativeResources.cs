@@ -537,6 +537,7 @@ internal sealed partial class ParserDriver
             source.Signature = null;
             source.FrameNavigation = null;
             source.LocationNavigation = null;
+            DomBrowsingContext.Of(source.FrameOwner)?.RemoveRefusedFrame(frame);
         }
         if (DomBrowsingContext.OfFrame(frame) is not { } context) return;
         if (context.Active is { } document) RetireDocumentWatches(document);
@@ -834,6 +835,7 @@ internal sealed partial class ParserDriver
         {
             _requests.RecordNotFetched(url, RequestInitiator.Subresource, PageRequestKind.Frame,
                 "The BrowserOptions.MaxFrameDocuments limit has been reached.");
+            if (DomBrowsingContext.OfFrame(frame) is null) creatorContext.AddRefusedFrame(frame);
             return;
         }
         _frameDocuments++;

@@ -39,7 +39,8 @@ internal static class DomWindowNames
             return true;
         }
 
-        // A frame of another origin shows script no window here. Its element is all there is then.
+        // A frame of another origin shows script no window here, and one over the limit of the host has none. Its element is
+        // all there is then.
         first ??= frame;
         value = first is null ? JsValue.Undefined : realm.WrapNode(first);
         return first is not null;
