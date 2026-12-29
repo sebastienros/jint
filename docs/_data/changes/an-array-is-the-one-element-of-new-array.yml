@@ -1,0 +1,7 @@
+page: language
+kind: change
+title: "`new Array(array)` holds the array instead of copying it"
+v4: "`new Array(a)` copied an array: `[6]`, and also a .NET array. A host object that is no collection gave `[]`."
+v5: "The array is the one element, a copied .NET array (`ArrayConversionMode.Copy`, the default) too. `List<T>` is still copied."
+todo: "Write `[...a]` or `Array.from(a)`; in .NET `new JsArray(engine, [.. a])`. Nothing fails without it."
+refs: [5242]
