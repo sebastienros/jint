@@ -17,7 +17,7 @@ internal sealed partial class ParserDriver
     private readonly ConditionalWeakTable<Element, ResourceSource> _resourceSources = new();
     private readonly LinkedList<PendingFrameDocument> _pendingFrameDocuments = new();
     private LinkedListNode<PendingFrameDocument>? _firstWaitingFrame;
-    private readonly List<Element> _candidateShadowHosts = [];
+    private readonly Queue<Element> _candidateShadowHosts = new();
     private readonly HashSet<Element> _inlineStyles = [];
     private readonly HashSet<Element> _changedScripts = [];
     private readonly List<WeakReference<MutationSubscription>> _scriptSubscriptions = [];
@@ -203,16 +203,16 @@ internal sealed partial class ParserDriver
         if (root is ShadowRoot shadow && IsResourceConnected(shadow.Host)) WatchShadowRoot(shadow);
     }
 
-    private void RecordCandidateShadowHost(Element host) => _candidateShadowHosts.Add(host);
+    private void RecordCandidateShadowHost(Element host) => _candidateShadowHosts.Enqueue(host);
 
     private void DiscoverCandidateShadowRoots()
     {
-        foreach (var host in _candidateShadowHosts)
+        // A frame in the root loads here, and its parser comes back to this queue with hosts of its own.
+        while (_candidateShadowHosts.TryDequeue(out var host))
         {
             _runtime.Engine.Constraints.Check();
             if (host.AttachedShadowRoot is { } root) WatchShadowRoot(root);
         }
-        _candidateShadowHosts.Clear();
     }
 
     private void QueueResourceDrain(ResourceWatch watch)

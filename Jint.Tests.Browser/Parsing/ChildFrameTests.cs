@@ -566,6 +566,33 @@ public class ChildFrameTests
         (await loopback.Page.EvaluateAsync<int>("loads")).Should().Be(1);
     }
 
+    // The parser finds the shadow roots of its step together, and the load of a frame in one of them finds more.
+    [TestCaseSource(nameof(DeclarativeShadowRootsWithFrames))]
+    public async Task AFrameInADeclarativeShadowRootLoads(string markup, string documents)
+    {
+        await using var loopback = await LoopbackPage.CreateAsync(server => server.MapHtml("/", markup));
+        await loopback.Page.NavigateAsync(loopback.Url("/"));
+
+        (await loopback.Page.EvaluateAsync<string>("""
+            const framesOf = root => [...root.querySelectorAll('*')].flatMap(e =>
+                e.localName === 'iframe' ? [e.contentDocument] : e.shadowRoot ? framesOf(e.shadowRoot) : []);
+            const read = root => framesOf(root).map(d => `${d.querySelector('p').textContent}(${read(d)})`).join();
+            read(document)
+            """)).Should().Be(documents);
+        loopback.Page.Errors.Should().BeEmpty();
+    }
+
+    private static IEnumerable<TestCaseData> DeclarativeShadowRootsWithFrames()
+    {
+        yield return new TestCaseData(InShadowRoot("<p>1"), "1()").SetArgDisplayNames("in the page");
+        yield return new TestCaseData(Frame("<p>1" + InShadowRoot("<p>2")), "1(2())").SetArgDisplayNames("in a frame");
+        yield return new TestCaseData(InShadowRoot("<p>1" + InShadowRoot("<p>3")) + InShadowRoot("<p>2"), "1(3()),2()")
+            .SetArgDisplayNames("two, and the frame of the first adds a third");
+
+        static string InShadowRoot(string markup) => $"<div><template shadowrootmode=open>{Frame(markup)}</template></div>";
+        static string Frame(string markup) => $"<iframe srcdoc=\"{System.Net.WebUtility.HtmlEncode(markup)}\"></iframe>";
+    }
+
     /// <summary>A page that records the <c>load</c> and <c>error</c> its frame hears, and its own <c>load</c>.</summary>
     private static string FramePage(string source) => $"""
         <!doctype html>
