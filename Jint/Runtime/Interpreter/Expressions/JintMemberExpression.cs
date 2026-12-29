@@ -859,25 +859,44 @@ internal sealed class JintMemberExpression : JintExpression
                 return ObjectInstance.UnwrapJsValue(_cachedReadDescriptor, baseObject);
             }
 
-            var ownDescriptor = baseObject.GetOwnProperty(property);
-            if (!ReferenceEquals(ownDescriptor, PropertyDescriptor.Undefined))
+            TryCacheOwnDescriptor(baseObject, property, out var ownDescriptor);
+            if (ownDescriptor is not null)
             {
-                _cachedReadObject = baseObject;
-                _cachedReadVersion = baseObject._propertiesVersion;
-                _cachedReadDescriptor = ownDescriptor;
-
                 return ObjectInstance.UnwrapJsValue(ownDescriptor, baseObject);
             }
 
             // GetOwnProperty already proved the own-property miss for this receiver.
-            _cachedReadObject = null;
-            _cachedReadDescriptor = null;
             return ReadAfterOwnMiss(baseObject, property, ownMissConfirmed: true);
         }
 
         _cachedReadObject = null;
         _cachedReadDescriptor = null;
         return ReadFromNonPlainReceiver(baseObject, property);
+    }
+
+    /// <summary>
+    /// Looks the own property up and makes it the entry of the version-based own-property cache. Returns
+    /// <see langword="false"/> when there is no entry to make: the property is absent
+    /// (<paramref name="descriptor"/> is <see langword="null"/>), or it is an element of <c>Array.prototype</c>, whose
+    /// descriptor can be replaced without a new version (<see cref="ObjectInstance.VersionWitnessesOwnProperty"/>)
+    /// and serves this one read only.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool TryCacheOwnDescriptor(ObjectInstance baseObject, JsString property, out PropertyDescriptor? descriptor)
+    {
+        var ownDescriptor = baseObject.GetOwnProperty(property);
+        descriptor = ReferenceEquals(ownDescriptor, PropertyDescriptor.Undefined) ? null : ownDescriptor;
+        if (descriptor is null || !ObjectInstance.VersionWitnessesOwnProperty(baseObject, property))
+        {
+            _cachedReadObject = null;
+            _cachedReadDescriptor = null;
+            return false;
+        }
+
+        _cachedReadObject = baseObject;
+        _cachedReadVersion = baseObject._propertiesVersion;
+        _cachedReadDescriptor = descriptor;
+        return true;
     }
 
     /// <summary>
@@ -1479,23 +1498,11 @@ internal sealed class JintMemberExpression : JintExpression
                 {
                     descriptor = _cachedReadDescriptor;
                 }
-                else
+                else if (!TryCacheOwnDescriptor(baseObject, determinedProperty, out descriptor))
                 {
-                    var ownDescriptor = baseObject.GetOwnProperty(determinedProperty);
-                    if (ReferenceEquals(ownDescriptor, PropertyDescriptor.Undefined))
-                    {
-                        // Absent own property: inherited-setter / CreateDataProperty semantics — handled by fallback.
-                        _cachedReadObject = null;
-                        _cachedReadDescriptor = null;
-                        descriptor = null;
-                    }
-                    else
-                    {
-                        _cachedReadObject = baseObject;
-                        _cachedReadVersion = baseObject._propertiesVersion;
-                        _cachedReadDescriptor = ownDescriptor;
-                        descriptor = ownDescriptor;
-                    }
+                    // An absent own property (inherited-setter / CreateDataProperty semantics) and an array element,
+                    // which is not stored in its descriptor, are handled by the fallback.
+                    descriptor = null;
                 }
 
                 // Re-read the flags live every store: Object.defineProperty flips Writable in place on the same
@@ -1669,22 +1676,9 @@ internal sealed class JintMemberExpression : JintExpression
                 {
                     descriptor = _cachedReadDescriptor;
                 }
-                else
+                else if (!TryCacheOwnDescriptor(baseObject, determinedProperty, out descriptor))
                 {
-                    var ownDescriptor = baseObject.GetOwnProperty(determinedProperty);
-                    if (ReferenceEquals(ownDescriptor, PropertyDescriptor.Undefined))
-                    {
-                        _cachedReadObject = null;
-                        _cachedReadDescriptor = null;
-                        descriptor = null;
-                    }
-                    else
-                    {
-                        _cachedReadObject = baseObject;
-                        _cachedReadVersion = baseObject._propertiesVersion;
-                        _cachedReadDescriptor = ownDescriptor;
-                        descriptor = ownDescriptor;
-                    }
+                    descriptor = null;
                 }
 
                 const PropertyFlag WritablePlainDataMask =
