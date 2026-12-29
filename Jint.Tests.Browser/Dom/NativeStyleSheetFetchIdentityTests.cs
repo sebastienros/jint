@@ -56,7 +56,7 @@ public sealed class NativeStyleSheetFetchIdentityTests
                 </script>
                 <link id=sheet rel=stylesheet href=/sheet onload='loads++'>
                 """));
-        fixture.Page.Observe(new ReleaseObserver(hold.Release));
+        fixture.LetScriptRelease(hold, "releaseSheetBody");
         try
         {
             await fixture.Page.NavigateAsync(fixture.Url("/")).WaitAsync(Jint.Tests.TestBudgets.WedgeCeiling);
@@ -151,7 +151,7 @@ public sealed class NativeStyleSheetFetchIdentityTests
         await using var browser = new global::Jint.Browser.Browser();
         await using var context = await browser.NewContextAsync(new BrowserContextOptions { HttpClient = client });
         var page = await context.NewPageAsync();
-        page.Observe(new ReleaseObserver(() => handler.Release.TrySetResult()));
+        page.Observe(new ReleaseObserver("releaseSheetBody", () => handler.Release.TrySetResult()));
         try
         {
             await page.SetContentAsync("""
@@ -222,11 +222,5 @@ public sealed class NativeStyleSheetFetchIdentityTests
             runtime.Engine.SetValue("bRequestStarted", (Func<bool>) (() => Volatile.Read(ref handler.BRequests) != 0));
             runtime.Engine.SetValue("releaseBBody", (Action) (() => handler.ReleaseB.TrySetResult()));
         }
-    }
-
-    private sealed class ReleaseObserver(Action release) : IPageObserver
-    {
-        public void DocumentCreated(PageRuntime runtime, string loaderId)
-            => runtime.Engine.SetValue("releaseSheetBody", release);
     }
 }

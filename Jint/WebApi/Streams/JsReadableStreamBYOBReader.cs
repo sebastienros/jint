@@ -17,16 +17,13 @@ namespace Jint.WebApi.Streams;
 /// with a fresh, empty view onto the same memory. A <i>cancelled</i> stream discards the memory instead and
 /// the close steps receive <see cref="JsValue.Undefined"/>, which is the whole reason for the parameter.
 /// </remarks>
-internal abstract class ReadIntoRequest
+internal abstract class ReadIntoRequest : StreamReadRequest
 {
     /// <summary>Called when the buffer has been filled to at least its minimum.</summary>
     internal abstract void ChunkSteps(JsValue chunk);
 
     /// <summary>Called when no chunk is available because the stream is closed.</summary>
     internal abstract void CloseSteps(JsValue chunk);
-
-    /// <summary>Called when no chunk is available because the stream is errored.</summary>
-    internal abstract void ErrorSteps(JsValue error);
 }
 
 /// <summary>
@@ -49,5 +46,15 @@ internal sealed class JsReadableStreamBYOBReader : JsReadableStreamReader
 
     /// <summary>https://streams.spec.whatwg.org/#readablestreambyobreader-readintorequests</summary>
     internal Queue<ReadIntoRequest> ReadIntoRequests { get; } = new();
+
+    /// <inheritdoc />
+    internal override void AddWaiting(List<JsPromise> waiting)
+    {
+        base.AddWaiting(waiting);
+        foreach (var request in ReadIntoRequests)
+        {
+            request.AddWaiting(waiting);
+        }
+    }
 }
 #endif

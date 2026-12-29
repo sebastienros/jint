@@ -829,11 +829,13 @@ internal sealed class EcmaAccelerator
     internal readonly char EndTerminalChar;
     internal readonly string? RequiredLiteral;
     internal readonly int RequiredLiteralMinOffset;
-    internal readonly string? PrefixLiteral;
+    // A hit at i admits exactly one candidate start, i - CandidateLiteralOffset.
+    internal readonly string? CandidateLiteral;
+    internal readonly int CandidateLiteralOffset;
     internal readonly EcmaFastSet? FirstSet;
     internal readonly bool StartAnchoredNonMultiline;
     // A superset of the characters that can start a match whose first atom is case-insensitive, or that begins with
-    // nullable atoms, which neither PrefixLiteral nor FirstSet covers: without it /ZZQ/i over 64 KiB started the VM
+    // nullable atoms, which neither CandidateLiteral nor FirstSet covers: without it /ZZQ/i over 64 KiB started the VM
     // at every position.
     internal readonly SearchValues<char>? FirstChars;
     // FirstChars leaves out what a non-multiline ^ branch could start with, so the input's start is always a candidate.
@@ -1052,11 +1054,27 @@ internal sealed class EcmaAccelerator
         if (TryExtractPrefixInfo(nodes, root, out var startNonMl, out var prefixLit, out var firstSet))
         {
             StartAnchoredNonMultiline = startNonMl;
-            PrefixLiteral = prefixLit;
+            CandidateLiteral = prefixLit;
             FirstSet = firstSet;
         }
 
-        if (!StartAnchoredNonMultiline && PrefixLiteral is null && FirstSet is null)
+        if (TryExtractRequiredLiteral(nodes, root, minLengths, hasAmbiguousRepeat, out var reqLit, out var reqMinOffset, out var fixedOffset))
+        {
+            RequiredLiteral = reqLit;
+            RequiredLiteralMinOffset = reqMinOffset;
+            // Keep an existing prefix and avoid steering the search by a single common unit.
+            if (fixedOffset && !StartAnchoredNonMultiline && CandidateLiteral is null && reqLit!.Length >= 2)
+            {
+                CandidateLiteral = reqLit;
+                CandidateLiteralOffset = reqMinOffset;
+            }
+        }
+        else if (!StartAnchoredNonMultiline)
+        {
+            RequiredUnits = EcmaUnitFilters.BuildRequired(program, nodes, root, caseTables, FastSets);
+        }
+
+        if (!StartAnchoredNonMultiline && CandidateLiteral is null && FirstSet is null)
         {
             FirstStrings = TryBuildFirstStrings(nodes, root);
             FirstChars = TryBuildFirstChars(nodes, root, caseTables);
@@ -1064,16 +1082,6 @@ internal sealed class EcmaAccelerator
             {
                 FirstUnits = EcmaUnitFilters.BuildFirst(program, nodes, root, caseTables, FastSets, out FirstUnitsExcept, out FirstUnitsTryStart);
             }
-        }
-
-        if (TryExtractRequiredLiteral(nodes, root, minLengths, hasAmbiguousRepeat, out var reqLit, out var reqMinOffset))
-        {
-            RequiredLiteral = reqLit;
-            RequiredLiteralMinOffset = reqMinOffset;
-        }
-        else if (!StartAnchoredNonMultiline)
-        {
-            RequiredUnits = EcmaUnitFilters.BuildRequired(program, nodes, root, caseTables, FastSets);
         }
 
         _positionEligible = EcmaPositionMatcher.MayApply(program, nodes);
@@ -2151,31 +2159,12 @@ internal sealed class EcmaAccelerator
                     }
                     if (n.Kind == EcmaNodeKind.Alternative)
                     {
-                        var altList = new List<string>();
-                        if (!CollectAltBranches(nodes, itemId, altList) || altList.Count < 2)
+                        if (!TryBuildLiteralAltStep(nodes, itemId, capGroup, out var alternatives))
                         {
                             return false;
                         }
 
-                        int minB = int.MaxValue, maxB = 0;
-                        foreach (var b in altList)
-                        {
-                            if (!IsUnicodeSafeLiteral(b))
-                            {
-                                return false;
-                            }
-
-                            if (b.Length < minB)
-                            {
-                                minB = b.Length;
-                            }
-
-                            if (b.Length > maxB)
-                            {
-                                maxB = b.Length;
-                            }
-                        }
-                        parsed.Add(new(AtomicStepKind.LiteralAlt, null, altList.ToArray(), null, null, minB, maxB, capGroup));
+                        parsed.Add(alternatives);
                         continue;
                     }
                 }
@@ -2215,31 +2204,12 @@ internal sealed class EcmaAccelerator
                 }
                 else if (n.Kind == EcmaNodeKind.Alternative)
                 {
-                    var altList = new List<string>();
-                    if (!CollectAltBranches(nodes, itemId, altList) || altList.Count < 2)
+                    if (!TryBuildLiteralAltStep(nodes, itemId, capGroup, out var alternatives))
                     {
                         return false;
                     }
 
-                    int minB = int.MaxValue, maxB = 0;
-                    foreach (var b in altList)
-                    {
-                        if (!IsUnicodeSafeLiteral(b))
-                        {
-                            return false;
-                        }
-
-                        if (b.Length < minB)
-                        {
-                            minB = b.Length;
-                        }
-
-                        if (b.Length > maxB)
-                        {
-                            maxB = b.Length;
-                        }
-                    }
-                    parsed.Add(new(AtomicStepKind.LiteralAlt, null, altList.ToArray(), null, null, minB, maxB, capGroup));
+                    parsed.Add(alternatives);
                 }
                 else
                 {
@@ -2401,6 +2371,35 @@ internal sealed class EcmaAccelerator
         }
 
         steps = parsed.ToArray();
+        return true;
+    }
+
+    private bool TryBuildLiteralAltStep(ReadOnlySpan<EcmaNode> nodes, int id, int captureGroup, out AtomicStep step)
+    {
+        step = default;
+        var branches = new List<string>();
+        if (!CollectAltBranches(nodes, id, branches) || branches.Count < 2)
+        {
+            return false;
+        }
+
+        int min = int.MaxValue, max = 0;
+        foreach (var b in branches)
+        {
+            if (!IsUnicodeSafeLiteral(b))
+            {
+                return false;
+            }
+
+            min = Math.Min(min, b.Length);
+            max = Math.Max(max, b.Length);
+        }
+
+        // Longest first, as the scans take one branch and never return for another: a shorter branch that matches at the
+        // same place is a prefix of the longest (forwards, /(a|ab)xy/) or a suffix of it (backwards, /(b|ab)xy/). After
+        // the prefix stands a unit of the longest branch, which cannot begin the literal, and the suffix starts later.
+        branches.Sort(static (x, y) => y.Length.CompareTo(x.Length));
+        step = new(AtomicStepKind.LiteralAlt, null, branches.ToArray(), null, null, min, max, captureGroup);
         return true;
     }
 
@@ -2929,8 +2928,9 @@ internal sealed class EcmaAccelerator
     private bool TryExtractRequiredLiteral(
         ReadOnlySpan<EcmaNode> nodes, int root,
         ReadOnlySpan<int> minLengths, ReadOnlySpan<bool> hasAmbiguousRepeat,
-        out string? reqLit, out int reqMinOffset)
+        out string? reqLit, out int reqMinOffset, out bool fixedOffset)
     {
+        fixedOffset = false;
         reqLit = null;
         reqMinOffset = 0;
 
@@ -2943,9 +2943,13 @@ internal sealed class EcmaAccelerator
 
         var minOffset = 0;
         using var sb = new ValueStringBuilder();
-        string? best = null;
-        var bestOffset = 0;
-        var curOffset = 0;
+        // Keep the runs in one buffer and materialize only the winner. Copying each longer
+        // prefix into a string made compilation quadratic in the length of a literal run.
+        var bestStart = 0;
+        var bestLength = 0;
+        var runStart = 0;
+        var runOffset = 0;
+        var exact = !_program.Profile.IsUnicodeAware;
 
         for (var i = 0; i < items.Count; i++)
         {
@@ -2964,32 +2968,41 @@ internal sealed class EcmaAccelerator
             var n = nodes[cur];
             if (n.Kind == EcmaNodeKind.Literal && (n.EffectiveFlags & EcmaScriptFlags.IgnoreCase) == 0)
             {
-                if (sb.Length == 0)
-                {
-                    curOffset = minOffset;
-                }
-
                 sb.AppendScalar(n.Value);
-                if (sb.Length > (best?.Length ?? 0))
+                if (sb.Length - runStart > bestLength)
                 {
-                    best = sb.ToString();
-                    bestOffset = curOffset;
+                    bestStart = runStart;
+                    bestLength = sb.Length - runStart;
+                    reqMinOffset = runOffset;
+                    fixedOffset = exact;
                 }
             }
             else
             {
-                sb.Clear();
+                // In legacy mode a set or literal consumes one UTF-16 unit. Assertions consume
+                // none. Decline variable repeats, compound bodies and all Unicode-aware prefixes.
+                exact &= n.Kind switch
+                {
+                    EcmaNodeKind.Set or EcmaNodeKind.Literal or EcmaNodeKind.Empty or
+                    EcmaNodeKind.Start or EcmaNodeKind.End or EcmaNodeKind.WordBoundary or
+                    EcmaNodeKind.NotWordBoundary or EcmaNodeKind.Lookahead or EcmaNodeKind.NegativeLookahead or
+                    EcmaNodeKind.Lookbehind or EcmaNodeKind.NegativeLookbehind => true,
+                    EcmaNodeKind.Repeat => n.Min == n.Max && nodes[n.X].Kind is EcmaNodeKind.Set or EcmaNodeKind.Literal,
+                    _ => false
+                };
+                runStart = sb.Length;
+                runOffset = SaturatingAdd(minOffset, minLengths[id]);
             }
             minOffset = SaturatingAdd(minOffset, minLengths[id]);
         }
 
-        if (best is not null && IsUnicodeSafeLiteral(best))
+        if (bestLength == 0)
         {
-            reqLit = best;
-            reqMinOffset = bestOffset;
-            return true;
+            return false;
         }
-        return false;
+
+        reqLit = sb.AsSpan().Slice(bestStart, bestLength).ToString();
+        return IsUnicodeSafeLiteral(reqLit);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -4306,7 +4319,10 @@ internal sealed class EcmaAccelerator
 
                 return CompleteSimpleMatch(pos, end, _repeatCaptureGroup, operation, groups, out match);
             }
-            pos += Math.Max(1, unitLen + 1);
+
+            // FindFirst steps over the character that ended the run, under u/v as a whole pair: no match begins at its
+            // trail half (/[^\u{1F600}]{2}/u).
+            pos += unitLen;
         }
 
         if (!TryChargeFast(ref state, startAt, input.Length, Math.Max(1, input.Length - startAt)))

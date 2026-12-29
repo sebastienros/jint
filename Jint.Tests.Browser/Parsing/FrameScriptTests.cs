@@ -461,7 +461,7 @@ public class FrameScriptTests
                 <!doctype html><script>
                 var events = [];
                 document.addEventListener('DOMContentLoaded', () => events.push('dcl'));
-                addEventListener('load', e => events.push('load:' + (e.target === window)));
+                addEventListener('load', e => events.push('load:' + (e.target === document && e.currentTarget === window)));
                 onload = () => events.push('handler');
                 var parentTitle = parent.document.title;
                 </script>

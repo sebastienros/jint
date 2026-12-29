@@ -207,29 +207,27 @@ internal abstract partial class IteratorInstance
     /// reaction has no capability that would take it otherwise. Declined by the engine's interop exception handler, it
     /// propagates as it is.
     /// </summary>
-    private sealed class AsyncCloseContinuation : IPromiseContinuation
+    private sealed class AsyncCloseContinuation : StepsContinuation
     {
         private readonly IteratorInstance _record;
         private readonly CompletionType _completion;
         private readonly Realm _realm;
         private readonly Action<JsValue?> _onClosed;
-        private readonly IPromiseWaiter? _waiter;
 
         public AsyncCloseContinuation(
             IteratorInstance record,
             CompletionType completion,
             Realm realm,
             Action<JsValue?> onClosed,
-            IPromiseWaiter? waiter)
+            IPromiseWaiter? waiter) : base(waiter)
         {
             _record = record;
             _completion = completion;
             _realm = realm;
             _onClosed = onClosed;
-            _waiter = waiter;
         }
 
-        public void Invoke(Engine engine, JsValue value, ReactionType type)
+        protected override void Run(Engine engine, JsValue value, ReactionType type)
         {
             using var realm = new RealmScope(engine, _realm);
             var error = AsyncIteratorCloseError(_realm, _completion, value, type == ReactionType.Reject);
@@ -244,7 +242,5 @@ internal abstract partial class IteratorInstance
 
             _onClosed(error);
         }
-
-        public void AddWaiting(List<JsPromise> waiting) => _waiter?.AddWaiting(waiting);
     }
 }

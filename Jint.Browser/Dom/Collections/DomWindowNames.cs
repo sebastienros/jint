@@ -1,3 +1,4 @@
+using Jint.Browser.Runtime;
 using Jint.HtmlParser;
 using Jint.Native;
 
@@ -11,7 +12,6 @@ namespace Jint.Browser.Dom.Collections;
 internal static class DomWindowNames
 {
     private static readonly DomNamedElements Elements = new ElementRule();
-    private static readonly DomNamedElements Frames = new FrameRule();
 
     /// <summary>
     /// The window of the first frame that has the name, else the one element that has it, else the collection of those that
@@ -20,11 +20,13 @@ internal static class DomWindowNames
     /// <remarks>
     /// A page reads its elements by their <c>id</c> between changes of the document, and every global that a script tests for
     /// and nobody defines asks here too. Neither walks the tree for itself, and nor does a name that one element has alone.
-    /// The index of the ids does: it is built again by one walk at the first read after a node came or went.
+    /// The index of the ids does: it is built again by one walk at the first read after a node came or went, or after an
+    /// <c>id</c> was written or removed.
     /// </remarks>
     internal static bool TryGet(DomRealm realm, Document document, string name, out JsValue value)
     {
-        if (Frames.TryFind(realm, document, name, out var frame, out _))
+        var frame = PageRuntime.Find(realm.Engine) is { } runtime ? FrameWindows.Find(runtime, realm, document, name) : null;
+        if (frame is not null)
         {
             value = DomFrameMembers.ContentWindow(realm, frame);
             if (!value.IsNull()) return true;
@@ -37,8 +39,8 @@ internal static class DomWindowNames
             return true;
         }
 
-        // A frame of another origin shows script no window here, and one without a document has none. Its element is all
-        // there is then.
+        // A frame of another origin shows script no window here, and one over the limit of the host has none. Its element is
+        // all there is then.
         first ??= frame;
         value = first is null ? JsValue.Undefined : realm.WrapNode(first);
         return first is not null;
@@ -67,21 +69,6 @@ internal static class DomWindowNames
 
             only ??= named;
             return named is null || ReferenceEquals(named, only);
-        }
-    }
-
-    /// <summary>
-    /// The target name of a child navigable, which is the <c>name</c> of its frame: no script can give it another one here.
-    /// </summary>
-    private sealed class FrameRule : DomNamedElements
-    {
-        protected override bool CanGiveName(Element element)
-            => element.NamespaceUri == Namespaces.Html && element.LocalName is "iframe" or "frame";
-
-        protected override void GetNames(Element element, out string? id, out string? name)
-        {
-            id = null;
-            name = CanGiveName(element) ? element.GetAttributeNodeNS(null, "name")?.Value : null;
         }
     }
 }

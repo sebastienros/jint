@@ -55,6 +55,9 @@ internal sealed class JsReadableStreamDefaultController : JsReadableStreamContro
     internal override void PullSteps(ReadRequest readRequest)
         => ReadableStreamDefaultControllerOperations.PullSteps(this, readRequest);
 
+    /// <inheritdoc />
+    internal override void CallPullIfNeeded() => ReadableStreamDefaultControllerOperations.CallPullIfNeeded(this);
+
     /// <summary>
     /// https://streams.spec.whatwg.org/#rs-default-controller-private-cancel
     /// </summary>

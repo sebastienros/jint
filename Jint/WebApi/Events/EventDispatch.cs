@@ -77,9 +77,8 @@ internal readonly record struct EventPathItem(
 /// which allocates no path list and behaves exactly as it did before this file existed.
 /// </para>
 /// <para>
-/// <b>What is deliberately not here.</b> The <i>legacy target override flag</i>, which HTML uses only to make
-/// a <c>load</c> event fired at a <c>Window</c> report the document as its target — a host wanting it
-/// overrides <see cref="JsEventTarget.EventTargetValue"/> or dispatches at the document. The touch target
+/// <b>What is deliberately not here.</b> The <i>legacy target override flag</i>, which HTML sets only for a
+/// <c>Window</c>: that has no path, so <see cref="JsEventTarget.DispatchEvent"/> serves it. The touch target
 /// list, for want of a <c>TouchEvent</c>. And <i>invoke</i>'s second pass over the four
 /// <c>webkit</c>-prefixed animation and
 /// transition types, which needs an engine that can fire an <c>animationend</c>.
@@ -191,8 +190,8 @@ internal static class EventDispatch
         List<EventPathItem> path,
         ref JsEventTarget? activationTarget)
     {
-        // Step 6.3. targetOverride is the target itself: the legacy target override flag is HTML's and is
-        // never given here.
+        // Step 6.3. targetOverride is the target itself. The legacy target override flag is only for a window, which
+        // has no path: JsEventTarget.DispatchEvent takes the document and does not come here.
         Append(path, target, targetRoot, target, relatedTarget, slotInClosedTree: false);
 
         // Steps 6.4 and 6.5.

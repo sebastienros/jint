@@ -2,8 +2,8 @@
 namespace Jint.WebApi;
 
 /// <summary>
-/// The objects of one kind that an engine has to reach when an evaluation cycle ends, held <b>weakly</b>. Engine thread
-/// only.
+/// The objects of one kind that an engine has to reach when an evaluation cycle ends, held <b>weakly</b> unless
+/// <see cref="Entry.Held"/> says otherwise. Engine thread only.
 /// </summary>
 /// <remarks>
 /// Weak, because a strong list would turn <c>while (true) new MessageChannel();</c> into a leak that the engine itself
@@ -47,6 +47,7 @@ internal sealed class WeakRegistry<T>(Func<T, bool>? isInert = null) where T : c
     internal void Remove(Entry entry)
     {
         entry.Target = null;
+        entry.Held = null;
 
         var last = _entries[--_count];
         (_entries[entry.Index], _entries[_count]) = (last, entry);
@@ -91,6 +92,9 @@ internal sealed class WeakRegistry<T>(Func<T, bool>? isInert = null) where T : c
     internal sealed class Entry() : WeakReference(null)
     {
         internal int Index { get; set; }
+
+        /// <summary>What the registry keeps alive with this entry, or <see langword="null"/> for an entry that is only weak.</summary>
+        internal T? Held { get; set; }
     }
 }
 #endif

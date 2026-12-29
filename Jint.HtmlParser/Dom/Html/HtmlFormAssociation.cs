@@ -228,7 +228,7 @@ internal static class HtmlFormAssociation
             }
 
             // No form can own this leaf, so all it can give is a name of the document, and that needs no climb to the root.
-            if (document.SupportedNames is not null && HtmlSupportedNames.CanGiveDocument(leaf))
+            if (document.SupportedNames is not null && HtmlSupportedNames.CanNameDocument(leaf))
             {
                 HtmlSupportedNames.Include(leaf);
             }
@@ -358,7 +358,7 @@ internal static class HtmlFormAssociation
             probe?.Visit();
             if (current is Element element)
             {
-                if (HtmlFormState.IsFormAssociated(element) || orNamesDocument && HtmlSupportedNames.CanGiveDocument(element))
+                if (HtmlFormState.IsFormAssociated(element) || orNamesDocument && HtmlSupportedNames.CanNameDocument(element))
                 {
                     yield return element;
                 }

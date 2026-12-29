@@ -1,4 +1,3 @@
-using Jint.Browser.Runtime;
 using Jint.Tests.Browser.Navigation;
 
 namespace Jint.Tests.Browser.Runtime;
@@ -17,17 +16,9 @@ public sealed class FrameLoadOrderTests
     [TestCase("srcdoc='<script></script><p>first'")]
     public async Task ATimerDuringTheFetchOfTheSecondFrameFindsTheBodyOfTheFirst(string first)
     {
-        var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var hold = new ResponseHold();
         await using var fixture = await LoopbackPage.CreateAsync(server => server
-            .Map("/child", _ => new LoopbackResponse
-            {
-                Body = "<p>child",
-                WriteBodyAsync = async (stream, token) =>
-                {
-                    await released.Task.WaitAsync(token);
-                    await stream.WriteAsync("<p>child"u8.ToArray(), token);
-                },
-            }.With("Content-Type", "text/html"))
+            .Map("/child", _ => LoopbackResponse.Html("<p>child").HeldBy(hold))
             .MapHtml("/", $$"""
                 <script>
                     let ticks = 0;
@@ -39,18 +30,11 @@ public sealed class FrameLoadOrderTests
                 </script>
                 <iframe id=o {{first}}></iframe><iframe id=f src=/child></iframe>
                 """));
-        fixture.Page.Observe(new ReleaseObserver(released));
-        try
-        {
-            await fixture.Page.NavigateAsync(fixture.Url("/")).WaitAsync(Jint.Tests.TestBudgets.WedgeCeiling);
-            (await fixture.Page.EvaluateAsync<string>("[...states].join() + ' ' + document.getElementById('f').contentDocument.body.textContent"))
-                .Should().Be("body child");
-            fixture.Page.Errors.Should().BeEmpty();
-        }
-        finally
-        {
-            released.TrySetResult();
-        }
+        fixture.LetScriptRelease(hold);
+        await fixture.Page.NavigateAsync(fixture.Url("/")).WaitAsync(Jint.Tests.TestBudgets.WedgeCeiling);
+        (await fixture.Page.EvaluateAsync<string>("[...states].join() + ' ' + document.getElementById('f').contentDocument.body.textContent"))
+            .Should().Be("body child");
+        fixture.Page.Errors.Should().BeEmpty();
     }
 
     [Test]
@@ -86,7 +70,7 @@ public sealed class FrameLoadOrderTests
     [TestCase("<script src=/slow.js></script>")]
     public async Task ATaskDoesNotWaitForTheFramesBehind(string wait)
         => (await LoadAsync($$"""
-            <script>setTimeout(() => heard.push('first ' + length), 0); setTimeout(() => heard.push('second'), 1);</script>
+            <script>setTimeout(() => heard.push('first ' + length), 0); setTimeout(() => { heard.push('second'); release(); }, 1);</script>
             <iframe id=a srcdoc="{{wait}}"></iframe>
             <iframe id=b srcdoc="{{wait}}"></iframe>
             """)).Should().StartWith("first 2,second,");
@@ -101,6 +85,7 @@ public sealed class FrameLoadOrderTests
                     const added = document.createElement('iframe');
                     document.body.append(added);
                     heard.push('added ' + !!added.contentDocument?.body);
+                    release();
                 }, 0);
             </script>
             <iframe id=a srcdoc="<script src=/slow.js></script>"></iframe>
@@ -156,19 +141,11 @@ public sealed class FrameLoadOrderTests
     /// </summary>
     private static async Task<string?> LoadWithStyleSheetAsync(string frames, string task)
     {
-        var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var hold = new ResponseHold();
         await using var fixture = await LoopbackPage.CreateAsync(server => server
             .MapHtml("/b", "<p>b<script>onmessage = e => parent.heard.push(e.data)</script>")
             .Map("/import.css", static _ => new LoopbackResponse { Body = "@import '/slow.css';" }.With("Content-Type", "text/css"))
-            .Map("/slow.css", _ => new LoopbackResponse
-            {
-                Body = "p { color: red }",
-                WriteBodyAsync = async (stream, token) =>
-                {
-                    await released.Task.WaitAsync(token);
-                    await stream.WriteAsync("p { color: red }"u8.ToArray(), token);
-                },
-            }.With("Content-Type", "text/css"))
+            .Map("/slow.css", _ => LoopbackResponse.Css("p { color: red }").HeldBy(hold))
             .MapHtml("/", $$"""
                 <script>
                     globalThis.heard = [];
@@ -182,61 +159,37 @@ public sealed class FrameLoadOrderTests
                     }, 0);
                 </script>{{frames}}
                 """));
-        fixture.Page.Observe(new ReleaseObserver(released));
-        try
-        {
-            await fixture.Page.NavigateAsync(fixture.Url("/")).WaitAsync(Jint.Tests.TestBudgets.WedgeCeiling);
-            fixture.Page.Errors.Should().BeEmpty();
-            return await fixture.Page.EvaluateAsync<string>("""
-                (() => {
-                    const count = view => Array.from(view).reduce((sum, inner) => sum + count(inner), view.document.styleSheets.length);
-                    return heard.concat(document.getElementById('a') ? 'sheets ' + count(window) : []).join();
-                })()
-                """);
-        }
-        finally
-        {
-            released.TrySetResult();
-        }
+        fixture.LetScriptRelease(hold);
+        await fixture.Page.NavigateAsync(fixture.Url("/")).WaitAsync(Jint.Tests.TestBudgets.WedgeCeiling);
+        fixture.Page.Errors.Should().BeEmpty();
+        return await fixture.Page.EvaluateAsync<string>("""
+            (() => {
+                const count = view => Array.from(view).reduce((sum, inner) => sum + count(inner), view.document.styleSheets.length);
+                return heard.concat(document.getElementById('a') ? 'sheets ' + count(window) : []).join();
+            })()
+            """);
     }
 
-    /// <summary>Loads a page with <paramref name="frames"/> and answers what ran, in order.</summary>
+    /// <summary>
+    /// Loads a page with <paramref name="frames"/> and answers what ran, in order. <c>/slow.js</c> and <c>/slow.css</c> are
+    /// held until a script calls <c>release()</c>.
+    /// </summary>
     private static async Task<string?> LoadAsync(string frames)
     {
+        var hold = new ResponseHold();
         await using var fixture = await LoopbackPage.CreateAsync(server => server
             .MapHtml("/b", "<script>parent.heard.push('b')</script>")
-            .Map("/slow.js", static _ => new LoopbackResponse
-            {
-                Body = "parent.heard.push('slow')",
-                WriteBodyAsync = static async (stream, token) =>
-                {
-                    await Task.Delay(100, token);
-                    await stream.WriteAsync("parent.heard.push('slow')"u8.ToArray(), token);
-                },
-            }.With("Content-Type", "text/javascript"))
-            .Map("/slow.css", static _ => new LoopbackResponse
-            {
-                Body = "p { color: red }",
-                WriteBodyAsync = static async (stream, token) =>
-                {
-                    await Task.Delay(100, token);
-                    await stream.WriteAsync("p { color: red }"u8.ToArray(), token);
-                },
-            }.With("Content-Type", "text/css"))
+            .Map("/slow.js", _ => LoopbackResponse.Script("parent.heard.push('slow')").HeldBy(hold))
+            .Map("/slow.css", _ => LoopbackResponse.Css("p { color: red }").HeldBy(hold))
             .MapHtml("/", $$"""
                 <script>
                     globalThis.heard = [];
                     document.addEventListener('load', e => e.target.id && heard.push('load ' + e.target.id), true);
                 </script>{{frames}}
                 """));
+        fixture.LetScriptRelease(hold);
         await fixture.Page.NavigateAsync(fixture.Url("/")).WaitAsync(Jint.Tests.TestBudgets.WedgeCeiling);
         fixture.Page.Errors.Should().BeEmpty();
         return await fixture.Page.EvaluateAsync<string>("heard.join()");
-    }
-
-    private sealed class ReleaseObserver(TaskCompletionSource released) : IPageObserver
-    {
-        public void DocumentCreated(PageRuntime runtime, string loaderId)
-            => runtime.Engine.SetValue("release", (Action) (() => released.TrySetResult()));
     }
 }

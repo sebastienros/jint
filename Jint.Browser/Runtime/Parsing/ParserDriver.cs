@@ -123,7 +123,6 @@ internal sealed partial class ParserDriver : IDisposable
         _resourceWatchReferences.Clear();
         _pendingStyleCompletions.Clear();
         ClearNativeRecovery();
-        _candidateShadowHosts.Clear();
     }
 
     private PageLoad Run(string markup, string contentType, Action<NavigationPhase>? onPhase,
@@ -356,9 +355,9 @@ internal sealed partial class ParserDriver : IDisposable
         {
             if (!_cancellationToken.IsCancellationRequested && (isCurrent?.Invoke() ?? true))
             {
-                if (type == "load" && IsHtml(element, "iframe") && element is { } frame)
+                if (type == "load" && DomFrameMembers.IsFrame(element))
                 {
-                    FinishFrame(frame);
+                    FinishFrame(element);
                 }
                 else
                 {
@@ -1050,7 +1049,7 @@ internal sealed partial class ParserDriver : IDisposable
         if (window is not null)
         {
             if (recordTiming && _runtime.NavigationTiming is { } start) start.LoadEventStart = _runtime.Engine._webApi!.CurrentHighResolutionTime;
-            PageEvents.Fire(_runtime, window, "load");
+            PageEvents.FireLoadOrUnload(_runtime, window, "load");
             if (recordTiming && _runtime.NavigationTiming is { } end)
             {
                 end.LoadEventEnd = _runtime.Engine._webApi!.CurrentHighResolutionTime;
@@ -1076,12 +1075,12 @@ internal sealed partial class ParserDriver : IDisposable
     /// </para>
     /// <para>
     /// <b>Only a frame that has a document fires.</b> One whose fetch failed has the unreadable document
-    /// <see cref="LoadFrame"/> gives it, and one with no <c>src</c> has <c>about:blank</c>; one over
-    /// <see cref="BrowserOptions.MaxFrameDocuments"/> has none and hears nothing, because nothing was attempted.
+    /// <see cref="LoadFrame"/> gives it, and one with no <c>src</c>, or with one that no frame loads, has
+    /// <c>about:blank</c>; one over <see cref="BrowserOptions.MaxFrameDocuments"/> has none and hears nothing,
+    /// because nothing was attempted.
     /// </para>
     /// <para>
-    /// <see cref="FireAt"/> dispatches completion through Jint's event system. A <c>&lt;frame&gt;</c> is not
-    /// here because legacy frame documents are unavailable.
+    /// <see cref="FireAt"/> dispatches completion through Jint's event system.
     /// </para>
     /// </remarks>
     private bool FireFrameLoads(Document document)
@@ -1089,7 +1088,7 @@ internal sealed partial class ParserDriver : IDisposable
         var completed = true;
         foreach (var element in NativeElements(document))
         {
-            if (IsHtml(element, "iframe") && DomBrowsingContext.OfFrame(element)?.Active is not null)
+            if (DomFrameMembers.IsFrame(element) && DomBrowsingContext.OfFrame(element)?.Active is not null)
             {
                 FinishFrame(element);
                 // A listener can have removed the frame or given it another document.
@@ -1123,7 +1122,7 @@ internal sealed partial class ParserDriver : IDisposable
             dom.LoadCompleted = true;
             // The events of a document that is not fully active any more reach nobody (Realm.IsFullyActive).
             SetFrameReadyState(dom, "complete");
-            PageEvents.Fire(_runtime, dom.WindowTarget!, "load");
+            PageEvents.FireLoadOrUnload(_runtime, dom.WindowTarget!, "load");
             PageEvents.FirePageTransition(_runtime, dom.WindowTarget!, "pageshow");
         }
         else

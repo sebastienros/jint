@@ -692,46 +692,6 @@ public class PuppeteerSharpPageTests
     private static Task<string> FetchAsync(IPage page, string url)
         => page.EvaluateFunctionAsync<string>("url => fetch(url, {cache: 'no-store'}).then(r => r.text(), () => 'refused')", url).WaitAsync(Bound);
 
-    /// <summary>An <see cref="Microsoft.Extensions.Logging.ILoggerFactory"/> that keeps every error a client logged.</summary>
-    private sealed class RecordingLoggerFactory : Microsoft.Extensions.Logging.ILoggerFactory
-    {
-        private readonly System.Collections.Concurrent.ConcurrentQueue<(string Message, Exception? Exception)> _errors = new();
-
-        /// <summary>Every entry logged at error level or above, as its message and its exception.</summary>
-        internal IReadOnlyCollection<(string Message, Exception? Exception)> Errors => [.. _errors];
-
-        public Microsoft.Extensions.Logging.ILogger CreateLogger(string categoryName) => new Recorder(this);
-
-        public void AddProvider(Microsoft.Extensions.Logging.ILoggerProvider provider)
-        {
-        }
-
-        public void Dispose()
-        {
-        }
-
-        private sealed class Recorder(RecordingLoggerFactory owner) : Microsoft.Extensions.Logging.ILogger
-        {
-            public IDisposable? BeginScope<TState>(TState state)
-                where TState : notnull => null;
-
-            public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
-
-            public void Log<TState>(
-                Microsoft.Extensions.Logging.LogLevel logLevel,
-                Microsoft.Extensions.Logging.EventId eventId,
-                TState state,
-                Exception? exception,
-                Func<TState, Exception?, string> formatter)
-            {
-                if (logLevel >= Microsoft.Extensions.Logging.LogLevel.Error)
-                {
-                    owner._errors.Enqueue((formatter(state, exception), exception));
-                }
-            }
-        }
-    }
-
     /// <summary>Polls a condition, failing rather than hanging.</summary>
     private static async Task WaitUntilAsync(Func<bool> condition)
     {

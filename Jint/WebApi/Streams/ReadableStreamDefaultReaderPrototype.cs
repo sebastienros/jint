@@ -164,6 +164,8 @@ internal sealed partial class ReadableStreamDefaultReaderPrototype : Prototype
             => _capability.Resolve(IteratorResult.CreateValueIteratorPosition(_engine, JsValue.Undefined, JsBoolean.True));
 
         internal override void ErrorSteps(JsValue error) => _capability.Reject(error);
+
+        public override void AddWaiting(List<JsPromise> waiting) => _capability.AddWaiting(waiting);
     }
 }
 #endif

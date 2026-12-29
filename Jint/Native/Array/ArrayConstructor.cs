@@ -274,63 +274,56 @@ public sealed partial class ArrayConstructor : Constructor
         PromiseCapability promiseCapability,
         ulong k)
     {
-        try
+        if (!iterator.TryCallNextMethod(_realm, out var nextPromise, out var error))
         {
-            // Call(iteratorRecord.[[NextMethod]], iteratorRecord.[[Iterator]])
-            var next = iterator.CallNextMethod();
+            promiseCapability.Reject(error);
+            return;
+        }
 
-            // The result should be a promise (or wrap it in one)
-            var promiseResolve = _realm.Intrinsics.Promise.PromiseResolve(next);
-
-            var capturedK = k;
-            PromiseOperations.UponPromise(_engine, (JsPromise) promiseResolve, iterResult =>
+        var capturedK = k;
+        PromiseOperations.UponPromise(_engine, nextPromise, iterResult =>
+        {
+            if (iterResult is not ObjectInstance iterResultObj)
             {
-                if (iterResult is not ObjectInstance iterResultObj)
-                {
-                    promiseCapability.Reject(_realm.Intrinsics.TypeError.Construct("Iterator result is not an object"));
-                    return;
-                }
+                promiseCapability.Reject(_realm.Intrinsics.TypeError.Construct("Iterator result is not an object"));
+                return;
+            }
 
-                // Steps 8.d.vi and 8.d.viii: ? IteratorComplete(nextResult) and ? IteratorValue(nextResult). A getter
-                // that throws rejects the result and leaves the source open; it used to escape this reaction, so the
-                // result never settled (sebastienros/jint#4526).
-                bool done;
-                JsValue value;
+            // Steps 8.d.vi and 8.d.viii: ? IteratorComplete(nextResult) and ? IteratorValue(nextResult). A getter
+            // that throws rejects the result and leaves the source open; it used to escape this reaction, so the
+            // result never settled (sebastienros/jint#4526).
+            bool done;
+            JsValue value;
+            try
+            {
+                done = TypeConverter.ToBoolean(iterResultObj.Get(CommonProperties.Done));
+                value = done ? Undefined : iterResultObj.Get(CommonProperties.Value);
+            }
+            catch (Exception e) when (ThrowCompletion.Is(e))
+            {
+                promiseCapability.Reject(ThrowCompletion.ValueOf(e, _realm));
+                return;
+            }
+
+            if (done)
+            {
+                // Iteration complete - Set(A, "length", k, true)
                 try
                 {
-                    done = TypeConverter.ToBoolean(iterResultObj.Get(CommonProperties.Done));
-                    value = done ? Undefined : iterResultObj.Get(CommonProperties.Value);
+                    target.SetLength(capturedK);
+                    promiseCapability.Resolve(target.Target);
                 }
                 catch (Exception e) when (ThrowCompletion.Is(e))
                 {
                     promiseCapability.Reject(ThrowCompletion.ValueOf(e, _realm));
-                    return;
                 }
+                return;
+            }
 
-                if (done)
-                {
-                    // Iteration complete - Set(A, "length", k, true)
-                    try
-                    {
-                        target.SetLength(capturedK);
-                        promiseCapability.Resolve(target.Target);
-                    }
-                    catch (Exception e) when (ThrowCompletion.Is(e))
-                    {
-                        promiseCapability.Reject(ThrowCompletion.ValueOf(e, _realm));
-                    }
-                    return;
-                }
-
-                ProcessAsyncIteratorValue(value, target, callable, thisArg, promiseCapability, capturedK, iterator);
-            },
-            reason => promiseCapability.Reject(reason),
-            promiseCapability);
-        }
-        catch (Exception e) when (ThrowCompletion.Is(e))
-        {
-            promiseCapability.Reject(ThrowCompletion.ValueOf(e, _realm));
-        }
+            ProcessAsyncIteratorValue(value, target, callable, thisArg, promiseCapability, capturedK, iterator);
+        },
+        reason => promiseCapability.Reject(reason),
+        promiseCapability);
     }
 
     /// <summary>

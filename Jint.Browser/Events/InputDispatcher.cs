@@ -821,7 +821,7 @@ internal static partial class InputDispatcher
         }
         else
         {
-            FocusController.Blur(dom, from);
+            FocusController.Blur(dom, focused ?? from);
         }
     }
 

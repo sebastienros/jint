@@ -191,6 +191,37 @@ public class HostInterruptionStackTests
             };
             target.addEventListener('x', () => { if (left-- > 0) descend(); else stop(); });
             """),
+        new("pull of a stream", """
+            var readers = [];
+            for (let i = 0; i <= depth; i++) {
+                readers[i] = new ReadableStream({ pull(c) { descend(i - 1); c.enqueue(1); } }, { highWaterMark: 0 }).getReader();
+            }
+            function descend(n) { if (n === 0) return stop(); readers[n].read(); }
+            """),
+        new("size of a source", """
+            var controllers = [];
+            for (let i = 0; i <= depth; i++) {
+                new ReadableStream({ start(c) { controllers[i] = c; } }, { size() { descend(i - 1); return 1; } });
+            }
+            function descend(n) { if (n === 0) return stop(); controllers[n].enqueue(1); }
+            """),
+        new("size of the readable side of a transform", """
+            var controllers = [];
+            for (let i = 0; i <= depth; i++) {
+                new TransformStream({ start(c) { controllers[i] = c; } }, { }, { highWaterMark: 1, size() { descend(i - 1); return 1; } });
+            }
+            function descend(n) { if (n === 0) return stop(); controllers[n].enqueue(1); }
+            """),
+        new("write of a stream", """
+            var writers = [];
+            for (let i = 0; i <= depth; i++) { writers[i] = new WritableStream({ write() { descend(i - 1); } }).getWriter(); }
+            function descend(n) { if (n === 0) return stop(); writers[n].write(1); }
+            """),
+        new("cancel of a stream", """
+            var streams = [];
+            for (let i = 0; i <= depth; i++) { streams[i] = new ReadableStream({ cancel() { descend(i - 1); } }); }
+            function descend(n) { if (n === 0) return stop(); streams[n].cancel(); }
+            """),
 #endif
         new("module that a deferred import evaluates", "", Run: ""),
 

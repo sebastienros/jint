@@ -112,6 +112,41 @@ public class HostReplacedInterruptionTests
             show(g.next()); show(g.return(5)); show(g.next());
             """),
 
+        new("Array.fromAsync", "show(Array.fromAsync([1, 2], async x => { act(); return x; }));"),
+        new("Array.fromAsync of an array-like", "show(Array.fromAsync({ length: 2, 0: 1, 1: 2 }, x => { act(); return x; }));"),
+        new("async iterator helper", """
+            const helper = (async function* () { yield 5; yield 6; })().map(async x => { act(); return x; });
+            show(helper.next()); Promise.resolve().then(async () => { for (let i = 0; i < 20; i++) { await null; } show(helper.next()); });
+            """),
+        new("async iterator helper, first call of its source", """
+            const source = { __proto__: AsyncIterator.prototype, next() { act(); return { value: 5 }; }, return() { record('closed'); return { }; } };
+            const helper = source.take(2);
+            show(helper.next()); Promise.resolve().then(async () => { for (let i = 0; i < 20; i++) { await null; } show(helper.next()); });
+            """),
+        new("async iterator, closed", """
+            const source = { __proto__: AsyncIterator.prototype, next() { return { value: 5 }; }, return() { act(); return { }; } };
+            show(source.find(() => true)); show(source.take(0).next());
+            """),
+        new("forEach of an async iterator", "show((async function* () { yield 5; yield 6; })().forEach(() => { act(); }));"),
+
+#if NET8_0_OR_GREATER
+        new("pull", "show(new ReadableStream({ pull(c) { act(); c.enqueue(5); } }).getReader().read());"),
+        new("size of a source", """
+            let controller;
+            const r = new ReadableStream({ start(c) { controller = c; } }, { highWaterMark: 1, size() { act(); return 1; } }).getReader();
+            try { controller.enqueue(5); } catch (e) { record('thrown ' + e); }
+            show(r.read());
+            """),
+        new("done of an iterable behind a stream", """
+            const values = { [Symbol.asyncIterator]() { return this; }, next() { return { get done() { act(); return false; }, value: 5 }; } };
+            show(ReadableStream.from(values).getReader().read());
+            """),
+        new("write", """
+            const w = new WritableStream({ write() { act(); } }).getWriter();
+            show(w.write(1)); show(w.write(2)); show(w.close());
+            """),
+#endif
+
         new("import", "show(import('acts'));"),
         new("import of a module that awaits", "show(import('awaitsAndActs'));"),
         new("import of a module that acts and awaits", "show(import('actsAndAwaits'));"),
@@ -178,6 +213,10 @@ public class HostReplacedInterruptionTests
             {
                 options.CatchClrExceptions();
             }
+
+#if NET8_0_OR_GREATER
+            options.UseWebApis();
+#endif
         });
         if (cleanUp == CleanUp.WithAnExceptionThatScriptMayCatch)
         {

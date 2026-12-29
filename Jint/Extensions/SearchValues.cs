@@ -23,6 +23,13 @@ file sealed class CharSearchValues : SearchValues<char>
 
     internal CharSearchValues(ReadOnlySpan<char> input)
     {
+        // An empty set is valid and contains nothing. Without a smallest and a largest character it has no range.
+        if (input.IsEmpty)
+        {
+            _data = [];
+            return;
+        }
+
         _min = char.MaxValue;
         var max = char.MinValue;
         foreach (var c in input)

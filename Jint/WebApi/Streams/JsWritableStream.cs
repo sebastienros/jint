@@ -107,8 +107,36 @@ internal sealed class JsWritableStream : JsStream
     /// <summary>https://streams.spec.whatwg.org/#writablestream-pendingabortrequest</summary>
     internal PendingAbortRequest? PendingAbortRequest { get; set; }
 
+    /// <summary>
+    /// The abort request whose sink <c>abort()</c> is running. The standard keeps it in a local of
+    /// <c>WritableStreamFinishErroring</c>; here the end of the evaluation cycle has to find it.
+    /// </summary>
+    internal PendingAbortRequest? InFlightAbortRequest { get; set; }
+
     /// <summary>https://streams.spec.whatwg.org/#writablestream-writerequests</summary>
     internal Queue<PromiseCapability> WriteRequests { get; } = new();
+
+    /// <summary>
+    /// The promise of the request that is answered last of all that wait now, or <see langword="null"/>. The writes are
+    /// answered in their order, then a close, and an abort answers what is left.
+    /// </summary>
+    internal JsPromise? LastRequest
+    {
+        get
+        {
+            var last = PendingAbortRequest?.Capability ?? InFlightAbortRequest?.Capability ?? CloseRequest ?? InFlightCloseRequest;
+            if (last is null)
+            {
+                last = InFlightWriteRequest;
+                foreach (var request in WriteRequests)
+                {
+                    last = request;
+                }
+            }
+
+            return last is null ? null : StreamPromises.PromiseOf(last);
+        }
+    }
 
     /// <summary>https://streams.spec.whatwg.org/#writablestream-backpressure</summary>
     internal bool Backpressure { get; set; }
@@ -121,5 +149,22 @@ internal sealed class JsWritableStream : JsStream
 
     /// <inheritdoc />
     internal override void AbandonSide(JsValue error) => WritableStreamOperations.Abandon(this, error);
+
+    /// <inheritdoc />
+    private protected override void AddWaitingOfSide(List<JsPromise> waiting)
+    {
+        foreach (var request in WriteRequests)
+        {
+            request.AddWaiting(waiting);
+        }
+
+        InFlightWriteRequest?.AddWaiting(waiting);
+        CloseRequest?.AddWaiting(waiting);
+        InFlightCloseRequest?.AddWaiting(waiting);
+        PendingAbortRequest?.Capability.AddWaiting(waiting);
+        InFlightAbortRequest?.Capability.AddWaiting(waiting);
+        Writer?.ReadyCapability.AddWaiting(waiting);
+        Writer?.ClosedCapability.AddWaiting(waiting);
+    }
 }
 #endif
