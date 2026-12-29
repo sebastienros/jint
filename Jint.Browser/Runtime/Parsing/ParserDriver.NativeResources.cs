@@ -17,7 +17,6 @@ internal sealed partial class ParserDriver
     private readonly ConditionalWeakTable<Element, ResourceSource> _resourceSources = new();
     private readonly LinkedList<PendingFrameDocument> _pendingFrameDocuments = new();
     private LinkedListNode<PendingFrameDocument>? _firstWaitingFrame;
-    private readonly List<Element> _candidateShadowHosts = [];
     private readonly HashSet<Element> _inlineStyles = [];
     private readonly HashSet<Element> _changedScripts = [];
     private readonly List<WeakReference<MutationSubscription>> _scriptSubscriptions = [];
@@ -203,16 +202,13 @@ internal sealed partial class ParserDriver
         if (root is ShadowRoot shadow && IsResourceConnected(shadow.Host)) WatchShadowRoot(shadow);
     }
 
-    private void RecordCandidateShadowHost(Element host) => _candidateShadowHosts.Add(host);
-
-    private void DiscoverCandidateShadowRoots()
+    // The parser is about to give the host a shadow root, and that leaves no mutation record. The place in the queue keeps the
+    // resources of the root in the order of the parser. When the host has a record in the same step, the walk of that record
+    // has found the root already. The content of a template has no watch and loads nothing.
+    private void RecordCandidateShadowHost(Element host)
     {
-        foreach (var host in _candidateShadowHosts)
-        {
-            _runtime.Engine.Constraints.Check();
-            if (host.AttachedShadowRoot is { } root) WatchShadowRoot(root);
-        }
-        _candidateShadowHosts.Clear();
+        if (_resourceWatches.TryGetValue(host.OwnerDocument!, out var watch))
+            _drain.Records.Enqueue(new(watch, Record: null, ImageDelegated: false, ShadowHost: host));
     }
 
     private void QueueResourceDrain(ResourceWatch watch)
@@ -263,7 +259,18 @@ internal sealed partial class ParserDriver
             var delivered = new HashSet<ResourceWatch>(ReferenceEqualityComparer.Instance);
             while (drain.TryActivate(out var entry))
             {
-                var facts = entry.Record.HtmlMetaInsertions;
+                if (entry.Record is not { } record)
+                {
+                    _runtime.Engine.Constraints.Check();
+                    if (entry.Watch.Active && entry.ShadowHost!.AttachedShadowRoot is { } root)
+                    {
+                        WatchResourceRoot(root);
+                        ProcessResourceSubtree(root, seen);
+                    }
+                    drain.Complete();
+                    continue;
+                }
+                var facts = record.HtmlMetaInsertions;
                 while (drain.MetaCursor < facts.Count)
                 {
                     _runtime.Dom.CancellationToken.ThrowIfCancellationRequested();
@@ -273,7 +280,7 @@ internal sealed partial class ParserDriver
                     // The selector fact committed; a later resource walk must not replay it on retry.
                     drain.MetaCursor++;
                 }
-                ProcessResourceRecord(entry, seen, delivered);
+                ProcessResourceRecord(entry, record, seen, delivered);
                 drain.Complete();
             }
         }
@@ -355,9 +362,8 @@ internal sealed partial class ParserDriver
         pending.Preparing = false;
     }
 
-    private void ProcessResourceRecord(ResourceEnvelope entry, HashSet<Node> seen, HashSet<ResourceWatch> delivered)
+    private void ProcessResourceRecord(ResourceEnvelope entry, MutationRecord record, HashSet<Node> seen, HashSet<ResourceWatch> delivered)
     {
-        var record = entry.Record;
         // A parser slice delivers a record per inserted node; the drain loop's own checks bound it.
         if ((++_resourceRecordChecks & 15) == 0) _runtime.Engine.Constraints.Check();
         if (entry.Watch.Active && delivered.Add(entry.Watch))
@@ -459,20 +465,19 @@ internal sealed partial class ParserDriver
             if ((++steps & 255) == 0) _runtime.Engine.Constraints.Check();
             // Added-node records overlap within one parser slice. Visit each real node once.
             if (!seen.Add(node)) continue;
-            if (node is Element element)
-            {
-                ProcessResourceElement(element);
-                if (element.AttachedShadowRoot is { } shadow)
-                {
-                    WatchResourceRoot(shadow);
-                    pending.Push(shadow);
-                }
-            }
+            var element = node as Element;
+            if (element is not null) ProcessResourceElement(element);
             for (var child = node.LastChild; child is not null; child = child.PreviousSibling)
             {
                 if ((++steps & 255) == 0) _runtime.Engine.Constraints.Check();
-                // Only elements can be resources or hold them; shadow roots are pushed above.
+                // Only elements can be resources or hold them; shadow roots are pushed below.
                 if (child is Element) pending.Push(child);
+            }
+            // On top of the children: https://dom.spec.whatwg.org/#concept-shadow-including-tree-order
+            if (element?.AttachedShadowRoot is { } shadow)
+            {
+                WatchResourceRoot(shadow);
+                pending.Push(shadow);
             }
         }
         _runtime.Engine.Constraints.Check();

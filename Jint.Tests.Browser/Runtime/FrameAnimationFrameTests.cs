@@ -94,18 +94,9 @@ public sealed class FrameAnimationFrameTests
     [TestCase("document.body.prepend(a)")]
     public async Task AFrameThatATaskRemovesDuringTheFetchOfAStyleSheetTakesNoPartInTheOrder(string leave)
     {
-        var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var hold = new ResponseHold();
         await using var fixture = await LoopbackPage.CreateAsync(server => server
-            .Map("/release", _ => { released.TrySetResult(); return LoopbackResponse.Html(""); })
-            .Map("/slow.css", _ => new LoopbackResponse
-            {
-                Body = "p { color: red }",
-                WriteBodyAsync = async (stream, token) =>
-                {
-                    await released.Task.WaitAsync(token);
-                    await stream.WriteAsync("p { color: red }"u8.ToArray(), token);
-                },
-            }.With("Content-Type", "text/css"))
+            .Map("/slow.css", _ => LoopbackResponse.Css("p { color: red }").HeldBy(hold))
             .MapHtml("/", $$"""
                 <body><p><iframe id=a></iframe></p><iframe id=b></iframe>
                 <script>
@@ -115,10 +106,11 @@ public sealed class FrameAnimationFrameTests
                     (function loop() { turns++; right.requestAnimationFrame(loop); })();
                     let end = 0;
                     setTimeout(() => { {{leave}}; end = turns + 3; }, 40);
-                    const timer = setInterval(() => { if (end && turns > end) { clearInterval(timer); fetch('/release'); } }, 5);
+                    const timer = setInterval(() => { if (end && turns > end) { clearInterval(timer); release(); } }, 5);
                 </script>
                 <link rel=stylesheet href=/slow.css>
                 """));
+        fixture.LetScriptRelease(hold);
         await fixture.Page.NavigateAsync(fixture.Url("/")).WaitAsync(Jint.Tests.TestBudgets.WedgeCeiling);
         (await fixture.Page.EvaluateAsync<bool>("end > 0 && turns > end")).Should().BeTrue();
         fixture.Page.Errors.Should().BeEmpty();

@@ -820,13 +820,13 @@ internal static class FocusController
             return null;
         }
 
-        var start = from is null ? null : ShownBy(dom, document, from);
+        var inShadowTree = false;
+        var start = from is null ? null : ShownBy(dom, document, from, out inShadowTree);
         if (start is null)
         {
             return backwards ? order[^1] : order[0];
         }
 
-        var inShadowTree = !ReferenceEquals(start, from) && ReferenceEquals(from!.OwnerDocument, document);
         var index = order.FindIndex(e => ReferenceEquals(e, start));
 
         // The host of a shadow tree comes before what is in it.
@@ -845,19 +845,22 @@ internal static class FocusController
     }
 
     // The element of the document's own tree that is, or shows, the focused one: the host of its shadow tree, or its frame.
-    private static Element? ShownBy(DomRealm dom, Document document, Element focused)
+    private static Element? ShownBy(DomRealm dom, Document document, Element focused, out bool isHost)
     {
+        isHost = false;
         for (var element = focused; element is not null;)
         {
             switch (ShadowTree.GetRoot(element, composed: false, dom.CancellationToken))
             {
                 case ShadowRoot shadow:
                     element = shadow.Host;
+                    isHost = true;
                     break;
                 case Document root when ReferenceEquals(root, document):
                     return element;
                 case Document root:
                     element = FrameWindows.ElementOf(root);
+                    isHost = false;
                     break;
                 default:
                     return null;

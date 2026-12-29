@@ -335,4 +335,198 @@ public class RegExpEngineRegressionTests
     {
         Evaluate(script).AsBoolean().Should().Be(expected);
     }
+
+    // What every kind of search finds, one after the other: exec, test, a sticky match at each index (index+length),
+    // global replace, search and split.
+    private const string DescribeEverySearch = """
+        function describe(pattern, flags, input) {
+            var show = m => m === null ? 'null' : m.index + JSON.stringify(Array.from(m));
+            var plain = new RegExp(pattern, flags), sticky = new RegExp(pattern, flags + 'y'), all = new RegExp(pattern, flags + 'g'), starts = [];
+            for (var i = 0; i <= input.length; i++) {
+                sticky.lastIndex = i;
+                var m = sticky.exec(input);
+                if (m !== null) starts.push(i + '+' + m[0].length);
+            }
+            return 'exec ' + show(plain.exec(input)) + ' test ' + plain.test(input) + ' sticky ' + starts.join() +
+                ' replace ' + input.replace(all, '<$&>') + ' search ' + input.search(plain) + ' split ' + JSON.stringify(input.split(plain));
+        }
+        """;
+
+    // Every expected answer is Node 26's, for each of the comma-separated flags.
+    private static void EverySearchShouldFind(string pattern, string flags, string input, string expected)
+    {
+        var engine = new Engine();
+        engine.Execute(DescribeEverySearch);
+        foreach (var each in flags.Split(','))
+        {
+            engine.Invoke("describe", pattern, each, input).AsString().Should().Be(expected, "of the flags '{0}'", each);
+        }
+    }
+
+    // A leading alternation of literals before a literal runs on the atomic-sequence plan, which tries one branch. It
+    // took the first in source order: forwards (sticky, ^) that is the wrong one when an earlier branch is a prefix of a
+    // later one, and backwards from the literal (a search) when it is a suffix. The last rows are the same alternations
+    // where that plan does not take them.
+    [TestCase("^(?:http|https)://", ",u,v", "https://a.b", """exec 0["https://"] test true sticky 0+8 replace <https://>a.b search 0 split ["","a.b"]""")]
+    [TestCase("^(?:http|https)://", ",u,v", "http://a.b", """exec 0["http://"] test true sticky 0+7 replace <http://>a.b search 0 split ["","a.b"]""")]
+    [TestCase("(?:http|https)://", ",u,v", "see https://a.b", """exec 4["https://"] test true sticky 4+8 replace see <https://>a.b search 4 split ["see ","a.b"]""")]
+    [TestCase("(a|ab)xy", ",u,v", "abxy", """exec 0["abxy","ab"] test true sticky 0+4 replace <abxy> search 0 split ["","ab",""]""")]
+    [TestCase("^(a|ab)xy", ",u,v", "abxy", """exec 0["abxy","ab"] test true sticky 0+4 replace <abxy> search 0 split ["","ab",""]""")]
+    [TestCase("(a|ab)xy$", ",u,v", "zabxy", """exec 1["abxy","ab"] test true sticky 1+4 replace z<abxy> search 1 split ["z","ab",""]""")]
+    [TestCase("(a|abab)xy", ",u,v", "zababxy", """exec 1["ababxy","abab"] test true sticky 1+6 replace z<ababxy> search 1 split ["z","abab",""]""")]
+    [TestCase("(a|ab|abb)x", ",u,v", "abbx-abx-ax", """exec 0["abbx","abb"] test true sticky 0+4,5+3,9+2 replace <abbx>-<abx>-<ax> search 0 split ["","abb","-","ab","-","a",""]""")]
+    [TestCase("(?:a|ab)(?:x)(y)", ",u,v", "abxy", """exec 0["abxy","y"] test true sticky 0+4 replace <abxy> search 0 split ["","y",""]""")]
+    [TestCase("^(?:a|ab)-[0-9]+$", ",u,v", "ab-12", """exec 0["ab-12"] test true sticky 0+5 replace <ab-12> search 0 split ["",""]""")]
+    [TestCase("(a|ab)x[yz]*", ",u,v", "abxyzy", """exec 0["abxyzy","ab"] test true sticky 0+6 replace <abxyzy> search 0 split ["","ab",""]""")]
+    [TestCase("(a|ab)x[yz]{1,2}$", ",u,v", "abxyz", """exec 0["abxyz","ab"] test true sticky 0+5 replace <abxyz> search 0 split ["","ab",""]""")]
+    [TestCase("(is|this)_a", ",u,v", "this_a", """exec 0["this_a","this"] test true sticky 0+6,2+4 replace <this_a> search 0 split ["","this",""]""")]
+    [TestCase("(?:script|javascript):", ",u,v", "javascript:x", """exec 0["javascript:"] test true sticky 0+11,4+7 replace <javascript:>x search 0 split ["","x"]""")]
+    [TestCase("(b|ab)xy", ",u,v", "abxy", """exec 0["abxy","ab"] test true sticky 0+4,1+3 replace <abxy> search 0 split ["","ab",""]""")]
+    [TestCase("^(b|ab)xy", ",u,v", "abxy", """exec 0["abxy","ab"] test true sticky 0+4 replace <abxy> search 0 split ["","ab",""]""")]
+    [TestCase("(b|ab|cab)xy", ",u,v", "zcabxy", """exec 1["cabxy","cab"] test true sticky 1+5,2+4,3+3 replace z<cabxy> search 1 split ["z","cab",""]""")]
+    [TestCase("(cat|concat)enate", ",u,v", "concatenate cat", """exec 0["concatenate","concat"] test true sticky 0+11,3+8 replace <concatenate> cat search 0 split ["","concat"," cat"]""")]
+    [TestCase("(b|ab)xy$", ",u,v", "abxy", """exec 0["abxy","ab"] test true sticky 0+4,1+3 replace <abxy> search 0 split ["","ab",""]""")]
+    [TestCase("(b|ab)x[yz]+", ",u,v", "abxabxyz", """exec 3["abxyz","ab"] test true sticky 3+5,4+4 replace abx<abxyz> search 3 split ["abx","ab",""]""")]
+    [TestCase("(b|ab)x(y)", ",u,v", "abx-abxy", """exec 4["abxy","ab","y"] test true sticky 4+4,5+3 replace abx-<abxy> search 4 split ["abx-","ab","y",""]""")]
+    [TestCase("(a|ba|bab|a)x", ",u,v", "babax-babx", """exec 2["bax","ba"] test true sticky 2+3,3+2,6+4 replace ba<bax>-<babx> search 2 split ["ba","ba","-","bab",""]""")]
+    [TestCase("(https|http)://", ",u,v", "http://https://", """exec 0["http://","http"] test true sticky 0+7,7+8 replace <http://><https://> search 0 split ["","http","","https",""]""")]
+    [TestCase("(ab|b)xy", ",u,v", "abxy-bxy", """exec 0["abxy","ab"] test true sticky 0+4,1+3,5+3 replace <abxy>-<bxy> search 0 split ["","ab","-","b",""]""")]
+    [TestCase("(ab|cd)xy", ",u,v", "abcdxy", """exec 2["cdxy","cd"] test true sticky 2+4 replace ab<cdxy> search 2 split ["ab","cd",""]""")]
+    [TestCase("(1|21)-", ",i,u,v,iu", "21-1-", """exec 0["21-","21"] test true sticky 0+3,1+2,3+2 replace <21-><1-> search 0 split ["","21","","1",""]""")]
+    [TestCase("(1|12)-", ",i,u,v,iu", "12-1-", """exec 0["12-","12"] test true sticky 0+3,3+2 replace <12-><1-> search 0 split ["","12","","1",""]""")]
+    [TestCase("^(?:1|12)-3", ",i,u,v,iu", "12-3", """exec 0["12-3"] test true sticky 0+4 replace <12-3> search 0 split ["",""]""")]
+    [TestCase("(é|éà)x", ",u,v", "éàx", """exec 0["éàx","éà"] test true sticky 0+3 replace <éàx> search 0 split ["","éà",""]""")]
+    [TestCase("(и|ми)р", ",u,v", "мир", """exec 0["мир","ми"] test true sticky 0+3,1+2 replace <мир> search 0 split ["","ми",""]""")]
+    [TestCase("(中|中文)字", ",u,v", "中文字", """exec 0["中文字","中文"] test true sticky 0+3 replace <中文字> search 0 split ["","中文",""]""")]
+    [TestCase("(文|中文)字", ",u,v", "中文字", """exec 0["中文字","中文"] test true sticky 0+3,1+2 replace <中文字> search 0 split ["","中文",""]""")]
+    [TestCase("(?:😀|😀😁)-", "", "😀😁-", """exec 0["😀😁-"] test true sticky 0+5 replace <😀😁-> search 0 split ["",""]""")]
+    [TestCase("(?:😀|😀😁)-", "u,v", "😀😁-", """exec 0["😀😁-"] test true sticky 0+5,1+5 replace <😀😁-> search 0 split ["",""]""")]
+    [TestCase("(😁|😀😁)-", "", "😀😁-", """exec 0["😀😁-","😀😁"] test true sticky 0+5,2+3 replace <😀😁-> search 0 split ["","😀😁",""]""")]
+    [TestCase("(😁|😀😁)-", "u,v", "😀😁-", """exec 0["😀😁-","😀😁"] test true sticky 0+5,1+5,2+3,3+3 replace <😀😁-> search 0 split ["","😀😁",""]""")]
+    [TestCase("(a|ab)b", ",u,v", "abb", """exec 0["ab","a"] test true sticky 0+2 replace <ab>b search 0 split ["","a","b"]""")]
+    [TestCase("(b|ab)a", ",u,v", "aba", """exec 0["aba","ab"] test true sticky 0+3,1+2 replace <aba> search 0 split ["","ab",""]""")]
+    [TestCase("z(a|ab)xy", ",i,u,v,iu", "zabxy", """exec 0["zabxy","ab"] test true sticky 0+5 replace <zabxy> search 0 split ["","ab",""]""")]
+    [TestCase("z(b|ab)xy", ",i,u,v,iu", "zabxy", """exec 0["zabxy","ab"] test true sticky 0+5 replace <zabxy> search 0 split ["","ab",""]""")]
+    [TestCase("(a|ab)[x]y", ",u,v", "abxy", """exec 0["abxy","ab"] test true sticky 0+4 replace <abxy> search 0 split ["","ab",""]""")]
+    [TestCase("(?:(a|ab)xy)+", ",i,u,v,iu", "abxyaxy", """exec 0["abxyaxy","a"] test true sticky 0+7,4+3 replace <abxyaxy> search 0 split ["","a",""]""")]
+    [TestCase("(?<=(a|ab)x)y", ",i,u,v,iu", "abxy", """exec 3["y","ab"] test true sticky 3+1 replace abx<y> search 3 split ["abx","ab",""]""")]
+    [TestCase("(?<=(b|ab)x)y", ",i,u,v,iu", "abxy", """exec 3["y","b"] test true sticky 3+1 replace abx<y> search 3 split ["abx","b",""]""")]
+    [TestCase("(?<=^(?:b|ab)x)y", ",i,u,v,iu", "abxy", """exec 3["y"] test true sticky 3+1 replace abx<y> search 3 split ["abx",""]""")]
+    [TestCase("(?=(a|ab)x)a", ",i,u,v,iu", "abx", """exec 0["a","ab"] test true sticky 0+1 replace <a>bx search 0 split ["","ab","bx"]""")]
+    [TestCase("(a|ab)xy", "i,iu,iv", "ABXY", """exec 0["ABXY","AB"] test true sticky 0+4 replace <ABXY> search 0 split ["","AB",""]""")]
+    [TestCase("(b|ab)xy", "i,iu,iv", "ABXY", """exec 0["ABXY","AB"] test true sticky 0+4,1+3 replace <ABXY> search 0 split ["","AB",""]""")]
+    [TestCase("^(?:http|https)://", "i,iu,iv", "HTTPS://", """exec 0["HTTPS://"] test true sticky 0+8 replace <HTTPS://> search 0 split ["",""]""")]
+    public void AlternativesThatOverlapAreAllTried(string pattern, string flags, string input, string expected)
+        => EverySearchShouldFind(pattern, flags, input, expected);
+
+    // A search that begins inside the longest branch has the shorter one as its match.
+    [TestCase("(is|this)_a", "g", 1, "2 is_a,is")]
+    [TestCase("(is|this)_a", "g", 2, "2 is_a,is")]
+    [TestCase("(is|this)_a", "g", 3, "null")]
+    [TestCase("(is|this)_a", "y", 1, "null")]
+    [TestCase("(is|this)_a", "y", 2, "2 is_a,is")]
+    [TestCase("(is|this)_a", "y", 3, "null")]
+    [TestCase("(this|is)_a", "g", 1, "2 is_a,is")]
+    [TestCase("(this|is)_a", "g", 2, "2 is_a,is")]
+    [TestCase("(this|is)_a", "g", 3, "null")]
+    [TestCase("(this|is)_a", "y", 1, "null")]
+    [TestCase("(this|is)_a", "y", 2, "2 is_a,is")]
+    [TestCase("(this|is)_a", "y", 3, "null")]
+    public void AnAlternativeMayNotBeginBeforeLastIndex(string pattern, string flags, int lastIndex, string expected)
+    {
+        new Engine().SetValue("pattern", pattern).SetValue("flags", flags).SetValue("lastIndex", lastIndex)
+            .Evaluate("var r = new RegExp(pattern, flags); r.lastIndex = lastIndex; var m = r.exec('this_a'); m === null ? 'null' : m.index + ' ' + m.join()")
+            .AsString().Should().Be(expected);
+    }
+
+    // Two atoms with the same class share its bitmap, and the position matcher compared only the ASCII half of a shared
+    // one: it called the two disjoint and kept no choice to come back to.
+    [TestCase("[а-я]+[а-я]1", ",i,u,v,iu", "привет1", """exec 0["привет1"] test true sticky 0+7,1+6,2+5,3+4,4+3 replace <привет1> search 0 split ["",""]""")]
+    [TestCase("([а-я]+)([а-я])$", ",i,u,v,iu", "привет", """exec 0["привет","приве","т"] test true sticky 0+6,1+5,2+4,3+3,4+2 replace <привет> search 0 split ["","приве","т",""]""")]
+    [TestCase("^([а-я]+)([а-я])$", ",i,u,v,iu", "привет", """exec 0["привет","приве","т"] test true sticky 0+6 replace <привет> search 0 split ["","приве","т",""]""")]
+    [TestCase("([а-я]1|[а-я]2)", ",i,u,v,iu", "я1я2", """exec 0["я1","я1"] test true sticky 0+2,2+2 replace <я1><я2> search 0 split ["","я1","","я2",""]""")]
+    [TestCase("[а-я]*[а-я]т", ",i,u,v,iu", "привет мир", """exec 0["привет"] test true sticky 0+6,1+5,2+4,3+3,4+2 replace <привет> мир search 0 split [""," мир"]""")]
+    [TestCase("[а-я]+?[а-я]1", ",i,u,v,iu", "привет1", """exec 0["привет1"] test true sticky 0+7,1+6,2+5,3+4,4+3 replace <привет1> search 0 split ["",""]""")]
+    [TestCase("([а-я]{1,3})([а-я]+)", ",i,u,v,iu", "привет", """exec 0["привет","при","вет"] test true sticky 0+6,1+5,2+4,3+3,4+2 replace <привет> search 0 split ["","при","вет",""]""")]
+    [TestCase("([а-я]?)([а-я])1", ",i,u,v,iu", "ет1т1", """exec 0["ет1","е","т"] test true sticky 0+3,1+2,3+2 replace <ет1><т1> search 0 split ["","е","т","","","т",""]""")]
+    [TestCase("(?:[а-я]-|[а-я])м", ",i,u,v,iu", "а-мам", """exec 0["а-м"] test true sticky 0+3,3+2 replace <а-м><ам> search 0 split ["","",""]""")]
+    [TestCase("B([é]-x|[é])a", ",i,u,v,iu", "Béa", """exec 0["Béa","é"] test true sticky 0+3 replace <Béa> search 0 split ["","é",""]""")]
+    [TestCase("[é]+[é]1", ",i,u,v,iu", "ééé1", """exec 0["ééé1"] test true sticky 0+4,1+3 replace <ééé1> search 0 split ["",""]""")]
+    [TestCase("[à-ü]+[à-ü]1", ",i,u,v,iu", "éàü1", """exec 0["éàü1"] test true sticky 0+4,1+3 replace <éàü1> search 0 split ["",""]""")]
+    [TestCase("[一-龥]+[一-龥]1", ",i,u,v,iu", "中文字1", """exec 0["中文字1"] test true sticky 0+4,1+3 replace <中文字1> search 0 split ["",""]""")]
+    [TestCase("([一-龥]1|[一-龥]2)", ",i,u,v,iu", "中1文2", """exec 0["中1","中1"] test true sticky 0+2,2+2 replace <中1><文2> search 0 split ["","中1","","文2",""]""")]
+    [TestCase("""[^\x00-\x7f]+[^\x00-\x7f]1""", ",i,u,v,iu", "привет1", """exec 0["привет1"] test true sticky 0+7,1+6,2+5,3+4,4+3 replace <привет1> search 0 split ["",""]""")]
+    [TestCase("""[\u0100-\uffff]+[\u0100-\uffff]a""", ",u,v", "中文a", """exec 0["中文a"] test true sticky 0+3 replace <中文a> search 0 split ["",""]""")]
+    [TestCase("""[\ud800-\udfff]+[\ud800-\udfff]1""", "", "😀😁1", """exec 0["😀😁1"] test true sticky 0+5,1+4,2+3 replace <😀😁1> search 0 split ["",""]""")]
+    [TestCase("[😀-😂]+[😀-😂]1", "u,v", "😀😁1", """exec 0["😀😁1"] test true sticky 0+5,1+5 replace <😀😁1> search 0 split ["",""]""")]
+    [TestCase("z[а-я]+[а-я]1", ",i,u,v,iu", "zпривет1", """exec 0["zпривет1"] test true sticky 0+8 replace <zпривет1> search 0 split ["",""]""")]
+    [TestCase("(?<=[а-я]+[а-я])1", ",i,u,v,iu", "привет1", """exec 6["1"] test true sticky 6+1 replace привет<1> search 6 split ["привет",""]""")]
+    [TestCase("(?<=([а-я]1|[а-я]2))-", ",i,u,v,iu", "я1-я2-", """exec 2["-","я1"] test true sticky 2+1,5+1 replace я1<->я2<-> search 2 split ["я1","я1","я2","я2",""]""")]
+    [TestCase("[а-я]+[а-я](?=1)", ",i,u,v,iu", "привет1", """exec 0["привет"] test true sticky 0+6,1+5,2+4,3+3,4+2 replace <привет>1 search 0 split ["","1"]""")]
+    [TestCase("[а-я]+[а-яё]1", ",i,u,v,iu", "привет1", """exec 0["привет1"] test true sticky 0+7,1+6,2+5,3+4,4+3 replace <привет1> search 0 split ["",""]""")]
+    [TestCase("[а-п]+[п-я]1", ",i,u,v,iu", "пап1", """exec 0["пап1"] test true sticky 0+4,1+3 replace <пап1> search 0 split ["",""]""")]
+    [TestCase("[1а-я]+[1а-я]-", ",i,u,v,iu", "привет-", """exec 0["привет-"] test true sticky 0+7,1+6,2+5,3+4,4+3 replace <привет-> search 0 split ["",""]""")]
+    [TestCase("[а-я]+т1", ",i,u,v,iu", "привет1", """exec 0["привет1"] test true sticky 0+7,1+6,2+5,3+4,4+3 replace <привет1> search 0 split ["",""]""")]
+    public void ANonAsciiClassOverlapsItself(string pattern, string flags, string input, string expected)
+        => EverySearchShouldFind(pattern, flags, input, expected);
+
+    // A run shorter than the minimum is left behind with the character that ended it. When that was a surrogate pair, the
+    // search went on at its trail half, where no match begins under u and v.
+    [TestCase("[^😀]{2}", "u,v", "a😀b", """exec null test false sticky  replace a😀b search -1 split ["a😀b"]""")]
+    [TestCase("[^😀]{2,}", "u,v", "a😀b1-😀", """exec 3["b1-"] test true sticky 3+3,4+2 replace a😀<b1->😀 search 3 split ["a😀","😀"]""")]
+    [TestCase("""(\P{L}{2})""", "u,v", "1𝒜23", """exec 3["23","23"] test true sticky 3+2 replace 1𝒜<23> search 3 split ["1𝒜","23",""]""")]
+    [TestCase("[^😀]{2}", "u,v,iu,iv", "a😀😀b1", """exec 5["b1"] test true sticky 5+2 replace a😀😀<b1> search 5 split ["a😀😀",""]""")]
+    [TestCase("[^😀]{2}", "", "a😀b1", """exec 3["b1"] test true sticky 3+2 replace a😀<b1> search 3 split ["a😀",""]""")]
+    [TestCase("[^😀]{3}", "u,v", "ab😀cde", """exec 4["cde"] test true sticky 4+3 replace ab😀<cde> search 4 split ["ab😀",""]""")]
+    [TestCase("[^😀]{2,}", "u,v", "1😀😁2😀34", """exec 3["😁2"] test true sticky 3+3,4+3,8+2 replace 1😀<😁2>😀<34> search 3 split ["1😀","😀",""]""")]
+    [TestCase("""[^\p{Emoji}]{2}""", "u,v", "a😀cd", """exec 3["cd"] test true sticky 3+2 replace a😀<cd> search 3 split ["a😀",""]""")]
+    [TestCase("([^😀]{3})", "u,v", "ab😀cde", """exec 4["cde","cde"] test true sticky 4+3 replace ab😀<cde> search 4 split ["ab😀","cde",""]""")]
+    [TestCase("[^😀]{2}?", "u,v", "a😀cd", """exec 3["cd"] test true sticky 3+2 replace a😀<cd> search 3 split ["a😀",""]""")]
+    [TestCase("[😀]{2}", "u,v", "😀a😀😀b", """exec 3["😀😀"] test true sticky 3+4,4+4 replace 😀a<😀😀>b search 3 split ["😀a","b"]""")]
+    [TestCase("[😀-😂]{2}", "u,v", "a😀b😀😁c", """exec 4["😀😁"] test true sticky 4+4,5+4 replace a😀b<😀😁>c search 4 split ["a😀b","c"]""")]
+    [TestCase("([😀-😂]{2,})", "u,v", "😀1😃😀😁😂", """exec 5["😀😁😂","😀😁😂"] test true sticky 5+6,6+6,7+4,8+4 replace 😀1😃<😀😁😂> search 5 split ["😀1😃","😀😁😂",""]""")]
+    [TestCase("[😀-😂]{3}", "u,v", "😀😁a😀😁", """exec null test false sticky  replace 😀😁a😀😁 search -1 split ["😀😁a😀😁"]""")]
+    public void ASearchPastAShortRunSkipsAWholePair(string pattern, string flags, string input, string expected)
+        => EverySearchShouldFind(pattern, flags, input, expected);
+
+    // A lastIndex between the halves of a pair stands for the pair, under u and v.
+    [TestCase("[^😀]{2}", "a😀bcd", "3 3 3 3 4 null null", "null null null 3 4 null null")]
+    [TestCase("[😀-😂]{2}", "a😀😁😂", "1 1 1 3 3 null null null", "null 1 1 3 3 null null null")]
+    public void ASearchMayBeginInsideAPair(string pattern, string input, string search, string sticky)
+    {
+        var engine = new Engine().SetValue("pattern", pattern).SetValue("input", input);
+        foreach (var flags in new[] { "gu", "gv", "yu", "yv" })
+        {
+            engine.SetValue("flags", flags).Evaluate("""
+                var r = new RegExp(pattern, flags), found = [];
+                for (var i = 0; i <= input.length; i++) {
+                    r.lastIndex = i;
+                    var m = r.exec(input);
+                    found.push(m === null ? 'null' : m.index);
+                }
+                found.join(' ')
+                """).AsString().Should().Be(flags[0] == 'g' ? search : sticky, "of the flags '{0}'", flags);
+        }
+    }
+
+    // A class without members gives the engine an empty SearchValues, which the one for net472 and netstandard could not
+    // build: the OverflowException reached the host.
+    [TestCase("a+[]", ",i,u,v,iu", "aab", """exec null test false sticky  replace aab search -1 split ["aab"]""")]
+    [TestCase("a*[]|b", ",i,u,v,iu", "aab", """exec 2["b"] test true sticky 2+1 replace aa<b> search 2 split ["aa",""]""")]
+    [TestCase("(?:a+|[])b", ",i,u,v,iu", "aab", """exec 0["aab"] test true sticky 0+3,1+2 replace <aab> search 0 split ["",""]""")]
+    [TestCase("a[]*b", ",i,u,v,iu", "aab-b", """exec 1["ab"] test true sticky 1+2 replace a<ab>-b search 1 split ["a","-b"]""")]
+    [TestCase("[]", ",i,u,v,iu", "a", """exec null test false sticky  replace a search -1 split ["a"]""")]
+    [TestCase("[]+|a", ",i,u,v,iu", "ba", """exec 1["a"] test true sticky 1+1 replace b<a> search 1 split ["b",""]""")]
+    [TestCase("(a+)[]?b", ",i,u,v,iu", "aab", """exec 0["aab","aa"] test true sticky 0+3,1+2 replace <aab> search 0 split ["","aa",""]""")]
+    [TestCase("a{2,}[]", ",i,u,v,iu", "aaa", """exec null test false sticky  replace aaa search -1 split ["aaa"]""")]
+    [TestCase("[ab]+[]", ",i,u,v,iu", "ab", """exec null test false sticky  replace ab search -1 split ["ab"]""")]
+    [TestCase("[ab]+[]|c", ",i,u,v,iu", "abc", """exec 2["c"] test true sticky 2+1 replace ab<c> search 2 split ["ab",""]""")]
+    [TestCase("(?<=[])a|b", ",i,u,v,iu", "ab", """exec 1["b"] test true sticky 1+1 replace a<b> search 1 split ["a",""]""")]
+    [TestCase("(?:[]|a)+b", ",i,u,v,iu", "aab", """exec 0["aab"] test true sticky 0+3,1+2 replace <aab> search 0 split ["",""]""")]
+    [TestCase("a+(?:[]|b)", ",i,u,v,iu", "aab", """exec 0["aab"] test true sticky 0+3,1+2 replace <aab> search 0 split ["",""]""")]
+    [TestCase("""[^\s\S]|a""", ",i,u,v,iu", "ba", """exec 1["a"] test true sticky 1+1 replace b<a> search 1 split ["b",""]""")]
+    [TestCase("""a+[^\s\S]""", ",i,u,v,iu", "aab", """exec null test false sticky  replace aab search -1 split ["aab"]""")]
+    [TestCase("[а-я]+[]", ",i,u,v,iu", "пп", """exec null test false sticky  replace пп search -1 split ["пп"]""")]
+    public void AnEmptyClassMatchesNothing(string pattern, string flags, string input, string expected)
+        => EverySearchShouldFind(pattern, flags, input, expected);
 }

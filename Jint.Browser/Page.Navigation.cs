@@ -1130,7 +1130,7 @@ public sealed partial class Page
         if (_load is not null && engine._webApi?.GlobalEventTarget is { } window)
         {
             PageEvents.FirePageTransition(runtime, window, "pagehide");
-            PageEvents.Fire(runtime, window, "unload");
+            PageEvents.FireLoadOrUnload(runtime, window, "unload");
         }
         runtime.Dom.ExistingNavigation?.Unload();
 

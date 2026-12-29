@@ -532,7 +532,8 @@ internal sealed class EcmaPositionMatcher
                 return a.Bmp is { } ab && (ab[b.Single >> 6] & (1UL << (b.Single & 63))) != 0;
             }
 
-            if (a.Bmp is { } x && b.Bmp is { } y && !ReferenceEquals(x, y))
+            // Two atoms with equal classes share one bitmap, which intersects itself like any other.
+            if (a.Bmp is { } x && b.Bmp is { } y)
             {
                 for (var w = 2; w < x.Length; w++)
                 {
@@ -541,11 +542,9 @@ internal sealed class EcmaPositionMatcher
                         return true;
                     }
                 }
-
-                return false;
             }
 
-            return a.Bmp is not null && b.Bmp is not null && (a.Bmp[0] | a.Bmp[1]) != 0;
+            return false;
         }
 
         // The ordered items that can begin node, an Exit item standing for leaving it; the follow lists of the positions
