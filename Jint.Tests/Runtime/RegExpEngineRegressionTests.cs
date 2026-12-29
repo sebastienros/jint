@@ -508,4 +508,25 @@ public class RegExpEngineRegressionTests
                 """).AsString().Should().Be(flags[0] == 'g' ? search : sticky, "of the flags '{0}'", flags);
         }
     }
+
+    // A class without members gives the engine an empty SearchValues, which the one for net472 and netstandard could not
+    // build: the OverflowException reached the host.
+    [TestCase("a+[]", ",i,u,v,iu", "aab", """exec null test false sticky  replace aab search -1 split ["aab"]""")]
+    [TestCase("a*[]|b", ",i,u,v,iu", "aab", """exec 2["b"] test true sticky 2+1 replace aa<b> search 2 split ["aa",""]""")]
+    [TestCase("(?:a+|[])b", ",i,u,v,iu", "aab", """exec 0["aab"] test true sticky 0+3,1+2 replace <aab> search 0 split ["",""]""")]
+    [TestCase("a[]*b", ",i,u,v,iu", "aab-b", """exec 1["ab"] test true sticky 1+2 replace a<ab>-b search 1 split ["a","-b"]""")]
+    [TestCase("[]", ",i,u,v,iu", "a", """exec null test false sticky  replace a search -1 split ["a"]""")]
+    [TestCase("[]+|a", ",i,u,v,iu", "ba", """exec 1["a"] test true sticky 1+1 replace b<a> search 1 split ["b",""]""")]
+    [TestCase("(a+)[]?b", ",i,u,v,iu", "aab", """exec 0["aab","aa"] test true sticky 0+3,1+2 replace <aab> search 0 split ["","aa",""]""")]
+    [TestCase("a{2,}[]", ",i,u,v,iu", "aaa", """exec null test false sticky  replace aaa search -1 split ["aaa"]""")]
+    [TestCase("[ab]+[]", ",i,u,v,iu", "ab", """exec null test false sticky  replace ab search -1 split ["ab"]""")]
+    [TestCase("[ab]+[]|c", ",i,u,v,iu", "abc", """exec 2["c"] test true sticky 2+1 replace ab<c> search 2 split ["ab",""]""")]
+    [TestCase("(?<=[])a|b", ",i,u,v,iu", "ab", """exec 1["b"] test true sticky 1+1 replace a<b> search 1 split ["a",""]""")]
+    [TestCase("(?:[]|a)+b", ",i,u,v,iu", "aab", """exec 0["aab"] test true sticky 0+3,1+2 replace <aab> search 0 split ["",""]""")]
+    [TestCase("a+(?:[]|b)", ",i,u,v,iu", "aab", """exec 0["aab"] test true sticky 0+3,1+2 replace <aab> search 0 split ["",""]""")]
+    [TestCase("""[^\s\S]|a""", ",i,u,v,iu", "ba", """exec 1["a"] test true sticky 1+1 replace b<a> search 1 split ["b",""]""")]
+    [TestCase("""a+[^\s\S]""", ",i,u,v,iu", "aab", """exec null test false sticky  replace aab search -1 split ["aab"]""")]
+    [TestCase("[а-я]+[]", ",i,u,v,iu", "пп", """exec null test false sticky  replace пп search -1 split ["пп"]""")]
+    public void AnEmptyClassMatchesNothing(string pattern, string flags, string input, string expected)
+        => EverySearchShouldFind(pattern, flags, input, expected);
 }
