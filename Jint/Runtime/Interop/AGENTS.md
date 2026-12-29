@@ -26,7 +26,7 @@ Governs `Jint/Runtime/Interop/`. The generator project and its package are in
 - **On a wrapped collection an index-shaped key is the wrapper's to answer, in every operation.** Use `ClassifyElementKey`, and ask the
   resolver's `MemberFilter` before you ask whether the element can be written. Otherwise `in` and `hasOwnProperty` disagree, or a CLR
   exception leaves `Evaluate`.
-- **Dispose a CLR enumerator exactly once: on early exit, at the end, and when a step throws.** `ObjectWrapper.EnumerableIterator` is
+- **Dispose a CLR enumerator exactly once: on early exit, at the end, and when a step throws.** `ObjectWrapper.HostIterator` is
   the model.
 
 ### Exceptions of the host
