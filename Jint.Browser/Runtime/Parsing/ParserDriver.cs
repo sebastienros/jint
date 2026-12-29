@@ -123,7 +123,6 @@ internal sealed partial class ParserDriver : IDisposable
         _resourceWatchReferences.Clear();
         _pendingStyleCompletions.Clear();
         ClearNativeRecovery();
-        _candidateShadowHosts.Clear();
     }
 
     private PageLoad Run(string markup, string contentType, Action<NavigationPhase>? onPhase,

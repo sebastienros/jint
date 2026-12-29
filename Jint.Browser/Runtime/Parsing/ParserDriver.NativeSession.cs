@@ -297,7 +297,6 @@ internal sealed partial class ParserDriver
             }
             try
             {
-                DiscoverCandidateShadowRoots();
                 ProcessResourceRecords(parse);
                 if (completedStyles is not null)
                 {
