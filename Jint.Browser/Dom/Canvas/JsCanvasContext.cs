@@ -183,21 +183,11 @@ internal sealed class JsCanvasContext : ObjectInstance
         CanvasConvert.Require(Owner, args, 1, "setLineDash");
         if (!args[0].IsObject()) Throw.TypeError(Owner.Realm, "Line dash segments must be a sequence.");
         var iterator = args[0].GetIterator(Owner.Realm);
-        var values = new List<double>();
-        try
+        var values = iterator.ConvertAll(item =>
         {
-            while (iterator.TryIteratorStepValue(out var value))
-            {
-                Engine.Constraints.Check();
-                values.Add(TypeConverter.ToNumber(value));
-            }
-        }
-        finally
-        {
-            // A failed conversion closes the iterator. A step that threw left the record done, so
-            // CloseIfNotDone closes nothing then (sebastienros/jint#4431).
-            iterator.CloseIfNotDone(CompletionType.Throw);
-        }
+            Engine.Constraints.Check();
+            return TypeConverter.ToNumber(item);
+        });
         foreach (var value in values)
             if (!double.IsFinite(value) || value < 0) return;
         if (values.Count % 2 != 0) values.AddRange(values.ToArray());

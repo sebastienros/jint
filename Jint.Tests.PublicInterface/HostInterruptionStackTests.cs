@@ -3,7 +3,6 @@
 using System.Collections;
 using System.Reflection;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using Jint.Native;
 using Jint.Native.Object;
 using Jint.Runtime;
@@ -246,6 +245,17 @@ public class HostInterruptionStackTests
         Shape.Of("spread, step", "[...steps(n)];"),
         Shape.Of("call with a spread, step", "Math.max(...steps(n));"),
 
+        // The return() of every level reaches the interruption again.
+        Shape.Of("Promise.all, closed", "P.all(closes(() => descend(n - 1)));", CallsWhatItResolves),
+        Shape.Of("Promise.allSettled, closed", "P.allSettled(closes(() => descend(n - 1)));", CallsWhatItResolves),
+        Shape.Of("Promise.any, closed", "P.any(closes(() => descend(n - 1)));", CallsWhatItResolves),
+        Shape.Of("Promise.race, closed", "P.race(closes(() => descend(n - 1)));", CallsWhatItResolves),
+        Shape.Of("for-of, closed", "for (const f of closes(() => descend(n - 1))) f();"),
+        Shape.Of("Array.from, closed", "Array.from(closes(1), () => descend(n - 1));"),
+        Shape.Of("array pattern, closed", "const [x = descend(n - 1)] = closes(undefined);"),
+        Shape.Of("Iterator.zip, closed", "Iterator.zip([closes(1), steps(n)]).next();"),
+        Shape.Of("Iterator.zip, opening an iterable, closed", "Iterator.zip([closes(1), { [Symbol.iterator]() { descend(n - 1); return [].values(); } }]);"),
+
         Shape.Of("array pattern, step", "const [x] = steps(n);"),
         Shape.Of("array pattern, step of an elision", "const [,] = steps(n);"),
         Shape.Of("array pattern, step of a rest", "const [...x] = steps(n);"),
@@ -300,6 +310,7 @@ public class HostInterruptionStackTests
         Shape.Of("host sequence, step", "for (const x of numbers(() => descend(n - 1))) { }"),
 #if NET8_0_OR_GREATER
 
+        Shape.Of("Blob, closed", "new Blob(closes({ toString() { descend(n - 1); return ''; } }));"),
         Shape.Of("URLSearchParams, step", "new URLSearchParams(steps(n));"),
         Shape.Of("URLSearchParams, conversion", "new URLSearchParams([['a', { toString() { descend(n - 1); return ''; } }]]);"),
         Shape.Of("AbortSignal.any, step", "AbortSignal.any(steps(n));"),
@@ -343,6 +354,8 @@ public class HostInterruptionStackTests
         Shape.Of("function that the host derives, with an exception handler", "hostFunction(() => descend(n - 1));", configure: HandleOtherExceptions),
 #endif
     ];
+
+    private const string CallsWhatItResolves = "class P extends Promise { static resolve(f) { f(); return super.resolve(1); } }";
 
     private static void LimitMemory(Options options) => options.LimitMemory(2_000_000_000);
 
@@ -451,6 +464,10 @@ public class HostInterruptionStackTests
             function steps(n) { return { [Symbol.iterator]() { return this; }, next() { descend(n - 1); return { done: true }; } }; }
             function iterator(n) { return { __proto__: Iterator.prototype, next() { descend(n - 1); return { done: true }; } }; }
             function endless(methods) { return { [Symbol.iterator]() { return this; }, next() { return { done: false }; }, ...methods }; }
+            function closes(value) {
+                let left = 1;
+                return { [Symbol.iterator]() { return this; }, next() { return { value, done: left-- === 0 }; }, return() { stop(); return { }; } };
+            }
             function* delegates(methods) { yield* endless(methods); }
 
             // The engine can call a member of the host more than once for one operation.
@@ -631,35 +648,5 @@ public class HostInterruptionStackTests
     private sealed class HostCallback(Engine engine) : HostFunction(engine, "callback")
     {
         protected override JsValue Invoke(JsValue thisObject, JsValue[] arguments) => arguments[0].Call();
-    }
-
-    private static class StackUse
-    {
-        /// <summary>Less than <see cref="DedicatedThread.LargeStackSize"/>, and far more than any run here needs.</summary>
-        private const int Size = 12 * 1024 * 1024;
-
-        /// <summary>The bytes of stack below this call that <paramref name="action"/> has written to.</summary>
-        internal static long Of(Action action)
-        {
-            var area = Clear();
-            action();
-
-            var untouched = 0;
-            while (untouched < Size && Marshal.ReadInt64(area, untouched) == 0)
-            {
-                untouched += sizeof(long);
-            }
-
-            return Size - untouched;
-        }
-
-        /// <summary>Fills the stack below the caller with zeros, and returns the lowest address.</summary>
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static IntPtr Clear()
-        {
-            Span<byte> area = stackalloc byte[Size];
-            area.Clear();
-            return Unsafe.ByteOffset(ref Unsafe.NullRef<byte>(), ref MemoryMarshal.GetReference(area));
-        }
     }
 }

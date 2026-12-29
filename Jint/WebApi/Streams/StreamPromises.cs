@@ -179,7 +179,8 @@ internal static class StreamPromises
     /// <summary>
     /// "Let promise be the result of performing <paramref name="algorithm"/>", for an algorithm that can call script, and
     /// <paramref name="reaction"/> to that promise. An algorithm that an <see cref="Interruption"/> ends answers none. It
-    /// counts as one whose promise is rejected.
+    /// counts as one whose promise is rejected. So does one that the stack has no room for: the source of a stream can be
+    /// another stream, as deep as script likes, and a throw from here would leave each of them waiting.
     /// </summary>
     /// <param name="engine">The engine.</param>
     /// <param name="realm">The realm of the error.</param>
@@ -200,13 +201,36 @@ internal static class StreamPromises
         var promise = Perform(
             engine,
             realm,
-            (engine, state, algorithm, reaction),
-            static x => x.algorithm(x.state),
+            (engine, realm, state, algorithm, reaction),
+            static x => x.engine._stackGuard.HasGraphRecursionHeadroom() ? x.algorithm(x.state) : TooDeep(x.engine, x.realm),
             static (x, error) => x.reaction.Invoke(x.engine, error, ReactionType.Reject),
             reaction);
 
         PromiseOperations.PerformPromiseThen(engine, promise, reaction, registration);
     }
+
+    /// <summary>
+    /// Performs steps that go on to another stream, which can go on to the next one, as deep as script likes. When the stack
+    /// has no room for them, they run in a job of their own. Unlike in <see cref="PerformThen"/> there is nothing to reject.
+    /// </summary>
+    internal static void PerformOrQueue<TState>(Engine engine, TState state, Action<TState> steps)
+    {
+        if (engine._stackGuard.HasGraphRecursionHeadroom())
+        {
+            steps(state);
+        }
+        else
+        {
+            Queue(engine, state, steps);
+        }
+
+        // Apart, because the closure is allocated where the variables are declared.
+        static void Queue(Engine engine, TState state, Action<TState> steps)
+            => engine.AddToEventLoop(() => steps(state), EventLoopJobKind.Task);
+    }
+
+    private static JsPromise TooDeep(Engine engine, Realm realm)
+        => RejectedWith(engine, realm, realm.Intrinsics.RangeError.Construct("Maximum call stack size exceeded"), handled: true);
 
     /// <summary>
     /// Performs steps that can call script and answer no promise, although something follows on them. A throw completion is

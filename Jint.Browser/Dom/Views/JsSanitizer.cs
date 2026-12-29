@@ -340,20 +340,7 @@ internal static class SanitizerConversion
         }
 
         var iterator = value.GetIterator(realm);
-        var list = new List<T>();
-        try
-        {
-            while (iterator.TryIteratorStepValue(out var item))
-            {
-                list.Add(convert(realm, item));
-            }
-        }
-        finally
-        {
-            iterator.CloseIfNotDone(CompletionType.Throw);
-        }
-
-        return list;
+        return iterator.ConvertAll(item => convert(realm, item));
     }
 
     private static JsObject Name(Engine engine, SanitizerName name)

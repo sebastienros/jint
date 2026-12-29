@@ -3,6 +3,7 @@ using Jint.Native;
 using Jint.Native.Array;
 using Jint.Native.Iterator;
 using Jint.Native.Object;
+using Jint.Native.Promise;
 using Environment = Jint.Runtime.Environments.Environment;
 
 namespace Jint.Runtime.Interpreter.Expressions;
@@ -351,6 +352,7 @@ internal sealed partial class DestructuringPatternAssignmentExpression : JintExp
         var completionType = CompletionType.Throw;
         var done = false;
         uint i = 0;
+        Exception? interruption = null;
         try
         {
             ref readonly var elements = ref pattern.Elements;
@@ -460,11 +462,15 @@ internal sealed partial class DestructuringPatternAssignmentExpression : JintExp
 
             completionType = CompletionType.Normal;
         }
+        catch (Exception e) when (Interruption.Note(e, out interruption))
+        {
+            throw;
+        }
         finally
         {
             if (!done && iterator is not null)
             {
-                iterator.Close(completionType);
+                iterator.Close(completionType, interruption);
             }
         }
 

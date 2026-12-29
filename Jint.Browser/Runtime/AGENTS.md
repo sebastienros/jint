@@ -91,6 +91,8 @@ parser driver in [Parsing](Parsing/AGENTS.md), the box model in [box-model.md](.
   `XMLHttpRequest` and workers alike.
 - History entries that share a document id move without a load. Others load again. Leaving the first `about:blank`
   replaces it.
+- **`Page.ReplacesEntry` alone decides whether a script's navigation adds an entry or replaces one.** A caller passes the
+  `HistoryHandling` that its section of the standard names: `ReplaceBeforeLoad` for `Location` and a form, `Auto` for a link.
 - `PageRuntime.DocumentUrl` is the URL. A script's request resolves against its own realm's base URL.
 
 ## Emulation

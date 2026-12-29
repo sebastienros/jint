@@ -97,13 +97,16 @@ internal static class FormSubmitter
         var frameTarget = WindowOpen.Target(runtime, form, Attribute(submitter, "formtarget") ?? Attribute(form, "target"));
         var (noopener, noreferrer) = WindowOpen.Relationship(form, frameTarget);
 
+        // Only for the form's own document: that of a frame submits to the page without having to have loaded.
+        var history = ReferenceEquals(form.OwnerDocument, runtime.Document) ? HistoryHandling.ReplaceBeforeLoad : HistoryHandling.Auto;
+
         if (string.Equals(method, "get", StringComparison.Ordinal))
         {
-            SubmitAsGet(runtime, target, entries, submitter ?? form, frameTarget, noopener, noreferrer);
+            SubmitAsGet(runtime, target, history, entries, submitter ?? form, frameTarget, noopener, noreferrer);
             return;
         }
 
-        SubmitAsPost(runtime, target, entries, enctype, submitter ?? form, frameTarget, noopener, noreferrer);
+        SubmitAsPost(runtime, target, history, entries, enctype, submitter ?? form, frameTarget, noopener, noreferrer);
     }
 
     /// <summary>
@@ -150,23 +153,23 @@ internal static class FormSubmitter
     /// <c>GET</c>. A <c>GET</c> submission cannot carry a file, so a file entry contributes its name — which
     /// is what the URL-encoded serializer does with one.
     /// </summary>
-    private static void SubmitAsGet(PageRuntime runtime, UrlRecord target, List<FormDataEntry> entries, Element source,
-        string frameTarget, bool noopener, bool noreferrer)
+    private static void SubmitAsGet(PageRuntime runtime, UrlRecord target, HistoryHandling history, List<FormDataEntry> entries,
+        Element source, string frameTarget, bool noopener, bool noreferrer)
     {
         target.Query = FormUrlEncoded.Serialize(UrlEncodedPairs(entries));
         if (WindowOpen.NavigateTarget(runtime, frameTarget, noopener,
             WindowOpen.Navigation(runtime, target.Serialize(), noreferrer))) return;
         runtime.Page.RequestNavigation(
             target.Serialize(),
-            replace: false,
+            history,
             reason: PageNavigationReason.FormSubmissionGet,
             sourceElement: runtime.Dom.ExistingNavigation is null ? null : runtime.Dom.WrapNode(source),
             userInitiated: Events.BrowserEventRealm.Of(runtime.Engine).ActivationIsUserInitiated,
             referrer: noreferrer ? "" : null);
     }
 
-    private static void SubmitAsPost(PageRuntime runtime, UrlRecord target, List<FormDataEntry> entries, string enctype, Element source,
-        string frameTarget, bool noopener, bool noreferrer)
+    private static void SubmitAsPost(PageRuntime runtime, UrlRecord target, HistoryHandling history, List<FormDataEntry> entries,
+        string enctype, Element source, string frameTarget, bool noopener, bool noreferrer)
     {
         byte[] body;
         string contentType;
@@ -196,7 +199,7 @@ internal static class FormSubmitter
         {
             formData = NewFormData(runtime.Dom.OwningRealm, entries);
         }
-        runtime.Page.RequestFormPost(target.Serialize(), body, contentType,
+        runtime.Page.RequestFormPost(target.Serialize(), history, body, contentType,
             source: formData is null ? null : runtime.Dom.WrapNode(source),
             formData: formData,
             userInitiated: Events.BrowserEventRealm.Of(runtime.Engine).ActivationIsUserInitiated,

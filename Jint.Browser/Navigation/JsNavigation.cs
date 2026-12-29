@@ -126,8 +126,13 @@ internal sealed class JsNavigation : JsEventTarget
         catch (JavaScriptException exception) { return EarlyError(exception.Error); }
         if (!CanNavigate) return EarlyError(DomExceptionNames.InvalidState, "The document is inactive or unloading.");
         var url = target.Serialize();
-        var type = history == "replace" || history == "auto" && (Runtime!.Page.IsInitialAboutBlank || url == Runtime.DocumentUrl)
-            ? "replace" : "push";
+        var handling = history switch
+        {
+            "push" => HistoryHandling.Push,
+            "replace" => HistoryHandling.Replace,
+            _ => HistoryHandling.Auto,
+        };
+        var type = Runtime!.Page.ReplacesEntry(Runtime, handling, url) ? "replace" : "push";
         return Navigate(url, type, serialized, info);
     }
 
@@ -152,7 +157,7 @@ internal sealed class JsNavigation : JsEventTarget
         var tracker = new MethodTracker(Owner, info, state);
         if (!Handle(url, type, tracker: tracker))
         {
-            Runtime!.Page.RequestNavigation(url, replace: type != "push", reload: type == "reload", engine: Engine,
+            Runtime!.Page.RequestNavigation(url, type == "push" ? HistoryHandling.Push : HistoryHandling.Replace, reload: type == "reload", engine: Engine,
                 navigationEventDispatched: true, navigationState: state, navigationId: OngoingId, navigationCancellation: NavigationCancellation);
         }
         return tracker.Result();

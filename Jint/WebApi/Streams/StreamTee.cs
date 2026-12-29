@@ -163,7 +163,8 @@ internal abstract class StreamTee : IStreamLockHolder, IPromiseWaiter
     /// cancelled, or the cancel of the other branch would wait for it for ever. Without a branch left, nobody can reach the
     /// original any more.
     /// </summary>
-    internal void OnBranchAbandoned(JsReadableStream branch, JsValue error)
+    /// <returns>The original, when the caller has to abandon it next.</returns>
+    internal JsReadableStream? OnBranchAbandoned(JsReadableStream branch, JsValue error)
     {
         if (ReferenceEquals(branch, _branch1))
         {
@@ -176,11 +177,20 @@ internal abstract class StreamTee : IStreamLockHolder, IPromiseWaiter
             _reason2 = error;
         }
 
-        if (_canceled1 && _canceled2)
+        if (!_canceled1 || !_canceled2)
         {
-            _stream.Abandon(error);
-            _cancelCapability.Resolve(JsValue.Undefined);
+            return null;
         }
+
+        _cancelCapability.Resolve(JsValue.Undefined);
+        if (_stream.Transform is null)
+        {
+            return _stream;
+        }
+
+        // Both sides of a transform stream. Its readable one is no branch, so this goes no further.
+        _stream.Abandon(error);
+        return null;
     }
 
     private void ErrorBranches(JsValue error)

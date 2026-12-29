@@ -123,12 +123,16 @@ internal sealed class BrowsingContextHandle
 }
 
 /// <summary>The source document's frozen, engine-free navigation inputs.</summary>
+/// <remarks>
+/// <see cref="History"/> is not <see cref="HistoryHandling.ReplaceBeforeLoad"/>: the request waits until the document of the other
+/// page has loaded.
+/// </remarks>
 internal sealed record CrossPageNavigation(
     string Url,
     string SourceUrl,
     string Referrer,
     DomDocumentOrigin Origin,
     string BaseUrl,
-    bool Replace = false,
+    HistoryHandling History = HistoryHandling.Auto,
     byte[]? Body = null,
     string? ContentType = null);

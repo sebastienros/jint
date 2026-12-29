@@ -141,19 +141,7 @@ internal static class NavigatorUserAgentData
 
         var hints = new HashSet<string>(StringComparer.Ordinal);
         var iterator = value.GetIterator(realm, method: iteratorMethod);
-        try
-        {
-            while (iterator.TryIteratorStepValue(out var item))
-            {
-                hints.Add(TypeConverter.ToString(item));
-            }
-        }
-        finally
-        {
-            // A hint whose conversion threw closes the iterator; a step that threw left the record done
-            // (sebastienros/jint#4431).
-            iterator.CloseIfNotDone(CompletionType.Throw);
-        }
+        iterator.ForEach(item => hints.Add(TypeConverter.ToString(item)));
 
         return hints;
     }

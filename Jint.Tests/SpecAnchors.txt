@@ -103,6 +103,7 @@ ecma262 sec-arguments-exotic-objects
 ecma262 sec-arguments-exotic-objects-defineownproperty-p-desc
 ecma262 sec-arguments-exotic-objects-getownproperty-p
 ecma262 sec-arguments-exotic-objects-set-p-v-receiver
+ecma262 sec-array
 ecma262 sec-array-exotic-objects-defineownproperty-p-desc
 ecma262 sec-array.from
 ecma262 sec-array.fromasync

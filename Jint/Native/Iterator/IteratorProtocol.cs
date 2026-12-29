@@ -1,4 +1,5 @@
 using Jint.Native.Object;
+using Jint.Native.Promise;
 using Jint.Runtime;
 
 namespace Jint.Native.Iterator;
@@ -25,6 +26,7 @@ internal abstract class IteratorProtocol
     internal void Execute()
     {
         var args = _engine._jsValueArrayPool.RentArray(_argCount);
+        Exception? interruption = null;
         try
         {
             while (_iterator.TryIteratorStepValue(out var currentValue))
@@ -32,13 +34,17 @@ internal abstract class IteratorProtocol
                 ProcessItem(args, currentValue);
             }
         }
+        catch (Exception e) when (Interruption.Note(e, out interruption))
+        {
+            throw;
+        }
         finally
         {
             _engine._jsValueArrayPool.ReturnArray(args);
 
             // Only ProcessItem is the caller's own abrupt completion; a failure inside the step has
             // set the record's [[Done]] and must propagate unclosed (IteratorStepValue).
-            _iterator.CloseIfNotDone(CompletionType.Throw);
+            _iterator.CloseIfNotDone(CompletionType.Throw, interruption);
         }
 
         IterationEnd();
@@ -58,6 +64,7 @@ internal abstract class IteratorProtocol
     {
         var invoker = CallbackInvoker.Rent(target.Engine, adder, 2);
 
+        Exception? interruption = null;
         try
         {
             while (iterable.TryIteratorStepValue(out var temp))
@@ -74,13 +81,17 @@ internal abstract class IteratorProtocol
                 invoker.Call(target, k, v);
             }
         }
+        catch (Exception e) when (Interruption.Note(e, out interruption))
+        {
+            throw;
+        }
         finally
         {
             invoker.Return();
 
             // Steps 2.c/2.e/2.g/2.i close; step 2.a's own abrupt completion does not, and [[Done]] is
             // what tells the two apart on every iteration, not just the first.
-            iterable.CloseIfNotDone(CompletionType.Throw);
+            iterable.CloseIfNotDone(CompletionType.Throw, interruption);
         }
     }
 }

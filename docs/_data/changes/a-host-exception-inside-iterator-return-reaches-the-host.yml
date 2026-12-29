@@ -1,0 +1,7 @@
+page: errors
+kind: change
+title: "A host exception inside iterator `return()` reaches the host"
+v4: "The exception of a host function in `return()`, while an error closed the iterator, was ignored."
+v5: "Your exception leaves the engine, as from any other call."
+todo: "Expect exceptions of your own functions from scripts that finished before."
+refs: [5242]

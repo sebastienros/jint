@@ -303,7 +303,7 @@ internal sealed class FetchOperation
 
             // Started before the transport, so the first chunk is usually already waiting when the socket
             // asks for it — and so that a stream which errors immediately does so before a byte is sent.
-            requestBody.Start();
+            operation.StartRequestBody(requestBody);
 
             operation.Run(client, Snapshot(null, requestBody.Content), policy);
             return capability.PromiseInstance;
@@ -409,6 +409,34 @@ internal sealed class FetchOperation
 
         _cancellation.Dispose();
         _capability.Reject(error);
+    }
+
+    /// <summary>
+    /// Starts to read the request body, which can call the <c>pull</c> of script. When that is interrupted, <c>fetch</c> ends
+    /// with the exception, so the request is never sent and nobody has its promise.
+    /// </summary>
+    private void StartRequestBody(FetchRequestBodyStream requestBody)
+    {
+        var started = false;
+        Exception? interruption = null;
+        try
+        {
+            requestBody.Start();
+            started = true;
+        }
+        catch (Exception e) when (Interruption.Note(e, out interruption))
+        {
+            throw;
+        }
+        finally
+        {
+            // The end of the evaluation cycle has settled it already, when it is that what ended the callback.
+            if (!started && Interlocked.Exchange(ref _settled, 1) == 0)
+            {
+                _observation?.Failed("The request body stream was interrupted.", interruption);
+                Release();
+            }
+        }
     }
 
     private static HttpClient ResolveClient(Engine engine, Realm realm, Options.FetchOptions options)

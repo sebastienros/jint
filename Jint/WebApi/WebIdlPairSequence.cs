@@ -38,20 +38,7 @@ internal static class WebIdlPairSequence
         Func<Realm, JsValue, string> convert,
         string notASequence)
     {
-        var pairs = new List<WebIdlPair>();
-        try
-        {
-            while (outer.TryIteratorStepValue(out var element))
-            {
-                pairs.Add(ConvertPair(realm, element, convert, notASequence));
-            }
-        }
-        finally
-        {
-            outer.CloseIfNotDone(CompletionType.Throw);
-        }
-
-        return pairs;
+        return outer.ConvertAll(element => ConvertPair(realm, element, convert, notASequence));
     }
 
     private static WebIdlPair ConvertPair(
@@ -71,30 +58,23 @@ internal static class WebIdlPairSequence
         string? name = null;
         string? value = null;
         var size = 0;
-        try
+        inner.ForEach(item =>
         {
-            while (inner.TryIteratorStepValue(out var item))
+            var converted = convert(realm, item);
+            if (size == 0)
             {
-                var converted = convert(realm, item);
-                if (size == 0)
-                {
-                    name = converted;
-                }
-                else if (size == 1)
-                {
-                    value = converted;
-                }
-
-                if (size < 3)
-                {
-                    size++;
-                }
+                name = converted;
             }
-        }
-        finally
-        {
-            inner.CloseIfNotDone(CompletionType.Throw);
-        }
+            else if (size == 1)
+            {
+                value = converted;
+            }
+
+            if (size < 3)
+            {
+                size++;
+            }
+        });
 
         return new WebIdlPair(name, value, size);
     }

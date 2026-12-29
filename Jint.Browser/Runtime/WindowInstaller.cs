@@ -200,10 +200,8 @@ internal static class WindowInstaller
                 ClrFunction.CreateBuiltIn(engine, "get location", (_, _) => LocationOf(engine)),
                 ClrFunction.CreateBuiltIn(engine, "set location", (_, arguments) =>
                 {
-                    PageRuntime.Find(engine)?.Page.RequestNavigation(
-                        TypeConverter.ToString(arguments.At(0)),
-                        replace: false,
-                        engine: engine);
+                    var url = TypeConverter.ToString(arguments.At(0));
+                    if (PageRuntime.Find(engine) is { } page) LocationInstaller.Navigate(page, url);
                     return JsValue.Undefined;
                 }),
                 PropertyFlag.Enumerable | PropertyFlag.ConfigurableSet));

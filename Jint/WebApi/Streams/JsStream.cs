@@ -215,6 +215,9 @@ internal abstract class JsStream : ObjectInstance, IPromiseWaiter
         {
             transform.Readable.AddWaitingOfSide(waiting);
             transform.Writable.AddWaitingOfSide(waiting);
+
+            // Not there for a transform stream that arrived through a transfer.
+            transform.Controller?.FinishCapability?.AddWaiting(waiting);
         }
         else
         {

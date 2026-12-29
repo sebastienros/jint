@@ -105,6 +105,7 @@ public sealed partial class ArrayConstructor : Constructor
         // The list grows with what the source yields, so the limit is checked as it grows and the iterator is closed
         // when it is passed, rather than after the source has been drained (sebastienros/jint#4520).
         var maxLength = _engine.Options.Constraints.MaxArraySize;
+        Exception? interruption = null;
         try
         {
             long index = -1;
@@ -127,6 +128,10 @@ public sealed partial class ArrayConstructor : Constructor
 
             return ConstructFromBuilder(ref builder);
         }
+        catch (Exception e) when (Interruption.Note(e, out interruption))
+        {
+            throw;
+        }
         finally
         {
             builder.Dispose();
@@ -134,7 +139,7 @@ public sealed partial class ArrayConstructor : Constructor
 
             // Only the mapper is the caller's own abrupt completion; a failure inside the step
             // has set the record's [[Done]] and must propagate unclosed (IteratorStepValue).
-            iterator.CloseIfNotDone(CompletionType.Throw);
+            iterator.CloseIfNotDone(CompletionType.Throw, interruption);
         }
     }
 
@@ -759,6 +764,9 @@ public sealed partial class ArrayConstructor : Constructor
         return Construct(arguments, capacity, PrototypeObject);
     }
 
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-array: one argument that is a number is the length, and any other is element 0.
+    /// </summary>
     private JsArray Construct(JsCallArguments arguments, ulong capacity, ObjectInstance prototypeObject)
     {
         JsArray instance;
@@ -773,14 +781,9 @@ public sealed partial class ArrayConstructor : Constructor
                     // JsValue?[N] backing array up front (~80 MB on dromaeo-object-array).
                     instance = ArrayCreateLazy((ulong) number._value, prototypeObject);
                     break;
-                case IObjectWrapper objectWrapper:
-                    instance = objectWrapper.Target is IEnumerable enumerable
-                        ? ConstructArrayFromIEnumerable(enumerable)
-                        : ArrayCreate(0, prototypeObject);
-                    break;
-                case JsArray array:
-                    // direct copy
-                    instance = (JsArray) ConstructArrayFromArrayLike(Undefined, ArrayOperations.For(array, forWrite: false), callable: null, this);
+                case IObjectWrapper { Target: IEnumerable enumerable }:
+                    // Not the specification, but a feature for hosts: their collection is copied.
+                    instance = ConstructArrayFromIEnumerable(enumerable, prototypeObject);
                     break;
                 default:
                     instance = ArrayCreate(capacity, prototypeObject);
@@ -842,9 +845,9 @@ public sealed partial class ArrayConstructor : Constructor
         return instance;
     }
 
-    private JsArray ConstructArrayFromIEnumerable(IEnumerable enumerable)
+    private JsArray ConstructArrayFromIEnumerable(IEnumerable enumerable, ObjectInstance? prototypeObject = null)
     {
-        var jsArray = Construct(Arguments.Empty);
+        var jsArray = ArrayCreate(0, prototypeObject);
         var tempArray = _engine._jsValueArrayPool.RentArray(1);
         // try/finally so the rented pool array is returned even when a periodic Check() throws.
         try

@@ -244,7 +244,7 @@ public sealed partial class Page
     /// </remarks>
     internal void RequestNavigation(
         string url,
-        bool replace,
+        HistoryHandling history,
         bool reload = false,
         Engine? engine = null,
         PageNavigationReason? reason = PageNavigationReason.ScriptInitiated,
@@ -264,18 +264,16 @@ public sealed partial class Page
             return;
         }
 
+        var runtime = engine is null ? null : PageRuntime.Find(engine);
         var resolved = PageUrl.Resolve(url, _url);
+        var replace = ReplacesEntry(runtime, history, resolved);
 
-        // https://html.spec.whatwg.org/multipage/browsing-the-web.html#navigate, historyHandling "auto": the URL the document
-        // has already replaces its entry. navigation.navigate() decides this itself, because it can ask for "push".
-        replace |= !navigationEventDispatched && !reload && string.Equals(resolved, _url, StringComparison.Ordinal);
-
-        if (!navigationEventDispatched && engine is not null
-            && PageRuntime.Find(engine)?.Dom.ExistingNavigation is { } navigation
+        if (!navigationEventDispatched
+            && runtime?.Dom.ExistingNavigation is { } navigation
             && resolved is not null
             && PageUrl.Parse(resolved, _url)?.Scheme != "javascript")
         {
-            if (navigation.Handle(resolved, reload ? "reload" : replace || _isInitialAboutBlank ? "replace" : "push",
+            if (navigation.Handle(resolved, reload ? "reload" : replace ? "replace" : "push",
                 source: sourceElement, download: downloadRequest, userInitiated: userInitiated)) return;
             navigationEventDispatched = true;
             navigationId = navigation.OngoingId;
@@ -286,7 +284,7 @@ public sealed partial class Page
         {
             // https://html.spec.whatwg.org/multipage/links.html#downloading-hyperlinks: the navigate event has
             // had its say, the document stays, and there is nothing here to save the response to.
-            if (engine is not null && PageRuntime.Find(engine) is { } runtime)
+            if (runtime is not null)
             {
                 runtime.Dom.ExistingNavigation?.AbortOngoing();
                 runtime.Recorder.Add(
@@ -319,6 +317,23 @@ public sealed partial class Page
             NavigationCancellation: navigationCancellation),
             reload && reason is not null ? PageNavigationReason.Reload : reason);
     }
+
+    /// <summary>
+    /// Whether a navigation that a script starts replaces the current entry of the session history instead of adding one:
+    /// where https://html.spec.whatwg.org/multipage/browsing-the-web.html#navigate settles its historyHandling.
+    /// </summary>
+    /// <param name="runtime">The document that navigates.</param>
+    /// <param name="history">What the caller asks for.</param>
+    /// <param name="url">The URL it goes to, resolved.</param>
+    /// <param name="sameOrigin">Whether the document that asks has the origin of the one that navigates.</param>
+    internal bool ReplacesEntry(PageRuntime? runtime, HistoryHandling history, string? url, bool sameOrigin = true)
+        => _isInitialAboutBlank || history switch
+        {
+            HistoryHandling.Push => false,
+            HistoryHandling.Replace => true,
+            HistoryHandling.ReplaceBeforeLoad when runtime is { CompletelyLoaded: false } => true,
+            _ => sameOrigin && string.Equals(url, _url, StringComparison.Ordinal),
+        };
 
     /// <summary>
     /// A same-document fragment navigation, done <b>at once</b> rather than through <see cref="Start"/>.
@@ -378,12 +393,13 @@ public sealed partial class Page
 
     /// <summary>
     /// https://html.spec.whatwg.org/multipage/browsing-the-web.html#navigate returns while the document's unload counter is above
-    /// zero, wherever the navigation goes.
+    /// zero, wherever the navigation goes. That <c>location.reload()</c> is refused then too is a choice of this class:
+    /// https://html.spec.whatwg.org/multipage/browsing-the-web.html#reload has no such check.
     /// </summary>
     private static bool IsUnloading(Engine? engine) => engine is not null && PageRuntime.Find(engine) is { IsUnloading: true };
 
     /// <summary>The same, for a form submission that ends in a <c>POST</c>.</summary>
-    internal void RequestFormPost(string url, byte[] body, string contentType, JsValue? source = null,
+    internal void RequestFormPost(string url, HistoryHandling history, byte[] body, string contentType, JsValue? source = null,
         JsValue? formData = null, bool userInitiated = false, string? referrer = null)
     {
         if (IsUnloading(_loop.CurrentEngine))
@@ -391,12 +407,14 @@ public sealed partial class Page
             return;
         }
 
-        var navigation = PageRuntime.Find(_loop.CurrentEngine!)?.Dom.ExistingNavigation;
-        if (navigation?.Handle(url, "push", source: source, formData: formData, userInitiated: userInitiated) == true) return;
+        var runtime = PageRuntime.Find(_loop.CurrentEngine!);
+        var navigation = runtime?.Dom.ExistingNavigation;
+        var replace = ReplacesEntry(runtime, history, url);
+        if (navigation?.Handle(url, replace ? "replace" : "push", source: source, formData: formData, userInitiated: userInitiated) == true) return;
         Start(new NavigationRequest(
             url,
             NavigationOptions.Default,
-            HistoryMode.Push,
+            replace ? HistoryMode.Replace : HistoryMode.Push,
             TraversalIndex: -1,
             Body: body,
             ContentType: contentType,
@@ -428,7 +446,7 @@ public sealed partial class Page
             // https://html.spec.whatwg.org/multipage/nav-history-apis.html#dom-history-go: go(0) reloads.
             RequestNavigation(
                 _url,
-                replace: true,
+                HistoryHandling.Replace,
                 reload: true,
                 reason: rendererInitiated ? PageNavigationReason.Reload : null);
             return;
@@ -941,7 +959,7 @@ public sealed partial class Page
                     // Both events in this request, so that a host that waited for the navigation finds them fired.
                     var previous = _url;
                     CommitFragment(runtime, href,
-                        string.Equals(href, previous, StringComparison.Ordinal) ? HistoryMode.Replace : request.History);
+                        ReplacesEntry(runtime, HistoryHandling.Auto, href) ? HistoryMode.Replace : request.History);
                     FirePopState(engine, serializedState: null);
                     FireHashChange(runtime, previous, href);
                 }

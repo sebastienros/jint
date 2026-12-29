@@ -21,6 +21,15 @@ internal sealed class AsyncFromSyncIterator : ObjectInstance
     /// Gets the underlying sync iterator.
     /// </summary>
     internal IteratorInstance SyncIterator { get; }
+
+    /// <summary>
+    /// The completion of the AsyncIteratorClose that calls this wrapper's <c>return</c>
+    /// (<see cref="IteratorInstance.TryStartAsyncClose(CompletionType, out JsValue)"/>). For a sync iterator without a
+    /// <c>return</c>, that function releases the native state, and a throw that closes the loop wins over what a host's
+    /// <c>Dispose</c> throws then. Script never sees a wrapper, so nobody else calls its <c>return</c> but <c>yield*</c>,
+    /// which forwards a return completion.
+    /// </summary>
+    internal CompletionType ClosingCompletion { get; set; } = CompletionType.Normal;
 }
 
 /// <summary>
@@ -94,7 +103,7 @@ internal sealed partial class AsyncFromSyncIteratorPrototype : ObjectInstance
             // its host enumerator - and the IteratorClose of a sync loop reaches it (sebastienros/jint#4408).
             try
             {
-                syncIterator.CloseWithoutReturn(CompletionType.Normal);
+                syncIterator.CloseWithoutReturn(thisObject.ClosingCompletion);
             }
             catch (Exception e) when (ThrowCompletion.Is(e))
             {
@@ -228,8 +237,8 @@ internal sealed partial class AsyncFromSyncIteratorPrototype : ObjectInstance
         {
             // 6. If valueWrapper is an abrupt completion, done is false, and closeOnRejection is true, then
             //    a. Set valueWrapper to IteratorClose(syncIteratorRecord, valueWrapper). A throw completion: the close
-            //       discards what `return` raises (https://tc39.es/ecma262/#sec-iteratorclose step 5) and propagates
-            //       only what must end the run, a constraint that tripped inside `return` among them.
+            //       discards what `return` throws (https://tc39.es/ecma262/#sec-iteratorclose step 5) and propagates
+            //       only what is for the host.
             if (!done && closeOnRejection)
             {
                 syncIteratorRecord.Close(CompletionType.Throw);
@@ -264,8 +273,8 @@ internal sealed partial class AsyncFromSyncIteratorPrototype : ObjectInstance
             {
                 var error = args.At(0);
                 // Close the iterator and re-throw the error. IteratorClose with a throw completion discards what
-                // `return` raises itself, so the original error stands; what still comes out of it - a constraint that
-                // tripped inside `return` - ends the run instead of rejecting the promise.
+                // `return` throws itself, so the original error stands; what still comes out of it is for the host, and
+                // does not reject the promise.
                 iteratorToClose.Close(CompletionType.Throw);
                 // Re-throw to propagate to the promise chain
                 throw new JavaScriptException(error);

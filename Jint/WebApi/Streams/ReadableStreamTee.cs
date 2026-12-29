@@ -154,7 +154,15 @@ internal sealed class ReadableStreamTee : StreamTee
             }, EventLoopJobKind.Task);
         }
 
+        /// <remarks>
+        /// A branch can be the original of another tee, so this goes on through all tees at once, as the standard has it.
+        /// Script can tell the difference only so deep that the stack runs low: from there on, the branches close one job
+        /// later than their original. Until then the read counts as running, for <see cref="StreamTee.EndWithCycle"/>.
+        /// </remarks>
         internal override void CloseSteps()
+            => StreamPromises.PerformOrQueue(_tee._engine, this, static x => x.CloseBranches());
+
+        private void CloseBranches()
         {
             _tee._reading = false;
 

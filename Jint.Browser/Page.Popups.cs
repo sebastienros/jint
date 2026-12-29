@@ -34,18 +34,22 @@ public sealed partial class Page
     /// fires only when the source document is same origin with the target's active document.
     /// </summary>
     internal Task RequestCrossPageNavigationAsync(CrossPageNavigation navigation)
-        => _loop.PostAsync<Task>(engine => Start(new NavigationRequest(
-            navigation.Url,
-            NavigationOptions.Default,
-            navigation.Replace ? HistoryMode.Replace : HistoryMode.Push,
-            TraversalIndex: -1,
-            navigation.Body,
-            navigation.ContentType,
-            Reload: navigation.Body is not null,
-            navigation.Referrer,
-            NavigationEventDispatched: PageRuntime.Find(engine) is not { } runtime
-                || !navigation.Origin.IsSameOrigin(Dom.DomDocumentMetadata.CreatorOrigin(runtime.Dom)),
-            InitiatorUrl: navigation.SourceUrl,
-            Creator: new DocumentCreationFacts(navigation.Origin, navigation.BaseUrl)),
-            navigation.Body is null ? PageNavigationReason.ScriptInitiated : PageNavigationReason.FormSubmissionPost)).Unwrap();
+        => _loop.PostAsync<Task>(engine =>
+        {
+            var runtime = PageRuntime.Find(engine);
+            var sameOrigin = runtime is not null && navigation.Origin.IsSameOrigin(Dom.DomDocumentMetadata.CreatorOrigin(runtime.Dom));
+            return Start(new NavigationRequest(
+                navigation.Url,
+                NavigationOptions.Default,
+                ReplacesEntry(runtime, navigation.History, navigation.Url, sameOrigin) ? HistoryMode.Replace : HistoryMode.Push,
+                TraversalIndex: -1,
+                navigation.Body,
+                navigation.ContentType,
+                Reload: navigation.Body is not null,
+                navigation.Referrer,
+                NavigationEventDispatched: !sameOrigin,
+                InitiatorUrl: navigation.SourceUrl,
+                Creator: new DocumentCreationFacts(navigation.Origin, navigation.BaseUrl)),
+                navigation.Body is null ? PageNavigationReason.ScriptInitiated : PageNavigationReason.FormSubmissionPost);
+        }).Unwrap();
 }

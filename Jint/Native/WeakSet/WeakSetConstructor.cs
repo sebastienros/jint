@@ -1,6 +1,7 @@
 using Jint.Native.Function;
 using Jint.Native.Iterator;
 using Jint.Native.Object;
+using Jint.Native.Promise;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
 
@@ -80,6 +81,7 @@ internal sealed class WeakSetConstructor : Constructor
             }
 
             var iterable = new IteratorRecord(iterator);
+            Exception? interruption = null;
             try
             {
                 var args = new JsValue[1];
@@ -90,11 +92,15 @@ internal sealed class WeakSetConstructor : Constructor
                     _engine.CheckAmortizedConstraintsAfterNativeStep();
                 }
             }
+            catch (Exception e) when (Interruption.Note(e, out interruption))
+            {
+                throw;
+            }
             finally
             {
                 // Step 8.d closes for the adder's own abrupt completion (step 8.c); step 8.a's does
                 // not, and [[Done]] is what tells the two apart on every iteration, not just the first.
-                iterable.CloseIfNotDone(CompletionType.Throw);
+                iterable.CloseIfNotDone(CompletionType.Throw, interruption);
             }
         }
 

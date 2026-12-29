@@ -56,7 +56,7 @@ internal sealed class PageActivationHost : BrowserActivationHost
 
         _runtime.Page.RequestNavigation(
             url,
-            replace: false,
+            HistoryHandling.Auto,
             engine: _runtime.Engine,
             reason: PageNavigationReason.AnchorClick,
             sourceElement: _runtime.Dom.ExistingNavigation is null ? null : _runtime.Dom.WrapNode(source),

@@ -125,6 +125,25 @@ internal sealed class BrowserEventRealm
 
     internal bool ActivationIsUserInitiated { get; set; }
 
+    /// <summary>https://html.spec.whatwg.org/multipage/interaction.html#transient-activation-duration, as in Chromium.</summary>
+    private const double TransientActivationMilliseconds = 5000;
+
+    /// <summary>https://html.spec.whatwg.org/multipage/interaction.html#last-activation-timestamp</summary>
+    private double _lastActivation = double.PositiveInfinity;
+
+    /// <summary>
+    /// https://html.spec.whatwg.org/multipage/interaction.html#activation-notification, before the dispatch of an event of a
+    /// user that is a press, a key or the end of a touch. One value for the page and its same-origin frames.
+    /// </summary>
+    internal void NoteUserActivation() => _lastActivation = TimeStamp;
+
+    /// <summary>
+    /// https://html.spec.whatwg.org/multipage/interaction.html#transient-activation: a user has used the page in the last few
+    /// seconds. Unlike <see cref="ActivationIsUserInitiated"/>, it is still true in a task that a listener queued.
+    /// </summary>
+    internal bool HasTransientActivation
+        => TimeStamp is var now && now >= _lastActivation && now < _lastActivation + TransientActivationMilliseconds;
+
     /// <summary>
     /// Whether the focused element indicates its focus — the user agent's half of <c>:focus-visible</c>,
     /// to which a text-entry control adds its own (<see cref="FocusController.IsFocusVisible"/>).
