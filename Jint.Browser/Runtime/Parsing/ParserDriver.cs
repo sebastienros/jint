@@ -127,7 +127,7 @@ internal sealed partial class ParserDriver : IDisposable
     /// <summary>Whether <see cref="PageRuntime.LoadLimit"/> has stopped the load, and not a navigation.</summary>
     internal bool LoadTimedOut => _loadStopped && _stopReason == StopReason.OutOfTime;
 
-    // The "active parser was aborted" of the document.
+    // The "active parser was aborted" of the document: https://html.spec.whatwg.org/multipage/document-lifecycle.html#abort-a-document
     private bool _wasStopped;
 
     /// <summary>
@@ -153,6 +153,8 @@ internal sealed partial class ParserDriver : IDisposable
         if (_stopReason == StopReason.None && _limitReached) _stopReason = StopReason.OutOfTime;
         if (_stopReason == StopReason.None || _loadStopped || _disposed || !IsLoading) return;
         _loadStopped = true;
+        // Only a document that still has a parser is one whose parser was aborted. After "stop parsing" it has none.
+        if (_runtime.Document is { } document && _nativeParses.TryGetValue(document, out var parse) && !parse.ReachedEnd) _wasStopped = true;
         _runtime.CancelLoads();
         foreach (var wait in _pendingModuleWaits.ToArray()) wait.Finish!();
         // The frames that wait for their turn end as well.
@@ -1183,7 +1185,6 @@ internal sealed partial class ParserDriver : IDisposable
     private void FinishStoppedLoad(Action<NavigationPhase>? onPhase, bool recordTiming)
     {
         // The document stays until the next one comes, and that can fail: what its scripts ask for from here on loads.
-        _wasStopped = true;
         _runtime.RenewLoads();
 
         // A load that exceeded the memory limit has failed, whatever else stopped it.

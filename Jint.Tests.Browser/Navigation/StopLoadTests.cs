@@ -165,6 +165,27 @@ public sealed class StopLoadTests
         app.Page.Errors.Should().BeEmpty();
     }
 
+    /// <summary>The parser had finished before the stop, so nothing aborted it, and the document can be written anew.</summary>
+    [TestCase("<img src=/held>")]
+    [TestCase("<iframe src=/held></iframe>")]
+    [TestCase("<script src=/held type=module></script>")]
+    [TestCase("<script src=/held defer></script>")]
+    public async Task ADocumentThatStoppedAfterItsParseCanBeWritten(string held)
+    {
+        await using var app = await LeavingPage.CreateAsync(held, "location.href = '/204'");
+        app.Server.Map("/204", _ => new LoopbackResponse { Status = 204, Reason = "No Content" });
+        var loading = app.Page.NavigateAsync(app.Url("/app"));
+        await app.LeaveAsync();
+        await loading.WaitAsync(Ceiling);
+        (await app.Page.WaitForNetworkIdleAsync(Ceiling)).Should().BeTrue();
+
+        await app.Page.EvaluateAsync("document.open(); document.write('<title>written</title><p>new'); document.close()");
+
+        (await app.Page.WaitForAsync("document.readyState === 'complete'", Ceiling)).Should().BeTrue();
+        (await app.Page.EvaluateAsync<string>("document.title + document.body.textContent")).Should().Be("writtennew");
+        app.Page.Errors.Should().BeEmpty();
+    }
+
     /// <summary>
     /// None of these gives the page another document. The text of the standard aborts the document for the first three as well, but
     /// no browser does, and such a page would never finish.

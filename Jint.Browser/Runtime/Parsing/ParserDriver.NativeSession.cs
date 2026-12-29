@@ -21,6 +21,8 @@ internal sealed partial class ParserDriver
         internal HtmlScriptFrame? Frame { get; set; }
         internal bool ScriptCreated { get; init; }
         internal bool Driving { get; set; }
+        // Whether the parser has stopped, as "the end" begins. What is left then are the deferred scripts.
+        internal bool ReachedEnd { get; set; }
         // The load that the parser belongs to. The parser stops with it.
         internal CancellationToken Load { get; init; }
         internal readonly List<(Element Element, FetchedBody? Source)> Deferred = [];
@@ -262,6 +264,7 @@ internal sealed partial class ParserDriver
             // https://html.spec.whatwg.org/multipage/parsing.html#abort-a-parser
             if (IsStopped(parse.Load))
                 while (session.Abort().Kind == HtmlParseStepKind.Yielded) _runtime.Engine.Constraints.Check();
+            parse.ReachedEnd = true;
             // Before the deferred scripts, so a limit in a listener ends that event here already, and they still run.
             InTurn(() =>
             {
