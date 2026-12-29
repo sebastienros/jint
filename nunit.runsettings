@@ -1,0 +1,9 @@
+<RunSettings>
+  <NUnit>
+    <!--
+      When a filter selects more tests than this, the adapter drops the filter and runs the whole assembly. The summary counts
+      only the selected tests, and a failure of another one is not reported. The default is 2000.
+    -->
+    <AssemblySelectLimit>1000000</AssemblySelectLimit>
+  </NUnit>
+</RunSettings>

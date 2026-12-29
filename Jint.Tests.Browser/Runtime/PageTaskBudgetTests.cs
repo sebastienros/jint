@@ -536,8 +536,8 @@ public sealed class PageTaskBudgetTests
                       <script src="/slow.js"></script>
                       """),
             configureContext: static context => context.BlockPrivateNetwork = false,
-            configureBrowser: options => EntryLimits(limit, options)
-                .ConfigureEngine(o => o.Configure(engine => engine.SetValue("allRan", new Action(hold.Release)))));
+            configureBrowser: options => EntryLimits(limit, options));
+        fixture.LetScriptRelease(hold, "allRan");
 
         await fixture.Page.NavigateAsync(fixture.Url("/index.html"));
 

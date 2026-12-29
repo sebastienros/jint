@@ -1,6 +1,7 @@
 #if NET8_0_OR_GREATER
 #nullable enable
 
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http;
 using System.Threading;
@@ -47,6 +48,17 @@ public class WebApiFetchTests
     private sealed class StubHandler : HttpMessageHandler
     {
         internal List<string> Urls { get; } = new();
+
+        internal bool WasCalled
+        {
+            get
+            {
+                lock (Urls)
+                {
+                    return Urls.Count > 0;
+                }
+            }
+        }
 
         internal bool Hang { get; init; }
 
@@ -316,9 +328,17 @@ public class WebApiFetchTests
         var handler = new StubHandler { Hang = true };
         var engine = WebEngine(handler, f => f.Timeout = TimeSpan.FromMilliseconds(50));
 
-        engine.Evaluate("fetch('https://example.org/').then(() => 'resolved', e => e.name + '|' + (e instanceof Error))")
-            .UnwrapIfPromise(TransportSignalCeiling).AsString().Should().Be("TimeoutError|true");
+        // The deadline starts before the handler is called, so on a busy machine it can pass first. Such a request was never in
+        // flight and shows only half of this, so another one is sent.
+        var waited = Stopwatch.StartNew();
+        do
+        {
+            engine.Evaluate("fetch('https://example.org/').then(() => 'resolved', e => e.name + '|' + (e instanceof Error))")
+                .UnwrapIfPromise(TransportSignalCeiling).AsString().Should().Be("TimeoutError|true");
+        }
+        while (!handler.WasCalled && waited.Elapsed < TransportSignalCeiling);
 
+        handler.WasCalled.Should().BeTrue("one of the requests has to be in flight when its deadline passes");
         handler.Cancelled.Wait(TransportSignalCeiling).Should().BeTrue("the deadline must reach the request in flight, not merely reject the promise");
     });
 

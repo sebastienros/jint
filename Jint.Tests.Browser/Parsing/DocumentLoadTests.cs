@@ -78,9 +78,8 @@ public class DocumentLoadTests
                     </script>
                     <script src="/slow.js"></script>
                     </head><body>done</body></html>
-                    """),
-            configureBrowser: options => options.ConfigureEngine(
-                o => o.Configure(engine => engine.SetValue("ticked", new Action(hold.Release)))));
+                    """));
+        loopback.LetScriptRelease(hold, "ticked");
 
         await loopback.Page.NavigateAsync(loopback.Url("/"));
 
