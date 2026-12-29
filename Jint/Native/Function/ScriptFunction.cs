@@ -410,9 +410,9 @@ public sealed class ScriptFunction : Function, IConstructor
         => !state.EnvironmentMayEscape && !state.ArgumentsObjectNeeded && !_engine._isDebugMode;
 
     /// <summary>
-    /// The end-of-call environment-reuse step, shared by <see cref="Call"/>'s general arm and by
-    /// <see cref="CallCore{TArgs}"/>: hands a non-escaping call environment (and its fixed-slot
-    /// array) to whichever cache can serve the next call.
+    /// The end-of-call environment-reuse step, shared by <see cref="Call"/>'s general arm,
+    /// <see cref="CallCore{TArgs}"/> and <see cref="Construct"/>: hands a non-escaping environment (and its
+    /// fixed-slot array) to whichever cache can serve the next call or construction.
     /// </summary>
     private void ReturnEnvironment(FunctionEnvironment funcEnv, JintFunctionDefinition.State state)
     {
@@ -849,68 +849,83 @@ public sealed class ScriptFunction : Function, IConstructor
         var strict = _thisMode == FunctionThisMode.Strict;
         var constructorEnv = PrepareForOrdinaryCall(newTarget, state, strict);
         TailCallRequest? tailCallRequest = null;
+        var environmentIsReusable = EnvironmentIsReusableWhenInterrupted(state);
 
         try
         {
-            if (kind == ConstructorKind.Base)
+            try
             {
-                OrdinaryCallBindThis(constructorEnv, thisArgument);
-                ((ObjectInstance) thisArgument).InitializeInstanceElements(this);
+                if (kind == ConstructorKind.Base)
+                {
+                    OrdinaryCallBindThis(constructorEnv, thisArgument);
+                    ((ObjectInstance) thisArgument).InitializeInstanceElements(this);
+                }
+
+                var context = _engine._evaluationContext;
+
+                var result = _functionDefinition.EvaluateBody(context, this, arguments, state);
+                environmentIsReusable = !state.EnvironmentMayEscape;
+
+                result = DisposeBodyResources(constructorEnv, state, result);
+
+                // The DebugHandler needs the current execution context before the return for stepping through the return point
+                // We exclude the constructors Jint synthesizes for classes without an explicit one: their body
+                // belongs to no program the host was handed, so its end is not a position anything can name.
+                bool isStep = context.DebugMode &&
+                              result.Type != CompletionType.Throw &&
+                              !ClassDefinition.IsSynthesizedConstructor(_functionDefinition.Function);
+                if (isStep)
+                {
+                    // We don't have a statement, but we still need a Location for debuggers. DebugHandler will infer one from
+                    // the function body:
+                    _engine.Debugger.OnReturnPoint(
+                        _functionDefinition.Function.Body,
+                        result.Type == CompletionType.Normal ? thisArgument : result.Value
+                    );
+                }
+
+                if (result is { Type: CompletionType.Return, Value: TailCallRequest request })
+                {
+                    tailCallRequest = request;
+                }
+                else if (result.Type == CompletionType.Return)
+                {
+                    if (ResolveConstructorReturn(result.Value, kind, thisArgument, callerContext.Realm) is { } returnObject)
+                    {
+                        return returnObject;
+                    }
+                }
+                else if (result.Type == CompletionType.Throw)
+                {
+                    Throw.JavaScriptException(_engine, result.Value, in result);
+                }
+            }
+            finally
+            {
+                _engine.LeaveExecutionContext();
             }
 
-            var context = _engine._evaluationContext;
-
-            var result = _functionDefinition.EvaluateBody(context, this, arguments, state);
-
-            result = DisposeBodyResources(constructorEnv, state, result);
-
-            // The DebugHandler needs the current execution context before the return for stepping through the return point
-            // We exclude the constructors Jint synthesizes for classes without an explicit one: their body
-            // belongs to no program the host was handed, so its end is not a position anything can name.
-            bool isStep = context.DebugMode &&
-                          result.Type != CompletionType.Throw &&
-                          !ClassDefinition.IsSynthesizedConstructor(_functionDefinition.Function);
-            if (isStep)
+            if (tailCallRequest is not null)
             {
-                // We don't have a statement, but we still need a Location for debuggers. DebugHandler will infer one from
-                // the function body:
-                _engine.Debugger.OnReturnPoint(
-                    _functionDefinition.Function.Body,
-                    result.Type == CompletionType.Normal ? thisArgument : result.Value
-                );
-            }
-
-            if (result is { Type: CompletionType.Return, Value: TailCallRequest request })
-            {
-                tailCallRequest = request;
-            }
-            else if (result.Type == CompletionType.Return)
-            {
-                if (ResolveConstructorReturn(result.Value, kind, thisArgument, callerContext.Realm) is { } returnObject)
+                var value = ContinueTailCalls(tailCallRequest, ownsFrame);
+                if (ResolveConstructorReturn(value, kind, thisArgument, callerContext.Realm) is { } returnObject)
                 {
                     return returnObject;
                 }
             }
-            else if (result.Type == CompletionType.Throw)
-            {
-                Throw.JavaScriptException(_engine, result.Value, in result);
-            }
+
+            return (ObjectInstance) constructorEnv.GetThisBinding();
         }
         finally
         {
-            _engine.LeaveExecutionContext();
-        }
-
-        if (tailCallRequest is not null)
-        {
-            var value = ContinueTailCalls(tailCallRequest, ownsFrame);
-            if (ResolveConstructorReturn(value, kind, thisArgument, callerContext.Realm) is { } returnObject)
+            // Only here, once for every way out: the environment holds `this` until the tail call has returned and the
+            // result is resolved, and what runs until then can construct with this function again.
+            if (environmentIsReusable)
             {
-                return returnObject;
+                constructorEnv.ReleaseBindings();
+                ReturnEnvironment(constructorEnv, state);
             }
         }
-
-        return (ObjectInstance) constructorEnv.GetThisBinding();
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

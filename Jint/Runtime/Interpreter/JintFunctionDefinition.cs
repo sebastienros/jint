@@ -41,12 +41,11 @@ internal sealed class JintFunctionDefinition
     // safely and usefully cached — see State._dynamicCachedEnv.
     public bool IsDynamic;
 
-    // Cleared fixed-slot Binding[] that the last call returned, for the next call of any function instance with this
-    // definition: closures that are created again and again pass one array on. Null while a call has it, so an activation
-    // that starts meanwhile allocates its own, and the last one to return is the one that stays. A construct call takes it
-    // too and never returns it, so the call after `new F()` allocates again. A definition belongs to one engine and an
-    // engine runs on one thread at a time, so taking and returning it needs no synchronization, unlike anything on the
-    // State, which every engine that runs a prepared script shares.
+    // Cleared fixed-slot Binding[] that the last call or construction returned, for the next one of any function instance
+    // with this definition: closures that are created again and again pass one array on. Null while an activation has it,
+    // so one that starts meanwhile allocates its own, and the last one to return is the one that stays. A definition
+    // belongs to one engine and an engine runs on one thread at a time, so taking and returning it needs no
+    // synchronization, unlike anything on the State, which every engine that runs a prepared script shares.
     internal Binding[]? _parkedSlots;
 
     // The activations of all functions with this definition, for Options.Constraints.MaxRecursionDepth. Only
