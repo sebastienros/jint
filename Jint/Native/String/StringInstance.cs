@@ -45,11 +45,6 @@ internal class StringInstance : ObjectInstance, IJsPrimitive
 
     public sealed override PropertyDescriptor GetOwnProperty(JsValue property)
     {
-        if (CommonProperties.Infinity.Equals(property))
-        {
-            return PropertyDescriptor.Undefined;
-        }
-
         if (CommonProperties.Length.Equals(property))
         {
             return _length ?? PropertyDescriptor.Undefined;
@@ -84,18 +79,13 @@ internal class StringInstance : ObjectInstance, IJsPrimitive
     /// </summary>
     /// <remarks>
     /// Mirrors <see cref="GetOwnProperty(JsValue)"/> step for step, so the two agree at every instant:
-    /// the <c>Infinity</c> guard, then <c>length</c> off the same <see cref="_length"/> field (whose
+    /// first <c>length</c> off the same <see cref="_length"/> field (whose
     /// flags a redefinition can change, so enumerability is read off the descriptor rather than assumed),
     /// then the ordinary property bag — which shadows an index, exactly as there — and only then the
     /// index lane, which yields <see cref="PropertyFlag.OnlyEnumerable"/> for an in-range index.
     /// </remarks>
     protected internal sealed override OwnPropertyProbe ProbeOwnProperty(JsValue property)
     {
-        if (CommonProperties.Infinity.Equals(property))
-        {
-            return OwnPropertyProbe.Missing;
-        }
-
         if (CommonProperties.Length.Equals(property))
         {
             var length = _length;

@@ -477,6 +477,33 @@ internal static class UnicodeProperties
         return 0;
     }
 
+    private static uint[]? _cased;
+    private static uint[]? _caseIgnorable;
+
+    /// <summary>Whether a code point has the derived property Cased, which includes Other_Lowercase and Other_Uppercase.</summary>
+    public static bool IsCased(int c) => Contains(_cased ??= PropBoundaries("Cased"), c);
+
+    /// <summary>Whether a code point has the derived property Case_Ignorable. A code point can be Cased as well.</summary>
+    public static bool IsCaseIgnorable(int c) => Contains(_caseIgnorable ??= PropBoundaries("Case_Ignorable"), c);
+
+    private static uint[] PropBoundaries(string propName)
+    {
+        var cr = new List<uint>();
+        UnicodeProp(cr, propName);
+        return cr.ToArray();
+    }
+
+    /// <summary>
+    /// Whether the ranges, each a first code point and the one after its last, contain <paramref name="c"/>: an odd
+    /// number of boundaries lies at or before it then.
+    /// </summary>
+    private static bool Contains(uint[] boundaries, int c)
+    {
+        var index = Array.BinarySearch(boundaries, (uint) c);
+        var count = index >= 0 ? index + 1 : ~index;
+        return (count & 1) != 0;
+    }
+
     public static int UnicodeProp(List<uint> cr, string propName)
     {
         int pi = FindName(UnicodeData.PropNameTable, propName);
