@@ -452,9 +452,9 @@ internal sealed partial class ParserDriver
             throw;
         }
 
-        // A navigation from a script ends the load at once, and takes its place in a task, unless that task is lost.
+        // A navigation from a script ends the load at once, and takes its place in a task, which the memory limit can prevent.
         bool HaveTheirTurn() => started.TrueForAll(load => (load.Committed || load.Ended) &&
-            !(load.Replaced && load.Source.LocationNavigation is not null && !LoadWorkIsLost));
+            !(load.Replaced && load.Source.LocationNavigation is not null && !_runtime.Budget.CycleEnded));
     }
 
     /// <summary>
@@ -947,7 +947,7 @@ internal sealed partial class ParserDriver
             older.Replaced = true;
             EndFrameLoad(older);
         }
-        PostLoadWork(() =>
+        _runtime.Engine.Tasks.Post(() =>
         {
             try
             {
@@ -1403,10 +1403,10 @@ internal sealed partial class ParserDriver
                     }
                     return;
                 }
-                if (loader.InOrder.TryPeek(out var next)) PostLoadWork(next);
+                if (loader.InOrder.TryPeek(out var next)) _runtime.Engine.Tasks.Post(next);
                 // The load of a frame can have waited only for this script. While it parses, CommitFrame does this at the end.
                 else if (IsFrameDocument(document) && !_nativeParses.ContainsKey(document))
-                    PostLoadWork(() => { if (FrameWindows.ElementOf(document) is { } frame) FinishFrame(frame); });
+                    _runtime.Engine.Tasks.Post(() => { if (FrameWindows.ElementOf(document) is { } frame) FinishFrame(frame); });
             }
         }
     }

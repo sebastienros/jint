@@ -339,7 +339,7 @@ internal sealed partial class ParserDriver
         BeginResourceDelay();
         notification.Delaying = true;
         notification.Posted = true;
-        try { PostLoadWork(() => RunCssImportNotification(changedSheet, notification)); }
+        try { _resourceTasks.Post(() => RunCssImportNotification(changedSheet, notification)); }
         catch { notification.Posted = false; throw; }
     }
 
@@ -435,7 +435,7 @@ internal sealed partial class ParserDriver
     {
         if (_disposed || scan.Posted || scan.Running || !scan.Delaying || _activeCssImportRoots.ContainsKey(root)) return;
         scan.Posted = true;
-        try { PostLoadWork(() => RunCssImportScan(root, scan)); }
+        try { _resourceTasks.Post(() => RunCssImportScan(root, scan)); }
         catch { ReleaseCssImportScan(root, scan); throw; }
     }
 

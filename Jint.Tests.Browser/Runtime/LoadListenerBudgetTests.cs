@@ -57,14 +57,51 @@ public sealed class LoadListenerBudgetTests
         [Values("exhaust()", "document.addEventListener('DOMContentLoaded', exhaust)")] string script)
         => FailsAsync($"<!doctype html><body>{element}<script>{Exhaust} {script};</script>");
 
+    // No task runs in the rest of the turn, whether it was queued before the limit or after it.
+    [TestCase("<script>exhaust()</script><img src=/pixel.gif>")]
+    [TestCase("<img src=/pixel.gif><script>setTimeout(exhaust, 50)</script><script src=/slow></script>")]
+    [TestCase(WaitingModule)]
+    [TestCase("<iframe src=/frame></iframe>")]
+    public Task TheMemoryLimitFailsALoadThatStillWaits(string body)
+        => FailsAsync($"<!doctype html><script>{Exhaust}</script><body>{body}", $"<!doctype html><script>{Exhaust}</script><body>{WaitingModule}");
+
+    private const string WaitingModule = "<script>const module = document.createElement('script'); module.type = 'module'; "
+        + "module.textContent = 'await new Promise(() => {})'; document.body.append(module); setTimeout(exhaust, 50)</script>";
+
+    [Test]
+    public async Task ADocumentOpenedAfterTheMemoryLimitLoads()
+    {
+        await using var fixture = await LoopbackPage.CreateAsync(server => server.MapHtml("/", $"<!doctype html><script>{Exhaust}</script><body>"),
+            configureBrowser: static options => options.MemoryLimit = 32_000_000);
+        await fixture.Page.NavigateAsync(fixture.Url("/"));
+
+        // The event of the style sheet is lost.
+        var failure = await Caught.ExceptionAsync(() => fixture.Page.EvaluateAsync(
+            "const style = document.createElement('style'); style.textContent = 'p {}'; document.body.append(style); exhaust()"));
+        failure.Should().BeOfType<MemoryLimitExceededException>();
+
+        (await fixture.Page.EvaluateAndAwaitAsync<string>("""
+            new Promise(resolve => {
+                document.open();
+                addEventListener('load', () => resolve(document.readyState));
+                document.write('<p>opened');
+                document.close();
+            })
+            """).WaitAsync(TimeSpan.FromSeconds(30))).Should().Be("complete");
+    }
+
     private const string Exhaust = "function exhaust() { const kept = []; while (true) kept.push(new Array(4096).fill(0)); }";
 
     private static async Task FailsAsync(string page, string frame = "")
     {
-        await using var fixture = await LoopbackPage.CreateAsync(server => server
-                .MapHtml("/", page)
-                .MapHtml("/frame", frame)
-                .MapHtml("/next", "<!doctype html><title>next</title><style></style><iframe srcdoc=x></iframe>"),
+        await using var fixture = await LoopbackPage.CreateAsync(server =>
+            {
+                server.MapHtml("/", page)
+                    .MapHtml("/frame", frame)
+                    .MapHtml("/slow", "")
+                    .MapHtml("/next", "<!doctype html><title>next</title><style></style><iframe srcdoc=x></iframe>");
+                server.ResponseDelay = static request => request.Path == "/slow" ? TimeSpan.FromMilliseconds(500) : TimeSpan.Zero;
+            },
             configureBrowser: static options => options.MemoryLimit = 32_000_000);
 
         var failure = await Caught.ExceptionAsync(() => fixture.Page.NavigateAsync(fixture.Url("/")).WaitAsync(TimeSpan.FromSeconds(30)));

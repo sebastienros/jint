@@ -55,8 +55,8 @@ and navigation are in [Runtime](../AGENTS.md).
 - Each event at the end of a load has a turn of its own, for the page (`FinishLoad`) and for a frame (`FinishFrame`). A time
   limit in a listener ends that event only, and `Page.Errors` names it. The memory limit fails the load, because it ends the
   evaluation cycle and drops the queued tasks (`InTurn`).
-- Queue a task that holds back `load` with `PostLoadWork`. Otherwise the load waits for ever once the memory limit has
-  dropped it.
+- No task runs in the rest of a turn that has exceeded the memory limit. A wait for one ends with `PageBudget.CycleEnded`, or
+  it never ends.
 - A custom element from the parser is upgraded after its insertion, when the session yields `CustomElementReactions`. It is
   not constructed before its attributes exist.
 

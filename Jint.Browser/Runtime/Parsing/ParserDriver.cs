@@ -40,8 +40,7 @@ internal sealed partial class ParserDriver : IDisposable
     private bool _tokenizing;
     private int _pendingResourceEvents;
     private TaskCompletionSource? _resourceEventsCompleted;
-    private int _queuedLoadWork;
-    private int _loadWorkCycle;
+    private int _resourceDelayCycle;
     private ExceptionDispatchInfo? _loadFailure;
     private Queue<(Element Element, string Type, bool AfterParse, Func<bool>? IsCurrent, CancellationToken Load)>? _deferredResourceEvents;
     private readonly HashSet<ModuleWait> _pendingModuleWaits = new();
@@ -410,37 +409,20 @@ internal sealed partial class ParserDriver : IDisposable
         BeginResourceDelay();
 
         // The processor assigns link.Sheet after the styling service returns, before the next hand-off.
-        PostLoadWork(() => DeliverResourceEvent(element, type, afterParse, isCurrent, load));
+        _runtime.Engine.Tasks.Post(() => DeliverResourceEvent(element, type, afterParse, isCurrent, load));
     }
 
     private void BeginResourceDelay()
     {
-        if (_pendingResourceEvents++ == 0)
-            _resourceEventsCompleted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (_pendingResourceEvents++ != 0) return;
+        _resourceEventsCompleted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _resourceDelayCycle = _runtime.Engine.EventLoopGeneration;
     }
 
     private void EndResourceDelay()
     {
         if (--_pendingResourceEvents == 0) _resourceEventsCompleted!.TrySetResult();
     }
-
-    /// <summary>
-    /// Queues a task that the load waits for. Call it on the page loop. The memory limit drops such a task, and
-    /// <see cref="LoadWorkIsLost"/> says so to whoever waits.
-    /// </summary>
-    private void PostLoadWork(Action work)
-    {
-        var cycle = _runtime.Engine.EventLoopGeneration;
-        _runtime.Engine.Tasks.Post(() =>
-        {
-            _queuedLoadWork--;
-            work();
-        });
-        // One that is lost is never counted down, so the cycle stays the one that ended.
-        if (_queuedLoadWork++ == 0) _loadWorkCycle = cycle;
-    }
-
-    private bool LoadWorkIsLost => _queuedLoadWork > 0 && _runtime.Engine.HasCycleEnded(_loadWorkCycle);
 
     private void DeliverResourceEvent(Element element, string type, bool afterParse, Func<bool>? isCurrent, CancellationToken load)
     {
@@ -502,7 +484,7 @@ internal sealed partial class ParserDriver : IDisposable
                 continue;
             }
 
-            PostLoadWork(() => DeliverResourceEvent(entry.Element, entry.Type, entry.AfterParse, entry.IsCurrent, entry.Load));
+            _runtime.Engine.Tasks.Post(() => DeliverResourceEvent(entry.Element, entry.Type, entry.AfterParse, entry.IsCurrent, entry.Load));
         }
     }
 
@@ -1147,7 +1129,7 @@ internal sealed partial class ParserDriver : IDisposable
             return;
         }
 
-        // The memory limit ends the wait: in a listener of a frame, or because it dropped a task that the wait is for.
+        // The memory limit ends the wait. It has dropped the queued tasks, and none can run in the rest of this turn.
         while (_pendingResourceEvents > 0 && !HasFailed() && !loading.IsCancellationRequested)
         {
             _pump.PumpUntil(() => _pendingResourceEvents == 0 || HasFailed(), TimeSpan.MaxValue, loading);
@@ -1160,11 +1142,11 @@ internal sealed partial class ParserDriver : IDisposable
         }
 
         _loadFailure?.Throw();
-        if (_pendingResourceEvents > 0 && LoadWorkIsLost) _runtime.Engine.EventLoop.ThrowIfCycleEnded(_loadWorkCycle);
+        if (_pendingResourceEvents > 0) _runtime.Budget.ThrowIfCycleEnded();
 
         CompleteLoad(onPhase, recordTiming);
 
-        bool HasFailed() => _loadFailure is not null || LoadWorkIsLost;
+        bool HasFailed() => _loadFailure is not null || _runtime.Budget.CycleEnded;
     }
 
     /// <summary>
@@ -1178,7 +1160,8 @@ internal sealed partial class ParserDriver : IDisposable
             return;
         }
 
-        if (_pendingResourceEvents > 0)
+        // An earlier call that exceeded the memory limit can have dropped an event, which then never comes.
+        if (_pendingResourceEvents > 0 && !_runtime.Engine.HasCycleEnded(_resourceDelayCycle))
         {
             var tasks = _runtime.Engine.Tasks;
             _resourceEventsCompleted!.Task.ContinueWith(
