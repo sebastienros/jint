@@ -6,6 +6,7 @@ using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using Jint.Extensions;
 using Jint.Native;
@@ -518,7 +519,7 @@ public class DefaultTypeConverter : ITypeConverter
         // ChangeType itself.
         if (!propagateException && InteropHelper.ChangeTypeMustFail(value, type, formatProvider))
         {
-            if (TryCastWithOperators(value, type, valueType, out var cast))
+            if (TryCastWithOperators(_engine, value, type, valueType, out var cast))
             {
                 converted = cast;
                 return true;
@@ -528,28 +529,31 @@ public class DefaultTypeConverter : ITypeConverter
             return false;
         }
 
+        Exception refusal;
         try
         {
             converted = System.Convert.ChangeType(value, type, formatProvider);
             return true;
         }
-        catch (Exception e)
+        catch (Exception e) when (!Throw.IsEngineLimit(e))
         {
-            // check if we can do a cast with operator overloading
-            if (TryCastWithOperators(value, type, valueType, out var invoke))
-            {
-                converted = invoke;
-                return true;
-            }
-
-            if (propagateException && !_engine.Options.Interop.ExceptionHandler(e))
-            {
-                throw;
-            }
-
-            problemMessage = e.Message;
-            return false;
+            refusal = e;
         }
+
+        // check if we can do a cast with operator overloading; outside the handler, because the operator may call script
+        if (TryCastWithOperators(_engine, value, type, valueType, out var invoke))
+        {
+            converted = invoke;
+            return true;
+        }
+
+        if (propagateException && !_engine.Options.Interop.ExceptionHandler(refusal))
+        {
+            ExceptionDispatchInfo.Capture(refusal).Throw();
+        }
+
+        problemMessage = refusal.Message;
+        return false;
     }
 
     private static bool EnumTryParse(Type enumType, string? value, [NotNullWhen(true)] out object? result)
@@ -748,7 +752,7 @@ public class DefaultTypeConverter : ITypeConverter
         return taskFromResultInfo.MakeGenericMethod(target);
     }
 
-    private static bool TryCastWithOperators(object value, Type type, Type valueType, [NotNullWhen(true)] out object? converted)
+    private static bool TryCastWithOperators(Engine engine, object value, Type type, Type valueType, [NotNullWhen(true)] out object? converted)
     {
         var key = new TypeConversionKey(valueType, type);
 
@@ -777,22 +781,8 @@ public class DefaultTypeConverter : ITypeConverter
 
         var castOperator = _knownCastOperators.GetOrAdd(key, CreateValueFactory);
 
-        if (castOperator != null)
-        {
-            try
-            {
-                converted = castOperator.Invoke(null, [value]);
-                return converted is not null;
-            }
-            catch
-            {
-                converted = null;
-                return false;
-            }
-        }
-
-        converted = null;
-        return false;
+        converted = castOperator is null ? null : HostException.InvokeOrNull(engine, castOperator, target: null, [value]);
+        return converted is not null;
     }
 
 }

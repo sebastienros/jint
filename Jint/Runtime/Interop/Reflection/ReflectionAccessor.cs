@@ -111,7 +111,7 @@ internal abstract class ReflectionAccessor
         }
 
         // first check indexer so we don't confuse inherited properties etc
-        var value = TryReadFromIndexer(target, memberName);
+        var value = TryReadFromIndexer(engine, target, memberName);
 
         if (value is null)
         {
@@ -136,7 +136,7 @@ internal abstract class ReflectionAccessor
 
     protected virtual JsValue? ConstantValue => null;
 
-    private object? TryReadFromIndexer(object target, string memberName)
+    private object? TryReadFromIndexer(Engine engine, object target, string memberName)
     {
         var getter = _indexerGetter;
         if (getter is null)
@@ -150,21 +150,18 @@ internal abstract class ReflectionAccessor
             _compiledIndexerGetterResolved = true;
         }
 
-        // Both lanes are equivalent here because every failure is swallowed the same way: reflection wraps
-        // whatever the indexer throws in a TargetInvocationException, the compiled delegate rethrows it
-        // as-is, and the catch below turns either into "the indexer did not answer".
+        // Both lanes take a failure of the indexer for "it did not answer", but not a limit of the engine.
+        var compiled = _compiledIndexerGetter;
+        if (compiled is null)
+        {
+            return HostException.InvokeOrNull(engine, getter, target, [memberName]);
+        }
+
         try
         {
-            var compiled = _compiledIndexerGetter;
-            if (compiled is not null)
-            {
-                return compiled(target, memberName);
-            }
-
-            object[] parameters = [memberName];
-            return getter.Invoke(target, parameters);
+            return compiled(target, memberName);
         }
-        catch
+        catch (Exception e) when (!Throw.IsEngineLimit(e))
         {
             return null;
         }

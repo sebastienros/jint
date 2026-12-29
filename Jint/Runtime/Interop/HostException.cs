@@ -105,6 +105,28 @@ internal static class HostException
 #endif
     }
 
+    /// <summary>
+    /// <see cref="Invoke"/> for a member whose failure only means that it has no value to give. A limit of the engine
+    /// (<see cref="Throw.IsEngineLimit"/>) is no such failure: the member called script, which reached it.
+    /// </summary>
+    internal static object? InvokeOrNull(Engine engine, MethodBase method, object? target, object?[] arguments)
+    {
+        try
+        {
+            return Invoke(engine, method, target, arguments);
+        }
+        catch (Exception e) when (e is TargetInvocationException || !Throw.IsEngineLimit(e))
+        {
+            if (e is TargetInvocationException { InnerException: { } inner } && Throw.IsEngineLimit(inner))
+            {
+                // The .NET Framework wraps this too, and with a handler of the host so does Invoke.
+                ExceptionDispatchInfo.Capture(inner).Throw();
+            }
+
+            return null;
+        }
+    }
+
 #if NET8_0_OR_GREATER
     private static bool NeedsWrapper(Engine? engine, Exception exception, MethodBase method, object?[] arguments)
     {

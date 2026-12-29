@@ -417,7 +417,7 @@ internal sealed class InteropHelper
             Convert.ChangeType(value, targetType, CultureInfo.InvariantCulture);
             return true;
         }
-        catch
+        catch (Exception e) when (!Throw.IsEngineLimit(e))
         {
             // nope
             return false;
