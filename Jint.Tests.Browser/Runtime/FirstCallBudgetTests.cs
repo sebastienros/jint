@@ -97,7 +97,13 @@ public sealed class FirstCallBudgetTests
 
         // The document has its URL before its load ends, and the call waits behind that load.
         SpinWait.SpinUntil(() => popup.Url == fixture.Url("/popup"), Ceiling).Should().BeTrue();
-        (await popup.EvaluateAsync<string>("document.title + (window.escaped === undefined)").WaitAsync(Ceiling)).Should().Be("popuptrue");
+        (await popup.EvaluateAsync<bool>("window.escaped === undefined").WaitAsync(Ceiling)).Should().BeTrue();
+        SpinWait.SpinUntil(() => popup.Errors.Count != 0, Ceiling).Should().BeTrue("nobody else hears of the limit");
+        var error = popup.Errors.Should().ContainSingle().Subject;
+
+        // The memory limit fails the load, and then there is no document, as in any page.
+        if (limit == "memory") error.Message.Should().Contain("is limited to");
+        else (await popup.TitleAsync()).Should().Be("popup");
     }
 
     /// <summary>Gives the page a function <c>exhaust()</c> that uses more than the limit, and returns when nothing stops it.</summary>
