@@ -159,6 +159,11 @@ internal static class DomMarkupApis
         HtmlSanitizer.Sanitize(fragment, sanitizer, safe, realm.NativeReadCheckpoint, realm.CancellationToken);
         realm.Engine.Constraints.Check();
 
+        // A host that the sanitizer removed keeps its root, and the sanitizer has not looked into it: loading it would run its
+        // handlers. The insertion can run scripts that move a host, so this is decided before it.
+        hosts?.RemoveAll(host => !ReferenceEquals(
+            ShadowTree.GetRoot(host, composed: true, realm.NativeReadCheckpoint, realm.CancellationToken), fragment));
+
         realm.RecordSubtree(fragment);
         target.ReplaceChildren(fragment);
         CustomElements.CustomElementRegistry.SubtreeCreated(realm, target);
@@ -171,7 +176,7 @@ internal static class DomMarkupApis
         var parser = Runtime.PageRuntime.FindBrowsingContext(realm.Engine, target.OwnerDocument!)?.Parser;
         foreach (var host in hosts)
         {
-            // A root the sanitizer removed, with its host, was never inserted and loads nothing.
+            // Also for a target that is in no document: its images load.
             if (host.AttachedShadowRoot is { } root && parser is not null)
             {
                 parser.WatchShadowRoot(root);

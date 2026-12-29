@@ -1,5 +1,6 @@
 using Jint.Browser.Events;
 using Jint.HtmlParser.Sanitization;
+using Jint.Tests.Browser.Navigation;
 
 namespace Jint.Tests.Browser.Dom;
 
@@ -155,6 +156,53 @@ public sealed class SanitizerApiTests
         fixture.Text("[!!q.shadowRoot, !!q.querySelector('div').shadowRoot].join()").Should().Be(expected);
         fixture.Text("q.querySelector('template').content.firstChild.localName + q.querySelector('template').getAttribute('shadowrootmode')")
             .Should().Be("bopen");
+    }
+
+    // The parser gives a host its root before the sanitizer runs. A host that is removed, alone or with what is around it,
+    // keeps that root, and nothing in it may load or run. The image that stays shows that the page loads images at all.
+    [TestCase("<x-y>ROOT</x-y>", "undefined")]
+    [TestCase("<x-y>ROOT</x-y>", "{ sanitizer: { removeElements: ['x-y'] } }")]
+    [TestCase("<nobr><div>ROOT</div></nobr>", "undefined")]
+    [TestCase("<x-y><template shadowrootmode=open><div>ROOT</div></template></x-y>", "undefined")]
+    [TestCase("<object><div>ROOT</div></object>", "{ sanitizer: {} }")]
+    [TestCase("<div>ROOT</div>", "{ sanitizer: { removeElements: ['div'] } }")]
+    [TestCase("<div>ROOT</div>", "{ sanitizer: { replaceWithChildrenElements: ['div'] } }")]
+    [TestCase("<div>ROOT</div>", "{ sanitizer: { removeElements: ['div'] } }", "setHTMLUnsafe")]
+    public async Task NothingLoadsInTheShadowRootOfARemovedHost(string markup, string options, string method = "setHTML")
+    {
+        await using var fixture = await LoopbackPage.CreateAsync(server => server
+            .MapHtml("/", "<div id=light></div><div id=host></div>"));
+        await fixture.Page.NavigateAsync(fixture.Url("/"));
+        await fixture.Page.EvaluateAsync($$"""
+            globalThis.ran = 0;
+            for (const mode of ['open', 'closed']) {
+                const root = `<template shadowrootmode=${mode}><img src="/removed" onerror="top.ran++"><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" onload="top.ran++" onerror="top.ran++"><input type=image src="/removed" onload="top.ran++" onerror="top.ran++"><svg><image href="/removed" onload="top.ran++" onerror="top.ran++"></image></svg></template>`;
+                const shadow = host.shadowRoot ?? host.attachShadow({ mode: 'open' });
+                for (const target of [light, shadow, document.createElement('div')])
+                    target.{{method}}({{System.Text.Json.JsonSerializer.Serialize(markup)}}.replace('ROOT', root), {{options}});
+            }
+            light.setHTML('<section><template shadowrootmode=open><img src="/kept"></template></section>', { sanitizer: {} });
+            """);
+        await fixture.Page.WaitForNetworkIdleAsync(TestBudgets.WedgeCeiling);
+
+        (await fixture.Page.EvaluateAsync<int>("ran")).Should().Be(0);
+        var requested = fixture.Server.Received.Select(request => request.Path).ToArray();
+        requested.Should().Contain("/kept").And.NotContain("/removed");
+    }
+
+    // A host that stays loads its images, also when the target is in no document.
+    [Test]
+    public async Task TheShadowRootOfAHostThatStaysLoadsInADetachedTarget()
+    {
+        await using var fixture = await LoopbackPage.CreateAsync(server => server.MapHtml("/", ""));
+        await fixture.Page.NavigateAsync(fixture.Url("/"));
+        await fixture.Page.EvaluateAsync("""
+            document.createElement('div').setHTML(`<div><template shadowrootmode=open><img src="/kept"></template></div>
+                <object><div><template shadowrootmode=open><img src="/removed"></template></div></object>`, { sanitizer: {} });
+            """);
+        await fixture.Page.WaitForNetworkIdleAsync(TestBudgets.WedgeCeiling);
+
+        fixture.Server.Received.Select(request => request.Path).Should().Contain("/kept").And.NotContain("/removed");
     }
 
     [Test]
