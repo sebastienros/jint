@@ -985,7 +985,8 @@ internal sealed partial class ParserDriver : IDisposable
 
         // https://html.spec.whatwg.org/multipage/parsing.html#the-end step 2. Browser owns readiness and
         // its events; native tree construction does not advance the page lifecycle.
-        SetReadyState("interactive", recordTiming);
+        // A limit in a listener ends that event, here and in CompleteLoad, and the load goes on (InTurn).
+        InTurn(() => SetReadyState("interactive", recordTiming));
         _endConstruction?.Invoke();
 
         // Module execution is Browser work and must honor the same scripting policy as classic scripts.
@@ -999,12 +1000,7 @@ internal sealed partial class ParserDriver : IDisposable
         if (wrapper is not null)
         {
             if (recordTiming && _runtime.NavigationTiming is { } start) start.DomContentLoadedEventStart = _runtime.Engine._webApi!.CurrentHighResolutionTime;
-            PageEvents.Dispatch(
-                _runtime,
-                wrapper,
-                _runtime.Engine._mainRealm.Intrinsics.Event.CreateTrustedEvent(
-                    JsString.Create("DOMContentLoaded"),
-                    new EventInit(Bubbles: true, Cancelable: false, Composed: false)));
+            InTurn(() => PageEvents.Fire(_runtime, wrapper, "DOMContentLoaded", bubbles: true));
             if (recordTiming && _runtime.NavigationTiming is { } end) end.DomContentLoadedEventEnd = _runtime.Engine._webApi!.CurrentHighResolutionTime;
         }
 
@@ -1012,7 +1008,7 @@ internal sealed partial class ParserDriver : IDisposable
 
         // https://html.spec.whatwg.org/multipage/interaction.html#the-autofocus-attribute — the autofocus
         // candidate is flushed once the document has parsed, before `load`, and it fires the focus events.
-        Events.FocusController.FlushAutofocus(_runtime.Dom, document);
+        InTurn(() => Events.FocusController.FlushAutofocus(_runtime.Dom, document));
 
         // Step 6 of "the end": spin until nothing delays the load event. An <iframe> delays it
         // (https://html.spec.whatwg.org/multipage/iframe-embed-object.html#the-iframe-element), so its own
@@ -1073,12 +1069,12 @@ internal sealed partial class ParserDriver : IDisposable
 
         // Step 9: readiness becomes "complete" and only then does load fire, which is why a load listener
         // reads "complete" rather than "interactive".
-        SetReadyState("complete", recordTiming);
+        InTurn(() => SetReadyState("complete", recordTiming));
 
         if (window is not null)
         {
             if (recordTiming && _runtime.NavigationTiming is { } start) start.LoadEventStart = _runtime.Engine._webApi!.CurrentHighResolutionTime;
-            PageEvents.FireLoadOrUnload(_runtime, window, "load");
+            InTurn(() => PageEvents.FireLoadOrUnload(_runtime, window, "load"));
             if (recordTiming && _runtime.NavigationTiming is { } end)
             {
                 end.LoadEventEnd = _runtime.Engine._webApi!.CurrentHighResolutionTime;
@@ -1086,7 +1082,7 @@ internal sealed partial class ParserDriver : IDisposable
             }
 
             // https://html.spec.whatwg.org/multipage/browsing-the-web.html#history-traversal: pageshow follows load.
-            PageEvents.FirePageTransition(_runtime, window, "pageshow");
+            InTurn(() => PageEvents.FirePageTransition(_runtime, window, "pageshow"));
         }
 
         onPhase?.Invoke(NavigationPhase.Loaded);
