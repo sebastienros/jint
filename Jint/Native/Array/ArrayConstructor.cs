@@ -643,6 +643,10 @@ public sealed partial class ArrayConstructor : Constructor
         }
     }
 
+    /// <summary>
+    /// The array-like branch of https://tc39.es/ecma262/#sec-array.from. The length is read once, before the loop: a
+    /// mapper that changes it neither ends the loop earlier nor makes it longer.
+    /// </summary>
     private ObjectInstance ConstructArrayFromArrayLike(
         JsValue thisObj,
         ArrayOperations source,
@@ -678,9 +682,6 @@ public sealed partial class ArrayConstructor : Constructor
             if (callable is not null)
             {
                 value = invoker.Call(thisArg, value, i);
-
-                // function can alter data
-                length = source.GetLongLength();
             }
 
             target.CreateDataPropertyOrThrow(i, value);
