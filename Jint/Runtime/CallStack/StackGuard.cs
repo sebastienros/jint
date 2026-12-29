@@ -152,7 +152,8 @@ internal sealed class StackGuard
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The algorithms of streams ask it too, where the source of one stream is another. Too deep a one counts as rejected.
+    /// The algorithms of streams ask it too, where the source of one stream is another. Too deep a one counts
+    /// as rejected, or goes on in a job of its own.
     /// </para>
     /// <para>
     /// Reports rather than throws, because the two module algorithms disagree about what failing looks

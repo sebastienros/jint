@@ -209,6 +209,26 @@ internal static class StreamPromises
         PromiseOperations.PerformPromiseThen(engine, promise, reaction, registration);
     }
 
+    /// <summary>
+    /// Performs steps that go on to another stream, which can go on to the next one, as deep as script likes. When the stack
+    /// has no room for them, they run in a job of their own. Unlike in <see cref="PerformThen"/> there is nothing to reject.
+    /// </summary>
+    internal static void PerformOrQueue<TState>(Engine engine, TState state, Action<TState> steps)
+    {
+        if (engine._stackGuard.HasGraphRecursionHeadroom())
+        {
+            steps(state);
+        }
+        else
+        {
+            Queue(engine, state, steps);
+        }
+
+        // Apart, because the closure is allocated where the variables are declared.
+        static void Queue(Engine engine, TState state, Action<TState> steps)
+            => engine.AddToEventLoop(() => steps(state), EventLoopJobKind.Task);
+    }
+
     private static JsPromise TooDeep(Engine engine, Realm realm)
         => RejectedWith(engine, realm, realm.Intrinsics.RangeError.Construct("Maximum call stack size exceeded"), handled: true);
 

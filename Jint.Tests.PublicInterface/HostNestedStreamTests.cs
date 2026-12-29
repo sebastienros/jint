@@ -4,12 +4,13 @@
 using System.Runtime.CompilerServices;
 using Jint.Native;
 using Jint.Native.Object;
+using Jint.Runtime.Interop;
 
 namespace Jint.Tests.PublicInterface;
 
 /// <summary>
 /// The source of a stream can be another stream, as deep as script likes, and each level is native recursion without any
-/// script in between. No depth may end the process: the promise is rejected instead.
+/// script in between. No depth may end the process: the promise is rejected instead, and a close goes on in a job.
 /// </summary>
 /// <remarks>
 /// A stack overflow would take the test run with it. So each test goes deeper in small steps and fails once the engine works
@@ -55,7 +56,7 @@ public class HostNestedStreamTests
     {
         DedicatedThread.Run(() =>
         {
-            var engine = new Engine(static options => options.UseWebApis().UseFetch(static fetch => fetch.HttpClient = new System.Net.Http.HttpClient()));
+            var engine = CreateEngine();
 
             var source = new WatchingSource(engine);
             engine.SetValue("source", source);
@@ -104,6 +105,99 @@ public class HostNestedStreamTests
             engine.Evaluate("6 * 7").AsNumber().Should().Be(42);
         }, maxStackSize: StackSize);
     }
+
+    /// <summary>
+    /// The end of a source has no promise to reject. So where the stack runs low, the branches close one job later than their
+    /// original, which is all that script can see of it.
+    /// </summary>
+    [Test]
+    public void ACloseReachesTheOutermostOfNestedStreams([Values(Tee, Clone)] string wrap)
+    {
+        DedicatedThread.Run(() =>
+        {
+            var engine = CreateEngine();
+
+            // Read for the result of the outermost read(), so below all closes. A function of the host asks for stack too:
+            // without room it is not called, and the read is rejected.
+            var hasHeadroom = false;
+            engine.SetValue("look", new ClrFunction(engine, "look", (_, _) =>
+            {
+                hasHeadroom = RuntimeHelpers.TryEnsureSufficientExecutionStack();
+                return JsValue.Undefined;
+            }));
+            engine.Execute($$"""
+                var controller, outer, outcome;
+                function build(depth) {
+                    outer = new ReadableStream({ start(c) { controller = c; } }, { highWaterMark: 0 });
+                    for (let i = 0; i < depth; i++) { const inner = outer; {{wrap}} }
+                }
+                function read() {
+                    outcome = 'pending';
+                    outer.getReader().read().then(x => { outcome = x.done; }, e => { outcome = String(e); });
+                }
+                function close() {
+                    Object.defineProperty(Object.prototype, 'then', { get: look, configurable: true });
+                    try { controller.close(); } finally { delete Object.prototype.then; }
+                }
+                """);
+
+            // Two steps are less than the reserve.
+            var hadHeadroom = true;
+            for (var depth = 32; depth <= 1024; depth += 32)
+            {
+                engine.Invoke("build", depth);
+                engine.Tasks.ProcessTasks();
+                engine.Invoke("read");
+                engine.Tasks.ProcessTasks();
+                hasHeadroom = false;
+                engine.Invoke("close");
+                engine.Tasks.ProcessTasks();
+
+                // It is called at the end of the chain, or not at all when a job does the rest, without the getter.
+                var outcome = engine.Evaluate("String(outcome)").AsString();
+                var good = hasHeadroom || outcome == "true";
+                (hadHeadroom || good).Should().BeTrue("a close must not go through {0} levels when the stack does not hold them", depth);
+                hadHeadroom = good;
+            }
+
+            engine.Evaluate("6 * 7").AsNumber().Should().Be(42);
+        }, maxStackSize: StackSize);
+    }
+
+    /// <summary>At a depth that the stack holds, the branches close with their original and not a job later.</summary>
+    [Test]
+    public void TheBranchesCloseWithTheirOriginal([Values(false, true)] bool bytes, [Values(false, true)] bool clone, [Values(1, 3)] int depth)
+    {
+        var engine = CreateEngine();
+        engine.Execute($$"""
+            var log = [], controller, branches = [];
+            var inner = new ReadableStream({ {{(bytes ? "type: 'bytes'," : "")}} start(c) { controller = c; } }, { highWaterMark: 0 });
+            for (let i = 0; i < {{depth}}; i++) {
+                const [x, y] = {{(clone ? "(r => [r, r.clone()].map(z => z.body))(new Response(inner))" : "inner.tee()")}};
+                branches.push(y);
+                inner = x;
+            }
+            branches.push(inner);
+            const readers = branches.map(x => x.getReader());
+            readers.forEach((x, i) => { x.read().then(() => log.push('read ' + i)); x.closed.then(() => log.push('closed ' + i)); });
+            """);
+        engine.Tasks.ProcessTasks();
+        engine.Evaluate("log.length").AsNumber().Should().Be(0);
+
+        engine.Execute("""
+            Promise.resolve().then(() => log.push('before'));
+            controller.close();
+            Promise.resolve().then(() => log.push('after'));
+            """);
+        engine.Tasks.ProcessTasks();
+
+        engine.Evaluate("log.length").AsNumber().Should().Be(2 * (depth + 1) + 2);
+        engine.Evaluate("log[0]").AsString().Should().Be("before");
+        engine.Evaluate("log.at(-1)").AsString().Should().Be("after");
+    }
+
+    private static Engine CreateEngine()
+        => new(static options => options.UseWebApis().UseFetch(static fetch => fetch.HttpClient = new System.Net.Http.HttpClient()));
 
     /// <summary>
     /// The innermost source. Its callbacks are <c>Object.prototype.toString</c>, which asks for no stack by itself, as a
