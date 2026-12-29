@@ -419,6 +419,30 @@ public sealed class StopLoadTests
         app.Page.Errors.Should().BeEmpty();
     }
 
+    /// <summary>The input has happened, so only the end of the page fails the call.</summary>
+    [Test, Combinatorial]
+    public async Task AnInputWhoseNavigationIsOvertakenDoesNotFail([Values("click", "press")] string input, [Values] bool closes)
+    {
+        await using var app = await LeavingPage.CreateAsync("", "0");
+        using var first = new Holds(app, "/a");
+        await app.Page.NavigateAsync(app.Url("/app"));
+        await app.Page.EvaluateAsync("link.href = '/a'; link.focus()");
+
+        var call = input == "click" ? app.Page.ClickAsync("#link") : app.Page.PressAsync("Enter");
+        await first.ReachedAsync();
+        if (closes)
+        {
+            await app.Page.CloseAsync();
+            (await Caught.ExceptionAsync(() => call.WaitAsync(Ceiling))).Should().BeAssignableTo<OperationCanceledException>();
+            return;
+        }
+
+        await app.Page.EvaluateAsync(Leave);
+        (await call.WaitAsync(Ceiling)).Should().BeTrue();
+        await app.ArriveAsync();
+        app.Page.Errors.Should().BeEmpty();
+    }
+
     [Test]
     public async Task AHostNavigationThatIsOvertakenBeforeItsCommitIsCancelled()
     {

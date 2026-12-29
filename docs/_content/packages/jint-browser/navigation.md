@@ -60,8 +60,9 @@ stops loading at the next request it waits for:
 A `mailto:` or `tel:` URL, a download and a move to a fragment give the page no other document, so the load goes on. If the next document does not come, the first one stays, incomplete.
 
 The last navigation wins. A script that sets `location` twice loads one document and gets one history entry. The same goes for
-a popup that gets a second URL before the first has arrived. `NavigateAsync` throws `OperationCanceledException` when a script
-starts another navigation before the document of the call has committed.
+a popup that gets a second URL before the first has arrived. `NavigateAsync` and `SubmitFormAsync` throw
+`OperationCanceledException` when a script starts another navigation before the document of the call has committed. `ClickAsync`,
+`PressAsync` and the other inputs return as usual, because the input has happened.
 
 ### JavaScript URLs and frames
 

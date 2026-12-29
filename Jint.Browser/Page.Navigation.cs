@@ -160,6 +160,10 @@ public sealed partial class Page
     /// (campaign item R2), which reaches the same algorithm from inside the loop.
     /// </para>
     /// </remarks>
+    /// <exception cref="OperationCanceledException">
+    /// The page was closed while the navigation ran, or a script or a user of the page started another navigation before this one
+    /// had committed.
+    /// </exception>
     /// <exception cref="ObjectDisposedException">The page has been closed.</exception>
     public async Task<PageResponse?> SubmitFormAsync(string selector, NavigationOptions? options = null)
     {
@@ -839,7 +843,7 @@ public sealed partial class Page
 
     /// <summary>
     /// Runs the navigation that a click, a tap or a key caused. The input has happened whatever the answer is, so one that
-    /// leaves the page as it is does not fail the call.
+    /// leaves the page as it is does not fail the call, and neither does one that a later navigation replaced.
     /// </summary>
     private async Task NavigateByInputAsync(NavigationRequest navigation, NavigationOptions? options)
     {
@@ -850,6 +854,11 @@ public sealed partial class Page
         catch (NavigationFailedException failure) when (failure.KeepsDocument)
         {
             // A download is a page error by now.
+        }
+        catch (OperationCanceledException) when (!_loop.Closing.IsCancellationRequested
+            && (navigation.Ongoing is { IsCancellationRequested: true } || navigation.NavigationCancellation.IsCancellationRequested))
+        {
+            // The page goes somewhere else, or script aborted the navigation.
         }
     }
 
