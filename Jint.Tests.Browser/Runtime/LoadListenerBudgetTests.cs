@@ -17,7 +17,27 @@ public sealed class LoadListenerBudgetTests
     [TestCase("addEventListener('pageshow', () => { while (true) {} })")]
     public async Task ALimitInAListenerDoesNotEndTheLoad(string listener)
     {
-        await using var fixture = await LoopbackPage.CreateAsync(server => server
+        await using var fixture = await LoadedAsync(listener, options => options.MaxTaskDuration = TimeSpan.FromMilliseconds(100));
+
+        (await fixture.Page.EvaluateAsync<string>("heard.join()")).Should().Be("interactive,DOMContentLoaded,complete,load,pageshow");
+        fixture.Page.Errors.Should().ContainSingle().Which.Kind.Should().Be(PageErrorKind.BudgetExceeded);
+    }
+
+    // The memory is that of the whole turn, so the listener of pageshow is stopped as it starts.
+    [Test]
+    public async Task AMemoryLimitInAListenerStopsTheLaterOnesButNotTheLoad()
+    {
+        await using var fixture = await LoadedAsync(
+            "addEventListener('load', () => { const kept = []; while (true) kept.push(new Array(4096).fill(0)); })",
+            options => options.MemoryLimit = 32_000_000);
+
+        (await fixture.Page.EvaluateAsync<string>("heard.join()")).Should().Be("interactive,DOMContentLoaded,complete,load");
+        fixture.Page.Errors.Select(static error => error.Kind).Should().Equal(PageErrorKind.BudgetExceeded, PageErrorKind.BudgetExceeded);
+    }
+
+    private static async Task<LoopbackPage> LoadedAsync(string listener, Action<BrowserOptions> configure)
+    {
+        var fixture = await LoopbackPage.CreateAsync(server => server
                 .MapHtml("/", $$"""
                     <!doctype html><script>
                         const heard = [];
@@ -28,12 +48,11 @@ public sealed class LoadListenerBudgetTests
                         {{listener}};
                     </script><input autofocus>
                     """),
-            configureBrowser: options => options.MaxTaskDuration = TimeSpan.FromMilliseconds(100));
+            configureBrowser: configure);
 
         var response = await fixture.Page.NavigateAsync(fixture.Url("/")).WaitAsync(Jint.Tests.TestBudgets.WedgeCeiling);
 
         response!.Status.Should().Be(200);
-        (await fixture.Page.EvaluateAsync<string>("heard.join()")).Should().Be("interactive,DOMContentLoaded,complete,load,pageshow");
-        fixture.Page.Errors.Should().ContainSingle().Which.Kind.Should().Be(PageErrorKind.BudgetExceeded);
+        return fixture;
     }
 }

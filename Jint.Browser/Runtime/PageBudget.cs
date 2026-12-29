@@ -40,9 +40,10 @@ namespace Jint.Browser.Runtime;
 /// is exactly where a nested turn may be opened from once the parser driver can run a script from inside
 /// one. The resettable constraints follow the deadline, except in that very place: a script that opened a
 /// turn, as <c>document.write</c> does, would renew its own limits with it. So the two halves of a nested
-/// turn end differently and deliberately: a script that runs out of <i>time</i> ends and the parse goes on,
-/// while one that runs out of <i>allocation</i> has spent the whole turn's budget and the navigation fails
-/// with it. A document that allocated a page's budget away has nothing left to finish loading with.
+/// turn differ: after a script or a listener that runs out of <i>time</i>, the next one has a full budget. One that
+/// runs out of <i>allocation</i> has spent the budget of the whole turn, so every later script and listener of that
+/// turn is stopped as it starts. In both cases the document still loads, the navigation returns, and
+/// <see cref="Page.Errors"/> has one entry for each that was stopped.
 /// </para>
 /// <para>
 /// Everything here is touched on the thread that owns the engine, which is the page loop for a page and the
