@@ -6,6 +6,7 @@ internal sealed class JintSequenceExpression : JintExpression
 {
     private readonly JintExpression[] _expressions;
     private readonly bool _hasDiscardFastPath;
+    private readonly bool _maySuspend;
 
     public JintSequenceExpression(SequenceExpression expression) : base(expression)
     {
@@ -18,15 +19,16 @@ internal sealed class JintSequenceExpression : JintExpression
         }
 
         _expressions = temp;
+        _maySuspend = SuspensionPoints.MaySuspend(expression);
     }
 
     internal override bool HasDiscardFastPath => _hasDiscardFastPath;
 
     internal override void EvaluateAndDiscard(EvaluationContext context)
     {
-        // suspension bookkeeping (resume index) lives in EvaluateInternal; only plain
-        // synchronous frames may forward the discard to operands (e.g. `i++, j--`)
-        if (context.Engine.ExecutionContext.Suspendable is not null)
+        // suspension bookkeeping (resume index) lives in EvaluateInternal; only operands that
+        // cannot suspend may be discarded one by one (e.g. `i++, j--`)
+        if (_maySuspend)
         {
             GetValue(context);
             return;
@@ -51,7 +53,7 @@ internal sealed class JintSequenceExpression : JintExpression
 
         // When resuming a generator, skip sub-expressions that were already evaluated
         // before the yield point to avoid duplicate side effects
-        var suspendable = context.Engine.ExecutionContext.Suspendable;
+        var suspendable = _maySuspend ? context.Engine.ExecutionContext.Suspendable : null;
         if (suspendable is { IsResuming: true }
             && suspendable.Data.TryTake(this, out SequenceSuspendData? suspendData))
         {
@@ -64,7 +66,7 @@ internal sealed class JintSequenceExpression : JintExpression
             result = expressions[i].GetValue(context);
 
             // Check for generator suspension after each expression
-            if (context.IsSuspended() || context.IsGeneratorAborted())
+            if (_maySuspend && (context.IsSuspended() || context.IsGeneratorAborted()))
             {
                 // Record which sub-expression we were at for proper resume
                 if (suspendable is not null && context.IsSuspended())

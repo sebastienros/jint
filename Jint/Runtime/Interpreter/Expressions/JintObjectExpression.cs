@@ -290,7 +290,7 @@ internal sealed class JintObjectExpression : JintExpression
     }
 
     /// <summary>
-    /// Builds an object literal whose keys are all distinct, outside any suspendable frame, as a
+    /// Builds an object literal whose keys are all distinct and whose values cannot suspend, as a
     /// hidden-class shape plus a flat slot array. The shape (property names -> slot indices, shared
     /// across all objects of this layout under the same prototype) is derived once and cached on the
     /// node, so every later execution just allocates a single right-sized store array and fills it — no

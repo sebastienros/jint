@@ -45,21 +45,21 @@ internal sealed class JintNewExpression : JintExpression
         // todo: optimize by defining a common abstract class or interface
         var jsValue = _calleeExpression.GetValue(context);
 
+        // The callee can suspend, and hands back a value then as well.
+        if (context.IsSuspended())
+        {
+            return jsValue;
+        }
+
         var isCachedConstructor = ReferenceEquals(jsValue, _cachedConstructor);
         if (isCachedConstructor
             && _cachedLeafZeroArg
-            && !engine._isDebugMode
-            && engine.ExecutionContext.Suspendable is null)
+            && !engine._isDebugMode)
         {
             // Error objects cannot be produced, but a custom .NET-level failure would still
             // resolve its script location from the last syntax element.
             context.LastSyntaxElement = _expression;
             return ((IConstructor) jsValue).Construct(Arguments.Empty, jsValue);
-        }
-
-        if (context.IsSuspended())
-        {
-            return jsValue;
         }
 
         var arguments = _arguments.ArgumentListEvaluation(context, this, out var rented);
@@ -108,9 +108,8 @@ internal sealed class JintNewExpression : JintExpression
 /// </summary>
 /// <remarks>
 /// <see cref="JintNewExpression.Build"/> picks this handler at build time, so <see cref="JintNewExpression"/>
-/// carries none of it. There is no constructor cache: the leaf lane that cache serves never runs in a frame that
-/// can suspend. The argument buffer is keyed by the argument list rather than by this handler, since one key
-/// holds one entry.
+/// carries none of it. There is no constructor cache: the leaf lane that cache serves has no arguments. The
+/// argument buffer is keyed by the argument list rather than by this handler, since one key holds one entry.
 /// </remarks>
 internal sealed class JintSuspendableNewExpression : JintExpression
 {

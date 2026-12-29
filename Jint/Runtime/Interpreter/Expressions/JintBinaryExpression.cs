@@ -33,17 +33,23 @@ internal abstract class JintBinaryExpression : JintExpression
     private protected readonly JintExpression _left;
     private protected readonly JintExpression _right;
 
-    private JintBinaryExpression(NonLogicalBinaryExpression expression) : base(expression)
+    /// <summary>
+    /// Whether an operand can suspend the frame; see <see cref="SuspensionPoints"/>. While it is false, the operands may
+    /// be evaluated in any lane and nothing has to be kept for a resume.
+    /// </summary>
+    private protected readonly bool _maySuspend;
+
+    private JintBinaryExpression(NonLogicalBinaryExpression expression)
+        : this(expression, JintStackProbeExpression.BuildOperand(expression.Left), JintStackProbeExpression.BuildOperand(expression.Right))
     {
         // TODO check https://tc39.es/ecma262/#sec-applystringornumericbinaryoperator
-        _left = JintStackProbeExpression.BuildOperand(expression.Left);
-        _right = JintStackProbeExpression.BuildOperand(expression.Right);
     }
 
     private JintBinaryExpression(NonLogicalBinaryExpression expression, JintExpression left, JintExpression right) : base(expression)
     {
         _left = left;
         _right = right;
+        _maySuspend = SuspensionPoints.MaySuspend(expression);
     }
 
     /// <summary>
@@ -239,9 +245,8 @@ internal abstract class JintBinaryExpression : JintExpression
         /// takes a saved left operand from <see cref="LeftOperandSuspendData"/>, and <see cref="TryEvaluateOperands"/>
         /// saves one only when the right operand suspended. So nothing is ever saved for the nodes of a lane, and the
         /// generic path reads their bindings live as well. A suspension beside them, as in <c>f(x &lt; 10, yield y)</c>,
-        /// is the business of the handler that has both as operands: it saves the finished value. A lane that takes in
-        /// an operand which can suspend has to decline in such a frame, as <see cref="EvaluationContext.CanEvaluateUnboxed"/>
-        /// does for operands of any kind.
+        /// is the business of the handler that has both as operands: it saves the finished value. A lane over operands of
+        /// any kind asks <see cref="_maySuspend"/> first.
         /// </remarks>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool TryEnter(EvaluationContext context, out Engine engine, out Environments.Environment env)
@@ -778,6 +783,18 @@ internal abstract class JintBinaryExpression : JintExpression
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     protected bool TryEvaluateOperands(EvaluationContext context, out JsValue left, out JsValue right)
+    {
+        if (_maySuspend)
+        {
+            return TryEvaluateSuspendableOperands(context, out left, out right);
+        }
+
+        left = _left.GetValue(context);
+        right = _right.GetValue(context);
+        return true;
+    }
+
+    private bool TryEvaluateSuspendableOperands(EvaluationContext context, out JsValue left, out JsValue right)
     {
         var suspendable = context.Engine?.ExecutionContext.Suspendable;
         if (suspendable is { IsResuming: true }
@@ -1357,7 +1374,7 @@ internal abstract class JintBinaryExpression : JintExpression
         protected override object EvaluateInternal(EvaluationContext context)
         {
             var value = _operand.GetValue(context);
-            if (context.IsSuspended())
+            if (_maySuspend && context.IsSuspended())
             {
                 return JsValue.Undefined;
             }
@@ -1368,7 +1385,7 @@ internal abstract class JintBinaryExpression : JintExpression
         public override bool GetBooleanValue(EvaluationContext context)
         {
             var value = _operand.GetValue(context);
-            if (context.IsSuspended())
+            if (_maySuspend && context.IsSuspended())
             {
                 return false;
             }
@@ -1401,7 +1418,7 @@ internal abstract class JintBinaryExpression : JintExpression
         protected override object EvaluateInternal(EvaluationContext context)
         {
             var value = _operand.GetValue(context);
-            if (context.IsSuspended())
+            if (_maySuspend && context.IsSuspended())
             {
                 return JsValue.Undefined;
             }
@@ -1412,7 +1429,7 @@ internal abstract class JintBinaryExpression : JintExpression
         public override bool GetBooleanValue(EvaluationContext context)
         {
             var value = _operand.GetValue(context);
-            if (context.IsSuspended())
+            if (_maySuspend && context.IsSuspended())
             {
                 return false;
             }
@@ -1450,7 +1467,7 @@ internal abstract class JintBinaryExpression : JintExpression
         protected override object EvaluateInternal(EvaluationContext context)
         {
             var value = _operand.GetValue(context);
-            if (context.IsSuspended())
+            if (_maySuspend && context.IsSuspended())
             {
                 return JsValue.Undefined;
             }
@@ -1462,7 +1479,7 @@ internal abstract class JintBinaryExpression : JintExpression
         public override bool GetBooleanValue(EvaluationContext context)
         {
             var value = _operand.GetValue(context);
-            if (context.IsSuspended())
+            if (_maySuspend && context.IsSuspended())
             {
                 return false;
             }
@@ -1494,7 +1511,7 @@ internal abstract class JintBinaryExpression : JintExpression
         protected override object EvaluateInternal(EvaluationContext context)
         {
             var value = _left.GetValue(context);
-            if (context.IsSuspended())
+            if (_maySuspend && context.IsSuspended())
             {
                 return JsValue.Undefined;
             }
@@ -1505,7 +1522,7 @@ internal abstract class JintBinaryExpression : JintExpression
         public override bool GetBooleanValue(EvaluationContext context)
         {
             var value = _left.GetValue(context);
-            if (context.IsSuspended())
+            if (_maySuspend && context.IsSuspended())
             {
                 return false;
             }
@@ -1545,7 +1562,7 @@ internal abstract class JintBinaryExpression : JintExpression
         protected override object EvaluateInternal(EvaluationContext context)
         {
             var value = _left.GetValue(context);
-            if (context.IsSuspended())
+            if (_maySuspend && context.IsSuspended())
             {
                 return JsValue.Undefined;
             }
@@ -1562,7 +1579,7 @@ internal abstract class JintBinaryExpression : JintExpression
         public override bool GetBooleanValue(EvaluationContext context)
         {
             var value = _left.GetValue(context);
-            if (context.IsSuspended())
+            if (_maySuspend && context.IsSuspended())
             {
                 return false;
             }
@@ -1617,7 +1634,7 @@ internal abstract class JintBinaryExpression : JintExpression
         protected override object EvaluateInternal(EvaluationContext context)
         {
             var actual = _typeofExpression.GetValue(context);
-            if (context.IsSuspended())
+            if (_maySuspend && context.IsSuspended())
             {
                 return JsValue.Undefined;
             }
@@ -1628,7 +1645,7 @@ internal abstract class JintBinaryExpression : JintExpression
         public override bool GetBooleanValue(EvaluationContext context)
         {
             var actual = _typeofExpression.GetValue(context);
-            if (context.IsSuspended())
+            if (_maySuspend && context.IsSuspended())
             {
                 return false;
             }
@@ -1786,7 +1803,7 @@ internal abstract class JintBinaryExpression : JintExpression
                 return unboxedLeft < unboxedRight;
             }
 
-            if (context.CanEvaluateUnboxed)
+            if (!_maySuspend && context.CanEvaluateUnboxed)
             {
                 var leftVal = _left.EvaluateNumberOrValue(context, out var leftNum);
                 var rightVal = _right.EvaluateNumberOrValue(context, out var rightNum);
@@ -1865,7 +1882,7 @@ internal abstract class JintBinaryExpression : JintExpression
                 return unboxedLeft > unboxedRight;
             }
 
-            if (context.CanEvaluateUnboxed)
+            if (!_maySuspend && context.CanEvaluateUnboxed)
             {
                 var leftVal = _left.EvaluateNumberOrValue(context, out var leftNum);
                 var rightVal = _right.EvaluateNumberOrValue(context, out var rightNum);
@@ -1950,7 +1967,7 @@ internal abstract class JintBinaryExpression : JintExpression
                 return null;
             }
 
-            if (context.CanEvaluateUnboxed)
+            if (!_maySuspend && context.CanEvaluateUnboxed)
             {
                 return EvaluatePlusNumberOrValue(context, out number);
             }
@@ -1989,7 +2006,7 @@ internal abstract class JintBinaryExpression : JintExpression
                 return JsNumber.Create(unboxedLeft + unboxedRight);
             }
 
-            if (context.CanEvaluateUnboxed)
+            if (!_maySuspend && context.CanEvaluateUnboxed)
             {
                 var val = EvaluatePlusNumberOrValue(context, out var num);
                 return val ?? JsNumber.Create(num);
@@ -2153,14 +2170,14 @@ internal abstract class JintBinaryExpression : JintExpression
 
         /// <summary>
         /// What the opening pair of this chain produced last time it ran. A performance hint, but
-        /// only where nothing can suspend: it selects between two lanes whose suspend/resume
+        /// only where no operand can suspend: it selects between two lanes whose suspend/resume
         /// protocols are incompatible — this node stores <see cref="AdditionChainSuspendData"/>
         /// under itself as the key, the nested tree stores <c>LeftOperandSuspendData</c> under the
         /// same key — and one handler node serves every live generator/async invocation of the
-        /// declaration. Honouring a latch inside a suspendable frame therefore let one invocation
+        /// declaration. Honouring a latch where an operand suspends therefore let one invocation
         /// completing numerically divert another invocation's resume into the other lane, which
         /// re-evaluated already-evaluated operands and cast the stored suspend data to the wrong
-        /// type. The gate below reads it only when no suspension is possible, which is what makes a
+        /// type. The gate below reads it only when no operand can suspend, which is what makes a
         /// stale value (or a benign race on it) cost at most a mispredicted path.
         /// </summary>
         private ChainKind _kind;
@@ -2206,7 +2223,7 @@ internal abstract class JintBinaryExpression : JintExpression
 
         internal override JsValue? EvaluateNumberOrValue(EvaluationContext context, out double number)
         {
-            if (_kind == ChainKind.NotString && context.CanEvaluateUnboxed)
+            if (_kind == ChainKind.NotString && !_maySuspend && context.CanEvaluateUnboxed)
             {
                 return base.EvaluateNumberOrValue(context, out number);
             }
@@ -2226,9 +2243,6 @@ internal abstract class JintBinaryExpression : JintExpression
         {
             EnsureInitialized();
 
-            var engine = context.Engine;
-            var suspendable = engine.ExecutionContext.Suspendable;
-
             // A chain that did not produce a string last time gains nothing from flattening, and
             // CLR operator overloading hooks the pre-ToPrimitive operand pair of each individual '+',
             // which the flattened form never forms. Both defer to the nested tree. The overloading
@@ -2237,11 +2251,11 @@ internal abstract class JintBinaryExpression : JintExpression
             // over is side-effect free.
             //
             // The _kind hint is honoured only where no operand can suspend (see the field's remarks):
-            // inside a generator/async frame both lanes keep their suspend data under this node, so a
-            // lane change between a suspension and its resume hands one lane's state to the other.
-            // OperatorOverloadingAllowed is per-engine constant and _kind is not consulted once a
-            // suspendable is in scope, so the lane an invocation starts in is the lane it resumes in.
-            if (context.OperatorOverloadingAllowed || (_kind == ChainKind.NotString && suspendable is null))
+            // both lanes keep their suspend data under this node, so a lane change between a suspension
+            // and its resume hands one lane's state to the other. OperatorOverloadingAllowed is per-engine
+            // constant and _maySuspend per node, so the lane an invocation starts in is the lane it
+            // resumes in.
+            if (context.OperatorOverloadingAllowed || (_kind == ChainKind.NotString && !_maySuspend))
             {
                 return base.EvaluateInternal(context);
             }
@@ -2249,11 +2263,12 @@ internal abstract class JintBinaryExpression : JintExpression
             var operands = _operands!;
             var count = operands.Length;
 
-            // IsSuspended() is `Suspendable?.IsSuspended == true`, so with no suspendable execution
-            // context in scope no operand can suspend and none of the resume bookkeeping below is
-            // reachable. That is the overwhelmingly common case, and it gets to keep its operands in
-            // locals instead of a buffer.
-            if (suspendable is null)
+            // With no operand that can suspend, none of the resume bookkeeping below is reachable. That
+            // is the overwhelmingly common case, and it gets to keep its operands in locals instead of
+            // a buffer. (Only a syntax tree a host put together itself runs an await outside a frame
+            // that can suspend.)
+            var engine = context.Engine;
+            if (!_maySuspend || engine.ExecutionContext.Suspendable is not { } suspendable)
             {
                 return EvaluateWithoutSuspension(context, operands, count);
             }
@@ -2622,7 +2637,7 @@ internal abstract class JintBinaryExpression : JintExpression
                 return null;
             }
 
-            if (context.CanEvaluateUnboxed)
+            if (!_maySuspend && context.CanEvaluateUnboxed)
             {
                 return EvaluateMinusNumberOrValue(context, out number);
             }
@@ -2661,7 +2676,7 @@ internal abstract class JintBinaryExpression : JintExpression
                 return JsNumber.Create(unboxedLeft - unboxedRight);
             }
 
-            if (context.CanEvaluateUnboxed)
+            if (!_maySuspend && context.CanEvaluateUnboxed)
             {
                 var val = EvaluateMinusNumberOrValue(context, out var num);
                 return (JsValue?) val ?? JsNumber.Create(num);
@@ -2723,7 +2738,7 @@ internal abstract class JintBinaryExpression : JintExpression
                 return null;
             }
 
-            if (context.CanEvaluateUnboxed)
+            if (!_maySuspend && context.CanEvaluateUnboxed)
             {
                 return EvaluateTimesNumberOrValue(context, out number);
             }
@@ -2764,7 +2779,7 @@ internal abstract class JintBinaryExpression : JintExpression
                 return JsNumber.Create(unboxedLeft * unboxedRight);
             }
 
-            if (context.CanEvaluateUnboxed)
+            if (!_maySuspend && context.CanEvaluateUnboxed)
             {
                 var val = EvaluateTimesNumberOrValue(context, out var num);
                 return (JsValue?) val ?? JsNumber.Create(num);
@@ -2831,7 +2846,7 @@ internal abstract class JintBinaryExpression : JintExpression
                 return null;
             }
 
-            if (context.CanEvaluateUnboxed)
+            if (!_maySuspend && context.CanEvaluateUnboxed)
             {
                 return EvaluateDivideNumberOrValue(context, out number);
             }
@@ -2870,7 +2885,7 @@ internal abstract class JintBinaryExpression : JintExpression
                 return JsNumber.Create(unboxedLeft / unboxedRight);
             }
 
-            if (context.CanEvaluateUnboxed)
+            if (!_maySuspend && context.CanEvaluateUnboxed)
             {
                 var val = EvaluateDivideNumberOrValue(context, out var num);
                 return val ?? JsNumber.Create(num);
@@ -3027,7 +3042,7 @@ internal abstract class JintBinaryExpression : JintExpression
                 return _leftFirst ? unboxedLeft >= unboxedRight : unboxedLeft <= unboxedRight;
             }
 
-            if (context.CanEvaluateUnboxed)
+            if (!_maySuspend && context.CanEvaluateUnboxed)
             {
                 var leftVal = _left.EvaluateNumberOrValue(context, out var leftNum);
                 var rightVal = _right.EvaluateNumberOrValue(context, out var rightNum);
@@ -3286,7 +3301,7 @@ internal abstract class JintBinaryExpression : JintExpression
                 return null;
             }
 
-            if (context.CanEvaluateUnboxed)
+            if (!_maySuspend && context.CanEvaluateUnboxed)
             {
                 return EvaluateModuloNumberOrValue(context, out number);
             }
@@ -3325,7 +3340,7 @@ internal abstract class JintBinaryExpression : JintExpression
                 return JsNumber.Create(RemainderUnboxed(unboxedLeft, unboxedRight));
             }
 
-            if (context.CanEvaluateUnboxed)
+            if (!_maySuspend && context.CanEvaluateUnboxed)
             {
                 var val = EvaluateModuloNumberOrValue(context, out var num);
                 return val ?? JsNumber.Create(num);
@@ -3382,7 +3397,7 @@ internal abstract class JintBinaryExpression : JintExpression
                 return null;
             }
 
-            if (context.CanEvaluateUnboxed)
+            if (!_maySuspend && context.CanEvaluateUnboxed)
             {
                 return EvaluateBitwiseNumberOrValue(context, out number);
             }
@@ -3424,7 +3439,7 @@ internal abstract class JintBinaryExpression : JintExpression
                 return EvaluateIntegerBitwise(_operator, leftInt, rightInt);
             }
 
-            if (context.CanEvaluateUnboxed)
+            if (!_maySuspend && context.CanEvaluateUnboxed)
             {
                 var val = EvaluateBitwiseNumberOrValue(context, out var num);
                 return val ?? JsNumber.Create(num);

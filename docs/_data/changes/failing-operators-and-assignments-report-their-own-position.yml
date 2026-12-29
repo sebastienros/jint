@@ -1,0 +1,4 @@
+page: errors
+kind: fix
+title: "Failing operators and assignments report their own position in every function"
+refs: [5262]

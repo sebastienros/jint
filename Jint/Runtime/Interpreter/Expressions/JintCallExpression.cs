@@ -331,11 +331,9 @@ internal sealed class JintCallExpression : JintExpression
 
         // Fast-call lane. Gated on callee identity, so a re-assigned or shadowed built-in, a different
         // engine's instance, or any non-built-in callee simply misses and takes the path below.
-        // Debug mode is excluded because the debugger walks the call stack, and generator/async frames
-        // are excluded because argument evaluation there must go through ExpressionCache's resume
-        // buffer rather than straight into locals.
+        // Debug mode is excluded because the debugger walks the call stack. No argument can suspend
+        // here, where they go straight into locals: _delegatesEvaluation sends those that can elsewhere.
         if (_fastArgsEligible
-            && suspendable is null
             && ReferenceEquals(func, _fastCallee)
             && _fastShape.Supported
             && !engine._isDebugMode)
@@ -365,11 +363,8 @@ internal sealed class JintCallExpression : JintExpression
         // one reference compare against a field that is null unless this site's last callee was an
         // eligible ScriptFunction. Everything else the lane needs — the argument evaluation, the
         // reference return, the frame and the dispatch — lives in RegisterLaneCall, so this method
-        // grows by the guard alone. Generator/async frames are the one part of the gate that can
-        // still differ between two evaluations of the same node (argument evaluation there must go
-        // through ExpressionCache's resume buffer rather than straight into locals), so they stay a
-        // runtime test — second, because it can only exclude a site the compare already accepted.
-        if (ReferenceEquals(func, _regCallee) && suspendable is null)
+        // grows by the guard alone.
+        if (ReferenceEquals(func, _regCallee))
         {
             return RegisterLaneCall(context, engine, Unsafe.As<ScriptFunction>(func), thisObject, referenceRecord, tailCall);
         }

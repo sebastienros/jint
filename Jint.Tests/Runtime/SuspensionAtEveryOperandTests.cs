@@ -217,6 +217,49 @@ public class SuspensionAtEveryOperandTests
     [TestCase("for (using a = «res('a')»; «t(!r)»; r = «t(1)») { «t(2)»; }")]
     [TestCase("for (await using a of [«res('a')», «res('b')»]) { «t(1)»; }")]
     [TestCase("{ await using a = «res('a')», b = «res('b')»; r = «t(1)»; }")]
+
+    // Work that cannot suspend, in a frame that can, before, between and after operands that do
+    [TestCase("const a = [5, 6, 7, 8]; let s = 0; for (let i = 0; i < a.length; i++) { s = s + a[i] * 2 - (a[i] + i) % 3; if (a[i] % 2 === 1 && s > i * 2) s += a[i] & 3; } r = «t(s)» + s * a[1] - «t((a[1] = 1, 2))» + s * a[1];")]
+    [TestCase("let x = 2, y = 3; const a = [4, 5]; r = [(x + y) * (x - y), a[x - 1] * y - x, «t((x = 1, a[0] = 7))», (x + y) * (x - y), a[x - 1] * y - x, (x * y) % 2 === «t((y = 5, 1))», a[0] / (x + y), (x | y) ^ a[1]];")]
+    [TestCase("let x = 1; for (let i = 0; i < 4; i++) { r = x + i + 2 + x; «t((x = i % 2 ? 1 : 'a', i))»; r = r + x + i; }")]
+    [TestCase("let x = 1, s = 'q'; for (let i = 0; i < 3; i++) { x = x + i + 1 + 2; s = s + i + x + 'z'; } r = x + «t(1)» + x + 2 + s + «t((s = 'k', 2))» + s + 1;")]
+    [TestCase("let x = 3, y = 0, n = null; r = [-(x * 2) + +y, !(x > y), «t((x = 1, 1))», !(x > 2) && !y, (n ?? x * 2) + 1, x > y ? -x : ~y, «t((y = 5, n = 4, 2))», (n ?? x) * 2, !(y < x) || y, (x++, y--, x + y)];")]
+    [TestCase("let x = 3; r = [!«t(0)» && x > 2, -(«num('a', 2)» + x * 2), (x > 2 || «t(9)») && x * 3, (x++, «t(x)», x++, x * 2), x > 4 ? «t(x + 1)» - x * 2 : 'no', x];")]
+    [TestCase("let x = 1, n = null; r = [(n ?? «t((x = 2, null))») ?? x * 3, (x > 1 && «t((x = 5, 0))») || x + 1, (x === 5 ? x * 2 : «t(1)») + x, !(x > 4 && «t(0)»)];")]
+    [TestCase("let x = 1, s = 2; const q = { p: 1 }; x += q.p + x * 2; s += «t((x = 9, 1))»; q.p += s * x; x -= «t(s)»; q.p -= x + q.p; r = [x, s, q];")]
+    [TestCase("const a = [1, 2, 3], q = { p: 1, n: 0 }; let s = 1; for (let i = 0; i < 3; i++) { a[i] += s * i; q.p -= a[i]; s *= a[i] + 1; s -= q.p % 5; q.n |= a[i] << 1; } r = [«t(s)», a, q, s];")]
+    [TestCase("const a = [1, 2, 3]; let i = 0; a[i++] += «t(2)»; a[i] *= i + a[0]; a[i++] -= a[0] - «t(1)»; a[i]++; r = [a, i--, «t(i)», ++i];")]
+    [TestCase("const q = { a: 0 }, a = [0, 0]; for (let i = 0; i < 2; i++) { q.a = i * 2 + q.a; a[i] = q.a + i; q['k' + i] = a[i]; } q.a = «t(5)»; a[0] = q.a * 2 + «t((q.a = 7, 1))»; a[q.a - 6] = q.a; r = [q, a];")]
+    [TestCase("let s = 'a', u; for (let i = 0; i < 3; i++) { s += 'b' + i; u = s; s += i + 'c'; } «t((s += 'x', 1))»; s += s; const w = s; s += «t(s)»; s += 'y'; r = [s, u, w];")]
+    [TestCase("let s = 'a'; const f = () => s; for (let i = 0; i < 3; i++) { s += i; if (i === 1) s += «t(f())»; s += 'z'; } r = [s, f()];")]
+    [TestCase("for (let i = 0; i < 3; i++) { var v = i * 2, w = v + 1; let z = w; const c = z * v; r = (r ?? 0) + c; } var v = v + «t(1)», w = v * 2; r = [r, v, w];")]
+    [TestCase("const a = [3, 1, 2]; let s = 0; for (let i = 0; i < 3; i++) { s += Math.max(a[i], i * 2) + Math.floor(s / 2); s += 'abc'.charCodeAt(i) % 7; } r = «t(s)» + Math.abs(-s) + Math.min(s, «t(4)»);")]
+    [TestCase("let s = 2; const g = (x, y) => x * y + s; for (let i = 0; i < 3; i++) s = g(s, i) - i; r = g(s, 2) + g(«t(1)», s) + g(3, (s = «t(4)», s)) + g(s, s);")]
+    [TestCase("class P { constructor(x, y) { this.x = x; this.y = y; } } let s = 0; for (let i = 0; i < 3; i++) { const p = new P(i, i * 2); s += p.x + p.y; } r = [new P(s, «t(1)»), new P(s, s + 1), «t(new P(s, 3).y)»];")]
+    [TestCase("for (let i = 0; i < 3; i++) { const q = { a: i, b: { c: i * 2 }, get d() { return i; } }; r = (r ?? 0) + q.a + q.b.c + q.d; r += «t(q.b.c)»; }")]
+    [TestCase("for (let i = 0; i < 2; i++) { eval('r = (r ?? 0) + i * 2; var e = i;'); «t(i)»; }")]
+    [TestCase("const f = []; for (let i = 0; i < 2; i++) { for (let j = 0; j < 3; j++) { if (j === 1) continue; let k = i * 3 + j; f.push(() => [i, j, k]); } «t(i)»; } r = f.map(g => g());")]
+    [TestCase("for (let i = 0; i < 2; i++) { let s = 0; for (let j = 0, n = 4; j < n; j++) { const k = i + j; if (k === 3) break; s += k; } r = (r ?? 0) + s + «t(s)»; }")]
+    [TestCase("outer: for (let i = 0; i < 3; i++) { for (let j = 0; j < 3; j++) { if (j === 1 && i === 0) continue outer; if (i === 2) break outer; r = (r ?? '') + i + j; } «t(i)»; }")]
+    [TestCase("for (let i = 0; i < 3; i++) { { let k = i; { const m = k * 2; r = (r ?? 0) + m; } } «t(i)»; { let k = r; r = k + 1; } }")]
+    [TestCase("let i = 0; while (i < 4) { let j = 0; while (j < 4) { j++; if (j === 2) continue; if (j === 4) break; i += j; } do { i--; } while (i > 5); r = (r ?? 0) + «t(i)»; }")]
+    [TestCase("let i = 0; while (i < 5) i++; do i++; while (i < «t(8)»); while (i < 12) { i = i + 1; } r = «t(i)» + i;")]
+    [TestCase("for (let i = «t(0)»; i < 3; i++) { const f = () => i; r = (r ?? 0) + f() * 2; } for (let i = 0; i < 3; i++) r += i; r = [r, «t(1)»];")]
+    [TestCase("const f = []; for (let i = 0; i < «t(2)»; i++) { f.push(() => i); r = (r ?? 0) + i; } r = [r, f.map(g => g())];")]
+    [TestCase("const f = []; for (let i = 0; i < 2; i += «t(1)») { let k = i; f.push(() => [i, k]); } r = f.map(g => g());")]
+    [TestCase("for (const k in «o('s', { a: 1, b: 2 })») { for (const m in { x: 1, b: 2, y: 3 }) { if (m === k) break; r = (r ?? '') + k + m; } «t('z')»; }")]
+    [TestCase("for (const k in «o('s', { a: 1, b: 2 })») { const j = k + k; r = (r ?? '') + j; } for (var k in { c: 1, d: 2 }) r += k; r += «t(k)»;")]
+    [TestCase("const f = []; for (const a of «list('s', [1, 2])») { for (const b of [a, a * 2, 9]) { if (b === 9) break; f.push(() => a + b); } «t('x')»; } r = f.map(g => g());")]
+    [TestCase("for (let i = 0; i < 2; i++) { for (const [c, d = i] of list('n', [[3], [4, 5], [6]])) { if (c === 6) break; r = (r ?? 0) + c * d; } «t(i)»; for (const { p } of [{ p: 1 }, { p: 2 }]) r += p; }")]
+    [TestCase("for (const a of «list('s', [1, 2, 3])») { const b = a * 2; r = (r ?? 0) + b; if (a === 2) break; } r += «t(1)»;")]
+    [TestCase("const f = []; for (let a of «list('s', [1, 2, 3])») { a = a * 2; if (a === 4) continue; f.push(() => a); } r = f.map(g => g());")]
+    [TestCase("const q = {}; let a; for (q.a of «list('s', [1, 2])») r = (r ?? 0) + q.a * 2; for (a of new Set([3, 4])) r += a; for ([a, q.b] of new Map([[5, 6]])) r += a * q.b; r = [r, q, «t(a)»];")]
+    [TestCase("for (const a of «list('s', [1, 2])») { for (const b of list('n', [3, 4])) { if (a === 2) return r + b; r = (r ?? 0) + a * b; } «t(r)»; }")]
+    [TestCase("for (const a of «list('s', [1, 2])») { for (const b of list('n', [3, 4])) { r = (r ?? 0) + b; if (a === 2 && b === 4) throw 'end ' + r; } }")]
+    [TestCase("for (let i = 0; i < 3; i++) { try { if (i === 1) throw i; r = (r ?? '') + i; } catch (e) { const f = () => e * 2; r = (r ?? '') + 'c' + f(); } finally { r += 'f'; } «t(i)»; }")]
+    [TestCase("const f = []; for (let i = 0; i < 2; i++) { try { throw «t(i)»; } catch (e) { f.push(() => e); r = (r ?? 0) + e; } try { null.x; } catch ({ name }) { r += name; } } r = [r, f.map(g => g())];")]
+    [TestCase("for (let i = 0; i < 2; i++) { try { throw i; } catch (e) { r = (r ?? 0) + e; } finally { «t('f')»; } try { throw 5; } catch (e) { r += e + i; } }")]
+    [TestCase("for (let i = 0; i < 3; i++) { try { throw i; } catch (e) { if («t(i === 1)») continue; r = (r ?? 0) + e; } }")]
     public void AnOperandThatSuspendsKeepsWhatIsAlreadyEvaluated(string body)
     {
         var engine = new Engine();
@@ -304,8 +347,11 @@ public class SuspensionAtEveryOperandTests
 
     private const string Harness = """
         // What a yield hands out. The driver sends the value back, so a handler that takes what was handed out for
-        // the result of the yield is seen.
-        class Held { constructor(value) { this.value = value; } }
+        // the result of the yield is seen, also when it only converts it.
+        class Held {
+          constructor(value, say) { this.value = value; this.say = say; }
+          [Symbol.toPrimitive]() { this.say('converted what was handed out'); return NaN; }
+        }
         // A held value that tells the driver to end the activation there instead.
         class Ending { constructor(end) { this.end = end; } }
 
@@ -356,9 +402,9 @@ public class SuspensionAtEveryOperandTests
             leave: value => new Ending(it => it.return('left')),
             // Marks a value of a round that fails later, so that it shows when the next round still uses it.
             early: value => typeof value === 'number' ? value + 10 : value !== null && /object|function/.test(typeof value) ? watch('early', value) : value,
-            hold: value => new Held(value),
-            one: function* (value) { return yield new Held(value); },
-            oneAsync: async function* (value) { return yield new Held(value); },
+            hold: value => new Held(value, say),
+            one: function* (value) { return yield new Held(value, say); },
+            oneAsync: async function* (value) { return yield new Held(value, say); },
           };
           return c;
         }
