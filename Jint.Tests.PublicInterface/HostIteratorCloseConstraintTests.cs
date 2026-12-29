@@ -368,7 +368,7 @@ public class HostIteratorCloseConstraintTests
     public void OnlyTheFirstLimitTakesThePlaceOfWhatDisposesAnEnumerator(
         [Values(
             "for (const x of items) { fail(); }",
-            "const [a, b = fail()] = items;",
+            "const [{ x = fail() }] = items;",
             "Array.from(items, fail);",
             "Iterator.from(items).forEach(fail);",
             "const i = items[Symbol.iterator](); i.throw = fail; const g = (function* () { yield* i; })(); g.next(); g.throw(1);",

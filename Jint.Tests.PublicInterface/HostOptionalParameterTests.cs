@@ -59,7 +59,11 @@ public class HostOptionalParameterTests
         engine.Evaluate("text({ Number: 3 })").AsString().Should().Be("0 3 a <null> 1.5 One One 7 0001");
     }
 
-    /// <summary>The metadata has only the number of such a default value.</summary>
+#if NET8_0_OR_GREATER
+    /// <summary>
+    /// The metadata has only the number of such a default value. On the .NET Framework the binder of reflection fills it in,
+    /// and refuses its own number.
+    /// </summary>
     [Test]
     public void AMethodGetsTheDefaultValueOfANullableEnum()
     {
@@ -73,6 +77,7 @@ public class HostOptionalParameterTests
     {
         public string Name(Level? level = Level.One) => $"{level}";
     }
+#endif
 
     public sealed class Defaults(
         [Optional] int none,
