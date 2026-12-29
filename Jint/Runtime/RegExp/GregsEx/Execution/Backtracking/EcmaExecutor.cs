@@ -21,6 +21,11 @@ internal sealed class EcmaExecutor : IEcmaExecutor
     // are the ASCII units it cannot start with instead.
     private readonly System.Buffers.SearchValues<char>?[]? _giveBack;
     private readonly bool[]? _giveBackExcept;
+    // Per greedy run that has been long once, what reads it and gives it back fast; null until there is one.
+    private EcmaLongRun?[]? _longRuns;
+    private int _longRunBitmaps;
+    // 8 KiB each, so that a pattern with many classes stays small. A class beyond it is matched as in a short run.
+    private const int MaxLongRunBitmaps = 16;
     // Canonicalize for ASCII, from the same case tables Machine.Canonical searches: an i-flag literal compare used to
     // binary-search the whole table twice per character.
     private readonly char[] _asciiCanonical;
@@ -106,6 +111,35 @@ internal sealed class EcmaExecutor : IEcmaExecutor
                 }
             }
         }
+    }
+
+    private EcmaLongRun LongRun(int nodeId)
+    {
+        // Racing threads build equal objects and either may win, so the count is exact enough for a limit.
+        var runs = System.Threading.Volatile.Read(ref _longRuns);
+        if (runs is null)
+        {
+            runs = new EcmaLongRun?[_instructions.Length];
+            runs = System.Threading.Interlocked.CompareExchange(ref _longRuns, runs, null) ?? runs;
+        }
+
+        if (System.Threading.Volatile.Read(ref runs[nodeId]) is { } run)
+        {
+            return run;
+        }
+
+        run = new EcmaLongRun(Program, _instructions, nodeId, _caseTables, _accelerator.FastSets, System.Threading.Volatile.Read(ref _longRunBitmaps) < MaxLongRunBitmaps);
+        if (System.Threading.Interlocked.CompareExchange(ref runs[nodeId], run, null) is { } other)
+        {
+            return other;
+        }
+
+        if (run.HasBitmap)
+        {
+            System.Threading.Interlocked.Increment(ref _longRunBitmaps);
+        }
+
+        return run;
     }
 
     // Per case-table instance and Unicode mode, like the accelerator's case caches: it was 128 folds per compile.
@@ -1175,12 +1209,13 @@ internal sealed class EcmaExecutor : IEcmaExecutor
                         var run = _choices.Slice(index * ChoiceWidth, ChoiceWidth);
                         var low = run[3];
                         var position = Position - 1;
-                        if ((run[0] >> ChoiceNodeShift) is var runNode and > 0 && _owner._giveBack![runNode] is { } follow && position > low)
+                        if ((run[0] >> ChoiceNodeShift) is var runNode and > 0 && position > low &&
+                            FollowUnits(runNode, position - low, out var except) is { } follow)
                         {
                             // Straight to the last position the continuation can start at; the lower bound is always
                             // tried, as it ends the run.
                             var window = _input.Slice(low + 1, position - low);
-                            var hit = _owner._giveBackExcept![runNode] ? window.LastIndexOfAnyExcept(follow) : window.LastIndexOfAny(follow);
+                            var hit = except ? window.LastIndexOfAnyExcept(follow) : window.LastIndexOfAny(follow);
                             if (!state.TryCharge(Math.Max(1, window.Length - hit - 1), Position))
                             {
                                 return -1;
@@ -1254,8 +1289,25 @@ internal sealed class EcmaExecutor : IEcmaExecutor
                 limit = 0;
             }
 
+            var longRun = limit == 0 || _owner._longRuns is not { } longRuns ? null : System.Threading.Volatile.Read(ref longRuns[nodeId]);
             while (count < limit)
             {
+                if (longRun is not null || count == EcmaLongRun.Threshold)
+                {
+                    longRun ??= _owner.LongRun(nodeId);
+                    if (longRun.CanRead)
+                    {
+                        count += longRun.Read(_input.Slice(Position), limit - count, out var units);
+                        if (!state.TryCharge(Math.Max(1, units), Position))
+                        {
+                            return false;
+                        }
+
+                        Position += units;
+                        break;
+                    }
+                }
+
                 var matched = MatchAtom(node.X, ref state);
                 if (state.Failure.Code != RegexExecutionFailureCode.None)
                 {
@@ -1281,11 +1333,24 @@ internal sealed class EcmaExecutor : IEcmaExecutor
             }
 
             _choices[(_choiceCount - 1) * ChoiceWidth + 3] = start;
-            if (_owner._giveBack is not null && nodeId <= MaxChoiceNode)
+            if (nodeId <= MaxChoiceNode)
             {
                 _choices[(_choiceCount - 1) * ChoiceWidth] |= nodeId << ChoiceNodeShift;
             }
             return true;
+        }
+
+        // The units a run of this repeat is given back to, or those it is not (except); null for one character at a time.
+        private readonly System.Buffers.SearchValues<char>? FollowUnits(int nodeId, int length, out bool except)
+        {
+            except = false;
+            if (length >= EcmaLongRun.Threshold && _owner.LongRun(nodeId).Follow is { } exact)
+            {
+                return exact;
+            }
+
+            except = _owner._giveBackExcept is { } excepts && excepts[nodeId];
+            return _owner._giveBack?[nodeId];
         }
 
         private bool MatchAtom(int nodeId, ref RunState state)

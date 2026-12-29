@@ -431,7 +431,7 @@ internal sealed class EcmaFastSet
 #endif
     }
 
-    private static void SetBitRange(ulong[] bits, int first, int last)
+    internal static void SetBitRange(ulong[] bits, int first, int last)
     {
         var startWord = first >> 6;
         var endWord = last >> 6;
@@ -2906,7 +2906,7 @@ internal sealed class EcmaAccelerator
         return System.Buffers.SearchValues.Create(array);
     }
 
-    private static Dictionary<int, List<int>> GetInverseFolds(EcmaCaseTables caseTables, bool unicodeAware)
+    internal static Dictionary<int, List<int>> GetInverseFolds(EcmaCaseTables caseTables, bool unicodeAware)
     {
         var slots = InverseFolds.GetValue(caseTables, static _ => new Dictionary<int, List<int>>?[2]);
         var slot = unicodeAware ? 1 : 0;

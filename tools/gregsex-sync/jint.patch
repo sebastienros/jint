@@ -144,7 +144,7 @@ index 56bb076709..353f58c98c 100644
      // otherwise per-unit charges reproduce the exact failing offset and consumed work.
      [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
 diff --git a/Jint/Runtime/RegExp/GregsEx/Execution/Backtracking/EcmaAccelerator.cs b/Jint/Runtime/RegExp/GregsEx/Execution/Backtracking/EcmaAccelerator.cs
-index 59f2a251d9..3710ba0530 100644
+index 59f2a251d9..f22074ccf2 100644
 --- a/Jint/Runtime/RegExp/GregsEx/Execution/Backtracking/EcmaAccelerator.cs
 +++ b/Jint/Runtime/RegExp/GregsEx/Execution/Backtracking/EcmaAccelerator.cs
 @@ -1,4 +1,10 @@
@@ -158,6 +158,15 @@ index 59f2a251d9..3710ba0530 100644
  using System.Threading;
  using System.Buffers;
  using System.Numerics;
+@@ -425,7 +431,7 @@ internal sealed class EcmaFastSet
+ #endif
+     }
+ 
+-    private static void SetBitRange(ulong[] bits, int first, int last)
++    internal static void SetBitRange(ulong[] bits, int first, int last)
+     {
+         var startWord = first >> 6;
+         var endWord = last >> 6;
 @@ -1077,6 +1083,11 @@ internal sealed class EcmaAccelerator
                  FirstUnits = EcmaUnitFilters.BuildFirst(program, nodes, root, caseTables, FastSets, out FirstUnitsExcept, out FirstUnitsTryStart);
              }
@@ -274,6 +283,15 @@ index 59f2a251d9..3710ba0530 100644
      private static void FlattenSequence(ReadOnlySpan<EcmaNode> nodes, int id, List<int> items)
      {
          var n = nodes[id];
+@@ -2904,7 +2906,7 @@ internal sealed class EcmaAccelerator
+         return System.Buffers.SearchValues.Create(array);
+     }
+ 
+-    private static Dictionary<int, List<int>> GetInverseFolds(EcmaCaseTables caseTables, bool unicodeAware)
++    internal static Dictionary<int, List<int>> GetInverseFolds(EcmaCaseTables caseTables, bool unicodeAware)
+     {
+         var slots = InverseFolds.GetValue(caseTables, static _ => new Dictionary<int, List<int>>?[2]);
+         var slot = unicodeAware ? 1 : 0;
 @@ -4322,7 +4324,10 @@ internal sealed class EcmaAccelerator
  
                  return CompleteSimpleMatch(pos, end, _repeatCaptureGroup, operation, groups, out match);
@@ -287,7 +305,7 @@ index 59f2a251d9..3710ba0530 100644
  
          if (!TryChargeFast(ref state, startAt, input.Length, Math.Max(1, input.Length - startAt)))
 diff --git a/Jint/Runtime/RegExp/GregsEx/Execution/Backtracking/EcmaExecutor.cs b/Jint/Runtime/RegExp/GregsEx/Execution/Backtracking/EcmaExecutor.cs
-index 74fcfa7370..42b65ff2e3 100644
+index 74fcfa7370..b5d281cf3e 100644
 --- a/Jint/Runtime/RegExp/GregsEx/Execution/Backtracking/EcmaExecutor.cs
 +++ b/Jint/Runtime/RegExp/GregsEx/Execution/Backtracking/EcmaExecutor.cs
 @@ -1,5 +1,4 @@
@@ -296,7 +314,55 @@ index 74fcfa7370..42b65ff2e3 100644
  using Jint.Runtime.RegExp.GregsEx.Contracts;
  using Jint.Runtime.RegExp.GregsEx.Contracts.EcmaScript;
  
-@@ -466,7 +465,12 @@ internal sealed class EcmaExecutor : IEcmaExecutor
+@@ -22,6 +21,11 @@ internal sealed class EcmaExecutor : IEcmaExecutor
+     // are the ASCII units it cannot start with instead.
+     private readonly System.Buffers.SearchValues<char>?[]? _giveBack;
+     private readonly bool[]? _giveBackExcept;
++    // Per greedy run that has been long once, what reads it and gives it back fast; null until there is one.
++    private EcmaLongRun?[]? _longRuns;
++    private int _longRunBitmaps;
++    // 8 KiB each, so that a pattern with many classes stays small. A class beyond it is matched as in a short run.
++    private const int MaxLongRunBitmaps = 16;
+     // Canonicalize for ASCII, from the same case tables Machine.Canonical searches: an i-flag literal compare used to
+     // binary-search the whole table twice per character.
+     private readonly char[] _asciiCanonical;
+@@ -109,6 +113,35 @@ internal sealed class EcmaExecutor : IEcmaExecutor
+         }
+     }
+ 
++    private EcmaLongRun LongRun(int nodeId)
++    {
++        // Racing threads build equal objects and either may win, so the count is exact enough for a limit.
++        var runs = System.Threading.Volatile.Read(ref _longRuns);
++        if (runs is null)
++        {
++            runs = new EcmaLongRun?[_instructions.Length];
++            runs = System.Threading.Interlocked.CompareExchange(ref _longRuns, runs, null) ?? runs;
++        }
++
++        if (System.Threading.Volatile.Read(ref runs[nodeId]) is { } run)
++        {
++            return run;
++        }
++
++        run = new EcmaLongRun(Program, _instructions, nodeId, _caseTables, _accelerator.FastSets, System.Threading.Volatile.Read(ref _longRunBitmaps) < MaxLongRunBitmaps);
++        if (System.Threading.Interlocked.CompareExchange(ref runs[nodeId], run, null) is { } other)
++        {
++            return other;
++        }
++
++        if (run.HasBitmap)
++        {
++            System.Threading.Interlocked.Increment(ref _longRunBitmaps);
++        }
++
++        return run;
++    }
++
+     // Per case-table instance and Unicode mode, like the accelerator's case caches: it was 128 folds per compile.
+     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<EcmaCaseTables, char[]?[]> AsciiCanonicals = new();
+ 
+@@ -466,7 +499,12 @@ internal sealed class EcmaExecutor : IEcmaExecutor
          if (_accelerator.CandidateLiteral is { } pfx)
          {
              var offset = _accelerator.CandidateLiteralOffset;
@@ -310,7 +376,7 @@ index 74fcfa7370..42b65ff2e3 100644
              if (rel < 0)
              {
                  if (!EcmaAccelerator.TryChargeFast(ref state, candidate, input.Length, Math.Max(1, input.Length - candidate)))
-@@ -591,6 +595,51 @@ internal sealed class EcmaExecutor : IEcmaExecutor
+@@ -591,6 +629,51 @@ internal sealed class EcmaExecutor : IEcmaExecutor
          return candidate;
      }
  
@@ -362,6 +428,76 @@ index 74fcfa7370..42b65ff2e3 100644
      // SearchMachine's candidate loop around the position matcher (see EcmaPositionMatcher), which needs no Machine.
      private RegexSearchStatus SearchPositions(EcmaPositionMatcher matcher, ReadOnlySpan<char> input, int startAt, int lastStart, bool sticky,
          SearchOperation operation, int frames, ref RunState state, Span<RegexCapture> groups, out RegexMatchRange match)
+@@ -1126,12 +1209,13 @@ internal sealed class EcmaExecutor : IEcmaExecutor
+                         var run = _choices.Slice(index * ChoiceWidth, ChoiceWidth);
+                         var low = run[3];
+                         var position = Position - 1;
+-                        if ((run[0] >> ChoiceNodeShift) is var runNode and > 0 && _owner._giveBack![runNode] is { } follow && position > low)
++                        if ((run[0] >> ChoiceNodeShift) is var runNode and > 0 && position > low &&
++                            FollowUnits(runNode, position - low, out var except) is { } follow)
+                         {
+                             // Straight to the last position the continuation can start at; the lower bound is always
+                             // tried, as it ends the run.
+                             var window = _input.Slice(low + 1, position - low);
+-                            var hit = _owner._giveBackExcept![runNode] ? window.LastIndexOfAnyExcept(follow) : window.LastIndexOfAny(follow);
++                            var hit = except ? window.LastIndexOfAnyExcept(follow) : window.LastIndexOfAny(follow);
+                             if (!state.TryCharge(Math.Max(1, window.Length - hit - 1), Position))
+                             {
+                                 return -1;
+@@ -1205,8 +1289,25 @@ internal sealed class EcmaExecutor : IEcmaExecutor
+                 limit = 0;
+             }
+ 
++            var longRun = limit == 0 || _owner._longRuns is not { } longRuns ? null : System.Threading.Volatile.Read(ref longRuns[nodeId]);
+             while (count < limit)
+             {
++                if (longRun is not null || count == EcmaLongRun.Threshold)
++                {
++                    longRun ??= _owner.LongRun(nodeId);
++                    if (longRun.CanRead)
++                    {
++                        count += longRun.Read(_input.Slice(Position), limit - count, out var units);
++                        if (!state.TryCharge(Math.Max(1, units), Position))
++                        {
++                            return false;
++                        }
++
++                        Position += units;
++                        break;
++                    }
++                }
++
+                 var matched = MatchAtom(node.X, ref state);
+                 if (state.Failure.Code != RegexExecutionFailureCode.None)
+                 {
+@@ -1232,13 +1333,26 @@ internal sealed class EcmaExecutor : IEcmaExecutor
+             }
+ 
+             _choices[(_choiceCount - 1) * ChoiceWidth + 3] = start;
+-            if (_owner._giveBack is not null && nodeId <= MaxChoiceNode)
++            if (nodeId <= MaxChoiceNode)
+             {
+                 _choices[(_choiceCount - 1) * ChoiceWidth] |= nodeId << ChoiceNodeShift;
+             }
+             return true;
+         }
+ 
++        // The units a run of this repeat is given back to, or those it is not (except); null for one character at a time.
++        private readonly System.Buffers.SearchValues<char>? FollowUnits(int nodeId, int length, out bool except)
++        {
++            except = false;
++            if (length >= EcmaLongRun.Threshold && _owner.LongRun(nodeId).Follow is { } exact)
++            {
++                return exact;
++            }
++
++            except = _owner._giveBackExcept is { } excepts && excepts[nodeId];
++            return _owner._giveBack?[nodeId];
++        }
++
+         private bool MatchAtom(int nodeId, ref RunState state)
+         {
+             var atom = _owner._instructions[nodeId];
 diff --git a/Jint/Runtime/RegExp/GregsEx/Execution/Backtracking/EcmaPositionMatcher.cs b/Jint/Runtime/RegExp/GregsEx/Execution/Backtracking/EcmaPositionMatcher.cs
 index d82a9c6def..707ab84177 100644
 --- a/Jint/Runtime/RegExp/GregsEx/Execution/Backtracking/EcmaPositionMatcher.cs
@@ -389,6 +525,310 @@ index d82a9c6def..707ab84177 100644
          }
  
          // The ordered items that can begin node, an Exit item standing for leaving it; the follow lists of the positions
+diff --git a/Jint/Runtime/RegExp/GregsEx/Execution/Backtracking/EcmaUnitFilters.cs b/Jint/Runtime/RegExp/GregsEx/Execution/Backtracking/EcmaUnitFilters.cs
+index 27046e00d7..1ef004e686 100644
+--- a/Jint/Runtime/RegExp/GregsEx/Execution/Backtracking/EcmaUnitFilters.cs
++++ b/Jint/Runtime/RegExp/GregsEx/Execution/Backtracking/EcmaUnitFilters.cs
+@@ -167,6 +167,13 @@ internal static class EcmaUnitFilters
+     {
+         except = false;
+         var units = default(Units);
++        return Follow(program, nodes, parents, node, caseTables, fastSets, ref units, atoms: null) ? Values(units, out except) : null;
++    }
++
++    // atoms, when given, receives every atom the units come from (see EcmaLongRun).
++    internal static bool Follow(EcmaProgram program, ReadOnlySpan<EcmaNode> nodes, int[] parents, int node,
++        EcmaCaseTables caseTables, EcmaFastSet?[] fastSets, ref Units units, List<int>? atoms)
++    {
+         var startOnly = false;
+         var cur = node;
+         while (true)
+@@ -174,35 +181,35 @@ internal static class EcmaUnitFilters
+             var parent = parents[cur];
+             if (parent < 0)
+             {
+-                return null;
++                return false;
+             }
+ 
+             var p = nodes[parent];
+             switch (p.Kind)
+             {
+                 case EcmaNodeKind.Sequence when p.X == cur:
+-                    if (!First(program, nodes, p.Y, caseTables, fastSets, ref units, ref startOnly, out var empty, 0) || startOnly)
++                    if (!First(program, nodes, p.Y, caseTables, fastSets, ref units, ref startOnly, out var empty, 0, atoms) || startOnly)
+                     {
+-                        return null;
++                        return false;
+                     }
+ 
+                     if (!empty)
+                     {
+-                        return Values(units, out except);
++                        return true;
+                     }
+ 
+                     break;
+                 case EcmaNodeKind.Sequence or EcmaNodeKind.Alternative or EcmaNodeKind.Capture:
+                     break;
+                 case EcmaNodeKind.Repeat:
+-                    if (!First(program, nodes, cur, caseTables, fastSets, ref units, ref startOnly, out _, 0) || startOnly)
++                    if (!First(program, nodes, cur, caseTables, fastSets, ref units, ref startOnly, out _, 0, atoms) || startOnly)
+                     {
+-                        return null;
++                        return false;
+                     }
+ 
+                     break;
+                 default:
+-                    return null;
++                    return false;
+             }
+ 
+             cur = parent;
+@@ -245,7 +252,7 @@ internal static class EcmaUnitFilters
+     private const int MaxDepth = 256;
+ 
+     private static bool First(EcmaProgram program, ReadOnlySpan<EcmaNode> nodes, int id, EcmaCaseTables caseTables,
+-        EcmaFastSet?[] fastSets, ref Units units, ref bool startOnly, out bool empty, int depth)
++        EcmaFastSet?[] fastSets, ref Units units, ref bool startOnly, out bool empty, int depth, List<int>? atoms = null)
+     {
+         empty = false;
+         if (depth > MaxDepth)
+@@ -263,10 +270,11 @@ internal static class EcmaUnitFilters
+                     return false;
+                 }
+ 
++                atoms?.Add(id);
+                 units = units.Union(atom);
+                 return true;
+             case EcmaNodeKind.Capture:
+-                return First(program, nodes, n.X, caseTables, fastSets, ref units, ref startOnly, out empty, depth + 1);
++                return First(program, nodes, n.X, caseTables, fastSets, ref units, ref startOnly, out empty, depth + 1, atoms);
+             case EcmaNodeKind.Repeat:
+                 if (n.Max == 0)
+                 {
+@@ -274,7 +282,7 @@ internal static class EcmaUnitFilters
+                     return true;
+                 }
+ 
+-                if (!First(program, nodes, n.X, caseTables, fastSets, ref units, ref startOnly, out var bodyEmpty, depth + 1))
++                if (!First(program, nodes, n.X, caseTables, fastSets, ref units, ref startOnly, out var bodyEmpty, depth + 1, atoms))
+                 {
+                     return false;
+                 }
+@@ -283,8 +291,8 @@ internal static class EcmaUnitFilters
+                 return true;
+             case EcmaNodeKind.Alternative:
+             {
+-                if (!First(program, nodes, n.X, caseTables, fastSets, ref units, ref startOnly, out var leftEmpty, depth + 1) ||
+-                    !First(program, nodes, n.Y, caseTables, fastSets, ref units, ref startOnly, out var rightEmpty, depth + 1))
++                if (!First(program, nodes, n.X, caseTables, fastSets, ref units, ref startOnly, out var leftEmpty, depth + 1, atoms) ||
++                    !First(program, nodes, n.Y, caseTables, fastSets, ref units, ref startOnly, out var rightEmpty, depth + 1, atoms))
+                 {
+                     return false;
+                 }
+@@ -293,19 +301,19 @@ internal static class EcmaUnitFilters
+                 return true;
+             }
+             case EcmaNodeKind.Sequence:
+-                if (!First(program, nodes, n.X, caseTables, fastSets, ref units, ref startOnly, out var headEmpty, depth + 1))
++                if (!First(program, nodes, n.X, caseTables, fastSets, ref units, ref startOnly, out var headEmpty, depth + 1, atoms))
+                 {
+                     return false;
+                 }
+ 
+-                return !headEmpty || First(program, nodes, n.Y, caseTables, fastSets, ref units, ref startOnly, out empty, depth + 1);
++                return !headEmpty || First(program, nodes, n.Y, caseTables, fastSets, ref units, ref startOnly, out empty, depth + 1, atoms);
+             case EcmaNodeKind.Lookahead:
+             {
+                 // The body starts where the match does. One that can match empty, or that has no known start,
+                 // constrains nothing here and is stepped over like any other assertion.
+                 var body = default(Units);
+                 var bodyStartOnly = false;
+-                if (First(program, nodes, n.X, caseTables, fastSets, ref body, ref bodyStartOnly, out var lookEmpty, depth + 1) && !lookEmpty && !bodyStartOnly)
++                if (First(program, nodes, n.X, caseTables, fastSets, ref body, ref bodyStartOnly, out var lookEmpty, depth + 1, atoms) && !lookEmpty && !bodyStartOnly)
+                 {
+                     units = units.Union(body);
+                     return true;
+@@ -355,3 +363,177 @@ internal static class EcmaUnitFilters
+         return SharedValues.Count < MaxShared ? SharedValues.GetOrAdd((low, high), values) : values;
+     }
+ }
++
++// What a greedy run needs once it is long, built when a repeat first reads one: compiling pays nothing for it, and a
++// pattern that only meets short runs never builds it. Without it each start in a run of thousands of non-ASCII characters
++// read the run through the case tables (under i with u or v a class has no bitmap) and gave it back a character at a time
++// (EcmaUnitFilters lets any non-ASCII unit follow): /[\u0430-\u044f]+\u0451/iu took seconds over 4,096 characters.
++internal sealed class EcmaLongRun
++{
++    // The characters a repeat reads before it asks for this.
++    internal const int Threshold = 32;
++    // Above this many members a class is not listed: what may follow the run is then left to EcmaUnitFilters.
++    private const int MaxListedMembers = 128;
++
++    private readonly EcmaCaseTables _caseTables;
++    private readonly bool _unicodeAware;
++    // The repeated atom: every unit a literal matches, or a class's folded BMP members without the surrogates.
++    private readonly SearchValues<char>? _literal;
++    private readonly ulong[]? _members;
++    private readonly EcmaInterval[] _intervals = [];
++    // Exactly the units the continuation can start with; null when they are not known or too many.
++    internal readonly SearchValues<char>? Follow;
++
++    internal bool CanRead => _literal is not null || _members is not null;
++    internal bool HasBitmap => _members is not null;
++
++    internal EcmaLongRun(EcmaProgram program, ReadOnlySpan<EcmaNode> nodes, int repeat, EcmaCaseTables caseTables,
++        EcmaFastSet?[] fastSets, bool mayAddBitmap)
++    {
++        _caseTables = caseTables;
++        _unicodeAware = program.Profile.IsUnicodeAware;
++        var atomId = nodes[repeat].X;
++        var atom = nodes[atomId];
++        if (atom.Kind == EcmaNodeKind.Literal)
++        {
++            var points = new List<int>();
++            AddLiteral(atom, points);
++            if (points.TrueForAll(p => p <= 0xFFFF && !(_unicodeAware && p is >= 0xD800 and <= 0xDFFF)))
++            {
++                _literal = SearchValues.Create(points.ConvertAll(static p => (char)p).ToArray());
++            }
++        }
++        else if (mayAddBitmap && fastSets[atomId] is { BmpBits: null })
++        {
++            var set = program.Sets[atom.Value];
++            _intervals = program.Intervals.Slice(set.IntervalOffset, set.IntervalCount).ToArray();
++            _members = FoldedMembers(_intervals, _unicodeAware ? caseTables.UnicodeFold : caseTables.LegacyUppercase);
++        }
++
++        var units = default(EcmaUnitFilters.Units);
++        var atoms = new List<int>();
++        if (EcmaUnitFilters.Follow(program, nodes, EcmaUnitFilters.Parents(nodes), repeat, caseTables, fastSets, ref units, atoms))
++        {
++            Follow = ListUnits(program, nodes, atoms);
++        }
++    }
++
++    // How many characters at the start of input, at most limit, the atom takes in a row.
++    internal int Read(ReadOnlySpan<char> input, int limit, out int units)
++    {
++        if (_literal is not null)
++        {
++            var stop = input.IndexOfAnyExcept(_literal);
++            return units = Math.Min(limit, stop < 0 ? input.Length : stop);
++        }
++
++        var members = _members!;
++        var count = 0;
++        units = 0;
++        while (count < limit && units < input.Length)
++        {
++            var c = input[units];
++            if (char.IsSurrogate(c))
++            {
++                var pair = char.IsHighSurrogate(c) && units + 1 < input.Length && char.IsLowSurrogate(input[units + 1]);
++                var point = pair ? char.ConvertToUtf32(c, input[units + 1]) : c;
++                if (!EcmaFastSet.ContainsInterval(_intervals, EcmaFastSet.Fold(point, _unicodeAware, ignoreCase: true, _caseTables)))
++                {
++                    break;
++                }
++
++                units += pair ? 2 : 1;
++            }
++            else if ((members[c >> 6] & (1UL << (c & 63))) != 0)
++            {
++                units++;
++            }
++            else
++            {
++                break;
++            }
++
++            count++;
++        }
++
++        return count;
++    }
++
++    private static ulong[] FoldedMembers(EcmaInterval[] intervals, ReadOnlySpan<EcmaCaseMapping> folds)
++    {
++        var bits = new ulong[1024];
++        foreach (var interval in intervals)
++        {
++            if (interval.First <= 0xFFFF)
++            {
++                EcmaFastSet.SetBitRange(bits, interval.First, Math.Min(interval.Last, 0xFFFF));
++            }
++        }
++
++        // A character with a mapping is a member exactly when its target is.
++        foreach (var fold in folds)
++        {
++            if (fold.Source <= 0xFFFF)
++            {
++                var bit = 1UL << (fold.Source & 63);
++                bits[fold.Source >> 6] = EcmaFastSet.ContainsInterval(intervals, fold.Target) ? bits[fold.Source >> 6] | bit : bits[fold.Source >> 6] & ~bit;
++            }
++        }
++
++        return bits;
++    }
++
++    private SearchValues<char>? ListUnits(EcmaProgram program, ReadOnlySpan<EcmaNode> nodes, List<int> atoms)
++    {
++        var points = new List<int>();
++        foreach (var id in atoms)
++        {
++            var atom = nodes[id];
++            if (atom.Kind == EcmaNodeKind.Literal)
++            {
++                AddLiteral(atom, points);
++                continue;
++            }
++
++            var ignoreCase = (atom.EffectiveFlags & EcmaScriptFlags.IgnoreCase) != 0;
++            var set = program.Sets[atom.Value];
++            var members = 0L;
++            foreach (var interval in program.Intervals.Slice(set.IntervalOffset, set.IntervalCount))
++            {
++                members += interval.Last - interval.First + 1;
++                if (members > MaxListedMembers)
++                {
++                    return null;
++                }
++
++                for (var member = interval.First; member <= interval.Last; member++)
++                {
++                    AddFoldingTo(member, ignoreCase, points);
++                }
++            }
++        }
++
++        // An astral character starts with its high surrogate.
++        return SearchValues.Create(points.ConvertAll(static p => p <= 0xFFFF ? (char)p : (char)(0xD800 + ((p - 0x10000) >> 10))).ToArray());
++    }
++
++    private void AddLiteral(in EcmaNode literal, List<int> points)
++    {
++        var ignoreCase = (literal.EffectiveFlags & EcmaScriptFlags.IgnoreCase) != 0;
++        AddFoldingTo(EcmaFastSet.Fold(literal.Value, _unicodeAware, ignoreCase, _caseTables), ignoreCase, points);
++    }
++
++    // Every character whose canonical form is canonical.
++    private void AddFoldingTo(int canonical, bool ignoreCase, List<int> points)
++    {
++        if (EcmaFastSet.Fold(canonical, _unicodeAware, ignoreCase, _caseTables) == canonical)
++        {
++            points.Add(canonical);
++        }
++
++        if (ignoreCase && EcmaAccelerator.GetInverseFolds(_caseTables, _unicodeAware).TryGetValue(canonical, out var sources))
++        {
++            points.AddRange(sources);
++        }
++    }
++}
 diff --git a/Jint/Runtime/RegExp/GregsEx/Flavors/EcmaScript/Parsing/EcmaCompiler.cs b/Jint/Runtime/RegExp/GregsEx/Flavors/EcmaScript/Parsing/EcmaCompiler.cs
 index 7c0ee7fb08..c31bda9864 100644
 --- a/Jint/Runtime/RegExp/GregsEx/Flavors/EcmaScript/Parsing/EcmaCompiler.cs

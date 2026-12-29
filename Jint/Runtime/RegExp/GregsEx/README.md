@@ -78,6 +78,8 @@ Three changes in `jint.patch` wait for upstream and are not differences to keep:
 - Searches that took too long for what they find. Drop these hunks too when a sync brings the changes in:
   - `EcmaExecutor.AdvanceToFixedLiteral` looks for the character before a literal as well as for the literal
     (`/[;}]  (?=c)/`).
+  - `EcmaLongRun`, in `EcmaUnitFilters.cs`, reads a repeat of 32 characters or more, and gives it back, without the case
+    tables (`/[а-я]+ё/iu`).
 
 Jint-owned files the tool never touches: `.editorconfig`, this `README.md` and `IR/SourceRange.cs` (the one type of upstream's `IR/SemanticProgram.cs` the flavor needs). Other downlevel gaps
 (`ThrowIfNull`, `ThrowIfNegative[OrZero]`, generic `Enum.IsDefined`, `span.Contains(char)`,
