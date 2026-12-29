@@ -196,14 +196,11 @@ public class HostReplacedInterruptionTests
         {
             if (cleanUp == CleanUp.WithAnExceptionThatScriptMayCatch)
             {
-                options.CatchClrExceptions();
+                // Only the one of the clean-up. On 4.x script could otherwise catch whatever a function of the host throws,
+                // also an ExecutionCanceledException, and nothing would be interrupted.
+                options.CatchClrExceptions(static exception => exception is IOException);
             }
         });
-        if (cleanUp == CleanUp.WithAnExceptionThatScriptMayCatch)
-        {
-            // One of the few that script cannot catch even then.
-            engine.SetValue("interrupt", new Action(static () => throw new ExecutionCanceledException()));
-        }
 
         engine.Advanced.PromiseRejectionTracker += (_, args) => log.Add($"{args.Operation} {args.Value}");
         engine.SetValue("record", new Action<string>(log.Add));
