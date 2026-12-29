@@ -9,7 +9,7 @@ namespace Jint.Browser.Runtime.Parsing;
 /// <remarks>
 /// <b>Timers fire exactly where a browser fires them.</b> The native parser runs on the page loop. While it is
 /// tokenizing, the loop runs nothing else, because in a browser the parser is the task the event loop is running.
-/// While it waits, <see cref="PumpUntil(Task)"/> runs one task and its microtasks at a time, so timers, promise
+/// While it waits, <see cref="PumpUntil(Task, CancellationToken)"/> runs one task and its microtasks at a time, so timers, promise
 /// jobs and animation frames run while the page waits for the network.
 /// </remarks>
 internal sealed class ParserPump

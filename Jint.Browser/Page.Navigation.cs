@@ -1764,8 +1764,8 @@ public sealed partial class Page
         bool BrowserUi = false,
         DocumentCreationFacts? Creator = null,
         bool Unattended = false,
-        CancellationToken NavigationCancellation = default,
-        CancellationToken? Ongoing = null);
+        CancellationToken? Ongoing = null,
+        CancellationToken NavigationCancellation = default);
 
     private DocumentCreationFacts CreationFactsOf(Engine engine, bool includeBaseUrl)
         => _load is { } load
