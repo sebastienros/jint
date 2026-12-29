@@ -402,4 +402,60 @@ public class OperatorOverloadingTests
         arr.Get(0).AsNumber().Should().Be(2.0);   // v.X = 1 + 1 = 2
         arr.Get(1).AsNumber().Should().Be(12.0);  // v.Y = 2 + 10 = 12
     }
+
+    public static MatrixTheoryData<string, string, string> ACompoundAssignmentEvaluatesItsRightSideOnceCases => new(
+        ["x", "o.p", "o[k]", "this.#p"],
+        ["", "await", "yield"],
+        [
+            "20 += 2; 22",
+            "'a' += 2; a2",
+            "2n *= 3n; 6",
+            "2 **= 3; 8",
+            "null ??= 3; 3",
+            "new Vector2(1, 2) ^= 5; 5",
+            "new Vector2(1, 2) += 3; (4, 5)",
+            "3 += new Vector2(1, 2); (4, 5)",
+            "new Vector2(4, 6) -= new Vector2(1, 2); (3, 4)",
+        ]);
+
+    /// <summary>
+    /// The right-hand side of a compound assignment runs once, also when no CLR operator applies to the two values.
+    /// https://tc39.es/ecma262/#sec-assignment-operators-runtime-semantics-evaluation
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(ACompoundAssignmentEvaluatesItsRightSideOnceCases))]
+    public void ACompoundAssignmentEvaluatesItsRightSideOnce(string target, string suspension, string assignmentAndResult)
+    {
+        var parts = assignmentAndResult.Split([';'], 2);
+        var assignment = parts[0].Split(' ');
+        var at = Array.FindIndex(assignment, static x => x.EndsWith("=", StringComparison.Ordinal));
+        var left = string.Join(" ", assignment.Take(at));
+        var right = string.Join(" ", assignment.Skip(at + 1));
+        var (method, start) = suspension switch
+        {
+            "await" => ("async run()", "new C().run().then(finish);"),
+            "yield" => ("*run()", "const g = new C().run(); finish(g.next(g.next().value).value);"),
+            _ => ("run()", "finish(new C().run());"),
+        };
+
+        _engine.Execute($$"""
+            let calls = 0, result = 'none';
+            const f = () => { calls++; return {{right}}; };
+            const show = v => typeof v === 'object' ? `(${v.X}, ${v.Y})` : String(v);
+            const finish = values => { result = values.map(show).join('|'); };
+            class C {
+                #p = {{left}};
+                {{method}} {
+                    let x = {{left}}, k = 'p';
+                    const o = { p: {{left}} };
+                    const value = {{target}} {{assignment[at]}} {{suspension}} f();
+                    return [value, {{target}}];
+                }
+            }
+            {{start}}
+            """);
+
+        var expected = parts[1].Trim();
+        _engine.Evaluate("`${calls}: ${result}`").AsString().Should().Be($"1: {expected}|{expected}");
+    }
 }
