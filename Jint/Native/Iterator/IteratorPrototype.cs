@@ -1228,15 +1228,20 @@ internal partial class IteratorPrototype : Prototype
     [JsSymbolFunction("Iterator", Length = 0, Flags = PropertyFlag.NonEnumerable, CaptureField = nameof(_originalIteratorFunction))]
     private static JsValue ToIterator(JsValue thisObject) => thisObject;
 
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-iterator.prototype-%symbol.dispose%
+    /// The receiver need not be an object: GetMethod reads <c>return</c> with GetV, so a primitive is looked up on its
+    /// prototype, and only <c>undefined</c> and <c>null</c> are a <c>TypeError</c>.
+    /// </summary>
     [JsSymbolFunction("Dispose", Length = 0, Flags = PropertyFlag.NonEnumerable)]
-    private static JsValue Dispose(JsValue thisObject)
+    private JsValue Dispose(JsValue thisObject)
     {
-        var method = thisObject.AsObject().GetMethod(CommonProperties.Return);
-        if (method is not null)
-        {
-            method.Call(thisObject, Arguments.Empty);
-        }
+        // 2. Let return be ? GetMethod(O, "return").
+        // 3. If return is not undefined, then
+        //    a. Perform ? Call(return, O, « »).
+        GetMethod(_realm, thisObject, CommonProperties.Return)?.Call(thisObject, Arguments.Empty);
 
+        // 4. Return undefined.
         return Undefined;
     }
 

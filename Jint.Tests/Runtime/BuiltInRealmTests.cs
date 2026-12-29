@@ -120,6 +120,8 @@ public class BuiltInRealmTests
     [TestCase("Uint8Array.prototype.setFromHex")]
     [TestCase("RegExp.prototype.test")]
     [TestCase("RegExp.prototype[Symbol.replace]")]
+    [TestCase("Iterator.prototype[Symbol.dispose]")]
+    [TestCase("Iterator.prototype[Symbol.dispose]", "{ return: 1 }")]
     [TestCase("eval('Object.getPrototypeOf(function* () { })').prototype.next", "1")]
     public void AMethodThrowsTheTypeErrorOfItsRealm(string method, string receiver = "undefined")
     {
@@ -274,12 +276,13 @@ public class BuiltInRealmTests
     /// <summary>
     /// An asynchronous helper rejects in a job, long after the method was called.
     /// </summary>
-    // a return() that answers no object
+    // a return() that answers no object, or is no function
     [TestCase("other.AsyncIterator.prototype.some.call(source, () => true)")]
     [TestCase("other.AsyncIterator.prototype.every.call(source, () => false)")]
     [TestCase("other.AsyncIterator.prototype.find.call(source, () => true)")]
     [TestCase("other.AsyncIterator.prototype.take.call(source, 0).next()")]
     [TestCase("other.AsyncIterator.prototype.map.call(source, x => x).return()")]
+    [TestCase("other.AsyncIterator.prototype[Symbol.asyncDispose].call({ return: 1 })")]
     [TestCase("(async () => { const h = other.AsyncIterator.prototype.flatMap.call(source, () => source); await h.next(); await h.return(); })()")]
 
     // an error that is raised where no realm is known, and that the helper makes

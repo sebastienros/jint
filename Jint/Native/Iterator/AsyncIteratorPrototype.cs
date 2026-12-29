@@ -239,7 +239,7 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
         ICallable? returnMethod;
         try
         {
-            returnMethod = o.IsObject() ? o.AsObject().GetMethod(CommonProperties.Return) : null;
+            returnMethod = GetMethod(_realm, o, CommonProperties.Return);
         }
         catch (Exception ex) when (ThrowCompletion.Is(ex))
         {
