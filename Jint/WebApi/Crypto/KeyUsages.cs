@@ -1,7 +1,6 @@
 #if NET8_0_OR_GREATER
 using Jint.Native;
 using Jint.Native.Array;
-using Jint.Native.Promise;
 using Jint.Runtime;
 
 namespace Jint.WebApi.Crypto;
@@ -63,30 +62,17 @@ internal static class KeyUsages
     {
         var usages = KeyUsage.None;
         var iterator = value.GetIterator(context.Realm);
-
-        Exception? interruption = null;
-        try
+        iterator.ForEach(element =>
         {
-            while (iterator.TryIteratorStepValue(out var element))
+            var name = TypeConverter.ToString(element);
+            if (!TryParse(name, out var usage))
             {
-                var name = TypeConverter.ToString(element);
-                if (!TryParse(name, out var usage))
-                {
-                    context.ThrowTypeError(
-                        what + ": '" + name + "' is not a valid value for the enumeration KeyUsage (encrypt, decrypt, sign, verify, deriveKey, deriveBits, wrapKey, unwrapKey).");
-                }
-
-                usages |= usage;
+                context.ThrowTypeError(
+                    what + ": '" + name + "' is not a valid value for the enumeration KeyUsage (encrypt, decrypt, sign, verify, deriveKey, deriveBits, wrapKey, unwrapKey).");
             }
-        }
-        catch (Exception e) when (Interruption.Note(e, out interruption))
-        {
-            throw;
-        }
-        finally
-        {
-            iterator.CloseIfNotDone(CompletionType.Throw, interruption);
-        }
+
+            usages |= usage;
+        });
 
         return usages;
     }

@@ -2,7 +2,6 @@ using Jint.Browser.Dom;
 using Jint.HtmlParser.Css.Values;
 using Jint.Native;
 using Jint.Native.Object;
-using Jint.Native.Promise;
 using Jint.Runtime;
 
 namespace Jint.Browser.Geometry;
@@ -164,26 +163,7 @@ internal static class GeometryConversion
         if (value is ObjectInstance instance && instance.GetMethod(Native.Symbol.GlobalSymbolRegistry.Iterator) is { } iteratorMethod)
         {
             var iterator = value.GetIterator(owning, method: iteratorMethod);
-            var values = new List<double>(16);
-            Exception? interruption = null;
-            try
-            {
-                while (iterator.TryIteratorStepValue(out var item))
-                {
-                    values.Add(TypeConverter.ToNumber(item));
-                }
-            }
-            catch (Exception e) when (Interruption.Note(e, out interruption))
-            {
-                throw;
-            }
-            finally
-            {
-                // An element whose conversion threw closes the iterator; a step that threw left the record done
-                // (sebastienros/jint#4431).
-                iterator.CloseIfNotDone(CompletionType.Throw, interruption);
-            }
-
+            var values = iterator.ConvertAll(TypeConverter.ToNumber);
             return FromSequence(owning, values, "Failed to construct '" + interfaceName + "'");
         }
 

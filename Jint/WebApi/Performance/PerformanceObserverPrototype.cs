@@ -2,7 +2,6 @@
 using Jint.Native;
 using Jint.Native.Array;
 using Jint.Native.Object;
-using Jint.Native.Promise;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
 using Jint.WebApi.DomException;
@@ -243,30 +242,10 @@ internal sealed partial class PerformanceObserverPrototype : Prototype
             Throw.TypeError(_realm, context + ": 'entryTypes' is not a sequence.");
         }
 
-        var names = new List<string>();
+        // An iterator that ran out is not closed, which a script's `return` on %ArrayIteratorPrototype% would otherwise see
+        // (sebastienros/jint#4406).
         var iterator = value.GetIterator(_realm);
-
-        Exception? interruption = null;
-        try
-        {
-            while (iterator.TryIteratorStepValue(out var element))
-            {
-                names.Add(TypeConverter.ToString(element));
-            }
-        }
-        catch (Exception e) when (Interruption.Note(e, out interruption))
-        {
-            throw;
-        }
-        finally
-        {
-            // Closed only when a conversion throws, as the other sequence conversions here do. An iterator that ran out
-            // is not closed, which a script's `return` on %ArrayIteratorPrototype% would otherwise see
-            // (sebastienros/jint#4406); a step that threw left the record done.
-            iterator.CloseIfNotDone(CompletionType.Throw, interruption);
-        }
-
-        return names.ToArray();
+        return iterator.ConvertAll(TypeConverter.ToString).ToArray();
     }
 
     /// <summary>The supported subset of an <c>entryTypes</c> sequence, in the order it was given.</summary>

@@ -3,7 +3,6 @@ using System.Buffers;
 using SystemEncoding = System.Text.Encoding;
 using Jint.Native;
 using Jint.Native.Object;
-using Jint.Native.Promise;
 using Jint.Native.TypedArray;
 using Jint.Runtime;
 
@@ -80,24 +79,7 @@ internal static class FileApi
 
         var writer = new ArrayBufferWriter<byte>();
         var iterator = parts.GetIterator(realm);
-        Exception? interruption = null;
-        try
-        {
-            while (iterator.TryIteratorStepValue(out var element))
-            {
-                AppendBlobPart(writer, element);
-            }
-        }
-        catch (Exception e) when (Interruption.Note(e, out interruption))
-        {
-            throw;
-        }
-        finally
-        {
-            // A part whose conversion threw closes the iterator; a step that threw left the record done
-            // (sebastienros/jint#4431).
-            iterator.CloseIfNotDone(CompletionType.Throw, interruption);
-        }
+        iterator.ForEach(element => AppendBlobPart(writer, element));
 
         return writer.WrittenSpan.ToArray();
     }

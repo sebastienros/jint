@@ -146,27 +146,19 @@ internal static class CookieValues
     /// <summary>https://webidl.spec.whatwg.org/#es-sequence with per-element dictionary conversion.</summary>
     internal static JsArray Sequence(Engine engine, Realm realm, JsValue value)
     {
-        var items = new List<JsValue>();
+        List<JsValue> items = [];
         if (!value.IsUndefined())
         {
             if (value is not ObjectInstance) Throw.TypeError(realm, "CookieList must be an iterable object.");
             var iterator = value.GetIterator(realm);
-            while (iterator.TryIteratorStepValue(out var entry))
+            items = iterator.ConvertAll<JsValue>(entry =>
             {
                 engine.Constraints.Check();
-                try
-                {
-                    var dictionary = Dictionary(realm, entry);
-                    var name = Text(dictionary, "name");
-                    var contents = Text(dictionary, "value");
-                    items.Add(Item(engine, realm, name, contents));
-                }
-                catch (Exception exception) when (exception is JavaScriptException or TypeErrorException)
-                {
-                    iterator.Close(CompletionType.Throw);
-                    throw;
-                }
-            }
+                var dictionary = Dictionary(realm, entry);
+                var name = Text(dictionary, "name");
+                var contents = Text(dictionary, "value");
+                return Item(engine, realm, name, contents);
+            });
         }
         var array = realm.Intrinsics.Array.ConstructFast(items.ToArray());
         array.SetIntegrityLevel(ObjectInstance.IntegrityLevel.Frozen);

@@ -102,27 +102,8 @@ internal static class CacheAddAll
     /// </summary>
     private static List<JsValue> ReadSequence(Realm realm, JsValue requests)
     {
-        var infos = new List<JsValue>();
         var iterator = requests.GetIterator(realm);
-
-        Exception? interruption = null;
-        try
-        {
-            while (iterator.TryIteratorStepValue(out var value))
-            {
-                infos.Add(CacheOperations.ResolveRequestInfo(value, optional: false)!);
-            }
-        }
-        catch (Exception e) when (Interruption.Note(e, out interruption))
-        {
-            throw;
-        }
-        finally
-        {
-            iterator.CloseIfNotDone(CompletionType.Throw, interruption);
-        }
-
-        return infos;
+        return iterator.ConvertAll(static value => CacheOperations.ResolveRequestInfo(value, optional: false)!);
     }
 
     /// <summary>

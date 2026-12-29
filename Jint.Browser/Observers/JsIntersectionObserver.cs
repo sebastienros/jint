@@ -4,7 +4,6 @@ using Jint.Browser.Dom;
 using Jint.Browser.Runtime;
 using Jint.Native;
 using Jint.Native.Object;
-using Jint.Native.Promise;
 using Jint.Runtime;
 
 namespace Jint.Browser.Observers;
@@ -347,43 +346,18 @@ internal sealed class JsIntersectionObserver : ObjectInstance
     /// </summary>
     private static List<double> ConvertThreshold(Realm realm, JsValue? value)
     {
-        var thresholds = new List<double>();
-
         if (value is null || value.IsUndefined())
         {
-            thresholds.Add(0);
-            return thresholds;
+            return [0];
         }
 
         if (value is ObjectInstance instance && instance.GetMethod(Native.Symbol.GlobalSymbolRegistry.Iterator) is { } method)
         {
             var iterator = value.GetIterator(realm, method: method);
-
-            Exception? interruption = null;
-            try
-            {
-                while (iterator.TryIteratorStepValue(out var item))
-                {
-                    thresholds.Add(Threshold(realm, item));
-                }
-            }
-            catch (Exception e) when (Interruption.Note(e, out interruption))
-            {
-                throw;
-            }
-            finally
-            {
-                // A threshold whose conversion threw closes the iterator; a step that threw left the record done
-                // (sebastienros/jint#4431).
-                iterator.CloseIfNotDone(CompletionType.Throw, interruption);
-            }
-        }
-        else
-        {
-            thresholds.Add(Threshold(realm, value));
+            return iterator.ConvertAll(item => Threshold(realm, item));
         }
 
-        return thresholds;
+        return [Threshold(realm, value)];
     }
 
     /// <summary>

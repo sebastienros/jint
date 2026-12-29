@@ -2,7 +2,6 @@
 using System.Linq;
 using Jint.Native;
 using Jint.Native.Object;
-using Jint.Native.Promise;
 using Jint.Native.Symbol;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
@@ -74,27 +73,12 @@ internal sealed partial class IdbDatabasePrototype : Prototype
         {
             return [TypeConverter.ToString(thisObject)];
         }
-        var names = new List<string>();
         var iterator = thisObject.GetIterator(_realm, method: iteratorMethod);
-        Exception? interruption = null;
-        try
+        return iterator.ConvertAll(item =>
         {
-            while (iterator.TryIteratorStepValue(out var item))
-            {
-                _engine.Constraints.Check();
-                names.Add(TypeConverter.ToString(item));
-            }
-        }
-        catch (Exception e) when (Interruption.Note(e, out interruption))
-        {
-            throw;
-        }
-        finally
-        {
-            // A step that threw left the record done, and closes nothing (sebastienros/jint#4431).
-            iterator.CloseIfNotDone(CompletionType.Throw, interruption);
-        }
-        return names.ToArray();
+            _engine.Constraints.Check();
+            return TypeConverter.ToString(item);
+        }).ToArray();
     }
 
     [JsFunction(Name = "close", Length = 0, Flags = PropertyFlag.ConfigurableEnumerableWritable)]

@@ -1,7 +1,6 @@
 using Jint.Browser.Runtime;
 using Jint.Native;
 using Jint.Native.Object;
-using Jint.Native.Promise;
 using Jint.Runtime;
 using Jint.WebApi.Events;
 using Jint.WebApi.StructuredClone;
@@ -289,27 +288,7 @@ internal sealed class JsNotification : JsEventTarget
         if (value is ObjectInstance instance && instance.GetMethod(Native.Symbol.GlobalSymbolRegistry.Iterator) is { } iteratorMethod)
         {
             var iterator = value.GetIterator(realm, method: iteratorMethod);
-            var pattern = new List<uint>();
-            Exception? interruption = null;
-            try
-            {
-                while (iterator.TryIteratorStepValue(out var item))
-                {
-                    pattern.Add(TypeConverter.ToUint32(item));
-                }
-            }
-            catch (Exception e) when (Interruption.Note(e, out interruption))
-            {
-                throw;
-            }
-            finally
-            {
-                // An entry whose conversion threw closes the iterator; a step that threw left the record done
-                // (sebastienros/jint#4431).
-                iterator.CloseIfNotDone(CompletionType.Throw, interruption);
-            }
-
-            return [.. pattern];
+            return [.. iterator.ConvertAll(TypeConverter.ToUint32)];
         }
 
         return [TypeConverter.ToUint32(value)];
@@ -328,24 +307,11 @@ internal sealed class JsNotification : JsEventTarget
     {
         var iterator = Dom.DomConvert.SequenceIterator(realm, value, ConstructFailure, "actions", "NotificationOptions");
         var count = 0;
-
-        Exception? interruption = null;
-        try
+        iterator.ForEach(item =>
         {
-            while (iterator.TryIteratorStepValue(out var item))
-            {
-                ConvertAction(realm, item);
-                count++;
-            }
-        }
-        catch (Exception e) when (Interruption.Note(e, out interruption))
-        {
-            throw;
-        }
-        finally
-        {
-            iterator.CloseIfNotDone(CompletionType.Throw, interruption);
-        }
+            ConvertAction(realm, item);
+            count++;
+        });
 
         return count;
     }

@@ -3,7 +3,6 @@ using Jint.Native.Object;
 using Jint.Runtime;
 using Jint.WebApi.Events;
 using Jint.Browser.Navigation;
-using Jint.Native.Promise;
 using Jint.WebApi.Abort;
 using Jint.WebApi.Files;
 
@@ -1165,31 +1164,15 @@ internal static class BrowserEventInterfaces
 
         var principal = realm.OwningRealm;
         var iterator = Dom.DomConvert.SequenceIterator(principal, value, "Failed to construct 'FontFaceSetLoadEvent'", "fontfaces", "FontFaceSetLoadEventInit");
-        var faces = new List<JsValue>();
-        Exception? interruption = null;
-        try
+        return [.. iterator.ConvertAll(item =>
         {
-            while (iterator.TryIteratorStepValue(out var item))
+            if (item is not Fonts.JsFontFace)
             {
-                if (item is not Fonts.JsFontFace)
-                {
-                    Throw.TypeError(principal, "Failed to construct 'FontFaceSetLoadEvent': member fontfaces is not of type 'FontFace'.");
-                    return [];
-                }
-
-                faces.Add(item);
+                Throw.TypeError(principal, "Failed to construct 'FontFaceSetLoadEvent': member fontfaces is not of type 'FontFace'.");
             }
-        }
-        catch (Exception e) when (Interruption.Note(e, out interruption))
-        {
-            throw;
-        }
-        finally
-        {
-            iterator.CloseIfNotDone(CompletionType.Throw, interruption);
-        }
 
-        return [.. faces];
+            return item;
+        })];
     }
 
     /// <summary>

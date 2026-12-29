@@ -5,7 +5,6 @@ using Jint.HtmlParser;
 using Jint.HtmlParser.Css.Values.Properties;
 using Jint.Native;
 using Jint.Native.Object;
-using Jint.Native.Promise;
 using Jint.Native.Symbol;
 using Jint.Runtime;
 using Jint.WebApi.DomException;
@@ -170,41 +169,30 @@ internal sealed class JsKeyframeEffect : JsAnimationEffect
             if (method is not null)
             {
                 var iterator = input.GetIterator(Owner.Realm, method: method);
-                Exception? interruption = null;
-                try
-                {
-                    while (iterator.TryIteratorStepValue(out var next))
-                    {
-                        AnimationValues.Check(Owner, frames.Count);
-                        var dictionary = AnimationValues.Dictionary(Owner, next);
-                        var frame = new Keyframe();
-                        if (dictionary is not null)
-                        {
-                            var composite = dictionary.Get("composite");
-                            frame.Composite = composite.IsUndefined() ? "auto" : CompositeValue(composite);
-                            var easing = dictionary.Get("easing");
-                            frame.Easing = easing.IsUndefined() ? "linear" : TypeConverter.ToString(easing);
-                            frame.Offset = AnimationValues.NullableNumber(Owner, dictionary.Get("offset"));
-                            foreach (var name in Names(dictionary))
-                            {
-                                AnimationValues.Check(Owner, propertyIndex++);
-                                frame.Properties.Add(name, TypeConverter.ToString(dictionary.Get(name)));
-                            }
-                        }
 
-                        frames.Add(frame);
+                // A keyframe whose conversion threw closes the iterator, as a WebIDL sequence's element does
+                // (sebastienros/jint#4431).
+                iterator.ForEach(next =>
+                {
+                    AnimationValues.Check(Owner, frames.Count);
+                    var dictionary = AnimationValues.Dictionary(Owner, next);
+                    var frame = new Keyframe();
+                    if (dictionary is not null)
+                    {
+                        var composite = dictionary.Get("composite");
+                        frame.Composite = composite.IsUndefined() ? "auto" : CompositeValue(composite);
+                        var easing = dictionary.Get("easing");
+                        frame.Easing = easing.IsUndefined() ? "linear" : TypeConverter.ToString(easing);
+                        frame.Offset = AnimationValues.NullableNumber(Owner, dictionary.Get("offset"));
+                        foreach (var name in Names(dictionary))
+                        {
+                            AnimationValues.Check(Owner, propertyIndex++);
+                            frame.Properties.Add(name, TypeConverter.ToString(dictionary.Get(name)));
+                        }
                     }
-                }
-                catch (Exception e) when (Interruption.Note(e, out interruption))
-                {
-                    throw;
-                }
-                finally
-                {
-                    // A keyframe whose conversion threw closes the iterator, as a WebIDL sequence's element does; a step
-                    // that threw left the record done (sebastienros/jint#4431).
-                    iterator.CloseIfNotDone(CompletionType.Throw, interruption);
-                }
+
+                    frames.Add(frame);
+                });
             }
             else
             {
@@ -297,19 +285,11 @@ internal sealed class JsKeyframeEffect : JsAnimationEffect
         if (value is ObjectInstance instance && instance.GetMethod(GlobalSymbolRegistry.Iterator) is { } method)
         {
             var iterator = instance.GetIterator(Owner.Realm, method: method);
-            while (iterator.TryIteratorStepValue(out var item))
+            iterator.ForEach(item =>
             {
                 AnimationValues.Check(Owner, result.Count);
-                try
-                {
-                    result.Add(convert(item));
-                }
-                catch (JavaScriptException)
-                {
-                    iterator.Close(CompletionType.Throw);
-                    throw;
-                }
-            }
+                result.Add(convert(item));
+            });
         }
         else
         {

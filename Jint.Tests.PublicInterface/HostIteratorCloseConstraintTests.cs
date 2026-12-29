@@ -116,6 +116,9 @@ public class HostIteratorCloseConstraintTests
         ["for await over a value whose constructor throws"] = new("for await (const x of makeIterable(poisonedPromise)) { }"),
         ["for-of whose await using dispose rejects"] = new("for (await using x of makeIterable(rejectingDisposable)) { }"),
         ["Promise.all"] = new("class P extends Promise { static resolve() { fail(); } } await P.all(iterable);"),
+        ["Promise.allSettled"] = new("class P extends Promise { static resolve() { fail(); } } await P.allSettled(iterable);"),
+        ["Promise.any"] = new("class P extends Promise { static resolve() { fail(); } } await P.any(iterable);"),
+        ["Promise.race"] = new("class P extends Promise { static resolve() { fail(); } } await P.race(iterable);"),
         ["Array.fromAsync"] = new("await Array.fromAsync(asyncIterable, fail);"),
     };
 
@@ -290,6 +293,10 @@ public class HostIteratorCloseConstraintTests
         {
             thrown.Should().BeOfType<RecursionDepthOverflowException>();
         }
+
+        // What is leaving closes the iterator, whether or not a script can catch it. These two do not close it yet.
+        var open = site is "Array.fromAsync" or "for await over a value whose constructor throws";
+        harness.ReturnCalls.Should().Be(open ? 0 : 1);
     }
 
     /// <summary>A limit reached in <c>return</c> does take the place of a host exception, so no limit is ever lost.</summary>

@@ -2,7 +2,6 @@
 using Jint.Native;
 using Jint.Native.Function;
 using Jint.Native.Object;
-using Jint.Native.Promise;
 using Jint.Native.Symbol;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
@@ -209,39 +208,19 @@ internal sealed partial class WebSocketConstructor : Constructor
     /// </summary>
     private List<string> ReadProtocols(JsValue protocols)
     {
-        var result = new List<string>();
-
         if (protocols.IsUndefined())
         {
-            return result;
+            return [];
         }
 
         // The one read of @@iterator the union conversion makes; the sequence is created from what it found.
         if (protocols is not ObjectInstance candidate || candidate.GetMethod(GlobalSymbolRegistry.Iterator) is not { } iteratorMethod)
         {
-            result.Add(TypeConverter.ToString(protocols));
-            return result;
+            return [TypeConverter.ToString(protocols)];
         }
 
         var iterator = protocols.GetIterator(_realm, method: iteratorMethod);
-        Exception? interruption = null;
-        try
-        {
-            while (iterator.TryIteratorStepValue(out var value))
-            {
-                result.Add(TypeConverter.ToString(value));
-            }
-        }
-        catch (Exception e) when (Interruption.Note(e, out interruption))
-        {
-            throw;
-        }
-        finally
-        {
-            iterator.CloseIfNotDone(CompletionType.Throw, interruption);
-        }
-
-        return result;
+        return iterator.ConvertAll(TypeConverter.ToString);
     }
 
     /// <summary>

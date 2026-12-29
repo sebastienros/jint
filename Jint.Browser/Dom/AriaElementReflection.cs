@@ -1,7 +1,6 @@
 using Jint.HtmlParser;
 using Jint.Native;
 using Jint.Native.Object;
-using Jint.Native.Promise;
 using Jint.Runtime;
 
 namespace Jint.Browser.Dom;
@@ -251,35 +250,19 @@ internal static class AriaElementReflection
         /// </summary>
         private WeakReference<Element>[] Sequence(DomRealm realm, JsValue value)
         {
-            var references = new List<WeakReference<Element>>();
             var iterator = DomConvert.SequenceIterator(realm.OwningRealm, value, _setFailure);
-
-            Exception? interruption = null;
-            try
+            return [.. iterator.ConvertAll(item =>
             {
-                while (iterator.TryIteratorStepValue(out var item))
+                if (item is not IDomWrapper { DomTarget: Element element })
                 {
-                    if (item is not IDomWrapper { DomTarget: Element element })
-                    {
-                        Throw.TypeError(
-                            realm.OwningRealm,
-                            "Failed to set the '" + Member + "' property: the provided value is not of type 'Element'.");
-                        return [];
-                    }
-
-                    references.Add(new WeakReference<Element>(element));
+                    Throw.TypeError(
+                        realm.OwningRealm,
+                        "Failed to set the '" + Member + "' property: the provided value is not of type 'Element'.");
+                    return null!;
                 }
-            }
-            catch (Exception e) when (Interruption.Note(e, out interruption))
-            {
-                throw;
-            }
-            finally
-            {
-                iterator.CloseIfNotDone(CompletionType.Throw, interruption);
-            }
 
-            return [.. references];
+                return new WeakReference<Element>(element);
+            })];
         }
 
         private static bool Same(Element[] left, Element[] right)

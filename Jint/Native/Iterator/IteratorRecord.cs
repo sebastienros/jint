@@ -71,6 +71,43 @@ internal struct IteratorRecord
     }
 
     /// <summary>
+    /// Steps the iterator to its end and gives each value to <paramref name="process"/>. When that throws, for whatever
+    /// reason, the iterator is closed; a step that throws closes nothing.
+    /// <para>
+    /// This is the loop of every WebIDL sequence conversion
+    /// (https://webidl.spec.whatwg.org/#create-sequence-from-iterable) and of the promise combinators. A built-in with an
+    /// end of its own, or one that must not make a delegate, writes the loop out.
+    /// </para>
+    /// </summary>
+    internal void ForEach(Action<JsValue> process)
+    {
+        Exception? interruption = null;
+        try
+        {
+            while (TryIteratorStepValue(out var value))
+            {
+                process(value);
+            }
+        }
+        catch (Exception e) when (Interruption.Note(e, out interruption))
+        {
+            throw;
+        }
+        finally
+        {
+            CloseIfNotDone(CompletionType.Throw, interruption);
+        }
+    }
+
+    /// <summary>The list of what <paramref name="convert"/> makes of each value, read as <see cref="ForEach"/> does.</summary>
+    internal List<T> ConvertAll<T>(Func<JsValue, T> convert)
+    {
+        var result = new List<T>();
+        ForEach(value => result.Add(convert(value)));
+        return result;
+    }
+
+    /// <summary>
     /// https://tc39.es/ecma262/#sec-iteratorstep
     /// Steps the iterator for a consumer that discards the result and maintains <see cref="Done"/> exactly as
     /// <see cref="TryIteratorStepValue"/> does, but never reads the result's <c>value</c>: an array pattern's

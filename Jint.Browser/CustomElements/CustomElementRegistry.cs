@@ -407,27 +407,8 @@ internal sealed partial class CustomElementRegistry : ObjectInstance
             return [];
         }
 
-        var names = new List<string>();
         var iterator = DomConvert.SequenceIterator(_runtime.Engine._mainRealm, value, "Failed to execute 'define' on 'CustomElementRegistry'");
-
-        Exception? interruption = null;
-        try
-        {
-            while (iterator.TryIteratorStepValue(out var element))
-            {
-                names.Add(TypeConverter.ToString(element));
-            }
-        }
-        catch (Exception e) when (Interruption.Note(e, out interruption))
-        {
-            throw;
-        }
-        finally
-        {
-            iterator.CloseIfNotDone(CompletionType.Throw, interruption);
-        }
-
-        return [.. names];
+        return [.. iterator.ConvertAll(TypeConverter.ToString)];
     }
 
     /// <summary>

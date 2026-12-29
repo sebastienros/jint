@@ -1,7 +1,6 @@
 #if NET8_0_OR_GREATER
 using Jint.Native;
 using Jint.Native.Object;
-using Jint.Native.Promise;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
 using Jint.WebApi.DomException;
@@ -158,33 +157,17 @@ internal sealed partial class AbortSignalConstructor : Constructor
     /// </summary>
     internal List<JsAbortSignal> ReadSignalSequence(JsValue signals, string interfaceName)
     {
-        var result = new List<JsAbortSignal>();
         var iterator = signals.GetIterator(_realm);
-
-        Exception? interruption = null;
-        try
+        return iterator.ConvertAll(value =>
         {
-            while (iterator.TryIteratorStepValue(out var value))
+            if (value is not JsAbortSignal signal)
             {
-                if (value is not JsAbortSignal signal)
-                {
-                    Throw.TypeError(_realm, $"Failed to execute 'any' on '{interfaceName}': the provided value is not of type 'AbortSignal'.");
-                    return result;
-                }
-
-                result.Add(signal);
+                Throw.TypeError(_realm, $"Failed to execute 'any' on '{interfaceName}': the provided value is not of type 'AbortSignal'.");
+                return null!;
             }
-        }
-        catch (Exception e) when (Interruption.Note(e, out interruption))
-        {
-            throw;
-        }
-        finally
-        {
-            iterator.CloseIfNotDone(CompletionType.Throw, interruption);
-        }
 
-        return result;
+            return signal;
+        });
     }
 
     /// <summary>

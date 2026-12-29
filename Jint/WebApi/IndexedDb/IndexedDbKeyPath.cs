@@ -5,7 +5,6 @@ using System.Text;
 using Jint.Native;
 using Jint.Native.Array;
 using Jint.Native.Object;
-using Jint.Native.Promise;
 using Jint.Native.Symbol;
 using Jint.Native.TypedArray;
 using Jint.Runtime;
@@ -24,32 +23,19 @@ internal sealed class IndexedDbKeyPath(string[] paths, bool sequence)
         // (DOMString or sequence<DOMString>): one read of @@iterator, and the sequence is created from what it found.
         var iteratorMethod = value is ObjectInstance obj ? obj.GetMethod(GlobalSymbolRegistry.Iterator) : null;
         var sequence = iteratorMethod is not null;
-        var paths = new List<string>();
+        List<string> paths;
         if (iteratorMethod is not null)
         {
             var iterator = value.GetIterator(realm, method: iteratorMethod);
-            Exception? interruption = null;
-            try
+            paths = iterator.ConvertAll(item =>
             {
-                while (iterator.TryIteratorStepValue(out var item))
-                {
-                    engine.Constraints.Check();
-                    paths.Add(TypeConverter.ToString(item));
-                }
-            }
-            catch (Exception e) when (Interruption.Note(e, out interruption))
-            {
-                throw;
-            }
-            finally
-            {
-                // A step that threw left the record done, and closes nothing (sebastienros/jint#4431).
-                iterator.CloseIfNotDone(CompletionType.Throw, interruption);
-            }
+                engine.Constraints.Check();
+                return TypeConverter.ToString(item);
+            });
         }
         else
         {
-            paths.Add(TypeConverter.ToString(value));
+            paths = [TypeConverter.ToString(value)];
         }
         if (paths.Count == 0 || paths.Exists(static path => !Valid(path)))
         {
