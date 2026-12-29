@@ -267,7 +267,7 @@ public sealed class ModuleInsertionTests
     private const string Add = """
         <script>
             globalThis.heard = top.heard ??= [];
-            globalThis.release = () => fetch('/release');
+            globalThis.release = top.release;
             globalThis.add = (type, src, text, async = false) => {
                 const script = document.createElement('script');
                 script.type = type;
@@ -284,23 +284,18 @@ public sealed class ModuleInsertionTests
     /// </summary>
     private static async Task<LoopbackPage> SlowModuleAsync(Action<global::Jint.Browser.BrowserOptions>? configure = null, string markup = "<body>" + Add)
     {
-        var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var hold = new ResponseHold();
         var asked = new ResponseHold();
         var fixture = await LoopbackPage.CreateAsync(server => server
             .MapHtml("/", markup)
             .Map("/asked", _ => LoopbackResponse.Text("asked").HeldBy(asked, headers: true))
-            .Map("/release", _ => { released.TrySetResult(); return LoopbackResponse.Html(""); })
             .Map("/second.js", static _ => LoopbackResponse.Script("heard.push('second')"))
-            .Map("/slow.js", _ => new LoopbackResponse
+            .Map("/slow.js", _ =>
             {
-                Body = "heard.push('slow')",
-                WriteBodyAsync = async (stream, token) =>
-                {
-                    asked.Release();
-                    await released.Task.WaitAsync(token);
-                    await stream.WriteAsync("heard.push('slow')"u8.ToArray(), token);
-                },
-            }.With("Content-Type", "text/javascript")), configureBrowser: configure);
+                asked.Release();
+                return LoopbackResponse.Script("heard.push('slow')").HeldBy(hold);
+            }), configureBrowser: configure);
+        fixture.LetScriptRelease(hold);
         await fixture.Page.NavigateAsync(fixture.Url("/"));
         return fixture;
     }

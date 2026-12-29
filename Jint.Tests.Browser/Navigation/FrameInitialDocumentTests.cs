@@ -61,45 +61,26 @@ public sealed class FrameInitialDocumentTests
     /// </summary>
     private static async Task<string?> LoadAsync(string script, string attributes = "", int limit = 16)
     {
-        var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var hold = new ResponseHold();
         await using var fixture = await LoopbackPage.CreateAsync(server => server
-                .Map("/child", _ => new LoopbackResponse
-                {
-                    Body = "child",
-                    WriteBodyAsync = async (stream, token) =>
-                    {
-                        await released.Task.WaitAsync(token);
-                        await stream.WriteAsync("child"u8.ToArray(), token);
-                    },
-                }.With("Content-Type", "text/html"))
+                .Map("/child", _ => LoopbackResponse.Html("child").HeldBy(hold))
                 .MapHtml("/other", "other")
-                .Map("/release", _ =>
-                {
-                    released.TrySetResult();
-                    return LoopbackResponse.Bytes("", "text/plain");
-                })
                 .MapHtml("/", $$"""
                     <script>
                         const heard = [];
                         setTimeout(() => {
                             const frame = document.getElementById('frame');
                             try { {{script}} } catch (e) { heard.push(e.message); }
-                            fetch('/release');
+                            release();
                         }, 0);
                     </script>
                     <iframe id=frame src=/child {{attributes}} onload="heard.push('load')"></iframe>
                     """),
             configureBrowser: options => options.MaxFrameDocuments = limit);
-        try
-        {
-            await fixture.Page.NavigateAsync(fixture.Url("/")).WaitAsync(Jint.Tests.TestBudgets.WedgeCeiling);
-            fixture.Page.Errors.Should().BeEmpty();
-            return await fixture.Page.EvaluateAsync<string>(
-                "[...heard, document.getElementById('frame')?.contentDocument?.body.textContent ?? 'none'].join()");
-        }
-        finally
-        {
-            released.TrySetResult();
-        }
+        fixture.LetScriptRelease(hold);
+        await fixture.Page.NavigateAsync(fixture.Url("/")).WaitAsync(Jint.Tests.TestBudgets.WedgeCeiling);
+        fixture.Page.Errors.Should().BeEmpty();
+        return await fixture.Page.EvaluateAsync<string>(
+            "[...heard, document.getElementById('frame')?.contentDocument?.body.textContent ?? 'none'].join()");
     }
 }

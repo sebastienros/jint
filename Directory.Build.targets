@@ -18,4 +18,23 @@
     </ItemGroup>
   </Target>
 
+  <!--
+    Every run of a test project, also of its executable, reads nunit.runsettings unless it names other settings. The runner
+    takes a relative path from the current directory, so the file has the full one. The item of the runner for this,
+    TestingPlatformCommandLineOptionDefault, does not reach the NUnit adapter (Microsoft.Testing.Platform 2.5.3).
+  -->
+  <Target Name="WriteTestRunnerConfiguration" BeforeTargets="AssignTargetPaths" Condition="'$(EnableNUnitRunner)' == 'true'">
+    <PropertyGroup>
+      <_TestRunnerConfiguration>$(IntermediateOutputPath)$(AssemblyName).testconfig.json</_TestRunnerConfiguration>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(_TestRunnerConfiguration)"
+                      Lines="{ &quot;commandLineOptions&quot;: { &quot;settings&quot;: &quot;$(MSBuildThisFileDirectory.Replace('\', '/'))nunit.runsettings&quot; } }"
+                      Overwrite="true"
+                      WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <None Include="$(_TestRunnerConfiguration)" Link="$(AssemblyName).testconfig.json" CopyToOutputDirectory="PreserveNewest" />
+      <FileWrites Include="$(_TestRunnerConfiguration)" />
+    </ItemGroup>
+  </Target>
+
 </Project>
