@@ -218,7 +218,13 @@ public abstract partial class Test262Test
                     // Retain source text so Function.prototype.toString() conformance tests
                     // (built-ins/Function/prototype/toString/*) validate the real-source output, which is
                     // opt-in since the engine no longer retains source by default (issue #2560).
-                    ParsingOptions = ScriptParsingOptions.Default with { Tolerant = false, AllowReturnOutsideFunction = false, RetainFunctionSourceText = true },
+                    ParsingOptions = ScriptParsingOptions.Default with
+                    {
+                        Tolerant = false,
+                        AllowReturnOutsideFunction = false,
+                        AllowTopLevelUsing = false,
+                        RetainFunctionSourceText = true
+                    },
                 });
 
                 engine.Execute(script);
