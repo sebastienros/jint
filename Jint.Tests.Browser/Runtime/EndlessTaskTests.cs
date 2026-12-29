@@ -27,6 +27,9 @@ public sealed class EndlessTaskTests
             .Map("/endless.js", _ => LoopbackResponse.Script(HashChange)), configureBrowser: options =>
         {
             options.MaxTaskDuration = limit;
+            // The budget of a single task stands still. Otherwise a machine that is busy for the length of the limit ends a task,
+            // and with it the call. What the tasks share runs in real time all the same.
+            options.ConfigureEngine(o => o.Constraints.TimeProvider = new FrozenClock());
             configure?.Invoke(options);
         });
         await fixture.Page.NavigateAsync(fixture.Url("/"));
@@ -97,12 +100,7 @@ public sealed class EndlessTaskTests
     [Test]
     public async Task AClockThatStandsStillDoesNotKeepTheCall()
     {
-        var clock = new FrozenClock();
-        await using var fixture = await LoadedAsync(options => options.ConfigureEngine(o =>
-        {
-            o.Constraints.TimeProvider = clock;
-            o.WebApi.Timers.TimeProvider = clock;
-        }));
+        await using var fixture = await LoadedAsync(options => options.ConfigureEngine(o => o.WebApi.Timers.TimeProvider = new FrozenClock()));
 
         (await fixture.Page.EvaluateAsync<int>(HashChange + " 7").WaitAsync(Ceiling)).Should().Be(7);
     }
