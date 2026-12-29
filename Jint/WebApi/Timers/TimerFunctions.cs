@@ -204,14 +204,15 @@ internal sealed class TimerFunctions
     /// </remarks>
     private void InvokeMicrotask(ICallable callback)
     {
+        Exception? thrown = null;
         try
         {
             // Through Engine.Call, so the callback owns a call-stack frame: see TimerEntry.Fire.
             _engine.Call(callback, JsValue.Undefined, Arguments.Empty, expression: null);
         }
-        catch (Exception e) when (_engine._webApi?.Diagnostics is { } diagnostics && ThrowCompletion.Is(e))
+        catch (Exception e) when (_engine._webApi?.Diagnostics is { } diagnostics && ThrowCompletion.Is(e, ref thrown))
         {
-            var exception = ThrowCompletion.ToJavaScriptException(e, _realm);
+            var exception = ThrowCompletion.ToJavaScriptException(thrown, _realm);
             // Report the exception is HTML's report an exception, whose step 5 fires an `error` event at the
             // global scope before step 6 reaches the console. A no-op unless the GlobalEvents feature is on and
             // a script is listening; see WebApiEngineState.FireGlobalErrorEvent.

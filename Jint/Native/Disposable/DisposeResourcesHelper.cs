@@ -88,13 +88,14 @@ internal static class DisposeResourcesHelper
             // Await, step 2: PromiseResolve(%Promise%, value) reads a promise's constructor, which may throw. That is an
             // abrupt await, whose throw completion is the dispose result's (DisposeResources, step 4.e.iii).
             JsPromise promise;
+            Exception? thrown = null;
             try
             {
                 promise = promiseConstructor.ResolveForAwaitToPromise(step.PendingPromise!);
             }
-            catch (Exception e) when (ThrowCompletion.Is(e))
+            catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
             {
-                step = continueDispose(ThrowCompletion.ValueOf(e, promiseConstructor._realm), true);
+                step = continueDispose(ThrowCompletion.ValueOf(thrown, promiseConstructor._realm), true);
                 continue;
             }
 

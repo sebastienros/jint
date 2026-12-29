@@ -918,6 +918,7 @@ internal abstract class JintBinaryExpression : JintExpression
                 var arguments = new[] { leftValue, rightValue };
                 foreach (var (method, _, _) in InteropHelper.FindBestMatch(engine, candidates, static (_, state) => state.Arguments, new MethodResolverState(arguments)))
                 {
+                    Exception? thrown = null;
                     try
                     {
                         if (!method.TryCall(engine, null, arguments, out var answer))
@@ -927,11 +928,11 @@ internal abstract class JintBinaryExpression : JintExpression
 
                         result = answer;
                     }
-                    catch (Exception e) when (HostException.MayReachScript(engine, e))
+                    catch (Exception e) when (HostException.MayReachScript(engine, e) && ExceptionFilter.Keep(e, ref thrown))
                     {
-                        // MethodDescriptor.TryCall has already unwrapped the invoke, so `e` is the host's own
+                        // MethodDescriptor.TryCall has already unwrapped the invoke, so `thrown` is the host's own
                         // exception and its InnerException is that exception's cause.
-                        HostException.EndCall(engine, e);
+                        HostException.EndCall(engine, thrown);
                         result = null;
                         return false;
                     }

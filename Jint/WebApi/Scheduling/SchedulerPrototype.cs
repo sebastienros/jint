@@ -97,6 +97,7 @@ internal sealed partial class SchedulerPrototype : Prototype
         // rejects it rather than throwing.
         var capability = NewPromiseCapability();
 
+        Exception? thrown = null;
         try
         {
             var scheduler = Brand(thisObject, "Failed to execute 'postTask' on 'Scheduler'");
@@ -137,9 +138,9 @@ internal sealed partial class SchedulerPrototype : Prototype
                 scheduler.Tasks.Enqueue(task);
             }
         }
-        catch (Exception ex) when (ThrowCompletion.Is(ex))
+        catch (Exception ex) when (ThrowCompletion.Is(ex, ref thrown))
         {
-            capability.Reject(ThrowCompletion.ValueOf(ex, _realm));
+            capability.Reject(ThrowCompletion.ValueOf(thrown, _realm));
         }
 
         return capability.PromiseInstance;

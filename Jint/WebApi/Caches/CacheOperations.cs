@@ -407,13 +407,14 @@ internal static class CacheOperations
     {
         var capability = PromiseConstructor.NewPromiseCapability(engine, realm.Intrinsics.Promise);
 
+        Exception? thrown = null;
         try
         {
             capability.Resolve(body());
         }
-        catch (Exception ex) when (ThrowCompletion.Is(ex))
+        catch (Exception ex) when (ThrowCompletion.Is(ex, ref thrown))
         {
-            capability.Reject(ThrowCompletion.ValueOf(ex, realm));
+            capability.Reject(ThrowCompletion.ValueOf(thrown, realm));
         }
         catch (CacheQuotaExceededException ex)
         {

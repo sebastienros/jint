@@ -137,6 +137,7 @@ internal sealed partial class ReadableStreamPrototype : Prototype
     [JsFunction(Name = "pipeTo", Length = 1, Flags = PropertyFlag.ConfigurableEnumerableWritable)]
     private JsPromise PipeTo(JsValue thisObject, JsValue destination, JsValue options)
     {
+        Exception? thrown = null;
         try
         {
             var stream = Brand(thisObject);
@@ -162,9 +163,9 @@ internal sealed partial class ReadableStreamPrototype : Prototype
             return ReadableStreamPipe.PipeTo(
                 stream, writable, pipeOptions.PreventClose, pipeOptions.PreventAbort, pipeOptions.PreventCancel, pipeOptions.Signal);
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
         {
-            return StreamPromises.RejectedWith(_engine, _realm, ThrowCompletion.ValueOf(e, _realm));
+            return StreamPromises.RejectedWith(_engine, _realm, ThrowCompletion.ValueOf(thrown, _realm));
         }
     }
 

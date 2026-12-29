@@ -139,6 +139,7 @@ internal static class ReadableStreamDefaultControllerOperations
         else
         {
             double chunkSize;
+            Exception? thrown = null;
             try
             {
                 chunkSize = StreamPromises.Perform(
@@ -149,9 +150,9 @@ internal static class ReadableStreamDefaultControllerOperations
                     static (x, error) => Error(x.controller, error),
                     stream);
             }
-            catch (Exception e) when (ThrowCompletion.Is(e))
+            catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
             {
-                Error(controller, ThrowCompletion.ValueOf(e, controller.Realm));
+                Error(controller, ThrowCompletion.ValueOf(thrown, controller.Realm));
                 throw;
             }
 

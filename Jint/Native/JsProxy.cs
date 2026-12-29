@@ -1224,175 +1224,191 @@ internal class JsProxy : ObjectInstance
 
     private JsValue? InvokeClrGet(ProxyHandler clrHandler, ObjectInstance target, JsValue property, JsValue receiver)
     {
+        Exception? thrown = null;
         try
         {
             return clrHandler.Get(target, property, receiver);
         }
-        catch (Exception e) when (AsksHandler(e))
+        catch (Exception e) when (AsksHandler(e, ref thrown))
         {
-            Throw.FromHost(_engine, e);
+            Throw.FromHost(_engine, thrown);
             return null;
         }
     }
 
     private bool? InvokeClrSet(ProxyHandler clrHandler, ObjectInstance target, JsValue property, JsValue value, JsValue receiver)
     {
+        Exception? thrown = null;
         try
         {
             return clrHandler.Set(target, property, value, receiver);
         }
-        catch (Exception e) when (AsksHandler(e))
+        catch (Exception e) when (AsksHandler(e, ref thrown))
         {
-            Throw.FromHost(_engine, e);
+            Throw.FromHost(_engine, thrown);
             return null;
         }
     }
 
     private bool? InvokeClrHas(ProxyHandler clrHandler, ObjectInstance target, JsValue property)
     {
+        Exception? thrown = null;
         try
         {
             return clrHandler.Has(target, property);
         }
-        catch (Exception e) when (AsksHandler(e))
+        catch (Exception e) when (AsksHandler(e, ref thrown))
         {
-            Throw.FromHost(_engine, e);
+            Throw.FromHost(_engine, thrown);
             return null;
         }
     }
 
     private bool? InvokeClrDeleteProperty(ProxyHandler clrHandler, ObjectInstance target, JsValue property)
     {
+        Exception? thrown = null;
         try
         {
             return clrHandler.DeleteProperty(target, property);
         }
-        catch (Exception e) when (AsksHandler(e))
+        catch (Exception e) when (AsksHandler(e, ref thrown))
         {
-            Throw.FromHost(_engine, e);
+            Throw.FromHost(_engine, thrown);
             return null;
         }
     }
 
     private PropertyDescriptor? InvokeClrGetOwnPropertyDescriptor(ProxyHandler clrHandler, ObjectInstance target, JsValue property)
     {
+        Exception? thrown = null;
         try
         {
             return clrHandler.GetOwnPropertyDescriptor(target, property);
         }
-        catch (Exception e) when (AsksHandler(e))
+        catch (Exception e) when (AsksHandler(e, ref thrown))
         {
-            Throw.FromHost(_engine, e);
+            Throw.FromHost(_engine, thrown);
             return null;
         }
     }
 
     private bool? InvokeClrDefineProperty(ProxyHandler clrHandler, ObjectInstance target, JsValue property, PropertyDescriptor descriptor)
     {
+        Exception? thrown = null;
         try
         {
             return clrHandler.DefineProperty(target, property, descriptor);
         }
-        catch (Exception e) when (AsksHandler(e))
+        catch (Exception e) when (AsksHandler(e, ref thrown))
         {
-            Throw.FromHost(_engine, e);
+            Throw.FromHost(_engine, thrown);
             return null;
         }
     }
 
     private IReadOnlyList<JsValue>? InvokeClrOwnKeys(ProxyHandler clrHandler, ObjectInstance target)
     {
+        Exception? thrown = null;
         try
         {
             return clrHandler.OwnKeys(target);
         }
-        catch (Exception e) when (AsksHandler(e))
+        catch (Exception e) when (AsksHandler(e, ref thrown))
         {
-            Throw.FromHost(_engine, e);
+            Throw.FromHost(_engine, thrown);
             return null;
         }
     }
 
     private JsValue? InvokeClrApply(ProxyHandler clrHandler, ObjectInstance target, JsValue thisObject, JsCallArguments arguments)
     {
+        Exception? thrown = null;
         try
         {
             return clrHandler.Apply(target, thisObject, arguments);
         }
-        catch (Exception e) when (AsksHandler(e))
+        catch (Exception e) when (AsksHandler(e, ref thrown))
         {
-            Throw.FromHost(_engine, e);
+            Throw.FromHost(_engine, thrown);
             return null;
         }
     }
 
     private ObjectInstance? InvokeClrConstruct(ProxyHandler clrHandler, ObjectInstance target, JsCallArguments arguments, JsValue newTarget)
     {
+        Exception? thrown = null;
         try
         {
             return clrHandler.Construct(target, arguments, newTarget);
         }
-        catch (Exception e) when (AsksHandler(e))
+        catch (Exception e) when (AsksHandler(e, ref thrown))
         {
-            Throw.FromHost(_engine, e);
+            Throw.FromHost(_engine, thrown);
             return null;
         }
     }
 
     private JsValue? InvokeClrGetPrototypeOf(ProxyHandler clrHandler, ObjectInstance target)
     {
+        Exception? thrown = null;
         try
         {
             return clrHandler.GetPrototypeOf(target);
         }
-        catch (Exception e) when (AsksHandler(e))
+        catch (Exception e) when (AsksHandler(e, ref thrown))
         {
-            Throw.FromHost(_engine, e);
+            Throw.FromHost(_engine, thrown);
             return null;
         }
     }
 
     private bool? InvokeClrSetPrototypeOf(ProxyHandler clrHandler, ObjectInstance target, JsValue prototype)
     {
+        Exception? thrown = null;
         try
         {
             return clrHandler.SetPrototypeOf(target, prototype);
         }
-        catch (Exception e) when (AsksHandler(e))
+        catch (Exception e) when (AsksHandler(e, ref thrown))
         {
-            Throw.FromHost(_engine, e);
+            Throw.FromHost(_engine, thrown);
             return null;
         }
     }
 
     private bool? InvokeClrIsExtensible(ProxyHandler clrHandler, ObjectInstance target)
     {
+        Exception? thrown = null;
         try
         {
             return clrHandler.IsExtensible(target);
         }
-        catch (Exception e) when (AsksHandler(e))
+        catch (Exception e) when (AsksHandler(e, ref thrown))
         {
-            Throw.FromHost(_engine, e);
+            Throw.FromHost(_engine, thrown);
             return null;
         }
     }
 
     private bool? InvokeClrPreventExtensions(ProxyHandler clrHandler, ObjectInstance target)
     {
+        Exception? thrown = null;
         try
         {
             return clrHandler.PreventExtensions(target);
         }
-        catch (Exception e) when (AsksHandler(e))
+        catch (Exception e) when (AsksHandler(e, ref thrown))
         {
-            Throw.FromHost(_engine, e);
+            Throw.FromHost(_engine, thrown);
             return null;
         }
     }
 
-    private bool AsksHandler(Exception e)
-        => !_bubbleExceptions && e is not JavaScriptException && HostException.MayReachScript(_engine, e);
+    private bool AsksHandler(Exception e, [NotNullWhen(true)] ref Exception? thrown)
+        => !_bubbleExceptions
+           && e is not JavaScriptException
+           && HostException.MayReachScript(_engine, e)
+           && ExceptionFilter.Keep(e, ref thrown);
 
     public sealed override string ToString() => HasCall ? "function () { [native code] }" : base.ToString();
 }

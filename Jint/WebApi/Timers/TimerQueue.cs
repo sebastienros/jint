@@ -384,6 +384,7 @@ internal sealed class TimerEntry
 
         var previousNestingLevel = _queue.NestingLevel;
         _queue.NestingLevel = NestingLevel;
+        Exception? thrown = null;
         try
         {
             // Step 8.2 before step 8.4: the interval is re-armed before the callback runs, so an exception
@@ -405,9 +406,9 @@ internal sealed class TimerEntry
             // https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#timer-initialisation-steps
             _queue.Engine.Call(_callback, Realm.GlobalObject, _arguments, expression: null);
         }
-        catch (Exception e) when (_queue.Diagnostics is { } diagnostics && ThrowCompletion.Is(e))
+        catch (Exception e) when (_queue.Diagnostics is { } diagnostics && ThrowCompletion.Is(e, ref thrown))
         {
-            var exception = ThrowCompletion.ToJavaScriptException(e, Realm);
+            var exception = ThrowCompletion.ToJavaScriptException(thrown, Realm);
             // WebIDL's "report" behavior is HTML's report an exception, whose step 5 fires an `error` event at
             // the global scope before step 6 reaches the console. A no-op unless the GlobalEvents feature is on
             // and a script is listening; see WebApiEngineState.FireGlobalErrorEvent.

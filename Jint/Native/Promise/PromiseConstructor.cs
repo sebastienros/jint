@@ -70,13 +70,14 @@ internal sealed partial class PromiseConstructor : Constructor
         }
 
         var resolvingFunctions = new PromiseCapability(_engine, promise, _realm);
+        Exception? thrown = null;
         try
         {
             executor.Call(Undefined, resolvingFunctions.ResolveObj, resolvingFunctions.RejectObj);
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
         {
-            resolvingFunctions.Reject(ThrowCompletion.ValueOf(e, _realm));
+            resolvingFunctions.Reject(ThrowCompletion.ValueOf(thrown, _realm));
         }
 
         return promise;
@@ -301,16 +302,17 @@ internal sealed partial class PromiseConstructor : Constructor
         var callbackfn = arguments.At(0);
 
         JsValue status;
+        Exception? thrown = null;
         try
         {
             // The spec's Call() throws a TypeError for a non-callable callback, and that throw sits inside
             // the Completion, so it has to become a rejection rather than escape to the caller.
             status = GetCallable(callbackfn).Call(Undefined, Arguments.Slice(arguments, 1));
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
         {
             var promiseCapability = NewPromiseCapability(_engine, thisObject);
-            promiseCapability.Reject(ThrowCompletion.ValueOf(e, _realm));
+            promiseCapability.Reject(ThrowCompletion.ValueOf(thrown, _realm));
             return promiseCapability.PromiseInstance;
         }
 
@@ -329,13 +331,14 @@ internal sealed partial class PromiseConstructor : Constructor
         var capability = NewPromiseCapability(_engine, thisObject);
 
         ICallable promiseResolve;
+        Exception? thrown = null;
         try
         {
             promiseResolve = GetPromiseResolve(thisObject);
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
         {
-            capability.Reject(ThrowCompletion.ValueOf(e, _realm));
+            capability.Reject(ThrowCompletion.ValueOf(thrown, _realm));
             return capability.PromiseInstance;
         }
 
@@ -349,9 +352,9 @@ internal sealed partial class PromiseConstructor : Constructor
 
             PerformPromiseAllKeyed(allSettled: false, (ObjectInstance) promises, thisObject, capability, promiseResolve);
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
         {
-            capability.Reject(ThrowCompletion.ValueOf(e, _realm));
+            capability.Reject(ThrowCompletion.ValueOf(thrown, _realm));
         }
 
         return capability.PromiseInstance;
@@ -369,13 +372,14 @@ internal sealed partial class PromiseConstructor : Constructor
         var capability = NewPromiseCapability(_engine, thisObject);
 
         ICallable promiseResolve;
+        Exception? thrown = null;
         try
         {
             promiseResolve = GetPromiseResolve(thisObject);
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
         {
-            capability.Reject(ThrowCompletion.ValueOf(e, _realm));
+            capability.Reject(ThrowCompletion.ValueOf(thrown, _realm));
             return capability.PromiseInstance;
         }
 
@@ -389,9 +393,9 @@ internal sealed partial class PromiseConstructor : Constructor
 
             PerformPromiseAllKeyed(allSettled: true, (ObjectInstance) promises, thisObject, capability, promiseResolve);
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
         {
-            capability.Reject(ThrowCompletion.ValueOf(e, _realm));
+            capability.Reject(ThrowCompletion.ValueOf(thrown, _realm));
         }
 
         return capability.PromiseInstance;
@@ -517,13 +521,14 @@ internal sealed partial class PromiseConstructor : Constructor
 
         //3. Let promiseResolve be GetPromiseResolve(C).
         // 4. IfAbruptRejectPromise(promiseResolve, promiseCapability).
+        Exception? thrown = null;
         try
         {
             promiseResolve = GetPromiseResolve(thisObject);
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
         {
-            capability.Reject(ThrowCompletion.ValueOf(e, _realm));
+            capability.Reject(ThrowCompletion.ValueOf(thrown, _realm));
             promiseResolve = null!;
             iterator = default;
             return false;
@@ -544,9 +549,9 @@ internal sealed partial class PromiseConstructor : Constructor
 
             iterator = iterable.GetIterator(_realm);
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
         {
-            capability.Reject(ThrowCompletion.ValueOf(e, _realm));
+            capability.Reject(ThrowCompletion.ValueOf(thrown, _realm));
             iterator = default;
             return false;
         }
@@ -562,14 +567,15 @@ internal sealed partial class PromiseConstructor : Constructor
     /// </summary>
     private JsValue ForEachOf(IteratorRecord iterator, PromiseCapability capability, Action<JsValue> perform, Action? finished = null)
     {
+        Exception? thrown = null;
         try
         {
             iterator.ForEach(perform);
             finished?.Invoke();
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
         {
-            capability.Reject(ThrowCompletion.ValueOf(e, _realm));
+            capability.Reject(ThrowCompletion.ValueOf(thrown, _realm));
         }
 
         return capability.PromiseInstance;

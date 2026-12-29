@@ -636,6 +636,7 @@ internal class JsEventTarget : ObjectInstance
                 window.CurrentEvent = ev;
             }
 
+            Exception? thrown = null;
             try
             {
                 try
@@ -656,9 +657,9 @@ internal class JsEventTarget : ObjectInstance
                     _engine.CleanUpAfterRunningScript();
                 }
             }
-            catch (Exception e) when (_engine._webApi?.Diagnostics is { } diagnostics && ThrowCompletion.Is(e))
+            catch (Exception e) when (_engine._webApi?.Diagnostics is { } diagnostics && ThrowCompletion.Is(e, ref thrown))
             {
-                var exception = ThrowCompletion.ToJavaScriptException(e, callbackRealm);
+                var exception = ThrowCompletion.ToJavaScriptException(thrown, callbackRealm);
                 ev.ListenersThrew = true;
                 // Inner invoke step 2.10: "If this throws an exception exception: Report exception for
                 // listener's callback's ... global object." Reporting it is what lets the dispatch carry on to

@@ -3208,14 +3208,15 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
                     JsCallDelegate closure = (_, _) =>
                     {
                         var promiseCapability = PromiseConstructor.NewPromiseCapability(_engine, realm.Intrinsics.Promise);
+                        Exception? thrown = null;
                         try
                         {
                             method.Call(this);
                             promiseCapability.Resolve(Undefined);
                         }
-                        catch (Exception e) when (ThrowCompletion.Is(e))
+                        catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
                         {
-                            promiseCapability.Reject(ThrowCompletion.ValueOf(e, realm));
+                            promiseCapability.Reject(ThrowCompletion.ValueOf(thrown, realm));
                         }
                         return promiseCapability.PromiseInstance;
                     };

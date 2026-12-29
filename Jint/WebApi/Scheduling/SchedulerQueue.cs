@@ -536,17 +536,18 @@ internal sealed class SchedulerTask
             }
 
             JsValue result;
+            Exception? thrown = null;
             try
             {
                 // Through Engine.Call, so the callback owns a call-stack frame: see TimerEntry.Fire.
                 result = _scheduler.Engine.Call(_callback, JsValue.Undefined, Arguments.Empty, expression: null);
             }
-            catch (Exception ex) when (ThrowCompletion.Is(ex))
+            catch (Exception ex) when (ThrowCompletion.Is(ex, ref thrown))
             {
                 // "If that threw an exception, then reject result with that." Only a JavaScript exception:
                 // a constraint, a cancellation or a stack-depth failure is not something a script may catch as
                 // a rejection, and erupts from the pump like any other job's would.
-                _capability.Reject(ThrowCompletion.ValueOf(ex, ((ObjectInstance) _callback).CreationRealm));
+                _capability.Reject(ThrowCompletion.ValueOf(thrown, ((ObjectInstance) _callback).CreationRealm));
                 return;
             }
 

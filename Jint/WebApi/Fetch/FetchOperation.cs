@@ -139,15 +139,16 @@ internal sealed class FetchOperation
         var capability = PromiseConstructor.NewPromiseCapability(engine, realm.Intrinsics.Promise);
 
         JsRequest request;
+        Exception? thrown = null;
         try
         {
             // Step 2: "invoke the initial value of Request as constructor" — so a bad method, an unparsable
             // URL, a FormData body and a GET with a body are all rejections rather than throws.
             request = (JsRequest) realm.Intrinsics.Request.Construct(arguments, realm.Intrinsics.Request);
         }
-        catch (Exception ex) when (ThrowCompletion.Is(ex))
+        catch (Exception ex) when (ThrowCompletion.Is(ex, ref thrown))
         {
-            capability.Reject(ThrowCompletion.ValueOf(ex, realm));
+            capability.Reject(ThrowCompletion.ValueOf(thrown, realm));
             return capability.PromiseInstance;
         }
         catch (Exception ex) when (!ConstraintFailure.MustPropagate(ex))

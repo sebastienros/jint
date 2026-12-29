@@ -265,13 +265,14 @@ internal static class CacheAddAll
         /// </summary>
         private void Guarded(Action step)
         {
+            Exception? thrown = null;
             try
             {
                 step();
             }
-            catch (Exception ex) when (ThrowCompletion.Is(ex))
+            catch (Exception ex) when (ThrowCompletion.Is(ex, ref thrown))
             {
-                Fail(ThrowCompletion.ValueOf(ex, _realm));
+                Fail(ThrowCompletion.ValueOf(thrown, _realm));
             }
             catch (CacheQuotaExceededException ex)
             {

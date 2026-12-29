@@ -354,22 +354,23 @@ internal abstract partial class IteratorInstance : ObjectInstance
                 }
 
                 open[i] = null;
+                Exception? thrown = null;
                 try
                 {
                     // Without the limit that is leaving, the close raises the next one instead of dropping it.
                     iterator.Close(completion, limitIsLeaving ? null : interruption);
                 }
-                catch (Exception e) when (limitIsLeaving)
+                catch (Exception e) when (limitIsLeaving && ExceptionFilter.Keep(e, ref thrown))
                 {
-                    if (Throw.MustPropagateHostException(e))
+                    if (Throw.MustPropagateHostException(thrown))
                     {
                         return;
                     }
                 }
-                catch (Exception e) when (completion != CompletionType.Throw && ThrowCompletion.Is(e))
+                catch (Exception e) when (completion != CompletionType.Throw && ThrowCompletion.Is(e, ref thrown))
                 {
                     // The completion of the operation from here on, so the closes that follow drop what they throw.
-                    error = e;
+                    error = thrown;
                     completion = CompletionType.Throw;
                 }
             }

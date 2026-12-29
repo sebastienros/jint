@@ -188,13 +188,14 @@ internal abstract class AsyncIteratorHelper : ObjectInstance, IInterruptedWaiter
         }
 
         bool done;
+        Exception? thrown = null;
         try
         {
             done = TypeConverter.ToBoolean(result.Get(CommonProperties.Done));
         }
-        catch (Exception ex) when (ThrowCompletion.Is(ex))
+        catch (Exception ex) when (ThrowCompletion.Is(ex, ref thrown))
         {
-            RejectSourceStep(promiseCapability, ThrowCompletion.ValueOf(ex, Realm));
+            RejectSourceStep(promiseCapability, ThrowCompletion.ValueOf(thrown, Realm));
             result = null;
             return false;
         }
@@ -215,14 +216,15 @@ internal abstract class AsyncIteratorHelper : ObjectInstance, IInterruptedWaiter
     /// </summary>
     protected bool TryGetStepValue(ObjectInstance result, PromiseCapability promiseCapability, out JsValue value)
     {
+        Exception? thrown = null;
         try
         {
             value = result.Get(CommonProperties.Value);
             return true;
         }
-        catch (Exception ex) when (ThrowCompletion.Is(ex))
+        catch (Exception ex) when (ThrowCompletion.Is(ex, ref thrown))
         {
-            RejectSourceStep(promiseCapability, ThrowCompletion.ValueOf(ex, Realm));
+            RejectSourceStep(promiseCapability, ThrowCompletion.ValueOf(thrown, Realm));
             value = Undefined;
             return false;
         }
