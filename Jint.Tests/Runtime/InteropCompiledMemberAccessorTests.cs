@@ -1194,6 +1194,33 @@ public class InteropCompiledMemberAccessorTests
         Jint.Runtime.Interop.Reflection.CompiledMemberAccessor.GetJsValueSetter(readOnly).Should().BeNull();
     }
 
+    public ref struct Window
+    {
+    }
+
+    public sealed class WindowHost
+    {
+        public static Window Shared => default;
+        public Window Current { get => default; set { } }
+        public Window Read() => default;
+    }
+
+    [TestCase("host.Read()")]
+    [TestCase("host.Current")]
+    [TestCase("host.Current = null")]
+    [TestCase("WindowHost.Shared")]
+    [TestCase("buffer.WrittenSpan")]
+    public void CompiledLanesDeclineMembersOfARefStructType(string script)
+    {
+        // a ref struct cannot be boxed, so a property of that type fails as a method that returns one does
+        var engine = new Engine(options => options.Interop.AllowWrite = true);
+        engine.SetValue("host", new WindowHost());
+        engine.SetValue("WindowHost", typeof(WindowHost));
+        engine.SetValue("buffer", new System.Buffers.ArrayBufferWriter<byte>());
+
+        Caught.Exception(() => engine.Evaluate(script)).Should().BeOfType<NotSupportedException>();
+    }
+
 #endif
 
     #endregion
