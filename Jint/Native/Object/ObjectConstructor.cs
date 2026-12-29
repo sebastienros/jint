@@ -108,7 +108,7 @@ public sealed partial class ObjectConstructor : Constructor
         var adder = CreateDataPropertyOnObject.Instance;
         var iterator = iterable.GetIterator(_realm);
 
-        IteratorProtocol.AddEntriesFromIterable(obj, iterator, adder);
+        IteratorProtocol.AddEntriesFromIterable(_realm, obj, iterator, adder);
 
         return obj;
     }

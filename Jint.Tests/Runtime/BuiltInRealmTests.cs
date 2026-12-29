@@ -134,6 +134,13 @@ public class BuiltInRealmTests
     [TestCase("thrownBy(() => g.Set())", "g.TypeError")]
     [TestCase("thrownBy(() => Reflect.construct(g.Set, [[1]], Object.assign(function () { }, { prototype: {} })))", "g.TypeError")]
 
+    // the entries of a Map, a WeakMap and Object.fromEntries: one that is no object, and a set that is no function
+    [TestCase("thrownBy(() => new g.Map([1]))", "g.TypeError")]
+    [TestCase("thrownBy(() => new g.WeakMap([1]))", "g.TypeError")]
+    [TestCase("thrownBy(() => g.Object.fromEntries([1]))", "g.TypeError")]
+    [TestCase("thrownBy(() => Reflect.construct(g.Map, [[[1, 2]]], Object.assign(function () { }, { prototype: {} })))", "g.TypeError")]
+    [TestCase("thrownBy(() => Reflect.construct(g.WeakMap, [[[{}, 2]]], Object.assign(function () { }, { prototype: {} })))", "g.TypeError")]
+
     // a new Set, for an argument that is a Set and for one that only looks like one
     [TestCase("proto(g.Set.prototype.union.call(new Set([1]), new Set([2])))", "g.Set.prototype")]
     [TestCase("proto(g.Set.prototype.intersection.call(new Set([1]), new Set([1])))", "g.Set.prototype")]
