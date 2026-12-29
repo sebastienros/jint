@@ -1,5 +1,6 @@
 using Jint.Native.Promise;
 using Jint.Runtime;
+using Jint.Runtime.Interop;
 
 namespace Jint.Native.Iterator;
 
@@ -87,17 +88,47 @@ internal abstract partial class IteratorInstance
     }
 
     /// <summary>
+    /// <see cref="CallNextMethod"/> for a built-in that awaits the answer. A host exception, such as one of a CLR
+    /// collection's <c>MoveNext</c>, becomes an error of the script when the engine's interop exception handler converts it,
+    /// so the built-in rejects its promise as for any other throw completion. In a promise reaction the conversion would
+    /// reach no one otherwise. A host exception that the handler leaves to the host propagates as it is.
+    /// </summary>
+    internal JsValue CallNextMethodForAwait()
+    {
+        JsValue error;
+        try
+        {
+            return CallNextMethod();
+        }
+        catch (Exception e) when (!ThrowCompletion.Is(e) && HostException.MayReachScript(_engine, e))
+        {
+            try
+            {
+                HostException.EndCall(_engine, e);
+                return Undefined;
+            }
+            catch (JavaScriptException converted)
+            {
+                error = converted.Error;
+            }
+        }
+
+        // Not from inside the handler, which would keep the frames below it on the stack.
+        throw new JavaScriptException(error);
+    }
+
+    /// <summary>
     /// The reaction to the Await of <see cref="AsyncIteratorClose"/>: releases the native state now that the answer has
     /// settled, then takes steps 5 to 8.
     /// </summary>
-    private sealed class AsyncCloseContinuation : IPromiseContinuation
+    private sealed class AsyncCloseContinuation : StepsContinuation
     {
         private readonly IteratorInstance _record;
         private readonly JsValue _value;
         private readonly PromiseCapability _capability;
         private readonly Realm _realm;
 
-        public AsyncCloseContinuation(IteratorInstance record, JsValue value, PromiseCapability capability, Realm realm)
+        public AsyncCloseContinuation(IteratorInstance record, JsValue value, PromiseCapability capability, Realm realm) : base(capability)
         {
             _record = record;
             _value = value;
@@ -105,7 +136,7 @@ internal abstract partial class IteratorInstance
             _realm = realm;
         }
 
-        public void Invoke(Engine engine, JsValue value, ReactionType type)
+        protected override void Run(Engine engine, JsValue value, ReactionType type)
         {
             // Told a throw completion whatever leaves, which discards what a host's Dispose throws.
             _record.CloseNativeStateAfterReturn(CompletionType.Throw);
@@ -120,7 +151,5 @@ internal abstract partial class IteratorInstance
                 _capability.Reject(error);
             }
         }
-
-        public void AddWaiting(List<JsPromise> waiting) => _capability.AddWaiting(waiting);
     }
 }
