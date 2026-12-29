@@ -594,6 +594,8 @@ public class ChildFrameTests
             .Map("/older", _ => LoopbackResponse.Html("<!doctype html><title>older</title>").HeldBy(older, headers: true)));
 
         await loopback.Page.NavigateAsync(loopback.Url("/"), new NavigationOptions { Timeout = TestBudgets.WedgeCeiling });
+        // The page has loaded without the first answer, which is of no use to it any more.
+        (await loopback.Page.WaitForNetworkIdleAsync(TestBudgets.WedgeCeiling)).Should().BeTrue();
         (await loopback.Page.WaitForIdleAsync(TestBudgets.WedgeCeiling)).Should().BeTrue();
 
         loopback.Server.Received.Should().Contain(request => request.Path == "/release");

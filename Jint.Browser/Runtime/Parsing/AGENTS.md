@@ -80,9 +80,15 @@ and navigation are in [Runtime](../AGENTS.md).
 - Scripts of the same origin run in the child's `RealmScope`, with its own global and constructors (`FrameWindows`). A
   replaced document keeps the realm it was made in. A `sandbox` attribute stops the frame's scripts, whatever it allows.
 - The first load of a child ends before the window's `load`.
-- **The frames of one parser step load one after the other. While one parses, those after it wait** (`ParseFrame`), so no
-  task runs before the first has its body. They load as soon as that one waits for a script or a style sheet
-  (`LoadWaitingFrames`), before the pump takes a task, or when a script looks for one.
+- **A frame loads in two steps.** `StartFrame` gives it `about:blank` and sends the request, for all frames of a parser step
+  together. `CommitFrame` shows the document and runs its scripts, in the order of arrival. **It never runs in the middle of
+  a script, except for the frames that this script inserted**: the pump calls it before it takes a task.
+- The parser waits at the end of its step until its frames have loaded, and so does a script that inserts one. A browser
+  waits for neither ([divergences](../../Dom/divergences.md)).
+- Each document is shown in a turn of its own. When a limit stops the turn that waits, a task shows the documents that are on
+  their way (`PostArrivedFrames`), so no frame is lost and none is asked for twice.
+- **Between two steps of a parser, start the frames that a stopped turn left, but do not wait for them**
+  (`StartLeftFrames`): a task would find the document without its body.
 
 ## `document.open` and `document.write`
 

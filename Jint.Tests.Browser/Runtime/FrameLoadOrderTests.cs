@@ -5,8 +5,8 @@ namespace Jint.Tests.Browser.Runtime;
 /// <summary>
 /// Frames that one step of the parser inserts together. HTML creates the document of a frame with the frame
 /// (<a href="https://html.spec.whatwg.org/multipage/document-sequences.html#create-a-new-child-navigable">create a new child
-/// navigable</a>), so no task runs between the two. Here the frames load one after the other, and each waits until the one
-/// before it has parsed.
+/// navigable</a>), so a task and a script of another frame find it with an empty <c>about:blank</c>. The frames load side by
+/// side, and each is shown when its document has arrived.
 /// </summary>
 public sealed class FrameLoadOrderTests
 {
@@ -45,7 +45,7 @@ public sealed class FrameLoadOrderTests
             <iframe id=c srcdoc="<script>parent.heard.push('c')</script>"></iframe>
             """)).Should().Be("a,b,c,load a,load b,load c");
 
-    // Its document is not the one of a browser, which shows about:blank here until the frame has loaded.
+    // It shows about:blank until its own document has its turn.
     [TestCase("parent.document.getElementById('b').contentDocument.body")]
     [TestCase("parent.document.getElementById('b').contentWindow.document.body")]
     [TestCase("parent.frames[1].document.body")]

@@ -57,7 +57,7 @@ internal sealed partial class ParserDriver : IDisposable
         _timeout = runtime.Options.SubresourceTimeout;
         _cancellationToken = cancellationToken;
         _resourceTasks = runtime.Engine.Tasks;
-        _pump = new ParserPump(runtime.Engine, runtime.Options.PumpIdle, LoadWaitingFrames, OnPumpError, cancellationToken);
+        _pump = new ParserPump(runtime.Engine, runtime.Options.PumpIdle, LoadFramesDuringWait, OnPumpError, cancellationToken);
     }
 
     /// <summary>Parses <paramref name="markup"/> as <paramref name="url"/> and runs the document's scripts.</summary>
@@ -584,29 +584,32 @@ internal sealed partial class ParserDriver : IDisposable
         Action<string>? onFailure = null,
         FetchSource? fetchSource = null)
     {
-        void Failed(string message)
-        {
-            if (onFailure is null) FailSubresource(source, url, message);
-            else onFailure(message);
-        }
+        var fetch = StartFetch(url, source, what, kind,
+            renderBlocking: _tokenizing && mayPump && (what == "stylesheet" || source.LocalName == "script"), fetchSource);
+        return EndFetch(fetch, onFailure ?? (message => FailSubresource(source, url, message)), mayPump);
+    }
+
+    /// <summary>A subresource that was asked for, until <see cref="EndFetch"/> takes what came.</summary>
+    /// <param name="Url">The URL as the page gave it.</param>
+    /// <param name="What">What an error calls the resource.</param>
+    private sealed record ResourceFetch(string Url, string What) : IDisposable
+    {
+        /// <summary>The answer of the network, or <see langword="null"/> for a <c>data:</c> URL and for one that nobody loads.</summary>
+        internal Task<FetchedSubresource>? Response { get; init; }
+        internal UrlRecord? DataUrl { get; init; }
+        internal CancellationTokenSource? Timeout { get; init; }
+        internal Jint.WebApi.Fetch.FetchResourceTiming? Timing { get; init; }
+        internal Realm? TimingRealm { get; init; }
+
+        public void Dispose() => Timeout?.Dispose();
+    }
+
+    private ResourceFetch StartFetch(string url, Element source, string what, PageRequestKind kind, bool renderBlocking = false,
+        FetchSource? fetchSource = null)
+    {
         var target = UrlParser.Parse(url);
-
-        if (target is null)
-        {
-            Failed("'" + url + "' is not a URL a page can load.");
-            return null;
-        }
-
-        if (DataUrl.Is(target))
-        {
-            return FetchDataUrl(target, url, what, Failed);
-        }
-
-        if (!PageUrl.IsNetworkScheme(target))
-        {
-            Failed("'" + url + "' is not a URL a page can load.");
-            return null;
-        }
+        if (target is null || !DataUrl.Is(target) && !PageUrl.IsNetworkScheme(target)) return new ResourceFetch(url, what);
+        if (DataUrl.Is(target)) return new ResourceFetch(url, what) { DataUrl = target };
 
         // The same record twice, deliberately: as the referrer it is the URL a `Referer` header carries, and
         // as the origin it is kept for its origin alone — the transport compares `SerializeOrigin()` and
@@ -620,7 +623,7 @@ internal sealed partial class ParserDriver : IDisposable
             target.Serialize(excludeFragment: true),
             what == "imported stylesheet" ? "css" : source.LocalName,
             position.Origin?.SerializeOrigin(), JsRequest.CredentialsSameOrigin,
-            renderBlocking: _tokenizing && mayPump && (what == "stylesheet" || source.LocalName == "script"),
+            renderBlocking,
             queue: false);
         var request = new SubresourceRequest(
             target,
@@ -632,10 +635,29 @@ internal sealed partial class ParserDriver : IDisposable
             _runtime.Emulation.EffectiveUserAgent,
             kind,
             timing);
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_cancellationToken);
+        var timeout = CancellationTokenSource.CreateLinkedTokenSource(_cancellationToken);
         timeout.CancelAfter(_timeout);
+        return new ResourceFetch(url, what)
+        {
+            Response = SubresourceFetch.LoadAsync(_network, _client, request, _requests, timeout.Token),
+            Timeout = timeout,
+            Timing = timing,
+            TimingRealm = timingRealm,
+        };
+    }
 
-        var fetch = SubresourceFetch.LoadAsync(_network, _client, request, _requests, timeout.Token);
+    /// <summary>
+    /// Waits for the answer and takes it. <paramref name="failed"/> hears why nothing came, unless the document is being left.
+    /// </summary>
+    private FetchedBody? EndFetch(ResourceFetch fetch, Action<string> failed, bool mayPump = false)
+    {
+        var (url, what) = fetch;
+        if (fetch.DataUrl is { } data) return FetchDataUrl(data, url, what, failed);
+        if (fetch.Response is not { } response)
+        {
+            failed("'" + url + "' is not a URL a page can load.");
+            return null;
+        }
 
         try
         {
@@ -645,9 +667,9 @@ internal sealed partial class ParserDriver : IDisposable
                 // The outer native parse owns a CPU turn, while the resource wait owns the
                 // subresource timeout. Nested callback tasks retain their own actual turn bounds.
                 _runtime.Engine.Constraints.Check();
-                using (_runtime.Budget.BeginTurn()) fetched = _pump.PumpUntil(fetch);
+                using (_runtime.Budget.BeginTurn()) fetched = _pump.PumpUntil(response);
             }
-            else fetched = fetch.GetAwaiter().GetResult();
+            else fetched = response.GetAwaiter().GetResult();
             return new FetchedBody(
                 fetched.Bytes,
                 ResponseUrl(fetched.Url, fetched.Fragment),
@@ -660,20 +682,21 @@ internal sealed partial class ParserDriver : IDisposable
         }
         catch (OperationCanceledException)
         {
-            Failed("The " + what + " '" + url + "' did not answer within "
+            failed("The " + what + " '" + url + "' did not answer within "
                 + _timeout.TotalSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture) + " seconds.");
             return null;
         }
         catch (Exception exception)
         {
-            Failed("The " + what + " '" + url + "' could not be loaded: " + exception.Message);
+            failed("The " + what + " '" + url + "' could not be loaded: " + exception.Message);
             return null;
         }
         finally
         {
-            if (timing?.Result is { } info && !_cancellationToken.IsCancellationRequested)
+            fetch.Dispose();
+            if (fetch.Timing?.Result is { } info && !_cancellationToken.IsCancellationRequested)
             {
-                Jint.WebApi.Performance.ResourceTiming.Add(_runtime.Engine, timingRealm, info);
+                Jint.WebApi.Performance.ResourceTiming.Add(_runtime.Engine, fetch.TimingRealm!, info);
             }
         }
     }
@@ -1075,7 +1098,7 @@ internal sealed partial class ParserDriver : IDisposable
     /// </para>
     /// <para>
     /// <b>Only a frame that has a document fires.</b> One whose fetch failed has the unreadable document
-    /// <see cref="LoadFrame"/> gives it, and one with no <c>src</c>, or with one that no frame loads, has
+    /// <see cref="CommitFrame"/> gives it, and one with no <c>src</c>, or with one that no frame loads, has
     /// <c>about:blank</c>; one over <see cref="BrowserOptions.MaxFrameDocuments"/> has none and hears nothing,
     /// because nothing was attempted.
     /// </para>
@@ -1104,7 +1127,7 @@ internal sealed partial class ParserDriver : IDisposable
         if (!ShadowTree.IsConnected(frame, _cancellationToken) || DomBrowsingContext.OfFrame(frame)?.Active is not { } document ||
             DomDocumentState.Of(document).IsInitialAboutBlank) return;
         var dom = FrameWindows.DocumentRealm(_runtime, document);
-        // An inserted module can end while the parser waits. LoadFrame asks again after the parse.
+        // An inserted module can end while the parser waits. CommitFrame asks again after the parse.
         if (dom.LoadCompleted || ModulesFor(document)?.PendingScripts > 0 || _nativeParses.ContainsKey(document)) return;
         var container = DomBrowsingContext.Of(document)?.Parent?.FrameElement;
         if (CanRunFrame(document))

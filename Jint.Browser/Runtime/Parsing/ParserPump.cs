@@ -18,16 +18,26 @@ internal sealed class ParserPump
     private readonly Engine.TaskOperations _tasks;
     private readonly TimeSpan _idle;
     private readonly CancellationToken _cancellationToken;
-    private readonly Action _beforeWait;
+    private readonly Action _beforeTask;
     private readonly Action<Exception> _onPumpError;
 
-    internal ParserPump(Engine engine, TimeSpan idle, Action beforeWait, Action<Exception> onPumpError, CancellationToken cancellationToken)
+    /// <summary>Whether a wait is on the stack.</summary>
+    internal bool IsWaiting { get; private set; }
+
+    /// <param name="engine">The engine of the page.</param>
+    /// <param name="idle">The longest time to wait without a look at the page.</param>
+    /// <param name="beforeTask">
+    /// What each wait does before it takes a task. It is no task itself, so a wait in it can run tasks.
+    /// </param>
+    /// <param name="onPumpError">Who hears of a failure of a task or of <paramref name="beforeTask"/>.</param>
+    /// <param name="cancellationToken">The token of the document.</param>
+    internal ParserPump(Engine engine, TimeSpan idle, Action beforeTask, Action<Exception> onPumpError, CancellationToken cancellationToken)
     {
         _engine = engine;
         _tasks = engine.Tasks;
         _idle = idle <= TimeSpan.Zero ? TimeSpan.FromMilliseconds(5) : idle;
         _cancellationToken = cancellationToken;
-        _beforeWait = beforeWait;
+        _beforeTask = beforeTask;
         _onPumpError = onPumpError;
     }
 
@@ -70,16 +80,20 @@ internal sealed class ParserPump
             return true;
         }
 
-        // Before the first task is taken: one that has started would wait for what this loads.
+        var outer = IsWaiting;
+        IsWaiting = true;
         try
         {
-            _beforeWait();
+            return PumpUntilCompleted(completed, deadline);
         }
-        catch (Exception exception)
+        finally
         {
-            _onPumpError(exception);
+            IsWaiting = outer;
         }
+    }
 
+    private bool PumpUntilCompleted(Func<bool> completed, TimeSpan deadline)
+    {
         var started = Stopwatch.GetTimestamp();
 
         while (!completed())
@@ -87,6 +101,20 @@ internal sealed class ParserPump
             if (Stopwatch.GetElapsedTime(started) > deadline)
             {
                 return false;
+            }
+
+            try
+            {
+                _beforeTask();
+            }
+            catch (Exception exception)
+            {
+                _onPumpError(exception);
+            }
+
+            if (completed())
+            {
+                return true;
             }
 
             Drain();

@@ -26,7 +26,6 @@ internal static class FrameWindows
     /// </summary>
     internal static JsValue For(PageRuntime runtime, Element frame)
     {
-        if (DomBrowsingContext.OfFrame(frame) is null) runtime.Parser?.LoadWaitingFrames();
         if (DomBrowsingContext.OfFrame(frame)?.Active is not { } document
             || frame.OwnerDocument is not { } owner
             || !DomDocumentState.Of(owner).Origin.IsSameOrigin(DomDocumentState.Of(document).Origin))
@@ -66,10 +65,7 @@ internal static class FrameWindows
     /// one lookup for the names of a window and for the target of a link, a form and <c>open()</c>.
     /// </summary>
     internal static Element? Find(PageRuntime runtime, DomRealm realm, Document document, string name)
-    {
-        runtime.Parser?.LoadWaitingFrames(document, name);
-        return PageRuntime.IsFullyActive(runtime.Engine, document) ? DomBrowsingContext.FindFrame(realm, document, name) : null;
-    }
+        => PageRuntime.IsFullyActive(runtime.Engine, document) ? DomBrowsingContext.FindFrame(realm, document, name) : null;
 
     /// <summary>The document's child browsing contexts, in native tree order.</summary>
     internal static int Count(PageRuntime runtime, Document? document)
@@ -84,7 +80,6 @@ internal static class FrameWindows
     // navigable has none, although the frames in it are still there.
     private static IEnumerable<Element> Frames(PageRuntime runtime, Document document)
     {
-        runtime.Parser?.LoadWaitingFrames();
         if (!PageRuntime.IsFullyActive(runtime.Engine, document)) yield break;
         foreach (var element in NodeTraversal.DescendantElements(document, CancellationToken.None))
         {

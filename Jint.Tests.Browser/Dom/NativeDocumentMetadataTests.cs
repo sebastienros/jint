@@ -160,6 +160,8 @@ public sealed class NativeDocumentMetadataTests
         try
         {
             await fixture.Page.NavigateAsync(fixture.Url("/")).WaitAsync(Jint.Tests.TestBudgets.WedgeCeiling);
+            // The page does not wait for the document of a frame that is gone, but the server has to have counted its request.
+            (await fixture.Page.WaitForNetworkIdleAsync(Jint.Tests.TestBudgets.WedgeCeiling)).Should().BeTrue();
             fixture.Page.Errors.Should().BeEmpty("the frame fetch pump must run the scheduled callback without a script or load failure");
             await fixture.Page.RunOnLoopAsync(engine =>
             {
