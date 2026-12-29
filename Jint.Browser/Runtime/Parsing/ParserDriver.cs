@@ -1496,7 +1496,8 @@ internal sealed partial class ParserDriver : IDisposable
 
         if (prepared.Source is { } source)
         {
-            var resolved = PageUrl.Resolve(source, prepared.BaseUrl);
+            // An empty one is an error, and not the URL of the document.
+            var resolved = source.Length == 0 ? null : PageUrl.Resolve(source, prepared.BaseUrl);
 
             if (resolved is null)
             {

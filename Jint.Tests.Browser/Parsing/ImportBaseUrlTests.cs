@@ -336,6 +336,16 @@ public sealed class ImportBaseUrlTests
         (await ResultAsync(fixture, "window")).Should().Be("/js/");
     }
 
+    /// <summary>A <c>src</c> that is empty is an error, and the text does not run in its place.</summary>
+    [Test]
+    public async Task AModuleScriptWithAnEmptySrcFails()
+    {
+        await using var fixture = await LoadedAsync(
+            "<script type=module src='' onerror=\"window.result = 'error'\">window.result = 'ran';</script>");
+
+        (await ResultAsync(fixture, "window")).Should().Be("error");
+    }
+
     /// <summary>A module runs after the parse, but what it runs is what it was when it was prepared.</summary>
     [TestCase("<script type=module id=m>" + Kept + "</script><script>document.getElementById('m').textContent = 'window.result = 1';</script>")]
     [TestCase("<script type=module id=m>" + Kept + "</script><script>document.getElementById('m').textContent = '';</script>")]

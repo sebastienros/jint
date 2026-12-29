@@ -1361,7 +1361,7 @@ internal sealed partial class ParserDriver
     /// </summary>
     private PreparedModule PrepareModule(PageModuleScriptLoader loader, Element script)
     {
-        var source = Attribute(script, "src") is { Length: > 0 } src ? src : null;
+        var source = Attribute(script, "src");
         return _resourceSources.GetValue(script, static _ => new ResourceSource()).Module =
             new PreparedModule(loader.BaseUrl, source, source is null ? ScriptTextOf(script) : null);
     }
