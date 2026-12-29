@@ -73,7 +73,7 @@ public sealed class Frame
 
         foreach (var element in NodeTraversal.DescendantElements(document, runtime.Engine.Constraints.Check, runtime.Dom.CancellationToken))
         {
-            if (element is not { NamespaceUri: Namespaces.Html, LocalName: "iframe" or "frame" }) continue;
+            if (!DomFrameMembers.IsFrame(element)) continue;
             var work = new DomReadWork(runtime.Dom.NativeReadCheckpoint, runtime.Dom.CancellationToken);
             var source = work.Attribute(element, "src");
             var name = work.Attribute(element, "name");

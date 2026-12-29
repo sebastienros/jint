@@ -52,6 +52,7 @@ internal static class DomManualInterfaces
     /// <c>src</c> and <c>longDesc</c> are <c>USVString</c>s whose content attribute contains a URL, so both
     /// answer the absolute URL the attribute resolves to; the two margins are
     /// <c>[LegacyNullToEmptyString]</c>, exactly as <c>HTMLIFrameElement</c>'s pair already is.
+    /// <c>contentDocument</c> and <c>contentWindow</c>, which stand before the margins, are in <see cref="FrameShape"/>.
     /// </summary>
     private static readonly ReflectedAttribute[] _frameMembers =
     [
@@ -102,7 +103,7 @@ internal static class DomManualInterfaces
 
     /// <summary>https://html.spec.whatwg.org/multipage/obsolete.html#htmlframeelement.</summary>
     internal static readonly DomInterfaceDefinition HTMLFrameElement =
-        ElementInterface("HTMLFrameElement", _frameMembers);
+        ElementInterface("HTMLFrameElement", FrameShape);
 
     /// <summary>https://html.spec.whatwg.org/multipage/obsolete.html#htmlframesetelement.</summary>
     internal static readonly DomInterfaceDefinition HTMLFrameSetElement =
@@ -209,10 +210,13 @@ internal static class DomManualInterfaces
     /// Declares an HTML element interface over a native Element and its reflected members.
     /// </summary>
     private static DomInterfaceDefinition ElementInterface(string name, ReflectedAttribute[] members)
+        => ElementInterface(name, () => Shape(name, members));
+
+    private static DomInterfaceDefinition ElementInterface(string name, Func<JsObjectShape> shape)
         => new(
             name,
             typeof(Element),
-            () => Shape(name, members),
+            shape,
             DomInterfaces.HTMLElement,
             rootsAtEventTarget: true,
             hasInterfaceObject: true,
@@ -225,11 +229,43 @@ internal static class DomManualInterfaces
             .PerRealmSlot("constructor", enumerable: false)
             .ToStringTag(name);
 
+        AddReflected(builder, members);
+        return builder.Build();
+    }
+
+    private static void AddReflected(JsObjectShape.Builder builder, ReadOnlySpan<ReflectedAttribute> members)
+    {
         foreach (var member in members)
         {
             builder.Accessor(MemberNameOf(member), Reflected(member), ReflectedSetter(member));
         }
+    }
 
+    /// <summary>
+    /// The reflected members of <c>HTMLFrameElement</c>, and the document and the window that it shares with
+    /// <c>HTMLIFrameElement</c>.
+    /// </summary>
+    private static JsObjectShape FrameShape()
+    {
+        const string ContentDocument = "HTMLFrameElement.contentDocument", ContentWindow = "HTMLFrameElement.contentWindow";
+
+        var builder = JsObjectShape.CreateBuiltInBuilder()
+            .PerRealmSlot("constructor", enumerable: false)
+            .ToStringTag("HTMLFrameElement");
+
+        AddReflected(builder, _frameMembers.AsSpan(0, 6));
+        builder
+            .Accessor("contentDocument", DomFailures.Guard(ContentDocument, static (thisObject, _) =>
+            {
+                var self = DomBindings.Bind<Element>(thisObject, ContentDocument);
+                return DomFrameMembers.ContentDocument(self.Realm, self.Target);
+            }))
+            .Accessor("contentWindow", DomFailures.Guard(ContentWindow, static (thisObject, _) =>
+            {
+                var self = DomBindings.Bind<Element>(thisObject, ContentWindow);
+                return DomFrameMembers.ContentWindow(self.Realm, self.Target);
+            }));
+        AddReflected(builder, _frameMembers.AsSpan(6));
         return builder.Build();
     }
 

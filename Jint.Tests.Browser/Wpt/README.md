@@ -31,7 +31,7 @@ vendored here yet. Its plugin is [`tools/wpt-scoreboard/`](../../tools/wpt-score
 | `dom/lists/` | 5 | 0 | 189 | 1 |
 | `dom/traversal/` | 13 | 0 | 52 | 0 |
 | `dom/ranges/` | 17 | 0 | 84 | 0 |
-| `html/browsers/the-window-object/named-access-on-the-window-object/` | 14 | 0 | 44 | 4 |
+| `html/browsers/the-window-object/named-access-on-the-window-object/` | 14 | 0 | 44 | 0 |
 | `html/dom/` | 15 | 0 | 56,745 | 2 |
 | `html/dom/documents/dom-tree-accessors/` | 14 | 0 | 87 | 3 |
 | `html/infrastructure/common-dom-interfaces/collections/` | 1 | 0 | 41 | 0 |
@@ -362,12 +362,10 @@ global up to `Object.prototype` whether it takes another prototype, and none doe
 There is none here, so the object below `Window.prototype` answers the frame at an index, which a read through the window
 cannot tell. It is in the *Names of the window* row of [`Dom/divergences.md`](../../Jint.Browser/Dom/divergences.md).
 
-`html/browsers/the-window-object/named-access-on-the-window-object/` asks which element a name of
-the window gives. In two of its tests a script inside a frame sets `window.name`, which is ignored there. Two more expect
-that object to answer an element whose name the window or `Window.prototype` has too, where
-[Web IDL](https://webidl.spec.whatwg.org/#dfn-named-property-visibility) hides it. The engines do the opposite of that
-text: Chrome 162, Firefox 164 and Safari 259 preview pass both tests on wpt.fyi. Only a read of `Window.prototype.x`, or of
-the object below it, can tell the difference.
+`html/browsers/the-window-object/named-access-on-the-window-object/` asks which element a name of the window gives, and all
+of it passes. Two tests of `prototype.html` want the object below `Window.prototype` to answer an element whose name the
+window or `Window.prototype` has too. [Web IDL](https://webidl.spec.whatwg.org/#dfn-named-property-visibility) hides it there,
+and Chrome, Firefox and Safari answer it. This browser does what they do.
 
 ## What the DOM corpus says about this browser
 

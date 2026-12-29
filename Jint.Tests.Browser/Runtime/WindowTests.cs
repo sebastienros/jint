@@ -458,7 +458,9 @@ public sealed class WindowTests
     /// https://webidl.spec.whatwg.org/#dfn-named-property-visibility — a name an object further up the
     /// window's prototype chain owns is not a named property at all: <c>EventTarget.prototype</c> and
     /// <c>Object.prototype</c> sit <i>below</i> the named-properties object, and an element named after one of
-    /// their members does not shadow it (#4619).
+    /// their members does not shadow it (#4619). A property of the window or of <c>Window.prototype</c>, which stand above that
+    /// object, hides the element from a read through the window only. The text would hide it from the object too, but no
+    /// browser does.
     /// </summary>
     [Test]
     public async Task ANameTheChainAboveOwnsIsNotANamedProperty()
@@ -480,11 +482,9 @@ public sealed class WindowTests
               seen.push(Object.hasOwn(named, 'hasOwnProperty'));
               seen.push(Object.hasOwn(named, 'addEventListener'));
 
-              // The window's own property hides an element of its name from the named object too, which is
-              // the algorithm run with the global object.
               seen.push(declared === 1);
               seen.push(Object.hasOwn(named, 'declared'));
-              seen.push(Reflect.get(named, 'declared'));
+              seen.push(Reflect.get(named, 'declared') === document.getElementById('declared'));
 
               // An ordinary element name still resolves.
               seen.push(plain.id === 'plain');
@@ -499,6 +499,6 @@ public sealed class WindowTests
               return seen.join(',');
             })()
             """))
-            .Should().Be("true,true,false,false,true,false,,true,true,true,inherited,true");
+            .Should().Be("true,true,false,false,true,true,true,true,true,true,inherited,true");
     }
 }
