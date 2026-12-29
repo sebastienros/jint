@@ -254,6 +254,11 @@ internal sealed class TypeDescriptor
     public static bool IsValueTuple(Type type)
         => type.IsGenericType && type.FullName?.StartsWith("System.ValueTuple`", StringComparison.Ordinal) == true;
 
+#if !NETFRAMEWORK && !NETSTANDARD2_0
+    // An object of script is an ExpandoObject for the converter. Nothing else keeps what its interface declares, and without
+    // that a trimmed program sees no dictionary in it and makes no host object of it.
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicMethods | DynamicallyAccessedMemberTypes.PublicProperties, typeof(IDictionary<string, object>))]
+#endif
     private static void Analyze(
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods | DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.Interfaces)]
         Type type,

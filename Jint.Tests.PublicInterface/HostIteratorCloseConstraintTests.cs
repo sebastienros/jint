@@ -417,6 +417,7 @@ public class HostIteratorCloseConstraintTests
     /// after it is judged by what does leave.
     /// </summary>
     [TestCase("throw new Error('body')", "deep(1000)", typeof(MemoryLimitExceededException))]
+    [TestCase("stopFirst()", "deep(1000)", typeof(MemoryLimitExceededException))]
     [TestCase("deep(1000)", "stop()", typeof(RecursionDepthOverflowException))]
     public void AReplacedExceptionInReturnDoesNotDecideWhatDisposeMayRaise(string leaving, string replaced, Type expected)
     {
