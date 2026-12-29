@@ -22,7 +22,8 @@ public sealed partial class Page
     /// </summary>
     private readonly SemaphoreSlim _navigationGate = new(1, 1);
 
-    private readonly List<TaskCompletionSource<bool>> _navigationWaiters = [];
+    private readonly List<NavigationWaiter> _navigationWaiters = [];
+    private long _lastWaiter;
     private readonly System.Threading.Lock _waitersGate = new();
 
     /// <summary>
@@ -205,10 +206,11 @@ public sealed partial class Page
     {
         ObjectDisposedException.ThrowIf(_closed, this);
 
-        var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        NavigationWaiter completion;
 
         lock (_waitersGate)
         {
+            completion = new NavigationWaiter(++_lastWaiter);
             _navigationWaiters.Add(completion);
         }
 
@@ -249,6 +251,14 @@ public sealed partial class Page
         CancellationToken navigationCancellation = default)
     {
         engine ??= _loop.CurrentEngine;
+
+        // https://html.spec.whatwg.org/multipage/browsing-the-web.html#navigate returns while the document's unload counter is
+        // above zero.
+        if (!reload && engine is not null && PageRuntime.Find(engine) is { IsUnloading: true } && FragmentTarget(engine, url) is not null)
+        {
+            return;
+        }
+
         var resolved = PageUrl.Resolve(url, _url);
 
         // https://html.spec.whatwg.org/multipage/browsing-the-web.html#navigate, historyHandling "auto": the URL the document
@@ -334,19 +344,7 @@ public sealed partial class Page
     /// </remarks>
     private bool TryFragmentNavigation(Engine engine, string url, bool replace)
     {
-        if (_closed || !ReferenceEquals(engine, _loop.CurrentEngine))
-        {
-            return false;
-        }
-
-        var target = PageUrl.Parse(url, _url);
-        if (target?.Fragment is null)
-        {
-            return false;
-        }
-
-        var href = target.Serialize();
-        if (!PageUrl.IsSameDocument(_url, href))
+        if (FragmentTarget(engine, url) is not { } href)
         {
             return false;
         }
@@ -354,12 +352,20 @@ public sealed partial class Page
         if (PageRuntime.Find(engine) is { } runtime)
         {
             var previous = _url;
-            CommitFragment(runtime, href, replace ? HistoryMode.Replace : HistoryMode.Push);
+            CommitFragment(runtime, href, replace ? HistoryMode.Replace : HistoryMode.Push, signal: false);
             FireFragmentEvents(runtime, previous, href);
         }
 
         return true;
     }
+
+    /// <summary>The URL <paramref name="url"/> resolves to when going there only moves the displayed document to a fragment.</summary>
+    private string? FragmentTarget(Engine engine, string url)
+        => !_closed && ReferenceEquals(engine, _loop.CurrentEngine)
+            && PageUrl.Parse(url, _url) is { Fragment: not null } target
+            && target.Serialize() is var href && PageUrl.IsSameDocument(_url, href)
+                ? href
+                : null;
 
     /// <summary>The same, for a form submission that ends in a <c>POST</c>.</summary>
     internal void RequestFormPost(string url, byte[] body, string contentType, JsValue? source = null,
@@ -451,17 +457,24 @@ public sealed partial class Page
     /// Moves the page's URL without touching the document — what <c>pushState</c> and <c>replaceState</c>
     /// do once the history entry is in place. On the loop.
     /// </summary>
-    internal void CommitSameDocumentUrl(PageRuntime runtime, string url)
+    /// <param name="runtime">The document.</param>
+    /// <param name="url">Its new URL.</param>
+    /// <param name="signal">
+    /// Whether <see cref="WaitForNavigationAsync"/> ends here. When it does not, <see cref="FireFragmentEvents"/> has to follow. The
+    /// observer hears of the commit in any case: a protocol client gets <c>Page.navigatedWithinDocument</c> before the page's
+    /// listeners run, as from Chromium.
+    /// </param>
+    internal void CommitSameDocumentUrl(PageRuntime runtime, string url, bool signal = true)
     {
         _url = url;
         runtime.DocumentUrl = url;
-        SignalNavigation();
+        if (signal) SignalNavigation();
         _observer?.SameDocumentNavigated(url, _loaderId);
     }
 
     /// <summary>https://html.spec.whatwg.org/multipage/nav-history-apis.html#commit-a-navigate-event</summary>
     internal void CommitNavigationApi(PageRuntime runtime, string url, string type, HistoryEntry? traversal,
-        SerializationRecord? classicState, SerializationRecord? navigationState)
+        SerializationRecord? classicState, SerializationRecord? navigationState, bool signal = true)
     {
         switch (type)
         {
@@ -481,19 +494,19 @@ public sealed partial class Page
                 break;
         }
         if (type != "traverse" && navigationState is not null) _history.Current!.NavigationState = navigationState;
-        CommitSameDocumentUrl(runtime, url);
+        CommitSameDocumentUrl(runtime, url, signal);
         if (runtime.Document is { } document) Dom.DomDocumentState.SelectNavigationTarget(runtime.Dom, document);
     }
 
-    internal static void FireNavigationApiEvents(PageRuntime runtime, string oldUrl, string newUrl, string type,
-        bool classicHistory, bool intercepted, SerializationRecord? traversalState)
+    internal void FireNavigationApiEvents(PageRuntime runtime, string oldUrl, string newUrl, string type,
+        bool fragment, SerializationRecord? traversalState)
     {
         if (type == "traverse")
         {
             FirePopState(runtime.Engine, traversalState);
             FireHashChange(runtime, oldUrl, newUrl);
         }
-        else if (!classicHistory && !intercepted)
+        else if (fragment)
         {
             FireFragmentEvents(runtime, oldUrl, newUrl);
         }
@@ -503,10 +516,35 @@ public sealed partial class Page
     /// https://html.spec.whatwg.org/multipage/browsing-the-web.html#update-document-for-history-step-application for a move to
     /// a fragment: <c>popstate</c> at once, with the state of the new entry, which has none, and a task for <c>hashchange</c>.
     /// </summary>
-    private static void FireFragmentEvents(PageRuntime runtime, string oldUrl, string newUrl)
+    /// <remarks>
+    /// A wait for the navigation ends after <c>hashchange</c>, because a router renders there. If the document goes away before
+    /// that task, the commit of the next one ends the wait.
+    /// </remarks>
+    private void FireFragmentEvents(PageRuntime runtime, string oldUrl, string newUrl)
     {
-        FirePopState(runtime.Engine, serializedState: null);
-        runtime.Engine.Tasks.Post(() => FireHashChange(runtime, oldUrl, newUrl));
+        long lastWaiter;
+        lock (_waitersGate) lastWaiter = _lastWaiter;
+        try
+        {
+            FirePopState(runtime.Engine, serializedState: null);
+        }
+        catch
+        {
+            SignalNavigation(lastWaiter);
+            throw;
+        }
+
+        runtime.Engine.Tasks.Post(() =>
+        {
+            try
+            {
+                FireHashChange(runtime, oldUrl, newUrl);
+            }
+            finally
+            {
+                SignalNavigation(lastWaiter);
+            }
+        });
     }
 
     /// <summary>Starts an observed navigation; its task lets remote requests retain their FIFO order.</summary>
@@ -844,7 +882,8 @@ public sealed partial class Page
                 {
                     // Both events in this request, so that a host that waited for the navigation finds them fired.
                     var previous = _url;
-                    CommitFragment(runtime, href, request.History);
+                    CommitFragment(runtime, href,
+                        string.Equals(href, previous, StringComparison.Ordinal) ? HistoryMode.Replace : request.History);
                     FirePopState(engine, serializedState: null);
                     FireHashChange(runtime, previous, href);
                 }
@@ -1117,7 +1156,16 @@ public sealed partial class Page
             return false;
         }
 
-        return PageEvents.FireBeforeUnload(runtime, window);
+        // https://html.spec.whatwg.org/multipage/browsing-the-web.html#prompt-to-unload counts as unloading while its event fires.
+        runtime.IsUnloading = true;
+        try
+        {
+            return PageEvents.FireBeforeUnload(runtime, window);
+        }
+        finally
+        {
+            runtime.IsUnloading = false;
+        }
     }
 
     private void Unload(Engine engine)
@@ -1271,9 +1319,9 @@ public sealed partial class Page
     /// The commit of https://html.spec.whatwg.org/multipage/browsing-the-web.html#navigate-fragid: the same document and a new
     /// history entry without a state. The caller fires the events.
     /// </summary>
-    private void CommitFragment(PageRuntime runtime, string url, HistoryMode history)
+    private void CommitFragment(PageRuntime runtime, string url, HistoryMode history, bool signal = true)
         => CommitNavigationApi(runtime, url, history == HistoryMode.Replace ? "replace" : "push", traversal: null,
-            classicState: null, navigationState: null);
+            classicState: null, navigationState: null, signal);
 
     /// <summary>A traversal that stays in the document: <c>popstate</c>, and <c>hashchange</c> if it moved.</summary>
     private void TraverseSameDocument(PageRuntime runtime, int index)
@@ -1356,25 +1404,26 @@ public sealed partial class Page
     /// </remarks>
     private static string ReferrerFor(string url) => PageUrl.HasOrigin(url) ? url : "";
 
-    private void SignalNavigation()
+    /// <param name="lastWaiter">The last wait it ends, for a signal that comes later than its navigation.</param>
+    internal void SignalNavigation(long lastWaiter = long.MaxValue)
     {
-        TaskCompletionSource<bool>[] waiters;
+        NavigationWaiter[] waiters;
 
         lock (_waitersGate)
         {
-            if (_navigationWaiters.Count == 0)
-            {
-                return;
-            }
-
-            waiters = _navigationWaiters.ToArray();
-            _navigationWaiters.Clear();
+            waiters = _navigationWaiters.Where(waiter => waiter.Number <= lastWaiter).ToArray();
+            _navigationWaiters.RemoveAll(waiter => waiter.Number <= lastWaiter);
         }
 
         foreach (var waiter in waiters)
         {
             waiter.TrySetResult(true);
         }
+    }
+
+    private sealed class NavigationWaiter(long number) : TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)
+    {
+        internal long Number { get; } = number;
     }
 
     private void FailPendingNavigationWaiters()

@@ -164,4 +164,118 @@ public sealed class FragmentNavigationTests
 
         (await fixture.Page.EvaluateAsync<double>("1 + 1")).Should().Be(2);
     }
+
+    /// <summary>A host waits for the navigation to read what a router rendered, and routers render on <c>hashchange</c>.</summary>
+    [TestCase("")]
+    [TestCase(NavigationApi)]
+    public async Task TheWaitForANavigationEndsAfterHashchange(string setup)
+    {
+        await using var fixture = await LoadedAsync(setup);
+
+        Task<bool>? navigated = null;
+        var endedBefore = new List<bool>();
+        await fixture.Page.RunOnLoopAsync(engine =>
+        {
+            engine.SetValue("look", () =>
+            {
+                // Long enough for a wait that ended at the commit to complete on its own thread.
+                Thread.Sleep(200);
+                endedBefore.Add(navigated!.IsCompleted);
+            });
+            return true;
+        });
+        await fixture.Page.EvaluateAsync("addEventListener('popstate', () => look()); addEventListener('hashchange', () => look()); void 0");
+
+        navigated = fixture.Page.WaitForNavigationAsync(TimeSpan.FromSeconds(20));
+        await fixture.Page.EvaluateAsync("location.hash = 'x'");
+
+        (await navigated).Should().BeTrue();
+        endedBefore.Should().Equal([false, false], "the wait ends after popstate and hashchange");
+    }
+
+    [Test]
+    [Combinatorial]
+    public async Task TheWaitForANavigationEndsWhateverTheListenersDo(
+        [Values("", NavigationApi)] string setup,
+        [Values("addEventListener('popstate', () => { throw new Error('x') })", "addEventListener('hashchange', () => { throw new Error('x') })",
+            "addEventListener('popstate', () => { for (;;) { } })", "addEventListener('hashchange', () => { for (;;) { } })",
+            "addEventListener('popstate', () => { location.href = '/next' })")] string listener)
+    {
+        await using var fixture = await LoopbackPage.CreateAsync(
+            server => server.MapHtml("/app", "<title>app</title>").MapHtml("/next", "<title>next</title>"),
+            configureBrowser: options => options.MaxTaskDuration = TimeSpan.FromMilliseconds(500));
+        await fixture.Page.NavigateAsync(fixture.Url("/app"));
+        await fixture.Page.EvaluateAsync(setup + listener + "; void 0");
+
+        var navigated = fixture.Page.WaitForNavigationAsync(TimeSpan.FromSeconds(20));
+        // A listener that a limit stops can fail this request as well.
+        await Caught.ExceptionAsync(() => fixture.Page.EvaluateAsync("setTimeout(() => { location.hash = 'x' }); void 0"));
+
+        (await navigated).Should().BeTrue();
+    }
+
+    /// <summary>The <c>hashchange</c> of a move does not end a wait that began after the move.</summary>
+    [TestCase("")]
+    [TestCase(NavigationApi)]
+    public async Task AWaitThatBeginsAfterTheMoveDoesNotEndWithItsHashchange(string setup)
+    {
+        await using var fixture = await LoadedAsync(setup);
+
+        var navigated = await fixture.Page.RunOnLoopAsync(engine =>
+        {
+            engine.Evaluate("location.hash = 'x'");
+            return fixture.Page.WaitForNavigationAsync(TimeSpan.FromMilliseconds(500));
+        });
+
+        (await navigated).Should().BeFalse();
+        (await fixture.Page.EvaluateAsync<string>("seen.at(-1)")).Should().Be("hashchange:>#x");
+    }
+
+    /// <summary>
+    /// https://html.spec.whatwg.org/multipage/browsing-the-web.html#navigate returns while the unload counter of the document is
+    /// above zero.
+    /// </summary>
+    [Test]
+    [Combinatorial]
+    public async Task ADocumentThatIsLeftDoesNotMoveToAFragment(
+        [Values("", NavigationApi)] string setup,
+        [Values("beforeunload", "pagehide", "unload")] string type,
+        [Values("location.hash = '#x'", "link.click()")] string move)
+    {
+        await using var fixture = await LoadedAsync(setup);
+        fixture.Server.MapHtml("/next", "<title>next</title>");
+        await fixture.Page.EvaluateAsync($"addEventListener('{type}', () => {{ {move}; sessionStorage.setItem('hash', '[' + location.hash + ']') }}); void 0");
+
+        await fixture.Page.NavigateAsync(fixture.Url("/next"));
+
+        (await fixture.Page.EvaluateAsync<string>("sessionStorage.getItem('hash') + history.length")).Should().Be("[]2");
+        (await fixture.Page.GoBackAsync(TimeSpan.FromSeconds(10))).Should().BeTrue();
+        fixture.Page.Url.Should().Be(fixture.Url("/app"));
+    }
+
+    /// <summary>A document that stays, because its <c>beforeunload</c> asked for that, moves again.</summary>
+    [Test]
+    public async Task ADocumentThatStaysMovesToAFragmentAgain()
+    {
+        await using var fixture = await LoadedAsync("");
+        await fixture.Page.EvaluateAsync("onbeforeunload = e => { e.preventDefault() }; void 0");
+        (await Caught.ExceptionAsync(() => fixture.Page.NavigateAsync(fixture.Url("/next"), new NavigationOptions { AllowCancel = true })))
+            .Should().BeOfType<NavigationFailedException>();
+
+        await fixture.Page.EvaluateAsync("location.hash = 'x'");
+
+        fixture.Page.Url.Should().Be(fixture.Url("/app#x"));
+    }
+
+    [TestCase("")]
+    [TestCase(NavigationApi)]
+    public async Task ANavigationOfTheHostToTheSameFragmentAddsNoEntry(string setup)
+    {
+        await using var fixture = await LoadedAsync(setup);
+
+        await fixture.Page.NavigateAsync(fixture.Url("/app#x"));
+        await fixture.Page.NavigateAsync(fixture.Url("/app#x"));
+
+        (await fixture.Page.EvaluateAsync<int>("history.length")).Should().Be(2);
+    }
 }
