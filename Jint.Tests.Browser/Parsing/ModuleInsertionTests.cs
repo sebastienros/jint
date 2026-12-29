@@ -155,10 +155,39 @@ public sealed class ModuleInsertionTests
         (await fixture.Page.WaitForAsync("heard.includes('load')", Jint.Tests.TestBudgets.WedgeCeiling)).Should().BeTrue();
         (await fixture.Page.EvaluateAsync<string>("heard.join()")).Should().Be("end,removed,load");
 
+        await ReleaseAsync(fixture);
+        (await fixture.Page.EvaluateAsync<string>("heard.join()")).Should().Be("end,removed,load");
+        fixture.Page.Errors.Should().BeEmpty();
+    }
+
+    // The inline module has nothing to wait for, but it runs after the script that inserts it and removes the frame.
+    [TestCase("add('module', null, `heard.push('inline')`)")]
+    [TestCase("add('module', null, `import '/slow.js'; heard.push('importer')`)")]
+    [TestCase("add('', null, `import(top.location.origin + '/slow.js').then(() => heard.push('imported'))`)")]
+    public async Task AModuleDoesNotRunInAFrameThatWasRemoved(string insert)
+    {
+        await using var fixture = await SlowModuleAsync(markup: "<body>" + Add + "<iframe srcdoc=\"<body>" + Add + "\"></iframe>");
+        await fixture.Page.EvaluateAsync($"frames[0].{insert}; document.querySelector('iframe').remove(); heard.push('removed')");
+
+        if (insert.Contains("slow", StringComparison.Ordinal)) await ReleaseAsync(fixture);
+        else (await fixture.Page.WaitForIdleAsync(Jint.Tests.TestBudgets.WedgeCeiling)).Should().BeTrue();
+        (await fixture.Page.EvaluateAsync<string>("heard.join()")).Should().Be("removed");
+        fixture.Page.Errors.Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// Lets the server answer <c>/slow.js</c>, and returns when the page has read the answer, has fetched something else after
+    /// it and has nothing left to run.
+    /// </summary>
+    private static async Task ReleaseAsync(LoopbackPage fixture)
+    {
+        await fixture.Page.EvaluateAsync("release()");
+        using var ceiling = new CancellationTokenSource(Jint.Tests.TestBudgets.WedgeCeiling);
+        // The log knows the length of a body once the page has read it.
+        while (!fixture.Page.Requests.Any(static request => request.Url.EndsWith("/slow.js", StringComparison.Ordinal) && request.BodyLength > 0))
+            await Task.Delay(1, ceiling.Token);
         await fixture.Page.EvaluateAsync("release()");
         (await fixture.Page.WaitForIdleAsync(Jint.Tests.TestBudgets.WedgeCeiling)).Should().BeTrue();
-        (await fixture.Page.EvaluateAsync<string>("heard.join()")).Should().NotContain("second");
-        fixture.Page.Errors.Should().BeEmpty();
     }
 
     // The slow one gets its answer only when the other one has run.

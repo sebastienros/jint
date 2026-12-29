@@ -276,6 +276,13 @@ public class Host
     private void LinkAndEvaluateForDynamicImport(ModuleRecord moduleRecord, ModuleRequest moduleRequest, PromiseCapability payload,
         Action? evaluationPending)
     {
+        // HTML's check if we can run script (https://html.spec.whatwg.org/multipage/webappapis.html#check-if-we-can-run-script)
+        // answers "do not run" for the module of a document that has ended. Nothing settles its import either.
+        if (!moduleRecord._realm.IsFullyActive)
+        {
+            return;
+        }
+
         try
         {
             // Link the module if not already linked/linking/evaluating

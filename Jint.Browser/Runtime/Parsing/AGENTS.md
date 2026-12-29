@@ -72,7 +72,7 @@ and navigation are in [Runtime](../AGENTS.md).
 - **A frame that leaves its document loses its browsing context** (`DestroyChildNavigable`), so nothing in it is fully active
   any more. A frame that comes back, or only moves, loads its document again. Two removals leave no record in time: one out
   of a document that is itself gone (`FrameOwner`), and one by a task that runs while the drain waits for a style sheet.
-- In a document that is not fully active no timer, listener, scheduler task or idle callback runs (`Realm.IsFullyActive`).
+- In a document that is not fully active no timer, listener, module, scheduler task or idle callback runs (`Realm.IsFullyActive`).
   Its promise jobs do, as HTML says.
   **A timer that serves the whole page is made in `Engine._mainRealm`, not in the running realm**: a script of a frame can be
   the one that starts it.
