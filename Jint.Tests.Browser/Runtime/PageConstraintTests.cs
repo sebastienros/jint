@@ -25,7 +25,7 @@ public sealed class PageConstraintTests
     [Test]
     public async Task ARunawayTimerEndsItsTurnAndThePageGoesOn()
     {
-        await using var browser = new Browser(new BrowserOptions { MaxTaskDuration = Budget });
+        await using var browser = new Browser(new BrowserOptions().LimitTasksByWork());
         var page = await browser.NewPageAsync();
 
         // Both timers are due at once, so one drain runs both: the first records that it ran, the second
@@ -50,7 +50,7 @@ public sealed class PageConstraintTests
     [Test]
     public async Task ARunawayInlineScriptEndsAndTheDocumentStillLoads()
     {
-        await using var browser = new Browser(new BrowserOptions { MaxTaskDuration = Budget });
+        await using var browser = new Browser(new BrowserOptions().LimitTasksByWork());
         var page = await browser.NewPageAsync();
 
         await page.SetContentAsync(
@@ -72,7 +72,7 @@ public sealed class PageConstraintTests
     [Test]
     public async Task ARunawayEvaluateFailsItsOwnTaskRatherThanThePage()
     {
-        await using var browser = new Browser(new BrowserOptions { MaxTaskDuration = Budget });
+        await using var browser = new Browser(new BrowserOptions().LimitTasksByWork());
         var page = await browser.NewPageAsync();
 
         // A mailbox request is a turn too, and the bracket sits outside the request's own try/catch — so
@@ -194,7 +194,7 @@ public sealed class PageConstraintTests
                       worker.postMessage('spin');
                     </script>
                     """),
-            configureBrowser: options => options.MaxTaskDuration = Budget);
+            configureBrowser: static options => options.LimitTasksByWork());
 
         await fixture.Page.NavigateAsync(fixture.Url("/index.html"));
 

@@ -133,6 +133,9 @@ internal sealed class PageBudget : IEventLoopTaskBudget
     /// </summary>
     internal bool CycleEnded => _engine.HasCycleEnded(_cycle);
 
+    /// <summary>Fails a wait of the turn with what ended the cycle (<see cref="CycleEnded"/>).</summary>
+    internal void ThrowIfCycleEnded() => _engine.EventLoop.ThrowIfCycleEnded(_cycle);
+
     /// <summary>Gets the number of the innermost turn open now, or zero outside every turn.</summary>
     /// <remarks>
     /// What a protocol command awaiting a promise is tagged with when it runs, so that a stop of that very

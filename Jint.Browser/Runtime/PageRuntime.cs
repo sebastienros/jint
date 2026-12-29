@@ -438,6 +438,43 @@ internal sealed class PageRuntime : Jint.WebApi.IEnvironmentSettingsProvider
     /// </summary>
     internal CancellationTokenSource? Cancellation { get; set; }
 
+    /// <summary>How long the document may take to load, or <see langword="null"/> for no limit. Set before it loads.</summary>
+    internal TimeSpan? LoadLimit { get; set; }
+
+    private CancellationTokenSource? _loads;
+
+    /// <summary>
+    /// The token of what the document loads now. It ends when the load of the document is stopped, and with
+    /// <see cref="Cancellation"/>. Work that starts takes this token and keeps it: after a stop, new work gets another one.
+    /// Loop thread only.
+    /// </summary>
+    internal CancellationToken LoadToken
+        => (_loads ??= CancellationTokenSource.CreateLinkedTokenSource(Cancellation?.Token ?? CancellationToken.None)).Token;
+
+    /// <summary>
+    /// Step 2 of https://html.spec.whatwg.org/multipage/document-lifecycle.html#abort-a-document: ends the requests of the
+    /// document, also those of its <c>fetch()</c> and <c>XMLHttpRequest</c>, which hear nothing. Script goes on.
+    /// </summary>
+    internal void CancelLoads()
+    {
+        _ = LoadToken;
+        try
+        {
+            _loads!.Cancel();
+        }
+        catch (AggregateException)
+        {
+            // A registration threw on its way out; the requests are over either way.
+        }
+        Engine._webApi?.DiscardRequests();
+    }
+
+    /// <summary>Lets the document load again after <see cref="CancelLoads"/>.</summary>
+    internal void RenewLoads()
+    {
+        if (_loads is { IsCancellationRequested: true }) _loads = null;
+    }
+
     /// <summary>
     /// Milliseconds since the document's time origin, on the same monotonic clock as
     /// <c>performance.now()</c>, event timestamps and animation frames.

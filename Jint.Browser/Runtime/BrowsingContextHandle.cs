@@ -11,7 +11,6 @@ internal sealed class BrowsingContextHandle
     private readonly object _gate = new();
     private readonly TaskCompletionSource<Page?> _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private Task _tail = Task.CompletedTask;
-    private Task _navigationTail = Task.CompletedTask;
     private volatile Page? _page;
     private volatile Page? _opener;
     private volatile string _name;
@@ -82,19 +81,8 @@ internal sealed class BrowsingContextHandle
     }
 
     internal void Navigate(Page source, CrossPageNavigation navigation)
-        => Enqueue(source, page =>
-        {
-            // Navigation has a separate FIFO: a fetch must not hold up messages or script close.
-            var previous = _navigationTail;
-            _navigationTail = NavigateAfterAsync(source, page, previous, navigation);
-            return Task.CompletedTask;
-        });
-
-    private static async Task NavigateAfterAsync(Page source, Page page, Task previous, CrossPageNavigation navigation)
-    {
-        await previous.ConfigureAwait(false);
-        await ApplyAsync(source, page, target => target.RequestCrossPageNavigationAsync(navigation)).ConfigureAwait(false);
-    }
+        // It ends when the page has taken the request, not when the document has come: the next request must find it on its way.
+        => Enqueue(source, page => page.RequestCrossPageNavigationAsync(navigation));
 
     private static async Task ApplyAsync(Page source, Page page, Func<Page, Task> operation)
     {
@@ -123,10 +111,6 @@ internal sealed class BrowsingContextHandle
 }
 
 /// <summary>The source document's frozen, engine-free navigation inputs.</summary>
-/// <remarks>
-/// <see cref="History"/> is not <see cref="HistoryHandling.ReplaceBeforeLoad"/>: the request waits until the document of the other
-/// page has loaded.
-/// </remarks>
 internal sealed record CrossPageNavigation(
     string Url,
     string SourceUrl,

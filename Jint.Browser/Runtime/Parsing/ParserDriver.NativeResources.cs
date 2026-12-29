@@ -53,9 +53,16 @@ internal sealed partial class ParserDriver
         internal Node? StyleRequestRoot;
         internal bool StyleLoaded;
         internal bool ModuleStarted;
+        internal PreparedModule? Module;
         internal bool RunsInOrder;
         internal MutationSubscription? ScriptSubscription;
     }
+
+    /// <summary>What a module script was when it was prepared.</summary>
+    /// <param name="BaseUrl">The base URL of its document.</param>
+    /// <param name="Source">Its <c>src</c>, or <see langword="null"/> for an inline one.</param>
+    /// <param name="Text">The text of an inline one.</param>
+    private sealed record PreparedModule(string BaseUrl, string? Source, string? Text);
 
     private sealed class PendingFrameDocument(Element frame, Document document, DomBrowsingContext context, ResourceSource source)
     {
@@ -81,6 +88,7 @@ internal sealed partial class ParserDriver
         // Its turn has come: the document loads further down on the stack, or has ended.
         internal bool Committed;
         internal bool Ended;
+        internal CancellationToken Load { get; init; }
         // A navigation from a script ended it before it was shown.
         internal bool Replaced;
     }
@@ -411,6 +419,7 @@ internal sealed partial class ParserDriver
 
     private void WaitForFrames(List<FrameLoad> started)
     {
+        var loading = _runtime.LoadToken;
         try
         {
             if (_runtime.Engine.IsEvaluationInProgress)
@@ -434,7 +443,7 @@ internal sealed partial class ParserDriver
             failure?.Throw();
             if (HaveTheirTurn()) return;
             _runtime.Engine.Constraints.Check();
-            using (_runtime.Budget.BeginTurn()) _pump.PumpUntil(HaveTheirTurn, TimeSpan.MaxValue);
+            using (_runtime.Budget.BeginTurn()) _pump.PumpUntil(HaveTheirTurn, TimeSpan.MaxValue, loading);
         }
         catch
         {
@@ -443,9 +452,9 @@ internal sealed partial class ParserDriver
             throw;
         }
 
-        // A navigation from a script ends the load at once, and takes its place in a task, unless that task is lost.
+        // A navigation from a script ends the load at once, and takes its place in a task, which the memory limit can prevent.
         bool HaveTheirTurn() => started.TrueForAll(load => (load.Committed || load.Ended) &&
-            !(load.Replaced && load.Source.LocationNavigation is not null && !LoadWorkIsLost));
+            !(load.Replaced && load.Source.LocationNavigation is not null && !_runtime.Budget.CycleEnded));
     }
 
     /// <summary>
@@ -938,7 +947,7 @@ internal sealed partial class ParserDriver
             older.Replaced = true;
             EndFrameLoad(older);
         }
-        PostLoadWork(() =>
+        _runtime.Engine.Tasks.Post(() =>
         {
             try
             {
@@ -1070,6 +1079,7 @@ internal sealed partial class ParserDriver
         var load = new FrameLoad(frame, source, creator, url, srcdoc)
         {
             KeepsInitialDocument = blank && initial is not null,
+            Load = _runtime.LoadToken,
             Fetch = blank || srcdoc is not null ? null : StartFetch(url, frame, "frame document", PageRequestKind.Frame),
         };
         if (source.FrameLoad is { } older) EndFrameLoad(older);
@@ -1120,6 +1130,8 @@ internal sealed partial class ParserDriver
     {
         if (load.Committed) return;
         load.Committed = true;
+        // A frame whose request ended with the load of the page keeps the document that it shows.
+        if (IsStopped(load.Load)) EndFrameLoad(load);
         if (load.Ended)
         {
             load.Fetch?.Dispose();
@@ -1323,6 +1335,7 @@ internal sealed partial class ParserDriver
         if (type == NativeScriptType.Module)
         {
             if (ModulesFor(script.OwnerDocument!) is not { } modules) return;
+            PrepareModule(modules, script);
             if (IsAsync()) RunModule(modules, script);
             else RunInOrder(modules, script, ended => RunModule(modules, script, ended, evaluationPending: ended));
             return;
@@ -1342,12 +1355,24 @@ internal sealed partial class ParserDriver
         }
     }
 
+    /// <summary>
+    /// https://html.spec.whatwg.org/multipage/scripting.html#prepare-the-script-element takes the text or the <c>src</c>, and the
+    /// base URL of the document for both. The module runs later, and a script or a <c>base</c> element can have changed them by then.
+    /// </summary>
+    private PreparedModule PrepareModule(PageModuleScriptLoader loader, Element script)
+    {
+        var source = Attribute(script, "src");
+        return _resourceSources.GetValue(script, static _ => new ResourceSource()).Module =
+            new PreparedModule(loader.BaseUrl, source, source is null ? ScriptTextOf(script) : null);
+    }
+
     // Only a module can end later than its insertion, so a classic script waits here only behind one. A script delays the load
     // until it leaves the list, and it leaves the list however it ends. The next one gets a task of its own, because the failure
     // of a limit can be on its way to the page loop then.
     private void RunInOrder(PageModuleScriptLoader loader, Element script, Action<Action> run)
     {
         var document = script.OwnerDocument!;
+        var load = _runtime.LoadToken;
         _resourceSources.GetValue(script, static _ => new ResourceSource()).RunsInOrder = true;
         loader.PendingScripts++;
         BeginResourceDelay();
@@ -1368,10 +1393,20 @@ internal sealed partial class ParserDriver
                 loader.PendingScripts--;
                 EndResourceDelay();
                 if (_disposed || _cancellationToken.IsCancellationRequested) return;
-                if (loader.InOrder.TryPeek(out var next)) PostLoadWork(next);
+                if (load.IsCancellationRequested)
+                {
+                    // Those behind it waited for the same load.
+                    while (loader.InOrder.TryDequeue(out _))
+                    {
+                        loader.PendingScripts--;
+                        EndResourceDelay();
+                    }
+                    return;
+                }
+                if (loader.InOrder.TryPeek(out var next)) _runtime.Engine.Tasks.Post(next);
                 // The load of a frame can have waited only for this script. While it parses, CommitFrame does this at the end.
                 else if (IsFrameDocument(document) && !_nativeParses.ContainsKey(document))
-                    PostLoadWork(() => { if (FrameWindows.ElementOf(document) is { } frame) FinishFrame(frame); });
+                    _runtime.Engine.Tasks.Post(() => { if (FrameWindows.ElementOf(document) is { } frame) FinishFrame(frame); });
             }
         }
     }

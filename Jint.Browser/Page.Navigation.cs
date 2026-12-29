@@ -1,4 +1,5 @@
-﻿using System.Net.Http;
+﻿using System.Diagnostics;
+using System.Net.Http;
 using System.Runtime.ExceptionServices;
 using System.Text;
 using Jint.Browser.Runtime;
@@ -42,15 +43,18 @@ public sealed partial class Page
     /// </summary>
     private bool _isInitialAboutBlank = true;
 
-    /// <summary>The uncommitted host navigation a script navigation may still abort, if any.</summary>
-    private CancellationTokenSource? _browserUiNavigation;
+    /// <summary>
+    /// What every navigation that has not committed listens to. A navigation that a script starts cancels it and puts a new one
+    /// here (<see cref="SetOngoingNavigation"/>); one of the host joins the one that is here and waits for its turn.
+    /// </summary>
+    private CancellationTokenSource _ongoingNavigation = new();
     internal bool IsInitialAboutBlank => _isInitialAboutBlank;
 
     /// <summary>How many navigations run or wait for their turn. One that a script started counts twice.</summary>
     private int _navigations;
 
-    /// <summary>The document that the observer was told is loading, until it commits or its end is reported.</summary>
-    private string? _uncommittedLoaderId;
+    /// <summary>The document that the observer was told is loading, until its load ends or that is reported.</summary>
+    private string? _loadingLoaderId;
     private readonly System.Threading.Lock _loadingGate = new();
 
     /// <summary>Loads <paramref name="url"/>, replacing the document and the engine behind it.</summary>
@@ -85,9 +89,18 @@ public sealed partial class Page
     /// Navigating to the same URL <i>without</i> a fragment is a reload, which is HTML's own rule and the
     /// difference a router depends on.
     /// </para>
+    /// <para>
+    /// <b>A document that navigates away while it loads stops loading</b>, as in a browser: its requests are cancelled, and it
+    /// fires neither <c>DOMContentLoaded</c> nor <c>load</c>. The call then returns the response of that document, without an
+    /// exception, and the page shows the incomplete document until the next one commits.
+    /// <see cref="WaitForUrlAsync(string, TimeSpan)"/> waits for the next one.
+    /// </para>
     /// </remarks>
     /// <exception cref="NavigationFailedException">There was no document to show.</exception>
-    /// <exception cref="OperationCanceledException">The page was closed while the navigation ran.</exception>
+    /// <exception cref="OperationCanceledException">
+    /// The page was closed while the navigation ran, or a script or a user of the page started another navigation before this one
+    /// had committed.
+    /// </exception>
     /// <exception cref="ObjectDisposedException">The page has been closed.</exception>
     public Task<PageResponse?> NavigateAsync(string url, NavigationOptions? options = null)
     {
@@ -147,6 +160,10 @@ public sealed partial class Page
     /// (campaign item R2), which reaches the same algorithm from inside the loop.
     /// </para>
     /// </remarks>
+    /// <exception cref="OperationCanceledException">
+    /// The page was closed while the navigation ran, or a script or a user of the page started another navigation before this one
+    /// had committed.
+    /// </exception>
     /// <exception cref="ObjectDisposedException">The page has been closed.</exception>
     public async Task<PageResponse?> SubmitFormAsync(string selector, NavigationOptions? options = null)
     {
@@ -267,6 +284,12 @@ public sealed partial class Page
         var runtime = engine is null ? null : PageRuntime.Find(engine);
         var resolved = PageUrl.Resolve(url, _url);
         var replace = ReplacesEntry(runtime, history, resolved);
+
+        if (!navigationEventDispatched && downloadRequest is null && reason != PageNavigationReason.FormSubmissionGet
+            && IsFormPlanned(runtime) && LoadsDocument(PageUrl.Parse(resolved ?? url, _url), reload))
+        {
+            return;
+        }
 
         if (!navigationEventDispatched
             && runtime?.Dom.ExistingNavigation is { } navigation
@@ -589,12 +612,12 @@ public sealed partial class Page
         });
     }
 
-    /// <summary>Starts an observed navigation; its task lets remote requests retain their FIFO order.</summary>
-    private Task Start(NavigationRequest request, PageNavigationReason? reason)
+    /// <summary>Starts a navigation that a script or a user asked for. On the loop.</summary>
+    private void Start(NavigationRequest request, PageNavigationReason? reason)
     {
         if (_closed)
         {
-            return Task.CompletedTask;
+            return;
         }
         request = request with { SourceDocumentId = _history.CurrentDocumentId };
 
@@ -608,7 +631,7 @@ public sealed partial class Page
                     new NavigationFailedException(
                         request.Target,
                         "'" + request.Target + "' cannot be parsed as a URL."));
-                return Task.CompletedTask;
+                return;
             }
 
             // Freeze the URL at request time: this navigation may wait behind one that changes the base URL.
@@ -632,7 +655,7 @@ public sealed partial class Page
                 catch (Exception exception) when (exception is not OutOfMemoryException and not StackOverflowException)
                 {
                     RejectBeforeStart(request, exception);
-                    return Task.CompletedTask;
+                    return;
                 }
 
                 request = request with { FirstHopAllowed = allowed };
@@ -646,7 +669,7 @@ public sealed partial class Page
                 catch (NavigationFailedException failure)
                 {
                     RejectBeforeStart(request, failure);
-                    return Task.CompletedTask;
+                    return;
                 }
             }
 
@@ -656,22 +679,29 @@ public sealed partial class Page
             }
         }
 
+        // A traversal waits for its turn, and a URL that the filter refuses goes nowhere.
+        if (request.History != HistoryMode.Traverse && request.FirstHopAllowed != false
+            && LoadsDocument(PageUrl.Parse(request.Target, _url), request.Reload))
+        {
+            request = SetOngoingNavigation(request, reason);
+        }
+
         if (_capturingNavigation)
         {
             // SubmitFormAsync is running the algorithm and wants the navigation back rather than started.
             _capturedNavigation = request;
-            return Task.CompletedTask;
+            return;
         }
 
         // Deliberately off the loop: the caller is a script the current document is running, and the document
         // it asked for replaces the engine that script is in.
         var counted = new CountedNavigation(this);
-        return Task.Run(async () =>
+        _ = Task.Run(async () =>
         {
             using var _ = counted;
             try
             {
-                await NavigateCoreAsync(request, isUnheard: true).ConfigureAwait(false);
+                await NavigateCoreAsync(request with { Unattended = true }, isUnheard: true).ConfigureAwait(false);
             }
             catch (NavigationFailedException failure) when (failure.KeepsDocument)
             {
@@ -683,7 +713,7 @@ public sealed partial class Page
             }
             catch (OperationCanceledException)
             {
-                // The page closed while the navigation was in flight; there is nobody left to tell.
+                // A later navigation took its place, or the page closed; there is nobody left to tell.
             }
             catch (ObjectDisposedException)
             {
@@ -694,6 +724,51 @@ public sealed partial class Page
             }
         });
     }
+
+    /// <summary>
+    /// Whether <paramref name="target"/> gives the page another document. Not so for a move to a fragment, for a
+    /// <c>javascript:</c> URL, and for one that belongs to other software, such as <c>mailto:</c> or <c>tel:</c>. HTML's
+    /// navigate aborts the document for those too. No browser does, and a page that opens one while it loads would never finish.
+    /// </summary>
+    private bool LoadsDocument(UrlRecord? target, bool reload)
+        => target is not null
+            && (PageUrl.IsNetworkScheme(target) || target.Scheme == "about" || DataUrl.Is(target))
+            && (reload || target.Fragment is null || !PageUrl.IsSameDocument(_url, target.Serialize()));
+
+    /// <summary>
+    /// Makes <paramref name="request"/> the ongoing navigation of the page, as
+    /// https://html.spec.whatwg.org/multipage/browsing-the-web.html#navigate does. One that has not committed is given up, that of
+    /// a host too, and a document that still loads stops. The last navigation wins, also when one script starts several.
+    /// </summary>
+    private NavigationRequest SetOngoingNavigation(NavigationRequest request, PageNavigationReason? reason)
+    {
+        var runtime = PageRuntime.Find(_loop.CurrentEngine!);
+
+        // The navigate event of this request has aborted the older one already. A page of another origin fires none.
+        if (request.NavigationId == 0) runtime?.Dom.ExistingNavigation?.AbortOngoing();
+
+        AbortUncommittedNavigations();
+        runtime?.Parser?.RequestStop();
+
+        if (runtime is not null && reason is PageNavigationReason.FormSubmissionGet or PageNavigationReason.FormSubmissionPost)
+        {
+            _plannedForm = (runtime, _loop.Turns);
+            runtime.Engine.Tasks.Post(() => _plannedForm = default);
+        }
+
+        return request with { Ongoing = _ongoingNavigation.Token };
+    }
+
+    /// <summary>
+    /// Whether a form has started a navigation in the running task. HTML navigates for a form in a task of its own
+    /// (https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#plan-to-navigate), so the form comes last and wins
+    /// over a <c>location</c> behind it. Here it starts at once, and the other one must not take its place: a <c>POST</c> would be
+    /// lost.
+    /// </summary>
+    private bool IsFormPlanned(PageRuntime? runtime)
+        => runtime is not null && ReferenceEquals(_plannedForm.Runtime, runtime) && _plannedForm.Turn == _loop.Turns;
+
+    private (PageRuntime? Runtime, int Turn) _plannedForm;
 
     private void RejectBeforeStart(NavigationRequest request, Exception failure)
     {
@@ -752,9 +827,13 @@ public sealed partial class Page
                 await _loop.PostAsync(FireBeforeUnload).ConfigureAwait(false);
             }
 
-            await _loop.PostWithoutEngineAsync(engine => Commit(
-                engine,
-                new CommitRequest(url, html, Response: null, HistoryMode.Push, TraversalIndex: -1, Referrer: ReferrerFor(_url), OnPhase: null, LoaderId: loaderId, Creator: creator))).ConfigureAwait(false);
+            var timedOut = await _loop.PostWithoutEngineAsync(engine =>
+            {
+                Commit(engine, new CommitRequest(url, html, Response: null, HistoryMode.Push, TraversalIndex: -1, Referrer: ReferrerFor(_url), OnPhase: null, LoaderId: loaderId, Creator: creator,
+                    LoadLimit: NavigationOptions.Default.Timeout));
+                return LoadTimedOut;
+            }).ConfigureAwait(false);
+            if (timedOut) throw LoadTimeout(url);
         }
         finally
         {
@@ -764,7 +843,7 @@ public sealed partial class Page
 
     /// <summary>
     /// Runs the navigation that a click, a tap or a key caused. The input has happened whatever the answer is, so one that
-    /// leaves the page as it is does not fail the call.
+    /// leaves the page as it is does not fail the call, and neither does one that a later navigation replaced.
     /// </summary>
     private async Task NavigateByInputAsync(NavigationRequest navigation, NavigationOptions? options)
     {
@@ -775,6 +854,11 @@ public sealed partial class Page
         catch (NavigationFailedException failure) when (failure.KeepsDocument)
         {
             // A download is a page error by now.
+        }
+        catch (OperationCanceledException) when (!_loop.Closing.IsCancellationRequested
+            && (navigation.Ongoing is { IsCancellationRequested: true } || navigation.NavigationCancellation.IsCancellationRequested))
+        {
+            // The page goes somewhere else, or script aborted the navigation.
         }
     }
 
@@ -826,19 +910,17 @@ public sealed partial class Page
             request = replacement;
         }
 
-        CancellationTokenSource? browserUi = null;
-        if (request.BrowserUi)
-        {
-            // No navigate event, but still the navigable's ongoing navigation: a later cross-document script
-            // navigation supersedes it until it commits (AbortBrowserUiNavigation).
-            browserUi = new CancellationTokenSource();
-            Volatile.Write(ref _browserUiNavigation, browserUi);
-            request = request with { NavigationCancellation = browserUi.Token };
-        }
-        else if (!request.NavigationEventDispatched)
+        var started = Stopwatch.GetTimestamp();
+        var ongoing = request.Ongoing ?? Volatile.Read(ref _ongoingNavigation).Token;
+        request = request with { Ongoing = ongoing };
+
+        // The host's address bar fires no navigate event.
+        if (!request.BrowserUi && !request.NavigationEventDispatched)
         {
             var prepared = await _loop.PostAsync(engine =>
             {
+                // A later navigation may have come while this one waited for the loop. Its event must not end that one.
+                ongoing.ThrowIfCancellationRequested();
                 var navigation = PageRuntime.Find(engine)?.Dom.ExistingNavigation;
                 if (navigation is null || PageUrl.Resolve(request.Target, _url) is not { } href)
                     return (Consumed: false, Request: request);
@@ -861,7 +943,8 @@ public sealed partial class Page
 
         using var timeout = new CancellationTokenSource(request.Options.Timeout);
         var closing = _loop.Closing;
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, closing, request.NavigationCancellation);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(
+            timeout.Token, closing, request.NavigationCancellation, ongoing);
 
         try
         {
@@ -877,7 +960,7 @@ public sealed partial class Page
 
         try
         {
-            return await RunAsync(request, timeout, linked.Token).ConfigureAwait(false);
+            return await RunAsync(request, started, timeout, linked.Token).ConfigureAwait(false);
         }
         catch (NavigationFailedException exception) when (exception.KeepsDocument)
         {
@@ -906,21 +989,17 @@ public sealed partial class Page
         finally
         {
             _navigationGate.Release();
-            if (browserUi is not null)
-            {
-                Interlocked.CompareExchange(ref _browserUiNavigation, null, browserUi);
-            }
         }
     }
 
     /// <summary>
-    /// https://html.spec.whatwg.org/multipage/browsing-the-web.html#set-the-ongoing-navigation — a
-    /// cross-document script navigation replaces the navigable's ongoing navigation, which aborts an
-    /// uncommitted host (browser UI) navigation. Loop thread only.
+    /// https://html.spec.whatwg.org/multipage/browsing-the-web.html#set-the-ongoing-navigation: gives up every navigation that has
+    /// not committed. One that has does not listen any more. Loop thread only.
     /// </summary>
-    internal void AbortBrowserUiNavigation() => Interlocked.Exchange(ref _browserUiNavigation, null)?.Cancel();
+    internal void AbortUncommittedNavigations()
+        => Interlocked.Exchange(ref _ongoingNavigation, new CancellationTokenSource()).Cancel();
 
-    private async Task<PageResponse?> RunAsync(NavigationRequest request, CancellationTokenSource timeout, CancellationToken cancellationToken)
+    private async Task<PageResponse?> RunAsync(NavigationRequest request, long started, CancellationTokenSource timeout, CancellationToken cancellationToken)
     {
         var current = _url;
         var initiatorUrl = request.InitiatorUrl ?? current;
@@ -958,8 +1037,10 @@ public sealed partial class Page
                 {
                     // Both events in this request, so that a host that waited for the navigation finds them fired.
                     var previous = _url;
+                    var sameOrigin = request.Creator is not { } initiator
+                        || initiator.Origin.IsSameOrigin(Dom.DomDocumentMetadata.CreatorOrigin(runtime.Dom));
                     CommitFragment(runtime, href,
-                        ReplacesEntry(runtime, HistoryHandling.Auto, href) ? HistoryMode.Replace : request.History);
+                        ReplacesEntry(runtime, HistoryHandling.Auto, href, sameOrigin) ? HistoryMode.Replace : request.History);
                     FirePopState(engine, serializedState: null);
                     FireHashChange(runtime, previous, href);
                 }
@@ -975,15 +1056,23 @@ public sealed partial class Page
         // Minted here rather than at the commit, because a client is told a navigation started before
         // anything has been fetched and every signal of the document it produces has to carry the same value.
         var loaderId = NextLoaderId();
-        ReportNavigationStarted(href, loaderId);
-
         if (_load is not null || _loop.HasEngine)
         {
-            var stay = await _loop.PostAsync(FireBeforeUnload).ConfigureAwait(false);
+            var stay = await _loop.PostAsync(engine =>
+            {
+                // This waits for the script that navigates, and a later navigation of that script has taken its place by now.
+                request.Ongoing?.ThrowIfCancellationRequested();
+                ReportNavigationStarted(href, loaderId);
+                return FireBeforeUnload(engine);
+            }).ConfigureAwait(false);
             if (stay && request.Options.AllowCancel)
             {
                 throw new NavigationFailedException(href, "Navigation to '" + href + "' was cancelled by the page's beforeunload handler.");
             }
+        }
+        else
+        {
+            ReportNavigationStarted(href, loaderId);
         }
 
         string markup;
@@ -1028,21 +1117,31 @@ public sealed partial class Page
         var commit = _loop.PostWithoutEngineAsync(engine =>
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (_browserUiNavigation is { } ui && ui.Token == request.NavigationCancellation)
-            {
-                // Committed: from here a script navigation starts after this one rather than cancelling it.
-                _browserUiNavigation = null;
-            }
 
-            return Commit(engine,
-                new CommitRequest(finalUrl, markup, response, request.History, request.TraversalIndex, referrer, signals.Reached, loaderId,
+            // A client of the protocol has a timeout of its own and reads the page while it loads, so nothing waits for ever.
+            var waits = !request.Unattended && request.Options.WaitUntil == WaitUntilState.Load;
+            TimeSpan? limit = request.Options.Timeout == Timeout.InfiniteTimeSpan || !waits && _observer is not null
+                ? null
+                : request.Options.Timeout - Stopwatch.GetElapsedTime(started);
+            Commit(engine,
+                new CommitRequest(finalUrl, markup, response, request.History, request.TraversalIndex, referrer,
+                    // The failure below ends the call then, and not the phase.
+                    phase => signals.Reached(phase == NavigationPhase.Stopped && LoadTimedOut ? NavigationPhase.Committed : phase), loaderId,
                     // Reload also forces a new document for POST and history traversal; those retain their own navigation types.
                     NavigationType: request.History == HistoryMode.Traverse ? 2 : request.Reload && request.Body is null ? 1 : 0,
                     RedirectCount: redirectCount,
                     ContentType: contentType,
                     Creator: creator,
                     NavigationState: request.NavigationState,
-                    ResourceTiming: resourceTiming));
+                    ResourceTiming: resourceTiming,
+                    LoadLimit: limit));
+            if (LoadTimedOut)
+            {
+                var failure = LoadTimeout(href);
+                if (!request.Unattended) throw failure;
+                _recorder.Add(PageErrorKind.ReportedError, failure.Message, "Navigation");
+            }
+            return true;
         });
 
         if (request.Options.WaitUntil == WaitUntilState.Load)
@@ -1082,25 +1181,26 @@ public sealed partial class Page
         return response;
     }
 
-    /// <summary>Tells the watcher that a document is loading, in place of one that has not committed.</summary>
+    /// <summary>Tells the watcher that a document is loading, in place of one whose load has not ended.</summary>
     private void ReportNavigationStarted(string url, string loaderId)
     {
         lock (_loadingGate)
         {
-            _uncommittedLoaderId = _observer is null ? null : loaderId;
+            _loadingLoaderId = _observer is null ? null : loaderId;
             _observer?.NavigationStarted(url, loaderId);
         }
     }
 
     /// <summary>
-    /// Tells the watcher that the page loads nothing any more, when the last navigation has ended and the one that it was told
-    /// of has not committed.
+    /// Tells the watcher that the page loads nothing any more, when the last navigation has ended and the load that it was told
+    /// of has not: there was no document, or a limit or an error ended its load.
     /// </summary>
     private async Task ReportNavigationStoppedAsync()
     {
         try
         {
-            // A script may have ended the navigation and be about to start the next one. That one counts after this request.
+            // A script may have ended the navigation and be about to start the next one. That one counts after this request. A call
+            // that waits only for the commit has ended while the document loads, and this request comes after that load.
             await _loop.PostWithoutEngineAsync(static _ => true, bracketed: false).ConfigureAwait(false);
         }
         catch (Exception)
@@ -1110,12 +1210,12 @@ public sealed partial class Page
 
         lock (_loadingGate)
         {
-            if (_closed || _navigations != 0 || _uncommittedLoaderId is not { } loaderId)
+            if (_closed || _navigations != 0 || _loadingLoaderId is not { } loaderId)
             {
                 return;
             }
 
-            _uncommittedLoaderId = null;
+            _loadingLoaderId = null;
             _observer?.NavigationStopped(loaderId);
         }
     }
@@ -1135,12 +1235,17 @@ public sealed partial class Page
         {
             lock (_page._loadingGate)
             {
-                if (--_page._navigations != 0 || _page._uncommittedLoaderId is null) return;
+                if (--_page._navigations != 0 || _page._loadingLoaderId is null) return;
             }
 
             _ = _page.ReportNavigationStoppedAsync();
         }
     }
+
+    private bool LoadTimedOut => _loop.CurrentEngine is { } engine && PageRuntime.Find(engine)?.Parser is { LoadTimedOut: true };
+
+    private static NavigationFailedException LoadTimeout(string url)
+        => new(url, "The document of '" + url + "' did not finish loading in time, so its load was stopped.", timedOut: true);
 
     private async Task<FetchedDocument> FetchDocumentAsync(
         UrlRecord target,
@@ -1270,6 +1375,7 @@ public sealed partial class Page
         var runtime = PageRuntime.Find(engine)!;
         runtime.NavigationType = request.NavigationType;
         runtime.NavigationRedirectCount = request.RedirectCount;
+        runtime.LoadLimit = request.LoadLimit;
         LoadInto(engine, request.Url, request.Markup, request.Response, request.Referrer, request.OnPhase, request.LoaderId,
             request.ContentType, request.Creator, request.ResourceTiming);
 
@@ -1419,11 +1525,12 @@ public sealed partial class Page
     /// </remarks>
     private void Reached(PageRuntime runtime, NavigationPhase phase, string loaderId)
     {
-        if (phase == NavigationPhase.Committed)
+        // The watcher takes the end of the load from the phase itself.
+        if (phase is NavigationPhase.Loaded or NavigationPhase.Stopped)
         {
             lock (_loadingGate)
             {
-                if (_uncommittedLoaderId == loaderId) _uncommittedLoaderId = null;
+                if (_loadingLoaderId == loaderId) _loadingLoaderId = null;
             }
         }
 
@@ -1446,7 +1553,7 @@ public sealed partial class Page
             ReportTitle(Dom.DomDocumentReads.Title(runtime.Dom, runtime.Document));
         }
 
-        if (phase == NavigationPhase.Loaded)
+        if (phase is NavigationPhase.Loaded or NavigationPhase.Stopped)
         {
             ArmNetworkIdle(loaderId);
         }
@@ -1656,6 +1763,8 @@ public sealed partial class Page
         long SourceDocumentId = -1,
         bool BrowserUi = false,
         DocumentCreationFacts? Creator = null,
+        bool Unattended = false,
+        CancellationToken? Ongoing = null,
         CancellationToken NavigationCancellation = default);
 
     private DocumentCreationFacts CreationFactsOf(Engine engine, bool includeBaseUrl)
@@ -1683,7 +1792,8 @@ public sealed partial class Page
         string ContentType = Dom.DomContentType.Html,
         DocumentCreationFacts? Creator = null,
         SerializationRecord? NavigationState = null,
-        FetchResourceTiming? ResourceTiming = null);
+        FetchResourceTiming? ResourceTiming = null,
+        TimeSpan? LoadLimit = null);
 
     /// <summary>Mints the identifier the next document carries, unique for the life of the page.</summary>
     private string NextLoaderId()
@@ -1718,6 +1828,7 @@ public sealed partial class Page
                     _domContentLoaded.TrySetResult();
                     break;
 
+                // Also for a load that was stopped: none of the others comes any more.
                 default:
                     _committed.TrySetResult();
                     _domContentLoaded.TrySetResult();

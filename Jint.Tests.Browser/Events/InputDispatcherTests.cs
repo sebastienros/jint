@@ -51,7 +51,12 @@ public sealed class InputDispatcherTests
     [TestCase("<details id=d open><summary id=target>S</summary>x</details>", "Enter", "d.open", false, "keydown,click,keyup")]
     [TestCase("<details id=d open><summary>S</summary><summary id=target>T</summary>x</details>", "Enter", "d.open", true, "keydown,keyup")]
     [TestCase("<summary id=target>S</summary>", "Enter", "true", true, "keydown,keyup")]
-    public async Task FocusedCheckablesAndSummariesActivateFromTheKeyboard(string markup, string key, string state, bool expected, string order)
+    [TestCase("<a id=target href=#x>L</a>", "Enter", "location.hash === '#x'", true, "keydown,click,keyup")]
+    [TestCase("<a id=target href=#x>L</a>", " ", "location.hash === '#x'", false, "keydown,keypress,keyup")]
+    [TestCase("<a id=target href=#x contenteditable>L</a>", "Enter", "location.hash === '#x'", false, "keydown,keyup")]
+    [TestCase("<a id=target tabindex=0>L</a>", "Enter", "true", true, "keydown,keyup")]
+    [TestCase("<img usemap=#m><map name=m><area id=target href=#x></map>", "Enter", "location.hash === '#x'", true, "keydown,click,keyup")]
+    public async Task FocusedElementsActivateFromTheKeyboard(string markup, string key, string state, bool expected, string order)
     {
         await using var browser = new Browser();
         var page = await browser.NewPageAsync();

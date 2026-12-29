@@ -86,16 +86,16 @@ internal static class LocationInstaller
                 PropertyFlag.OnlyEnumerable));
     }
 
+    internal static void Navigate(PageRuntime runtime, string url)
+        => runtime.Page.RequestNavigation(url, HistoryFor(runtime), engine: runtime.Engine);
+
     /// <summary>
     /// https://html.spec.whatwg.org/multipage/nav-history-apis.html#location-object-navigate, for every member but
     /// <c>replace()</c> and <c>reload()</c>: a document that has not completely loaded gives up its entry, unless a user has just
-    /// used the page.
+    /// used the page of the script that asks, <paramref name="source"/>. The document can be that of another page.
     /// </summary>
-    internal static void Navigate(PageRuntime runtime, string url)
-        => runtime.Page.RequestNavigation(
-            url,
-            Events.BrowserEventRealm.Of(runtime.Engine).HasTransientActivation ? HistoryHandling.Auto : HistoryHandling.ReplaceBeforeLoad,
-            engine: runtime.Engine);
+    internal static HistoryHandling HistoryFor(PageRuntime source)
+        => Events.BrowserEventRealm.Of(source.Engine).HasTransientActivation ? HistoryHandling.Auto : HistoryHandling.ReplaceBeforeLoad;
 
     /// <summary>
     /// A component read: the document's URL through the WHATWG parser, or the empty string for a URL the

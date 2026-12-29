@@ -56,7 +56,7 @@ PageResponse? response = await page.SubmitFormAsync("#login");
 
 This runs validation, the `submit` and `formdata` events, and the GET or POST. The result is `null` when nothing matched, validation failed or the page cancelled the event.
 
-Pressing Enter in a text field, or Enter or Space on a submit button, submits as in a browser.
+Pressing Enter in a text field, or Enter or Space on a submit button, submits as in a browser. Enter on a focused link follows it.
 
 :::note[Color inputs]
 `<input type=color>` accepts CSS names, hex, RGB, HSL and HWB. An invalid color becomes black. The `alpha` attribute, `display-p3`, system colors and other color functions throw. `FillAsync` returns `false`, so set the value with a script and dispatch `input` yourself.

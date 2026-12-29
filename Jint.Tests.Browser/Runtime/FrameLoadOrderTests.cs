@@ -121,7 +121,7 @@ public sealed class FrameLoadOrderTests
                     <iframe src=/a onload="heard.push('load a')"></iframe>
                     <iframe srcdoc="<p>b" onload="heard.push('load b')"></iframe>
                     """),
-            configureBrowser: options => options.MaxTaskDuration = TimeSpan.FromMilliseconds(100));
+            configureBrowser: static options => options.LimitTasksByWork());
         await fixture.Page.NavigateAsync(fixture.Url("/")).WaitAsync(Jint.Tests.TestBudgets.WedgeCeiling);
         (await fixture.Page.EvaluateAsync<string>("heard.join()")).Should().Be(expected + "load a,load b,page");
         fixture.Page.Errors.Should().ContainSingle().Which.Kind.Should().Be(global::Jint.Browser.PageErrorKind.BudgetExceeded);

@@ -9,7 +9,7 @@ namespace Jint.Browser.Runtime.Parsing;
 /// <remarks>
 /// <b>Timers fire exactly where a browser fires them.</b> The native parser runs on the page loop. While it is
 /// tokenizing, the loop runs nothing else, because in a browser the parser is the task the event loop is running.
-/// While it waits, <see cref="PumpUntil(Task)"/> runs one task and its microtasks at a time, so timers, promise
+/// While it waits, <see cref="PumpUntil(Task, CancellationToken)"/> runs one task and its microtasks at a time, so timers, promise
 /// jobs and animation frames run while the page waits for the network.
 /// </remarks>
 internal sealed class ParserPump
@@ -45,35 +45,38 @@ internal sealed class ParserPump
     /// Waits for <paramref name="task"/> on the loop, running due timers, promise jobs and animation frames
     /// while it is in flight.
     /// </summary>
-    internal T PumpUntil<T>(Task<T> task)
+    /// <exception cref="OperationCanceledException"><paramref name="stop"/> ended the wait.</exception>
+    internal T PumpUntil<T>(Task<T> task, CancellationToken stop)
     {
-        PumpUntil((Task) task);
+        PumpUntil((Task) task, stop);
+
+        // A client of the host can go on after its request was cancelled.
+        if (!task.IsCompleted) throw new OperationCanceledException(stop);
         return task.GetAwaiter().GetResult();
     }
 
-    /// <inheritdoc cref="PumpUntil{T}(Task{T})" />
+    /// <inheritdoc cref="PumpUntil{T}(Task{T}, CancellationToken)" />
     /// <remarks>
-    /// When the document is left or the page closes, this returns before the task has completed. A fetch is
-    /// cancelled with the same token, so it is about to complete with a cancellation of its own.
+    /// When the load stops, the document is left or the page closes, this returns before the task has completed.
     /// </remarks>
-    internal void PumpUntil(Task task)
+    internal void PumpUntil(Task task, CancellationToken stop)
     {
         // Without this wake the loop would sit out an idle interval after the network answered.
         task.ContinueWith(static (_, state) => Wake((Engine.TaskOperations) state!), _tasks, TaskScheduler.Default);
 
-        PumpUntil(() => task.IsCompleted, TimeSpan.MaxValue);
+        PumpUntil(() => task.IsCompleted, TimeSpan.MaxValue, stop);
     }
 
     /// <summary>
     /// Pumps until <paramref name="completed"/> answers <see langword="true"/> or <paramref name="deadline"/>
-    /// passes, and answers whether it completed.
+    /// passes, and answers whether it completed. <paramref name="stop"/> ends the wait too, after the task that cancels it.
     /// </summary>
     /// <remarks>
     /// The overload for work that has no <see cref="Task"/> to await: a module import settles into the
     /// engine's own job queue, so it makes progress only when the loop gives it turns and there is nothing
     /// but the operation itself to ask.
     /// </remarks>
-    internal bool PumpUntil(Func<bool> completed, TimeSpan deadline)
+    internal bool PumpUntil(Func<bool> completed, TimeSpan deadline, CancellationToken stop)
     {
         if (completed())
         {
@@ -84,7 +87,7 @@ internal sealed class ParserPump
         IsWaiting = true;
         try
         {
-            return PumpUntilCompleted(completed, deadline);
+            return PumpUntilCompleted(completed, deadline, stop);
         }
         finally
         {
@@ -92,13 +95,13 @@ internal sealed class ParserPump
         }
     }
 
-    private bool PumpUntilCompleted(Func<bool> completed, TimeSpan deadline)
+    private bool PumpUntilCompleted(Func<bool> completed, TimeSpan deadline, CancellationToken stop)
     {
         var started = Stopwatch.GetTimestamp();
 
         while (!completed())
         {
-            if (Stopwatch.GetElapsedTime(started) > deadline)
+            if (stop.IsCancellationRequested || Stopwatch.GetElapsedTime(started) > deadline)
             {
                 return false;
             }
@@ -112,16 +115,16 @@ internal sealed class ParserPump
                 _onPumpError(exception);
             }
 
-            if (completed())
+            if (stop.IsCancellationRequested || completed())
             {
-                return true;
+                continue;
             }
 
             Drain();
 
-            if (completed())
+            if (stop.IsCancellationRequested || completed())
             {
-                return true;
+                continue;
             }
 
             var next = _tasks.TimeUntilNextScheduledWork;

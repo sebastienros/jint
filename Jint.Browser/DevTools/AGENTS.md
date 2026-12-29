@@ -18,7 +18,8 @@ are in [`Jint.DevTools`](../../Jint.DevTools/AGENTS.md).
 - A failed parse drops its history notices and still sends the requested navigations. Input that arrived during the parse
   answers after the notices it caused.
 - **Every `frameStartedLoading` needs a `frameStoppedLoading`**, or a client that waits after a click hangs. When a navigation
-  ends without a document, `Page` reports it (`NavigationStopped`), unless a later one runs or waits. No lifecycle event then.
+  ends without a document, or its load fails after the commit, `Page` reports it (`NavigationStopped`), unless a later one runs
+  or waits. No lifecycle event then.
 - `DOM.documentUpdated` comes after `frameNavigated`, as in Chrome.
 - Make a named isolated world again for every document (`DevToolsTarget.Replace`). Puppeteer and Playwright create theirs
   once.
