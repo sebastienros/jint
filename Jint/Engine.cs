@@ -2449,6 +2449,10 @@ public sealed partial class Engine : IDisposable
         return envRec.GetThisBinding();
     }
 
+    [DoesNotReturn]
+    private static void ThrowAlreadyDeclared(Realm realm, Key name)
+        => Throw.SyntaxError(realm, $"Identifier '{name}' has already been declared");
+
     /// <summary>
     /// https://tc39.es/ecma262/#sec-globaldeclarationinstantiation
     /// </summary>
@@ -2474,8 +2478,43 @@ public sealed partial class Engine : IDisposable
         var annexBFunctions = _isStrict || script.Strict ? null : hoistingScope._annexBFunctionDeclarations;
         _annexBFunctionDeclarations = null;
 
+        var varNames = script.GetVarNames(hoistingScope);
+        var lexNames = script.GetLexNames(hoistingScope);
+
+        // Every name is checked before the first binding is created, so a script that is refused declares nothing. Names
+        // that are taken come first (steps 3 and 4, a SyntaxError), then those that the global object cannot get (steps 8
+        // and 10, a TypeError).
+        for (var i = 0; i < lexNames.Count; i++)
+        {
+            foreach (var dn in lexNames[i].BoundNames)
+            {
+                if (env.HasLexicalDeclaration(dn) || env.HasRestrictedGlobalProperty(dn))
+                {
+                    ThrowAlreadyDeclared(realm, dn);
+                }
+            }
+        }
+
+        for (var i = 0; i < varNames.Count; i++)
+        {
+            if (env.HasLexicalDeclaration(varNames[i]))
+            {
+                ThrowAlreadyDeclared(realm, varNames[i]);
+            }
+        }
+
         if (functionDeclarations != null)
         {
+            // the specification has these among the var names
+            foreach (var d in functionDeclarations)
+            {
+                var fn = (Key) d.Id!.Name;
+                if (env.HasLexicalDeclaration(fn))
+                {
+                    ThrowAlreadyDeclared(realm, fn);
+                }
+            }
+
             for (var i = functionDeclarations.Count - 1; i >= 0; i--)
             {
                 var d = functionDeclarations[i];
@@ -2494,15 +2533,9 @@ public sealed partial class Engine : IDisposable
             }
         }
 
-        var varNames = script.GetVarNames(hoistingScope);
         for (var j = 0; j < varNames.Count; j++)
         {
             var vn = varNames[j];
-            if (env.HasLexicalDeclaration(vn))
-            {
-                Throw.SyntaxError(realm, $"Identifier '{vn}' has already been declared");
-            }
-
             if (!declaredFunctionNames.Contains(vn))
             {
                 var vnDefinable = env.CanDeclareGlobalVar(vn);
@@ -2516,17 +2549,11 @@ public sealed partial class Engine : IDisposable
         }
 
         PrivateEnvironment? privateEnv = null;
-        var lexNames = script.GetLexNames(hoistingScope);
         for (var i = 0; i < lexNames.Count; i++)
         {
             var declaration = lexNames[i];
             foreach (var dn in declaration.BoundNames)
             {
-                if (env.HasLexicalDeclaration(dn) || env.HasRestrictedGlobalProperty(dn))
-                {
-                    Throw.SyntaxError(realm, $"Identifier '{dn}' has already been declared");
-                }
-
                 if (declaration.IsConstantDeclaration)
                 {
                     env.CreateImmutableBinding(dn, strict: true);
@@ -2543,11 +2570,6 @@ public sealed partial class Engine : IDisposable
         {
             var f = functionToInitialize[i];
             Key fn = f.Name!;
-
-            if (env.HasLexicalDeclaration(fn))
-            {
-                Throw.SyntaxError(realm, $"Identifier '{fn}' has already been declared");
-            }
 
             var fo = realm.Intrinsics.Function.InstantiateFunctionObject(f, env, privateEnv);
             env.CreateGlobalFunctionBinding(fn, fo, canBeDeleted: false);
@@ -2953,8 +2975,6 @@ public sealed partial class Engine : IDisposable
         var functionDeclarations = hoistingScope._functionDeclarations;
         if (!strict && (hoistingScope._variablesDeclarations != null || functionDeclarations != null))
         {
-            void ThrowDuplicateBindingError(Key name) => Throw.SyntaxError(realm, $"Identifier '{name}' has already been declared");
-
             var varNames = script.GetVarNames(hoistingScope);
             if (functionDeclarations != null)
             {
@@ -2973,7 +2993,7 @@ public sealed partial class Engine : IDisposable
                     var varName = varNames[i];
                     if (globalEnvironmentRecord.HasLexicalDeclaration(varName))
                     {
-                        ThrowDuplicateBindingError(varName);
+                        ThrowAlreadyDeclared(realm, varName);
                     }
                 }
             }
@@ -2991,7 +3011,7 @@ public sealed partial class Engine : IDisposable
                         var varName = varNames[i];
                         if (thisEnvRec.HasBinding(varName))
                         {
-                            ThrowDuplicateBindingError(varName);
+                            ThrowAlreadyDeclared(realm, varName);
                         }
                     }
                 }
@@ -3013,7 +3033,7 @@ public sealed partial class Engine : IDisposable
                     var varName = varNames[i];
                     if (funcEnv.HasBinding(varName))
                     {
-                        ThrowDuplicateBindingError(varName);
+                        ThrowAlreadyDeclared(realm, varName);
                     }
 
                     // Non-arrow functions always have an implicit "arguments" binding per spec
@@ -3023,7 +3043,7 @@ public sealed partial class Engine : IDisposable
                     if (string.Equals(varName.Name, "arguments", StringComparison.Ordinal)
                         && funcEnv._functionObject._thisMode != FunctionThisMode.Lexical)
                     {
-                        ThrowDuplicateBindingError(varName);
+                        ThrowAlreadyDeclared(realm, varName);
                     }
                 }
             }
