@@ -213,6 +213,26 @@ public sealed class SanitizerApiTests
         fixture.Text("sc.textContent").Should().Be("");
     }
 
+    // Jint runs none of these. A browser that shows the sanitized markup does.
+    [TestCase("onanimationstart")]
+    [TestCase("ongotpointercapture")]
+    [TestCase("onlostpointercapture")]
+    [TestCase("onpointerrawupdate")]
+    [TestCase("onfullscreenchange")]
+    [TestCase("onwebkitanimationend")]
+    [TestCase("onbegin")]
+    [TestCase("onend")]
+    [TestCase("onrepeat")]
+    public void SetHtmlRemovesTheHandlersOfOtherSpecifications(string name)
+    {
+        using var fixture = DomTestFixture.Create("<main></main>");
+        fixture.Execute($$"""
+            var m = document.querySelector('main');
+            m.setHTML('<p {{name}}="x()" title="t">a</p><svg><set {{name}}="x()"></set></svg>', { sanitizer: {} });
+            """);
+        fixture.Text("m.innerHTML").Should().Be("<p title=\"t\">a</p><svg><set></set></svg>");
+    }
+
     [Test]
     public void SanitizerHandlerListCoversEveryBrowserEventHandlerAttribute()
     {
