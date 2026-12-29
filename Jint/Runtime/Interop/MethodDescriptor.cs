@@ -679,7 +679,7 @@ internal sealed class MethodDescriptor
                 else if (value.IsUndefined() && methodParameter.IsOptional)
                 {
                     // undefined is considered missing, null is considered explicit value
-                    converted = methodParameter.DefaultValue;
+                    converted = System.Type.Missing;
                 }
                 else if (value is JsNumber jsNumber && InteropHelper.TryConvertNumberFast(jsNumber._value, parameterType, out converted))
                 {

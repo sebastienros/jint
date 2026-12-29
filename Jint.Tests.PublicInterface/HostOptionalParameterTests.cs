@@ -48,6 +48,22 @@ public class HostOptionalParameterTests
         engine.Evaluate("size({ Size: 3 })").AsNumber().Should().Be(3);
     }
 
+    /// <summary>For a constructor <c>undefined</c> is a missing argument, on every framework.</summary>
+    [Test]
+    public void UndefinedGivesAConstructorTheDefaultValue()
+    {
+        var engine = new Engine();
+        engine.SetValue("Pair", typeof(Pair));
+
+        engine.Evaluate("new Pair(undefined, undefined).Text").AsString().Should().Be("a 5");
+        engine.Evaluate("new Pair(undefined, 3).Text").AsString().Should().Be("a 3");
+    }
+
+    public sealed class Pair(string name = "a", int number = 5)
+    {
+        public string Text => $"{name} {number}";
+    }
+
     /// <summary>The script gives no argument for the constructor, so its parameters have the values that they declare.</summary>
     [Test]
     public void AnObjectBecomesAClassWithTheDefaultValuesOfItsConstructor()
@@ -66,16 +82,23 @@ public class HostOptionalParameterTests
     /// </summary>
     [Test]
     [TestCase("host.Name()", "One")]
+    [TestCase("new Made(undefined, undefined).Text", "One -5")]
     [TestCase("host.Signed()", "-5")]
     [TestCase("host.MaybeSigned()", "6")]
     [TestCase("host.Unsigned()", "7")]
     [TestCase("host.MaybeUnsigned()", "8")]
-    public void AMethodGetsADefaultValueThatTheMetadataHasAsANumber(string call, string expected)
+    public void ADefaultValueThatTheMetadataHasAsANumberIsConverted(string call, string expected)
     {
         var engine = new Engine();
         engine.SetValue("host", new WithDefaultsOfOtherTypes());
+        engine.SetValue("Made", typeof(MadeWithDefaults));
 
         engine.Evaluate(call).AsString().Should().Be(expected);
+    }
+
+    public sealed class MadeWithDefaults(Level? level = Level.One, nint size = -5)
+    {
+        public string Text => $"{level} {size}";
     }
 
     public sealed class WithDefaultsOfOtherTypes
