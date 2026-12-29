@@ -254,6 +254,26 @@ public sealed class ImportBaseUrlTests
         (await ResultAsync(fixture, "window")).Should().Be("/later/");
     }
 
+    /// <summary>
+    /// https://html.spec.whatwg.org/multipage/webappapis.html#resolve-a-module-specifier: a scope is a prefix only when it ends with
+    /// a slash. Any other is the URL of one script.
+    /// </summary>
+    [TestCase("/sub", "/sub/", "/")]
+    [TestCase("/sub/a", "/sub/a.html", "/")]
+    [TestCase("/sub/a.html", "/sub/a.html?b", "/")]
+    [TestCase("/sub/a.html", "/sub/a.html", "/later/")]
+    [TestCase("/sub/", "/sub/a.html", "/later/")]
+    public async Task AScopeWithoutASlashAtItsEndIsOneUrl(string scope, string baseUrl, string expected)
+    {
+        await using var fixture = await LoadedAsync($$"""
+            <base href="{{baseUrl}}">
+            <script type=importmap>{ "imports": { "dep": "/dep.js" }, "scopes": { "{{scope}}": { "dep": "/later/dep.js" } } }</script>
+            <script>window.result = import('dep').then(m => m.from, e => 'failed: ' + e);</script>
+            """);
+
+        (await ResultAsync(fixture, "window")).Should().Be(expected);
+    }
+
     /// <summary>The name of the script is a different thing: an error still names the URL of the document.</summary>
     [Test]
     public async Task AnErrorInASrcdocFrameStillNamesItsDocument()

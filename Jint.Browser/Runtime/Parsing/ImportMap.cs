@@ -9,8 +9,8 @@ namespace Jint.Browser.Runtime.Parsing;
 /// <para>
 /// https://html.spec.whatwg.org/multipage/webappapis.html#import-maps — one map per document, declared by a
 /// <c>&lt;script type="importmap"&gt;</c> that must come before the first module script. Both halves are
-/// implemented: <c>imports</c>, and <c>scopes</c> whose longest matching prefix of the importing module's
-/// URL wins.
+/// implemented: <c>imports</c>, and <c>scopes</c>, of which the longest one that matches the base URL of the importing script or
+/// module wins. A scope that ends in a slash matches as a prefix, and any other matches only that exact URL.
 /// </para>
 /// <para>
 /// <b>A key ending in a slash is a prefix mapping</b>, so <c>"lib/": "/vendor/lib/"</c> resolves
@@ -101,14 +101,16 @@ internal sealed class ImportMap
     /// about it.
     /// </summary>
     /// <param name="specifier">The specifier as written in the importing module.</param>
-    /// <param name="referrer">The importing module's URL, which selects the scope.</param>
+    /// <param name="referrer">The base URL of the importing script or module, which selects the scope.</param>
     internal string? Resolve(string specifier, string? referrer)
     {
         if (referrer is { Length: > 0 })
         {
             foreach (var scope in _scopes)
             {
-                if (referrer.StartsWith(scope.Prefix, StringComparison.Ordinal)
+                if ((scope.Prefix.EndsWith('/')
+                        ? referrer.StartsWith(scope.Prefix, StringComparison.Ordinal)
+                        : string.Equals(referrer, scope.Prefix, StringComparison.Ordinal))
                     && Match(scope.Entries, specifier) is { } scoped)
                 {
                     return scoped;

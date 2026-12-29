@@ -141,7 +141,7 @@ internal sealed class PageModuleScriptLoader : AsyncModuleLoader, IAsyncModuleLo
     }
 
     /// <summary>
-    /// The base URL the document has now. An inline module takes it when it is registered, and an <c>import()</c> takes it when
+    /// The base URL the document has now. A module script takes it when it is prepared, and an <c>import()</c> takes it when
     /// no script with a URL asks, as from an event handler or from code of the host.
     /// </summary>
     internal string BaseUrl => BaseUrlSource();
@@ -164,10 +164,9 @@ internal sealed class PageModuleScriptLoader : AsyncModuleLoader, IAsyncModuleLo
     internal PageModuleScriptLoader ForDocument(Func<string> baseUrl)
         => new(_network, _requests, _emulation, baseUrl, _maxBytes);
 
-    /// <summary>Registers an inline module's source and answers the specifier that names it.</summary>
-    internal string AddInline(string source)
+    /// <summary>Registers an inline module's source with its base URL and answers the specifier that names it.</summary>
+    internal string AddInline(string source, string baseUrl)
     {
-        var baseUrl = BaseUrl;
         var key = baseUrl;
         var url = UrlParser.Parse(key);
 
@@ -215,12 +214,12 @@ internal sealed class PageModuleScriptLoader : AsyncModuleLoader, IAsyncModuleLo
         // The base URL also chooses the scope of the import map.
         var referrer = ReferrerOf(referencingModuleLocation);
         var mapped = Map?.Resolve(specifier, referrer);
-        var absolute = mapped ?? (IsUrlLike(specifier) ? PageUrl.Resolve(specifier, referrer) : null);
+        var absolute = mapped ?? (PageUrl.IsUrlSpecifier(specifier) ? PageUrl.Resolve(specifier, referrer) : null);
 
         if (absolute is null)
         {
             Throw.ModuleResolutionException(
-                IsUrlLike(specifier)
+                PageUrl.IsUrlSpecifier(specifier)
                     ? "The specifier could not be resolved against the document's base URL"
                     : "A bare specifier can only be resolved through an import map, and this document's map has no entry for it",
                 specifier,
@@ -317,12 +316,6 @@ internal sealed class PageModuleScriptLoader : AsyncModuleLoader, IAsyncModuleLo
 
     /// <summary>How many hops a module's redirect chain may follow.</summary>
     private const int MaxRedirects = 20;
-
-    private static bool IsUrlLike(string specifier)
-        => specifier.StartsWith('/')
-        || specifier.StartsWith("./", StringComparison.Ordinal)
-        || specifier.StartsWith("../", StringComparison.Ordinal)
-        || UrlParser.Parse(specifier) is not null;
 
     private static bool IsJavaScript(string? contentType)
     {

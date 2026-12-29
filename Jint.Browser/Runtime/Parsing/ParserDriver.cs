@@ -1455,11 +1455,12 @@ internal sealed partial class ParserDriver : IDisposable
         var state = _resourceSources.GetValue(script, static _ => new ResourceSource());
         if (state.ModuleStarted || load.IsCancellationRequested) { completed?.Invoke(); return; }
         state.ModuleStarted = true;
+        var baseUrl = state.ModuleBaseUrl ?? loader.BaseUrl;
         string specifier;
 
         if (Attribute(script, "src") is { Length: > 0 } source)
         {
-            var resolved = PageUrl.Resolve(source, loader.BaseUrl);
+            var resolved = PageUrl.Resolve(source, baseUrl);
 
             if (resolved is null)
             {
@@ -1480,7 +1481,7 @@ internal sealed partial class ParserDriver : IDisposable
                 return;
             }
 
-            specifier = loader.AddInline(text);
+            specifier = loader.AddInline(text, baseUrl);
         }
 
         ScriptsRun++;

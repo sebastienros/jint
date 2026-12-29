@@ -53,6 +53,8 @@ internal sealed partial class ParserDriver
         internal Node? StyleRequestRoot;
         internal bool StyleLoaded;
         internal bool ModuleStarted;
+        // The base URL of the document when the module script was prepared.
+        internal string? ModuleBaseUrl;
         internal bool RunsInOrder;
         internal MutationSubscription? ScriptSubscription;
     }
@@ -1328,6 +1330,7 @@ internal sealed partial class ParserDriver
         if (type == NativeScriptType.Module)
         {
             if (ModulesFor(script.OwnerDocument!) is not { } modules) return;
+            KeepBaseUrl(modules, script);
             if (IsAsync()) RunModule(modules, script);
             else RunInOrder(modules, script, ended => RunModule(modules, script, ended, evaluationPending: ended));
             return;
@@ -1346,6 +1349,13 @@ internal sealed partial class ParserDriver
             if (FetchScriptSource(script, mayPump: false) is { } body) RunNativeClassic(script, body);
         }
     }
+
+    /// <summary>
+    /// https://html.spec.whatwg.org/multipage/scripting.html#prepare-the-script-element takes the base URL of the document for an
+    /// inline module and for the <c>src</c> of another one. The module runs later, and a <c>base</c> element can have come by then.
+    /// </summary>
+    private void KeepBaseUrl(PageModuleScriptLoader loader, Element script)
+        => _resourceSources.GetValue(script, static _ => new ResourceSource()).ModuleBaseUrl = loader.BaseUrl;
 
     // Only a module can end later than its insertion, so a classic script waits here only behind one. A script delays the load
     // until it leaves the list, and it leaves the list however it ends. The next one gets a task of its own, because the failure

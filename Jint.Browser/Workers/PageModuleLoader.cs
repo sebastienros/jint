@@ -29,9 +29,9 @@ namespace Jint.Browser.Workers;
 /// filter that bounds the page that started it.
 /// </para>
 /// <para>
-/// <b>A bare specifier is refused, deliberately.</b> There is no import map yet (campaign item R3), so
-/// <c>import 'lodash'</c> has nothing to resolve against; refusing it with the reason is better than
-/// resolving it to a URL nobody asked for.
+/// <b>A bare specifier is refused.</b> A worker has no import map, so <c>import 'lodash'</c> has nothing to resolve against:
+/// https://html.spec.whatwg.org/multipage/webappapis.html#resolve-a-module-specifier. The URL of <c>new Worker('worker.js')</c>
+/// comes here too, and it is a URL and no specifier.
 /// </para>
 /// </remarks>
 internal sealed class PageModuleLoader : ModuleLoader, IModuleReferrerSource
@@ -46,6 +46,7 @@ internal sealed class PageModuleLoader : ModuleLoader, IModuleReferrerSource
     private readonly TimeSpan _timeout;
     private readonly string? _userAgent;
     private readonly string _credentials;
+    private readonly (string Url, string? Referrer)? _workerUrl;
     private readonly Uri? _sharedWorkerUrl;
     private readonly Uri? _creatorReferrer;
     private readonly ReferrerPolicy _creatorReferrerPolicy;
@@ -60,6 +61,7 @@ internal sealed class PageModuleLoader : ModuleLoader, IModuleReferrerSource
         TimeSpan timeout,
         string? userAgent,
         string credentials = "same-origin",
+        (string Url, string? Referrer)? workerUrl = null,
         Uri? sharedWorkerUrl = null,
         Uri? creatorReferrer = null,
         ReferrerPolicy creatorReferrerPolicy = ReferrerPolicy.StrictOriginWhenCrossOrigin)
@@ -72,6 +74,7 @@ internal sealed class PageModuleLoader : ModuleLoader, IModuleReferrerSource
         _maxBytes = maxBytes;
         _timeout = timeout;
         _credentials = credentials;
+        _workerUrl = workerUrl;
         _sharedWorkerUrl = sharedWorkerUrl;
         _creatorReferrer = creatorReferrer;
         _creatorReferrerPolicy = creatorReferrerPolicy;
@@ -129,19 +132,23 @@ internal sealed class PageModuleLoader : ModuleLoader, IModuleReferrerSource
             return default!;
         }
 
-        var resolved = PageUrl.Parse(specifier, ReferrerOf(referencingModuleLocation));
-
-        if (resolved is null || !PageUrl.IsNetworkScheme(resolved) || PageUrl.ToUri(resolved) is not { } uri)
+        if (!PageUrl.IsUrlSpecifier(specifier) && _workerUrl != (specifier, referencingModuleLocation))
         {
-            Throw.ModuleResolutionException(
-                "A worker resolves its modules over the page's network, so only an http(s) URL or a URL "
-                + "relative to one can be imported",
-                specifier,
-                referencingModuleLocation);
+            Throw.ModuleResolutionException("A bare specifier needs an import map, and a worker has none", specifier, referencingModuleLocation);
             return default!;
         }
 
-        return new ResolvedSpecifier(moduleRequest, uri.AbsoluteUri, uri, SpecifierType.RelativeOrAbsolute);
+        var resolved = PageUrl.Parse(specifier, ReferrerOf(referencingModuleLocation));
+
+        if (resolved is null)
+        {
+            Throw.ModuleResolutionException("The specifier could not be resolved against the URL of the module", specifier, referencingModuleLocation);
+            return default!;
+        }
+
+        // Every URL resolves, for import.meta.resolve(); LoadModuleContents says which of them can be loaded.
+        var uri = PageUrl.IsNetworkScheme(resolved) ? PageUrl.ToUri(resolved) : null;
+        return new ResolvedSpecifier(moduleRequest, uri?.AbsoluteUri ?? resolved.Serialize(), uri, SpecifierType.RelativeOrAbsolute);
     }
 
     /// <inheritdoc />
@@ -149,7 +156,11 @@ internal sealed class PageModuleLoader : ModuleLoader, IModuleReferrerSource
     {
         if (resolved.Uri is not { } uri)
         {
-            Throw.ModuleResolutionException("Invalid Module Specifier", resolved.ModuleRequest.Specifier, parent: null);
+            Throw.ModuleResolutionException(
+                "A worker resolves its modules over the page's network, so only an http(s) URL or a URL "
+                + "relative to one can be imported",
+                resolved.ModuleRequest.Specifier,
+                parent: null);
             return "";
         }
 

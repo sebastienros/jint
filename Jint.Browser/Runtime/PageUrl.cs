@@ -41,6 +41,16 @@ internal static class PageUrl
         return UrlParser.Parse(target, relativeTo);
     }
 
+    /// <summary>
+    /// https://html.spec.whatwg.org/multipage/webappapis.html#resolving-a-url-like-module-specifier: whether
+    /// <paramref name="specifier"/> is a URL. Any other is a bare name, which only an import map can resolve.
+    /// </summary>
+    internal static bool IsUrlSpecifier(string specifier)
+        => specifier.StartsWith('/')
+        || specifier.StartsWith("./", StringComparison.Ordinal)
+        || specifier.StartsWith("../", StringComparison.Ordinal)
+        || UrlParser.Parse(specifier) is not null;
+
     /// <summary>Whether a page can load this scheme over the network.</summary>
     internal static bool IsNetworkScheme(UrlRecord url)
         => string.Equals(url.Scheme, "http", StringComparison.Ordinal)
