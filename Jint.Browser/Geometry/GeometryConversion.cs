@@ -163,21 +163,7 @@ internal static class GeometryConversion
         if (value is ObjectInstance instance && instance.GetMethod(Native.Symbol.GlobalSymbolRegistry.Iterator) is { } iteratorMethod)
         {
             var iterator = value.GetIterator(owning, method: iteratorMethod);
-            var values = new List<double>(16);
-            try
-            {
-                while (iterator.TryIteratorStepValue(out var item))
-                {
-                    values.Add(TypeConverter.ToNumber(item));
-                }
-            }
-            finally
-            {
-                // An element whose conversion threw closes the iterator; a step that threw left the record done
-                // (sebastienros/jint#4431).
-                iterator.CloseIfNotDone(CompletionType.Throw);
-            }
-
+            var values = iterator.ConvertAll(TypeConverter.ToNumber);
             return FromSequence(owning, values, "Failed to construct '" + interfaceName + "'");
         }
 

@@ -314,6 +314,16 @@ public class BigIntTests
         ThrownErrorName(expression).Should().Be("TypeError");
     }
 
+    // https://tc39.es/ecma262/#sec-bigint-constructor-number-value step 4: ToBigInt refuses undefined, given or not.
+    [TestCase("BigInt()")]
+    [TestCase("BigInt(undefined)")]
+    [TestCase("BigInt.call(1n)")]
+    [TestCase("Reflect.apply(BigInt, undefined, [])")]
+    public void BigIntNeedsAValue(string expression)
+    {
+        ThrownErrorName(expression).Should().Be("TypeError");
+    }
+
     [Test]
     public void NewBigIntConvertsNothing()
     {

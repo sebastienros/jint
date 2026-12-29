@@ -288,22 +288,7 @@ internal sealed class JsNotification : JsEventTarget
         if (value is ObjectInstance instance && instance.GetMethod(Native.Symbol.GlobalSymbolRegistry.Iterator) is { } iteratorMethod)
         {
             var iterator = value.GetIterator(realm, method: iteratorMethod);
-            var pattern = new List<uint>();
-            try
-            {
-                while (iterator.TryIteratorStepValue(out var item))
-                {
-                    pattern.Add(TypeConverter.ToUint32(item));
-                }
-            }
-            finally
-            {
-                // An entry whose conversion threw closes the iterator; a step that threw left the record done
-                // (sebastienros/jint#4431).
-                iterator.CloseIfNotDone(CompletionType.Throw);
-            }
-
-            return [.. pattern];
+            return [.. iterator.ConvertAll(TypeConverter.ToUint32)];
         }
 
         return [TypeConverter.ToUint32(value)];
@@ -322,19 +307,11 @@ internal sealed class JsNotification : JsEventTarget
     {
         var iterator = Dom.DomConvert.SequenceIterator(realm, value, ConstructFailure, "actions", "NotificationOptions");
         var count = 0;
-
-        try
+        iterator.ForEach(item =>
         {
-            while (iterator.TryIteratorStepValue(out var item))
-            {
-                ConvertAction(realm, item);
-                count++;
-            }
-        }
-        finally
-        {
-            iterator.CloseIfNotDone(CompletionType.Throw);
-        }
+            ConvertAction(realm, item);
+            count++;
+        });
 
         return count;
     }

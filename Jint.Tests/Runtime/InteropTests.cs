@@ -3181,9 +3181,9 @@ new Thrower().ThrowExceptionWithMessage('boom');";
 
         RunTest(@"
                 var arr = new Array(a);
-                assert(arr.length === 2);
-                assert(arr[0].Name === 'Mike');
-                assert(arr[1].Name === 'Mika');
+                // The conversion has made an ordinary array of it, unlike of the list above.
+                assert(arr.length === 1);
+                assert(arr[0] === a);
             ");
 
         RunTest(@"

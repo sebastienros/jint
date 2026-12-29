@@ -2186,10 +2186,15 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal static void ThrowMaximumArraySizeReachedException(Engine engine, ulong capacity)
     {
-        Throw.MemoryLimitExceededException(
-            $"The array size {capacity} is larger than maximum allowed ({engine.Options.Constraints.MaxArraySize})"
-        );
+        throw CreateMaximumArraySizeReachedException(engine, capacity);
     }
+
+    /// <summary>
+    /// The exception of <see cref="ThrowMaximumArraySizeReachedException(Engine, ulong)"/>, for a caller that has something
+    /// to do with it before it throws it.
+    /// </summary>
+    internal static MemoryLimitExceededException CreateMaximumArraySizeReachedException(Engine engine, ulong capacity)
+        => new($"The array size {capacity} is larger than maximum allowed ({engine.Options.Constraints.MaxArraySize})");
 }
 
 internal static class ArrayPropertyDescriptorExtensions

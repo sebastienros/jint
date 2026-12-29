@@ -255,22 +255,8 @@ internal sealed class JsonWebKeyData
             return null;
         }
 
-        var result = new List<string>();
         var iterator = value.GetIterator(context.Realm);
-
-        try
-        {
-            while (iterator.TryIteratorStepValue(out var element))
-            {
-                result.Add(TypeConverter.ToString(element));
-            }
-        }
-        finally
-        {
-            iterator.CloseIfNotDone(CompletionType.Throw);
-        }
-
-        return result;
+        return iterator.ConvertAll(TypeConverter.ToString);
     }
 
     /// <summary>

@@ -68,19 +68,15 @@ internal static class StructuredSerializeOptions
     internal static List<JsValue> ReadTransferSequence(Realm realm, JsValue transfer, string operation, ICallable? iteratorMethod = null)
     {
         var iterator = transfer.GetIterator(realm, method: iteratorMethod);
-        var list = new List<JsValue>();
-        while (iterator.TryIteratorStepValue(out var item))
+        return iterator.ConvertAll(item =>
         {
             if (item is not ObjectInstance)
             {
-                iterator.Close(CompletionType.Throw);
                 Throw.TypeError(realm, $"Failed to execute '{operation}': The provided value is not of type 'object'.");
             }
 
-            list.Add(item);
-        }
-
-        return list;
+            return item;
+        });
     }
 }
 #endif

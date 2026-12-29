@@ -40,21 +40,18 @@ internal static class DomMarkupApis
                     + "': The provided value cannot be converted to a sequence.");
             }
 
-            roots = [];
             var iterator = sequence.GetIterator(realm.OwningRealm);
-            while (iterator.TryIteratorStepValue(out var item))
+            roots = iterator.ConvertAll(item =>
             {
                 if (item is not IDomWrapper { DomTarget: ShadowRoot root })
                 {
-                    // An element that is not a ShadowRoot closes the iterator first (sebastienros/jint#4431).
-                    iterator.Close(CompletionType.Throw);
                     Throw.TypeError(realm.OwningRealm, "Failed to execute '" + member
                         + "': Failed to convert value to 'ShadowRoot'.");
-                    return JsValue.Undefined;
+                    return null!;
                 }
 
-                roots.Add(root);
-            }
+                return root;
+            });
         }
 
         var document = node.OwnerDocument!;

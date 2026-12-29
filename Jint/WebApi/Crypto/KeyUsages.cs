@@ -62,25 +62,17 @@ internal static class KeyUsages
     {
         var usages = KeyUsage.None;
         var iterator = value.GetIterator(context.Realm);
-
-        try
+        iterator.ForEach(element =>
         {
-            while (iterator.TryIteratorStepValue(out var element))
+            var name = TypeConverter.ToString(element);
+            if (!TryParse(name, out var usage))
             {
-                var name = TypeConverter.ToString(element);
-                if (!TryParse(name, out var usage))
-                {
-                    context.ThrowTypeError(
-                        what + ": '" + name + "' is not a valid value for the enumeration KeyUsage (encrypt, decrypt, sign, verify, deriveKey, deriveBits, wrapKey, unwrapKey).");
-                }
-
-                usages |= usage;
+                context.ThrowTypeError(
+                    what + ": '" + name + "' is not a valid value for the enumeration KeyUsage (encrypt, decrypt, sign, verify, deriveKey, deriveBits, wrapKey, unwrapKey).");
             }
-        }
-        finally
-        {
-            iterator.CloseIfNotDone(CompletionType.Throw);
-        }
+
+            usages |= usage;
+        });
 
         return usages;
     }

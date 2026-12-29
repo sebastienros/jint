@@ -4,6 +4,7 @@ using Jint.Native;
 using Jint.Native.Function;
 using Jint.Native.Iterator;
 using Jint.Native.Object;
+using Jint.Native.Promise;
 using Jint.Runtime.Interpreter;
 using Jint.Runtime.Interpreter.Expressions;
 
@@ -411,6 +412,7 @@ internal sealed class FunctionEnvironment : DeclarativeEnvironment
     private void BindArrayPatternFromIterator(EvaluationContext context, bool initiallyEmpty, ArrayPattern arrayPattern, IteratorRecord iterator)
     {
         var value = new JsValue[1];
+        Exception? interruption = null;
         try
         {
             ref readonly var elements = ref arrayPattern.Elements;
@@ -447,12 +449,16 @@ internal sealed class FunctionEnvironment : DeclarativeEnvironment
                 SetFunctionParameter(context, element, value, 0, initiallyEmpty);
             }
 
-            iterator.CloseIfNotDone(CompletionType.Normal);
+            iterator.CloseIfNotDone(CompletionType.Normal, interruption: null);
+        }
+        catch (Exception e) when (Interruption.Note(e, out interruption))
+        {
+            throw;
         }
         finally
         {
             // A step that threw left the record done, and is not closed.
-            iterator.CloseIfNotDone(CompletionType.Throw);
+            iterator.CloseIfNotDone(CompletionType.Throw, interruption);
         }
     }
 

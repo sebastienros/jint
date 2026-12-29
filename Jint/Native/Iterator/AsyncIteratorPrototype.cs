@@ -439,8 +439,9 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void StopCollectionPastMaxArraySize(IteratorInstance.ObjectIterator iterated, int count)
     {
-        iterated.AsyncIteratorClose(_realm, CompletionType.Throw, static _ => { }, waiter: null);
-        ArrayInstance.ThrowMaximumArraySizeReachedException(_engine, (ulong) count + 1);
+        var interruption = ArrayInstance.CreateMaximumArraySizeReachedException(_engine, (ulong) count + 1);
+        iterated.AsyncIteratorClose(_realm, CompletionType.Throw, static _ => { }, waiter: null, interruption);
+        throw interruption;
     }
 
     [JsFunction]

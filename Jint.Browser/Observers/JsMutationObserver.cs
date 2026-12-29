@@ -224,22 +224,6 @@ internal sealed class JsMutationObserver : ObjectInstance, IDisposable
             "Failed to execute 'observe' on 'MutationObserver'",
             "attributeFilter",
             "MutationObserverInit");
-        var names = new List<string>();
-
-        try
-        {
-            while (iterator.TryIteratorStepValue(out var item))
-            {
-                names.Add(TypeConverter.ToString(item));
-            }
-        }
-        finally
-        {
-            // A name whose conversion threw closes the iterator; a step that threw left the record done
-            // (sebastienros/jint#4431).
-            iterator.CloseIfNotDone(CompletionType.Throw);
-        }
-
-        return [.. names];
+        return [.. iterator.ConvertAll(TypeConverter.ToString)];
     }
 }

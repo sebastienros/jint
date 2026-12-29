@@ -53,6 +53,8 @@ public sealed class BrowserWebIdlSequenceCloseTests
             run: it => new KeyframeEffect(null, it),
         });
         lanes.keyframesPropertyIndexed = () => ({ goods: ['0', '1'], bad: throwsOnConversion, run: it => new KeyframeEffect(null, { opacity: it }) });
+        // A Symbol fails in the engine and not in a script, which is another exception in C#.
+        lanes.keyframesPropertyIndexedSymbol = () => ({ goods: ['0', '1'], bad: Symbol(), run: it => new KeyframeEffect(null, { opacity: it }) });
         lanes.highEntropyHints = () => ({
             goods: ['architecture'],
             bad: throwsOnConversion,
@@ -128,6 +130,7 @@ public sealed class BrowserWebIdlSequenceCloseTests
         ["customElementObservedAttributes"] = "ConversionError",
         ["keyframes"] = "ConversionError",
         ["keyframesPropertyIndexed"] = "ConversionError",
+        ["keyframesPropertyIndexedSymbol"] = "TypeError",
         ["highEntropyHints"] = "ConversionError",
         ["notificationVibrate"] = "ConversionError",
         ["notificationActions"] = "ConversionError",
@@ -169,5 +172,34 @@ public sealed class BrowserWebIdlSequenceCloseTests
         await page.EvaluateAsync(Lanes);
 
         (await page.EvaluateAndAwaitAsync<string>($"probe('{lane}', '{probe}', '{row}')")).Should().Be(expected);
+    }
+
+    /// <summary>An element whose conversion runs into an exception of the host closes the iterator too, and the host gets it.</summary>
+    [TestCase("new KeyframeEffect(null, { opacity: sequence({ toString: stop }) });")]
+    [TestCase("new KeyframeEffect(null, sequence({ get composite() { return stop(); } }));")]
+    [TestCase("new CookieChangeEvent('change', { changed: sequence({ get name() { return stop(); } }) });")]
+    public async Task AHostExceptionInAConversionClosesTheIterator(string statement)
+    {
+        await using var browser = new Browser();
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync("<p>x</p>");
+
+        var closed = await page.RunOnLoopAsync(engine =>
+        {
+            engine.SetValue("stop", new Action(() => throw new InvalidOperationException("the host's own")));
+            engine.Execute("""
+                var closed = 0;
+                function sequence(element) {
+                    return { [Symbol.iterator]() { return { next: () => ({ value: element, done: false }), return() { closed++; return {}; } }; } };
+                }
+                """);
+
+            var thrown = Assert.Catch<Exception>(() => engine.Execute(statement));
+            thrown.Should().BeOfType<InvalidOperationException>().Which.Message.Should().Be("the host's own");
+
+            return engine.Evaluate("closed").AsNumber();
+        });
+
+        closed.Should().Be(1);
     }
 }

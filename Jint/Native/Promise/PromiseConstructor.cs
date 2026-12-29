@@ -529,6 +529,27 @@ internal sealed partial class PromiseConstructor : Constructor
         return true;
     }
 
+    /// <summary>
+    /// The loop that PerformPromiseAll, PerformPromiseAllSettled, PerformPromiseAny and PerformPromiseRace share, with
+    /// what their callers do about an abrupt completion: close the iterator unless its record is done, then reject the
+    /// capability (https://tc39.es/ecma262/#sec-promise.all, steps 7 and 8). What no script can catch goes on to the host
+    /// instead of rejecting, and closes the iterator too.
+    /// </summary>
+    private JsValue ForEachOf(IteratorRecord iterator, PromiseCapability capability, Action<JsValue> perform, Action? finished = null)
+    {
+        try
+        {
+            iterator.ForEach(perform);
+            finished?.Invoke();
+        }
+        catch (Exception e) when (ThrowCompletion.Is(e))
+        {
+            capability.Reject(ThrowCompletion.ValueOf(e, _realm));
+        }
+
+        return capability.PromiseInstance;
+    }
+
     // https://tc39.es/ecma262/#sec-promise.all
     [JsFunction(Length = 1)]
     private JsValue All(JsValue thisObject, JsCallArguments arguments)
@@ -557,76 +578,42 @@ internal sealed partial class PromiseConstructor : Constructor
 
         // 27.2.4.1.2 PerformPromiseAll ( iteratorRecord, constructor, resultCapability, promiseResolve )
         // https://tc39.es/ecma262/#sec-performpromiseall
-        try
+        var index = 0;
+        return ForEachOf(iterator, capability, value =>
         {
-            int index = 0;
+            // A placeholder until the element settles; counted until then.
+            results.Add(null!);
+            remainingElementsCount++;
 
-            do
+            var item = promiseResolve.Call(thisObject, value);
+            var thenProps = item.Get("then");
+            if (thenProps is ICallable thenFunc)
             {
-                JsValue? value;
-                try
-                {
-                    if (!iterator.TryIteratorStepValue(out value))
+                var capturedIndex = index;
+
+                var alreadyCalled = false;
+                var onSuccess =
+                    ClrFunction.CreateBuiltIn(_engine, _realm, "", (_, args) =>
                     {
-                        ResolveIfFinished();
-                        break;
-                    }
-                }
-                catch (Exception e) when (ThrowCompletion.Is(e))
-                {
-                    capability.Reject(ThrowCompletion.ValueOf(e, _realm));
-                    return capability.PromiseInstance;
-                }
-
-                // A placeholder until the element settles; counted until then.
-                results.Add(null!);
-                remainingElementsCount++;
-
-                var item = promiseResolve.Call(thisObject, value);
-                var thenProps = item.Get("then");
-                if (thenProps is ICallable thenFunc)
-                {
-                    var capturedIndex = index;
-
-                    var alreadyCalled = false;
-                    var onSuccess =
-                        ClrFunction.CreateBuiltIn(_engine, _realm, "", (_, args) =>
+                        if (!alreadyCalled)
                         {
-                            if (!alreadyCalled)
-                            {
-                                alreadyCalled = true;
-                                results[capturedIndex] = args.At(0);
-                                ResolveIfFinished();
-                            }
+                            alreadyCalled = true;
+                            results[capturedIndex] = args.At(0);
+                            ResolveIfFinished();
+                        }
 
-                            return Undefined;
-                        }, 1, PropertyFlag.Configurable);
+                        return Undefined;
+                    }, 1, PropertyFlag.Configurable);
 
-                    thenFunc.Call(item, onSuccess, capability.RejectObj);
-                }
-                else
-                {
-                    Throw.TypeError(_realm, "Passed non Promise-like value");
-                }
-
-                index += 1;
-            } while (true);
-        }
-        catch (Exception e) when (ThrowCompletion.Is(e))
-        {
-            try
-            {
-                iterator.Close(CompletionType.Throw);
+                thenFunc.Call(item, onSuccess, capability.RejectObj);
             }
-            catch (JavaScriptException)
+            else
             {
-                // ignore any errors from closing the iterator
+                Throw.TypeError(_realm, "Passed non Promise-like value");
             }
-            capability.Reject(ThrowCompletion.ValueOf(e, _realm));
-            return capability.PromiseInstance;
-        }
 
-        return capability.PromiseInstance;
+            index += 1;
+        }, ResolveIfFinished);
     }
 
     // https://tc39.es/ecma262/#sec-promise.allsettled
@@ -657,64 +644,30 @@ internal sealed partial class PromiseConstructor : Constructor
 
         // 27.2.4.1.2 PerformPromiseAll ( iteratorRecord, constructor, resultCapability, promiseResolve )
         // https://tc39.es/ecma262/#sec-performpromiseall
-        try
+        var index = 0;
+        return ForEachOf(iterator, capability, value =>
         {
-            int index = 0;
+            // A placeholder until the element settles; counted until then.
+            results.Add(null!);
+            remainingElementsCount++;
 
-            do
+            var item = promiseResolve.Call(thisObject, value);
+            var thenProps = item.Get("then");
+            if (thenProps is ICallable thenFunc)
             {
-                JsValue? value;
-                try
-                {
-                    if (!iterator.TryIteratorStepValue(out value))
-                    {
-                        ResolveIfFinished();
-                        break;
-                    }
-                }
-                catch (Exception e) when (ThrowCompletion.Is(e))
-                {
-                    capability.Reject(ThrowCompletion.ValueOf(e, _realm));
-                    return capability.PromiseInstance;
-                }
+                var element = new SettledElement(this, results, index, ResolveIfFinished, capability);
+                var onSuccess = ClrFunction.CreateBuiltIn(_engine, _realm, "", element.Fulfilled, 1, PropertyFlag.Configurable);
+                var onFailure = ClrFunction.CreateBuiltIn(_engine, _realm, "", element.Rejected, 1, PropertyFlag.Configurable);
 
-                // A placeholder until the element settles; counted until then.
-                results.Add(null!);
-                remainingElementsCount++;
-
-                var item = promiseResolve.Call(thisObject, value);
-                var thenProps = item.Get("then");
-                if (thenProps is ICallable thenFunc)
-                {
-                    var element = new SettledElement(this, results, index, ResolveIfFinished, capability);
-                    var onSuccess = ClrFunction.CreateBuiltIn(_engine, _realm, "", element.Fulfilled, 1, PropertyFlag.Configurable);
-                    var onFailure = ClrFunction.CreateBuiltIn(_engine, _realm, "", element.Rejected, 1, PropertyFlag.Configurable);
-
-                    thenFunc.Call(item, onSuccess, onFailure);
-                }
-                else
-                {
-                    Throw.TypeError(_realm, "Passed non Promise-like value");
-                }
-
-                index += 1;
-            } while (true);
-        }
-        catch (Exception e) when (ThrowCompletion.Is(e))
-        {
-            try
-            {
-                iterator.Close(CompletionType.Throw);
+                thenFunc.Call(item, onSuccess, onFailure);
             }
-            catch (JavaScriptException)
+            else
             {
-                // ignore any errors from closing the iterator
+                Throw.TypeError(_realm, "Passed non Promise-like value");
             }
-            capability.Reject(ThrowCompletion.ValueOf(e, _realm));
-            return capability.PromiseInstance;
-        }
 
-        return capability.PromiseInstance;
+            index += 1;
+        }, ResolveIfFinished);
     }
 
     /// <summary>
@@ -772,13 +725,10 @@ internal sealed partial class PromiseConstructor : Constructor
         }
 
         var errors = new List<JsValue>();
-        var doneIterating = false;
 
         // The spec's remainingElementsCount, as in Promise.all: 1 for the iteration itself, plus one per element,
         // minus one per rejection and once when iteration finishes; the AggregateError is raised when it reaches
         // 0. A scan of the errors list on every rejection made n rejections cost O(n^2) (issue #4459).
-        // doneIterating stays: it is the iteratorRecord.[[Done]] that decides whether an abrupt completion closes
-        // the iterator.
         var remainingElementsCount = 1;
 
         void RejectIfAllRejected()
@@ -793,84 +743,43 @@ internal sealed partial class PromiseConstructor : Constructor
         }
 
         // https://tc39.es/ecma262/#sec-performpromiseany
-        try
+        var index = 0;
+        return ForEachOf(iterator, capability, value =>
         {
-            var index = 0;
+            // A placeholder until the element rejects; counted until then.
+            errors.Add(null!);
+            remainingElementsCount++;
 
-            do
+            var item = promiseResolve.Call(thisObject, value);
+            var thenProps = item.Get("then");
+            if (thenProps is ICallable thenFunc)
             {
-                JsValue? value;
-                try
-                {
-                    if (!iterator.TryIteratorStepValue(out value))
+                var capturedIndex = index;
+
+                var alreadyCalled = false;
+
+                var onError =
+                    ClrFunction.CreateBuiltIn(_engine, _realm, "", (_, args) =>
                     {
-                        doneIterating = true;
-                        RejectIfAllRejected();
-                        break;
-                    }
-                }
-                catch (Exception e) when (ThrowCompletion.Is(e))
-                {
-                    // Per spec steps 8.b-c and 8.f-g: set iteratorRecord.[[Done]] to true
-                    // then propagate the error. This prevents IteratorClose in the outer catch.
-                    doneIterating = true;
-                    throw;
-                }
-
-                // A placeholder until the element rejects; counted until then.
-                errors.Add(null!);
-                remainingElementsCount++;
-
-                var item = promiseResolve.Call(thisObject, value);
-                var thenProps = item.Get("then");
-                if (thenProps is ICallable thenFunc)
-                {
-                    var capturedIndex = index;
-
-                    var alreadyCalled = false;
-
-                    var onError =
-                        ClrFunction.CreateBuiltIn(_engine, _realm, "", (_, args) =>
+                        if (!alreadyCalled)
                         {
-                            if (!alreadyCalled)
-                            {
-                                alreadyCalled = true;
-                                errors[capturedIndex] = args.At(0);
-                                RejectIfAllRejected();
-                            }
+                            alreadyCalled = true;
+                            errors[capturedIndex] = args.At(0);
+                            RejectIfAllRejected();
+                        }
 
-                            return Undefined;
-                        }, 1, PropertyFlag.Configurable);
+                        return Undefined;
+                    }, 1, PropertyFlag.Configurable);
 
-                    thenFunc.Call(item, capability.ResolveObj, onError);
-                }
-                else
-                {
-                    Throw.TypeError(_realm, "Passed non Promise-like value");
-                }
-
-                index += 1;
-            } while (true);
-        }
-        catch (Exception e) when (ThrowCompletion.Is(e))
-        {
-            // Per spec step 6: only close if iteratorRecord.[[Done]] is false
-            if (!doneIterating)
-            {
-                try
-                {
-                    iterator.Close(CompletionType.Throw);
-                }
-                catch (JavaScriptException)
-                {
-                    // ignore any errors from closing the iterator
-                }
+                thenFunc.Call(item, capability.ResolveObj, onError);
             }
-            capability.Reject(ThrowCompletion.ValueOf(e, _realm));
-            return capability.PromiseInstance;
-        }
+            else
+            {
+                Throw.TypeError(_realm, "Passed non Promise-like value");
+            }
 
-        return capability.PromiseInstance;
+            index += 1;
+        }, RejectIfAllRejected);
     }
 
     // https://tc39.es/ecma262/#sec-promise.race
@@ -882,57 +791,23 @@ internal sealed partial class PromiseConstructor : Constructor
 
         // 7. Let result be PerformPromiseRace(iteratorRecord, C, promiseCapability, promiseResolve).
         // https://tc39.es/ecma262/#sec-performpromiserace
-        try
+        return ForEachOf(iterator, capability, nextValue =>
         {
-            do
+            // h. Let nextPromise be ? Call(promiseResolve, constructor, « nextValue »).
+            var nextPromise = promiseResolve.Call(thisObject, nextValue);
+
+            // i. Perform ? Invoke(nextPromise, "then", « resultCapability.[[Resolve]], resultCapability.[[Reject]] »).
+            // Abrupt completions must reject the result capability (IfAbruptRejectPromise in the caller),
+            // so throw a catchable JavaScriptException instead of going through Engine.Invoke.
+            var then = nextPromise.GetV(_realm, "then");
+            if (then is not ICallable thenFunc)
             {
-                JsValue? nextValue;
-                try
-                {
-                    if (!iterator.TryIteratorStepValue(out nextValue))
-                    {
-                        break;
-                    }
-                }
-                catch (Exception e) when (ThrowCompletion.Is(e))
-                {
-                    capability.Reject(ThrowCompletion.ValueOf(e, _realm));
-                    return capability.PromiseInstance;
-                }
-
-                // h. Let nextPromise be ? Call(promiseResolve, constructor, « nextValue »).
-                var nextPromise = promiseResolve.Call(thisObject, nextValue);
-
-                // i. Perform ? Invoke(nextPromise, "then", « resultCapability.[[Resolve]], resultCapability.[[Reject]] »).
-                // Abrupt completions must reject the result capability (IfAbruptRejectPromise in the caller),
-                // so throw a catchable JavaScriptException instead of going through Engine.Invoke.
-                var then = nextPromise.GetV(_realm, "then");
-                if (then is not ICallable thenFunc)
-                {
-                    Throw.TypeError(_realm, "then is not a function");
-                    return capability.PromiseInstance;
-                }
-
-                thenFunc.Call(nextPromise, capability.ResolveObj, capability.RejectObj);
-            } while (true);
-        }
-        catch (Exception e) when (ThrowCompletion.Is(e))
-        {
-            try
-            {
-                iterator.Close(CompletionType.Throw);
+                Throw.TypeError(_realm, "then is not a function");
+                return;
             }
-            catch (JavaScriptException)
-            {
-                // ignore any errors from closing the iterator
-            }
-            capability.Reject(ThrowCompletion.ValueOf(e, _realm));
-            return capability.PromiseInstance;
-        }
 
-        // 9. Return Completion(result).
-        // Note that PerformPromiseRace returns a Promise instance in success case
-        return capability.PromiseInstance;
+            thenFunc.Call(nextPromise, capability.ResolveObj, capability.RejectObj);
+        });
     }
 
 

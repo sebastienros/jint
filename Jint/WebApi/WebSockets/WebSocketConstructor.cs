@@ -208,34 +208,19 @@ internal sealed partial class WebSocketConstructor : Constructor
     /// </summary>
     private List<string> ReadProtocols(JsValue protocols)
     {
-        var result = new List<string>();
-
         if (protocols.IsUndefined())
         {
-            return result;
+            return [];
         }
 
         // The one read of @@iterator the union conversion makes; the sequence is created from what it found.
         if (protocols is not ObjectInstance candidate || candidate.GetMethod(GlobalSymbolRegistry.Iterator) is not { } iteratorMethod)
         {
-            result.Add(TypeConverter.ToString(protocols));
-            return result;
+            return [TypeConverter.ToString(protocols)];
         }
 
         var iterator = protocols.GetIterator(_realm, method: iteratorMethod);
-        try
-        {
-            while (iterator.TryIteratorStepValue(out var value))
-            {
-                result.Add(TypeConverter.ToString(value));
-            }
-        }
-        finally
-        {
-            iterator.CloseIfNotDone(CompletionType.Throw);
-        }
-
-        return result;
+        return iterator.ConvertAll(TypeConverter.ToString);
     }
 
     /// <summary>

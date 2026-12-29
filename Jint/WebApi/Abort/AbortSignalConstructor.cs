@@ -157,28 +157,17 @@ internal sealed partial class AbortSignalConstructor : Constructor
     /// </summary>
     internal List<JsAbortSignal> ReadSignalSequence(JsValue signals, string interfaceName)
     {
-        var result = new List<JsAbortSignal>();
         var iterator = signals.GetIterator(_realm);
-
-        try
+        return iterator.ConvertAll(value =>
         {
-            while (iterator.TryIteratorStepValue(out var value))
+            if (value is not JsAbortSignal signal)
             {
-                if (value is not JsAbortSignal signal)
-                {
-                    Throw.TypeError(_realm, $"Failed to execute 'any' on '{interfaceName}': the provided value is not of type 'AbortSignal'.");
-                    return result;
-                }
-
-                result.Add(signal);
+                Throw.TypeError(_realm, $"Failed to execute 'any' on '{interfaceName}': the provided value is not of type 'AbortSignal'.");
+                return null!;
             }
-        }
-        finally
-        {
-            iterator.CloseIfNotDone(CompletionType.Throw);
-        }
 
-        return result;
+            return signal;
+        });
     }
 
     /// <summary>

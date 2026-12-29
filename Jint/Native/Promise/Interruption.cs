@@ -29,8 +29,9 @@ namespace Jint.Native.Promise;
 /// </para>
 /// <para>
 /// A marked promise is not reported either when no call fails with the exception. A function of the host can catch it,
-/// another exception on the way can take its place, and the engine drops one that <c>return</c> throws while an error of
-/// script closes the iterator, unless it is a limit (<see cref="Throw.MustPropagateHostException"/>).
+/// another exception on the way can take its place, and the engine drops one that <c>return</c> throws while an earlier
+/// one closes the iterator, unless it is a limit and the earlier one is not
+/// (<see cref="Iterator.IteratorInstance.CloseDiscards"/>).
 /// </para>
 /// </remarks>
 internal sealed class Interruption
