@@ -74,8 +74,9 @@ public sealed class FirstCallBudgetTests
         }
     }
 
-    // The time is real here: the document of a popup loads before the test can reach its page.
-    [TestCase("time", "for (const start = performance.now(); performance.now() - start < 4000;) { }")]
+    // The time is real here: the document of a popup loads before the test can reach its page. A slow start must not use up
+    // the limit, and the listener has to.
+    [TestCase("time", "for (const start = performance.now(); performance.now() - start < 10000;) { }")]
     [TestCase("memory", "const all = []; for (let i = 0; i < 2000000; i++) all.push({ i });")]
     public async Task TheFirstDocumentOfAPopupHasTheLimits(string limit, string exhaust)
     {
@@ -84,7 +85,7 @@ public sealed class FirstCallBudgetTests
             .MapHtml("/popup", "<title>popup</title><script>addEventListener('load', () => { " + exhaust + " window.escaped = true; })</script>"),
             configureBrowser: options =>
             {
-                if (limit == "time") options.MaxTaskDuration = TimeSpan.FromSeconds(1);
+                if (limit == "time") options.MaxTaskDuration = TimeSpan.FromSeconds(3);
                 else options.MemoryLimit = 32_000_000;
             });
         await fixture.Page.NavigateAsync(fixture.Url("/"));
