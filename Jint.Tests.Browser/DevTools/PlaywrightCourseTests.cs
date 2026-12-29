@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text;
 using Jint.Browser;
-using Jint.Constraints;
 using Jint.DevTools;
 using Jint.Tests.Browser.Fixtures;
 using Jint.Tests.Browser.Layout;
@@ -279,8 +278,7 @@ public partial class PlaywrightCourseTests
         var options = new BrowserOptions().ConfigureEngine(options =>
         {
             // Only the page's host-owned deadline uses the fake clock; timers and promise waits do not.
-            options.RemoveConstraints(static constraint => constraint is OperationDeadlineConstraint);
-            options.AddConstraint(() => new OperationDeadlineConstraint(clock));
+            options.UseTaskClock(clock);
             options.Configure(engine =>
             {
                 engine.SetValue("__checkTaskBudget", () => engine.Constraints.Check());
