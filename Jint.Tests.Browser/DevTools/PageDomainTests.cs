@@ -316,6 +316,66 @@ public class PageDomainTests
             .Should().NotContain(e => e.GetProperty("params").GetProperty("loaderId").GetString() == loaderId);
     }
 
+    /// <summary>A load that fails after its commit has no <c>load</c> event, and the client must not wait for it.</summary>
+    [TestCase("nodes")]
+    [TestCase("memory")]
+    [TestCase("memory in load")]
+    [TestCase("xml")]
+    public async Task ALoadThatFailsStopsLoading(string end)
+    {
+        const string Exhaust = "const all = []; for (let i = 0; i < 2000000; i++) all.push({ i });";
+        using var server = new LoopbackServer();
+        server.Map("/", _ => end switch
+        {
+            "nodes" => LoopbackResponse.Html("<body><script>for (let i = 0; i < 100; i++) document.body.append(document.createElement('p'));</script>"),
+            "memory" => LoopbackResponse.Html("<script>document.addEventListener('readystatechange', () => { " + Exhaust + " });</script>"),
+            "memory in load" => LoopbackResponse.Html("<script>addEventListener('load', () => { " + Exhaust + " });</script>"),
+            _ => LoopbackResponse.Bytes("<html xmlns='http://www.w3.org/1999/xhtml'><body><p></body></html>", "application/xhtml+xml"),
+        });
+        server.MapHtml("/fine", "fine");
+        var options = new BrowserOptions();
+        if (end == "nodes") options.MaxDomNodes = 40;
+        if (end.StartsWith("memory", StringComparison.Ordinal)) options.MemoryLimit = 32_000_000;
+        await using var session = await PageSession.CreateAsync(Options(server), options);
+        var attachment = await session.OpenPageAsync();
+        await session.EnablePageAsync(attachment);
+
+        await session.SendAsync("Page.navigate", $$"""{"url":"{{server.Url("/")}}"}""", attachment);
+        await session.EventAsync("Page.frameStoppedLoading", sessionId: attachment);
+        await session.ResultAsync("Page.navigate", $$"""{"url":"{{server.Url("/fine")}}"}""", attachment);
+        await session.EventAsync("Page.frameStoppedLoading", index: 1, sessionId: attachment);
+
+        session.EventsOf("Page.frameStartedLoading", attachment).Should().HaveCount(2);
+        session.EventsOf("Page.frameStoppedLoading", attachment).Should().HaveCount(2);
+    }
+
+    /// <summary>The navigations of one script that a later one replaces never start.</summary>
+    [Test]
+    public async Task AClientHearsOnlyOfTheLastNavigationOfAScript()
+    {
+        using var server = new LoopbackServer();
+        server.MapHtml("/", "start").MapHtml("/a", "a").MapHtml("/b", "b").MapHtml("/next", "next");
+        await using var session = await PageSession.CreateAsync(Options(server));
+        var attachment = await session.OpenPageAsync();
+        await session.EnablePageAsync(attachment);
+        await session.ResultAsync("Page.navigate", $$"""{"url":"{{server.Url("/")}}"}""", attachment);
+        await session.EventAsync("Page.frameStoppedLoading", sessionId: attachment);
+
+        // The waits let the task of an earlier navigation go as far as it can.
+        await session.EvaluateAsync("""
+            for (const url of ['/a', '/b', '/next']) {
+              location.href = url;
+              for (const end = performance.now() + 50; performance.now() < end;) { }
+            }
+            """, attachment);
+
+        await session.EventAsync("Page.frameStoppedLoading", index: 1, sessionId: attachment);
+        session.EventsOf("Page.frameStartedNavigating", attachment)
+            .Select(e => e.GetProperty("params").GetProperty("url").GetString())
+            .Should().Equal(server.Url("/"), server.Url("/next"));
+        session.EventsOf("Page.frameStoppedLoading", attachment).Should().HaveCount(2);
+    }
+
     [TestCase("location = '/next'")]
     [TestCase("history.pushState(null, '', '/moved')")]
     public async Task AnAbandonedNavigationStopsLoadingUnlessALaterOneLoads(string script)

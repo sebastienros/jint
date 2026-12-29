@@ -40,17 +40,21 @@ internal interface IPageObserver
     /// <summary>A navigation has been asked for, before anything has been fetched.</summary>
     /// <param name="url">Where the page is going, resolved against the current document.</param>
     /// <param name="loaderId">The identifier the document this produces will carry.</param>
-    /// <remarks>Runs off the loop, on whichever thread started the navigation.</remarks>
+    /// <remarks>
+    /// Runs on the loop, and on another thread when the page has no engine yet. Not called for a navigation that a later one of the
+    /// same script replaced.
+    /// </remarks>
     void NavigationStarted(string url, string loaderId)
     {
     }
 
     /// <summary>
-    /// A navigation ended without a document, and the page loads nothing else: a <c>204</c>, a download, a refused URL, a
-    /// <c>beforeunload</c> that cancelled it, a failed connection. Not called when a later navigation took its place.
+    /// A navigation ended without <see cref="NavigationPhase.Loaded"/> or <see cref="NavigationPhase.Stopped"/>, and the page loads
+    /// nothing else: a <c>204</c>, a download, a refused URL, a <c>beforeunload</c> that cancelled it, a failed connection, a limit
+    /// or an XML error that ended the load after the commit. Not called when a later navigation took its place.
     /// </summary>
     /// <param name="loaderId">The identifier that <see cref="NavigationStarted"/> gave.</param>
-    /// <remarks>Runs off the loop, and nothing of the page's document has changed.</remarks>
+    /// <remarks>Runs off the loop.</remarks>
     void NavigationStopped(string loaderId)
     {
     }

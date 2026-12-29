@@ -282,7 +282,7 @@ internal sealed partial class ParserDriver
                     // The document around it goes the same way, so nobody waits for the events of this one.
                     var dom = FrameWindows.DocumentRealm(_runtime, document);
                     dom.DomContentLoaded = dom.LoadCompleted = true;
-                    SetFrameReadyState(dom, "complete");
+                    InTurn(() => SetFrameReadyState(dom, "complete"));
                 }
             }
         }

@@ -53,8 +53,8 @@ public sealed partial class Page
     /// <summary>How many navigations run or wait for their turn. One that a script started counts twice.</summary>
     private int _navigations;
 
-    /// <summary>The document that the observer was told is loading, until it commits or its end is reported.</summary>
-    private string? _uncommittedLoaderId;
+    /// <summary>The document that the observer was told is loading, until its load ends or that is reported.</summary>
+    private string? _loadingLoaderId;
     private readonly System.Threading.Lock _loadingGate = new();
 
     /// <summary>Loads <paramref name="url"/>, replacing the document and the engine behind it.</summary>
@@ -1046,20 +1046,23 @@ public sealed partial class Page
         // Minted here rather than at the commit, because a client is told a navigation started before
         // anything has been fetched and every signal of the document it produces has to carry the same value.
         var loaderId = NextLoaderId();
-        ReportNavigationStarted(href, loaderId);
-
         if (_load is not null || _loop.HasEngine)
         {
             var stay = await _loop.PostAsync(engine =>
             {
                 // This waits for the script that navigates, and a later navigation of that script has taken its place by now.
                 request.Ongoing?.ThrowIfCancellationRequested();
+                ReportNavigationStarted(href, loaderId);
                 return FireBeforeUnload(engine);
             }).ConfigureAwait(false);
             if (stay && request.Options.AllowCancel)
             {
                 throw new NavigationFailedException(href, "Navigation to '" + href + "' was cancelled by the page's beforeunload handler.");
             }
+        }
+        else
+        {
+            ReportNavigationStarted(href, loaderId);
         }
 
         string markup;
@@ -1168,25 +1171,26 @@ public sealed partial class Page
         return response;
     }
 
-    /// <summary>Tells the watcher that a document is loading, in place of one that has not committed.</summary>
+    /// <summary>Tells the watcher that a document is loading, in place of one whose load has not ended.</summary>
     private void ReportNavigationStarted(string url, string loaderId)
     {
         lock (_loadingGate)
         {
-            _uncommittedLoaderId = _observer is null ? null : loaderId;
+            _loadingLoaderId = _observer is null ? null : loaderId;
             _observer?.NavigationStarted(url, loaderId);
         }
     }
 
     /// <summary>
-    /// Tells the watcher that the page loads nothing any more, when the last navigation has ended and the one that it was told
-    /// of has not committed.
+    /// Tells the watcher that the page loads nothing any more, when the last navigation has ended and the load that it was told
+    /// of has not: there was no document, or a limit or an error ended its load.
     /// </summary>
     private async Task ReportNavigationStoppedAsync()
     {
         try
         {
-            // A script may have ended the navigation and be about to start the next one. That one counts after this request.
+            // A script may have ended the navigation and be about to start the next one. That one counts after this request. A call
+            // that waits only for the commit has ended while the document loads, and this request comes after that load.
             await _loop.PostWithoutEngineAsync(static _ => true, bracketed: false).ConfigureAwait(false);
         }
         catch (Exception)
@@ -1196,12 +1200,12 @@ public sealed partial class Page
 
         lock (_loadingGate)
         {
-            if (_closed || _navigations != 0 || _uncommittedLoaderId is not { } loaderId)
+            if (_closed || _navigations != 0 || _loadingLoaderId is not { } loaderId)
             {
                 return;
             }
 
-            _uncommittedLoaderId = null;
+            _loadingLoaderId = null;
             _observer?.NavigationStopped(loaderId);
         }
     }
@@ -1221,7 +1225,7 @@ public sealed partial class Page
         {
             lock (_page._loadingGate)
             {
-                if (--_page._navigations != 0 || _page._uncommittedLoaderId is null) return;
+                if (--_page._navigations != 0 || _page._loadingLoaderId is null) return;
             }
 
             _ = _page.ReportNavigationStoppedAsync();
@@ -1511,11 +1515,12 @@ public sealed partial class Page
     /// </remarks>
     private void Reached(PageRuntime runtime, NavigationPhase phase, string loaderId)
     {
-        if (phase == NavigationPhase.Committed)
+        // The watcher takes the end of the load from the phase itself.
+        if (phase is NavigationPhase.Loaded or NavigationPhase.Stopped)
         {
             lock (_loadingGate)
             {
-                if (_uncommittedLoaderId == loaderId) _uncommittedLoaderId = null;
+                if (_loadingLoaderId == loaderId) _loadingLoaderId = null;
             }
         }
 
