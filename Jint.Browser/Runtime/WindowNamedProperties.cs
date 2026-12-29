@@ -64,17 +64,14 @@ internal sealed class WindowNamedProperties : ObjectInstance
 {
     private readonly PageRuntime _runtime;
     private readonly DomRealm _dom;
-    private readonly Document? _document;
 
     /// <param name="runtime">The page.</param>
     /// <param name="dom">The bindings of the realm whose window gets this object into its prototype chain.</param>
-    /// <param name="document">The document of a frame, or <see langword="null"/> for the one that the page shows.</param>
-    internal WindowNamedProperties(PageRuntime runtime, DomRealm dom, Document? document = null) : base(runtime.Engine)
+    internal WindowNamedProperties(PageRuntime runtime, DomRealm dom) : base(runtime.Engine)
     {
         var realm = dom.OwningRealm;
         _runtime = runtime;
         _dom = dom;
-        _document = document;
 
         // The field, because the property asks SetPrototypeOf, which refuses every other prototype.
         _prototype = realm.Intrinsics.EventTarget.PrototypeObject;
@@ -137,7 +134,7 @@ internal sealed class WindowNamedProperties : ObjectInstance
     private bool TryGetNamedValue(string name, out JsValue value)
     {
         value = JsValue.Undefined;
-        if ((_document ?? _runtime.Document) is not { } document)
+        if ((ReferenceEquals(_dom, _runtime.Dom) ? _runtime.Document : _dom.Document) is not { } document)
         {
             return false;
         }

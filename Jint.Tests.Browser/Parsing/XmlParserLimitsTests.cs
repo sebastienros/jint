@@ -6,7 +6,6 @@ using Jint.Browser.Runtime;
 using Jint.Browser.Dom;
 using Jint.HtmlParser;
 using Jint.Browser.Dom.Views;
-using Jint.Constraints;
 using Jint.Runtime;
 using Jint.Tests.Browser.Navigation;
 
@@ -34,9 +33,7 @@ public class XmlParserLimitsTests
             options.MemoryLimit = memory ? 4_000_000 : 0;
             options.MaxTaskDuration = memory ? TestBudgets.WedgeCeiling : TimeSpan.FromSeconds(1);
             if (!memory)
-                options.ConfigureEngine(engine => engine
-                    .RemoveConstraints(static constraint => constraint is OperationDeadlineConstraint)
-                    .AddConstraint(() => new OperationDeadlineConstraint(clock)));
+                options.ConfigureEngine(engine => engine.UseTaskClock(clock));
         }
 
         Exception? error;

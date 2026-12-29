@@ -125,6 +125,23 @@ internal static class DocumentFetch
             // The debt every SendForStreamAsync caller owes its observer; see FetchObservation.FinalResponse.
             observation?.FinalResponse(exchange, ToFetchHeaders(headerList));
 
+            // https://html.spec.whatwg.org/multipage/browsing-the-web.html#attempt-to-populate-the-history-entry's-document
+            var isDownload = SubresourceFetch.IsAttachment(response);
+            if (isDownload || IsNoContent((int) response.StatusCode))
+            {
+                observation?.Completed(0);
+                timing.Complete(0);
+                var answered = exchange.Url.Serialize(excludeFragment: true);
+                throw new NavigationFailedException(answered, isDownload
+                    ? "'" + answered + "' is a download, and this version has nowhere to save it; the page stays where it is."
+                    : "'" + answered + "' answered " + ((int) response.StatusCode).ToString(System.Globalization.CultureInfo.InvariantCulture)
+                        + ", which carries no document; the page stays where it is.")
+                {
+                    KeepsDocument = true,
+                    IsDownload = isDownload,
+                };
+            }
+
             var bytes = await ReadBoundedAsync(response, request.MaxResponseBytes, cancellationToken).ConfigureAwait(false);
 
             // The body half of the debt FetchObservation.FinalResponse names: this method reads the bytes
@@ -151,6 +168,11 @@ internal static class DocumentFetch
             observation?.Failed("The navigation was cancelled.", null);
             throw;
         }
+        catch (NavigationFailedException failure) when (failure.KeepsDocument)
+        {
+            // The request itself has succeeded.
+            throw;
+        }
         catch (NavigationFailedException failure)
         {
             observation?.Failed(failure.Message, failure);
@@ -166,6 +188,9 @@ internal static class DocumentFetch
         }
     }
 #pragma warning restore JINT0002
+
+    /// <summary>Whether an answer with this status leaves the document that is shown in place, whatever comes with it.</summary>
+    internal static bool IsNoContent(int status) => status is 204 or 205;
 
     /// <summary>
     /// Reads the body, refusing one that grows past the cap rather than buffering it and then complaining.

@@ -150,12 +150,9 @@ public sealed class FrameNameTests
             """)).Should().Be("1,null,undefined,text,TypeError,text");
     }
 
-    /// <summary>
-    /// Frames that one step of the parser inserts load one after the other. The name of one that waits loads it in the
-    /// middle of the script that asks, and another name does not.
-    /// </summary>
+    /// <summary>The name of a frame finds it from its insertion on, and runs none of its scripts.</summary>
     [Test]
-    public async Task OnlyTheNameOfAFrameThatWaitsLoadsItEarly()
+    public async Task TheNameOfAFrameThatHasNotLoadedFindsIt()
     {
         await using var browser = new global::Jint.Browser.Browser();
         var page = await browser.NewPageAsync();
@@ -169,7 +166,7 @@ public sealed class FrameNameTests
             <iframe name=second srcdoc="<script>parent.heard.push('second runs')</script>"></iframe>
             """);
         (await page.EvaluateAsync<string>("heard.join()"))
-            .Should().Be("undefined,undefined,,false,asks,second runs,second");
+            .Should().Be("undefined,undefined,,false,asks,second,second runs");
         page.Errors.Should().BeEmpty();
     }
 

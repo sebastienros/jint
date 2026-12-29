@@ -369,6 +369,19 @@ internal sealed class DomRealm
         AssociateDocument(document, associatedGlobal: true);
     }
 
+    /// <summary>Gives the window of a frame's first <c>about:blank</c> to the document that replaces it.</summary>
+    internal void ReplaceWindowDocument(Document document)
+    {
+        // Without a document the creation URL is taken again. HTML keeps about:blank there, but the cookie store reads its host
+        // from it, and the one of a window must not depend on whether a script saw the window before its document came.
+        Document = null;
+        ReadyState = DomDocumentState.Of(document).ReadyState;
+        LoadCompleted = false;
+        DomContentLoaded = false;
+        CurrentScript = null;
+        AssociateWindowDocument(document);
+    }
+
     private DomRealm EstablishCreationRealm(object value)
     {
         if (value is Document document)

@@ -1,4 +1,5 @@
 using System.Net.Http;
+using System.Runtime.ExceptionServices;
 using Acornima;
 using Jint.Browser.Dom;
 using Jint.HtmlParser;
@@ -39,6 +40,9 @@ internal sealed partial class ParserDriver : IDisposable
     private bool _tokenizing;
     private int _pendingResourceEvents;
     private TaskCompletionSource? _resourceEventsCompleted;
+    private int _queuedLoadWork;
+    private int _loadWorkCycle;
+    private ExceptionDispatchInfo? _loadFailure;
     private Queue<(Element Element, string Type, bool AfterParse, Func<bool>? IsCurrent)>? _deferredResourceEvents;
     private readonly HashSet<ModuleWait> _pendingModuleWaits = new();
 
@@ -57,7 +61,7 @@ internal sealed partial class ParserDriver : IDisposable
         _timeout = runtime.Options.SubresourceTimeout;
         _cancellationToken = cancellationToken;
         _resourceTasks = runtime.Engine.Tasks;
-        _pump = new ParserPump(runtime.Engine, runtime.Options.PumpIdle, LoadWaitingFrames, OnPumpError, cancellationToken);
+        _pump = new ParserPump(runtime.Engine, runtime.Options.PumpIdle, LoadFramesDuringWait, OnPumpError, cancellationToken);
     }
 
     /// <summary>Parses <paramref name="markup"/> as <paramref name="url"/> and runs the document's scripts.</summary>
@@ -326,7 +330,7 @@ internal sealed partial class ParserDriver : IDisposable
         BeginResourceDelay();
 
         // The processor assigns link.Sheet after the styling service returns, before the next hand-off.
-        _runtime.Engine.Tasks.Post(() => DeliverResourceEvent(element, type, afterParse, isCurrent));
+        PostLoadWork(() => DeliverResourceEvent(element, type, afterParse, isCurrent));
     }
 
     private void BeginResourceDelay()
@@ -339,6 +343,24 @@ internal sealed partial class ParserDriver : IDisposable
     {
         if (--_pendingResourceEvents == 0) _resourceEventsCompleted!.TrySetResult();
     }
+
+    /// <summary>
+    /// Queues a task that the load waits for. Call it on the page loop. The memory limit drops such a task, and
+    /// <see cref="LoadWorkIsLost"/> says so to whoever waits.
+    /// </summary>
+    private void PostLoadWork(Action work)
+    {
+        var cycle = _runtime.Engine.EventLoopGeneration;
+        _runtime.Engine.Tasks.Post(() =>
+        {
+            _queuedLoadWork--;
+            work();
+        });
+        // One that is lost is never counted down, so the cycle stays the one that ended.
+        if (_queuedLoadWork++ == 0) _loadWorkCycle = cycle;
+    }
+
+    private bool LoadWorkIsLost => _queuedLoadWork > 0 && _runtime.Engine.HasCycleEnded(_loadWorkCycle);
 
     private void DeliverResourceEvent(Element element, string type, bool afterParse, Func<bool>? isCurrent)
     {
@@ -358,6 +380,8 @@ internal sealed partial class ParserDriver : IDisposable
                 if (type == "load" && DomFrameMembers.IsFrame(element))
                 {
                     FinishFrame(element);
+                    // A navigation that has ended without a document can be all that the document around the frame waited for.
+                    if (DomBrowsingContext.Of(element.OwnerDocument)?.FrameElement is { } container) FinishFrame(container);
                 }
                 else
                 {
@@ -398,7 +422,7 @@ internal sealed partial class ParserDriver : IDisposable
                 continue;
             }
 
-            _runtime.Engine.Tasks.Post(() => DeliverResourceEvent(entry.Element, entry.Type, entry.AfterParse, entry.IsCurrent));
+            PostLoadWork(() => DeliverResourceEvent(entry.Element, entry.Type, entry.AfterParse, entry.IsCurrent));
         }
     }
 
@@ -584,29 +608,32 @@ internal sealed partial class ParserDriver : IDisposable
         Action<string>? onFailure = null,
         FetchSource? fetchSource = null)
     {
-        void Failed(string message)
-        {
-            if (onFailure is null) FailSubresource(source, url, message);
-            else onFailure(message);
-        }
+        var fetch = StartFetch(url, source, what, kind,
+            renderBlocking: _tokenizing && mayPump && (what == "stylesheet" || source.LocalName == "script"), fetchSource);
+        return EndFetch(fetch, onFailure ?? (message => FailSubresource(source, url, message)), mayPump);
+    }
+
+    /// <summary>A subresource that was asked for, until <see cref="EndFetch"/> takes what came.</summary>
+    /// <param name="Url">The URL as the page gave it.</param>
+    /// <param name="What">What an error calls the resource.</param>
+    private sealed record ResourceFetch(string Url, string What) : IDisposable
+    {
+        /// <summary>The answer of the network, or <see langword="null"/> for a <c>data:</c> URL and for one that nobody loads.</summary>
+        internal Task<FetchedSubresource>? Response { get; init; }
+        internal UrlRecord? DataUrl { get; init; }
+        internal CancellationTokenSource? Timeout { get; init; }
+        internal Jint.WebApi.Fetch.FetchResourceTiming? Timing { get; init; }
+        internal Realm? TimingRealm { get; init; }
+
+        public void Dispose() => Timeout?.Dispose();
+    }
+
+    private ResourceFetch StartFetch(string url, Element source, string what, PageRequestKind kind, bool renderBlocking = false,
+        FetchSource? fetchSource = null)
+    {
         var target = UrlParser.Parse(url);
-
-        if (target is null)
-        {
-            Failed("'" + url + "' is not a URL a page can load.");
-            return null;
-        }
-
-        if (DataUrl.Is(target))
-        {
-            return FetchDataUrl(target, url, what, Failed);
-        }
-
-        if (!PageUrl.IsNetworkScheme(target))
-        {
-            Failed("'" + url + "' is not a URL a page can load.");
-            return null;
-        }
+        if (target is null || !DataUrl.Is(target) && !PageUrl.IsNetworkScheme(target)) return new ResourceFetch(url, what);
+        if (DataUrl.Is(target)) return new ResourceFetch(url, what) { DataUrl = target };
 
         // The same record twice, deliberately: as the referrer it is the URL a `Referer` header carries, and
         // as the origin it is kept for its origin alone — the transport compares `SerializeOrigin()` and
@@ -620,7 +647,7 @@ internal sealed partial class ParserDriver : IDisposable
             target.Serialize(excludeFragment: true),
             what == "imported stylesheet" ? "css" : source.LocalName,
             position.Origin?.SerializeOrigin(), JsRequest.CredentialsSameOrigin,
-            renderBlocking: _tokenizing && mayPump && (what == "stylesheet" || source.LocalName == "script"),
+            renderBlocking,
             queue: false);
         var request = new SubresourceRequest(
             target,
@@ -632,10 +659,29 @@ internal sealed partial class ParserDriver : IDisposable
             _runtime.Emulation.EffectiveUserAgent,
             kind,
             timing);
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_cancellationToken);
+        var timeout = CancellationTokenSource.CreateLinkedTokenSource(_cancellationToken);
         timeout.CancelAfter(_timeout);
+        return new ResourceFetch(url, what)
+        {
+            Response = SubresourceFetch.LoadAsync(_network, _client, request, _requests, timeout.Token),
+            Timeout = timeout,
+            Timing = timing,
+            TimingRealm = timingRealm,
+        };
+    }
 
-        var fetch = SubresourceFetch.LoadAsync(_network, _client, request, _requests, timeout.Token);
+    /// <summary>
+    /// Waits for the answer and takes it. <paramref name="failed"/> hears why nothing came, unless the document is being left.
+    /// </summary>
+    private FetchedBody? EndFetch(ResourceFetch fetch, Action<string> failed, bool mayPump = false)
+    {
+        var (url, what) = fetch;
+        if (fetch.DataUrl is { } data) return FetchDataUrl(data, url, what, failed);
+        if (fetch.Response is not { } response)
+        {
+            failed("'" + url + "' is not a URL a page can load.");
+            return null;
+        }
 
         try
         {
@@ -645,13 +691,13 @@ internal sealed partial class ParserDriver : IDisposable
                 // The outer native parse owns a CPU turn, while the resource wait owns the
                 // subresource timeout. Nested callback tasks retain their own actual turn bounds.
                 _runtime.Engine.Constraints.Check();
-                using (_runtime.Budget.BeginTurn()) fetched = _pump.PumpUntil(fetch);
+                using (_runtime.Budget.BeginTurn()) fetched = _pump.PumpUntil(response);
             }
-            else fetched = fetch.GetAwaiter().GetResult();
+            else fetched = response.GetAwaiter().GetResult();
             return new FetchedBody(
                 fetched.Bytes,
                 ResponseUrl(fetched.Url, fetched.Fragment),
-                fetched.ContentType, fetched.LastModified, fetched.DefaultStyle);
+                fetched.ContentType, fetched.LastModified, fetched.DefaultStyle, fetched.Status, fetched.IsDownload);
         }
         catch (OperationCanceledException) when (_cancellationToken.IsCancellationRequested)
         {
@@ -660,20 +706,21 @@ internal sealed partial class ParserDriver : IDisposable
         }
         catch (OperationCanceledException)
         {
-            Failed("The " + what + " '" + url + "' did not answer within "
+            failed("The " + what + " '" + url + "' did not answer within "
                 + _timeout.TotalSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture) + " seconds.");
             return null;
         }
         catch (Exception exception)
         {
-            Failed("The " + what + " '" + url + "' could not be loaded: " + exception.Message);
+            failed("The " + what + " '" + url + "' could not be loaded: " + exception.Message);
             return null;
         }
         finally
         {
-            if (timing?.Result is { } info && !_cancellationToken.IsCancellationRequested)
+            fetch.Dispose();
+            if (fetch.Timing?.Result is { } info && !_cancellationToken.IsCancellationRequested)
             {
-                Jint.WebApi.Performance.ResourceTiming.Add(_runtime.Engine, timingRealm, info);
+                Jint.WebApi.Performance.ResourceTiming.Add(_runtime.Engine, fetch.TimingRealm!, info);
             }
         }
     }
@@ -721,7 +768,7 @@ internal sealed partial class ParserDriver : IDisposable
 
     /// <summary>One subresource's bytes, the URL they were answered under, and what the server called them.</summary>
     private readonly record struct FetchedBody(byte[] Bytes, string Url, string? ContentType,
-        DateTimeOffset? LastModified = null, string? DefaultStyle = null);
+        DateTimeOffset? LastModified = null, string? DefaultStyle = null, int Status = 200, bool IsDownload = false);
 
     /// <summary>The URL a fetched subresource is answered under.</summary>
     /// <remarks>
@@ -960,7 +1007,8 @@ internal sealed partial class ParserDriver : IDisposable
 
         // https://html.spec.whatwg.org/multipage/parsing.html#the-end step 2. Browser owns readiness and
         // its events; native tree construction does not advance the page lifecycle.
-        SetReadyState("interactive", recordTiming);
+        // A time limit in a listener ends that event, here and in CompleteLoad, and the load goes on (InTurn).
+        InTurn(() => SetReadyState("interactive", recordTiming));
         _endConstruction?.Invoke();
 
         // Module execution is Browser work and must honor the same scripting policy as classic scripts.
@@ -974,12 +1022,7 @@ internal sealed partial class ParserDriver : IDisposable
         if (wrapper is not null)
         {
             if (recordTiming && _runtime.NavigationTiming is { } start) start.DomContentLoadedEventStart = _runtime.Engine._webApi!.CurrentHighResolutionTime;
-            PageEvents.Dispatch(
-                _runtime,
-                wrapper,
-                _runtime.Engine._mainRealm.Intrinsics.Event.CreateTrustedEvent(
-                    JsString.Create("DOMContentLoaded"),
-                    new EventInit(Bubbles: true, Cancelable: false, Composed: false)));
+            InTurn(() => PageEvents.Fire(_runtime, wrapper, "DOMContentLoaded", bubbles: true));
             if (recordTiming && _runtime.NavigationTiming is { } end) end.DomContentLoadedEventEnd = _runtime.Engine._webApi!.CurrentHighResolutionTime;
         }
 
@@ -987,7 +1030,7 @@ internal sealed partial class ParserDriver : IDisposable
 
         // https://html.spec.whatwg.org/multipage/interaction.html#the-autofocus-attribute — the autofocus
         // candidate is flushed once the document has parsed, before `load`, and it fires the focus events.
-        Events.FocusController.FlushAutofocus(_runtime.Dom, document);
+        InTurn(() => Events.FocusController.FlushAutofocus(_runtime.Dom, document));
 
         // Step 6 of "the end": spin until nothing delays the load event. An <iframe> delays it
         // (https://html.spec.whatwg.org/multipage/iframe-embed-object.html#the-iframe-element), so its own
@@ -1008,12 +1051,18 @@ internal sealed partial class ParserDriver : IDisposable
             return;
         }
 
-        while (_pendingResourceEvents > 0 && !_cancellationToken.IsCancellationRequested)
+        // The memory limit ends the wait: in a listener of a frame, or because it dropped a task that the wait is for.
+        while (_pendingResourceEvents > 0 && !HasFailed() && !_cancellationToken.IsCancellationRequested)
         {
-            _pump.PumpUntil(_resourceEventsCompleted!.Task);
+            _pump.PumpUntil(() => _pendingResourceEvents == 0 || HasFailed(), TimeSpan.MaxValue);
         }
 
+        _loadFailure?.Throw();
+        if (_pendingResourceEvents > 0 && LoadWorkIsLost) _runtime.Engine.EventLoop.ThrowIfCycleEnded(_loadWorkCycle);
+
         CompleteLoad(onPhase, recordTiming);
+
+        bool HasFailed() => _loadFailure is not null || LoadWorkIsLost;
     }
 
     /// <summary>
@@ -1048,12 +1097,12 @@ internal sealed partial class ParserDriver : IDisposable
 
         // Step 9: readiness becomes "complete" and only then does load fire, which is why a load listener
         // reads "complete" rather than "interactive".
-        SetReadyState("complete", recordTiming);
+        InTurn(() => SetReadyState("complete", recordTiming));
 
         if (window is not null)
         {
             if (recordTiming && _runtime.NavigationTiming is { } start) start.LoadEventStart = _runtime.Engine._webApi!.CurrentHighResolutionTime;
-            PageEvents.FireLoadOrUnload(_runtime, window, "load");
+            InTurn(() => PageEvents.FireLoadOrUnload(_runtime, window, "load"));
             if (recordTiming && _runtime.NavigationTiming is { } end)
             {
                 end.LoadEventEnd = _runtime.Engine._webApi!.CurrentHighResolutionTime;
@@ -1061,7 +1110,7 @@ internal sealed partial class ParserDriver : IDisposable
             }
 
             // https://html.spec.whatwg.org/multipage/browsing-the-web.html#history-traversal: pageshow follows load.
-            PageEvents.FirePageTransition(_runtime, window, "pageshow");
+            InTurn(() => PageEvents.FirePageTransition(_runtime, window, "pageshow"));
         }
 
         _runtime.CompletelyLoaded = true;
@@ -1070,7 +1119,8 @@ internal sealed partial class ParserDriver : IDisposable
 
     /// <summary>
     /// https://html.spec.whatwg.org/multipage/iframe-embed-object.html#iframe-load-event-steps — <c>load</c>
-    /// at every frame element whose document arrived, innermost first.
+    /// at every frame element whose document arrived, innermost first. The frames of one document hear it in the order in which
+    /// they were inserted, inside and outside of shadow trees.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -1080,7 +1130,7 @@ internal sealed partial class ParserDriver : IDisposable
     /// </para>
     /// <para>
     /// <b>Only a frame that has a document fires.</b> One whose fetch failed has the unreadable document
-    /// <see cref="LoadFrame"/> gives it, and one with no <c>src</c>, or with one that no frame loads, has
+    /// <see cref="CommitFrame"/> gives it, and one with no <c>src</c>, or with one that no frame loads, has
     /// <c>about:blank</c>; one over <see cref="BrowserOptions.MaxFrameDocuments"/> has none and hears nothing,
     /// because nothing was attempted.
     /// </para>
@@ -1091,25 +1141,24 @@ internal sealed partial class ParserDriver : IDisposable
     private bool FireFrameLoads(Document document)
     {
         var completed = true;
-        foreach (var element in NativeElements(document))
+        foreach (var element in DomBrowsingContext.Of(document)?.ChildFrames() ?? [])
         {
-            if (DomFrameMembers.IsFrame(element) && DomBrowsingContext.OfFrame(element)?.Active is not null)
-            {
-                FinishFrame(element);
-                // A listener can have removed the frame or given it another document.
-                completed &= DomBrowsingContext.OfFrame(element)?.Active is not { } child
-                    || !DomDocumentState.Of(child).IsInitialAboutBlank && FrameWindows.DocumentRealm(_runtime, child).LoadCompleted;
-            }
+            if (DomBrowsingContext.OfFrame(element)?.Active is null) continue;
+            FinishFrame(element);
+            // A listener can have removed the frame, given it another document or asked for one.
+            completed &= DomBrowsingContext.OfFrame(element)?.Active is not { } child
+                || !IsNavigating(element) && !DomDocumentState.Of(child).IsInitialAboutBlank && FrameWindows.DocumentRealm(_runtime, child).LoadCompleted;
         }
         return completed;
     }
 
+    // Each event has a turn of its own, as a script has. A time limit in a listener ends that event, and the load goes on (InTurn).
     private void FinishFrame(Element frame)
     {
         if (!ShadowTree.IsConnected(frame, _cancellationToken) || DomBrowsingContext.OfFrame(frame)?.Active is not { } document ||
             DomDocumentState.Of(document).IsInitialAboutBlank) return;
         var dom = FrameWindows.DocumentRealm(_runtime, document);
-        // An inserted module can end while the parser waits. LoadFrame asks again after the parse.
+        // An inserted module can end while the parser waits. CommitFrame asks again after the parse.
         if (dom.LoadCompleted || ModulesFor(document)?.PendingScripts > 0 || _nativeParses.ContainsKey(document)) return;
         var container = DomBrowsingContext.Of(document)?.Parent?.FrameElement;
         if (CanRunFrame(document))
@@ -1120,15 +1169,15 @@ internal sealed partial class ParserDriver : IDisposable
             {
                 dom.DomContentLoaded = true;
                 if (_runtime.ScriptingEnabled) Events.EventHandlerContentAttributes.InstallBodyHandlers(dom, document);
-                SetFrameReadyState(dom, "interactive");
-                PageEvents.Fire(_runtime, dom.WrapNode(document), "DOMContentLoaded", bubbles: true);
+                InTurn(() => SetFrameReadyState(dom, "interactive"));
+                InTurn(() => PageEvents.Fire(_runtime, dom.WrapNode(document), "DOMContentLoaded", bubbles: true));
             }
             if (!FireFrameLoads(document) || dom.LoadCompleted) return;
             dom.LoadCompleted = true;
             // The events of a document that is not fully active any more reach nobody (Realm.IsFullyActive).
-            SetFrameReadyState(dom, "complete");
-            PageEvents.FireLoadOrUnload(_runtime, dom.WindowTarget!, "load");
-            PageEvents.FirePageTransition(_runtime, dom.WindowTarget!, "pageshow");
+            InTurn(() => SetFrameReadyState(dom, "complete"));
+            InTurn(() => PageEvents.FireLoadOrUnload(_runtime, dom.WindowTarget!, "load"));
+            InTurn(() => PageEvents.FirePageTransition(_runtime, dom.WindowTarget!, "pageshow"));
         }
         else
         {
@@ -1136,7 +1185,7 @@ internal sealed partial class ParserDriver : IDisposable
             dom.LoadCompleted = true;
         }
         // The element hears the end of a document that it still shows. The document around it waits for neither.
-        if (ReferenceEquals(DomBrowsingContext.OfFrame(frame)?.Active, document)) FireAt(frame, "load");
+        if (ReferenceEquals(DomBrowsingContext.OfFrame(frame)?.Active, document)) InTurn(() => FireAt(frame, "load"));
         if (container is not null) FinishFrame(container);
     }
 

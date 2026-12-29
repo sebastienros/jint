@@ -339,6 +339,15 @@ internal sealed partial class PageTarget : DevToolsTarget, IPageObserver
     }
 
     /// <inheritdoc/>
+    void IPageObserver.NavigationStopped(string loaderId)
+    {
+        foreach (var domain in Snapshot())
+        {
+            domain.StoppedLoading();
+        }
+    }
+
+    /// <inheritdoc/>
     /// <remarks>
     /// The engine swap clears handles and installs the new contexts and bindings before the page runs its
     /// new-document scripts and the first inline script. It is not yet the navigation commit: the parser has not made

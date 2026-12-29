@@ -12,7 +12,7 @@ description: "What does not work because nothing is drawn, and what to use inste
 | Audio and video | Not loaded | `Page.Requests` lists the address |
 | WebAssembly, service workers, clipboard | Not available | |
 | Content Security Policy | Not enforced | [`UrlFilter`](network-and-storage.md) and [the untrusted profile](untrusted-content.md) |
-| File downloads | A link with `download` navigates | `HttpClient` |
+| File downloads | Not saved; the page stays, and `Page.Errors` names the download | `HttpClient` |
 | A file picker | Never opens | [`SetInputFilesAsync`](input-and-forms.md) |
 
 Do not use a position or a size from this browser as proof of what a user sees. Test for a feature in scripts, and expect `NotSupportedException` or a protocol error for what is missing.

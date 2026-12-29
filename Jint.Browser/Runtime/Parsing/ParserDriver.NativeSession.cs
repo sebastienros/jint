@@ -107,7 +107,7 @@ internal sealed partial class ParserDriver
         var session = new HtmlParserSession(document,
             new HtmlParseOptions { ScriptingEnabled = _runtime.ScriptingEnabled },
             new HtmlDocumentContext(IsSrcdoc: false, AllowDeclarativeShadowRoots: true,
-                ShadowHostContextProvider: new BrowserShadowHostContextProvider(_runtime, RecordCandidateShadowHost)), enableScriptRequests: true);
+                ShadowHostContextProvider: new BrowserShadowHostContextProvider(_runtime, WatchParsedShadowRoot)), enableScriptRequests: true);
         var parse = new NativeParse(document, session, WatchDocument(document).Subscription) { ScriptCreated = true };
         _openGeneration++;
         _nativeParses.Add(document, parse);
@@ -242,7 +242,7 @@ internal sealed partial class ParserDriver
         var session = new HtmlParserSession(document,
             new HtmlParseOptions { ScriptingEnabled = _runtime.ScriptingEnabled },
             new HtmlDocumentContext(IsSrcdoc: isSrcdoc, AllowDeclarativeShadowRoots: true,
-                ShadowHostContextProvider: new BrowserShadowHostContextProvider(_runtime, RecordCandidateShadowHost)), enableScriptRequests: true);
+                ShadowHostContextProvider: new BrowserShadowHostContextProvider(_runtime, WatchParsedShadowRoot)), enableScriptRequests: true);
         var mutations = WatchDocument(document).Subscription;
         var parse = new NativeParse(document, session, mutations);
         _nativeParses.Add(document, parse);
@@ -253,8 +253,12 @@ internal sealed partial class ParserDriver
         {
             session.AppendInput(markup, isFinal: true);
             Drive(parse, null);
-            if (IsFrameDocument(document)) SetFrameReadyState(FrameWindows.DocumentRealm(_runtime, document), "interactive");
-            else SetReadyState("interactive");
+            // Before the deferred scripts, so a limit in a listener ends that event here already, and they still run.
+            InTurn(() =>
+            {
+                if (IsFrameDocument(document)) SetFrameReadyState(FrameWindows.DocumentRealm(_runtime, document), "interactive");
+                else SetReadyState("interactive");
+            });
             foreach (var entry in parse.Deferred)
             {
                 _runtime.Engine.Constraints.Check();

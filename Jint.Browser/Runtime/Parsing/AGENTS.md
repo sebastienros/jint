@@ -23,6 +23,9 @@ and navigation are in [Runtime](../AGENTS.md).
   fails. Do not catch and drop there.
 - The document watch sets `OmitInertCharacterRecords`, so ordinary text costs nothing. Do not set it for a script's
   `MutationObserver`, which must get every record.
+- **The queue keeps the order of the insertions.** A node that comes in empty is handled alone, because what comes into it
+  later has records of its own. Only a subtree that comes in as a whole is walked, in shadow-including tree order. A shadow root
+  is watched from its attachment on (`WatchParsedShadowRoot`). Load nothing outside of the queue.
 - Template content belongs to an inert document. Load nothing from it.
 - **Queue `load` when the style sheet or image is installed, not when its bytes arrive.** Otherwise a handler finds no
   `sheet` or size. While `currentScript` is set, delivery waits.
@@ -47,6 +50,11 @@ and navigation are in [Runtime](../AGENTS.md).
   until it has started or failed. They are not among the modules that run at the end of the parse.
 - The end of a load, in this order: `interactive`, deferred scripts, upgrades, modules, `DOMContentLoaded`, frames and
   resource events, `complete`, `load`, `pageshow`.
+- Each event at the end of a load has a turn of its own, for the page (`FinishLoad`) and for a frame (`FinishFrame`). A time
+  limit in a listener ends that event only, and `Page.Errors` names it. The memory limit fails the load, because it ends the
+  evaluation cycle and drops the queued tasks (`InTurn`).
+- Queue a task that holds back `load` with `PostLoadWork`. Otherwise the load waits for ever once the memory limit has
+  dropped it.
 - A custom element from the parser is upgraded after its insertion, when the session yields `CustomElementReactions`. It is
   not constructed before its attributes exist.
 
@@ -63,13 +71,20 @@ and navigation are in [Runtime](../AGENTS.md).
 - Check `MaxFrameDocuments` before you create any frame document, `srcdoc` and `about:blank` too.
 - **A frame whose fetch fails gets an empty document of an opaque origin and `load`, never `error`.** A page must not learn
   the difference from another origin's document. `Page.Errors` names the cause.
-- An error status is a document and is shown. A URL such as `mailto:` or `javascript:` leaves the document of the frame in
+- An error status is a document and is shown. A 204, a 205 and a download are none: the frame keeps its document and fires
+  nothing. A URL such as `mailto:` or `javascript:` leaves the document of the frame in
   place, which is `about:blank` for a new frame.
 - Read the creator's origin, base URL and sandbox flags before the fetch. A pump can change the owner.
-- After the wait, commit nothing if the frame has navigated again or has left its document.
+- After the wait, commit nothing if the frame has navigated again or has left its document. A navigation from `location` ends
+  the older request in the call (`NavigateFrame`). Its own load starts in a task, and the page's `load` waits for both.
+- While a drain waits for a style sheet, the record of a changed `src` waits too. A later `location` navigation marks it as
+  done, because the last navigation counts.
+- A navigation that brings no document (`mailto:`, one over the limit) ends the older request too (`KeepDocument`).
 - **While its first document is fetched, a frame shows an empty `about:blank`** (`IsInitialAboutBlank`), so that a task finds
   a document in it. It gets no realm until a script asks, no `load`, and does not count against `MaxFrameDocuments`. The
-  document around it waits for the next one. HTML then reuses its window for a document of the same origin. This does not.
+  document around it waits for the next one. The next document gets its window when both have the same origin
+  (`FrameWindows.KeepInitialWindow`), and every later one a new window. So what is installed on a window asks
+  `DomRealm.Document` and does not capture the document.
 - **A frame that leaves its document loses its browsing context** (`DestroyChildNavigable`), so nothing in it is fully active
   any more. A frame that comes back, or only moves, loads its document again. Two removals leave no record in time: one out
   of a document that is itself gone (`FrameOwner`), and one by a task that runs while the drain waits for a style sheet.
@@ -79,10 +94,17 @@ and navigation are in [Runtime](../AGENTS.md).
   the one that starts it.
 - Scripts of the same origin run in the child's `RealmScope`, with its own global and constructors (`FrameWindows`). A
   replaced document keeps the realm it was made in. A `sandbox` attribute stops the frame's scripts, whatever it allows.
-- The first load of a child ends before the window's `load`.
-- **The frames of one parser step load one after the other. While one parses, those after it wait** (`ParseFrame`), so no
-  task runs before the first has its body. They load as soon as that one waits for a script or a style sheet
-  (`LoadWaitingFrames`), before the pump takes a task, or when a script looks for one.
+- The first load of a child ends before the window's `load`. A frame that navigates again (`IsNavigating`) holds the `load` of
+  the document around it, so every navigation has to end in a queued `load` of its frame, also one without a document.
+- **A frame loads in two steps.** `StartFrame` gives it `about:blank` and sends the request, for all frames of a parser step
+  together. `CommitFrame` shows the document and runs its scripts, in the order of arrival. **It never runs in the middle of
+  a script, except for the frames that this script inserted**: the pump calls it before it takes a task.
+- The parser waits at the end of its step until its frames have loaded, and so does a script that inserts one. A browser
+  waits for neither ([divergences](../../Dom/divergences.md)).
+- Each document is shown in a turn of its own. When a limit stops the turn that waits, a task shows the documents that are on
+  their way (`PostArrivedFrames`), so no frame is lost and none is asked for twice.
+- **Between two steps of a parser, start the frames that a stopped turn left, but do not wait for them**
+  (`StartLeftFrames`): a task would find the document without its body.
 
 ## `document.open` and `document.write`
 

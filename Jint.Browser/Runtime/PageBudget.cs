@@ -40,9 +40,11 @@ namespace Jint.Browser.Runtime;
 /// is exactly where a nested turn may be opened from once the parser driver can run a script from inside
 /// one. The resettable constraints follow the deadline, except in that very place: a script that opened a
 /// turn, as <c>document.write</c> does, would renew its own limits with it. So the two halves of a nested
-/// turn end differently and deliberately: a script that runs out of <i>time</i> ends and the parse goes on,
-/// while one that runs out of <i>allocation</i> has spent the whole turn's budget and the navigation fails
-/// with it. A document that allocated a page's budget away has nothing left to finish loading with.
+/// turn end differently and deliberately: a script or a listener that runs out of <i>time</i> ends and the load
+/// goes on, while a listener of the load that runs out of <i>allocation</i> has spent the whole turn's budget and
+/// the navigation fails with it. That limit also ends the evaluation cycle, and with it the queued work that the
+/// load waits for (<see cref="CycleEnded"/>). A script that runs out of allocation is recorded. The navigation
+/// fails after it when the load waits for something that is lost, or at the next listener, which is stopped as it starts.
 /// </para>
 /// <para>
 /// Everything here is touched on the thread that owns the engine, which is the page loop for a page and the
@@ -57,6 +59,7 @@ internal sealed class PageBudget : IEventLoopTaskBudget
     private readonly TimeSpan _turn;
     private readonly long _memoryLimit;
     private int _depth;
+    private int _cycle;
 
     // What the tasks at the end of the entries of the open turn have taken of it, in real time: a clock of the host can stand
     // still, and a page whose tasks never end would then never give its thread back.
@@ -123,6 +126,12 @@ internal sealed class PageBudget : IEventLoopTaskBudget
     TimeSpan IEventLoopTaskBudget.DrainAllowance => _depth == 0 ? _drainLimit : _drainLimit - _drained;
 
     void IEventLoopTaskBudget.ChargeDrain(TimeSpan elapsed) => _drained += elapsed;
+
+    /// <summary>
+    /// Whether the evaluation cycle in which the outermost turn began has ended. The memory limit does that and drops the queued
+    /// work of the engine. <c>MaxArraySize</c> throws the same exception and does not. It answers until the next turn begins.
+    /// </summary>
+    internal bool CycleEnded => _engine.HasCycleEnded(_cycle);
 
     /// <summary>Gets the number of the innermost turn open now, or zero outside every turn.</summary>
     /// <remarks>
@@ -218,6 +227,7 @@ internal sealed class PageBudget : IEventLoopTaskBudget
 
         if (depth == 1)
         {
+            _cycle = _engine.EventLoopGeneration;
             _drained = TimeSpan.Zero;
             _memory?.Begin();
         }

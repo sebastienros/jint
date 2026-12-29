@@ -29,11 +29,21 @@ public sealed class EndlessTaskTests
             options.MaxTaskDuration = limit;
             // The budget of a single task stands still. Otherwise a machine that is busy for the length of the limit ends a task,
             // and with it the call. What the tasks share runs in real time all the same.
-            options.ConfigureEngine(o => o.Constraints.TimeProvider = new FrozenClock());
+            options.ConfigureEngine(o => o.UseTaskClock(new FrozenClock()));
             configure?.Invoke(options);
         });
         await fixture.Page.NavigateAsync(fixture.Url("/"));
         return fixture;
+    }
+
+    /// <summary>What the other tests rely on: here a task can be slower than the limit.</summary>
+    [Test]
+    public async Task ASlowTaskEndsNoCallOfTheseTests()
+    {
+        await using var fixture = await LoadedAsync();
+        var slow = "const end = performance.now() + " + Limit.TotalMilliseconds * 2 + "; while (performance.now() < end); 7";
+
+        (await fixture.Page.EvaluateAsync<int>(slow).WaitAsync(Ceiling)).Should().Be(7);
     }
 
     [TestCase(HashChange, TestName = "ACallReturnsWhileTheTasksGoOn(hashchange)")]

@@ -134,9 +134,23 @@ internal sealed partial class PageDomain
             default:
                 EmitDetached(ProtocolPageEvents.LoadEventFired(new LoadEventFiredEvent { Timestamp = Timestamp() }));
                 Lifecycle(Load, loaderId);
-                EmitDetached(ProtocolPageEvents.FrameStoppedLoading(new FrameStoppedLoadingEvent { FrameId = _target.FrameId }));
+                StoppedLoading();
                 break;
         }
+    }
+
+    /// <summary>
+    /// The frame loads nothing any more: after <c>load</c>, or because the navigation ended without a document, which has no
+    /// lifecycle event.
+    /// </summary>
+    internal void StoppedLoading()
+    {
+        if (!IsEnabled)
+        {
+            return;
+        }
+
+        EmitDetached(ProtocolPageEvents.FrameStoppedLoading(new FrameStoppedLoadingEvent { FrameId = _target.FrameId }));
     }
 
     /// <summary>The page moved without replacing its document — <c>pushState</c>, a fragment, a traversal.</summary>

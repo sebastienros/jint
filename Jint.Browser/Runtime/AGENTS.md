@@ -78,6 +78,9 @@ parser driver in [Parsing](Parsing/AGENTS.md), the box model in [box-model.md](.
 - The page runs the `UrlFilter` for the first hop and the transport for each redirect.
 - A subresource (`SubresourceFetch`) uses the credentials mode `same-origin`, and an error status is a failure, except for a
   frame's document. A navigation uses `include` and shows the error document.
+- A 204, a 205 or a download leaves the page as it is (`NavigationFailedException.KeepsDocument`): `NavigateAsync`,
+  `ReloadAsync` and `SubmitFormAsync` throw, and a wait for a navigation ends with `false`. After a script or an input call
+  (`NavigateByInputAsync`) nobody hears the exception, so a download is a page error there, and a 204 is not.
 - One navigation runs at a time. If one that a script started fails, it becomes a page error, or rejects the promise when
   the Navigation API started it.
 - **A move to a fragment is done at once when the request came from the engine the page shows**: `popstate` fires before the

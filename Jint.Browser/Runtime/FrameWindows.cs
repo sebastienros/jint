@@ -1,6 +1,7 @@
 using Jint.HtmlParser;
 using Jint.Browser.Dom;
 using Jint.Browser.Events;
+using Jint.Browser.Runtime.Parsing;
 using Jint.Native.Object;
 using Jint.Native;
 using Jint.Runtime.Descriptors;
@@ -14,9 +15,10 @@ namespace Jint.Browser.Runtime;
 /// <summary>Installs each child document's global and resolves its parent and indexed frame windows.</summary>
 /// <remarks>
 /// https://html.spec.whatwg.org/multipage/webappapis.html#realms-settings-objects-global-objects —
-/// each document has independent intrinsics and global bindings in the page's engine. WindowProxy
-/// identity across navigation and cross-origin access remain unsupported; every exposed child window is gated by
-/// its actual frozen origin rather than by its URL.
+/// each document has independent intrinsics and global bindings in the page's engine, except that the first one takes over
+/// the window of the <c>about:blank</c> before it (<see cref="KeepInitialWindow"/>). So what is installed here asks the realm
+/// for its document. WindowProxy identity across later navigations and cross-origin access remain unsupported; every exposed
+/// child window is gated by its actual frozen origin rather than by its URL.
 /// </remarks>
 internal static class FrameWindows
 {
@@ -26,7 +28,6 @@ internal static class FrameWindows
     /// </summary>
     internal static JsValue For(PageRuntime runtime, Element frame)
     {
-        if (DomBrowsingContext.OfFrame(frame) is null) runtime.Parser?.LoadWaitingFrames();
         if (DomBrowsingContext.OfFrame(frame)?.Active is not { } document
             || frame.OwnerDocument is not { } owner
             || !DomDocumentState.Of(owner).Origin.IsSameOrigin(DomDocumentState.Of(document).Origin))
@@ -66,10 +67,7 @@ internal static class FrameWindows
     /// one lookup for the names of a window and for the target of a link, a form and <c>open()</c>.
     /// </summary>
     internal static Element? Find(PageRuntime runtime, DomRealm realm, Document document, string name)
-    {
-        runtime.Parser?.LoadWaitingFrames(document, name);
-        return PageRuntime.IsFullyActive(runtime.Engine, document) ? DomBrowsingContext.FindFrame(realm, document, name) : null;
-    }
+        => PageRuntime.IsFullyActive(runtime.Engine, document) ? DomBrowsingContext.FindFrame(realm, document, name) : null;
 
     /// <summary>The document's child browsing contexts, in native tree order.</summary>
     internal static int Count(PageRuntime runtime, Document? document)
@@ -84,7 +82,6 @@ internal static class FrameWindows
     // navigable has none, although the frames in it are still there.
     private static IEnumerable<Element> Frames(PageRuntime runtime, Document document)
     {
-        runtime.Parser?.LoadWaitingFrames();
         if (!PageRuntime.IsFullyActive(runtime.Engine, document)) yield break;
         foreach (var element in NodeTraversal.DescendantElements(document, CancellationToken.None))
         {
@@ -102,16 +99,39 @@ internal static class FrameWindows
         }
         var engine = runtime.Engine;
         var realm = engine._host.CreateRealm();
-        realm._isFullyActive = () => PageRuntime.IsFullyActive(engine, document);
         WebApiRegistration.InstallInRealm(engine, realm);
         DomBindings.Install(engine, realm);
         BrowserEventRealm.Install(engine, realm);
         var dom = DomRealm.Of(engine, realm);
-        realm.ModuleLoader = runtime.Modules?.ForDocument(() => DomDocumentState.BaseUri(document,
-            engine.Constraints.Check, dom.CancellationToken));
+        realm._isFullyActive = () => PageRuntime.IsFullyActive(engine, dom.Document);
+        realm.ModuleLoader = ModuleLoader(runtime, document);
         // Last, because the next call answers with the realm that is recorded here, also when a limit stops this one.
         dom.AssociateWindowDocument(document);
         return dom;
+    }
+
+    private static PageModuleScriptLoader? ModuleLoader(PageRuntime runtime, Document document)
+        => runtime.Modules?.ForDocument(() => DomDocumentState.BaseUri(document, runtime.Engine.Constraints.Check, runtime.Dom.CancellationToken));
+
+    /// <summary>
+    /// Gives <paramref name="document"/> the window of <paramref name="previous"/>, when that is the <c>about:blank</c> a frame
+    /// starts with, a script has asked for its window, and both have the same origin. Everything a script has put on the window
+    /// stays: properties, listeners, timers and messages on their way.
+    /// </summary>
+    /// <remarks>
+    /// https://html.spec.whatwg.org/multipage/document-lifecycle.html#initialise-the-document-object: "If browsingContext's active
+    /// document's is initial about:blank is true, and browsingContext's active document's origin is same origin-domain with
+    /// navigationParams's origin, then set window to browsingContext's active window."
+    /// </remarks>
+    internal static void KeepInitialWindow(PageRuntime runtime, Document previous, Document document)
+    {
+        var state = DomDocumentState.Of(previous);
+        if (!state.IsInitialAboutBlank || !state.Origin.IsSameOrigin(DomDocumentState.Of(document).Origin) ||
+            !runtime.Dom.TryGetDocumentRealm(previous, out var dom) || !ReferenceEquals(dom!.Document, previous)) return;
+        var loader = ModuleLoader(runtime, document);
+        dom.ReplaceWindowDocument(document);
+        dom.OwningRealm.ModuleLoader = loader;
+        if (dom.WindowTarget is not null) Own(dom.OwningRealm.GlobalObject, "document", dom.WrapNodeValue(document));
     }
 
     // https://html.spec.whatwg.org/multipage/webappapis.html#realms-settings-objects-global-objects
@@ -134,7 +154,7 @@ internal static class FrameWindows
 
         using var scope = new RealmScope(runtime.Engine, realm);
         dom.ReadyState = DomDocumentState.Of(document).ReadyState;
-        WindowInstaller.InstallFrame(runtime, dom, document);
+        WindowInstaller.InstallFrame(runtime, dom);
         Own(window, "window", window);
         Own(window, "self", window);
         Own(window, "frames", window);
@@ -144,7 +164,7 @@ internal static class FrameWindows
         Accessor("top", () => Active() is null ? JsValue.Null : runtime.Engine._mainRealm.GlobalObject, PropertyFlag.OnlyEnumerable);
         Accessor("parent", () => Active() is { } context ? ForDocument(runtime, context.Parent!.Active!) : JsValue.Null);
         Accessor("frameElement", () => Active() is { } context ? runtime.Dom.WrapNodeValue(context.FrameElement) : JsValue.Null);
-        Accessor("length", () => JsNumber.Create(Count(runtime, document)));
+        Accessor("length", () => JsNumber.Create(Count(runtime, dom.Document)));
         // https://html.spec.whatwg.org/multipage/nav-history-apis.html#dom-name
         Accessor("name", () => JsString.Create(Active()?.Name ?? ""), write: value =>
         {
@@ -152,7 +172,7 @@ internal static class FrameWindows
             if (Active() is { } context) context.Name = name;
         });
         Own(window, "origin", JsString.Create(DomDocumentMetadata.Origin(document)));
-        var location = Location(runtime, realm, document);
+        var location = Location(runtime, dom);
         window.DefineOwnPropertyUnchecked("location", new GetSetPropertyDescriptor(
             ClrFunction.CreateBuiltIn(runtime.Engine, realm, "get location", (_, _) => location, 0),
             ClrFunction.CreateBuiltIn(runtime.Engine, realm, "set location", (_, args) =>
@@ -163,7 +183,7 @@ internal static class FrameWindows
         return window;
 
         DomBrowsingContext? Active()
-            => PageRuntime.IsFullyActive(runtime.Engine, document) ? DomBrowsingContext.Of(document) : null;
+            => PageRuntime.IsFullyActive(runtime.Engine, dom.Document) ? DomBrowsingContext.Of(dom.Document!) : null;
 
         void Accessor(string name, Func<JsValue> read, PropertyFlag flags = PropertyFlag.Configurable | PropertyFlag.Enumerable,
             Action<JsValue>? write = null)
@@ -214,25 +234,21 @@ internal static class FrameWindows
     /// A frame's <c>location</c>, backed by its document and the existing frame loader.
     /// </summary>
     /// <remarks>Child session history and stable WindowProxy identity remain unsupported.</remarks>
-    private static JsObject Location(PageRuntime runtime, Realm realm, Document document)
+    private static JsObject Location(PageRuntime runtime, DomRealm dom)
     {
         var engine = runtime.Engine;
+        var realm = dom.OwningRealm;
         var location = new JsObject(engine);
-        var href = DomDocumentState.Of(document).Url ?? "";
 
-        // `href` is the URL as the document carries it, never re-serialized: a document's URL is what it was
-        // opened with, and a round trip through the parser would answer a normalized string for a frame that
-        // was never navigated anywhere.
-        Component(engine, realm, location, "href", href, null, Navigate);
-
-        Component(engine, realm, location, "protocol", href, static url => url.SerializeProtocol());
-        Component(engine, realm, location, "host", href, static url => url.SerializeHostAndPort());
-        Component(engine, realm, location, "hostname", href, static url => url.SerializeHost());
-        Component(engine, realm, location, "port", href, static url => url.SerializePort());
-        Component(engine, realm, location, "pathname", href, static url => url.SerializePath());
-        Component(engine, realm, location, "search", href, static url => url.SerializeSearch());
-        Component(engine, realm, location, "hash", href, static url => url.SerializeHash());
-        Component(engine, realm, location, "origin", href, static url => url.SerializeOrigin());
+        Component(dom, location, "href", null, Navigate);
+        Component(dom, location, "protocol", static url => url.SerializeProtocol());
+        Component(dom, location, "host", static url => url.SerializeHostAndPort());
+        Component(dom, location, "hostname", static url => url.SerializeHost());
+        Component(dom, location, "port", static url => url.SerializePort());
+        Component(dom, location, "pathname", static url => url.SerializePath());
+        Component(dom, location, "search", static url => url.SerializeSearch());
+        Component(dom, location, "hash", static url => url.SerializeHash());
+        Component(dom, location, "origin", static url => url.SerializeOrigin());
 
         foreach (var name in new[] { "assign", "replace" })
         {
@@ -246,20 +262,21 @@ internal static class FrameWindows
         location.DefineOwnPropertyUnchecked("reload", new PropertyDescriptor(
             ClrFunction.CreateBuiltIn(engine, realm, "reload", (_, _) =>
             {
-                Navigate(href);
+                Navigate(Href(dom));
                 return JsValue.Undefined;
             }, 0), PropertyFlag.OnlyEnumerable));
 
         location.DefineOwnPropertyUnchecked(
             "toString",
             new PropertyDescriptor(
-                ClrFunction.CreateBuiltIn(engine, realm, "toString", (_, _) => JsString.Create(href), 0),
+                ClrFunction.CreateBuiltIn(engine, realm, "toString", (_, _) => JsString.Create(Href(dom)), 0),
                 PropertyFlag.OnlyEnumerable));
 
         return location;
 
         void Navigate(string value)
         {
+            var document = dom.Document!;
             var url = PageUrl.Resolve(value, DomDocumentState.BaseUri(document, engine.Constraints.Check,
                 runtime.Dom.CancellationToken));
             if (url is null)
@@ -268,26 +285,23 @@ internal static class FrameWindows
         }
     }
 
+    // The URL as the document carries it, never re-serialized: a round trip through the parser would answer a normalized
+    // string for a frame that was never navigated anywhere.
+    private static string Href(DomRealm dom) => dom.Document is { } document ? DomDocumentState.Of(document).Url ?? "" : "";
+
     /// <summary>
-    /// One component of this document's Location. A cross-document navigation creates a new global;
-    /// a retained old Location still describes its original document.
+    /// One component of the Location of a window. A later navigation creates a new global, and a retained old Location still
+    /// describes the document of its own window.
     /// </summary>
-    private static void Component(Engine engine, Realm realm, ObjectInstance location, string name, string href,
+    private static void Component(DomRealm dom, ObjectInstance location, string name,
         Func<UrlRecord, string>? read, Action<string>? write = null)
     {
-        // `href` is the URL as the document carries it, never re-serialized: a document's URL is what it was
-        // opened with, and a round trip through the parser would answer a normalized string for a frame that
-        // was never navigated anywhere. Every other component is parsed, and answers the empty string for a
-        // URL the parser refuses — which is what `about:blank` is, and the same answer
-        // `LocationInstaller.Read` gives the page's own location.
-        var url = read is null ? null : UrlParser.Parse(href);
-        var value = read is null ? href : url is null ? "" : read(url);
-        var component = JsString.Create(value);
-
+        var engine = dom.Engine;
+        var realm = dom.OwningRealm;
         location.DefineOwnPropertyUnchecked(
             name,
             new GetSetPropertyDescriptor(
-                ClrFunction.CreateBuiltIn(engine, realm, "get " + name, (_, _) => component, 0),
+                ClrFunction.CreateBuiltIn(engine, realm, "get " + name, (_, _) => JsString.Create(Read()), 0),
                 ClrFunction.CreateBuiltIn(engine, realm, "set " + name, (_, args) =>
                 {
                     if (write is not null)
@@ -304,5 +318,9 @@ internal static class FrameWindows
                     return JsValue.Undefined;
                 }, 1),
                 PropertyFlag.Configurable | PropertyFlag.Enumerable));
+
+        // Every component but `href` is parsed, and answers the empty string for a URL the parser refuses, which is the same
+        // answer `LocationInstaller.Read` gives the page's own location.
+        string Read() => read is null ? Href(dom) : UrlParser.Parse(Href(dom)) is { } url ? read(url) : "";
     }
 }

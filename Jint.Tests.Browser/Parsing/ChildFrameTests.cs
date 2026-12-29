@@ -594,6 +594,8 @@ public class ChildFrameTests
             .Map("/older", _ => LoopbackResponse.Html("<!doctype html><title>older</title>").HeldBy(older, headers: true)));
 
         await loopback.Page.NavigateAsync(loopback.Url("/"), new NavigationOptions { Timeout = TestBudgets.WedgeCeiling });
+        // The page has loaded without the first answer, which is of no use to it any more.
+        (await loopback.Page.WaitForNetworkIdleAsync(TestBudgets.WedgeCeiling)).Should().BeTrue();
         (await loopback.Page.WaitForIdleAsync(TestBudgets.WedgeCeiling)).Should().BeTrue();
 
         loopback.Server.Received.Should().Contain(request => request.Path == "/release");
@@ -637,14 +639,20 @@ public class ChildFrameTests
     [TestCase("<div><stop><root><1></root></div><2>", "1(),2(1)")]
     [TestCase("<div><div><stop><root><1></root></div><root><2></root></div>", "1(),2(1)")]
     [TestCase("<div><stop><root><1></root></div><div><root><2></root></div><3>", "1(),2(1),3(1,2)")]
+    // The light child comes first, although the root comes first in the shadow-including tree order.
+    [TestCase("<div><1><root><2></root></div>", "1(),2(1)")]
+    [TestCase("<div><1><root><2></root><3></div><4>", "1(),2(1),3(1,2),4(1,2,3)")]
+    [TestCase("<div><root><div><1><root><2></root><3></div></root><4></div><5>", "1(),2(1),3(1,2),4(1,2,3),5(1,2,3,4)")]
+    [TestCase("<div><1><stop><2><root><3></root><4></div>", "1(),2(1),3(1,2),4(1,2,3)")]
+    // The parser moves the second frame in front of the table, after the first one is in.
+    [TestCase("<table><tr><td><1></td></tr><2></table>", "1(),2(1)")]
     public async Task FramesInsideAndOutsideOfDeclarativeShadowRootsRunInTheOrderOfTheParser(string layout, string expected)
     {
-        var body = System.Text.RegularExpressions.Regex.Replace(layout, @"<(\d)>", "<iframe title=$1 srcdoc='<p>$1</p><script>parent.run($1)</script>'></iframe>")
-            .Replace("<root>", "<template shadowrootmode=open>").Replace("</root>", "</template>").Replace("<stop>", "<script>0</script>");
+        var body = WithFrames(layout);
         await using var loopback = await LoopbackPage.CreateAsync(server => server.MapHtml("/", $$"""
             <!doctype html>
             <script>
-            var ran = [];
+            var ran = [], loaded = [];
             const framesIn = root => [...root.querySelectorAll('*')].flatMap(e =>
                 e.localName === 'iframe' ? [e] : e.shadowRoot ? framesIn(e.shadowRoot) : []);
             function run(n) {
@@ -657,8 +665,40 @@ public class ChildFrameTests
         await loopback.Page.NavigateAsync(loopback.Url("/"));
 
         (await loopback.Page.EvaluateAsync<string>("ran.join()")).Should().Be(expected);
+        (await loopback.Page.EvaluateAsync<string>("loaded.join()")).Should().Be(string.Join(',', Enumerable.Range(1, expected.Count(c => c == '('))));
         loopback.Page.Errors.Should().BeEmpty();
     }
+
+    // Markup from a script is parsed apart and comes in as a whole, so the tree order counts: a root is before the children of
+    // its host.
+    [TestCase("q.setHTMLUnsafe(markup)", "<div><root><1></root><2></div><3>", "1,2,3")]
+    [TestCase("q.setHTMLUnsafe(markup)", "<div><2><root><1></root></div><3>", "1,2,3")]
+    [TestCase("q.setHTMLUnsafe(markup)", "<1><div><root><div><root><2></root><3></div></root><4></div><5>", "1,2,3,4,5")]
+    [TestCase("q.attachShadow({ mode: 'open' }).setHTMLUnsafe(markup)", "<div><root><1></root><2></div><3>", "1,2,3")]
+    [TestCase("const o = document.createElement('div'); o.setHTMLUnsafe(markup); ran.push('in'); q.append(o)", "<div><root><1></root><2></div><3>", "in,1,2,3")]
+    public async Task FramesInMarkupFromAScriptRunInTreeOrder(string insert, string layout, string expected)
+    {
+        await using var loopback = await LoopbackPage.CreateAsync(server => server.MapHtml("/", "<!doctype html><div id=q></div>"));
+        await loopback.Page.NavigateAsync(loopback.Url("/"));
+
+        (await loopback.Page.EvaluateAsync<string>($$"""
+            (() => {
+                globalThis.ran = []; globalThis.loaded = []; globalThis.run = n => ran.push(n);
+                const q = document.getElementById('q'), markup = `{{WithFrames(layout)}}`;
+                {{insert}};
+                return ran.join();
+            })()
+            """)).Should().Be(expected);
+        await loopback.Page.WaitForIdleAsync(TestBudgets.WedgeCeiling);
+        (await loopback.Page.EvaluateAsync<string>("loaded.join()")).Should().Be(expected.Replace("in,", ""));
+        loopback.Page.Errors.Should().BeEmpty();
+    }
+
+    /// <summary>Writes the frames, shadow roots and scripts of a layout out. A frame calls <c>run</c> and is in <c>loaded</c> later.</summary>
+    private static string WithFrames(string layout)
+        => System.Text.RegularExpressions.Regex.Replace(layout, @"<(\d)>",
+                "<iframe title=$1 onload='loaded.push($1)' srcdoc='<p>$1</p><script>parent.run($1)</script>'></iframe>")
+            .Replace("<root>", "<template shadowrootmode=open>").Replace("</root>", "</template>").Replace("<stop>", "<script>0</script>");
 
     [TestCase("")]
     [TestCase("<script>0</script>")]

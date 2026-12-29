@@ -3,8 +3,10 @@ using System.Reflection;
 using Jint.Browser;
 using Jint.Browser.Dom;
 using Jint.Browser.Runtime;
+using Jint.Browser.Runtime.Parsing;
 using Jint.Constraints;
 using Jint.HtmlParser;
+using Jint.Tests.Browser.Navigation;
 
 namespace Jint.Tests.Browser.Parsing;
 
@@ -138,6 +140,168 @@ public sealed class NativeFramePreparationTests
         others.Should().BeEmpty();
     }
 
+    // Each check stops the page once. Whatever that ends, every frame is asked for once and runs its script at most once, and
+    // only the one that was loading at that moment can lack its script or its body.
+    [TestCase("FRAMES")]
+    [TestCase("<body><script>setTimeout(() => document.body.insertAdjacentHTML('beforeend', `FRAMES`), 0)</script>")]
+    [TestCase("<div><template shadowrootmode=open>FRAMES</template></div>")]
+    [TestCase("<body><script>setTimeout(() => document.body.setHTMLUnsafe('<div><template shadowrootmode=open>' + `FRAMES</template></div>`), 0)</script>")]
+    public async Task AStoppedTurnNeitherLosesNorRepeatsAFrame(string html)
+    {
+        var frames = "<iframe srcdoc='<script>top.heard.push(1)</script>'></iframe><iframe src=/b?RUN></iframe>";
+        if (html.Contains("setTimeout", StringComparison.Ordinal)) frames = frames.Replace("</script>", "<\\/script>", StringComparison.Ordinal);
+        int checks = 0, stop = 0, run = 0;
+        var probe = new Probe();
+        await using var fixture = await LoopbackPage.CreateAsync(server => server
+            .MapHtml("/b", "<script>top.heard.push(2)</script>")
+            .Map("/", _ => LoopbackResponse.Html("<script>globalThis.heard = []</script>" +
+                html.Replace("FRAMES", frames, StringComparison.Ordinal).Replace("RUN", $"{run}", StringComparison.Ordinal))),
+            configureBrowser: options => options.ConfigureEngine(engine => engine.AddConstraint(probe)));
+        probe.Checking = () =>
+        {
+            if (++checks == stop) throw new TimeoutException("stopped by the probe");
+        };
+        (await LoadAsync()).Should().Be("2 frames, scripts 1,2, 2 bodies, 1 requests");
+        var total = checks;
+
+        var outcomes = new HashSet<string?>();
+        for (var at = 1; at <= total; at++)
+        {
+            checks = 0;
+            stop = at;
+            run = at;
+            outcomes.Add(await LoadAsync());
+        }
+
+        outcomes.Should().BeSubsetOf([
+            null,
+            "0 frames, scripts , 0 bodies, 0 requests",
+            "1 frames, scripts , 0 bodies, 0 requests",
+            "1 frames, scripts , 1 bodies, 0 requests",
+            "1 frames, scripts 1, 0 bodies, 0 requests",
+            "1 frames, scripts 1, 1 bodies, 0 requests",
+            "2 frames, scripts 1, 1 bodies, 1 requests",
+            "2 frames, scripts 1, 2 bodies, 1 requests",
+            "2 frames, scripts 2, 1 bodies, 1 requests",
+            "2 frames, scripts 2, 2 bodies, 1 requests",
+            "2 frames, scripts 1,2, 1 bodies, 1 requests",
+            "2 frames, scripts 1,2, 2 bodies, 1 requests",
+        ]).And.HaveCountGreaterThan(5);
+
+        async Task<string?> LoadAsync()
+        {
+            var failure = await Caught.ExceptionAsync(() => fixture.Page.NavigateAsync(fixture.Url("/")));
+            // The page can load before its timer has run, and nothing is on its way then. The idle wait runs what is due, also when
+            // the probe stops it. It does not wait for the document of a frame, which the loop behind it does.
+            if (failure is null) (await fixture.Page.WaitForIdleAsync(TestBudgets.WedgeCeiling)).Should().BeTrue();
+            // The turn of the page's own parser was stopped, and the page is gone with it.
+            while (failure is null && !await fixture.Page.RunOnLoopAsync(static engine => HasLoaded(PageRuntime.Find(engine)!.Parser!))) await Task.Delay(1);
+            stop = 0;
+            return failure is not null ? null : await fixture.Page.EvaluateAsync<string?>("""
+                (() => {
+                    if (!globalThis.heard) return null; // The first script was stopped.
+                    const roots = [document, ...[...document.querySelectorAll('div')].map(host => host.shadowRoot)];
+                    const frames = roots.flatMap(root => root ? [...root.querySelectorAll('iframe')] : []);
+                    return `${frames.length} frames, scripts ${heard.sort()}, ${frames.filter(f => f.contentDocument.body).length} bodies, `;
+                })()
+                """) is { } found
+                ? found + fixture.Server.Received.Count(request => request.Path == "/b" && request.Query.TrimStart('?') == $"{run}") + " requests"
+                : null;
+        }
+    }
+
+    // The turn that inserts a frame can be stopped before the frame has started. A later one starts it and waits for its
+    // document, which runs tasks. That has to come before the document of another frame and not between two steps of its
+    // parser, where it has no body yet.
+    [Test]
+    public async Task ATaskAfterAStoppedTurnFindsTheBodyOfTheOtherFrame()
+    {
+        ResponseHold first = new(), late = new();
+        bool armed = false, inserted = false, stopped = false;
+        int checks = 0, stop = 0;
+        var probe = new Probe();
+        await using var fixture = await LoopbackPage.CreateAsync(server => server
+            .Map("/first", _ => LoopbackResponse.Html("<p>first").HeldBy(first))
+            .Map("/late", _ =>
+            {
+                // The script that inserts the frame waits for it. A task can only run when a later turn does.
+                if (!stopped) late.Release();
+                return LoopbackResponse.Html("<p>late").HeldBy(late);
+            })
+            .MapHtml("/", """
+                <script>
+                    globalThis.states = new Set();
+                    setTimeout(() => {
+                        const timer = setInterval(() => {
+                            const body = document.getElementById('a').contentDocument.body;
+                            states.add(body ? 'body' : 'no body');
+                            release();
+                            if (document.readyState === 'complete') clearInterval(timer);
+                        }, 0);
+                        const added = document.createElement('iframe');
+                        added.src = '/late';
+                        arm();
+                        document.body.append(added);
+                        inserted();
+                    }, 0);
+                </script><iframe id=a src=/first></iframe>
+                """),
+            configureBrowser: options => options.ConfigureEngine(engine => engine.AddConstraint(probe)));
+        fixture.Page.Observe(new ScriptFunctions(engine => engine
+            .SetValue("release", () => late.Release())
+            .SetValue("inserted", () => inserted = true)
+            .SetValue("arm", () =>
+            {
+                // The answer is there before the turn is stopped, so the next one goes on with the document.
+                first.Release();
+                SpinWait.SpinUntil(() => fixture.Page.Requests.Any(static request => request is { Status: 200, BodyLength: > 0 } &&
+                    request.Url.EndsWith("/first", StringComparison.Ordinal)), TestBudgets.WedgeCeiling).Should().BeTrue();
+                armed = true;
+            })));
+        probe.Checking = () =>
+        {
+            if (!armed || inserted || ++checks != stop) return;
+            stopped = true;
+            throw new TimeoutException("stopped by the probe");
+        };
+
+        var outcomes = new SortedSet<string>(StringComparer.Ordinal);
+        do
+        {
+            (first, late) = (new(), new());
+            armed = inserted = stopped = false;
+            checks = 0;
+            stop++;
+            await fixture.Page.NavigateAsync(fixture.Url("/")).WaitAsync(TestBudgets.WedgeCeiling);
+            outcomes.Add((await fixture.Page.EvaluateAsync<string>(
+                "[...states].join() + ': ' + [...document.querySelectorAll('iframe')].map(f => f.contentDocument.body?.textContent).join()"))!);
+        } while (stopped);
+
+        TestContext.Out.WriteLine(stop + " checks: " + string.Join(" / ", outcomes));
+        stop.Should().BeGreaterThan(10);
+        outcomes.Should().Contain("body: first,late").And.NotContain(static outcome => outcome.Contains("no body", StringComparison.Ordinal));
+    }
+
+    // A page can insert frames for as long as it lives.
+    [Test]
+    public async Task AFrameThatHasLoadedLeavesTheQueue()
+    {
+        await using var browser = new global::Jint.Browser.Browser();
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync("<body></body>");
+        await page.EvaluateAsync("""
+            for (const url of ['', 'data:text/html,a', '']) {
+                const added = document.createElement('iframe');
+                if (url) added.src = url; else added.srcdoc = 'b';
+                document.body.append(added);
+                added.remove();
+            }
+            """);
+        var left = await page.RunOnLoopAsync(static engine => LoopbackPage.ArrivedFrames(PageRuntime.Find(engine)!));
+        left.Should().Be(0);
+        page.Errors.Should().BeEmpty();
+    }
+
     [Test]
     public async Task ReentrantRecoveryLeavesThePreparingFrontAndBothLaterNavigationsIntact()
     {
@@ -213,9 +377,19 @@ public sealed class NativeFramePreparationTests
     private static IEnumerable Pending(object parser)
         => (IEnumerable) parser.GetType().GetField("_pendingFrameDocuments", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(parser)!;
 
+    // Neither a frame nor a resource event is on its way any more.
+    private static bool HasLoaded(ParserDriver parser)
+        => !parser.HasPendingNativeRecovery && parser.GetType()
+            .GetField("_pendingResourceEvents", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(parser) is 0;
+
     private static bool IsPreparing(object parser)
         => Pending(parser).Cast<object>().Any(pending => (bool) pending.GetType()
             .GetField("Preparing", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(pending)!);
+
+    private sealed class ScriptFunctions(Action<Engine> define) : IPageObserver
+    {
+        public void DocumentCreated(PageRuntime runtime, string loaderId) => define(runtime.Engine);
+    }
 
     private sealed class Probe : Constraint
     {

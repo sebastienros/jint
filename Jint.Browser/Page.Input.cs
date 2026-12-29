@@ -72,7 +72,9 @@ public sealed partial class Page
     /// <b>The activation behaviour runs.</b> A link is followed, a submit button submits, a checkbox toggles,
     /// a <c>&lt;label&gt;</c> forwards to its control and a <c>&lt;summary&gt;</c> opens its
     /// <c>&lt;details&gt;</c> — and a navigation any of that starts is awaited before this task completes, so
-    /// the page has committed the next document by the time a caller reads <see cref="Url"/>.
+    /// the page has committed the next document by the time a caller reads <see cref="Url"/>. An answer that is no
+    /// document, a <c>204</c>, a <c>205</c> or a download, leaves the page as it is, and the click has still happened:
+    /// the result is <see langword="true"/>, and <see cref="Errors"/> names a download.
     /// </para>
     /// <para>
     /// An element with no box — <c>hidden</c>, <c>display: none</c>, <c>visibility: hidden</c> — is not
@@ -175,7 +177,7 @@ public sealed partial class Page
 
         if (captured.Navigation is { } navigation)
         {
-            await NavigateCoreAsync(navigation with { Options = options ?? NavigationOptions.Default }).ConfigureAwait(false);
+            await NavigateByInputAsync(navigation, options).ConfigureAwait(false);
         }
 
         return captured.Clicked;
@@ -350,7 +352,7 @@ public sealed partial class Page
 
         if (captured.Navigation is { } navigation)
         {
-            await NavigateCoreAsync(navigation with { Options = options ?? NavigationOptions.Default }).ConfigureAwait(false);
+            await NavigateByInputAsync(navigation, options).ConfigureAwait(false);
         }
 
         return captured.Tapped;
@@ -375,7 +377,7 @@ public sealed partial class Page
 
         if (captured is { } navigation)
         {
-            await NavigateCoreAsync(navigation with { Options = options ?? NavigationOptions.Default }).ConfigureAwait(false);
+            await NavigateByInputAsync(navigation, options).ConfigureAwait(false);
         }
     }
 
@@ -648,7 +650,7 @@ public sealed partial class Page
 
         if (captured is { } navigation)
         {
-            await NavigateCoreAsync(navigation with { Options = options ?? NavigationOptions.Default }).ConfigureAwait(false);
+            await NavigateByInputAsync(navigation, options).ConfigureAwait(false);
         }
 
         return true;
@@ -723,7 +725,7 @@ public sealed partial class Page
 
         if (captured is { } navigation)
         {
-            await NavigateCoreAsync(navigation with { Options = options ?? NavigationOptions.Default }).ConfigureAwait(false);
+            await NavigateByInputAsync(navigation, options).ConfigureAwait(false);
         }
 
         return pressed;

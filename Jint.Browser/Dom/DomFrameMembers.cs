@@ -45,7 +45,6 @@ internal static class DomFrameMembers
     /// </remarks>
     internal static JsValue ContentDocument(DomRealm realm, Element frame)
     {
-        if (DomBrowsingContext.OfFrame(frame) is null) PageRuntime.Find(realm.Engine)?.Parser?.LoadWaitingFrames();
         if (DomBrowsingContext.OfFrame(frame)?.Active is not { } nested)
         {
             return JsValue.Null;

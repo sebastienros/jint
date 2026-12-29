@@ -20,6 +20,8 @@ var response = await page.NavigateAsync(
 
 The timeout covers fetching, parsing, and waiting. `NavigationFailedException` means no usable document was produced, such as a refused URL, transport failure, unsupported content type, or timeout. HTTP error statuses are not navigation failures: a `404` or `500` body is still loaded and returned as a `PageResponse`.
 
+A `204`, a `205` or a download (`Content-Disposition: attachment`) has no document, so the page keeps the one it shows, with its URL and history, and `NavigateAsync` throws `NavigationFailedException`. `SubmitFormAsync` and `ReloadAsync` throw too. When a script, `ClickAsync` or `PressAsync` started that navigation, `WaitForNavigationAsync` returns `false`, `ClickAsync` still returns `true`, and `Page.Errors` names a download but not a `204`.
+
 `PageResponse` exposes the final URL, status, status text, headers, redirect state, and `Ok`.
 
 `BrowserContextOptions.BaseUrl` names a server once for every page of a context: a relative address passed to
@@ -65,6 +67,8 @@ failure: the frame shows the document the server sent with it.
 
 A frame does not load a `javascript:`, `mailto:` or `tel:` URL, and `Page.Errors` names it. A new frame then
 shows an empty `about:blank` document and fires `load`; one that has a document keeps it.
+
+A frame whose request is answered with a `204`, a `205` or a download keeps its document and fires no `load`.
 
 A `frame` of a `frameset` loads the document of its `src` in the same way. Each one counts for
 `BrowserOptions.MaxFrameDocuments`.
