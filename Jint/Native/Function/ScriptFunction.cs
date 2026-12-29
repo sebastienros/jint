@@ -404,10 +404,10 @@ public sealed class ScriptFunction : Function, IConstructor
     /// Whether the environment of an activation can serve a later one although a host exception or a limit ended the
     /// body. A mapped arguments object reads the parameters out of the environment until
     /// <see cref="JsArguments.FunctionWasCalled"/> detaches it, which such an exception skips: whoever kept the object
-    /// would then see the arguments of the later activation. The debugger can give any function such an object.
+    /// would then see the arguments of the later activation.
     /// </summary>
     private bool EnvironmentIsReusableWhenInterrupted(JintFunctionDefinition.State state)
-        => !state.EnvironmentMayEscape && !state.ArgumentsObjectNeeded && !_engine._isDebugMode;
+        => state.EnvironmentIsReusable(_engine) && !state.ArgumentsObjectNeeded;
 
     /// <summary>
     /// The end-of-call environment-reuse step, shared by <see cref="Call"/>'s general arm,
@@ -864,7 +864,7 @@ public sealed class ScriptFunction : Function, IConstructor
                 var context = _engine._evaluationContext;
 
                 var result = _functionDefinition.EvaluateBody(context, this, arguments, state);
-                environmentIsReusable = !state.EnvironmentMayEscape;
+                environmentIsReusable = state.EnvironmentIsReusable(_engine);
 
                 result = DisposeBodyResources(constructorEnv, state, result);
 

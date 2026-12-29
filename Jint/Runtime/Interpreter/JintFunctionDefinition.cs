@@ -728,6 +728,13 @@ internal sealed class JintFunctionDefinition
         public int TailCallMarkersInitialized;
 
         public bool EnvironmentMayEscape;
+
+        /// <summary>
+        /// Whether the environment of an activation can serve a later one once the body has completed: no closure of the
+        /// script can hold it, and no debugger is there to take a scope or evaluate a closure while the function is paused.
+        /// </summary>
+        public bool EnvironmentIsReusable(Engine engine) => !EnvironmentMayEscape && !engine._isDebugMode;
+
         // True when the function body contains a direct call to itself by name. Tight recursion
         // (e.g. fib/ack/tak) keeps several frames live at once, which a single-slot per-call reuse cache
         // cannot serve — only the topmost frame would ever be reusable. Such functions use the bounded
