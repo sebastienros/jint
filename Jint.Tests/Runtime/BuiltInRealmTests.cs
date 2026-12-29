@@ -43,7 +43,7 @@ public class BuiltInRealmTests
         var engine = new Engine();
         var realm = engine._host.CreateRealm();
         var queue = new Queue<(ObjectInstance Object, string Path)>();
-        var seen = new HashSet<ObjectInstance>(ReferenceEqualityComparer.Instance);
+        var seen = new HashSet<ObjectInstance>();
         var wrong = new List<string>();
         var checkedObjects = 0;
 
