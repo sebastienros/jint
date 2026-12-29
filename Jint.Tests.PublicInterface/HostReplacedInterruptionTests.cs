@@ -312,6 +312,8 @@ public class HostReplacedInterruptionTests
 
         // An enumerator of the host that fails and then cleans up.
         new("error of a step of an enumerator", "record(outcomeOf(() => { for (const x of failsInStep(act)) { } }));"),
+        // A built-in that the host calls itself: no statement of the script makes a JavaScriptException of its error.
+        new("error of a built-in that the host calls", "record(outcomeOf(Array.from.bind(null, failsToConvert(Symbol(), act))));"),
         new("error of the disposal of an enumerator", "record(outcomeOf(() => { for (const x of failsInDispose(act)) { break; } }));"),
     ];
 
@@ -388,6 +390,7 @@ public class HostReplacedInterruptionTests
         engine.SetValue("bag", new Func<Action, Action, Bag>(static (run, act) => new Bag(run, act)));
         engine.SetValue("Made", typeof(Made));
         engine.SetValue("failsInStep", new Func<Action, IEnumerable<int>>(FailsInStep));
+        engine.SetValue("failsToConvert", new Func<JsValue, Action, IEnumerable<int>>(FailsToConvert));
         engine.SetValue("failsInDispose", new Func<Action, IEnumerable<int>>(FailsInDispose));
         // While the host waits for it, the engine runs what it has left to run. On a slow computer it can end before the wait
         // begins: then the test cannot see such a job, but it does not fail either.
@@ -473,6 +476,12 @@ public class HostReplacedInterruptionTests
     private static IEnumerable<int> FailsInStep(Action act)
     {
         RunBoth(static () => throw new IOException("of the enumerator"), act);
+        yield return 1;
+    }
+
+    private static IEnumerable<int> FailsToConvert(JsValue symbol, Action act)
+    {
+        RunBoth(() => TypeConverter.ToNumber(symbol), act);
         yield return 1;
     }
 
