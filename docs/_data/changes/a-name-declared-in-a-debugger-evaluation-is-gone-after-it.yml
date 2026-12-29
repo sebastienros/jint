@@ -1,4 +1,5 @@
 page: errors
 kind: fix
 title: "`Debugger.Evaluate` keeps the names it declares out of the script"
+also: "the next 4.x"
 refs: [5228]
