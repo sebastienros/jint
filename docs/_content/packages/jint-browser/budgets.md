@@ -32,7 +32,7 @@ A turn is one posted page call, one task with its microtasks (such as a timer ca
 
 A call of yours over its budget throws `TimeoutException` or `MemoryLimitExceededException`. A script or callback of the page becomes a `PageErrorKind.BudgetExceeded` in `Page.Errors`. The page stays usable in both cases. A turn over `MemoryLimit` also ends everything the page has pending: its timers and every `then` and `await` that has not run yet. Reload the page if it depends on them.
 
-`MaxFrameDocuments` counts every document a frame gets, also `about:blank` and `srcdoc`. A frame that the page moves or puts back loads its document again, and that counts too. The empty document that a frame shows while it loads does not. Over the limit a frame has no document: one frame that is moved more than 15 times ends without one at the default of 16.
+`MaxFrameDocuments` counts every document a frame gets, also `about:blank` and `srcdoc`. A frame that the page moves or puts back loads its document again, and that counts too. The empty document that a frame shows while it loads does not. A frame with a `javascript:`, `mailto:` or `tel:` URL shows an empty document for good, so it counts: raise the limit for a page that makes a new `javascript:` frame for each upload. Over the limit a frame has no document: one frame that is moved more than 15 times ends without one at the default of 16.
 
 The engine limits that `ForUntrustedContent` or `ConfigureEngine` set, `LimitStatements` and `LimitExecutionTime`, start again for each turn and for each call into the engine.
 
