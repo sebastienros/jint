@@ -76,6 +76,7 @@ public sealed class FrameLoadOrderTests
     // The listener of the inner frame navigates that frame again, once. The document around it waits for the end of that.
     [TestCase("inner.contentWindow.location = '/y'", "load inner,y,load inner,load a")]
     [TestCase("inner.contentWindow.location = 'mailto:a@example.test'", "load inner,load a")]
+    [TestCase("inner.contentWindow.location = '/none'", "load inner,load a")]
     [TestCase("inner.contentWindow.location = '/y'; inner.remove()", "load inner,load a")]
     [TestCase("inner.contentWindow.location = '/y'", "load inner,load a", 2)]
     public async Task AFrameWaitsForAnInnerFrameThatNavigatesAgain(string navigate, string expected, int limit = 16)
@@ -83,6 +84,7 @@ public sealed class FrameLoadOrderTests
         await using var fixture = await LoopbackPage.CreateAsync(server => server
                 .MapHtml("/y", "<script>top.heard.push('y')</script>")
                 .MapHtml("/inner", "<p>inner")
+                .Map("/none", static _ => new LoopbackResponse { Status = 204, Reason = "No Content" })
                 .MapHtml("/a", $$"""
                     <script>
                         let loads = 0;

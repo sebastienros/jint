@@ -14,8 +14,9 @@ namespace Jint.Browser.Runtime;
 /// <param name="Status">The status of the final response.</param>
 /// <param name="LastModified">The final response's resource timestamp, when its header is valid.</param>
 /// <param name="DefaultStyle">The final response's preferred stylesheet set name, when supplied.</param>
+/// <param name="IsDownload">Whether a frame got a download, whose body is not read.</param>
 internal sealed record FetchedSubresource(byte[] Bytes, string? ContentType, string Url, string? Fragment, int Status,
-    DateTimeOffset? LastModified = null, string? DefaultStyle = null)
+    DateTimeOffset? LastModified = null, string? DefaultStyle = null, bool IsDownload = false)
 {
     /// <summary>
     /// The body decoded as text, with the charset the response declared, then the caller's hint, then UTF-8.
@@ -187,7 +188,8 @@ internal static class SubresourceFetch
             // The debt every SendForStreamAsync caller owes its observer; see FetchObservation.FinalResponse.
             observation?.FinalResponse(exchange);
 
-            var bytes = await ReadBoundedAsync(response, request.MaxResponseBytes, cancellationToken).ConfigureAwait(false);
+            var isDownload = request.Kind == PageRequestKind.Frame && IsAttachment(response);
+            var bytes = isDownload ? [] : await ReadBoundedAsync(response, request.MaxResponseBytes, cancellationToken).ConfigureAwait(false);
 
             // The body half of that same debt: a subresource reads its own bytes, so nothing else can hand
             // them to the observer.
@@ -211,7 +213,7 @@ internal static class SubresourceFetch
             }
 
             return new FetchedSubresource(bytes, ContentTypeOf(response), final, exchange.Url.Fragment, status,
-                response.Content.Headers.LastModified, defaultStyle);
+                response.Content.Headers.LastModified, defaultStyle, isDownload);
         }
         catch (SubresourceFetchException)
         {
@@ -231,6 +233,15 @@ internal static class SubresourceFetch
         }
     }
 #pragma warning restore JINT0002
+
+    // https://www.rfc-editor.org/rfc/rfc6266#section-4.1. The typed header is null when a file name in it is not well formed.
+    private static bool IsAttachment(HttpResponseMessage response)
+    {
+        if (!response.Content.Headers.TryGetValues("Content-Disposition", out var values)) return false;
+        var value = values.First().AsSpan();
+        var end = value.IndexOf(';');
+        return (end < 0 ? value : value[..end]).Trim().Equals("attachment", StringComparison.OrdinalIgnoreCase);
+    }
 
     private static string? ContentTypeOf(HttpResponseMessage response)
         => response.Content.Headers.TryGetValues("Content-Type", out var values)

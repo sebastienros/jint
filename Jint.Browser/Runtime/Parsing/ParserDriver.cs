@@ -675,7 +675,7 @@ internal sealed partial class ParserDriver : IDisposable
             return new FetchedBody(
                 fetched.Bytes,
                 ResponseUrl(fetched.Url, fetched.Fragment),
-                fetched.ContentType, fetched.LastModified, fetched.DefaultStyle);
+                fetched.ContentType, fetched.LastModified, fetched.DefaultStyle, fetched.Status, fetched.IsDownload);
         }
         catch (OperationCanceledException) when (_cancellationToken.IsCancellationRequested)
         {
@@ -746,7 +746,7 @@ internal sealed partial class ParserDriver : IDisposable
 
     /// <summary>One subresource's bytes, the URL they were answered under, and what the server called them.</summary>
     private readonly record struct FetchedBody(byte[] Bytes, string Url, string? ContentType,
-        DateTimeOffset? LastModified = null, string? DefaultStyle = null);
+        DateTimeOffset? LastModified = null, string? DefaultStyle = null, int Status = 200, bool IsDownload = false);
 
     /// <summary>The URL a fetched subresource is answered under.</summary>
     /// <remarks>

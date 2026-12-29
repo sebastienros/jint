@@ -82,6 +82,41 @@ public sealed class FrameInitialDocumentTests
         fixture.Page.Errors.Should().HaveCount(script.Contains(':', StringComparison.Ordinal) ? 1 : 0);
     }
 
+    /// <summary>
+    /// An answer that is no document leaves the frame as it is and fires nothing:
+    /// https://html.spec.whatwg.org/multipage/browsing-the-web.html#attempt-to-populate-the-history-entry's-document
+    /// </summary>
+    [TestCase(204, null, false)]
+    [TestCase(205, null, false)]
+    [TestCase(200, "attachment", false)]
+    [TestCase(200, "Attachment ; filename=\"a b\".html", false)]
+    [TestCase(200, "inline; filename=attachment", true)]
+    [TestCase(200, null, true)]
+    public async Task AnAnswerThatIsNoDocumentLeavesTheFrameAsItIs(int status, string? disposition, bool shown)
+    {
+        await using var fixture = await LoopbackPage.CreateAsync(server => server
+            .MapHtml("/child", "child")
+            .Map("/answer", _ =>
+            {
+                var answer = new LoopbackResponse { Status = status, Body = status == 200 ? "answer" : "" }.With("Content-Type", "text/html");
+                return disposition is null ? answer : answer.With("Content-Disposition", disposition);
+            })
+            .MapHtml("/", """
+                <script>const heard = []; addEventListener('load', () => heard.push('page'));</script>
+                <iframe id=first src=/answer onload="heard.push('first')"></iframe>
+                <iframe id=second src=/child onload="heard.push('second')"></iframe>
+                """));
+        await fixture.Page.NavigateAsync(fixture.Url("/")).WaitAsync(Jint.Tests.TestBudgets.WedgeCeiling);
+        await fixture.Page.EvaluateAsync("old = second.contentDocument; second.contentWindow.location = '/answer'");
+        (await fixture.Page.WaitForIdleAsync(Jint.Tests.TestBudgets.WedgeCeiling)).Should().BeTrue();
+
+        (await fixture.Page.EvaluateAsync<string>(
+            "[heard, first.contentDocument.URL === 'about:blank', first.contentDocument.body.textContent, second.contentDocument === old, second.contentDocument.body.textContent].join()"))
+            .Should().Be(shown ? "first,second,page,second,false,answer,false,answer" : "second,page,true,,true,child");
+        fixture.Server.Received.Count(static request => request.Path == "/answer").Should().Be(2);
+        fixture.Page.Errors.Should().HaveCount(!shown && disposition is not null ? 2 : 0);
+    }
+
     [Test]
     public async Task AFrameThatLeavesDuringTheFetchHasNone()
         => (await LoadAsync("frame.remove(); heard.push(frame.contentDocument, frames.length)")).Should().Be(",0,none");

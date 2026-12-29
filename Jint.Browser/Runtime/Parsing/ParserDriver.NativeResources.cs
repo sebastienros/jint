@@ -1144,6 +1144,18 @@ internal sealed partial class ParserDriver
             }
             // Nothing failed and nothing came: the page is being left.
             if (EndFetch(fetch, Failed) is not { } body) { if (!unreadable) return; }
+            // Neither is a document, so the frame keeps the one it shows. A first about:blank fires no load then.
+            // https://html.spec.whatwg.org/multipage/browsing-the-web.html#attempt-to-populate-the-history-entry's-document
+            else if (body.IsDownload || body.Status is 204 or 205)
+            {
+                if (body.IsDownload) Report(PageErrorKind.ReportedError, "'" + body.Url + "' is a download, which a frame does not show.", load.Url);
+                if (DomBrowsingContext.OfFrame(frame)?.Active is { } shown && DomDocumentState.Of(shown).IsInitialAboutBlank)
+                {
+                    FinishInitialDocument(shown);
+                    FrameWindows.DocumentRealm(_runtime, shown).LoadCompleted = true;
+                }
+                return;
+            }
             else
             {
                 url = body.Url;
