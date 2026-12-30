@@ -113,6 +113,49 @@ public class GarbageCollectionTests
     }
 
     /// <summary>
+    /// The engine keeps the <c>Reference</c> of a finished property access and the arguments object of a finished call
+    /// for the next one. Neither may keep what it named.
+    /// </summary>
+    [Theory]
+    [InlineData("function use(o) { o.n += 1; }")]
+    [InlineData("function use(o) { o['n' + 1] = 1; }")]
+    [InlineData("function use(o) { delete o.n; }")]
+    // the array of up to four arguments is a pooled one, which is cleared
+    [InlineData("function use() { return typeof arguments; }", "o, 1, 2, 3, 4")]
+    public void ACallDoesNotRetainItsLastArgument(string function, string arguments = "o")
+    {
+        var engine = new Engine();
+        engine.Execute(function);
+
+        var argument = CallAndForget(engine, arguments);
+
+        Collect();
+
+        argument.IsAlive.Should().BeFalse("only what the engine keeps of the finished call could still reach the argument");
+        GC.KeepAlive(engine);
+
+        // NoInlining so the object cannot stay rooted in this frame across the collection.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static WeakReference CallAndForget(Engine engine, string arguments)
+        {
+            WeakReference observed = null;
+            engine.SetValue("observe", new Action<JsValue>(value => observed = new WeakReference(value)));
+            engine.Execute($$"""
+                for (var i = 0; i < 3; i++) {
+                    var o = { n: i };
+                    if (i === 2) {
+                        observe(o);
+                    }
+                    use({{arguments}});
+                }
+                o = undefined;
+                observe = undefined;
+                """);
+            return observed;
+        }
+    }
+
+    /// <summary>
     /// The script the two shared-prepared-script retention tests run. It covers every cache shape: an ordinary
     /// function (single-slot env cache), a direct-recursive one (bounded RecursiveEnvPool), a let/const block
     /// (block env cache), a for-let loop (loop env cache), for-of/for-in with let head (per-iteration env cache on

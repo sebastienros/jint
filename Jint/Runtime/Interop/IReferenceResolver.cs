@@ -8,6 +8,9 @@ namespace Jint.Runtime.Interop;
 /// An example of such is <code>var a = obj.field.subField.value</code>. Custom resolver could accept chain to return
 /// null/undefined on first occurrence.
 /// </summary>
+/// <remarks>
+/// A <see cref="Reference"/> is valid only during the call that receives it: the engine reuses the instance afterwards.
+/// </remarks>
 public interface IReferenceResolver
 {
     /// <summary>

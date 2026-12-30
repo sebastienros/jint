@@ -559,9 +559,14 @@ public sealed class JsArguments : ObjectInstance
 
         if (_canReturnToPool)
         {
-            _engine._argumentsInstancePool.Return(this);
             // prevent double-return
             _canReturnToPool = false;
+
+            // An array of more than four arguments is not a pooled one, which its owner clears.
+            _func = null!;
+            _args = [];
+            _env = null!;
+            _engine._argumentsInstancePool.Return(this);
         }
     }
 }

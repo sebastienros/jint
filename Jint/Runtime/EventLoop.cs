@@ -485,6 +485,14 @@ internal sealed record EventLoop
                 // A host that only runs the queue, or a thread that settled a promise: no call ends after this one.
                 engine._exceptionLeftToHost = null;
                 engine.EndInterruptions(since: 0);
+
+                // Not on a thread that settled a promise: a host call can begin meanwhile, and rents from the same pool.
+                // The loop of a pending EvaluateAsync gets here on a thread of its own: the host may not call into the
+                // engine before that task has completed, and _isProcessing keeps the settling threads out.
+                if (turn is null)
+                {
+                    engine._referencePool.ReleaseValues();
+                }
             }
 
             Interlocked.Exchange(ref _isProcessing, 0);
