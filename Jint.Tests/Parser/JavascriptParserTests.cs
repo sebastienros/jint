@@ -175,4 +175,34 @@ public class JavascriptParserTests
     {
         Invoking(() => new Parser().ParseScript(code)).Should().ThrowExactly<Acornima.SyntaxErrorException>();
     }
+
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-literals-numeric-literals: the character after a numeric literal must not start an
+    /// identifier.
+    /// </summary>
+    [TestCase("1nin {}")]
+    [TestCase("0x1nin {}")]
+    [TestCase("0b1nin {}")]
+    [TestCase("0o7ninstanceof Object")]
+    public void AnOperatorCannotFollowABigIntLiteralDirectly(string code)
+    {
+        Invoking(() => new Engine().Evaluate(code)).Should().ThrowExactly<JavaScriptException>().Which.Error.AsObject().Get("name").AsString().Should().Be("SyntaxError");
+        new Engine().Evaluate(code.Replace("nin", "n in")).AsBoolean().Should().BeFalse();
+    }
+
+    /// <summary>A script has no scope that ends, so its top level cannot declare a resource. A block or a function can.</summary>
+    [Test]
+    public void AUsingDeclarationAtTheTopLevelOfAScriptIsASyntaxError()
+    {
+        const string Code = "using r = { [Symbol.dispose]() { } };";
+        var engine = new Engine();
+        engine.SetValue("code", Code);
+
+        Invoking(() => engine.Execute(Code)).Should().ThrowExactly<JavaScriptException>();
+        Invoking(() => engine.Execute(Code, parsingOptions: ScriptParsingOptions.Default)).Should().ThrowExactly<JavaScriptException>();
+        Invoking(() => Engine.PrepareScript(Code)).Should().Throw<Exception>();
+        engine.Evaluate("try { eval(code); } catch (e) { e.name; }").AsString().Should().Be("SyntaxError");
+
+        engine.Execute("{ " + Code + " } new Function(code)();");
+    }
 }
