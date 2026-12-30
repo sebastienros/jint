@@ -1,0 +1,4 @@
+page: errors
+kind: fix
+title: "A class field that cannot be defined is reported at the field"
+refs: [0]

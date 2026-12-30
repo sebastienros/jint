@@ -941,8 +941,8 @@ public sealed class ScriptFunction : Function, IConstructor
     /// </summary>
     /// <remarks>
     /// What script and host can see is what the synthesized body does: the running execution context, the statements
-    /// charged and when, and the node an error is located at. Debug mode and coverage run that body. An error of a field
-    /// without an initializer is at the last node that ran; when that was in a parent, it stays there.
+    /// charged and when, and the node an error is located at. Debug mode and coverage run that body.
+    /// An error of a private method that cannot be added is at the last node that ran; when that was in a parent, it stays there.
     /// </remarks>
     /// <param name="arguments">The arguments of the construction.</param>
     /// <param name="newTarget">The constructor <c>new</c> was applied to.</param>

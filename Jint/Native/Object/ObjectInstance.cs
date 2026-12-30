@@ -3155,11 +3155,13 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
     {
         if (!CreateDataProperty(p, v))
         {
-            Throw.TypeError(_engine.Realm, $"Cannot define property {p}, object is not extensible");
+            Throw.TypeError(_engine.Realm, CannotDefineProperty(p));
         }
 
         return true;
     }
+
+    private static string CannotDefineProperty(JsValue p) => $"Cannot define property {p}, object is not extensible";
 
     /// <summary>
     /// https://tc39.es/ecma262/#sec-createnonenumerabledatapropertyorthrow
@@ -3502,22 +3504,27 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
                 functionInstance.SetFunctionName(functionName);
             }
         }
-        else if (fieldRecord.Literal is { } literal)
+        else if (fieldRecord.LiteralValue is { } literalValue)
         {
             // What the initializer's function does: it is located at the literal, and its body charges one statement.
             var context = receiver._engine._evaluationContext;
+            var literal = fieldRecord.Node!;
             context.PrepareFor(literal);
             context.RunBeforeExecuteStatementChecks(literal);
-            initValue = fieldRecord.LiteralValue!;
+            initValue = literalValue;
         }
 
         if (fieldName is PrivateName privateName)
         {
-            receiver.PrivateFieldAdd(privateName, initValue);
+            receiver.PrivateFieldAdd(fieldRecord, privateName, initValue);
         }
         else
         {
-            receiver.CreateDataPropertyOrThrow(fieldName, initValue);
+            // CreateDataPropertyOrThrow, with the error at the field
+            if (!receiver.CreateDataProperty(fieldName, initValue))
+            {
+                ThrowFieldError(receiver._engine, fieldRecord, CannotDefineProperty(fieldName));
+            }
         }
     }
 
