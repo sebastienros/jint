@@ -33,12 +33,17 @@ namespace Jint.Benchmark;
 /// so that building the engine is a small part of the operation. <see cref="ManySmallVarScripts"/> is the same
 /// with <c>var</c>, and the control.</para>
 ///
-/// <para><b><see cref="DeepGlobalConstRead"/> reads a top-level <c>const</c> from further down than a site can
-/// remember.</b> A site keeps the way to a binding over four scopes at most, and here five functions lie between
-/// the loop and the script, as bundled code nests them. Every read walks the chain and looks the name up, so the
-/// row shows what a site pays that has no shortcut. The rows above all have one. <see cref="DeepGlobalVarRead"/>
-/// is the same with <c>var</c>, and the control: it walks the same chain and ends in a property of the global
-/// object.</para>
+/// <para><b>The rows that start with Deep read a binding from more than four scopes away</b>, because five functions
+/// lie between the loop and the binding, as bundled code nests them. All run the same functions and the same loop,
+/// and differ in where <c>step</c> and <c>mask</c> are declared: <see cref="DeepGlobalConstRead"/> has them as
+/// <c>const</c> of the script, <see cref="DeepGlobalVarRead"/> as properties of the global object, where built-ins
+/// such as <c>Math</c> are too, and <see cref="DeepLocalRead"/> as locals of a function around the five.
+/// <see cref="DeepOwnLocalRead"/> has them in the function with the loop and is the control: nothing lies between.</para>
+///
+/// <para><b><see cref="BlockWithFunctionRead"/> enters a new block scope in each iteration</b>, which declares a
+/// function, and reads two top-level <c>const</c> once from inside it: the environment between the reader and the
+/// script is another one each time. <see cref="BlockWithLocalsRead"/> is the control, with a local in place of the
+/// function.</para>
 /// </summary>
 [MemoryDiagnoser]
 [HideColumns("Error", "Gen0", "Gen1", "Gen2")]
@@ -59,6 +64,10 @@ public class GlobalAccessBenchmarks
     private Prepared<Script> _topLevelConstArrowCall;
     private Prepared<Script> _deepGlobalConstRead;
     private Prepared<Script> _deepGlobalVarRead;
+    private Prepared<Script> _deepLocalRead;
+    private Prepared<Script> _deepOwnLocalRead;
+    private Prepared<Script> _blockWithFunctionRead;
+    private Prepared<Script> _blockWithLocalsRead;
 
     private const int SmallScripts = 500;
 
@@ -112,8 +121,7 @@ public class GlobalAccessBenchmarks
     /// Every function has a local that the next one reads, so that none of the five scopes is empty: a walk skips those.
     /// The loop has no scope of its own.
     /// </summary>
-    private static Prepared<Script> PrepareDeepGlobalRead(string declarationKeyword) => Engine.PrepareScript($$"""
-        {{declarationKeyword}} step = 7, mask = 1023;
+    private static string DeepReadLoop(string innermostDeclaration = "") => $$"""
         (function () {
             const a = 1;
             return (function () {
@@ -123,6 +131,7 @@ public class GlobalAccessBenchmarks
                     return (function () {
                         const d = c + 1;
                         return (function () {
+                            {{innermostDeclaration}}
                             var sum = d - 4;
                             for (var i = 0; i < 100000; i++) { sum = (sum + step) & mask; }
                             if (sum !== 608) { throw new Error('wrong result: ' + sum); }
@@ -131,6 +140,22 @@ public class GlobalAccessBenchmarks
                     })();
                 })();
             })();
+        })();
+        """;
+
+    /// <summary>
+    /// The block's own declaration is not used, so that the two rows differ in the scope alone.
+    /// </summary>
+    private static Prepared<Script> PrepareBlockRead(string declaration) => Engine.PrepareScript($$"""
+        const step = 7, mask = 1023;
+        (function () {
+            var sum = 0;
+            for (var i = 0; i < 100000; i++) {
+                {{declaration}}
+                sum = (sum + step) & mask;
+            }
+            if (sum !== 608) { throw new Error('wrong result: ' + sum); }
+            return sum;
         })();
         """, strict: true);
 
@@ -305,8 +330,14 @@ public class GlobalAccessBenchmarks
             total;
             """, strict: true);
 
-        _deepGlobalConstRead = PrepareDeepGlobalRead("const");
-        _deepGlobalVarRead = PrepareDeepGlobalRead("var");
+        const string Declaration = "const step = 7, mask = 1023;";
+        _deepGlobalConstRead = Engine.PrepareScript(Declaration + DeepReadLoop(), strict: true);
+        _deepGlobalVarRead = Engine.PrepareScript("var step = 7, mask = 1023;" + DeepReadLoop(), strict: true);
+        _deepLocalRead = Engine.PrepareScript("(function () { " + Declaration + " return " + DeepReadLoop() + " })();", strict: true);
+        _deepOwnLocalRead = Engine.PrepareScript(DeepReadLoop(Declaration), strict: true);
+
+        _blockWithFunctionRead = PrepareBlockRead("function local() { }");
+        _blockWithLocalsRead = PrepareBlockRead("const local = null;");
 
         _manySmallLexicalScripts = PrepareSmallScripts("let", "const");
         _manySmallVarScripts = PrepareSmallScripts("var", "var");
@@ -353,6 +384,18 @@ public class GlobalAccessBenchmarks
 
     [Benchmark]
     public JsValue DeepGlobalVarRead() => CreateFreshEngine().Evaluate(_deepGlobalVarRead);
+
+    [Benchmark]
+    public JsValue DeepLocalRead() => CreateFreshEngine().Evaluate(_deepLocalRead);
+
+    [Benchmark]
+    public JsValue DeepOwnLocalRead() => CreateFreshEngine().Evaluate(_deepOwnLocalRead);
+
+    [Benchmark]
+    public JsValue BlockWithFunctionRead() => CreateFreshEngine().Evaluate(_blockWithFunctionRead);
+
+    [Benchmark]
+    public JsValue BlockWithLocalsRead() => CreateFreshEngine().Evaluate(_blockWithLocalsRead);
 
     [Benchmark]
     public JsValue ManySmallLexicalScripts() => RunAll(_manySmallLexicalScripts);

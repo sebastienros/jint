@@ -173,8 +173,7 @@ public class SlotLocationCacheTests
     public void DeeplyNestedClosureChainsResolveCorrectly()
     {
         var engine = new Engine();
-        // reads at hop distances beyond ScopePath.MaxHops must keep falling through to full
-        // resolution and stay correct; distances within the bound exercise the memo
+        // one read per distance, up to one whose path has more links than a ScopePath has fields
         var result = engine.Evaluate("""
             (function () {
                 var deep = 'root';

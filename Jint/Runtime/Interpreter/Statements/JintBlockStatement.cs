@@ -17,8 +17,8 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
     internal JintStatementList? StatementList => _statementList;
     internal BlockState State => _blockState;
 
-    // Reuse cache for this block's fixed-slot environment. Held on the handler instance — which is built
-    // per statement list, i.e. per engine — rather than on the shared BlockState: BlockState lives on the
+    // Reuse cache for this block's environment, when BlockState.CanReuseEnvironment allows it. Held on the handler
+    // instance — which is built per statement list, i.e. per engine — rather than on the shared BlockState: BlockState lives on the
     // AST node's UserData and is shared by every engine running a prepared script, and an environment roots
     // its creating engine, so caching it there pinned the last-caller engine (issue #2560). Single-threaded
     // like the engine, so no Interlocked or engine-identity check is needed.
@@ -118,6 +118,10 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
                         blockEnv = JintEnvironment.NewDeclarativeEnvironment(engine, oldEnv);
                         blockEnv._slotNames = blockState.SlotNames;
                         blockEnv._slots = (Binding[]) blockState.SlotTemplates!.Clone();
+                        if (blockState.DeclaresFunction)
+                        {
+                            JintStatementList.InstantiateBlockFunctions(blockEnv, blockState.DeclarationCache);
+                        }
                     }
                 }
                 else
@@ -171,10 +175,10 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
                 {
                     engine.UpdateLexicalEnvironment(oldEnv);
 
-                    if (blockEnv._slots is not null)
+                    if (_blockState.CanReuseEnvironment)
                     {
                         blockEnv._outerEnv = null;
-                        ResetSlots(blockEnv._slots, _blockState.SlotTemplates!);
+                        ResetSlots(blockEnv._slots!, _blockState.SlotTemplates!);
                         _cachedEnv = blockEnv;
                     }
                 }
@@ -264,10 +268,10 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
             // Park only after leaving the block, and reset at park time so the cached env doesn't
             // root the completed call's scope chain and the last run's binding values until the
             // block next executes.
-            if (blockEnv._slots is not null)
+            if (_blockState.CanReuseEnvironment)
             {
                 blockEnv._outerEnv = null;
-                ResetSlots(blockEnv._slots, _blockState.SlotTemplates!);
+                ResetSlots(blockEnv._slots!, _blockState.SlotTemplates!);
                 _cachedEnv = blockEnv;
             }
         }
@@ -392,20 +396,26 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
         public readonly DeclarationCache DeclarationCache;
         public readonly List<ScopedDeclaration> Declarations;
 
-        // Fixed-slot storage for qualifying block scopes (no function/class declarations, no escaping
-        // closures, 1-16 bindings). Non-null SlotNames is also the gate for reusing the environment
-        // object itself; the env cache lives on the per-engine JintBlockStatement handler instance —
-        // never here: BlockState is shared across engines via AST UserData, and a cached environment
-        // would root its creating engine (issue #2560).
+        // Fixed-slot storage for block scopes with 1-16 bindings, whatever declares them. The names are also the layout
+        // by which a site inside the block recognises the scope of the next entry (ScopePath).
         public readonly Key[]? SlotNames;
         public readonly Binding[]? SlotTemplates;
+
+        // Whether SlotNames has functions, which are initialized on entry and not by a statement.
+        public readonly bool DeclaresFunction;
+
+        // Whether the environment object itself can serve the next entry: it has slots, and nothing in the block can keep
+        // it (a function, a class, a with statement or a direct eval). The env cache lives on the per-engine
+        // JintBlockStatement handler instance — never here: BlockState is shared across engines via AST UserData, and a
+        // cached environment would root its creating engine (issue #2560).
+        public readonly bool CanReuseEnvironment;
 
         // True when a conservative in-order scan proves every slot binding's declaring statement
         // executes before any reference to its name can evaluate. Re-establishing the slots' TDZ
         // between repeated executions of the block against the same environment (enclosing-loop
         // body flattening) is then unobservable — every reachable read/write hits a binding its
-        // own execution just initialized — so the per-iteration reset can be skipped. Meaningful
-        // only when SlotNames is non-null; false never affects semantics, it just keeps the reset.
+        // own execution just initialized — so the per-iteration reset can be skipped. Computed
+        // only for an environment that can be reused; false never affects semantics, it just keeps the reset.
         public readonly bool AllBodySlotsInitBeforeUse;
 
         /// <summary>
@@ -419,30 +429,42 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
             DeclarationCache = declarationCache;
             Declarations = declarationCache.Declarations;
 
-            // Determine slot eligibility: no function/class declarations, all variable declarations, 1-16 bindings
-            if (declarationCache.AllLexicalScoped && declarationCache.Declarations.Count > 0)
+            var totalBindings = 0;
+            foreach (var decl in declarationCache.Declarations)
             {
-                var totalBindings = 0;
-                var eligible = true;
-                foreach (var decl in declarationCache.Declarations)
-                {
-                    if (decl.Declaration is not VariableDeclaration)
-                    {
-                        eligible = false;
-                        break;
-                    }
-                    totalBindings += decl.BoundNames.Length;
-                }
+                totalBindings += decl.BoundNames.Length;
+                DeclaresFunction |= decl.Declaration is FunctionDeclaration;
+            }
 
-                if (eligible && totalBindings is > 0 and <= 16
-                    && !JintFunctionDefinition.EnvironmentEscapeAstVisitor.MayEscape(blockStatement))
+            if (totalBindings is 0 or > 16)
+            {
+                return;
+            }
+
+            DeclarationCacheBuilder.BuildSlots(Declarations, totalBindings, isGlobal: false, out var slotNames, out var slotTemplates);
+            if (DeclaresFunction && HasDuplicates(slotNames))
+            {
+                // sloppy code may declare a function twice in one block, and a layout has a name once
+                return;
+            }
+
+            SlotNames = slotNames;
+            SlotTemplates = slotTemplates;
+            CanReuseEnvironment = !JintFunctionDefinition.EnvironmentEscapeAstVisitor.MayEscape(blockStatement);
+            AllBodySlotsInitBeforeUse = CanReuseEnvironment && ComputeAllSlotsInitializedBeforeUse(blockStatement, slotNames);
+        }
+
+        private static bool HasDuplicates(Key[] names)
+        {
+            for (var i = 1; i < names.Length; i++)
+            {
+                if (System.Array.IndexOf(names, names[i], 0, i) >= 0)
                 {
-                    DeclarationCacheBuilder.BuildSlots(Declarations, totalBindings, isGlobal: false, out var slotNames, out var slotTemplates);
-                    SlotNames = slotNames;
-                    SlotTemplates = slotTemplates;
-                    AllBodySlotsInitBeforeUse = ComputeAllSlotsInitializedBeforeUse(blockStatement, slotNames);
+                    return true;
                 }
             }
+
+            return false;
         }
 
         /// <summary>
@@ -453,7 +475,7 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
         /// correctness. A declarator's initializer is scanned before its own name is marked, so
         /// `let x = x` counts as before-use; destructuring declarators reject outright (computed
         /// keys and defaults evaluate while the pattern's own names are still uninitialized).
-        /// Slot eligibility has already excluded closures, direct eval and `with`, so a runtime
+        /// CanReuseEnvironment has already excluded closures, direct eval and `with`, so a runtime
         /// reference to a slot binding always appears as an Identifier node in this subtree.
         /// </summary>
         private static bool ComputeAllSlotsInitializedBeforeUse(BlockStatement blockStatement, Key[] slotNames)
