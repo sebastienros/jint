@@ -282,11 +282,10 @@ internal sealed record class AccessibleTypeResult(
             return;
         }
 
-        // Reflection reads and writes a non-public accessor perfectly well - PropertyInfo.CanWrite is true
-        // for a `private set`, and SetValue honours it - while generated code cannot. A property with any
-        // non-public accessor therefore stays on the reflection path entirely rather than silently losing
-        // half of itself. `init` is the same case for a different reason: assignable only from an object
-        // initializer in C#, and assignable by reflection.
+        // The reflection path reads through a non-public getter, which generated code cannot call, so such a
+        // property stays on that path rather than silently losing half of itself. A non-public setter stays
+        // there too, where the member is read-only. `init` is a different case: C# assigns it only from an
+        // object initializer, and reflection can assign a public one at any time.
         var getter = property.GetMethod;
         var setter = property.SetMethod;
 

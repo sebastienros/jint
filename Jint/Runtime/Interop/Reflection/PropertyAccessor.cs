@@ -5,6 +5,7 @@ namespace Jint.Runtime.Interop.Reflection;
 internal sealed class PropertyAccessor : CompilableMemberAccessor
 {
     private readonly PropertyInfo _propertyInfo;
+    private readonly bool _writable;
 
     public PropertyAccessor(
         PropertyInfo propertyInfo,
@@ -12,11 +13,13 @@ internal sealed class PropertyAccessor : CompilableMemberAccessor
         : base(propertyInfo, propertyInfo.PropertyType, indexerToTry)
     {
         _propertyInfo = propertyInfo;
+        // not CanWrite, which is also true for a private, internal or protected setter
+        _writable = propertyInfo.GetSetMethod() is not null;
     }
 
     public override bool Readable => _propertyInfo.CanRead;
 
-    public override bool Writable => _propertyInfo.CanWrite;
+    public override bool Writable => _writable;
 
     protected override object? ReflectionGetValue(Engine engine, object target)
     {

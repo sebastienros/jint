@@ -26,6 +26,14 @@ public class ReadOnlyClrMemberWriteTests
 
         public string PrivateSetter { get; private set; } = Initial;
 
+        public string InternalSetter { get; internal set; } = Initial;
+
+        public string ProtectedSetter { get; protected set; } = Initial;
+
+        public string PrivateInit { get; private init; } = Initial;
+
+        public string PublicInit { get; init; } = Initial;
+
         public string Writable { get; set; } = Initial;
 
         public string Method() => Initial;
@@ -55,6 +63,8 @@ public class ReadOnlyClrMemberWriteTests
         public static readonly string ReadOnlyField = Initial;
 
         public const string Constant = Initial;
+
+        public static string PrivateSetter { get; private set; } = Initial;
     }
 
     private static Engine CreateEngine(object host) => new Engine(options => options.Interop.AllowWrite = true).SetValue("host", host);
@@ -73,6 +83,10 @@ public class ReadOnlyClrMemberWriteTests
     [TestCase("GetterOnly")]
     [TestCase("Computed")]
     [TestCase("ReadOnlyField")]
+    [TestCase("PrivateSetter")]
+    [TestCase("InternalSetter")]
+    [TestCase("ProtectedSetter")]
+    [TestCase("PrivateInit")]
     public void SloppyWriteToReadOnlyMemberIsSilentlyIgnored(string member)
     {
         var host = new Host();
@@ -84,11 +98,19 @@ public class ReadOnlyClrMemberWriteTests
         host.GetterOnly.Should().Be(Initial);
         host.Computed.Should().Be(Initial);
         host.ReadOnlyField.Should().Be(Initial);
+        host.PrivateSetter.Should().Be(Initial);
+        host.InternalSetter.Should().Be(Initial);
+        host.ProtectedSetter.Should().Be(Initial);
+        host.PrivateInit.Should().Be(Initial);
     }
 
     [TestCase("GetterOnly")]
     [TestCase("Computed")]
     [TestCase("ReadOnlyField")]
+    [TestCase("PrivateSetter")]
+    [TestCase("InternalSetter")]
+    [TestCase("ProtectedSetter")]
+    [TestCase("PrivateInit")]
     public void StrictWriteToReadOnlyMemberThrowsTypeErrorNamingTheMember(string member)
     {
         var host = new Host();
@@ -100,11 +122,19 @@ public class ReadOnlyClrMemberWriteTests
         host.GetterOnly.Should().Be(Initial);
         host.Computed.Should().Be(Initial);
         host.ReadOnlyField.Should().Be(Initial);
+        host.PrivateSetter.Should().Be(Initial);
+        host.InternalSetter.Should().Be(Initial);
+        host.ProtectedSetter.Should().Be(Initial);
+        host.PrivateInit.Should().Be(Initial);
     }
 
     [TestCase("GetterOnly")]
     [TestCase("Computed")]
     [TestCase("ReadOnlyField")]
+    [TestCase("PrivateSetter")]
+    [TestCase("InternalSetter")]
+    [TestCase("ProtectedSetter")]
+    [TestCase("PrivateInit")]
     public void RefusedWriteLeavesNoShadowingOwnProperty(string member)
     {
         var engine = CreateEngine(new Host());
@@ -126,6 +156,10 @@ public class ReadOnlyClrMemberWriteTests
     [TestCase("GetterOnly")]
     [TestCase("Computed")]
     [TestCase("ReadOnlyField")]
+    [TestCase("PrivateSetter")]
+    [TestCase("InternalSetter")]
+    [TestCase("ProtectedSetter")]
+    [TestCase("PrivateInit")]
     public void ReflectSetReportsFailureForReadOnlyMember(string member)
     {
         var engine = CreateEngine(new Host());
@@ -137,6 +171,10 @@ public class ReadOnlyClrMemberWriteTests
     [TestCase("GetterOnly")]
     [TestCase("Computed")]
     [TestCase("ReadOnlyField")]
+    [TestCase("PrivateSetter")]
+    [TestCase("InternalSetter")]
+    [TestCase("ProtectedSetter")]
+    [TestCase("PrivateInit")]
     public void WriteBeforeAnyReadBehavesLikeWriteAfterRead(string member)
     {
         var writeFirst = CreateEngine(new Host());
@@ -216,6 +254,7 @@ public class ReadOnlyClrMemberWriteTests
     [TestCase("GetterOnly")]
     [TestCase("ReadOnlyField")]
     [TestCase("Constant")]
+    [TestCase("PrivateSetter")]
     public void SloppyWriteToReadOnlyStaticMemberIsSilentlyIgnored(string member)
     {
         var engine = new Engine();
@@ -226,11 +265,13 @@ public class ReadOnlyClrMemberWriteTests
         engine.Evaluate($"Host.{member}").AsString().Should().Be(Initial);
         StaticHost.GetterOnly.Should().Be(Initial);
         StaticHost.ReadOnlyField.Should().Be(Initial);
+        StaticHost.PrivateSetter.Should().Be(Initial);
     }
 
     [TestCase("GetterOnly")]
     [TestCase("ReadOnlyField")]
     [TestCase("Constant")]
+    [TestCase("PrivateSetter")]
     public void StrictWriteToReadOnlyStaticMemberThrowsTypeError(string member)
     {
         var engine = new Engine();
@@ -241,6 +282,7 @@ public class ReadOnlyClrMemberWriteTests
         engine.Evaluate($"Host.{member}").AsString().Should().Be(Initial);
         StaticHost.GetterOnly.Should().Be(Initial);
         StaticHost.ReadOnlyField.Should().Be(Initial);
+        StaticHost.PrivateSetter.Should().Be(Initial);
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -316,16 +358,14 @@ public class ReadOnlyClrMemberWriteTests
     }
 
     [Test]
-    public void PropertyWithNonPublicSetterIsStillWritten()
+    public void PropertyWithPublicInitSetterIsStillWritten()
     {
-        // a property whose setter exists but is not public still reports CanWrite, so the write
-        // reaches the CLR object; it is not a read-only member and is unaffected here
         var host = new Host();
         var engine = CreateEngine(host);
 
-        engine.Evaluate("'use strict'; host.PrivateSetter = 'written';");
+        engine.Evaluate("'use strict'; host.PublicInit = 'written';");
 
-        host.PrivateSetter.Should().Be("written");
+        host.PublicInit.Should().Be("written");
     }
 
     [Test]
