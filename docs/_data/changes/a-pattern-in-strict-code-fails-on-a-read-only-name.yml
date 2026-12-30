@@ -1,0 +1,7 @@
+page: language
+kind: change
+title: "A pattern in strict code fails on a read-only name"
+v4: "`[f] = [1]` in a strict function expression `f`, or on a read-only global, did nothing."
+v5: "It is a `TypeError`, as `f = 1` is."
+todo: "Write to a variable of its own. The write never had an effect."
+refs: [5292]

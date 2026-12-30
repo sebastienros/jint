@@ -38,7 +38,6 @@ internal sealed class AsyncGeneratorInstance : ObjectInstance, ISuspendable
     internal bool _isResuming;
     internal JsValue? _suspendedValue;
     internal object? _lastYieldNode;
-    internal Dictionary<object, JsValue>? _yieldNodeValues;
     internal IteratorInstance? _delegatingIterator;
     internal object? _delegatingYieldNode;
 
@@ -52,7 +51,6 @@ internal sealed class AsyncGeneratorInstance : ObjectInstance, ISuspendable
     // Await suspension tracking (for bare `await` inside async generator body)
     internal bool _awaitSuspended;
     internal bool _resumeWithThrow;
-    internal Dictionary<object, JsValue>? _completedAwaits;
 
     // Finally block tracking (shared by both)
     public object? _currentFinallyStatement;
@@ -267,7 +265,6 @@ internal sealed class AsyncGeneratorInstance : ObjectInstance, ISuspendable
         EndDelegation();
         _currentPromiseCapability = null;
         _asyncGeneratorState = AsyncGeneratorState.Completed;
-        _completedAwaits = null;
         promiseCapability?.RejectInterrupted(exception, _asyncGeneratorContext.Realm, "The async generator was interrupted.");
         AsyncGeneratorResumeNextLater(exception);
     }
@@ -487,7 +484,6 @@ internal sealed class AsyncGeneratorInstance : ObjectInstance, ISuspendable
         // generator's execution context.
         _currentPromiseCapability = null;
         _asyncGeneratorState = AsyncGeneratorState.Completed;
-        _completedAwaits = null;
         AsyncGeneratorReject(error, promiseCapability);
         AsyncGeneratorResumeNext();
     }
@@ -499,7 +495,6 @@ internal sealed class AsyncGeneratorInstance : ObjectInstance, ISuspendable
         if (final.Type == CompletionType.Throw)
         {
             _asyncGeneratorState = AsyncGeneratorState.Completed;
-            _completedAwaits = null;
             AsyncGeneratorReject(final.Value, promiseCapability);
         }
         else if (final.Type == CompletionType.Return)
@@ -511,13 +506,11 @@ internal sealed class AsyncGeneratorInstance : ObjectInstance, ISuspendable
             // the body resumed (UnwrapReturnResumption), and yield* either awaited its own return value already or
             // owes it no await.
             _asyncGeneratorState = AsyncGeneratorState.Completed;
-            _completedAwaits = null;
             AsyncGeneratorResolve(final.Value, true, promiseCapability);
         }
         else if (final.Type == CompletionType.Normal)
         {
             _asyncGeneratorState = AsyncGeneratorState.Completed;
-            _completedAwaits = null;
             AsyncGeneratorResolve(Undefined, true, promiseCapability);
         }
 
@@ -685,10 +678,6 @@ internal sealed class AsyncGeneratorInstance : ObjectInstance, ISuspendable
     /// </summary>
     internal JsValue AsyncGeneratorYield(JsValue value, JsPromise promise)
     {
-        // Clear stale await cache - after yield, the next resume starts from this point,
-        // so any previously cached await values are irrelevant
-        _completedAwaits?.Clear();
-
         if (_currentPromiseCapability is null)
         {
             Throw.InvalidOperationException("AsyncGeneratorYield called without current promise capability");

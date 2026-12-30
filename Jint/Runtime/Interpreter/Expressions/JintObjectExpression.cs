@@ -16,20 +16,20 @@ internal sealed class JintObjectExpression : JintExpression
 
     // Pre-hashed property keys for the fast build path, computed once at construction so every
     // execution skips re-deriving (and re-hashing) a Key from each property-name string. Non-null
-    // only when _canBuildFast.
-    private readonly Key[]? _fastKeys;
+    // only when _canBuildFast, or once a literal with functions is evaluated again (_functionLiteral).
+    private Key[]? _fastKeys;
 
     // True when the static keys are all distinct, so a build can append each property directly
     // with no duplicate-key probing. False for the rare literal with a repeated key (e.g.
     // { a: 1, a: 2 }), which must fall back to the checked build so the later value wins.
-    private readonly bool _fastKeysDistinct;
+    private bool _fastKeysDistinct;
 
     // True when no static key is digit-leading, so a hidden-class shape built from these keys is not
     // guaranteed to be torn down. An integer-like own key reorders ahead of the string keys on first
     // enumeration and forces the object to deopt to a dictionary, so such literals skip the
     // shape-backed build and take the dictionary path directly — matching the spread / JSON.parse /
     // constructor shape paths, which pre-exclude digit-leading keys for the same reason.
-    private readonly bool _fastKeysShapeable;
+    private bool _fastKeysShapeable;
 
     // The hidden-class shape this literal builds, cached so every execution after the first reuses it
     // (an O(1) build: validate the prototype, allocate a slot array, fill it). Re-derived when the
@@ -41,6 +41,25 @@ internal sealed class JintObjectExpression : JintExpression
     // check if we can do a shortcut when all are object properties
     // and don't require duplicate checking
     private readonly bool _canBuildFast;
+
+    // Where a literal stands whose static keys name plain data, functions and methods, with at least one function
+    // or method among them. See TryBuildObjectWithFunctions.
+    private FunctionLiteral _functionLiteral;
+
+    private enum FunctionLiteral : byte
+    {
+        /// <summary>Not such a literal, or one that keeps the dictionary.</summary>
+        None,
+
+        /// <summary>Not evaluated yet by this handler.</summary>
+        NotEvaluated,
+
+        /// <summary>Evaluated once, as a dictionary.</summary>
+        EvaluatedOnce,
+
+        /// <summary>Builds its objects on a shape.</summary>
+        Shaped
+    }
 
     // Whether a property value can suspend the frame. While it is false the shape-backed build is safe, also
     // inside a generator or an async function.
@@ -97,11 +116,11 @@ internal sealed class JintObjectExpression : JintExpression
 
         // A shape-building target only pays off for the copy idiom (`{ ...src }`): the spread's
         // CopyDataProperties streams keys through CreateDataProperty, interning a shared layout. A
-        // non-fast literal WITHOUT a spread reaches BuildObjectNormal for other reasons (a
-        // function-valued or computed property, a duplicate key, `__proto__:`); those are one-off
-        // shapes with no reuse and drag their own untested deopt edges (e.g. a later
-        // data-to-accessor redefine), so they keep the plain dictionary target.
+        // non-fast literal WITHOUT a spread reaches BuildObjectNormal for other reasons (an accessor, a
+        // computed property, a duplicate key, `__proto__:`, the first evaluation of a literal with
+        // functions); those keep the plain dictionary target.
         var hasSpread = false;
+        var hasFunction = false;
 
         var valueExpressions = new Expression[properties.Count];
         _properties = new ObjectProperty[properties.Count];
@@ -138,7 +157,7 @@ internal sealed class JintObjectExpression : JintExpression
                     {
                         _canBuildFast = false;
                     }
-                    _canBuildFast &= !p.Value.IsFunctionDefinition();
+                    hasFunction |= p.Value.IsFunctionDefinition();
                 }
                 else
                 {
@@ -178,26 +197,42 @@ internal sealed class JintObjectExpression : JintExpression
 
         _valueExpressions.Initialize(valueExpressions.AsSpan());
 
+        if (_canBuildFast && hasFunction)
+        {
+            _canBuildFast = false;
+            if (!_maySuspend && _properties.Length <= Shape.MaxShapeProperties)
+            {
+                _functionLiteral = FunctionLiteral.NotEvaluated;
+            }
+        }
+
         if (_canBuildFast)
         {
-            // All keys are static names (guaranteed by _canBuildFast); pre-hash them once.
-            var keys = new Key[_properties.Length];
-            _fastKeysShapeable = true;
-            for (var i = 0; i < keys.Length; i++)
-            {
-                var name = _properties[i]!._key!;
-                keys[i] = name;
-
-                // A digit-leading key (an array index or an index-like string) would deopt the shape
-                // on first enumeration; keep such literals on the dictionary build instead.
-                if (Shape.IsIntegerIndexLikeKey(name))
-                {
-                    _fastKeysShapeable = false;
-                }
-            }
-            _fastKeys = keys;
-            _fastKeysDistinct = AreKeysDistinct(keys);
+            InitializeFastKeys();
         }
+    }
+
+    /// <summary>
+    /// Hashes the keys, once. The caller knows that all of them are static names.
+    /// </summary>
+    private void InitializeFastKeys()
+    {
+        var keys = new Key[_properties.Length];
+        _fastKeysShapeable = true;
+        for (var i = 0; i < keys.Length; i++)
+        {
+            var name = _properties[i]!._key!;
+            keys[i] = name;
+
+            // A digit-leading key (an array index or an index-like string) would deopt the shape
+            // on first enumeration; keep such literals on the dictionary build instead.
+            if (Shape.IsIntegerIndexLikeKey(name))
+            {
+                _fastKeysShapeable = false;
+            }
+        }
+        _fastKeys = keys;
+        _fastKeysDistinct = AreKeysDistinct(keys);
     }
 
     // O(n^2) but runs once at construction; n is the literal's static property count.
@@ -226,9 +261,17 @@ internal sealed class JintObjectExpression : JintExpression
 
     protected override object EvaluateInternal(EvaluationContext context)
     {
-        return _canBuildFast
-            ? BuildObjectFast(context)
-            : BuildObjectNormal(context);
+        if (_canBuildFast)
+        {
+            return BuildObjectFast(context);
+        }
+
+        if (_functionLiteral != FunctionLiteral.None && TryBuildObjectWithFunctions(context) is { } obj)
+        {
+            return obj;
+        }
+
+        return BuildObjectNormal(context);
     }
 
     /// <summary>
@@ -304,12 +347,7 @@ internal sealed class JintObjectExpression : JintExpression
         var shape = _cachedShape;
         if (shape is null || !ReferenceEquals(_cachedShapeProto, proto))
         {
-            shape = engine.GetEmptyShape(proto);
-            for (var i = 0; i < keys.Length; i++)
-            {
-                shape = shape.Add(in keys[i]);
-            }
-
+            shape = engine.GetEmptyShape(proto).AddRange(keys, out _);
             _cachedShape = shape;
             _cachedShapeProto = proto;
         }
@@ -324,6 +362,86 @@ internal sealed class JintObjectExpression : JintExpression
         }
 
         return obj;
+    }
+
+    /// <summary>
+    /// The shape-backed build for a literal that also has functions or methods, or <c>null</c> when this evaluation
+    /// takes <see cref="BuildObjectNormal"/>.
+    /// </summary>
+    /// <remarks>
+    /// Most of these literals are evaluated once: a module object, a prototype, a table of handlers. Their shape
+    /// would never be used again, and it stays with <c>Object.prototype</c> as long as the engine lives. So the first
+    /// evaluation builds a dictionary and only a second one, which shows a factory, derives the shape. A new
+    /// layout keeps the dictionary once <see cref="Engine.FunctionLiteralShapeBudget"/> is spent.
+    /// </remarks>
+    private JsObject? TryBuildObjectWithFunctions(EvaluationContext context)
+    {
+        var engine = context.Engine;
+        if (_functionLiteral != FunctionLiteral.Shaped)
+        {
+            if (_functionLiteral == FunctionLiteral.NotEvaluated)
+            {
+                _functionLiteral = FunctionLiteral.EvaluatedOnce;
+                return null;
+            }
+
+            InitializeFastKeys();
+            _functionLiteral = _fastKeysDistinct && _fastKeysShapeable ? FunctionLiteral.Shaped : FunctionLiteral.None;
+            if (_functionLiteral == FunctionLiteral.None)
+            {
+                return null;
+            }
+        }
+
+        var proto = engine.Realm.Intrinsics.Object.PrototypeObject;
+        var shape = _cachedShape;
+        if (shape is null || !ReferenceEquals(_cachedShapeProto, proto))
+        {
+            shape = engine.TryGetFunctionLiteralShape(proto, _fastKeys!);
+            if (shape is null)
+            {
+                _functionLiteral = FunctionLiteral.None;
+                return null;
+            }
+
+            _cachedShape = shape;
+            _cachedShapeProto = proto;
+        }
+
+        // The slots are empty until the loop has filled them. No script sees that: the only reference to the object
+        // is the home object of its methods, and nothing can call one of them before the literal is complete.
+        var obj = new JsObject(engine);
+        obj.InitShape(shape);
+        var properties = _properties;
+        for (var i = 0; i < properties.Length; i++)
+        {
+            var property = properties[i]!;
+            JsValue value;
+            if (property._value.Method)
+            {
+                value = ClassDefinition.CreateMethod(engine, obj, property._value, out _)!;
+            }
+            else
+            {
+                value = _valueExpressions.GetValue(context, i);
+                NameAnonymousFunction(i, value, property.KeyJsString!);
+            }
+
+            obj.SetSlot(i, value);
+        }
+
+        return obj;
+    }
+
+    /// <summary>
+    /// The NamedEvaluation step of https://tc39.es/ecma262/#sec-runtime-semantics-propertydefinitionevaluation.
+    /// </summary>
+    private void NameAnonymousFunction(int index, JsValue value, JsValue name)
+    {
+        if (_valueExpressions.IsAnonymousFunctionDefinition(index))
+        {
+            ((Function) value).SetFunctionName(name);
+        }
     }
 
     /// <summary>
@@ -469,12 +587,7 @@ internal sealed class JintObjectExpression : JintExpression
                     continue;
                 }
 
-                if (_valueExpressions.IsAnonymousFunctionDefinition(i))
-                {
-                    var closure = (Function) propValue;
-                    closure.SetFunctionName(propName);
-                }
-
+                NameAnonymousFunction(i, propValue, propName);
                 obj.CreateDataPropertyOrThrow(propName, propValue);
             }
             else if (property.Kind is PropertyKind.Get or PropertyKind.Set)

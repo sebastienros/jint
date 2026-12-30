@@ -22,6 +22,7 @@ public sealed class Reference
     {
         _base = baseValue;
         _referencedName = referencedName;
+        _strict = strict;
         _thisValue = thisValue;
     }
 
@@ -100,6 +101,21 @@ public sealed class Reference
         _thisValue = thisValue;
 
         return this;
+    }
+
+    /// <summary>
+    /// Whether <see cref="Release"/> has run since the last <see cref="Reassign"/>.
+    /// </summary>
+    internal bool IsReleased => _base is null;
+
+    /// <summary>
+    /// Lets go of what a pooled instance last named. It names nothing until <see cref="Reassign"/>.
+    /// </summary>
+    internal void Release()
+    {
+        _base = null!;
+        _referencedName = null!;
+        _thisValue = null;
     }
 
     internal void AssertValid(Realm realm)

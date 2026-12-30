@@ -6,6 +6,7 @@ using Jint.Native.Object;
 using Jint.Native.Promise;
 using Jint.Native.Symbol;
 using Jint.Runtime.Descriptors;
+using Jint.Runtime.Environments;
 
 namespace Jint.Runtime.Modules;
 
@@ -17,6 +18,9 @@ internal sealed class ModuleNamespace : ObjectInstance
     private readonly ModuleRecord _module;
     private readonly HashSet<string> _exports;
     private readonly bool _deferred;
+
+    // what the exports read so far resolve to
+    private Dictionary<string, ModuleEnvironment.IndirectBinding> _bindings;
 
     public ModuleNamespace(Engine engine, ModuleRecord module, List<string> exports, bool deferred = false) : base(engine)
     {
@@ -226,6 +230,11 @@ internal sealed class ModuleNamespace : ObjectInstance
         var exports = GetModuleExportsList();
         var p = TypeConverter.ToString(property);
 
+        if (_bindings is not null && _bindings.TryGetValue(p, out var known))
+        {
+            return known.GetValue();
+        }
+
         if (!exports.Contains(p))
         {
             return Undefined;
@@ -252,13 +261,16 @@ internal sealed class ModuleNamespace : ObjectInstance
             return source;
         }
 
-        var targetEnv = targetModule._environment;
-        if (targetEnv is null)
+        var target = new ModuleEnvironment.IndirectBinding(targetModule, binding.BindingName);
+
+        // Once a module is linked, an export resolves to the same binding for good. Before, linking can still fail.
+        if (m is not CyclicModuleRecord { Status: < ModuleStatus.Linked })
         {
-            Throw.ReferenceError(_engine.Realm, "Module's environment hasn't been initialized");
+            _bindings ??= new Dictionary<string, ModuleEnvironment.IndirectBinding>(StringComparer.Ordinal);
+            _bindings[p] = target;
         }
 
-        return targetEnv.GetBindingValue(binding.BindingName, true);
+        return target.GetValue();
     }
 
     /// <summary>

@@ -854,8 +854,7 @@ public class ForLoopIterationEnvironmentAwaitTests
     // is the only record of how far the replay had progressed, so the next resume restarted the
     // body from its first statement. Three distinct symptoms followed, all from that one throw:
     //
-    //   * a silent infinite re-suspension. Restarting the body re-ran any EARLIER awaiting loop,
-    //     whose awaits were no longer memoized (a loop clears _completedAwaits each trip), so it
+    //   * a silent infinite re-suspension. Restarting the body re-ran any EARLIER awaiting loop, so it
     //     suspended again and restarted the body again. `await` in a for-init after any earlier
     //     awaiting loop never settled — the engine live, making no progress, and a host without a
     //     TimeoutInterval hanging outright. Constraints do not save it: Jint does not evaluate

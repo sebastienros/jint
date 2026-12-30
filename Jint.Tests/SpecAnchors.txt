@@ -101,6 +101,7 @@ ecma262 sec-allocatetypedarraybuffer
 ecma262 sec-applystringornumericbinaryoperator
 ecma262 sec-arguments-exotic-objects
 ecma262 sec-arguments-exotic-objects-defineownproperty-p-desc
+ecma262 sec-arguments-exotic-objects-get-p-receiver
 ecma262 sec-arguments-exotic-objects-getownproperty-p
 ecma262 sec-arguments-exotic-objects-set-p-v-receiver
 ecma262 sec-array
@@ -818,6 +819,7 @@ ecma262 sec-source-text-module-record-initialize-environment
 ecma262 sec-source-text-module-records
 ecma262 sec-speciesconstructor
 ecma262 sec-static-semantics-allprivateidentifiersvalid
+ecma262 sec-static-semantics-boundnames
 ecma262 sec-static-semantics-classelementevaluation
 ecma262 sec-static-semantics-contains
 ecma262 sec-static-semantics-containsexpression
@@ -914,7 +916,9 @@ ecma262 sec-typedarray-constructors
 ecma262 sec-typedarray-defineownproperty
 ecma262 sec-typedarray-get
 ecma262 sec-typedarraybytelength
+ecma262 sec-typedarraygetelement
 ecma262 sec-typedarraylength
+ecma262 sec-typedarraysetelement
 ecma262 sec-typeof-operator
 ecma262 sec-unary-minus-operator-runtime-semantics-evaluation
 ecma262 sec-undefined

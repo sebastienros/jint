@@ -223,7 +223,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
                 assignmentPattern = pattern;
                 break;
             case MemberExpression memberExpression:
-                expr = new JintMemberExpression(memberExpression);
+                expr = JintMemberExpression.Build(memberExpression);
                 break;
             default:
                 expr = _leftNode is Expression expression
@@ -494,9 +494,10 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
 
         // Reusable fixed-slot iteration environment: gated on a loop that cannot suspend so a
         // pooled env never round-trips through suspend/resume save-and-restore. ResetSlots at
-        // each iteration start re-establishes TDZ; the stable identity keeps body slot caches hot.
+        // each iteration start re-establishes TDZ; the stable identity keeps body slot caches hot. Not with
+        // the debugger on: a host can hold the env since a breakpoint, as a scope or in a closure.
         DeclarativeEnvironment? reusableEnv = null;
-        if (_canReuseIterationEnv && suspendable is null)
+        if (_canReuseIterationEnv && suspendable is null && !engine._isDebugMode)
         {
             var cachedEnv = System.Threading.Interlocked.Exchange(ref _cachedIterationEnv, null);
             if (cachedEnv is not null && ReferenceEquals(cachedEnv._engine, engine))
@@ -535,11 +536,6 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
                 // iteration is what keeps a next() that throws on the SECOND step from closing on
                 // the strength of the first step's success.
                 close = false;
-
-                if (suspendable is not null)
-                {
-                    engine.ExecutionContext.ClearCompletedAwaitsIfNotResuming();
-                }
 
                 DeclarativeEnvironment? iterationEnv = null;
                 JsValue nextValue;

@@ -12,9 +12,9 @@ namespace Jint.Benchmark;
 /// 3d-cube) that stresses per-call environment setup — exercises whichever FunctionDeclarationInstantiation
 /// path the fixed-slot cap routes that binding count to.
 /// NestedDeclCall = a short function that declares one inner function, so per-call set-up is most of its cost;
-/// ManyBindingsOuter = a function with 30 bindings, above the fixed-slot cap, that runs a numeric loop;
-/// OuterWithClass = a function that declares a class and runs a numeric loop over its other locals;
-/// ParamLocalCall is the control for those three, since it has fixed slots and declares nothing.
+/// LargeNestingCall = NestedDeclCall with 40 bindings, so it shows what each binding adds to the set-up of a call;
+/// ManyBindingsOuter = a function with 30 bindings that runs a numeric loop;
+/// OuterWithClass = a function that declares a class and runs a numeric loop over its other locals.
 /// RecreatedClosureCalls and RecreatedCallbackMap = the allocation guard for whatever a function keeps from one call
 /// to the next: a closure that is created again and again and called a few times each time, by a call expression and by
 /// Array.prototype.map. What such a closure sets up for itself is paid once per closure and never earned back.
@@ -42,6 +42,7 @@ public class ClosureCallBenchmarks
     private IsolatedScript _sloppyEmptyClosureCall;
     private IsolatedScript _sloppyCapturedVarReadWrite;
     private IsolatedScript _nestedDeclCall;
+    private IsolatedScript _largeNestingCall;
     private IsolatedScript _manyBindingsOuter;
     private IsolatedScript _outerWithClass;
     private IsolatedScript _recreatedClosureCalls;
@@ -191,8 +192,27 @@ public class ClosureCallBenchmarks
             })();
             """, strict: true), CreateStrictEngine);
 
-        // 4 params + 26 var locals = 30 bindings, and no inner function: only their number keeps the function
-        // off the fixed-slot path. 500 calls of 200 iterations, so the loop outweighs the set-up of a call.
+        // The function of the row above with 36 more locals, which nothing touches: 40 bindings. 20,000 calls.
+        var otherLocals = string.Join(", ", Enumerable.Range(0, 36).Select(static i => "v" + i));
+        _largeNestingCall = IsolatedScript.Warm(Engine.PrepareScript($$"""
+            (function() {
+                function outer(n) {
+                    function inner(x) { return x + step; }
+                    var {{otherLocals}};
+                    var step = n & 7;
+                    var start = step * 2;
+                    return inner(start);
+                }
+                var acc = 0;
+                for (var i = 0; i < 20000; i++) {
+                    acc = (acc + outer(i)) & 1023;
+                }
+                if (acc !== 80) { throw new Error('wrong result: ' + acc); }
+                return acc;
+            })();
+            """, strict: true), CreateStrictEngine);
+
+        // 4 params + 26 var locals = 30 bindings, and no inner function. 500 calls of 200 iterations, so the loop outweighs the set-up of a call.
         _manyBindingsOuter = IsolatedScript.Warm(Engine.PrepareScript("""
             (function() {
                 function compute(a, b, c, d) {
@@ -297,6 +317,9 @@ public class ClosureCallBenchmarks
 
     [Benchmark]
     public JsValue NestedDeclCall() => _nestedDeclCall.Run();
+
+    [Benchmark]
+    public JsValue LargeNestingCall() => _largeNestingCall.Run();
 
     [Benchmark]
     public JsValue ManyBindingsOuter() => _manyBindingsOuter.Run();

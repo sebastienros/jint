@@ -507,14 +507,15 @@ internal sealed class JintIdentifierExpression : JintExpression
     }
 
     /// <summary>
-    /// Every value this read returns comes through here, and the two kinds a read must act on carry
+    /// Every value this read returns comes through here, and so does one that an assignment or an update takes from
+    /// its own identifier and passes on. The two kinds a read must act on carry
     /// <see cref="InternalTypes.ReadHook"/>: an arguments object (materialized, so the frame's pooled
     /// one is not reused under whoever now holds it) and a string a binding owns (marked shared, so the
     /// binding's next <c>+=</c> allocates rather than extending what this read hands on). One test of the
     /// value's _type, which is what the arguments type test it replaced cost.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static JsValue HandOn(JsValue value)
+    internal static JsValue HandOn(JsValue value)
     {
         if ((value._type & InternalTypes.ReadHook) != InternalTypes.Empty)
         {

@@ -205,8 +205,9 @@ public sealed partial class JsObject : ObjectInstance
     /// Adds a brand-new configurable+enumerable+writable data property to a shape-mode object by
     /// transitioning to the interned child shape and storing the value in the next slot (in-object, or
     /// growing the overflow array). Returns <c>false</c> — leaving the object untouched — when a megamorphic
-    /// guard trips (too many own properties, or this shape already has too many distinct child transitions),
-    /// so the caller deopts to the dictionary representation. The key must be known-absent (callers check).
+    /// guard trips (too many own properties, or a new transition where the shape or its tree has too many already, see
+    /// <see cref="Shape.TryAdd"/>), so the caller deopts to the dictionary representation. The key must be
+    /// known-absent (callers check).
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal bool TryShapeAdd(in Key key, JsValue value) => TryShapeAdd(in key, value, out _);
@@ -219,9 +220,9 @@ public sealed partial class JsObject : ObjectInstance
     internal bool TryShapeAdd(in Key key, JsValue value, out bool created)
     {
         var shape = _shape!;
-        if (shape.SlotCount >= Shape.MaxShapeProperties || shape.TransitionCount >= Shape.MaxFanout)
+        var child = shape.TryAdd(in key, out created);
+        if (child is null)
         {
-            created = false;
             return false;
         }
 
@@ -244,7 +245,7 @@ public sealed partial class JsObject : ObjectInstance
             WriteOverflowUnchecked(_overflow, overflowIndex, value);
         }
 
-        _shape = shape.Add(in key, out created);
+        _shape = child;
         unchecked { _propertiesVersion++; }
         return true;
     }

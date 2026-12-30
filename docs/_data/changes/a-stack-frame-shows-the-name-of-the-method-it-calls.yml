@@ -2,6 +2,6 @@ page: errors
 kind: change
 title: "A stack frame shows the name of the method it calls"
 v4: "Calls over several lines mixed two places. `obj.method()` in column 1 was shown at `1:1`."
-v5: "`obj.method()` is shown at `1:5`, the method name, as in Node.js. `JavaScriptException.Location` keeps its span."
+v5: "`obj.method()` is at `1:5`, a default constructor at its class. There `JavaScriptException.Location` moves too; elsewhere it keeps its span."
 todo: "Update code that compares stack text. A `BuildCallStackHandler` reads line and column from `location.Start`."
-refs: [5273]
+refs: [5273, 5292]

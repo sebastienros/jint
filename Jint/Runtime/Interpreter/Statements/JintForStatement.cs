@@ -345,10 +345,11 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
                 loopEnv = resumedIterationEnv;
                 engine.UpdateLexicalEnvironment(loopEnv);
             }
-            else if (_canPoolLoopEnv)
+            else if (_canPoolLoopEnv && !engine._isDebugMode)
             {
                 // Pooled fixed-slot environment, reset and reused across loop entries. ResetSlots leaves
                 // every binding uninitialized (TDZ re-established); the for-init then initializes them.
+                // Only on an engine without a debugger, whose host could hold the env since a breakpoint.
                 var cachedEnv = Interlocked.Exchange(ref _cachedLoopEnv, null);
                 if (cachedEnv is not null && ReferenceEquals(cachedEnv._engine, engine))
                 {
@@ -418,7 +419,7 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
             }
 
             // body flattening engages only when the pooled combined-slot environment is live
-            var flattenActive = _bodyFlattened && loopEnv is not null;
+            var flattenActive = _bodyFlattened && loopEnv is not null && !engine._isDebugMode;
             return ForBodyEvaluation(context, suspendData?.AccumulatedValue ?? JsValue.Undefined, skipTestOnce: resumingInBody, resumeUpdateOnce: resumingInUpdate, restoredIterationEnv, flattenActive);
         }
         finally
@@ -826,7 +827,10 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
         // the await (`for (let i = 0; (fns.push(() => i), await p); )` froze each closure at the value
         // i held when it was created). Whenever that environment was restored there is by definition
         // an iteration already in progress to stay inside, whichever position resumed.
-        if (!restoredIterationEnv && !skipTestOnce && !resumeUpdateOnce && _shouldCreatePerIterationEnvironment && !_canReuseIterationEnvironment)
+        //
+        // A closure that a debugger evaluated in an iteration captures its environment like one of the script.
+        var createPerIterationEnvironment = _shouldCreatePerIterationEnvironment && (!_canReuseIterationEnvironment || context.DebugMode);
+        if (createPerIterationEnvironment && !restoredIterationEnv && !skipTestOnce && !resumeUpdateOnce)
         {
             CreatePerIterationEnvironment(context);
         }
@@ -835,8 +839,6 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
 
         while (true)
         {
-            context.Engine.ExecutionContext.ClearCompletedAwaitsIfNotResuming();
-
             if (!resumeUpdateOnce && !skipTestOnce && _test != null)
             {
                 debugHandler?.OnStep(_test._expression);
@@ -844,10 +846,8 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
                 var testHeld = _test.GetBooleanValue(context);
 
                 // The suspension check has to precede the result check, not sit inside its false
-                // branch. A yield/await in the test suspends and yet leaves a *truthy* value behind
-                // whenever the suspending expression's value is the memoized one — which is exactly
-                // what the trip after a resume does, since the resume's memo is not cleared until
-                // the loop stops resuming. Testing the value first let that trip fall through into
+                // branch. A yield in the test that suspends can leave a *truthy* value behind: what
+                // it hands out. Testing the value first let that trip fall through into
                 // the body: the loop ran one extra iteration per resume, incrementing the loop
                 // variable a second time and yielding the wrong value on the next trip.
                 if (context.IsSuspended())
@@ -869,11 +869,11 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
             if (!resumeUpdateOnce)
             {
                 Completion result;
-                if (flattenActive && !context.DebugMode)
+                if (flattenActive)
                 {
                     // the pooled loop environment carries the body's slots: re-establish their TDZ
-                    // and run the block contents in place. Under a debugger the normal block path
-                    // runs instead — its fresh env shadows the (uninitialized) flattened slots.
+                    // and run the block contents in place. Never under a debugger: code evaluated at a
+                    // pause in the test or the update must not find the names of the body.
                     // When the block scan proved every slot initializes before any use, the
                     // re-TDZ is unobservable (loop entry already reset the whole slot array for
                     // the first iteration) and is skipped.
@@ -915,7 +915,7 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
                     }
                 }
 
-                if (_shouldCreatePerIterationEnvironment && !_canReuseIterationEnvironment)
+                if (createPerIterationEnvironment)
                 {
                     CreatePerIterationEnvironment(context);
                 }

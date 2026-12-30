@@ -18,11 +18,10 @@ namespace Jint.Runtime.Interpreter;
 /// </summary>
 internal sealed class JintFunctionDefinition
 {
-    // Upper bound on bindings that qualify for the array-backed fixed-slot fast path. Above this a
-    // function falls back to the dictionary-backed environment. Sized so the common "many locals"
-    // shape (e.g. 3d-cube's DrawLine: 2 params + 17 vars) stays on the slot fast path while keeping
-    // the linear SlotIndexOf scan (on cache misses) short.
-    private const int MaxFixedSlots = 24;
+    // Upper bound on the bindings of a function, or of a module, that are stored in fixed slots. Above it they are
+    // in a dictionary. A read site remembers its slot, so the bound is for what has no site or misses, such as an
+    // import of the binding in another module: SlotIndexOf is a linear scan.
+    internal const int MaxFixedSlots = 64;
 
     private JintExpression? _bodyExpression;
     private JintStatementList? _bodyStatementList;
@@ -160,7 +159,7 @@ internal sealed class JintFunctionDefinition
         }
 
         // The argument is evaluated only when there is an arguments object to tell.
-        argumentsInstance?.FunctionWasCalled(environmentOutlivesCall: state.EnvironmentMayEscape);
+        argumentsInstance?.FunctionWasCalled(environmentOutlivesCall: !state.EnvironmentIsReusable(context.Engine));
         return result;
     }
 
@@ -668,7 +667,7 @@ internal sealed class JintFunctionDefinition
         /// The initial <see cref="Binding"/> for every slot the fixed-slot instantiation arm fills —
         /// the whole region from <see cref="ParameterSlotCount"/> to the end of <see cref="SlotNames"/>,
         /// so <c>Length</c> is exactly <c>SlotNames.Length - ParameterSlotCount</c>. Non-null whenever
-        /// <see cref="CanUseFastFDI"/> holds (empty for a parameters-only function), which is what lets
+        /// <see cref="UseFixedSlots"/> holds (empty for a parameters-only function), which is what lets
         /// the arm be one unconditional copy with no arm selection of its own.
         /// <para>
         /// The hoisted-var region holds <c>undefined</c>, mutable, exactly as the general arm writes it.
@@ -688,10 +687,9 @@ internal sealed class JintFunctionDefinition
 
         /// <summary>
         /// True when <see cref="Engine.FunctionDeclarationInstantiation"/> can be served by its
-        /// fixed-slot arm. Currently coincides with <see cref="UseFixedSlots"/>: the arm can express
-        /// every binding kind the slot layout admits, including the temporal dead zone (see
-        /// <see cref="NonParameterSlotTemplate"/>). Kept as its own flag because it names the
-        /// instantiation capability, not the storage — a future lane may gate more narrowly.
+        /// fixed-slot arm: <see cref="UseFixedSlots"/>, and no function to instantiate. The arm can express
+        /// every other binding kind the slot layout admits, including the temporal dead zone (see
+        /// <see cref="NonParameterSlotTemplate"/>).
         /// </summary>
         public bool CanUseFastFDI;
         /// <summary>
@@ -748,6 +746,12 @@ internal sealed class JintFunctionDefinition
         /// </summary>
         public bool EnvironmentIsReusable(Engine engine) => !EnvironmentMayEscape && !engine._isDebugMode;
 
+        /// <summary>
+        /// Whether this is one of the two constructors Jint synthesizes for a class that declares none, which
+        /// <c>ScriptFunction.ConstructSynthesized</c> can run without executing its body.
+        /// </summary>
+        public bool IsSynthesizedConstructor;
+
         // True when the function body contains a direct call to itself by name. Tight recursion
         // (e.g. fib/ack/tak) keeps several frames live at once, which a single-slot per-call reuse cache
         // cannot serve — only the topmost frame would ever be reusable. Such functions use the bounded
@@ -788,7 +792,13 @@ internal sealed class JintFunctionDefinition
         /// the name nor walks a linked list.
         /// </summary>
         [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
-        internal readonly record struct FunctionToInitialize(FunctionDeclaration Declaration, Key Name);
+        internal readonly record struct FunctionToInitialize(FunctionDeclaration Declaration, Key Name)
+        {
+            /// <summary>
+            /// The slot of <see cref="Name"/>, or -1 when the function has no fixed slots.
+            /// </summary>
+            public int Slot { get; init; } = -1;
+        }
     }
 
     internal static State BuildState(IFunction function, string? fullSourceText = null)
@@ -919,9 +929,9 @@ internal sealed class JintFunctionDefinition
         var varsToInitialize = new List<State.VariableValuePair>();
         if (!state.HasParameterExpressions)
         {
-            var instantiatedVarNames = state.VarNames != null
-                ? new HashSet<Key>(state.ParameterBindings)
-                : new HashSet<Key>();
+            // instantiatedVarNames starts as a copy of parameterBindings: a function named like a parameter takes over
+            // that binding, and a second one of the name would be a slot that nothing reads.
+            var instantiatedVarNames = new HashSet<Key>(state.ParameterBindings);
 
             // Add function names first (they take precedence over var declarations with same name)
             foreach (var fn in state.FunctionNames)
@@ -1041,27 +1051,21 @@ internal sealed class JintFunctionDefinition
             && !state.HasDuplicates
             && !state.HasParameterExpressions
             && !state.NeedsEvalContext
-            && !state.ArgumentsObjectNeeded
-            && state.FunctionsToInitialize is null)
+            && !state.ArgumentsObjectNeeded)
         {
-            // Count lexical declaration bindings (let/const only, no function/class declarations)
+            // Count the bindings of let, const and class. The names of functions are in varsToInitialize.
             var lexicalBindingCount = 0;
             var lexDecls = state.LexicalDeclarations;
-            if (lexDecls is { AllLexicalScoped: true } ld)
+            if (lexDecls is not null)
             {
-                foreach (var decl in ld.Declarations)
+                foreach (var decl in lexDecls.Value.Declarations)
                 {
                     lexicalBindingCount += decl.BoundNames.Length;
                 }
             }
-            else if (lexDecls is not null)
-            {
-                // Has non-lexical declarations (function/class) — can't use fixed slots
-                lexicalBindingCount = -1;
-            }
 
             var totalSlots = state.ParameterNames.Length + varsToInitialize.Count + lexicalBindingCount;
-            if (lexicalBindingCount >= 0 && totalSlots > 0 && totalSlots <= MaxFixedSlots)
+            if (totalSlots > 0 && totalSlots <= MaxFixedSlots)
             {
                 var slotNames = new Key[totalSlots];
                 state.ParameterNames.CopyTo(slotNames, 0);
@@ -1082,7 +1086,7 @@ internal sealed class JintFunctionDefinition
                     nonParameterSlotTemplate[i] = new Binding(JsValue.Undefined, canBeDeleted: false, mutable: true, strict: false);
                 }
 
-                // Add lexical declaration names (let/const) and their initial Bindings.
+                // Add lexical declaration names (let/const/class) and their initial Bindings.
                 if (lexicalBindingCount > 0)
                 {
                     var lexOffset = varOffset + varsToInitialize.Count;
@@ -1110,7 +1114,14 @@ internal sealed class JintFunctionDefinition
                 state.VarSlotCount = varsToInitialize.Count;
                 state.NonParameterSlotTemplate = nonParameterSlotTemplate;
                 state.UseFixedSlots = true;
-                state.CanUseFastFDI = true;
+
+                // The fast arm copies a template, and a function object is new in every call.
+                state.CanUseFastFDI = functionsToInitialize is null;
+                for (var i = 0; i < functionsToInitialize?.Length; i++)
+                {
+                    ref var f = ref functionsToInitialize[i];
+                    f = f with { Slot = System.Array.IndexOf(slotNames, f.Name) };
+                }
             }
         }
 
@@ -1151,6 +1162,8 @@ internal sealed class JintFunctionDefinition
         // object always sits in an environment that is never reused — which is what lets it stay mapped to that
         // environment after the call returns (JsArguments.FunctionWasCalled).
         System.Diagnostics.Debug.Assert(!state.ArgumentsMayOutliveCall || state.EnvironmentMayEscape);
+
+        state.IsSynthesizedConstructor = ClassDefinition.IsSynthesizedConstructor(function);
 
         // This-binding elision: a non-arrow function that never references this/super/new.target
         // and creates no closures (escape analysis; also excludes generators/async/direct eval)

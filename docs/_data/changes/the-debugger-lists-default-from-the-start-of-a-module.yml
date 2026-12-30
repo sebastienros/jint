@@ -1,0 +1,7 @@
+page: errors
+kind: change
+title: "The debugger lists a module's `*default*` binding from the start"
+v4: "`*default*` appeared once `export default` had run, also for a named class or function. An unnamed class added `default` too."
+v5: "It is listed from the start, without a value until the statement runs. Named ones and `default` are gone."
+todo: "Expect null from `GetBindingValue(\"*default*\")` before then. Read a named export by its own name."
+refs: [5292]

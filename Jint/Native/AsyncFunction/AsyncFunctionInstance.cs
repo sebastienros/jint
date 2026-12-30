@@ -72,13 +72,6 @@ internal sealed class AsyncFunctionInstance : ISuspendable, IPromiseContinuation
 
     public SuspendDataDictionary Data { get; } = new();
 
-    /// <summary>
-    /// Stores the resolved values of completed await expressions.
-    /// For expression bodies that re-evaluate on resume, already-completed awaits
-    /// return their cached values instead of re-suspending.
-    /// </summary>
-    internal Dictionary<object, JsValue>? _completedAwaits;
-
     // ISuspendable implementation
     bool ISuspendable.IsSuspended => _state == AsyncFunctionState.SuspendedAwait;
 

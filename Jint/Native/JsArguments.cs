@@ -63,7 +63,13 @@ public sealed class JsArguments : ObjectInstance
         // Materialization can now be deferred past the owning call (even cross-realm queries),
         // so pin the creating realm: %ThrowTypeError% and %Array.prototype.values% are per-realm
         // intrinsics.
-        _realm = _engine.Realm;
+        var realm = _engine.Realm;
+        if (!ReferenceEquals(realm, _realm))
+        {
+            // The pool serves every realm of the engine.
+            _realm = realm;
+            _prototype = realm.Intrinsics.Object.PrototypeObject;
+        }
 
         ClearProperties();
     }
@@ -212,11 +218,43 @@ public sealed class JsArguments : ObjectInstance
                 && !HasSymbolProperties
                 && ProbeOwnProperty(property) == OwnPropertyProbe.Missing)
             {
-                return Prototype is { } prototype ? prototype.Get(property, receiver) : Undefined;
+                return GetInherited(property);
             }
         }
 
         return base.Get(property, receiver);
+    }
+
+    /// <summary>
+    /// The prototype's half of <see cref="Get(JsValue, JsValue)"/>. An inherited getter receives this object and may
+    /// keep it, so the object leaves the pool before the getter runs.
+    /// </summary>
+    private JsValue GetInherited(JsValue property)
+    {
+        if (Prototype is not { } prototype)
+        {
+            return Undefined;
+        }
+
+        if (_materialized)
+        {
+            return prototype.Get(property, this);
+        }
+
+        // Script has never had this object, so its prototype is still %Object.prototype%, which ends the chain.
+        System.Diagnostics.Debug.Assert(prototype.Prototype is null);
+        var descriptor = prototype.GetOwnProperty(property);
+        if (ReferenceEquals(descriptor, PropertyDescriptor.Undefined))
+        {
+            return Undefined;
+        }
+
+        if (!descriptor.IsDataDescriptor())
+        {
+            Materialize();
+        }
+
+        return UnwrapJsValue(descriptor, this);
     }
 
     private bool TryGetMappedName(uint index, out Key name)
@@ -527,8 +565,8 @@ public sealed class JsArguments : ObjectInstance
     /// from the call's environment where that environment may be reused.
     /// </summary>
     /// <param name="environmentOutlivesCall">
-    /// Whether a closure or a direct eval may have captured the call's environment, so that it is never handed
-    /// to a later call (<c>JintFunctionDefinition.State.EnvironmentMayEscape</c>).
+    /// Whether a closure, a direct eval or a debugger may have captured the call's environment, so that it is never
+    /// handed to a later call (<c>JintFunctionDefinition.State.EnvironmentIsReusable</c>).
     /// </param>
     internal void FunctionWasCalled(bool environmentOutlivesCall)
     {
@@ -553,9 +591,14 @@ public sealed class JsArguments : ObjectInstance
 
         if (_canReturnToPool)
         {
-            _engine._argumentsInstancePool.Return(this);
             // prevent double-return
             _canReturnToPool = false;
+
+            // An array of more than four arguments is not a pooled one, which its owner clears.
+            _func = null!;
+            _args = [];
+            _env = null!;
+            _engine._argumentsInstancePool.Return(this);
         }
     }
 }

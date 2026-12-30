@@ -12,7 +12,7 @@
 #
 # The names are ISO documentation comment ids, which is what the compiler writes into Jint.xml.
 #
-undocumented: 612
+undocumented: 610
 F:Jint.ModuleParsingOptions.Default
 F:Jint.ModulePreparationOptions.Default
 F:Jint.Native.Function.Function._length
@@ -163,7 +163,6 @@ M:Jint.Native.Array.ArrayInstance.GetEnumerator
 M:Jint.Native.Array.ArrayInstance.Pop
 M:Jint.Native.Array.ArrayInstance.ToArray
 M:Jint.Native.Array.ArrayPrototype.Pop(Jint.Native.JsValue)
-M:Jint.Native.Constructor.Construct(Jint.Native.JsValue[],Jint.Native.JsValue)
 M:Jint.Native.Error.ErrorConstructor.Construct(System.String)
 M:Jint.Native.Intl.CurrencyData.#ctor
 M:Jint.Native.Intl.ListPatterns.#ctor
@@ -434,7 +433,6 @@ P:Jint.Native.Temporal.IsoDateFields.Month
 P:Jint.Native.Temporal.IsoDateFields.Year
 P:Jint.Options.HostOptions.FunctionToStringHandler
 P:Jint.Options.InteropOptions.CreateClrObject
-P:Jint.Options.InteropOptions.CreateTypeReferenceObject
 P:Jint.Options.InteropOptions.MemberAccessor
 P:Jint.Options.InteropOptions.ObjectWrapperReportedPropertyKeys
 P:Jint.Options.InteropOptions.WrapObjectHandler

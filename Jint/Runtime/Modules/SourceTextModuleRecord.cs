@@ -65,6 +65,12 @@ internal class SourceTextModuleRecord : CyclicModuleRecord
     private ObjectInstance? _importMeta;
     private readonly List<ImportEntry>? _importEntries;
     internal readonly List<ExportEntry> _localExportEntries;
+
+    /// <summary>
+    /// The bound name of an <c>export default</c> of an expression, or of a class or function without a name.
+    /// https://tc39.es/ecma262/#sec-static-semantics-boundnames
+    /// </summary>
+    internal const string DefaultBindingName = "*default*";
     private readonly List<ExportEntry> _indirectExportEntries;
     private readonly List<ExportEntry> _starExportEntries;
 
@@ -334,7 +340,13 @@ internal class SourceTextModuleRecord : CyclicModuleRecord
 
         _engine.EnterExecutionContext(in _context);
 
-        var hoistingScope = HoistingScope.GetModuleLevelDeclarations(_source);
+        var hoistingScope = HoistingScope.GetModuleLevelDeclarations(_source, collectVarNames: true, collectLexicalNames: true);
+        var hasDefaultBinding = _localExportEntries.Exists(static x => string.Equals(x.LocalName, DefaultBindingName, StringComparison.Ordinal));
+        env.AllocateSlots(hoistingScope, hasDefaultBinding);
+        if (hasDefaultBinding)
+        {
+            env.CreateMutableBinding(DefaultBindingName);
+        }
 
         var varDeclarations = hoistingScope._variablesDeclarations;
         var declaredVarNames = new HashSet<Key>();
@@ -385,14 +397,19 @@ internal class SourceTextModuleRecord : CyclicModuleRecord
             for (var i = 0; i < functionDeclarations.Count; i++)
             {
                 var d = functionDeclarations[i];
-                var fn = d.Id?.Name ?? "*default*";
+                var fn = d.Id?.Name ?? DefaultBindingName;
                 var fd = new JintFunctionDefinition(d);
-                env.CreateMutableBinding(fn, canBeDeleted: true);
                 var fo = realm.Intrinsics.Function.InstantiateFunctionObject(fd, env, privateEnv: null);
-                if (string.Equals(fn, "*default*", StringComparison.Ordinal))
+                if (d.Id is null)
                 {
+                    // its binding exists already
                     fo.SetFunctionName("default");
                 }
+                else
+                {
+                    env.CreateMutableBinding(fn, canBeDeleted: true);
+                }
+
                 env.InitializeBinding(fn, fo, DisposeHint.Normal);
             }
         }

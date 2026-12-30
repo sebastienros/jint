@@ -59,7 +59,7 @@ internal sealed partial class DestructuringPatternAssignmentExpression : JintExp
         // destructure. Hand it back untouched, as every other consumer of the placeholder does
         // (sebastienros/jint#4086), so the enclosing statement completes normally inside the suspended
         // frame and the statement list records its resume position; the resume re-runs this expression,
-        // the await returns its memoized value, and the pattern runs once, over the real one. Destructuring
+        // the await returns the value it was resumed with, and the pattern runs once, over the real one. Destructuring
         // the placeholder opened with ToObject, whose TypeError AsyncBlockStart swallowed but which unwound
         // past the position bookkeeping, so the body replayed from statement 0 - and in a generator it read
         // the yielded operand's properties and wrote the targets before next() had been given the value
@@ -441,7 +441,7 @@ internal sealed partial class DestructuringPatternAssignmentExpression : JintExp
                     // exactly as it came in.
                     if (value.IsUndefined())
                     {
-                        value = EvaluateInitializer(context, assignmentPattern, property: null, Build(assignmentPattern.Right));
+                        value = EvaluateInitializer(context, assignmentPattern, property: null);
                     }
 
                     if (reference is not null)
@@ -499,10 +499,8 @@ internal sealed partial class DestructuringPatternAssignmentExpression : JintExp
                 if (identifier == null || p.Computed)
                 {
                     // Same per-node cache the object-literal and class-body key positions use: this
-                    // method is static and has no handler of its own to hang the key expression on. The
-                    // resumable lane depends on the handler's identity as well; see HandleResumableObjectPattern.
-                    var keyExpression = context.Engine.GetOrBuildPropertyKeyExpression(p.Key);
-                    var value = keyExpression.GetValue(context);
+                    // method is static and has no handler of its own to hang the key expression on.
+                    var value = (JsValue) context.Engine.EvaluatePropertyKeyExpression(context, p.Key);
                     sourceKey = TypeConverter.ToPropertyKey(value);
                 }
                 else
@@ -522,7 +520,7 @@ internal sealed partial class DestructuringPatternAssignmentExpression : JintExp
                     // exactly as it came in.
                     if (value.IsUndefined())
                     {
-                        value = EvaluateInitializer(context, assignmentPattern, p, Build(assignmentPattern.Right));
+                        value = EvaluateInitializer(context, assignmentPattern, p);
                     }
 
                     if (reference is not null)
@@ -621,7 +619,7 @@ internal sealed partial class DestructuringPatternAssignmentExpression : JintExp
 
     private static Reference GetReferenceFromMember(EvaluationContext context, MemberExpression memberExpression)
     {
-        var expression = new JintMemberExpression(memberExpression);
+        var expression = JintMemberExpression.Build(memberExpression);
         var reference = expression.Evaluate(context) as Reference;
         if (reference is null)
         {
@@ -637,7 +635,17 @@ internal sealed partial class DestructuringPatternAssignmentExpression : JintExp
     /// (https://tc39.es/ecma262/#sec-runtime-semantics-keyeddestructuringassignmentevaluation, and its iterator and
     /// binding twins).
     /// </summary>
-    private static JsValue EvaluateInitializer(EvaluationContext context, AssignmentPattern pattern, AssignmentProperty? property, JintExpression initializer)
+    private static JsValue EvaluateInitializer(EvaluationContext context, AssignmentPattern pattern, AssignmentProperty? property)
+    {
+        var initializer = Build(pattern.Right);
+        var functionName = InitializerFunctionName(pattern, property);
+        return functionName is null ? initializer.GetValue(context) : initializer.EvaluateNamed(context, functionName);
+    }
+
+    /// <summary>
+    /// The name that a NamedEvaluation of the pattern's initializer gives, or null when it is none.
+    /// </summary>
+    private static string? InitializerFunctionName(AssignmentPattern pattern, AssignmentProperty? property)
     {
         // A parenthesized target is no identifier reference, and shows only in the pattern starting before it. So does
         // the renamed property of a binding pattern (`{ a: b = 1 }`), which starts where the property does.
@@ -645,9 +653,9 @@ internal sealed partial class DestructuringPatternAssignmentExpression : JintExp
             && pattern.Right.IsAnonymousFunctionDefinition()
             && (pattern.Range.Start == target.Range.Start || pattern.Range.Start == property?.Range.Start))
         {
-            return initializer.EvaluateNamed(context, target.Name);
+            return target.Name;
         }
 
-        return initializer.GetValue(context);
+        return null;
     }
 }

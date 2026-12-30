@@ -2,7 +2,7 @@ using Jint.Native;
 using Jint.Native.AsyncFunction;
 using Jint.Native.Function;
 using Jint.Runtime.Interpreter.Expressions;
-using Environment = Jint.Runtime.Environments.Environment;
+using Jint.Runtime.Modules;
 
 namespace Jint.Runtime.Interpreter.Statements;
 
@@ -41,10 +41,14 @@ internal sealed class JintExportDefaultDeclaration : JintStatement<ExportDefault
         var env = context.Engine.ExecutionContext.LexicalEnvironment;
         var asyncFn = context.Engine.ExecutionContext.AsyncFunction;
 
-        // For function/class declarations, the binding is already initialized in SourceTextModuleRecord.InitializeEnvironment
-        // Skip if already bound AND we're not resuming from an async suspension
-        if (env.HasBinding("*default*") && (asyncFn is null || !asyncFn._isResuming))
+        if (_functionDeclaration is not null)
         {
+            // InitializeEnvironment has bound the function. One with a name is a statement of its own for the debugger.
+            if (_statement.Declaration is FunctionDeclaration { Id: not null })
+            {
+                _functionDeclaration.Execute(context);
+            }
+
             return Completion.Empty();
         }
 
@@ -59,16 +63,11 @@ internal sealed class JintExportDefaultDeclaration : JintStatement<ExportDefault
                 return Completion.Empty();
             }
 
-            var classBinding = _classDefinition._className;
-            if (classBinding != null)
+            if (_statement.Declaration is ClassDeclaration { Id: { } id })
             {
-                env.CreateMutableBinding(classBinding);
-                env.InitializeBinding(classBinding, value, DisposeHint.Normal);
+                env.InitializeBinding(id.Name, value, DisposeHint.Normal);
+                return Completion.Empty();
             }
-        }
-        else if (_functionDeclaration is not null)
-        {
-            value = _functionDeclaration.Execute(context).GetValueOrDefault();
         }
         else if (_assignmentExpression is not null)
         {
@@ -90,22 +89,8 @@ internal sealed class JintExportDefaultDeclaration : JintStatement<ExportDefault
             functionInstance.SetFunctionName("default");
         }
 
-        env.InitializeBinding("*default*", value, DisposeHint.Normal);
+        // https://tc39.es/ecma262/#sec-initializeboundname
+        env.InitializeBinding(SourceTextModuleRecord.DefaultBindingName, value, DisposeHint.Normal);
         return Completion.Empty();
-    }
-
-    /// <summary>
-    /// https://tc39.es/ecma262/#sec-initializeboundname
-    /// </summary>
-    private static void InitializeBoundName(string name, JsValue value, Environment? environment)
-    {
-        if (environment is not null)
-        {
-            environment.InitializeBinding(name, value, DisposeHint.Normal);
-        }
-        else
-        {
-            Throw.NotImplementedException();
-        }
     }
 }

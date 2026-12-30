@@ -157,12 +157,16 @@ public class GarbageCollectionTests
     [TestCase("function Make(o) { this.o = o; }")]
     [TestCase("class Make { constructor(o) { let held = o; this.o = held; } }")]
     [TestCase("class Make { constructor(...rest) { this.o = rest[0]; } }")]
-    public void AConstructorDoesNotRetainItsLastInstance(string constructor)
+    [TestCase("class Base { } class Make extends Base { constructor(o) { super(); this.o = o; } }")]
+    [TestCase("function Make(o) { this.o = arguments[0]; }")]
+    [TestCase("function Make(o) { return arguments[0]; }")]
+    [TestCase("function Make(o, a, b, c, d) { return arguments[0]; }", "o, 1, 2, 3, 4")]
+    public void AConstructorDoesNotRetainItsLastInstance(string constructor, string arguments = "o")
     {
         var engine = new Engine();
         engine.Execute(constructor);
 
-        var (argument, instance) = ConstructAndForget(engine);
+        var (argument, instance) = ConstructAndForget(engine, arguments);
 
         Collect();
 
@@ -172,20 +176,19 @@ public class GarbageCollectionTests
 
         // NoInlining so neither object can stay rooted in this frame across the collection.
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        static (WeakReference Argument, WeakReference Instance) ConstructAndForget(Engine engine)
+        static (WeakReference Argument, WeakReference Instance) ConstructAndForget(Engine engine, string arguments)
         {
             var observed = new List<WeakReference>();
             engine.SetValue("observe", new Action<JsValue>(value => observed.Add(new WeakReference(value))));
-            engine.Execute("""
+            engine.Execute($$"""
                 for (var i = 0; i < 3; i++) {
                     var o = { n: i };
-                    var instance = new Make(o);
+                    var instance = new Make({{arguments}});
                 }
                 observe(o);
                 observe(instance);
                 o = instance = undefined;
                 observe = undefined;
-                Math.max(1, 2);
                 """);
             return (observed[0], observed[1]);
         }
@@ -533,6 +536,58 @@ public class GarbageCollectionTests
         {
             var engine = new Engine();
             engine.Execute(prepared);
+            return new WeakReference(engine);
+        }
+    }
+
+    /// <summary>
+    /// A frame that is suspended in a computed key, or in a default or a target of a pattern, keeps the handler for its
+    /// resume. The handler reaches the engine, so nothing may keep it by the node of a script that engines share.
+    /// </summary>
+    [Test]
+    public void ASharedPreparedScriptWithASuspendedKeyDoesNotRetainEngines([Values] bool resumed)
+    {
+        var prepared = Engine.PrepareScript("""
+            var o = { p: 1 };
+            function f() { return 'k' + o.p; }
+            function* key() { return { [f() + o.p + (yield 1)]: 0 }; }
+            function* fallback() { let a; ({ a = f() + o.p + (yield 1) } = {}); return a; }
+            function* target() { [o[f() + o.p + (yield 1)]] = [0]; }
+            var suspended = [];
+            for (const g of [key, fallback, target]) {
+              // the first rounds warm the caches of the handlers
+              for (let i = 0; i < 3; i++) { const it = g(); it.next(); it.next('a'); }
+              const last = g();
+              last.next();
+              suspended.push(last);
+            }
+            """);
+
+        const int count = 20;
+        var references = new List<WeakReference>(count);
+        for (var i = 0; i < count; i++)
+        {
+            references.Add(EvaluateAndForget(prepared, resumed));
+        }
+
+        Collect();
+
+        var aliveCount = references.Count(static r => r.IsAlive);
+        aliveCount.Should().Be(0, $"{aliveCount} of {count} engines were not collected - the shared script still leads to their handlers.");
+
+        GC.KeepAlive(prepared);
+
+        // NoInlining so the engine reference cannot be stack-rooted in this frame across the collection.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static WeakReference EvaluateAndForget(Prepared<Script> prepared, bool resumed)
+        {
+            var engine = new Engine();
+            engine.Execute(prepared);
+            if (resumed)
+            {
+                engine.Execute("for (const it of suspended) it.next('b');");
+            }
+
             return new WeakReference(engine);
         }
     }
@@ -946,21 +1001,37 @@ public class GarbageCollectionTests
 
     /// <summary>
     /// A warmed read of an inherited or absent member remembers the layout of an object in shape mode and not the
-    /// object. An object that has a property dictionary is still remembered: it is the control.
+    /// object, also when it is the second layout of the site. An object that has a property dictionary is still
+    /// remembered: it is the control. The site lets go of it when it reads an object of a layout again.
     /// </summary>
-    [TestCase("o.method()", false)]
-    [TestCase("o.getter", false)]
-    [TestCase("o.absent", false)]
-    [TestCase("o.method()", true)]
-    [TestCase("o.getter", true)]
-    public void AWarmedInheritedReadKeepsOnlyAnObjectWithADictionaryAlive(string read, bool dictionary)
+    [TestCase("o.method()", false, false, false)]
+    [TestCase("o.getter", false, false, false)]
+    [TestCase("o.absent", false, false, false)]
+    [TestCase("o.method()", false, true, false)]
+    [TestCase("o.getter", false, true, false)]
+    [TestCase("o.absent", false, true, false)]
+    [TestCase("o.method()", true, false, false)]
+    [TestCase("o.getter", true, false, false)]
+    [TestCase("o.method()", true, true, false)]
+    [TestCase("o.getter", true, true, false)]
+    [TestCase("o.method()", true, false, true)]
+    [TestCase("o.getter", true, false, true)]
+    [TestCase("o.method()", true, true, true)]
+    [TestCase("o.getter", true, true, true)]
+    public void AWarmedInheritedReadKeepsOnlyAnObjectWithADictionaryAlive(string read, bool dictionary, bool layoutBefore, bool layoutAfter)
     {
         var engine = new Engine();
         engine.Execute($$"""
             class Leaf { constructor() { this.a = 1; } method() { return 1; } get getter() { return 1; } }
             for (var w = 0; w < 40; w++) new Leaf();
             function read(o) { return {{read}}; }
-            function run() { var o = new Leaf(); {{(dictionary ? "delete o.a;" : "")}} read(o); read(o); return o; }
+            function readAnotherLayout() { var p = new Leaf(); p.b = 1; read(p); read(p); }
+            function run() {
+                {{(layoutBefore ? "readAnotherLayout();" : "")}}
+                var o = new Leaf(); {{(dictionary ? "delete o.a;" : "")}} read(o); read(o);
+                {{(layoutAfter ? "readAnotherLayout();" : "")}}
+                return o;
+            }
             """);
 
         var reference = ReadAndForget(engine);
@@ -969,7 +1040,7 @@ public class GarbageCollectionTests
         GC.WaitForPendingFinalizers();
         GC.Collect(2, GCCollectionMode.Forced, blocking: true);
 
-        reference.IsAlive.Should().Be(dictionary);
+        reference.IsAlive.Should().Be(dictionary && !layoutAfter);
         GC.KeepAlive(engine);
 
         // NoInlining so nothing stays stack-rooted in this frame across the GC.Collect calls.
@@ -977,7 +1048,8 @@ public class GarbageCollectionTests
         static WeakReference ReadAndForget(Engine engine)
         {
             var reference = new WeakReference(engine.Evaluate("run()"));
-            engine.Evaluate("(function (a, b, c) { return a; })(1, 2, 3)"); // takes the places a finished call leaves behind
+            // takes the places that a finished call and a finished delete leave behind
+            engine.Evaluate("(function (a, b, c) { delete a.x; return a; })({ x: 1 }, 2, 3)");
             return reference;
         }
     }

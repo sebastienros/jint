@@ -39,6 +39,8 @@ public class AsyncAwaitBenchmark
     private IsolatedScript _plainCpuLoop;
     private IsolatedScript _asyncCpuLoop;
     private IsolatedScript _returnPromiseFromAsync;
+    private IsolatedScript _awaitInTry;
+    private IsolatedScript _awaitInBlock;
 
     /// <summary>The locals of the numeric loop. The loop runs <c>i</c> from 0 to 20,000.</summary>
     internal const string CpuLoopLocals = """
@@ -188,6 +190,40 @@ public class AsyncAwaitBenchmark
             }
             run();
             """);
+
+        // 1,000 calls that each suspend once inside a nested statement list, so the call keeps two positions
+        _awaitInTry = WarmAsync("""
+            (function () {
+                async function f(n) {
+                    const q = 1;
+                    try {
+                        const x = await n;
+                        return x + q;
+                    } catch (e) {
+                        return 0;
+                    }
+                }
+                var last;
+                for (var i = 0; i < 1000; i++) { last = f(i); }
+                return last.then(function (r) { if (r !== 1000) { throw new Error('wrong result: ' + r); } return r; });
+            })();
+            """);
+
+        _awaitInBlock = WarmAsync("""
+            (function () {
+                async function f(n) {
+                    let s = 1;
+                    if (n >= 0) {
+                        const x = await n;
+                        s += x;
+                    }
+                    return s;
+                }
+                var last;
+                for (var i = 0; i < 1000; i++) { last = f(i); }
+                return last.then(function (r) { if (r !== 1000) { throw new Error('wrong result: ' + r); } return r; });
+            })();
+            """);
     }
 
     [Benchmark(Baseline = true)]
@@ -219,4 +255,10 @@ public class AsyncAwaitBenchmark
 
     [Benchmark]
     public JsValue ReturnPromiseFromAsync() => _returnPromiseFromAsync.Run();
+
+    [Benchmark]
+    public JsValue AwaitInTry() => _awaitInTry.Run();
+
+    [Benchmark]
+    public JsValue AwaitInBlock() => _awaitInBlock.Run();
 }

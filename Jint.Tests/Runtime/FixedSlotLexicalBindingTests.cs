@@ -102,16 +102,18 @@ public class FixedSlotLexicalBindingTests
     }
 
     [Test]
-    public void AnInnerFunctionDeclarationStillFallsBackToTheGeneralArm()
+    public void AnInnerFunctionDeclarationHasASlotAndTakesTheGeneralArm()
     {
         var engine = new Engine();
         engine.Execute("function withInner(a) { function inner() { return a; } return inner(); }");
 
         var state = StateOf(engine, "withInner");
 
-        // Function/class declarations are not slot-storable; the fallback is unchanged.
-        state.UseFixedSlots.Should().BeFalse();
+        // The fast arm copies a template, and a function object is new in every call.
+        state.UseFixedSlots.Should().BeTrue();
         state.CanUseFastFDI.Should().BeFalse();
+
+        engine.Evaluate("withInner(42)").AsNumber().Should().Be(42);
     }
 
     [Test]

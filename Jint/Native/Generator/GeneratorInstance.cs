@@ -41,13 +41,6 @@ internal sealed class GeneratorInstance : ObjectInstance, ISuspendable
     internal object? _lastYieldNode;
 
     /// <summary>
-    /// Maps yield expression nodes to their return values from previous resumes.
-    /// When re-executing code with yields (e.g., in loops), yields that have already been
-    /// resumed return their stored value instead of yielding again.
-    /// </summary>
-    internal Dictionary<object, JsValue>? _yieldNodeValues;
-
-    /// <summary>
     /// The iterator we're delegating to during yield* evaluation.
     /// When this is non-null, we're in the middle of yield* delegation.
     /// </summary>

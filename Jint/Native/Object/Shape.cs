@@ -36,12 +36,40 @@ internal sealed class Shape
     // At or above it, a lazily-built key->slot index is used instead.
     private const int LinearScanLimit = 16;
 
-    // Megamorphic guards for incremental shape growth (constructor this.x= via TryShapeAdd). An object
-    // that grows past MaxShapeProperties, or a shape that sprouts more than MaxFanout distinct child
-    // transitions (the object-used-as-a-hashmap pattern), deopts to the dictionary representation so the
-    // shared per-prototype transition tree cannot grow without bound. Ordinary constructors never hit these.
+    // Megamorphic guards for incremental shape growth (TryAdd). An object that grows past MaxShapeProperties, or a
+    // shape that sprouts more than MaxFanout distinct child transitions in this way (the object-used-as-a-hashmap
+    // pattern), deopts to the dictionary representation so the shared per-prototype transition tree cannot grow
+    // without bound. Ordinary constructors never hit these. The fan-out guard refuses only a NEW transition. One
+    // that exists adds no shape in that step, but the names that follow it may: MaxTreeSize bounds those.
     internal const int MaxShapeProperties = 64;
     internal const int MaxFanout = 64;
+
+    // How large a tree may be when TryAdd still creates a shape in it. The two guards above bound one object and one
+    // shape, but every shape has room for MaxFanout children of its own, so varying names would grow the tree for as
+    // long as its prototype lives, which for Object.prototype is the engine. The number is the one of
+    // Engine.HostShapeTransitionBudget, so that a host may spend its budget in one tree. A tree of that size takes
+    // about 9 MB (550 to 590 bytes per shape, measured with objects of 20 names). The limit is per tree and not per
+    // engine, so that one busy tree does not take the shapes of every class.
+    //
+    // Every new shape counts for MaxTreeSize, whoever adds it. What refuses a new shape:
+    // - one property at a time (constructors, spread and rest, Object.assign, Object.fromEntries, JSON.parse,
+    //   JsObject.CreateFromEntries) goes through TryAdd: MaxTreeSize, MaxShapeProperties, and MaxFanout, which counts
+    //   only the children that came this way. The last two of the list may stop earlier, at a budget of their own:
+    //   JsonParser.ShapeTransitionBudget per call, Engine.HostShapeTransitionBudget.
+    // - a whole layout at once goes through AddRange, which refuses nothing. The program text bounds a literal of
+    //   plain data, Engine.FunctionLiteralShapeBudget one with functions, and Engine.HostShapeTransitionBudget a
+    //   JsObjectLayout.
+    internal const int MaxTreeSize = 16 * 1024;
+
+    // The root of this tree, itself for the root. A reference, because a literal may have thousands of names and
+    // walking the parents for each of them would be quadratic.
+    private readonly Shape _root;
+
+    // Only maintained on the root: the number of shapes below it.
+    private int _treeSize;
+
+    // The children of this shape that TryAdd has created.
+    private int _grownChildren;
 
     /// <summary>Parent shape (one fewer property), or null for the empty root shape.</summary>
     internal readonly Shape? Parent;
@@ -52,8 +80,8 @@ internal sealed class Shape
     /// <summary>Number of own string properties (= slot count). The added property lives at slot <c>SlotCount - 1</c>.</summary>
     internal readonly int SlotCount;
 
-    /// <summary>Number of distinct add-property transitions out of this shape (fan-out).</summary>
-    internal int TransitionCount => _transitions?.Count ?? 0;
+    /// <summary>Number of shapes in the tree of this one, without its root.</summary>
+    internal int TreeSize => _root._treeSize;
 
     // Add-property transitions: key -> child shape. Lazily allocated; this is what interns layouts.
     private Dictionary<Key, Shape>? _transitions;
@@ -94,6 +122,7 @@ internal sealed class Shape
     internal Shape()
     {
         Parent = null;
+        _root = this;
         AddedKey = default;
         SlotCount = 0;
     }
@@ -101,6 +130,7 @@ internal sealed class Shape
     private Shape(Shape parent, in Key addedKey)
     {
         Parent = parent;
+        _root = parent._root;
         AddedKey = addedKey;
         SlotCount = parent.SlotCount + 1;
     }
@@ -124,6 +154,7 @@ internal sealed class Shape
         {
             child = new Shape(this, in key);
             transitions[key] = child;
+            _root._treeSize++;
             created = true;
         }
         else
@@ -132,6 +163,80 @@ internal sealed class Shape
         }
 
         return child;
+    }
+
+    /// <summary>
+    /// The interned shape that adds all of <paramref name="keys"/> in their order. It counts for
+    /// <see cref="MaxTreeSize"/> but is never refused. <paramref name="created"/> is the number of transitions that
+    /// did not exist before.
+    /// </summary>
+    internal Shape AddRange(Key[] keys, out int created)
+    {
+        created = 0;
+        var shape = this;
+        for (var i = 0; i < keys.Length; i++)
+        {
+            shape = shape.Add(in keys[i], out var isNew);
+            if (isNew)
+            {
+                created++;
+            }
+        }
+
+        return shape;
+    }
+
+    /// <summary>
+    /// The shape that <see cref="AddRange"/> would answer, or <c>null</c> when it would have to create one.
+    /// </summary>
+    internal Shape? FindRange(Key[] keys)
+    {
+        var shape = this;
+        for (var i = 0; i < keys.Length; i++)
+        {
+            if (!shape.TryGetChild(in keys[i], out var child))
+            {
+                return null;
+            }
+
+            shape = child;
+        }
+
+        return shape;
+    }
+
+    /// <summary>
+    /// <see cref="Add(in Key, out bool)"/> for an object that grows one property at a time: <c>null</c> when the
+    /// child would hold more than <see cref="MaxShapeProperties"/> properties, or when it does not exist yet and
+    /// this shape has grown <see cref="MaxFanout"/> children or its tree has <see cref="MaxTreeSize"/> shapes already.
+    /// A layout that exists stays reachable, however large the tree is.
+    /// </summary>
+    internal Shape? TryAdd(in Key key, out bool created)
+    {
+        created = false;
+        if (SlotCount >= MaxShapeProperties)
+        {
+            return null;
+        }
+
+        if (TryGetChild(in key, out var child))
+        {
+            return child;
+        }
+
+        if (_grownChildren >= MaxFanout || TreeSize >= MaxTreeSize)
+        {
+            return null;
+        }
+
+        _grownChildren++;
+        return Add(in key, out created);
+    }
+
+    private bool TryGetChild(in Key key, [NotNullWhen(true)] out Shape? child)
+    {
+        child = null;
+        return _transitions is not null && _transitions.TryGetValue(key, out child);
     }
 
     /// <summary>

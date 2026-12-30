@@ -133,9 +133,11 @@ public partial class ObjectInstance
     /// <summary>
     /// https://tc39.es/ecma262/#sec-privateget
     /// </summary>
-    internal JsValue PrivateGet(PrivateName property)
+    internal JsValue PrivateGet(PrivateName property) => PrivateGet(property, PrivateElementFind(property));
+
+    /// <summary>PrivateGet after its first step, with the element that PrivateElementFind found.</summary>
+    internal JsValue PrivateGet(PrivateName property, PrivateElement? entry)
     {
-        var entry = PrivateElementFind(property);
         if (entry is null)
         {
             Throw.TypeError(_engine.Realm, $"Cannot read private member #{property} from an object whose class did not declare it");
@@ -159,9 +161,11 @@ public partial class ObjectInstance
     /// <summary>
     /// https://tc39.es/ecma262/#sec-privateset
     /// </summary>
-    internal void PrivateSet(PrivateName property, JsValue value)
+    internal void PrivateSet(PrivateName property, JsValue value) => PrivateSet(property, PrivateElementFind(property), value);
+
+    /// <summary>PrivateSet after its first step, with the element that PrivateElementFind found.</summary>
+    internal void PrivateSet(PrivateName property, PrivateElement? entry, JsValue value)
     {
-        var entry = PrivateElementFind(property);
         if (entry is null)
         {
             Throw.TypeError(_engine.Realm, "Not found");
@@ -193,7 +197,35 @@ public partial class ObjectInstance
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal PrivateElement? PrivateElementFind(PrivateName property)
     {
-        var elements = this is JsObject plain ? plain._privateElements : _symbols?.PrivateElements;
+        var index = -1;
+        return ScanPrivateElements(PrivateElements, property, ref index);
+    }
+
+    /// <summary>
+    /// PrivateElementFind for a site that remembers in <paramref name="index"/> where it found the element last. The
+    /// instances of a class get their elements in the same order, so it is mostly there again.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal PrivateElement? PrivateElementFind(PrivateName property, ref int index)
+    {
+        var elements = PrivateElements;
+        if (elements is not null
+            && (uint) index < (uint) elements.Length
+            && elements[index] is { } remembered
+            && ReferenceEquals(remembered.Key, property))
+        {
+            return remembered;
+        }
+
+        return ScanPrivateElements(elements, property, ref index);
+    }
+
+    /// <summary>[[PrivateElements]]: a packed list that ends at its first empty element.</summary>
+    private PrivateElement[]? PrivateElements
+        => this is JsObject plain ? plain._privateElements : _symbols?.PrivateElements;
+
+    private static PrivateElement? ScanPrivateElements(PrivateElement[]? elements, PrivateName property, ref int index)
+    {
         if (elements is not null)
         {
             for (var i = 0; i < elements.Length; i++)
@@ -206,6 +238,7 @@ public partial class ObjectInstance
 
                 if (ReferenceEquals(element.Key, property))
                 {
+                    index = i;
                     return element;
                 }
             }
@@ -254,6 +287,17 @@ internal sealed class ClassFieldDefinition
 {
     public required JsValue Name { get; set; }
     public Function.Function? Initializer { get; set; }
+
+    /// <summary>
+    /// The initializer when it is a literal that <see cref="ObjectInstance.DefineField"/> stores without a call, and
+    /// <see cref="Initializer"/> is null then.
+    /// </summary>
+    public Acornima.Ast.Literal? Literal { get; init; }
+
+    /// <summary>
+    /// The value of <see cref="Literal"/>.
+    /// </summary>
+    public JsValue? LiteralValue { get; init; }
 
     /// <summary>
     /// The name <see cref="ObjectInstance.DefineField"/> gives the function its initializer answers, or <c>null</c> when it

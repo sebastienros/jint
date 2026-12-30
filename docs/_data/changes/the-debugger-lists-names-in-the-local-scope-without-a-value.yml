@@ -1,0 +1,7 @@
+page: errors
+kind: change
+title: "The debugger's Local scope lists more names without a value"
+v4: "The Local scope left out the `let`, `const` and class names of a function with functions, classes or 25+ names."
+v5: "It lists them, up to 64 names in the function, without a value. The Block scope has the values."
+todo: "Skip a name whose `GetBindingValue` returns null. Read and set such a variable in the Block scope."
+refs: [5292]

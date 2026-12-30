@@ -1,5 +1,6 @@
 #nullable enable
 
+using System.Text.RegularExpressions;
 using Jint.Native;
 
 namespace Jint.Tests.Runtime;
@@ -196,7 +197,7 @@ public class RegExpEngineRegressionTests
     public void SplitWithoutGroupsStillTimesOut()
     {
         var engine = new Engine(o => o.Constraints.RegexTimeout = TimeSpan.FromMilliseconds(50));
-        var act = () => engine.Evaluate("('a'.repeat(30) + '!b,').repeat(20).split(/^(?:a|a)*b/)");
+        var act = () => engine.Evaluate("('a'.repeat(30) + '!b,').repeat(20).split(/^(?:(?=a)a|a)*b/)");
         act.Should().Throw<System.Text.RegularExpressions.RegexMatchTimeoutException>();
     }
 
@@ -529,4 +530,134 @@ public class RegExpEngineRegressionTests
     [TestCase("[а-я]+[]", ",i,u,v,iu", "пп", """exec null test false sticky  replace пп search -1 split ["пп"]""")]
     public void AnEmptyClassMatchesNothing(string pattern, string flags, string input, string expected)
         => EverySearchShouldFind(pattern, flags, input, expected);
+
+    // A search for a literal behind one more character looks for the literal first and then at the character before it.
+    // Where most hits have the wrong character there, it goes on to the next place that has a right one. The last rows
+    // have a start that this cannot test, or a second alternative.
+    [TestCase("[;}]  (?=c)", ",i", "a;  b  }  c;  c;c", """exec 7["}  "] test true sticky 7+3,11+3 replace a;  b  <}  >c<;  >c;c search 7 split ["a;  b  ","c","c;c"]""")]
+    [TestCase("([;}])(  )(?=c)", ",i", "  ;  c  }  c", """exec 2[";  ",";","  "] test true sticky 2+3,8+3 replace   <;  >c  <}  >c search 2 split ["  ",";","  ","c  ","}","  ","c"]""")]
+    [TestCase("[ab]xy(?=c)", ",i", "xyxyaxyxybxyc", """exec 9["bxy"] test true sticky 9+3 replace xyxyaxyxy<bxy>c search 9 split ["xyxyaxyxy","c"]""")]
+    [TestCase("[ab]xy(?=c)", ",i", "xyxyxyxy", """exec null test false sticky  replace xyxyxyxy search -1 split ["xyxyxyxy"]""")]
+    [TestCase("""\w{2}tion(?!s)""", ",i", "-tion otion option options action", """exec 12["option"] test true sticky 12+6,27+6 replace -tion otion <option> options <action> search 12 split ["-tion otion "," options ",""]""")]
+    [TestCase(".--(?=x)", ",i", "--x\n--xa--x", "exec 7[\"a--\"] test true sticky 7+3 replace --x\n--x<a-->x search 7 split [\"--x\\n--x\",\"x\"]")]
+    [TestCase("[^-]--(?=x)", ",i", "---xa--x--x", """exec 4["a--"] test true sticky 4+3,7+3 replace ---x<a--><x-->x search 4 split ["---x","","x"]""")]
+    [TestCase("[Ѐ-࿿]--(?=x)", ",i", "a--xж--xж--y", """exec 4["ж--"] test true sticky 4+3 replace a--x<ж-->xж--y search 4 split ["a--x","xж--y"]""")]
+    [TestCase("(?!b)[ab]--(?=x)", ",i", "b--xa--x", """exec 4["a--"] test true sticky 4+3 replace b--x<a-->x search 4 split ["b--x","x"]""")]
+    [TestCase("""\b[ab]--(?=x)""", ",i", "ba--x a--x", """exec 6["a--"] test true sticky 6+3 replace ba--x <a-->x search 6 split ["ba--x ","x"]""")]
+    [TestCase("k--(?=x)", "i", "x--k--yK--X--xk--x", """exec 7["K--"] test true sticky 7+3,14+3 replace x--k--y<K-->X--x<k-->x search 7 split ["x--k--y","X--x","x"]""")]
+    [TestCase("(k)--(?=x)", "i", "--x--x--x", """exec null test false sticky  replace --x--x--x search -1 split ["--x--x--x"]""")]
+    [TestCase("ж--(?=x)", "i", "ж--yЖ--x", """exec 4["Ж--"] test true sticky 4+3 replace ж--y<Ж-->x search 4 split ["ж--y","x"]""")]
+    [TestCase("(?:k)[;]--(?=x)", "i", "k;--K;--x", """exec 4["K;--"] test true sticky 4+4 replace k;--<K;-->x search 4 split ["k;--","x"]""")]
+    [TestCase("[ab]xy(?=c)|q", ",i", "xyaxyc", """exec 2["axy"] test true sticky 2+3 replace xy<axy>c search 2 split ["xy","c"]""")]
+    [TestCase("""[;\}]  (?=c)""", "u,v,iu,iv", "a;  b  }  c", """exec 7["}  "] test true sticky 7+3 replace a;  b  <}  >c search 7 split ["a;  b  ","c"]""")]
+    public void ASearchTestsTheCharacterBeforeALiteral(string pattern, string flags, string input, string expected)
+        => EverySearchShouldFind(pattern, flags, input, expected);
+
+    // A run of 32 characters gets a faster reader, and gives characters back by the units that can follow it. Under iu and
+    // iv that has to know every character that folds to a member, also when it is one of a surrogate pair or outside the
+    // script of the class. The subject is a digit, forty times the unit, and the tail; the answers are Node 26's, as the
+    // index of a match and the lengths of its groups. A lone surrogate is escaped: an attribute cannot hold one.
+    [TestCase("[а-я]+ё!", "i,iu,iv", "п", "ё!", "exec 1:42 all 1:42 sticky 1:42 2:41 5:38 38:5 null")]
+    [TestCase("[а-я]+ё!", "i,iu,iv", "П", "xё!", "exec null all  sticky null null null null null")]
+    [TestCase("([а-яё]+)Ё!", "i,iu,iv", "ё", "!", "exec 1:41,39 all 1:41,39 sticky 1:41,39 2:40,38 5:37,35 38:4,2 null")]
+    [TestCase(",?я+ё?!", "i,iu,iv", "Яя", "Ё!", "exec 1:82 all 1:82 sticky 1:82 2:81 5:78 38:45 41:42")]
+    [TestCase("[а-я]+(?=ё)", "i,iu,iv", "п", "Ёx", "exec 1:40 all 1:40 sticky 1:40 2:39 5:36 38:3 null")]
+    [TestCase("(я+)(я{3})$", "i,iu,iv", "яЯ", "", "exec 1:80,77,3 all 1:80,77,3 sticky 1:80,77,3 2:79,76,3 5:76,73,3 38:43,40,3 41:40,37,3")]
+    [TestCase("я{2,35}я!", "i,iu,iv", "я", "!", "exec 5:37 all 5:37 sticky null null 5:37 38:4 null")]
+    [TestCase("я{40}", "i,iu,iv", "я", "яя", "exec 1:40 all 1:40 sticky 1:40 2:40 null null null")]
+    [TestCase("(?:[а-я]+[!?])+x", "i,iu,iv", "п", "!П?x", "exec 1:44 all 1:44 sticky 1:44 2:43 5:40 38:7 null")]
+    [TestCase("[а-я]+[]|ё", "i,iu,iv", "п", "ё", "exec 41:1 all 41:1 sticky null null null null 41:1")]
+    [TestCase("я+ё", ",u,v", "я", "яё", "exec 1:42 all 1:42 sticky 1:42 2:41 5:38 38:5 41:2")]
+    [TestCase("([а-я]+)(ё|я!)", ",u,v", "я", "!", "exec 1:41,39,2 all 1:41,39,2 sticky 1:41,39,2 2:40,38,2 5:37,35,2 38:4,2,2 null")]
+    [TestCase("[α-ω]+Σ1", "i,iu,iv", "σ", "ς1", "exec 1:42 all 1:42 sticky 1:42 2:41 5:38 38:5 null")]
+    [TestCase("σ+x", "i,iu,iv", "Σσς", "x", "exec 1:121 all 1:121 sticky 1:121 2:120 5:117 38:84 41:81")]
+    [TestCase("(ς+)Σ$", "i,iu,iv", "σς", "", "exec 1:80,79 all 1:80,79 sticky 1:80,79 2:79,78 5:76,75 38:43,42 41:40,39")]
+    [TestCase("k+!", "iu,iv", "kK\u212A", "!", "exec 1:121 all 1:121 sticky 1:121 2:120 5:117 38:84 41:81")]
+    [TestCase("k+!", "i", "kK\u212A", "k!", "exec 121:2 all 121:2 sticky null null null null null")]
+    [TestCase("[a-z]+k!", "iu,iv", "p", "\u212A!", "exec 1:42 all 1:42 sticky 1:42 2:41 5:38 38:5 null")]
+    [TestCase("[a-z]+k!", "i", "p", "\u212A!", "exec null all  sticky null null null null null")]
+    [TestCase("[a-z]+!", "iu,iv", "k\u212Aſ", "!", "exec 1:121 all 1:121 sticky 1:121 2:120 5:117 38:84 41:81")]
+    [TestCase("s+t", "iu,iv", "sSſ", "t", "exec 1:121 all 1:121 sticky 1:121 2:120 5:117 38:84 41:81")]
+    [TestCase("s+t", "i", "sSſ", "st", "exec 121:2 all 121:2 sticky null null null null null")]
+    [TestCase("[a-r]+s!", "iu,iv", "p", "ſ!", "exec 1:42 all 1:42 sticky 1:42 2:41 5:38 38:5 null")]
+    [TestCase("""[\u017f]+t""", "iu,iv", "s", "t", "exec 1:41 all 1:41 sticky 1:41 2:40 5:37 38:4 null")]
+    [TestCase("ß+!", "iu,iv", "ßẞ", "!", "exec 1:81 all 1:81 sticky 1:81 2:80 5:77 38:44 41:41")]
+    [TestCase("ß+!", "i", "ßẞ", "ß!", "exec 81:2 all 81:2 sticky null null null null null")]
+    [TestCase("[а-я]+ẞ!", "iu,iv", "п", "ß!", "exec 1:42 all 1:42 sticky 1:42 2:41 5:38 38:5 null")]
+    [TestCase("i+!", "i,iu,iv", "iİ", "iı!", "exec null all  sticky null null null null null")]
+    [TestCase("[^i]+!", "i,iu,iv", "İı", "I!", "exec null all  sticky null null null null null")]
+    [TestCase("[а-я]+ı!", "i,iu,iv", "п", "i!", "exec null all  sticky null null null null null")]
+    [TestCase("""\u{42f}+\u{1f600}""", "iu,iv", "я", "x😀", "exec null all  sticky null null null null null")]
+    [TestCase("""\u{42f}+\u{1f600}""", "iu,iv", "я", "😀", "exec 1:42 all 1:42 sticky 1:42 2:41 5:38 38:5 null")]
+    [TestCase("[𐐀-𐐧]+!", "iu,iv", "𐐨𐐀", "!", "exec 1:161 all 1:161 sticky 1:161 1:161 5:157 37:125 41:121")]
+    [TestCase("([𐐀-𐐧]+)𐐨!", "iu,iv", "𐐀", "!", "exec 1:81,78 all 1:81,78 sticky 1:81,78 1:81,78 5:77,74 37:45,42 41:41,38")]
+    [TestCase("𐐀+𐐨", "iu,iv", "𐐨", "x", "exec 1:80 all 1:80 sticky 1:80 1:80 5:76 37:44 41:40")]
+    [TestCase("[^x]+😀!", "iu,iv", "a😀", "!", "exec 0:122 all 0:122 sticky 1:121 2:120 5:117 38:84 41:81")]
+    [TestCase("""[^\d\u{1f601}]{2,}ÿ""", "iu,iv", "яa", "Ÿ", "exec 1:81 all 1:81 sticky 1:81 2:80 5:77 38:44 41:41")]
+    [TestCase("""([^x]+)\ude00""", "u,v,iu,iv", "я", "😀", "exec null all  sticky null null null null null")]
+    [TestCase("""([^x]+)\ud83d$""", "u,v,iu,iv", "я", """\ud83d""", "exec 0:42,41 all 0:42,41 sticky 1:41,40 2:40,39 5:37,36 38:4,3 null")]
+    [TestCase("""([^x]+)\ude00""", "i", "я", "😀", "exec 0:43,42 all 0:43,42 sticky 1:42,41 2:41,40 5:38,37 38:5,4 41:2,1")]
+    [TestCase("""[^\ud83d]+😀""", "iu,iv", "я", """\ud83d😀""", "exec null all  sticky null null null null null")]
+    [TestCase("""[^\w\ud800\udc00]*ς\ud800\udc00""", "i", "ж", "Σ𐀀", "exec 1:43 all 1:43 sticky 1:43 2:42 5:39 38:6 41:3")]
+    [TestCase("""(\p{L}+)\u{2028}""", "u,v,iu,iv", "二", "\u2028", "exec 1:41,40 all 1:41,40 sticky 1:41,40 2:40,39 5:37,36 38:4,3 null")]
+    [TestCase("""(\p{L}+)\u{2028}""", "u,v,iu,iv", "二", "1\u2028", "exec null all  sticky null null null null null")]
+    [TestCase("""\P{Lu}+Я""", "iu,iv", "1", "я", "exec 0:42 all 0:42 sticky 1:41 2:40 5:37 38:4 null")]
+    [TestCase("""[\W]+k""", "iu,iv", "-", "\u212A", "exec 1:41 all 1:41 sticky 1:41 2:40 5:37 38:4 null")]
+    public void ALongRunMatchesWhatAShortOneDoes(string pattern, string flags, string unit, string tail, string expected)
+    {
+        var engine = new Engine();
+        engine.Execute("""
+            function describe(pattern, flags, input) {
+                var show = m => m === null ? 'null' : m.index + ':' + Array.from(m, x => x === undefined ? '-' : x.length).join();
+                var sticky = new RegExp(pattern, flags + 'y');
+                return 'exec ' + show(new RegExp(pattern, flags).exec(input)) +
+                    ' all ' + Array.from(input.matchAll(new RegExp(pattern, flags + 'g'))).map(show).join(' ') +
+                    ' sticky ' + [1, 2, 5, 38, 41].map(i => { sticky.lastIndex = i; return show(sticky.exec(input)); }).join(' ');
+            }
+            """);
+        var input = "1" + string.Concat(Enumerable.Repeat(unit, 40)) + Regex.Unescape(tail);
+        foreach (var each in flags.Split(','))
+        {
+            engine.Invoke("describe", pattern, each, input).AsString().Should().Be(expected, "of the flags '{0}'", each);
+        }
+    }
+
+    // One pattern keeps the bitmaps of at most sixteen classes, so the last two of these are read without one.
+    [Test]
+    public void APatternWithManyLongRunsReadsEveryClass()
+    {
+        Evaluate("""
+            var letters = Array.from({ length: 18 }, (_, i) => String.fromCharCode(0x430 + i));
+            var pattern = new RegExp(letters.map(x => '[' + x + 'ё]+').join('-') + '!', 'iu');
+            var input = letters.map(x => x.toUpperCase().repeat(40)).join('-');
+            [pattern.test(input + '!'), pattern.test(input + '?'), pattern.exec('я' + input + '!').index].join()
+            """).AsString().Should().Be("true,false,1");
+    }
+
+    // A repeat inside a repeat can divide the same text in very many ways. exec asks the automaton whether there is a match
+    // before the backtracking engine looks for the groups.
+    [TestCase("^(?:([a-z]+) ?)+$", ",i", "ab cd ef!", """exec null test false sticky  replace ab cd ef! search -1 split ["ab cd ef!"]""")]
+    [TestCase("^(?:([a-z]+) ?)+$", ",i", "ab cd ef", """exec 0["ab cd ef","ef"] test true sticky 0+8 replace <ab cd ef> search 0 split ["","ef",""]""")]
+    [TestCase("^((?:a|ab)+)(c|bcd)", ",i", "aabbcd", """exec 0["aabbcd","aab","bcd"] test true sticky 0+6 replace <aabbcd> search 0 split ["","aab","bcd",""]""")]
+    [TestCase("^((?:a|ab)+)c", ",i", "aababd", """exec null test false sticky  replace aababd search -1 split ["aababd"]""")]
+    [TestCase("^(?:(a+)|(a)b)+$", ",i", "aaabaab", """exec 0["aaabaab",null,"a"] test true sticky 0+7 replace <aaabaab> search 0 split ["",null,"a",""]""")]
+    [TestCase("(?:(a+)b?)+c", ",i", "aabaac aab", """exec 0["aabaac","aa"] test true sticky 0+6,1+5,3+3,4+2 replace <aabaac> aab search 0 split ["","aa"," aab"]""")]
+    [TestCase("""^(?:(\w+)\s*,?)+$""", ",i", "one, two,three", """exec null test false sticky  replace one, two,three search -1 split ["one, two,three"]""")]
+    [TestCase("""^(?:(\w+)\s*,?)+$""", ",i", "one, two;three", """exec null test false sticky  replace one, two;three search -1 split ["one, two;three"]""")]
+    [TestCase("^(?:(.)|(..))+;", ",i", "abc\u2028d;", "exec null test false sticky  replace abc\u2028d; search -1 split [\"abc\u2028d;\"]")]
+    [TestCase("^(?:([^;]*);?)*x$", ",i", "жё;я;x", """exec 0["жё;я;x","я"] test true sticky 0+6 replace <жё;я;x> search 0 split ["","я",""]""")]
+    [TestCase("^(?:(a*)b?)+$", ",i", "", """exec 0["",""] test true sticky 0+0 replace <> search 0 split []""")]
+    [TestCase("^(?:([a-z]+) ?)+$", "m,im", "ab!\ncd ef", "exec 4[\"cd ef\",\"ef\"] test true sticky 4+5 replace ab!\n<cd ef> search 4 split [\"ab!\\n\",\"ef\",\"\"]")]
+    public void GroupsOfANestedRepeatAreThoseOfTheFirstMatch(string pattern, string flags, string input, string expected)
+        => EverySearchShouldFind(pattern, flags, input, expected);
+
+    [TestCase("^(?:([a-z]+) ?)+$")]
+    [TestCase("^(?:([a-z]+)[ ,]*)*$")]
+    [TestCase("^((?:a|aa)+)$")]
+    public void ExecOfANestedRepeatFailsWithoutTryingEveryDivision(string pattern)
+    {
+        var engine = CreateEngineForExhaustion();
+        engine.SetValue("pattern", pattern);
+        engine.Evaluate("new RegExp(pattern).exec('a'.repeat(200) + '!')").IsNull().Should().BeTrue();
+    }
 }

@@ -33,10 +33,15 @@ internal sealed class JintMemberExpression : JintExpression
     private readonly JintExpression? _propertyExpression;
     private readonly JsValue? _determinedProperty;
     private readonly bool _objectExpressionCanShortCircuit;
+    private readonly bool _namedReadEligible;
     private readonly bool _computedReadEligible;
     // Not readonly: a call or a tagged template whose callee this is clears it at build time (see
     // HandsOnBaseAsReceiver).
     private bool _objectReadKeepsRawEnvironmentWalk;
+
+    // Whether the last base a computed read met was a typed array. Only then does EvaluateNumberOrValue read the
+    // element itself; every other site keeps the lanes of GetValue.
+    private bool _readsTypedArray;
     private ObjectInstance? _cachedReadObject;
     private PropertyDescriptor? _cachedReadDescriptor;
     private uint _cachedReadVersion;
@@ -85,21 +90,15 @@ internal sealed class JintMemberExpression : JintExpression
     // - the receiver itself together with its _propertiesVersion, for every other receiver, and for one in shape mode
     //   whose chain has an object that is not known to keep all of its own properties in the engine
     //   (KeepsOwnPropertiesInEngine).
-    // A key is only ever set together with a holder.
-    private object? _cachedProtoKey;
-    private uint _cachedProtoReceiverVersion;
-    private ObjectInstance? _cachedProtoHolder;
-    private uint _cachedProtoHolderVersion;
+    //
+    // A site that reads objects of two layouts in turn has an entry for each (RecordInherited says which goes where).
+    private InheritedEntry _inherited;
 
-    // Null in an entry for a name that no object of the chain has, which only a shape can be the key of. The holder is
-    // then the last object of the chain.
-    private PropertyDescriptor? _cachedProtoDescriptor;
+    // Null until a site with an entry of a shape records another one, so a site with one layout has only this field.
+    private SecondInheritedEntry? _secondInherited;
 
-    // The links STRICTLY BETWEEN the receiver and the holder, nearest-first, each paired with the
-    // _propertiesVersion it carried when the entry was created. Null until the site records an entry whose holder is
-    // not the receiver's direct prototype, so the validity check of the common entry is a single null test. After that
-    // the array stays and is written again; the first element without a link ends the recorded chain.
-    private PrototypeChainLink[]? _cachedProtoChain;
+    /// <summary>Whether the first entry is that of one object. Tests ask it.</summary>
+    internal bool HasInheritedEntryOf(ObjectInstance receiver) => ReferenceEquals(receiver, _inherited.Key);
 
     // String-receiver method cache for member calls (str.slice(...)): a primitive string receiver has no
     // own properties beyond `length` and index-coercible names, and those are excluded at build time
@@ -144,7 +143,13 @@ internal sealed class JintMemberExpression : JintExpression
     // outermost link and its short circuit is the chain's value, i.e. a real undefined.
     private bool _propagatesShortCircuit;
 
-    public JintMemberExpression(MemberExpression expression) : base(expression)
+    /// <summary>The handler of a member access: this one, or the one of a private name.</summary>
+    internal static JintExpression Build(MemberExpression expression)
+        => JintPrivateMemberExpression.IsPrivateMember(expression)
+            ? new JintPrivateMemberExpression(expression)
+            : new JintMemberExpression(expression);
+
+    private JintMemberExpression(MemberExpression expression) : base(expression)
     {
         _memberExpression = (MemberExpression) _expression;
         _objectExpression = Build(_memberExpression.Object);
@@ -161,9 +166,11 @@ internal sealed class JintMemberExpression : JintExpression
 
         // Computed reads like a[i] / a[i][j] / a[0] (but not super[i] or optional a?.[i]) can take a
         // dense-array fast path in GetValue that resolves base+index without a Reference rent, and
-        // without the bookkeeping that an operand which can suspend needs.
+        // without the bookkeeping that an operand which can suspend needs. A read of the arguments
+        // object has a lane of its own (TryReadArguments).
         _computedReadEligible = _memberExpression.Computed
             && !SuspensionPoints.MaySuspend(expression)
+            && !_objectReadKeepsRawEnvironmentWalk
             && !_memberExpression.Optional
             && !_objectExpressionCanShortCircuit
             && _objectExpression is not JintSuperExpression;
@@ -185,6 +192,8 @@ internal sealed class JintMemberExpression : JintExpression
                             && !_memberExpression.Optional
                             && !_objectExpressionCanShortCircuit
                             && _objectExpression is not JintSuperExpression;
+
+        _namedReadEligible = _fastCallEligible && !_objectReadKeepsRawEnvironmentWalk;
 
         _stringReceiverCallEligible = _fastCallEligible && !CanBeOwnStringInstanceProperty((JsString) _determinedProperty!);
 
@@ -344,19 +353,7 @@ internal sealed class JintMemberExpression : JintExpression
                 baseReferenceName = identifierExpression.Identifier.Key.Name;
                 if (_objectReadKeepsRawEnvironmentWalk)
                 {
-                    // `arguments[i]` / `eval.x`: GetValue's HandOn would materialize the arguments object and
-                    // permanently opt the frame's JsArguments out of pooling; the raw walk
-                    // returns the live object and mapped-index reads stay on the parameter map. Sound only
-                    // because the object goes no further than this access: a callee is told otherwise
-                    // (HandsOnBaseAsReceiver), and a closure's late read is answered by a snapshot taken at
-                    // instantiation (State.ArgumentsMayOutliveCall).
-                    var env = engine.ExecutionContext.LexicalEnvironment;
-                    JintEnvironment.TryGetIdentifierEnvironmentWithBindingValue(
-                        env,
-                        identifierExpression.Identifier,
-                        strict,
-                        out _,
-                        out baseValue);
+                    baseValue = ReadBaseWithoutHandingItOn(engine, identifierExpression);
                 }
                 else
                 {
@@ -467,22 +464,54 @@ internal sealed class JintMemberExpression : JintExpression
             }
         }
 
-        if (property.IsPrivateName())
-        {
-            return MakePrivateReference(engine, baseValue!, property);
-        }
-
         return context.Engine._referencePool.Rent(baseValue!, property, strict, thisValue: actualThis);
     }
 
     /// <summary>
-    /// https://tc39.es/ecma262/#sec-makeprivatereference
+    /// The base of <c>arguments[i]</c> or <c>eval.x</c>, or null when the name has no initialized binding. The
+    /// identifier read (<c>JintIdentifierExpression.HandOn</c>) would take the frame's arguments object out of its pool
+    /// and copy the values behind it. That is not needed while the object goes no further than this access: a callee is
+    /// told otherwise (<see cref="HandsOnBaseAsReceiver"/>), an inherited getter gets an object that has left the pool
+    /// (<see cref="JsArguments.Get(JsValue, JsValue)"/>), and a closure's late read is answered by a snapshot taken at
+    /// instantiation (<c>State.ArgumentsMayOutliveCall</c>).
     /// </summary>
-    private static Reference MakePrivateReference(Engine engine, JsValue baseValue, JsValue privateIdentifier)
+    private static JsValue? ReadBaseWithoutHandingItOn(Engine engine, JintIdentifierExpression identifier)
     {
-        var privEnv = engine.ExecutionContext.PrivateEnvironment;
-        var privateName = privEnv!.ResolvePrivateIdentifier(privateIdentifier.ToString());
-        return engine._referencePool.Rent(baseValue, privateName!, strict: true, thisValue: null);
+        ref readonly var executionContext = ref engine.ExecutionContext;
+        JintEnvironment.TryGetIdentifierEnvironmentWithBindingValue(
+            executionContext.LexicalEnvironment,
+            identifier.Identifier,
+            executionContext.Strict,
+            out _,
+            out var value);
+        return value;
+    }
+
+    /// <summary>
+    /// Reads a member straight off the frame's arguments object: no <see cref="Reference"/>, and the object stays in
+    /// its pool. Declines before it has evaluated anything with an effect: for a binding of that name that holds
+    /// something else, and for a key that may suspend.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool TryReadArguments(EvaluationContext context, Engine engine, [NotNullWhen(true)] out JsValue? result)
+    {
+        result = null;
+        if (engine._resolverWatchesValueBase
+            || (_determinedProperty is null && engine.ExecutionContext.Suspendable is not null)
+            || ReadBaseWithoutHandingItOn(engine, (JintIdentifierExpression) _objectExpression) is not JsArguments arguments)
+        {
+            return false;
+        }
+
+        var property = _determinedProperty ?? _propertyExpression!.GetValue(context);
+        context.LastSyntaxElement = _expression;
+        if ((property._type & (InternalTypes.String | InternalTypes.Integer)) == InternalTypes.Empty)
+        {
+            property = TypeConverter.ToPropertyKey(property);
+        }
+
+        result = arguments.Get(property, arguments);
+        return true;
     }
 
     /// <summary>
@@ -493,13 +522,9 @@ internal sealed class JintMemberExpression : JintExpression
     {
         // Fast path for common property reads (e.g. obj.prop) where we can avoid creating and resolving a Reference.
         var engine = context.Engine;
-        if (_propertyExpression is null
-            && _determinedProperty is JsString determinedProperty
-            && !_memberExpression.Optional
-            && !_objectExpressionCanShortCircuit
-            && !engine._resolverWatchesValueBase
-            && _objectExpression is not JintSuperExpression)
+        if (_namedReadEligible && !engine._resolverWatchesValueBase)
         {
+            var determinedProperty = Unsafe.As<JsString>(_determinedProperty)!;
             var baseValue = _objectExpression.GetValue(context);
             if (context.IsSuspended())
             {
@@ -589,6 +614,12 @@ internal sealed class JintMemberExpression : JintExpression
                 return CompleteReadFromReference(context, engine, unboxedRentedRef);
             }
 
+            // Behind the dense hit above, and for a literal key behind the one below, so that neither pays for it.
+            if (_determinedProperty is null && baseValue is JsTypedArray typedArray)
+            {
+                return ReadTypedArrayBoxed(context, engine, typedArray);
+            }
+
             var property = _determinedProperty ?? _propertyExpression!.GetValue(context);
             context.LastSyntaxElement = _expression;
 
@@ -599,6 +630,11 @@ internal sealed class JintMemberExpression : JintExpression
                 && fastArray.TryGetValueFast(fastIndex, out var fastValue))
             {
                 return fastValue;
+            }
+
+            if (baseValue is JsTypedArray typedArrayOfLiteralKey)
+            {
+                return ReadTypedArrayBoxed(context, engine, typedArrayOfLiteralKey);
             }
 
             // Same lane for a host array-like: one virtual TryGetIndex, no Reference and no key object. Sits
@@ -615,6 +651,11 @@ internal sealed class JintMemberExpression : JintExpression
 
             var rentedReference = engine._referencePool.Rent(baseValue, property, engine.ExecutionContext.Strict, thisValue: null);
             return CompleteReadFromReference(context, engine, rentedReference);
+        }
+
+        if (_objectReadKeepsRawEnvironmentWalk && TryReadArguments(context, engine, out var argumentsValue))
+        {
+            return argumentsValue;
         }
 
         var result = Evaluate(context);
@@ -641,6 +682,57 @@ internal sealed class JintMemberExpression : JintExpression
         }
 
         return CompleteReadFromReference(context, engine, reference);
+    }
+
+    internal override JsValue? EvaluateNumberOrValue(EvaluationContext context, out double number)
+    {
+        if (!_readsTypedArray || context.Engine._resolverWatchesValueBase)
+        {
+            return NumberOrValue(GetValue(context), out number);
+        }
+
+        // Only a computed read that GetValue took through its lane sets the flag, so what follows is that lane.
+        var engine = context.Engine;
+        var baseValue = _objectExpression.GetValue(context);
+        if (baseValue is JsTypedArray typedArray)
+        {
+            return ReadTypedArray(context, engine, typedArray, out number);
+        }
+
+        _readsTypedArray = false;
+        var property = _determinedProperty ?? _propertyExpression!.GetValue(context);
+        context.LastSyntaxElement = _expression;
+        var reference = engine._referencePool.Rent(baseValue, property, engine.ExecutionContext.Strict, thisValue: null);
+        return NumberOrValue(CompleteReadFromReference(context, engine, reference), out number);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private JsValue ReadTypedArrayBoxed(EvaluationContext context, Engine engine, JsTypedArray typedArray)
+    {
+        _readsTypedArray = true;
+        return ReadTypedArray(context, engine, typedArray, out var number) ?? JsNumber.Create(number);
+    }
+
+    /// <summary>
+    /// <c>typedArray[key]</c>, once the base is evaluated: the element in <paramref name="number"/> and null for an
+    /// index in range of a Number array, and the ordinary read for everything else.
+    /// https://tc39.es/ecma262/#sec-typedarray-get
+    /// </summary>
+    private JsValue? ReadTypedArray(EvaluationContext context, Engine engine, JsTypedArray typedArray, out double number)
+    {
+        double index;
+        var key = _determinedProperty is null
+            ? _propertyExpression!.EvaluateNumberOrValue(context, out index)
+            : NumberOrValue(_determinedProperty, out index);
+        context.LastSyntaxElement = _expression;
+
+        if (key is null && typedArray.TryReadNumber(index, out number))
+        {
+            return null;
+        }
+
+        var reference = engine._referencePool.Rent(typedArray, key ?? JsNumber.Create(index), engine.ExecutionContext.Strict, thisValue: null);
+        return NumberOrValue(CompleteReadFromReference(context, engine, reference), out number);
     }
 
     /// <summary>
@@ -909,8 +1001,7 @@ internal sealed class JintMemberExpression : JintExpression
     private JsValue ReadShapedMember(JsObject receiver, JsString property)
     {
         var shape = receiver.ShapeOf;
-        if (ReferenceEquals(shape, _cachedProtoKey)
-            && TryReadFromPrototypeCache(receiver, receiver._prototype, out var value))
+        if (TryReadInherited(receiver, shape, out var value))
         {
             return value;
         }
@@ -924,6 +1015,61 @@ internal sealed class JintMemberExpression : JintExpression
 
         // Slot miss ⇒ no own string property (any non-shapeable property would have deopted).
         return ReadAfterOwnMiss(receiver, property, ownMissConfirmed: true, shape);
+    }
+
+    /// <summary>
+    /// Reads the member from the entry of <paramref name="shape"/>, the shape of <paramref name="receiver"/>, if one of
+    /// the two still holds. <c>Object.setPrototypeOf</c> keeps the shape, so objects of one shape can have two prototypes:
+    /// the second entry is also asked when the key of the first matches and the rest of it does not.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool TryReadInherited(JsObject receiver, Shape shape, out JsValue value)
+    {
+        if (ReferenceEquals(shape, _inherited.Key)
+            && _inherited.TryRead(receiver, receiver._prototype, out value))
+        {
+            return true;
+        }
+
+        var second = _secondInherited;
+        if (second is not null
+            && ReferenceEquals(shape, second.Entry.Key)
+            && TryReadSecondInherited(receiver, second) is { } found)
+        {
+            value = found;
+            return true;
+        }
+
+        value = JsValue.Undefined;
+        return false;
+    }
+
+    /// <summary>
+    /// The value from the second entry, or <see langword="null"/> if that no longer holds. It is a call of its own and
+    /// has no out parameter, so that the second check adds next to nothing to the code around the first.
+    /// <para>
+    /// If the first place has the entry of a receiver, the second entry moves there and replaces it. Otherwise a site
+    /// that goes on with this layout alone would never record again, and would keep that receiver alive. It stays for a
+    /// receiver with another prototype, which may be the one that the first entry is for.
+    /// </para>
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private JsValue? TryReadSecondInherited(JsObject receiver, SecondInheritedEntry second)
+    {
+        JsValue value;
+        if (_inherited.Key is Shape)
+        {
+            return second.Entry.TryRead(receiver, receiver._prototype, out value) ? value : null;
+        }
+
+        if (!second.Entry.IsFor(receiver.ShapeOf, receiver._prototype))
+        {
+            return null;
+        }
+
+        _inherited = second.Entry;
+        second.Entry = default;
+        return _inherited.TryRead(receiver, receiver._prototype, out value) ? value : null;
     }
 
     /// <summary>
@@ -1094,84 +1240,14 @@ internal sealed class JintMemberExpression : JintExpression
         // [[GetPrototypeOf]] (e.g. interop instances), and base Get walks via the same accessor. The
         // receiver is pinned by identity, so this is a pure field read for ordinary objects and never
         // the proxy trap (proxies carry ExoticGet and are never cached as the receiver).
-        if (ReferenceEquals(baseObject, _cachedProtoKey)
-            && baseObject._propertiesVersion == _cachedProtoReceiverVersion
-            && TryReadFromPrototypeCache(baseObject, baseObject.GetPrototypeOf(), out var value))
+        if (ReferenceEquals(baseObject, _inherited.Key)
+            && baseObject._propertiesVersion == _inherited.ReceiverVersion
+            && _inherited.TryRead(baseObject, baseObject.GetPrototypeOf(), out var value))
         {
             return value;
         }
 
         return ReadAfterOwnMissUncached(baseObject, property, ownMissConfirmed, shape);
-    }
-
-    /// <summary>
-    /// The prototype-member inline cache's validity check from the receiver's <paramref name="prototype"/> on. The
-    /// caller has matched the key of the entry, which proves that <paramref name="baseObject"/> has no own property of
-    /// the name and that there is a holder. Every version comparison is only meaningful because
-    /// <see cref="CanCacheAgainstReceiverVersion"/>, <see cref="ObjectInstance.VersionWitnessesOwnProperty"/> and
-    /// <see cref="KeepsOwnPropertiesInEngine"/> between them refused to create an entry any of whose versions cannot
-    /// witness the name.
-    /// </summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private bool TryReadFromPrototypeCache(ObjectInstance baseObject, ObjectInstance? prototype, out JsValue value)
-    {
-        // Null at a site that has only seen direct-prototype entries, so the common entry costs one
-        // predictable field test and the call below is never made.
-        var chain = _cachedProtoChain;
-        if (chain is not null)
-        {
-            prototype = RevalidateChain(prototype, chain);
-        }
-
-        var holder = _cachedProtoHolder!;
-        if (ReferenceEquals(prototype, holder)
-            && holder._propertiesVersion == _cachedProtoHolderVersion)
-        {
-            var descriptor = _cachedProtoDescriptor;
-            if (descriptor is not null)
-            {
-                value = ObjectInstance.UnwrapJsValue(descriptor, baseObject);
-                return true;
-            }
-
-            // Nothing on the chain had the name. That still holds if the chain still ends here: giving the last
-            // object a prototype moves no version.
-            value = JsValue.Undefined;
-            return holder.GetPrototypeOf() is null;
-        }
-
-        value = JsValue.Undefined;
-        return false;
-    }
-
-    /// <summary>
-    /// Walks the recorded intermediate links and returns what the chain reaches past the last of them, or
-    /// <see langword="null"/> if it no longer runs as recorded. Two facts are re-proved per link, and they are
-    /// the two ways a chain stops meaning what it meant: the link is still the object that occupied this
-    /// position (so nothing was re-pointed by <c>[[SetPrototypeOf]]</c>, inserted or removed), and its
-    /// <c>_propertiesVersion</c> is unmoved (so it has not gained an own property of this name, which would
-    /// shadow the holder's from here on). A <see langword="null"/> return can never be mistaken for success:
-    /// the caller compares it against a non-null holder.
-    /// </summary>
-    private static ObjectInstance? RevalidateChain(ObjectInstance? reached, PrototypeChainLink[] chain)
-    {
-        foreach (var recorded in chain)
-        {
-            var link = recorded.Link;
-            if (link is null)
-            {
-                break;
-            }
-
-            if (!ReferenceEquals(reached, link) || link._propertiesVersion != recorded.Version)
-            {
-                return null;
-            }
-
-            reached = link.GetPrototypeOf();
-        }
-
-        return reached;
     }
 
     /// <summary>
@@ -1216,11 +1292,12 @@ internal sealed class JintMemberExpression : JintExpression
 
         // Decided once, then narrowed by every link the walk passes through. A false only stops the entry
         // being recorded; the walk itself stays correct and still serves the read.
-        var cacheable = CanCacheAgainstReceiverVersion(baseObject, property);
+        var record = shape is null || ShouldRecordEntry(shape, link);
+        var cacheable = record && CanCacheAgainstReceiverVersion(baseObject, property);
 
         // The same for the shape as the key. An entry of the shape serves objects that this walk has not seen, so it
         // asks more of the links. Without it the entry is the receiver's own.
-        var shapeCacheable = shape is not null;
+        var shapeCacheable = record && shape is not null;
 
         var intermediates = 0;
         while (true)
@@ -1241,7 +1318,7 @@ internal sealed class JintMemberExpression : JintExpression
                 if (cacheable && ObjectInstance.VersionWitnessesOwnProperty(link, property))
                 {
                     shapeCacheable = shapeCacheable && KeepsOwnPropertiesInEngine(link, property);
-                    PopulatePrototypeCache(baseObject, shapeCacheable ? shape : null, link, descriptor, intermediates);
+                    RecordInherited(baseObject, shape, shapeCacheable, link, descriptor, intermediates);
                 }
 
                 return ObjectInstance.UnwrapJsValue(descriptor, baseObject);
@@ -1258,7 +1335,7 @@ internal sealed class JintMemberExpression : JintExpression
                 // The whole chain was walked with ordinary semantics and nothing owns the name.
                 if (shapeCacheable)
                 {
-                    PopulatePrototypeCache(baseObject, shape, link, descriptor: null, intermediates);
+                    RecordInherited(baseObject, shape, keyedOnShape: true, link, descriptor: null, intermediates);
                 }
 
                 return JsValue.Undefined;
@@ -1276,78 +1353,254 @@ internal sealed class JintMemberExpression : JintExpression
     }
 
     /// <summary>
-    /// Records an entry for a resolved (receiver, chain, holder) triple, or, without a <paramref name="descriptor"/>,
-    /// for a name that is absent from a chain that ends at <paramref name="holder"/>. The intermediate links are
-    /// re-walked rather than accumulated during the search, so the search allocates nothing on the paths that do not
-    /// end in an entry — a chain carrying a link no version can witness.
-    /// <para>
-    /// <b>The array is reused unless this chain is longer than any before it</b>, which is what keeps this
-    /// affordable on a site that is <em>polymorphic</em> over several classes. Such a site re-caches on every change
-    /// of class, and the classes can sit at different depths. Every slot is written or cleared below before the entry
-    /// is published.
-    /// </para>
-    /// <para>
-    /// The re-walk must land on <paramref name="holder"/>, and the entry is dropped rather than recorded if it
-    /// does not — dropped, not merely left alone, because the half-written array may be the live entry's own.
-    /// Only a materializing <c>GetOwnProperty</c> ran between the two walks — never script, since the
-    /// descriptor is unwrapped after this returns — but a host factory is still host code, and an entry whose
-    /// chain was written down from a chain that had already moved is the one failure this cache must not have.
-    /// </para>
+    /// Whether a read that both entries missed should record its own, for a receiver of <paramref name="shape"/> whose
+    /// prototype is <paramref name="prototype"/>. It does while an entry is free, and when an entry for the two is there
+    /// and missed, because then the chain has changed. Otherwise it does only if the miss before this one, whatever hits
+    /// lie between them, had the same layout and prototype: a site that reads more than two of them in turn would
+    /// otherwise record on each read an entry that the next reads cannot use.
     /// </summary>
-    private void PopulatePrototypeCache(ObjectInstance baseObject, Shape? shape, ObjectInstance holder, PropertyDescriptor? descriptor, int intermediates)
+    private bool ShouldRecordEntry(Shape shape, ObjectInstance prototype)
     {
-        var chain = _cachedProtoChain;
-        if (intermediates > 0)
+        var second = _secondInherited;
+        if (_inherited.Key is not Shape
+            || second is null
+            || second.Entry.Key is null
+            || _inherited.IsFor(shape, prototype)
+            || second.Entry.IsFor(shape, prototype))
         {
-            if (chain is null || chain.Length < intermediates)
-            {
-                chain = new PrototypeChainLink[intermediates];
-            }
-
-            var link = baseObject.GetPrototypeOf();
-            for (var i = 0; i < intermediates; i++)
-            {
-                if (link is null)
-                {
-                    DropPrototypeCacheEntry();
-                    return;
-                }
-
-                chain[i] = new PrototypeChainLink(link, link._propertiesVersion);
-                link = link.GetPrototypeOf();
-            }
-
-            if (!ReferenceEquals(link, holder))
-            {
-                DropPrototypeCacheEntry();
-                return;
-            }
+            return true;
         }
 
-        if (chain is not null)
+        // Two pairs may share a number: then an entry is recorded a read early, and nothing else follows from it.
+        var identity = unchecked(((uint) RuntimeHelpers.GetHashCode(shape) * 31) + (uint) RuntimeHelpers.GetHashCode(prototype));
+        if (second.LastMissed == identity)
         {
-            // Ends the chain, and lets go of what a longer one recorded.
-            System.Array.Clear(chain, intermediates, chain.Length - intermediates);
+            return true;
         }
 
-        _cachedProtoKey = (object?) shape ?? baseObject;
-        _cachedProtoReceiverVersion = baseObject._propertiesVersion;
-        _cachedProtoChain = chain;
-        _cachedProtoHolder = holder;
-        _cachedProtoHolderVersion = holder._propertiesVersion;
-        _cachedProtoDescriptor = descriptor;
+        second.LastMissed = identity;
+        return false;
     }
 
     /// <summary>
-    /// Disarms the entry. Both lanes consult the cache only when its key matches, so clearing that field is what stops
-    /// it being read; the rest is cleared so nothing is retained by a site that is no longer serving from it.
+    /// Records an entry for a read that both entries missed (see <see cref="InheritedEntry.Record"/>), and chooses its
+    /// place. <paramref name="shape"/> is the shape of a receiver in shape mode, and the key of the entry when
+    /// <paramref name="keyedOnShape"/> says so.
+    /// <para>
+    /// An entry that ended because its chain changed is written again where it is. The first place is taken while it has
+    /// no entry of a shape, then the second. When both are taken, the new entry becomes the first, and the first moves to
+    /// the second place. Only an entry of a shape is ever in the second place, and one of a receiver leaves the first at
+    /// the next read of a shape that has an entry or records one: it would keep the receiver alive for as long as the
+    /// site reads objects of other layouts.
+    /// </para>
     /// </summary>
-    private void DropPrototypeCacheEntry()
+    private void RecordInherited(
+        ObjectInstance baseObject,
+        Shape? shape,
+        bool keyedOnShape,
+        ObjectInstance holder,
+        PropertyDescriptor? descriptor,
+        int intermediates)
     {
-        _cachedProtoKey = null;
-        _cachedProtoHolder = null;
-        _cachedProtoChain = null;
-        _cachedProtoDescriptor = null;
+        var key = keyedOnShape ? (object) shape! : baseObject;
+        var prototype = baseObject.GetPrototypeOf();
+        if (_inherited.Key is Shape && !_inherited.IsFor(shape, prototype))
+        {
+            var second = _secondInherited ??= new SecondInheritedEntry();
+            if (keyedOnShape && (second.Entry.Key is null || second.Entry.IsFor(shape, prototype)))
+            {
+                second.Entry.Record(key, baseObject, holder, descriptor, intermediates);
+                return;
+            }
+
+            // Exchanged rather than copied, so that each entry keeps an array of its own to write its chain to.
+            (_inherited, second.Entry) = (second.Entry, _inherited);
+        }
+
+        _inherited.Record(key, baseObject, holder, descriptor, intermediates);
+    }
+
+    /// <summary>
+    /// The second entry of a site, which exists only where a first one was not enough.
+    /// </summary>
+    private sealed class SecondInheritedEntry
+    {
+        internal InheritedEntry Entry;
+
+        /// <summary>The layout and prototype that missed last while both entries were taken, as one number.</summary>
+        internal uint LastMissed;
+    }
+
+    /// <summary>
+    /// What a site remembers about an inherited or absent member. The comment on <see cref="_inherited"/> says what
+    /// proves that it still holds.
+    /// </summary>
+    private struct InheritedEntry
+    {
+        /// <summary>
+        /// The <see cref="Shape"/> or the receiver the entry is for. It is only ever set together with a holder.
+        /// </summary>
+        internal object? Key;
+
+        /// <summary>The version of the receiver, when that is the key. A shape needs none.</summary>
+        internal uint ReceiverVersion;
+
+        private uint _holderVersion;
+        private ObjectInstance? _holder;
+
+        /// <summary>
+        /// Null in an entry for a name that no object of the chain has, which only a shape can be the key of. The holder
+        /// is then the last object of the chain.
+        /// </summary>
+        private PropertyDescriptor? _descriptor;
+
+        /// <summary>
+        /// The links STRICTLY BETWEEN the receiver and the holder, nearest-first, each paired with the
+        /// <c>_propertiesVersion</c> it carried when the entry was created. Null until an entry is recorded here whose
+        /// holder is not the receiver's direct prototype, so the validity check of the common entry is a single null
+        /// test. After that the array stays and is written again; the first element without a link ends the chain.
+        /// </summary>
+        private PrototypeChainLink[]? _chain;
+
+        /// <summary>
+        /// Whether the entry was recorded for objects of <paramref name="shape"/> whose prototype is
+        /// <paramref name="prototype"/>. If a read of such an object missed it, the chain has changed.
+        /// </summary>
+        internal readonly bool IsFor(Shape? shape, ObjectInstance? prototype)
+            => ReferenceEquals(Key, shape)
+               && ReferenceEquals(prototype, _chain?[0].Link ?? _holder);
+
+        /// <summary>
+        /// The validity check from the receiver's <paramref name="prototype"/> on, and the read. The caller has matched
+        /// the key, which proves that <paramref name="baseObject"/> has no own property of the name and that there is a
+        /// holder. Every version comparison is only meaningful because <see cref="CanCacheAgainstReceiverVersion"/>,
+        /// <see cref="ObjectInstance.VersionWitnessesOwnProperty"/> and <see cref="KeepsOwnPropertiesInEngine"/> between
+        /// them refused to create an entry any of whose versions cannot witness the name.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal readonly bool TryRead(ObjectInstance baseObject, ObjectInstance? prototype, out JsValue value)
+        {
+            // Null at a site that has only seen direct-prototype entries, so the common entry costs one
+            // predictable field test and the call below is never made.
+            var chain = _chain;
+            if (chain is not null)
+            {
+                prototype = RevalidateChain(prototype, chain);
+            }
+
+            var holder = _holder!;
+            if (ReferenceEquals(prototype, holder)
+                && holder._propertiesVersion == _holderVersion)
+            {
+                var descriptor = _descriptor;
+                if (descriptor is not null)
+                {
+                    value = ObjectInstance.UnwrapJsValue(descriptor, baseObject);
+                    return true;
+                }
+
+                // Nothing on the chain had the name. That still holds if the chain still ends here: giving the last
+                // object a prototype moves no version.
+                value = JsValue.Undefined;
+                return holder.GetPrototypeOf() is null;
+            }
+
+            value = JsValue.Undefined;
+            return false;
+        }
+
+        /// <summary>
+        /// Walks the recorded intermediate links and returns what the chain reaches past the last of them, or
+        /// <see langword="null"/> if it no longer runs as recorded. Two facts are re-proved per link, and they are
+        /// the two ways a chain stops meaning what it meant: the link is still the object that occupied this
+        /// position (so nothing was re-pointed by <c>[[SetPrototypeOf]]</c>, inserted or removed), and its
+        /// <c>_propertiesVersion</c> is unmoved (so it has not gained an own property of this name, which would
+        /// shadow the holder's from here on). A <see langword="null"/> return can never be mistaken for success:
+        /// the caller compares it against a non-null holder.
+        /// </summary>
+        private static ObjectInstance? RevalidateChain(ObjectInstance? reached, PrototypeChainLink[] chain)
+        {
+            foreach (var recorded in chain)
+            {
+                var link = recorded.Link;
+                if (link is null)
+                {
+                    break;
+                }
+
+                if (!ReferenceEquals(reached, link) || link._propertiesVersion != recorded.Version)
+                {
+                    return null;
+                }
+
+                reached = link.GetPrototypeOf();
+            }
+
+            return reached;
+        }
+
+        /// <summary>
+        /// Records a resolved (receiver, chain, holder) triple under <paramref name="key"/>, or, without a
+        /// <paramref name="descriptor"/>, a name that is absent from a chain that ends at <paramref name="holder"/>. The
+        /// intermediate links are re-walked rather than accumulated during the search, so the search allocates nothing on
+        /// the paths that do not end in an entry — a chain carrying a link no version can witness.
+        /// <para>
+        /// <b>The array is reused unless this chain is longer than any before it</b>, which is what keeps this
+        /// affordable on a site that is <em>polymorphic</em> over several classes. Such a site re-caches when the class
+        /// changes, and the classes can sit at different depths. Every slot is written or cleared below before the entry
+        /// is published.
+        /// </para>
+        /// <para>
+        /// The re-walk must land on <paramref name="holder"/>, and the entry is dropped rather than recorded if it
+        /// does not — dropped, not merely left alone, because the half-written array may be the live entry's own.
+        /// Only a materializing <c>GetOwnProperty</c> ran between the two walks — never script, since the
+        /// descriptor is unwrapped after this returns — but a host factory is still host code, and an entry whose
+        /// chain was written down from a chain that had already moved is the one failure this cache must not have.
+        /// </para>
+        /// </summary>
+        internal void Record(object key, ObjectInstance baseObject, ObjectInstance holder, PropertyDescriptor? descriptor, int intermediates)
+        {
+            var chain = _chain;
+            if (intermediates > 0)
+            {
+                if (chain is null || chain.Length < intermediates)
+                {
+                    chain = new PrototypeChainLink[intermediates];
+                }
+
+                var link = baseObject.GetPrototypeOf();
+                for (var i = 0; i < intermediates; i++)
+                {
+                    if (link is null)
+                    {
+                        this = default;
+                        return;
+                    }
+
+                    chain[i] = new PrototypeChainLink(link, link._propertiesVersion);
+                    link = link.GetPrototypeOf();
+                }
+
+                if (!ReferenceEquals(link, holder))
+                {
+                    this = default;
+                    return;
+                }
+            }
+
+            if (chain is not null)
+            {
+                // Ends the chain, and lets go of what a longer one recorded.
+                System.Array.Clear(chain, intermediates, chain.Length - intermediates);
+            }
+
+            Key = key;
+            ReceiverVersion = baseObject._propertiesVersion;
+            _chain = chain;
+            _holder = holder;
+            _holderVersion = holder._propertiesVersion;
+            _descriptor = descriptor;
+        }
     }
 
     /// <summary>
@@ -1369,7 +1622,7 @@ internal sealed class JintMemberExpression : JintExpression
 
     /// <summary>
     /// Whether an entry may be created for this (receiver, chain, holder, name) tuple — that is, whether the
-    /// <c>_propertiesVersion</c> comparisons <see cref="TryReadFromPrototypeCache"/> makes can still prove, on a
+    /// <c>_propertiesVersion</c> comparisons <see cref="InheritedEntry.TryRead"/> makes can still prove, on a
     /// later read, that the name is absent from the receiver, absent from every link between it and the holder,
     /// and owned by the holder.
     /// <para>
@@ -1598,7 +1851,7 @@ internal sealed class JintMemberExpression : JintExpression
 
         if (_computedReadEligible)
         {
-            if (!_objectReadKeepsRawEnvironmentWalk && !engine._resolverWatchesValueBase)
+            if (!engine._resolverWatchesValueBase)
             {
                 return TryCompoundAssignComputedFast(context, engine, assignment, out result);
             }
@@ -1647,8 +1900,7 @@ internal sealed class JintMemberExpression : JintExpression
                 if (slot >= 0)
                 {
                     var oldVal = shapeObj.GetSlot(slot);
-                    var rval = assignment.RightExpression.GetValue(context);
-                    var newVal = assignment.ComputeCompoundValue(context, oldVal, rval);
+                    var newVal = assignment.EvaluateCompoundValue(context, oldVal);
 
                     if ((shapeObj._type & InternalTypes.ShapeMode) != InternalTypes.Empty
                         && ReferenceEquals(shapeObj.ShapeOf, shape))
@@ -1687,8 +1939,7 @@ internal sealed class JintMemberExpression : JintExpression
                     // A host-constructed data descriptor may hold null, which every read turns into undefined.
                     var oldVal = descriptor._value ?? JsValue.Undefined;
                     var versionBefore = baseObject._propertiesVersion;
-                    var rval = assignment.RightExpression.GetValue(context);
-                    var newVal = assignment.ComputeCompoundValue(context, oldVal, rval);
+                    var newVal = assignment.EvaluateCompoundValue(context, oldVal);
 
                     if (baseObject._propertiesVersion == versionBefore
                         && (descriptor._flags & WritablePlainDataMask) == PropertyFlag.Writable)
@@ -1710,8 +1961,7 @@ internal sealed class JintMemberExpression : JintExpression
         // Fallback: complete via the normal Reference pipeline without re-evaluating base.
         var reference = engine._referencePool.Rent(baseValue, determinedProperty, engine.ExecutionContext.Strict, thisValue: null);
         var fallbackOld = engine.GetValue(reference, returnReferenceToPool: false);
-        var fallbackRval = assignment.RightExpression.GetValue(context);
-        var fallbackNew = assignment.ComputeCompoundValue(context, fallbackOld, fallbackRval);
+        var fallbackNew = assignment.EvaluateCompoundValue(context, fallbackOld);
         engine.PutValue(reference, fallbackNew);
         engine._referencePool.Return(reference);
         result = fallbackNew;
@@ -1773,30 +2023,46 @@ internal sealed class JintMemberExpression : JintExpression
             && ArrayInstance.IsArrayIndex(indexNumber, out var fastIndex)
             && fastArray.TryGetValueFast(fastIndex, out var oldVal))
         {
-            var rval = assignment.RightExpression.GetValue(context);
-            var newVal = assignment.ComputeCompoundValue(context, oldVal, rval);
+            result = assignment.EvaluateCompoundValue(context, oldVal);
 
-            if (fastArray.CanUseFastAccess && fastArray.TryWriteExistingDense(fastIndex, newVal))
+            if (!fastArray.CanUseFastAccess || !fastArray.TryWriteExistingDense(fastIndex, result))
             {
-                result = newVal;
-                return true;
+                PutComputed(engine, baseValue, property, result);
             }
 
-            var mutatedRef = engine._referencePool.Rent(baseValue, property, engine.ExecutionContext.Strict, thisValue: null);
-            engine.PutValue(mutatedRef, newVal);
-            engine._referencePool.Return(mutatedRef);
-            result = newVal;
+            return true;
+        }
+
+        if (baseValue is JsTypedArray typedArray
+            && property is JsNumber elementIndex
+            && typedArray.TryReadNumber(elementIndex._value, out var oldNumber))
+        {
+            // The right-hand side can detach or shrink the buffer; TryWriteNumber looks at it as it is afterwards.
+            var newValue = assignment.EvaluateCompoundNumberOrValue(context, oldNumber, out var newNumber);
+            result = newValue ?? JsNumber.Create(newNumber);
+
+            if (newValue is not null || !typedArray.TryWriteNumber(elementIndex._value, newNumber))
+            {
+                PutComputed(engine, baseValue, property, result);
+            }
+
             return true;
         }
 
         var reference = engine._referencePool.Rent(baseValue, property, engine.ExecutionContext.Strict, thisValue: null);
         var fallbackOld = engine.GetValue(reference, returnReferenceToPool: false);
-        var fallbackRval = assignment.RightExpression.GetValue(context);
-        var fallbackNew = assignment.ComputeCompoundValue(context, fallbackOld, fallbackRval);
+        var fallbackNew = assignment.EvaluateCompoundValue(context, fallbackOld);
         engine.PutValue(reference, fallbackNew);
         engine._referencePool.Return(reference);
         result = fallbackNew;
         return true;
+    }
+
+    private static void PutComputed(Engine engine, JsValue baseValue, JsValue property, JsValue value)
+    {
+        var reference = engine._referencePool.Rent(baseValue, property, engine.ExecutionContext.Strict, thisValue: null);
+        engine.PutValue(reference, value);
+        engine._referencePool.Return(reference);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

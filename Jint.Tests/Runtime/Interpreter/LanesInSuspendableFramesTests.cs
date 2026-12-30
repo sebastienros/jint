@@ -190,4 +190,64 @@ public class LanesInSuspendableFramesTests
             PerIteration(head).Should().BeLessThan(plain + 4, head);
         }
     }
+
+    /// <summary>
+    /// A resume allocates the promise or the result it hands out, about 100 bytes, and no dictionary of the values
+    /// that earlier suspensions produced, which takes over 200.
+    /// </summary>
+    [TestCase("function* run() { yield 1; yield 2; }", "const it = run(); it.next();", "function* run() { yield 1; yield 2; }", "const it = run(); it.next(); it.next();")]
+    [TestCase("async function run() { const x = 1; return x; }", "run();", "async function run() { const x = await 1; return x; }", "run();")]
+    [TestCase("const run = async x => 1 + x;", "run(1);", "const run = async x => 1 + await x;", "run(1);")]
+    public void AResumeKeepsNoValueForAReplay(string function, string use, string resumedFunction, string resumedUse)
+    {
+        PerActivation(resumedFunction, resumedUse).Should().BeLessThan(PerActivation(function, use) + 200);
+    }
+
+    /// <summary>
+    /// The place in the body and in one block of it fit into the activation. The rest of what these blocks cost, the
+    /// variables among it, is less than 280 bytes; a dictionary for the second place would add 208.
+    /// </summary>
+    [TestCase("async function run() { const q = 1; try { const x = await 1; return x + q; } catch (e) { return 2; } }")]
+    [TestCase("async function run() { const q = 1; if (q) { const x = await 1; s += x; } return q; }")]
+    public void ASuspensionInOneBlockNeedsNoDictionaryForItsPlace(string function)
+    {
+        PerActivation("var s = 0; " + function, "run();").Should().BeLessThan(PerActivation("async function run() { await 1; }", "run();") + 360);
+    }
+
+    [Test]
+    public void ThePlaceOfAStatementListIsKeptInOnePlaceOnly()
+    {
+        object a = new(), b = new(), c = new();
+        var data = new SuspendDataDictionary();
+        data.SetStatementListPosition(a, 1);
+        data.SetStatementListPosition(b, 2);
+        data.SetStatementListPosition(c, 3);
+
+        // The third is in the dictionary and stays there when a slot becomes free, or it would be left behind there.
+        data.ClearStatementListPosition(b);
+        data.SetStatementListPosition(c, 4);
+        data.SetStatementListPosition(b, 5);
+        data.ClearStatementListPosition(a);
+        data.SetStatementListPosition(b, 6);
+        Positions().Should().Equal(0u, 6u, 4u);
+
+        data.ClearStatementListPosition(c);
+        data.ClearStatementListPosition(b);
+        Positions().Should().Equal(0u, 0u, 0u);
+
+        uint[] Positions() => [data.GetStatementListPosition(a), data.GetStatementListPosition(b), data.GetStatementListPosition(c)];
+    }
+
+    private static double PerActivation(string function, string use)
+    {
+        const int N = 2_000;
+        var engine = new Engine();
+        engine.Execute(function + " function start() { for (let i = 0; i < " + N + "; i++) { " + use + " } }");
+        var script = Engine.PrepareScript("start()");
+        engine.Execute(script);
+        engine.Execute(script);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        engine.Execute(script);
+        return (GC.GetAllocatedBytesForCurrentThread() - before) / (double) N;
+    }
 }

@@ -837,4 +837,237 @@ public class EvaluateTests
 
         engine.Evaluate(running).AsString().Should().Be(strict ? "undefined,undefined" : "function,function");
     }
+
+    /// <summary>
+    /// Runs <paramref name="script"/> and, before each step at which <paramref name="here"/> holds, evaluates
+    /// <paramref name="code"/>. Returns the results and what the script reports.
+    /// </summary>
+    private static string EvaluateAtSteps(string script, Func<Node, bool> here, string code)
+    {
+        var engine = new Engine(options =>
+        {
+            options.Debugger.Enabled = true;
+            options.Debugger.InitialStepMode = StepMode.Into;
+        });
+        var seen = new List<string>();
+        engine.Debugger.Step += (_, info) =>
+        {
+            if (here(info.CurrentNode))
+            {
+                seen.Add(engine.Debugger.Evaluate(code).ToString());
+            }
+
+            return StepMode.Into;
+        };
+
+        engine.SetValue("report", new Action<string>(seen.Add));
+        engine.Execute(script);
+        return string.Join(",", seen);
+    }
+
+    /// <summary>
+    /// The names that the body of a loop declares are in scope in the body only, not in the test and the update.
+    /// </summary>
+    [TestCase("let y = 'outer';", "outer,outer,outer,outer,outer")]
+    [TestCase("", "ReferenceError,ReferenceError,ReferenceError,ReferenceError,ReferenceError")]
+    public void TheHeaderOfALoopDoesNotSeeTheNamesOfItsBody(string before, string expected)
+    {
+        EvaluateAtSteps(
+            $"(function () {{ {before} for (let i = 0; i < 2; i++) {{ let y = 'inner'; y; }} }})();",
+            static node => node is BinaryExpression or UpdateExpression,
+            "(() => { try { return y; } catch (e) { return e.name; } })()").Should().Be(expected);
+    }
+
+    private static readonly string[] _functionsThatReadX =
+    [
+        "globalThis.K = () => x; 0",
+        "function K() { return x; }",
+        "var K = eval('() => x'); 0",
+        "globalThis.K = { get x() { return x; } }.__lookupGetter__('x'); 0",
+        "globalThis.K = class { static read() { return x; } }.read; 0",
+        "globalThis.g1 = (function* () { while (true) yield x; })(); g1.next(); globalThis.K = () => g1.next().value; 0",
+    ];
+
+    /// <summary>
+    /// Scripts that pause where <c>x</c> is 1, or what stands behind the arrow, and then use the scope of <c>x</c> again.
+    /// </summary>
+    private static readonly string[] _scriptsThatRepeatAScope =
+    [
+        "function g(p) { { let x = p; debugger; x; } } g(1); g(2);",
+        "function g(p) { { let x = p; { let y = p; debugger; y; } x; } } g(1); g(2);",
+        "for (let i = 1; i < 4; i++) { let x = i; debugger; }",
+        "function g(p) { try { throw p; } catch (x) { debugger; } } g(1); g(2);",
+        "for (const x of [1, 2, 3]) { debugger; }",
+        "function g(p) { for (const x of [p]) { debugger; } } g(1); g(2);",
+        "for (const x in { 1: 0, 2: 0 }) { debugger; }",
+        "for (let x = 1; x < 4; x++) { debugger; }",
+        "function g(p) { for (let x = p; x < p + 3; x++) { debugger; } } g(1); g(5);",
+        "for (let x = 1; x < 4; x++) { let y = x; debugger; y; }",
+        "for (let x = 0; x < 30; x++) { if (x === 0) { debugger; } x += 1; }",
+        "for (let x = '1'; x.length < 4; x += '1') { debugger; }",
+        "function g(x) { debugger; } g(1); g(2);",
+        "function g(p) { var x = p; debugger; } g(1); g(2);",
+        "function g(p) { let x = p; debugger; } g(1); g(2);",
+        "function g(x) { debugger; if (x < 3) { g(x + 1); } } g(1); g(5);",
+        "const g = new Function('x', 'debugger;'); g(1); g(2);",
+        "function g(x) { 'use strict'; debugger; } g(1); g(2);",
+        "function g(p) { 'use strict'; var x = p; debugger; } g(1); g(2);",
+        "function g(x) { 'use strict'; debugger; if (x < 3) { g(x + 1); } } g(1); g(5);",
+        "const g = new Function('x', '\\'use strict\\'; debugger;'); g(1); g(2);",
+        "function* g(p) { for (const x of [p]) { debugger; } } [...g(1)]; [...g(2)];",
+        "function* g(p) { for (let x = p; x < p + 3; x++) { debugger; } yield; } [...g(1)]; [...g(5)];",
+        "function* g(p) { yield; try { throw p; } catch (x) { debugger; } } [...g(1)]; [...g(2)];",
+        "function* g(p) { { let x = p; debugger; x; } yield; } [...g(1)]; [...g(2)];",
+        "function* g(p) { { let x = p; yield; debugger; x; } } [...g(1)]; [...g(2)];",
+        "function g(p) { 'use strict'; eval('let x = p; for (const i of [0]) { if (x === 1) { debugger; } }'); } g(-2); g(-1); g(0); g(1); g(2); g(3);",
+    ];
+
+    /// <summary>
+    /// A function that the evaluated code creates keeps the variables it sees, as a function of the script does, and the
+    /// script goes on with scopes of its own.
+    /// </summary>
+    [Test]
+    public void AFunctionOfTheEvaluatedCodeKeepsItsScope(
+        [ValueSource(nameof(_scriptsThatRepeatAScope))] string script,
+        [ValueSource(nameof(_functionsThatReadX))] string code)
+    {
+        EvaluateInPause(script + " report(String(K()));", [code]).Should().EndWith(",1");
+    }
+
+    [Test]
+    public void AFunctionOfTheEvaluatedCodeWritesToItsScope([ValueSource(nameof(_scriptsThatRepeatAScope))] string script)
+    {
+        script = script.Replace("const x", "let x");
+        const string Code = "globalThis.K = () => x; globalThis.set = value => { x = value; }; 0";
+
+        // a second run of the script after the write
+        EvaluateInPause("function run() { " + script + " } run(); set(7); report(String(K())); run(); report(String(K()));", [Code])
+            .Should().Be("0,7,7");
+    }
+
+    /// <summary>The script and the function share the variable while the script is in the scope.</summary>
+    [TestCase("function g(p) { { let x = p; debugger; x += 10; } } g(1); g(2);", "0,11")]
+    [TestCase("for (let x = 1; x < 30; x++) { debugger; x += 10; }", "0,11")]
+    [TestCase("for (let x = 1; x < 3; x++) { debugger; set(2); report(String(x)); }", "0,2,2")]
+    [TestCase("function g(x) { debugger; x += 10; } g(1); g(2);", "0,11")]
+    public void TheScriptAndTheFunctionShareTheVariable(string script, string expected)
+    {
+        EvaluateInPause(script + " report(String(K()));", ["globalThis.K = () => x; globalThis.set = value => { x = value; }; 0"]).Should().Be(expected);
+    }
+
+    [Test]
+    public void AFunctionOfTheEvaluatedCodeKeepsThis()
+    {
+        foreach (var directive in new[] { "", "'use strict';" })
+        {
+            EvaluateInPause($"function g() {{ {directive} debugger; }} g.call({{ v: 1 }}); g.call({{ v: 2 }}); report(String(K()));", ["globalThis.K = () => this.v; 0"])
+                .Should().Be("0,1", directive);
+        }
+    }
+
+    [TestCase("function stop() { debugger; } function g(p) { { let x = p; stop(); x; } } g(1); g(2);")]
+    [TestCase("function stop() { debugger; } function g(x) { stop(); } g(1); g(2);")]
+    [TestCase("function stop() { debugger; return 4; } for (let x = 1, end = stop(); x < end; x++) { }")]
+    public void AFunctionOfTheEvaluatedCodeKeepsTheScopeOfTheFrame(string script)
+    {
+        EvaluateInPause(script + " report(String(K()));", ["globalThis.K = () => x; 0"], frame: 1).Should().Be("0,1");
+    }
+
+    [TestCase("function g(p) { { let x = p; x; } } g(1); g(2);", "0,0,1")]
+    [TestCase("for (let x = 1; x < 3; x++) { x; }", "0,0,1")]
+    [TestCase("function g(x) { x; } g(1); g(2);", "0,0,1")]
+    [TestCase("for (const x of [1, 2]) { x; }", "0,0,1")]
+    public void AFunctionCreatedAtAStepKeepsItsScope(string script, string expected)
+    {
+        EvaluateAtSteps(
+            script + " report(String(K()));",
+            static node => node is ExpressionStatement { Expression: Identifier { Name: "x" } },
+            "globalThis.K ??= () => x; 0").Should().Be(expected);
+    }
+
+    /// <summary>
+    /// With the debugger on no scope serves a second time, whether the evaluated code creates a function or not.
+    /// </summary>
+    [TestCase("x + 1")]
+    [TestCase("() => x")]
+    public void NoScopeIsUsedAgainAfterAPause(string code)
+    {
+        var engine = new Engine(options =>
+        {
+            options.Debugger.Enabled = true;
+            options.Debugger.StatementHandling = DebuggerStatementHandling.Script;
+        });
+        var pauses = 0;
+        var scopes = new List<object>();
+        engine.Debugger.Break += (_, info) =>
+        {
+            engine.Debugger.Evaluate(code);
+            pauses++;
+            foreach (var scope in new object[] { info.CurrentCallFrame.LexicalEnvironment, info.CurrentCallFrame.LexicalEnvironment._outerEnv })
+            {
+                if (!scopes.Exists(known => ReferenceEquals(known, scope)))
+                {
+                    scopes.Add(scope);
+                }
+            }
+
+            return StepMode.None;
+        };
+
+        engine.Execute("function g(p) { 'use strict'; for (const x of [p, p]) { debugger; } } g(1); g(2);");
+
+        // two scopes of the loop and one that holds them for each call
+        pauses.Should().Be(4);
+        scopes.Count.Should().Be(6);
+    }
+
+    /// <summary>
+    /// The outermost frame follows the code of its script, not the code of the paused function.
+    /// </summary>
+    [TestCase("'use strict'; (function () { debugger; })();", false, "ReferenceError,ReferenceError,none")]
+    [TestCase("(function () { 'use strict'; debugger; })();", false, "7,7,configurable")]
+    [TestCase("(function () { debugger; })();", true, "ReferenceError,ReferenceError,none")]
+    public void AnAssignmentToANewNameFollowsTheScriptOfTheOutermostFrame(string script, bool strictEngine, string expected)
+    {
+        EvaluateInPause(script, ["x = 7", ReadX, DescribeGlobalX], frame: 1, options => options.Strict = strictEngine).Should().Be(expected);
+    }
+
+    [TestCase("(function () { debugger; })();", "7,true,none")]
+    [TestCase("(function () { 'use strict'; debugger; })();", "7,SyntaxError,configurable")]
+    public void DeleteRemovesANewVarInSloppyCode(string script, string expected)
+    {
+        EvaluateInPause(script, ["var x = 7; x", "delete x", DescribeGlobalX]).Should().Be(expected);
+        EvaluateInPause(script, ["var x = 7; x", "Reflect.deleteProperty(globalThis, 'x')", DescribeGlobalX]).Should().Be("7,true,none");
+    }
+
+    /// <summary>
+    /// The name of a function expression is a constant that sloppy code writes to in vain. A pattern writes as an
+    /// assignment does.
+    /// </summary>
+    [TestCase("c = 17;")]
+    [TestCase("({ c } = { c: 17 });")]
+    [TestCase("({ c = 17 } = {});")]
+    [TestCase("[c] = [17];")]
+    [TestCase("for (c of [17]) { }")]
+    [TestCase("var c = 17;")]
+    [TestCase("var { c } = { c: 17 };")]
+    [TestCase("var { c = 17 } = {};")]
+    [TestCase("var { a: c = 17 } = {};")]
+    [TestCase("var { ...c } = {};")]
+    [TestCase("var [c] = [17];")]
+    [TestCase("var [c = 17] = [];")]
+    [TestCase("var [[c]] = [[17]];")]
+    [TestCase("for (var c of [17]) { }")]
+    [TestCase("for (var { c = 17 } of [{}]) { }")]
+    public void AWriteToTheNameOfTheFunctionExpressionFails(string code)
+    {
+        EvaluateInPause("(function c() { 'use strict'; debugger; })();", [code + " 'done'", "typeof c"]).Should().Be("TypeError,function");
+        EvaluateInPause("(function c() { debugger; })();", [code + " 'done'", "typeof c"]).Should().Be("done,function");
+    }
+
+    [Test]
+    public void AFunctionWithTheNameOfTheFunctionExpressionIsIgnored()
+    {
+        EvaluateInPause("(function x() { debugger; report(x.length); })();", ["function x(a) {} x.length", DescribeGlobalX]).Should().Be("0,none,0");
+    }
 }

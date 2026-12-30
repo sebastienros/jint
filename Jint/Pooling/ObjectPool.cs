@@ -124,14 +124,29 @@ internal sealed class ObjectPool<T> where T : class
     internal int PooledCount => (_firstItem is null ? 0 : 1) + _currentSlowPooledItems;
 
     /// <summary>
-    /// Drops every pooled instance, so that nothing a returned instance still references is kept alive by
-    /// the pool. The next allocations create fresh instances.
+    /// The instance that the next <see cref="Allocate"/> hands out, or null when it has to look further.
     /// </summary>
-    internal void Clear()
+    internal T First => _firstItem;
+
+    /// <summary>
+    /// Runs an action on every pooled instance, which stay in the pool.
+    /// </summary>
+    internal void ForEachPooled(Action<T> action)
     {
-        _firstItem = null;
-        Array.Clear(_items, 0, _items.Length);
-        _currentSlowPooledItems = 0;
+        if (_firstItem is not null)
+        {
+            action(_firstItem);
+        }
+
+        var remaining = _currentSlowPooledItems;
+        for (var i = 0; remaining > 0 && i < _items.Length; i++)
+        {
+            if (_items[i].Value is { } item)
+            {
+                action(item);
+                remaining--;
+            }
+        }
     }
 
     private T CreateInstance()

@@ -67,6 +67,7 @@ internal sealed class EcmaPositionMatcher
     private readonly bool[] _deterministic;
     // Every state deterministic: MatchAt runs the lean one-pass loop, which keeps a single fallback acceptance.
     private readonly bool _onePass;
+    internal bool IsOnePass => _onePass;
     // Per state with no non-GuardEnd guarded item, 128 entries: the first item an ASCII unit takes, or -1; null for other states.
     private readonly short[]?[] _ascii;
     // Per item.

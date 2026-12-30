@@ -43,6 +43,7 @@ public class JsonJsBenchmark
     private IsolatedScript _roundTripRecords;
     private IsolatedScript _stringifyRecordsWithReplacer;
     private IsolatedScript _parseRecordsWithReviver;
+    private IsolatedScript _parseVaryingNamesInFullTree;
 
     internal const string ParseRecordsSource = "JSON.parse(recordsJson);";
     internal const string ParseConfigSource = "JSON.parse(configJson);";
@@ -153,6 +154,49 @@ public class JsonJsBenchmark
     }
 
     /// <summary>
+    /// 50 objects of 20 properties, the name of each drawn from 32 for its place: nearly every property makes a layout
+    /// that no other object has. 32 names keep every shape below its fan-out limit of 64, and the 1,000 properties keep
+    /// a text below the 1,024 new shapes that one parse may add.
+    /// </summary>
+    internal static string BuildVaryingNamesJson(int seed)
+    {
+        var random = new Random(seed);
+        var sb = new StringBuilder(16 * 1024);
+        sb.Append('[');
+        for (var i = 0; i < 50; i++)
+        {
+            sb.Append(i == 0 ? "{" : ",{");
+            for (var j = 0; j < 20; j++)
+            {
+                sb.Append(j == 0 ? "\"" : ",\"").Append((char) ('a' + j)).Append(random.Next(32)).Append("\":").Append(random.Next(1_000));
+            }
+
+            sb.Append('}');
+        }
+
+        sb.Append(']');
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// An engine that has parsed 20 texts of varying names, about 18,700 layouts: more than the 16,384 shapes after which
+    /// a tree takes no new one from <c>JSON.parse</c>. The text that the row parses is another one.
+    /// </summary>
+    private static Engine CreateEngineWithFullShapeTree()
+    {
+        var engine = new Engine();
+        var parse = Engine.PrepareScript("JSON.parse(varyingNamesJson);");
+        for (var seed = 1; seed <= 20; seed++)
+        {
+            engine.SetValue("varyingNamesJson", BuildVaryingNamesJson(seed));
+            engine.Execute(parse);
+        }
+
+        engine.SetValue("varyingNamesJson", BuildVaryingNamesJson(seed: 42));
+        return engine;
+    }
+
+    /// <summary>
     /// Builds a fresh engine carrying the fixture every row needs, and nothing else. The three payloads
     /// are generated once in <see cref="Setup"/> and handed to every engine, so the deterministic
     /// builders stay a one-off setup cost rather than running once per row.
@@ -182,6 +226,7 @@ public class JsonJsBenchmark
         _roundTripRecords = IsolatedScript.Warm(Engine.PrepareScript(RoundTripRecordsSource), CreateEngine);
         _stringifyRecordsWithReplacer = IsolatedScript.Warm(Engine.PrepareScript(StringifyRecordsWithReplacerSource), CreateEngine);
         _parseRecordsWithReviver = IsolatedScript.Warm(Engine.PrepareScript(ParseRecordsWithReviverSource), CreateEngine);
+        _parseVaryingNamesInFullTree = IsolatedScript.Warm(Engine.PrepareScript("JSON.parse(varyingNamesJson);"), CreateEngineWithFullShapeTree);
     }
 
     [Benchmark]
@@ -209,4 +254,11 @@ public class JsonJsBenchmark
     /// <summary>The reviver is invoked once per internalized key/element; <see cref="ParseRecords"/> is its control.</summary>
     [Benchmark]
     public JsValue ParseRecordsWithReviver() => _parseRecordsWithReviver.Run();
+
+    /// <summary>
+    /// Objects whose names vary, on an engine whose shape tree is full, so that they become dictionaries. Without a
+    /// limit of the tree the warm-up gives each of them a shape, which every later parse of the same text uses again.
+    /// </summary>
+    [Benchmark]
+    public JsValue ParseVaryingNamesInFullTree() => _parseVaryingNamesInFullTree.Run();
 }

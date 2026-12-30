@@ -6,10 +6,10 @@ namespace Jint.Runtime.CallStack;
 /// The one point a stack frame shows for a node: line and column of the same place in the source.
 /// </summary>
 /// <remarks>
-/// It is the start of the node, with two exceptions that Node.js makes too. A member is shown at its property name, so
-/// that the calls of <c>a.b().c()</c> have positions of their own. A function that is called where it is written is shown
-/// at its end, next to the arguments. Every reader of frames takes the point from here: the text of a stack, the frames
-/// of the console, the debugger and the sampling profiler.
+/// It is the start of the node, with two exceptions. A member is shown at its property name, so that the calls of
+/// <c>a.b().c()</c> have positions of their own; for a method name, Node.js shows the same point. A function that is
+/// called where it is written is shown at its end, next to the arguments. Every reader of frames takes the point from
+/// here: the text of a stack, the frames of the console, the debugger and the sampling profiler.
 /// </remarks>
 internal static class StackPosition
 {

@@ -385,19 +385,17 @@ whose continuation it is.
 on this list: they resolve a promise, and the reactions attached to that promise carry their own mappings from
 row 1. Resolving a promise is not a capture point in the spec and must not become one here.
 
-**(c) The replay interpreter can run `run()` twice.** `JintStatementList.Execute` resumes at a saved statement
-index (`Jint/Runtime/Interpreter/JintStatementList.cs:139`) and **re-executes that whole statement**; the await
-inside it short-circuits to its cached value (`AsyncFunctionInstance._completedAwaits`), but sibling
-sub-expressions evaluated before the suspension are evaluated again. So in
+**(c) The replay interpreter re-enters a statement.** `JintStatementList.Execute` resumes at a saved statement
+index and **executes that statement again**. Each handler inside it parks what it has already evaluated
+(`ISuspendable.Data`), so nothing before the suspension runs a second time. In
 
 ```js
 async function f() { const x = v.run(1, sideEffect) + await g(); }
 ```
 
-`sideEffect` runs twice. This is a pre-existing Jint quirk with nothing to do with AsyncContext, but AsyncContext
-gives scripts a new and very visible way to trip over it, and a bug report will arrive phrased as an AsyncContext
-bug. The swaps themselves stay balanced (each `run` restores in its own `finally`), so the *mapping* cannot be
-corrupted by the replay — only the user callback is re-entered. Document it; do not attempt to fix it here.
+`sideEffect` runs once. A handler that forgot to park an operand would run it twice, and AsyncContext would make
+that very visible; `SuspensionAtEveryOperandTests` is where such a case belongs. The swaps stay balanced either way:
+each `run` restores in its own `finally`.
 
 **(d) `run` must not be a tail-call site.** `AsyncContext.Variable.prototype.run` and
 `Snapshot.prototype.run` invoke a user function and must regain control to restore. They are built-in

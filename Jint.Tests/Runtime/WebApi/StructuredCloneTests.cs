@@ -1140,6 +1140,7 @@ public class StructuredCloneTests
             "ObjectPrototype._objectChangeFlags",
             "PromisePrototype._constructorDescriptor",
             "PromisePrototype._constructorDescriptorVersion",
+            "PromisePrototype._untouchedVersion",
             "RegExpPrototype._builtInPropertiesVersion",
             "RegExpPrototype._execDescriptor",
             "RegExpPrototype._execDescriptorVersion",

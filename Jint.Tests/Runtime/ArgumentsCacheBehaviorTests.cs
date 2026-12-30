@@ -1,4 +1,5 @@
 ﻿using Jint.Native;
+using Jint.Runtime;
 
 namespace Jint.Tests.Runtime;
 
@@ -316,5 +317,107 @@ public class ArgumentsCacheBehaviorTests
         Caught.Exception(() => engine.Execute(first)).Should().NotBeNull();
         engine.Execute(second);
         engine.Evaluate("String(saved[0])").Should().Be("1");
+    }
+
+    /// <summary>
+    /// A read of a member leaves the arguments object in its pool, also in a function that no fast lane covers.
+    /// </summary>
+    [TestCase("return arguments[0];")]
+    [TestCase("'use strict'; return arguments[0];")]
+    [TestCase("return arguments[1] !== undefined;")]
+    [TestCase("return arguments.length;")]
+    [TestCase("return arguments?.[0];")]
+    [TestCase("return arguments['0'];")]
+    [TestCase("for (var i = 0, copy = []; i < arguments.length; i++) copy[i] = arguments[i]; return copy;")]
+    [TestCase("a = 5; return arguments[0];")]
+    [TestCase("return arguments[7];")]
+    [TestCase("return arguments.missing;")]
+    [TestCase("return arguments.constructor;")]
+    public void AReadLeavesTheArgumentsObjectInItsPool(string body)
+    {
+        var engine = new Engine();
+        engine.Execute($"function f(a) {{ {body} }}");
+
+        engine.Execute("f(1, 2);");
+
+        engine._argumentsInstancePool.PooledCount.Should().Be(1);
+    }
+
+    /// <summary>
+    /// Script receives the arguments object as the <c>this</c> of an inherited accessor or of a conversion. It may keep
+    /// it, so the object must not serve a later call.
+    /// </summary>
+    [TestCase("Object.defineProperty(Object.prototype, '5', { get() { kept = this; } });", "return arguments[5];")]
+    [TestCase("Object.defineProperty(Object.prototype, '5', { get() { kept = this; } });", "return arguments?.[5];")]
+    [TestCase("Object.defineProperty(Object.prototype, 'q', { get() { kept = this; } });", "return arguments.q;")]
+    [TestCase("Object.defineProperty(Object.prototype, '5', { get() { kept = this; }, set() { } });", "arguments[5] += 1;")]
+    [TestCase("Object.defineProperty(Object.prototype, '5', { set() { kept = this; } });", "arguments[5] = 1;")]
+    [TestCase("Object.prototype.toString = function () { kept = this; return 'z'; };", "arguments += 'a';")]
+    [TestCase("Object.prototype.valueOf = function () { kept = this; return 1; };", "arguments -= 1;")]
+    [TestCase("Object.prototype.valueOf = function () { kept = this; return 1; };", "arguments++;")]
+    [TestCase("Object.prototype.valueOf = function () { kept = this; return 1; };", "return -arguments;")]
+    [TestCase("", "var first = arguments[0]; kept = arguments; return first;")]
+    public void AnArgumentsObjectThatScriptReceivedDoesNotServeALaterCall(string setup, string body)
+    {
+        var engine = new Engine();
+        engine.Execute($$"""
+            var kept;
+            {{setup}}
+            function f() { {{body}} }
+            function later() { return arguments[0]; }
+            f(1, 2);
+            later('x', 'y');
+            """);
+
+        engine.Evaluate("kept[0] + ',' + kept[1] + ',' + kept.length").AsString().Should().Be("1,2,2");
+    }
+
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-arguments-exotic-objects-get-p-receiver
+    /// </summary>
+    [TestCase("a = 7; return arguments[0];", "7")]
+    [TestCase("arguments[0] = 7; return a + arguments[0];", "14")]
+    [TestCase("'use strict'; a = 7; return arguments[0];", "1")]
+    [TestCase("delete arguments[0]; a = 7; return arguments[0];", "undefined")]
+    [TestCase("Object.defineProperty(arguments, '0', { get() { return 'got'; } }); return arguments[0];", "got")]
+    [TestCase("arguments.length = 9; return arguments.length;", "9")]
+    [TestCase("return arguments[(a = 7, 0)];", "7")]
+    [TestCase("return arguments[{ toString() { a = 7; return '0'; } }];", "7")]
+    [TestCase("return arguments['01'] + ',' + arguments[1.5] + ',' + arguments[-1];", "undefined,undefined,undefined")]
+    [TestCase("return typeof arguments[Symbol.iterator] + (arguments.constructor === Object);", "functiontrue")]
+    [TestCase("var arguments; return arguments[0];", "1")]
+    [TestCase("var arguments = ['own']; return arguments[0] + arguments.length;", "own1")]
+    [TestCase("{ let arguments = ['own']; return arguments[0]; }", "own")]
+    [TestCase("return (() => arguments[1])();", "2")]
+    [TestCase("return eval('a = 7; arguments[0]');", "7")]
+    [TestCase("return [3].map(function () { return arguments[0] + arguments.length; })[0] + arguments[0];", "7")]
+    public void AReadOfAnArgumentsObjectSeesWhatTheSpecificationSays(string body, string expected)
+    {
+        var engine = new Engine();
+        engine.Execute($"function f(a) {{ {body} }}");
+
+        // The second call reads an object that served the first one.
+        engine.Evaluate("String(f(1, 2))").AsString().Should().Be(expected);
+        engine.Evaluate("String(f(1, 2))").AsString().Should().Be(expected);
+    }
+
+    [Test]
+    public void AParameterNamedArgumentsIsReadAsWhatItIs()
+    {
+        var engine = new Engine();
+        engine.Evaluate("(function (arguments) { return arguments[0] + arguments.length; })(['own'])").AsString().Should().Be("own1");
+        Invoking(() => engine.Evaluate("(function (arguments) { return arguments[0]; })(null)")).Should().ThrowExactly<JavaScriptException>();
+    }
+
+    /// <summary>
+    /// The pool serves every realm of the engine, and %Object.prototype% is one per realm.
+    /// </summary>
+    [Test]
+    public void APooledArgumentsObjectGetsThePrototypeOfTheRealmThatUsesIt()
+    {
+        var engine = new Engine(options => options.ExperimentalFeatures = ExperimentalFeature.All);
+        engine.Execute("(function () { return arguments?.[0]; })(1);");
+
+        engine.Evaluate("new ShadowRealm().evaluate('(function () { return Object.getPrototypeOf(arguments) === Object.prototype; })()')").AsBoolean().Should().BeTrue();
     }
 }

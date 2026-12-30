@@ -14,14 +14,23 @@ internal sealed class JintLiteralExpression : JintExpression
 
     internal static JintExpression Build(Literal expression)
     {
-        var value = expression.UserData ??= ConvertToJsValue(expression) ?? _nullMarker;
-
-        if (value is JsValue constant)
+        if (GetConstant(expression) is { } constant)
         {
             return new JintConstantExpression(expression, constant);
         }
 
         return new JintLiteralExpression(expression);
+    }
+
+    /// <summary>
+    /// The value of a literal, kept on the node, or null for a regular expression, which is a new object each time.
+    /// </summary>
+    internal static JsValue? GetConstant(Literal literal)
+    {
+        var cached = literal.UserData ??= ConvertToJsValue(literal) ?? _nullMarker;
+
+        // a prepared script holds the expression that Engine.PrepareScript built
+        return cached is JintConstantExpression prepared ? prepared.Value : cached as JsValue;
     }
 
     internal static JsValue? ConvertToJsValue(Literal literal)

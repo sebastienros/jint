@@ -121,6 +121,28 @@ public class JsArrayBuffer : ObjectInstance
     /// </summary>
     internal TypedArrayValue RawBytesToNumeric(TypedArrayElementType type, int byteIndex, bool isLittleEndian)
     {
+        switch (type)
+        {
+            case TypedArrayElementType.BigInt64:
+                {
+                    var src = _arrayBufferData.AsSpan(byteIndex);
+                    return isLittleEndian ? BinaryPrimitives.ReadInt64LittleEndian(src) : BinaryPrimitives.ReadInt64BigEndian(src);
+                }
+            case TypedArrayElementType.BigUint64:
+                {
+                    var src = _arrayBufferData.AsSpan(byteIndex);
+                    return isLittleEndian ? BinaryPrimitives.ReadUInt64LittleEndian(src) : BinaryPrimitives.ReadUInt64BigEndian(src);
+                }
+            default:
+                return RawBytesToNumber(type, byteIndex, isLittleEndian);
+        }
+    }
+
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-rawbytestonumeric for the element types whose content type is Number.
+    /// </summary>
+    internal double RawBytesToNumber(TypedArrayElementType type, int byteIndex, bool isLittleEndian)
+    {
         var block = _arrayBufferData!;
 
         // Integer element types read straight from the buffer via BinaryPrimitives: no scratch buffer,
@@ -129,7 +151,7 @@ public class JsArrayBuffer : ObjectInstance
         {
             case TypedArrayElementType.Uint8:
             case TypedArrayElementType.Uint8C:
-                return new TypedArrayValue(Types.Number, block[byteIndex], default);
+                return block[byteIndex];
             case TypedArrayElementType.Int8:
                 return (sbyte) block[byteIndex];
         }
@@ -145,10 +167,6 @@ public class JsArrayBuffer : ObjectInstance
                 return isLittleEndian ? BinaryPrimitives.ReadInt32LittleEndian(src) : BinaryPrimitives.ReadInt32BigEndian(src);
             case TypedArrayElementType.Uint32:
                 return isLittleEndian ? BinaryPrimitives.ReadUInt32LittleEndian(src) : BinaryPrimitives.ReadUInt32BigEndian(src);
-            case TypedArrayElementType.BigInt64:
-                return isLittleEndian ? BinaryPrimitives.ReadInt64LittleEndian(src) : BinaryPrimitives.ReadInt64BigEndian(src);
-            case TypedArrayElementType.BigUint64:
-                return isLittleEndian ? BinaryPrimitives.ReadUInt64LittleEndian(src) : BinaryPrimitives.ReadUInt64BigEndian(src);
         }
 
         // Floating point: BitConverter interprets in host-endian order, so reverse into the scratch
@@ -179,7 +197,7 @@ public class JsArrayBuffer : ObjectInstance
         }
     }
 
-    private static TypedArrayValue ReadFloat16(byte[] rawBytes, int byteIndex)
+    private static double ReadFloat16(byte[] rawBytes, int byteIndex)
     {
 #if SUPPORTS_HALF
         // A NaN read canonicalizes to the NaN Number value.
@@ -188,7 +206,7 @@ public class JsArrayBuffer : ObjectInstance
         {
             return double.NaN;
         }
-        return value;
+        return (double) value;
 #else
         Throw.NotImplementedException("Float16/Half type is not supported in this build");
         return default;
@@ -206,9 +224,29 @@ public class JsArrayBuffer : ObjectInstance
         ArrayBufferOrder order,
         bool? isLittleEndian = null)
     {
-        var block = _arrayBufferData!;
         // If isLittleEndian is not present, use the [[LittleEndian]] field of the surrounding agent's Agent Record.
         var littleEndian = isLittleEndian ?? BitConverter.IsLittleEndian;
+
+        switch (type)
+        {
+            case TypedArrayElementType.BigInt64:
+                WriteInt64(_arrayBufferData!, byteIndex, TypeConverter.ToBigInt64(value.BigInteger), littleEndian);
+                return;
+            case TypedArrayElementType.BigUint64:
+                WriteInt64(_arrayBufferData!, byteIndex, (long) TypeConverter.ToBigUint64(value.BigInteger), littleEndian);
+                return;
+            default:
+                SetNumberInBuffer(byteIndex, type, value.DoubleValue, littleEndian);
+                return;
+        }
+    }
+
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-setvalueinbuffer for the element types whose content type is Number.
+    /// </summary>
+    internal void SetNumberInBuffer(int byteIndex, TypedArrayElementType type, double value, bool littleEndian)
+    {
+        var block = _arrayBufferData!;
 
         // Integer element types write straight into the buffer via BinaryPrimitives: no per-element
         // byte[] allocation, no manual endian reversal. (short)/(ushort) and (int)/(uint) share the
@@ -222,71 +260,68 @@ public class JsArrayBuffer : ObjectInstance
         {
             case TypedArrayElementType.Int8:
             case TypedArrayElementType.Uint8:
-                block[byteIndex] = (byte) TypeConverter.ToInt32(value.DoubleValue);
+                block[byteIndex] = (byte) TypeConverter.ToInt32(value);
                 return;
             case TypedArrayElementType.Uint8C:
-                block[byteIndex] = TypeConverter.ToUint8Clamp(value.DoubleValue);
+                block[byteIndex] = TypeConverter.ToUint8Clamp(value);
                 return;
             case TypedArrayElementType.Int16:
             case TypedArrayElementType.Uint16:
-                {
-                    var v = (short) TypeConverter.ToInt32(value.DoubleValue);
-                    var dest = block.AsSpan(byteIndex);
-                    if (littleEndian)
-                    {
-                        BinaryPrimitives.WriteInt16LittleEndian(dest, v);
-                    }
-                    else
-                    {
-                        BinaryPrimitives.WriteInt16BigEndian(dest, v);
-                    }
-                    return;
-                }
+                WriteInt16(block, byteIndex, (short) TypeConverter.ToInt32(value), littleEndian);
+                return;
             case TypedArrayElementType.Int32:
-                WriteInt32(block, byteIndex, TypeConverter.ToInt32(value.DoubleValue), littleEndian);
+                WriteInt32(block, byteIndex, TypeConverter.ToInt32(value), littleEndian);
                 return;
             case TypedArrayElementType.Uint32:
                 // ToUint32's in-range lane spares a value in [2^31, 2^32) the bit-level slow path of ToInt32.
-                WriteInt32(block, byteIndex, (int) TypeConverter.ToUint32(value.DoubleValue), littleEndian);
+                WriteInt32(block, byteIndex, (int) TypeConverter.ToUint32(value), littleEndian);
                 return;
-            case TypedArrayElementType.BigInt64:
-                {
-                    var v = TypeConverter.ToBigInt64(value.BigInteger);
-                    var dest = block.AsSpan(byteIndex);
-                    if (littleEndian)
-                    {
-                        BinaryPrimitives.WriteInt64LittleEndian(dest, v);
-                    }
-                    else
-                    {
-                        BinaryPrimitives.WriteInt64BigEndian(dest, v);
-                    }
-                    return;
-                }
-            case TypedArrayElementType.BigUint64:
-                {
-                    var v = TypeConverter.ToBigUint64(value.BigInteger);
-                    var dest = block.AsSpan(byteIndex);
-                    if (littleEndian)
-                    {
-                        BinaryPrimitives.WriteUInt64LittleEndian(dest, v);
-                    }
-                    else
-                    {
-                        BinaryPrimitives.WriteUInt64BigEndian(dest, v);
-                    }
-                    return;
-                }
+            // Floating point: NaN encoding is implementation-defined per spec.
+            case TypedArrayElementType.Float16:
+#if SUPPORTS_HALF
+                WriteInt16(block, byteIndex, BitConverter.HalfToInt16Bits((Half) value), littleEndian);
+#else
+                Throw.NotImplementedException("Float16/Half type is not supported in this build");
+#endif
+                return;
+            case TypedArrayElementType.Float32:
+                WriteInt32(block, byteIndex, BitConverter.SingleToInt32Bits((float) value), littleEndian);
+                return;
+            case TypedArrayElementType.Float64:
+                WriteInt64(block, byteIndex, BitConverter.DoubleToInt64Bits(value), littleEndian);
+                return;
+            default:
+                Throw.ArgumentOutOfRangeException(nameof(type), type.ToString());
+                return;
         }
+    }
 
-        // Floating point: encode via BitConverter (NaN encoding is implementation-defined per spec) and
-        // copy into the buffer, reversing for big-endian order.
-        var rawBytes = FloatToRawBytes(type, value);
-        if (!littleEndian && rawBytes.Length > 1)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void WriteInt16(byte[] block, int byteIndex, short value, bool littleEndian)
+    {
+        var dest = block.AsSpan(byteIndex);
+        if (littleEndian)
         {
-            System.Array.Reverse(rawBytes);
+            BinaryPrimitives.WriteInt16LittleEndian(dest, value);
         }
-        System.Array.Copy(rawBytes, 0, block, byteIndex, rawBytes.Length);
+        else
+        {
+            BinaryPrimitives.WriteInt16BigEndian(dest, value);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void WriteInt64(byte[] block, int byteIndex, long value, bool littleEndian)
+    {
+        var dest = block.AsSpan(byteIndex);
+        if (littleEndian)
+        {
+            BinaryPrimitives.WriteInt64LittleEndian(dest, value);
+        }
+        else
+        {
+            BinaryPrimitives.WriteInt64BigEndian(dest, value);
+        }
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -300,27 +335,6 @@ public class JsArrayBuffer : ObjectInstance
         else
         {
             BinaryPrimitives.WriteInt32BigEndian(dest, value);
-        }
-    }
-
-    private static byte[] FloatToRawBytes(TypedArrayElementType type, TypedArrayValue value)
-    {
-        switch (type)
-        {
-            case TypedArrayElementType.Float16:
-#if SUPPORTS_HALF
-                return BitConverter.GetBytes((Half) value.DoubleValue);
-#else
-                Throw.NotImplementedException("Float16/Half type is not supported in this build");
-                return default!;
-#endif
-            case TypedArrayElementType.Float32:
-                return BitConverter.GetBytes((float) value.DoubleValue);
-            case TypedArrayElementType.Float64:
-                return BitConverter.GetBytes(value.DoubleValue);
-            default:
-                Throw.ArgumentOutOfRangeException(nameof(type), type.ToString());
-                return null!;
         }
     }
 

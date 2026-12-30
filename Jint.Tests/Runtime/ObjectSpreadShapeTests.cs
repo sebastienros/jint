@@ -14,11 +14,9 @@ namespace Jint.Tests.Runtime;
 public class ObjectSpreadShapeTests
 {
     // Shape-building targets are scoped to the genuine copy idiom: a literal only opts in when it
-    // contains a spread. A non-fast literal WITHOUT a spread (here forced onto the general build path
-    // by a function-valued property) stays on the plain dictionary target — it is a one-off layout
-    // with no reuse, and opting it into incremental shape-building exposed untested deopt edges that
-    // corrupted real-world bundler output (babel-standalone). This white-box test pins the boundary;
-    // the behavioral guard is the Jint.Tests.CommonScripts suite.
+    // contains a spread. A non-fast literal WITHOUT a spread stays on the plain dictionary target. One with
+    // functions leaves it at its second evaluation, on a shape it knows before it starts, and never as a
+    // shape-building target: FunctionLiteralShapeTests.
     [Test]
     public void NonSpreadGeneralLiteralIsNotShapeBuilding()
     {

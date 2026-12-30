@@ -3,6 +3,7 @@ using Jint.Native;
 using Jint.Native.Iterator;
 using Jint.Native.Object;
 using Jint.Runtime.Environments;
+using Jint.Runtime.Interpreter.Expressions;
 
 namespace Jint.Runtime;
 
@@ -711,6 +712,19 @@ internal sealed class ImportCallSuspendData : SuspendData
     public JsValue Specifier { get; set; } = JsValue.Undefined;
 }
 
+/// <summary>
+/// The handler of a computed key, or of a default or member target of a pattern, that its frame suspended in. What the
+/// operands inside it parked has their handlers as the keys, so the resume has to go through the same tree.
+/// </summary>
+/// <remarks>
+/// Keyed by the expression's syntax node, since such an expression has no handler in the tree around it.
+/// <see cref="Engine.EvaluatePropertyKeyExpression"/> parks it and takes it back.
+/// </remarks>
+internal sealed class KeyHandlerSuspendData : SuspendData
+{
+    public JintExpression Handler { get; set; } = null!;
+}
+
 internal sealed class SuspendDataDictionary
 {
     /// <summary>
@@ -727,11 +741,13 @@ internal sealed class SuspendDataDictionary
     /// Statement lists are cached on shared interpreter handlers (function definitions,
     /// blocks, switch cases), so their resume position must live on the suspendable —
     /// two live generators from the same declaration would otherwise corrupt each other.
+    /// Most suspendables track the function body and at most one block in it, so two inline slots
+    /// front the dictionary; a key never moves between a slot and the dictionary.
     /// </summary>
-    /// Most suspendables only ever track one list (the function body), so a single
-    /// inline slot fronts the dictionary; a key never moves between slot and dictionary.
     private object? _positionKey;
+    private object? _secondPositionKey;
     private uint _position;
+    private uint _secondPosition;
     private Dictionary<object, uint>? _morePositions;
 
     public uint GetStatementListPosition(object key)
@@ -739,6 +755,11 @@ internal sealed class SuspendDataDictionary
         if (ReferenceEquals(_positionKey, key))
         {
             return _position;
+        }
+
+        if (ReferenceEquals(_secondPositionKey, key))
+        {
+            return _secondPosition;
         }
 
         return _morePositions?.TryGetValue(key, out var index) == true ? index : 0;
@@ -752,10 +773,25 @@ internal sealed class SuspendDataDictionary
             return;
         }
 
-        if (_positionKey is null && _morePositions?.ContainsKey(key) != true)
+        if (ReferenceEquals(_secondPositionKey, key))
         {
-            _positionKey = key;
-            _position = index;
+            _secondPosition = index;
+            return;
+        }
+
+        if ((_positionKey is null || _secondPositionKey is null) && _morePositions?.ContainsKey(key) != true)
+        {
+            if (_positionKey is null)
+            {
+                _positionKey = key;
+                _position = index;
+            }
+            else
+            {
+                _secondPositionKey = key;
+                _secondPosition = index;
+            }
+
             return;
         }
 
@@ -769,6 +805,13 @@ internal sealed class SuspendDataDictionary
         {
             _positionKey = null;
             _position = 0;
+            return;
+        }
+
+        if (ReferenceEquals(_secondPositionKey, key))
+        {
+            _secondPositionKey = null;
+            _secondPosition = 0;
             return;
         }
 

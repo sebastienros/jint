@@ -27,10 +27,7 @@ internal sealed class ArgumentsInstancePool
 
     private JsArguments Factory()
     {
-        return new JsArguments(_engine)
-        {
-            _prototype = _engine.Realm.Intrinsics.Object.PrototypeObject
-        };
+        return new JsArguments(_engine);
     }
 
     public JsArguments Rent(JsValue[] argumentsList) => Rent(null, null, argumentsList, null);

@@ -27,6 +27,9 @@ internal sealed class JintAssignmentExpression : JintExpression
     // before it still does after it. Not a regex literal: that is an object, and converting it runs its toString.
     private readonly bool _rightIsLiteral;
 
+    // Whether the right-hand side is a binary operator, whose GetValue is Evaluate and so puts the current node back.
+    private readonly bool _rightIsBinary;
+
     // Slot-location cache for the discard-mode fast path; see SlotLocationCache for the
     // validity reasoning (with-statement shadowing, pooling, sharing by function instances).
     private SlotLocationCache _slotCache;
@@ -48,7 +51,7 @@ internal sealed class JintAssignmentExpression : JintExpression
         DoneOwned,
     }
 
-    private JintAssignmentExpression(AssignmentExpression expression) : base(expression)
+    internal JintAssignmentExpression(AssignmentExpression expression) : base(expression)
     {
         _left = Build((Expression) expression.Left);
         _leftIdentifier = _left as JintIdentifierExpression;
@@ -60,20 +63,34 @@ internal sealed class JintAssignmentExpression : JintExpression
         _isCompoundMemberEligible = _leftMember is not null
             && !_maySuspend
             && _operator is not (Operator.NullishCoalescingAssignment or Operator.LogicalAndAssignment or Operator.LogicalOrAssignment);
+        _rightIsBinary = expression.Right is NonLogicalBinaryExpression;
         _rightIsLiteral = expression.Right is Literal
         {
             Kind: TokenKind.StringLiteral or TokenKind.NumericLiteral or TokenKind.BooleanLiteral or TokenKind.NullLiteral or TokenKind.BigIntLiteral
         };
     }
 
+    internal JintExpression LeftExpression => _left;
+
     internal JintExpression RightExpression => _right;
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal JsValue ComputeCompoundValue(EvaluationContext context, JsValue originalLeftValue, JsValue rval)
-        => ComputeCompound(context, originalLeftValue, rval);
+    /// <summary>
+    /// Whether <c>??=</c>, <c>&amp;&amp;=</c> or <c>||=</c> leaves the target as it is, given its value.
+    /// </summary>
+    internal bool KeepsLeftValue(JsValue value) => _operator switch
+    {
+        Operator.NullishCoalescingAssignment => !value.IsNullOrUndefined(),
+        Operator.LogicalAndAssignment => !TypeConverter.ToBoolean(value),
+        _ => TypeConverter.ToBoolean(value),
+    };
 
     internal static JintExpression Build(AssignmentExpression expression)
     {
+        if (PrivateAssignmentExpression.TryBuild(expression) is { } privateAssignment)
+        {
+            return privateAssignment;
+        }
+
         if (expression.Operator == Operator.Assignment)
         {
             if (expression.Left is DestructuringPattern)
@@ -229,7 +246,9 @@ internal sealed class JintAssignmentExpression : JintExpression
                 out var temp)
             && temp is not null) // an uninitialized (TDZ) binding reports null; the Reference path below produces the proper ReferenceError
         {
-            originalLeftValue = temp;
+            // The value goes on: as the result where a logical assignment stops here, or to a conversion, whose
+            // valueOf receives an arguments object.
+            originalLeftValue = JintIdentifierExpression.HandOn(temp);
             lref = engine._referencePool.Rent(identifierEnvironment, _leftIdentifier.Identifier.Value, strict, thisValue: null);
         }
         else
@@ -256,120 +275,90 @@ internal sealed class JintAssignmentExpression : JintExpression
             originalLeftValue = context.Engine.GetValue(lref, returnReferenceToPool: false);
         }
 
-        var handledByOverload = false;
-        JsValue? newLeftValue = null;
-
-        if (context.OperatorOverloadingAllowed)
+        JsValue newLeftValue;
+        switch (_operator)
         {
-            newLeftValue = EvaluateOperatorOverloading(context, originalLeftValue, newLeftValue, ref handledByOverload);
+            case Operator.NullishCoalescingAssignment:
+                {
+                    if (KeepsLeftValue(originalLeftValue))
+                    {
+                        engine._referencePool.Return(lref);
+                        return originalLeftValue;
+                    }
 
-            // RHS suspended during the overloading attempt; save LHS state and bail
-            // so the operator-switch below doesn't double-evaluate _right.
-            if (context.IsSuspended())
-            {
-                HandleSuspendedRight(engine, suspendable, lref, originalLeftValue);
-                return newLeftValue!;
-            }
+                    var rval = NamedEvaluation(context, _right);
+                    if (context.IsSuspended())
+                    {
+                        HandleSuspendedRight(engine, suspendable, lref, originalLeftValue);
+                        return rval;
+                    }
+
+                    newLeftValue = rval;
+                    break;
+                }
+
+            case Operator.LogicalAndAssignment:
+                {
+                    if (KeepsLeftValue(originalLeftValue))
+                    {
+                        engine._referencePool.Return(lref);
+                        return originalLeftValue;
+                    }
+
+                    var rval = NamedEvaluation(context, _right);
+                    if (context.IsSuspended())
+                    {
+                        HandleSuspendedRight(engine, suspendable, lref, originalLeftValue);
+                        return rval;
+                    }
+
+                    newLeftValue = rval;
+                    break;
+                }
+
+            case Operator.LogicalOrAssignment:
+                {
+                    if (KeepsLeftValue(originalLeftValue))
+                    {
+                        engine._referencePool.Return(lref);
+                        return originalLeftValue;
+                    }
+
+                    var rval = NamedEvaluation(context, _right);
+                    if (context.IsSuspended())
+                    {
+                        HandleSuspendedRight(engine, suspendable, lref, originalLeftValue);
+                        return rval;
+                    }
+
+                    newLeftValue = rval;
+                    break;
+                }
+
+            default:
+                {
+                    var rval = _right.GetValue(context);
+                    if (context.IsSuspended())
+                    {
+                        HandleSuspendedRight(engine, suspendable, lref, originalLeftValue);
+                        return rval;
+                    }
+
+                    JsValue? overloaded = null;
+                    if (context.OperatorOverloadingAllowed)
+                    {
+                        overloaded = EvaluateOperatorOverloading(context, originalLeftValue, rval);
+                    }
+
+                    newLeftValue = overloaded ?? ComputeCompound(context, originalLeftValue, rval);
+                    break;
+                }
         }
 
-        if (!handledByOverload)
-        {
-            switch (_operator)
-            {
-                case Operator.NullishCoalescingAssignment:
-                    {
-                        if (!originalLeftValue.IsNullOrUndefined())
-                        {
-                            engine._referencePool.Return(lref);
-                            return MaterializeIfArguments(originalLeftValue);
-                        }
-
-                        var rval = NamedEvaluation(context, _right);
-                        if (context.IsSuspended())
-                        {
-                            HandleSuspendedRight(engine, suspendable, lref, originalLeftValue);
-                            return rval;
-                        }
-
-                        newLeftValue = rval;
-                        break;
-                    }
-
-                case Operator.LogicalAndAssignment:
-                    {
-                        if (!TypeConverter.ToBoolean(originalLeftValue))
-                        {
-                            engine._referencePool.Return(lref);
-                            return MaterializeIfArguments(originalLeftValue);
-                        }
-
-                        var rval = NamedEvaluation(context, _right);
-                        if (context.IsSuspended())
-                        {
-                            HandleSuspendedRight(engine, suspendable, lref, originalLeftValue);
-                            return rval;
-                        }
-
-                        newLeftValue = rval;
-                        break;
-                    }
-
-                case Operator.LogicalOrAssignment:
-                    {
-                        if (TypeConverter.ToBoolean(originalLeftValue))
-                        {
-                            engine._referencePool.Return(lref);
-                            return MaterializeIfArguments(originalLeftValue);
-                        }
-
-                        var rval = NamedEvaluation(context, _right);
-                        if (context.IsSuspended())
-                        {
-                            HandleSuspendedRight(engine, suspendable, lref, originalLeftValue);
-                            return rval;
-                        }
-
-                        newLeftValue = rval;
-                        break;
-                    }
-
-                default:
-                    {
-                        var rval = _right.GetValue(context);
-                        if (context.IsSuspended())
-                        {
-                            HandleSuspendedRight(engine, suspendable, lref, originalLeftValue);
-                            return rval;
-                        }
-
-                        newLeftValue = ComputeCompound(context, originalLeftValue, rval);
-                        break;
-                    }
-            }
-        }
-
-        engine.PutValue(lref, newLeftValue!);
+        engine.PutValue(lref, newLeftValue);
 
         engine._referencePool.Return(lref);
-        return newLeftValue!;
-    }
-
-    /// <summary>
-    /// A logical/nullish compound assignment (<c>??=</c>/<c>||=</c>/<c>&amp;&amp;=</c>) can short-circuit and
-    /// yield the current left-hand binding value as the expression result without ever reading it through
-    /// the identifier read path. When that value is the pooled <see cref="JsArguments"/> object it must opt
-    /// out of the pool before it escapes — otherwise a later call reuses its backing array and corrupts the
-    /// escaped object. Mirrors <c>JintIdentifierExpression.GetValue</c>'s materialize-on-read; the guard keeps
-    /// the common non-arguments assignment untouched.
-    /// </summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static JsValue MaterializeIfArguments(JsValue value)
-    {
-        if (value is JsArguments argumentsInstance)
-        {
-            argumentsInstance.Materialize();
-        }
-        return value;
+        return newLeftValue;
     }
 
     /// <summary>
@@ -413,7 +402,7 @@ internal sealed class JintAssignmentExpression : JintExpression
         }
         else
         {
-            result = ComputeCompound(context, left, _right.GetValue(context));
+            result = ComputeCompound(context, JintIdentifierExpression.HandOn(left), _right.GetValue(context));
         }
 
         // A string the append has just created is held by nothing else, so the binding can own it. Only when the left
@@ -626,51 +615,7 @@ internal sealed class JintAssignmentExpression : JintExpression
 
         if (rval is null && _operator != Operator.ExponentiationAssignment)
         {
-            double result;
-            switch (_operator)
-            {
-                case Operator.AdditionAssignment:
-                    result = left + right;
-                    break;
-                case Operator.SubtractionAssignment:
-                    result = left - right;
-                    break;
-                case Operator.MultiplicationAssignment:
-                    result = left * right;
-                    break;
-                case Operator.DivisionAssignment:
-                    // IEEE 754 division matches the ECMAScript algorithm for all special cases
-                    result = left / right;
-                    break;
-                case Operator.RemainderAssignment:
-                    // int32 lane avoids native fmod for integral operands; the fallback IEEE 754
-                    // remainder (fmod) matches the ECMAScript algorithm for all special cases
-                    result = RemainderUnboxed(left, right);
-                    break;
-                case Operator.BitwiseAndAssignment:
-                    result = JintBinaryExpression.EvaluateBitwiseDouble(Operator.BitwiseAnd, left, right);
-                    break;
-                case Operator.BitwiseOrAssignment:
-                    result = JintBinaryExpression.EvaluateBitwiseDouble(Operator.BitwiseOr, left, right);
-                    break;
-                case Operator.BitwiseXorAssignment:
-                    result = JintBinaryExpression.EvaluateBitwiseDouble(Operator.BitwiseXor, left, right);
-                    break;
-                case Operator.LeftShiftAssignment:
-                    result = JintBinaryExpression.EvaluateBitwiseDouble(Operator.LeftShift, left, right);
-                    break;
-                case Operator.RightShiftAssignment:
-                    result = JintBinaryExpression.EvaluateBitwiseDouble(Operator.RightShift, left, right);
-                    break;
-                case Operator.UnsignedRightShiftAssignment:
-                    result = JintBinaryExpression.EvaluateBitwiseDouble(Operator.UnsignedRightShift, left, right);
-                    break;
-                default:
-                    Throw.NotImplementedException();
-                    return false;
-            }
-
-            declarativeEnvironment.SetNumberSlot(slotIndex, result);
+            declarativeEnvironment.SetNumberSlot(slotIndex, ComputeCompoundNumber(left, right));
             return true;
         }
 
@@ -678,6 +623,122 @@ internal sealed class JintAssignmentExpression : JintExpression
         var newLeftValue = ComputeCompound(context, JsNumber.Create(left), rval ?? JsNumber.Create(right));
         declarativeEnvironment.SetMutableBinding(_leftIdentifier.Identifier.Key, newLeftValue, context.Engine.ExecutionContext.Strict);
         return true;
+    }
+
+    /// <summary>
+    /// Evaluates the right-hand side and applies the operator to a left operand that is a Number: null and the result in
+    /// <paramref name="number"/> when both operands are Numbers, and the result itself otherwise. Only for a node whose
+    /// operands cannot suspend, without operator overloading.
+    /// </summary>
+    internal JsValue? EvaluateCompoundNumberOrValue(EvaluationContext context, double left, out double number)
+    {
+        var rval = EvaluateRightNumberOrValue(context, out var right);
+        if (rval is null && _operator != Operator.ExponentiationAssignment)
+        {
+            number = ComputeCompoundNumber(left, right);
+            return null;
+        }
+
+        number = 0;
+        return ComputeCompound(context, JsNumber.Create(left), rval ?? JsNumber.Create(right));
+    }
+
+    /// <summary>
+    /// Evaluates the right-hand side and applies the operator to the value of the member that is assigned. A Number on
+    /// the left takes the right-hand side unboxed, so that <c>o.x += a * b</c> makes one box, the one that is stored.
+    /// The conditions are those of <see cref="EvaluateCompoundNumberOrValue"/>.
+    /// </summary>
+    internal JsValue EvaluateCompoundValue(EvaluationContext context, JsValue left)
+    {
+        if (NumberOrValue(left, out var leftNumber) is null)
+        {
+            return EvaluateCompoundNumberOrValue(context, leftNumber, out var number) ?? JsNumber.Create(number);
+        }
+
+        return ComputeCompound(context, left, _right.GetValue(context));
+    }
+
+    /// <summary>
+    /// <see cref="JintExpression.EvaluateNumberOrValue"/> of the right-hand side, which leaves the current node where
+    /// <see cref="JintExpression.GetValue"/> leaves it. The operator and the store run next, and what they throw is
+    /// reported there.
+    /// </summary>
+    private JsValue? EvaluateRightNumberOrValue(EvaluationContext context, out double number)
+    {
+        var right = _right;
+        if (_rightIsBinary)
+        {
+            var oldSyntaxElement = context.LastSyntaxElement;
+            context.PrepareFor(right._expression);
+            var value = right.EvaluateNumberOrValue(context, out number);
+            context.LastSyntaxElement = oldSyntaxElement;
+            return value;
+        }
+
+        if (right is JintIdentifierExpression)
+        {
+            context.LastSyntaxElement = right._expression;
+            return right.EvaluateNumberOrValue(context, out number);
+        }
+
+        // The unboxed lane of a member read leaves the node where its GetValue does; that of a unary operator does not.
+        return right is JintMemberExpression
+            ? right.EvaluateNumberOrValue(context, out number)
+            : NumberOrValue(right.GetValue(context), out number);
+    }
+
+    /// <summary>
+    /// The operator applied to two Numbers, for every compound assignment but <c>**=</c> and the logical ones.
+    /// Inlined, so that <see cref="TryCompoundUnboxed"/> stays one method.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private double ComputeCompoundNumber(double left, double right)
+    {
+        double result;
+        switch (_operator)
+        {
+            case Operator.AdditionAssignment:
+                result = left + right;
+                break;
+            case Operator.SubtractionAssignment:
+                result = left - right;
+                break;
+            case Operator.MultiplicationAssignment:
+                result = left * right;
+                break;
+            case Operator.DivisionAssignment:
+                // IEEE 754 division matches the ECMAScript algorithm for all special cases
+                result = left / right;
+                break;
+            case Operator.RemainderAssignment:
+                // int32 lane avoids native fmod for integral operands; the fallback IEEE 754
+                // remainder (fmod) matches the ECMAScript algorithm for all special cases
+                result = RemainderUnboxed(left, right);
+                break;
+            case Operator.BitwiseAndAssignment:
+                result = JintBinaryExpression.EvaluateBitwiseDouble(Operator.BitwiseAnd, left, right);
+                break;
+            case Operator.BitwiseOrAssignment:
+                result = JintBinaryExpression.EvaluateBitwiseDouble(Operator.BitwiseOr, left, right);
+                break;
+            case Operator.BitwiseXorAssignment:
+                result = JintBinaryExpression.EvaluateBitwiseDouble(Operator.BitwiseXor, left, right);
+                break;
+            case Operator.LeftShiftAssignment:
+                result = JintBinaryExpression.EvaluateBitwiseDouble(Operator.LeftShift, left, right);
+                break;
+            case Operator.RightShiftAssignment:
+                result = JintBinaryExpression.EvaluateBitwiseDouble(Operator.RightShift, left, right);
+                break;
+            case Operator.UnsignedRightShiftAssignment:
+                result = JintBinaryExpression.EvaluateBitwiseDouble(Operator.UnsignedRightShift, left, right);
+                break;
+            default:
+                Throw.NotImplementedException();
+                return 0;
+        }
+
+        return result;
     }
 
     /// <summary>
@@ -815,7 +876,11 @@ internal sealed class JintAssignmentExpression : JintExpression
         }
     }
 
-    private JsValue? EvaluateOperatorOverloading(EvaluationContext context, JsValue originalLeftValue, JsValue? newLeftValue, ref bool handledByOverload)
+    /// <summary>
+    /// The result of the CLR operator that the two values select, or <see langword="null"/> if there is none. It takes
+    /// the right-hand side as a value, because that runs once whether an operator applies or not.
+    /// </summary>
+    private JsValue? EvaluateOperatorOverloading(EvaluationContext context, JsValue originalLeftValue, JsValue rval)
     {
         string? operatorClrName = null;
         switch (_operator)
@@ -859,28 +924,13 @@ internal sealed class JintAssignmentExpression : JintExpression
                 break;
         }
 
-        if (operatorClrName != null)
+        if (operatorClrName is not null
+            && JintBinaryExpression.TryOperatorOverloading(context, originalLeftValue, rval, operatorClrName, out var result))
         {
-            var rval = _right.GetValue(context);
-
-            // If RHS suspended, return immediately so the caller can detect
-            // IsSuspended and save state. Without this, the operator-switch
-            // below would call _right.GetValue again, re-running side effects
-            // inside the await argument and registering a second pair of
-            // promise handlers.
-            if (context.IsSuspended())
-            {
-                return rval;
-            }
-
-            if (JintBinaryExpression.TryOperatorOverloading(context, originalLeftValue, rval, operatorClrName, out var result))
-            {
-                newLeftValue = JsValue.FromObject(context.Engine, result);
-                handledByOverload = true;
-            }
+            return JsValue.FromObject(context.Engine, result);
         }
 
-        return newLeftValue;
+        return null;
     }
 
     private JsValue NamedEvaluation(EvaluationContext context, JintExpression expression)
@@ -1401,10 +1451,22 @@ internal sealed class JintAssignmentExpression : JintExpression
             // `m[i] = v` over fresh arrays). Hole fills, out-of-order growth and every restricted
             // state defer to the full PutValue path below.
             if (lref.Base is JsArray array
+                && !lref.IsSuperReference
                 && array.CanUseFastAccess
                 && lref.ReferencedName is JsNumber indexNumber
                 && ArrayInstance.IsArrayIndex(indexNumber, out var arrayIndex)
                 && (array.TryWriteExistingDense(arrayIndex, rval) || array.TryAppendDense(arrayIndex, rval)))
+            {
+                engine._referencePool.Return(lref);
+                return rval;
+            }
+
+            // The same for an element of a typed array, when there is nothing to convert.
+            if (rval is JsNumber elementValue
+                && lref.Base is JsTypedArray typedArray
+                && !lref.IsSuperReference
+                && lref.ReferencedName is JsNumber elementIndex
+                && typedArray.TryWriteNumber(elementIndex._value, elementValue._value))
             {
                 engine._referencePool.Return(lref);
                 return rval;

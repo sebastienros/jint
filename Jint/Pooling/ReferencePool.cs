@@ -45,9 +45,18 @@ internal sealed class ReferencePool
     }
 
     /// <summary>
-    /// Drops the pooled instances: a returned <see cref="Reference"/> keeps its base and this values.
+    /// Releases what the pooled instances last named, and keeps the instances. <see cref="Return"/> leaves that to the
+    /// end of the host's entry (<c>Engine.ExitHostCall</c>), because it runs once per property access.
     /// </summary>
-    internal void Clear() => _pool.Clear();
+    internal void ReleaseValues()
+    {
+        // A rent takes the first instance if there is one, and a return puts an instance there if there is none. So
+        // where the first is still released, nothing has been rented since the last time.
+        if (_pool.First is not { IsReleased: true })
+        {
+            _pool.ForEachPooled(static reference => reference.Release());
+        }
+    }
 
     public void Return(Reference? reference)
     {

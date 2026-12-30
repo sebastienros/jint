@@ -20,8 +20,8 @@ namespace Jint.Tests.Runtime;
 /// sub-expressions park — a binary operator's left operand, an addition chain's accumulator, an
 /// argument buffer — is keyed on the handler instance that parked it, so the key expression has to be
 /// the same handler on the replay as it was on the way in. Every key position now takes its handler
-/// from the engine's per-node cache instead of building a throwaway one per evaluation
-/// (<c>Engine.GetOrBuildPropertyKeyExpression</c>).
+/// from the engine's per-node cache instead of building a throwaway one per evaluation, and a frame that
+/// is suspended in one keeps it (<c>Engine.EvaluatePropertyKeyExpression</c>).
 /// </para>
 /// </summary>
 public class SuspendedComputedKeyTests
@@ -310,6 +310,21 @@ public class SuspendedComputedKeyTests
             a.next('1'); b.next('2');
             calls + '|' + JSON.stringify(r);
             """).Should().Be("2|[{\"k1a1\":\"a\"},{\"k2b2\":\"b\"}]");
+    }
+
+    [TestCase("return Object.keys({ [f() + (yield 1) + (yield 2)]: 0 })[0];")]
+    [TestCase("return Object.getOwnPropertyNames(class { static [f() + (yield 1) + (yield 2)]() {} }).find(k => k[0] === 'k');")]
+    [TestCase("let a; ({ a = f() + (yield 1) + (yield 2) } = {}); return a;")]
+    [TestCase("const o = {}; [o[f() + (yield 1) + (yield 2)]] = [0]; return Object.keys(o)[0];")]
+    public void AKeyThatIsSuspendedKeepsItsHandlerWhenTheCacheIsEmptied(string body)
+    {
+        var engine = new Engine();
+        engine.Execute($"{CountingKey} function* g() {{ {body} }} var it = g(), x = 'x'; it.next(); it.next('a');");
+
+        // Each computed key is a node of its own, which takes an entry.
+        engine.Execute(string.Concat(Enumerable.Repeat("({ [x]: 0 });", Engine.HandlerTreeCacheCeiling + 1)));
+
+        engine.Evaluate("it.next('b').value + '|' + calls").AsString().Should().Be("k1ab|1");
     }
 
     // ------------------------------------------------------------------ class bodies
