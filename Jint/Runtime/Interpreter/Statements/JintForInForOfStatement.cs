@@ -34,6 +34,10 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
     // Whether the head's pattern contains an await or a yield of the enclosing frame, so that it takes the
     // destructuring's resumable lane and a suspension inside it parks the iteration it belongs to.
     private readonly bool _patternMaySuspend;
+
+    // Whether the frame can suspend while the loop runs, so that an iteration has to be kept for the resume: in the
+    // head's target, in the body, or by the loop itself. The right-hand side is over by then.
+    private readonly bool _loopMaySuspend;
     private readonly JintExpression _right;
     private readonly List<Key>? _tdzNames;
     private readonly bool _destructuring;
@@ -46,9 +50,10 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
 
     // Per-iteration environment reuse: for-of/for-in create a fresh binding per iteration with
     // no copy step, so when nothing in the body (or a destructuring default) captures the
-    // environment, one fixed-slot environment reset per iteration is unobservable — and its
-    // stable identity keeps per-node slot caches in the body hot. The pooled instance lives on
-    // this handler (per statement list); the Interlocked + engine-identity discipline mirrors
+    // environment, one fixed-slot environment reset per iteration is unobservable, unless the
+    // loop suspends and has to find the environment again — and its stable identity keeps
+    // per-node slot caches in the body hot. The pooled instance lives on this handler (per
+    // statement list); the Interlocked + engine-identity discipline mirrors
     // JintForStatement._cachedLoopEnv (a cached env must never pin a foreign engine, #2560).
     private readonly bool _canReuseIterationEnv;
     private readonly Key[]? _iterationSlotNames;
@@ -57,7 +62,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
 
     // Per-statement pooled for-in key iterator (Enumerate kind only). Each loop entry otherwise allocates
     // a fresh ForInIterator plus, on the first prototype-chain descent, a List<CompletedLevel>. Reused only
-    // in a non-suspendable frame (the loop then runs to completion, freeing the instance by the finally) and
+    // by a loop that cannot suspend (it then runs to completion, freeing the instance by the finally) and
     // taken via Interlocked.Exchange, so a nested/recursive enumeration of the SAME statement finds the cache
     // emptied and allocates its own — pooling never shares live enumeration state. Engine-identity checked,
     // mirroring _cachedIterationEnv (a cached instance must never pin/serve a foreign engine, #2560).
@@ -76,7 +81,8 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
         _forBody = statement.Body;
         _iterationKind = IterationKind.Enumerate;
         InitializeLhs(out _lhsKind, out _disposeHint, out _tdzNames, out _destructuring, out _assignmentPattern, out _expr);
-        _patternMaySuspend = _assignmentPattern is not null && MaySuspendVisitor.MaySuspend(_assignmentPattern);
+        _patternMaySuspend = _assignmentPattern is not null && SuspensionPoints.MaySuspend(_assignmentPattern);
+        _loopMaySuspend = SuspensionPoints.MaySuspend(_leftNode) || SuspensionPoints.MaySuspend(_forBody);
         _body = new ProbablyBlockStatement(_forBody);
         _right = JintExpression.Build(_rightExpression);
 
@@ -101,7 +107,11 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
         _forBody = statement.Body;
         _iterationKind = statement.Await ? IterationKind.AsyncIterate : IterationKind.Iterate;
         InitializeLhs(out _lhsKind, out _disposeHint, out _tdzNames, out _destructuring, out _assignmentPattern, out _expr);
-        _patternMaySuspend = _assignmentPattern is not null && MaySuspendVisitor.MaySuspend(_assignmentPattern);
+        _patternMaySuspend = _assignmentPattern is not null && SuspensionPoints.MaySuspend(_assignmentPattern);
+        _loopMaySuspend = statement.Await
+                          || _disposeHint == DisposeHint.Async
+                          || SuspensionPoints.MaySuspend(_leftNode)
+                          || SuspensionPoints.MaySuspend(_forBody);
 
         // Only a using or await using head registers resources, and only a body that is not a block can leave as an
         // exception: see DisposingIterationBody. Every other loop runs its body as it always has.
@@ -373,12 +383,12 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
 
             var obj = TypeConverter.ToObject(engine.Realm, exprValue);
 
-            // Reuse a parked iterator when not in a suspendable (generator/async) frame — the loop then
+            // Reuse a parked iterator when the loop cannot suspend — it then
             // runs start-to-finish, so the instance is free again by BodyEvaluation's finally. Interlocked
             // take empties the cache, so a nested/recursive enumeration of the same statement allocates its
             // own instance and never shares live state.
             IteratorInstance.ForInIterator? pooled = null;
-            if (suspendable is null)
+            if (!_loopMaySuspend)
             {
                 pooled = System.Threading.Interlocked.Exchange(ref _cachedForInIterator, null);
             }
@@ -452,7 +462,9 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
         IteratorKind iteratorKind = IteratorKind.Sync)
     {
         var engine = context.Engine;
-        var suspendable = engine.ExecutionContext.Suspendable;
+
+        // null while nothing can suspend, which is what lets the loop run without any of the bookkeeping below
+        var suspendable = _loopMaySuspend ? engine.ExecutionContext.Suspendable : null;
         var oldEnv = engine.ExecutionContext.LexicalEnvironment;
 
         // When resuming from await/yield inside a body with let declarations,
@@ -480,7 +492,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
             engine.UpdateLexicalEnvironment(oldEnv);
         }
 
-        // Reusable fixed-slot iteration environment: gated on a non-suspendable context so a
+        // Reusable fixed-slot iteration environment: gated on a loop that cannot suspend so a
         // pooled env never round-trips through suspend/resume save-and-restore. ResetSlots at
         // each iteration start re-establishes TDZ; the stable identity keeps body slot caches hot.
         DeclarativeEnvironment? reusableEnv = null;
@@ -1076,7 +1088,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
 
             // Park the reusable iteration environment for the next loop entry; reset at park
             // time so the cached env doesn't root the completed loop's values or scope chain.
-            // Reuse is gated on non-suspendable contexts, so the loop cannot exit suspended.
+            // Reuse is gated on a loop that cannot suspend, so it cannot exit suspended.
             if (reusableEnv is not null)
             {
                 reusableEnv._outerEnv = null;
@@ -1084,7 +1096,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
                 System.Threading.Interlocked.Exchange(ref _cachedIterationEnv, reusableEnv);
             }
 
-            // Park the for-in key iterator for the next entry. Gated on a non-suspendable frame (the loop
+            // Park the for-in key iterator for the next entry. Gated on a loop that cannot suspend (it
             // ran to completion, so the instance is no longer referenced by suspend data or the body) and
             // on engine identity. Cleared first so the cache never roots the finished enumeration's object.
             if (iterationKind == IterationKind.Enumerate
@@ -1325,6 +1337,11 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
         JsValue accumulatedValue)
     {
         var engine = context.Engine;
+
+        if (HostContractVerification.Enabled)
+        {
+            SuspensionPoints.Verify(engine, _statement!);
+        }
 
         if (asyncInstance is not null)
         {
@@ -1617,6 +1634,11 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
         catch (Exception e) when (ThrowCompletion.Is(e))
         {
             return FinishAsyncIteratorClose(context, iteratorRecord, completion, ThrowCompletion.ValueOf(e, engine.Realm), rejected: true);
+        }
+
+        if (HostContractVerification.Enabled)
+        {
+            SuspensionPoints.Verify(engine, _statement!);
         }
 
         var data = suspendable.Data.GetOrCreate<ForAwaitSuspendData>(this, iteratorRecord);

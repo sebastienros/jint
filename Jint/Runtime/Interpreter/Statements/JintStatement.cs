@@ -48,7 +48,7 @@ internal abstract class JintStatement
     /// <summary>
     /// Tight-loop entry: executes the statement for side effects only, skipping the per-statement
     /// ceremony (PrepareFor, constraint checks, Completion materialization) where an override can
-    /// prove it dead. Callers guarantee a non-suspendable frame, no exact constraint/debug checks
+    /// prove it dead. Callers guarantee that the statement cannot suspend, no exact constraint/debug checks
     /// (amortized constraints stay live via the caller's own countdown-driven cadence), dead
     /// completion values, and a statement shape vetted by <see cref="JintForStatement"/>'s tight-body
     /// predicate (no break/continue/return/labels, so only Normal completions can occur). The base
@@ -209,6 +209,17 @@ internal abstract class JintStatement
         return suspendable.LastSuspensionNode as Node
             ?? (suspendable.LastSuspensionNode as JintExpression)?._expression as Node
             ?? (suspendable.LastSuspensionNode as JintStatement)?._statement;
+    }
+
+    /// <summary>
+    /// How a statement ends when one of its operands has suspended the frame. The statement asks
+    /// <see cref="EvaluationContext.IsSuspended"/> as soon as it has the operand, before it uses the value or runs
+    /// anything else: the value is a placeholder, and the resume evaluates the statement again.
+    /// </summary>
+    internal static Completion SuspendedInOperand(EvaluationContext context, Node source)
+    {
+        var suspendedValue = context.Engine.ExecutionContext.Suspendable?.SuspendedValue ?? JsValue.Undefined;
+        return new Completion(CompletionType.Return, suspendedValue, source);
     }
 
     internal static bool IsNodeInsideRange(Node node, in Range range)

@@ -23,7 +23,7 @@ internal sealed class JintDoWhileStatement : JintIterationStatement<DoWhileState
         _test = JintExpression.Build(statement.Test);
         _labelSetName = statement.LabelSet?.Name;
 
-        if (JintForStatement.IsTightBodyShape(statement.Body))
+        if (!SuspensionPoints.MaySuspend(statement) && JintForStatement.IsTightBodyShape(statement.Body))
         {
             if (_body.BlockStatement is { } bodyBlock)
             {
@@ -53,8 +53,7 @@ internal sealed class JintDoWhileStatement : JintIterationStatement<DoWhileState
         if (_tightBodyEligible
             && !context.CompletionValuesObservable
             && !context.ShouldRunPerStatementChecks
-            && !context.DebugMode
-            && context.Engine.ExecutionContext.Suspendable is null)
+            && !context.DebugMode)
         {
             return TightDoWhileBody(context);
         }

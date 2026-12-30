@@ -138,26 +138,8 @@ internal sealed class JintCallExpression : JintExpression
         _fastArgsEligible = !_arguments.HasSpreads && _argCount <= 2;
         _regLaneEligible = !_arguments.HasSpreads && _argCount is >= 1 and <= MaxRegisterArguments;
 
-        _argumentsMaySuspend = ArgumentsMaySuspend(expression.Arguments.AsSpan());
+        _argumentsMaySuspend = SuspensionPoints.AnyMaySuspend(expression.Arguments.AsSpan());
         _delegatesEvaluation = _calleeIsSuper || _argumentsMaySuspend;
-    }
-
-    /// <summary>
-    /// Whether one of <paramref name="arguments"/> contains an <c>await</c> or a <c>yield</c> of the enclosing
-    /// frame, which is what makes a call's handler keep its callee for the resume. Shared with
-    /// <see cref="JintNewExpression"/>.
-    /// </summary>
-    internal static bool ArgumentsMaySuspend(ReadOnlySpan<Expression> arguments)
-    {
-        foreach (var argument in arguments)
-        {
-            if (argument is not null && MaySuspendVisitor.MaySuspend(argument))
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     internal override void EnableShortCircuitPropagation() => _propagatesShortCircuit = true;
@@ -349,11 +331,9 @@ internal sealed class JintCallExpression : JintExpression
 
         // Fast-call lane. Gated on callee identity, so a re-assigned or shadowed built-in, a different
         // engine's instance, or any non-built-in callee simply misses and takes the path below.
-        // Debug mode is excluded because the debugger walks the call stack, and generator/async frames
-        // are excluded because argument evaluation there must go through ExpressionCache's resume
-        // buffer rather than straight into locals.
+        // Debug mode is excluded because the debugger walks the call stack. No argument can suspend
+        // here, where they go straight into locals: _delegatesEvaluation sends those that can elsewhere.
         if (_fastArgsEligible
-            && suspendable is null
             && ReferenceEquals(func, _fastCallee)
             && _fastShape.Supported
             && !engine._isDebugMode)
@@ -383,11 +363,8 @@ internal sealed class JintCallExpression : JintExpression
         // one reference compare against a field that is null unless this site's last callee was an
         // eligible ScriptFunction. Everything else the lane needs — the argument evaluation, the
         // reference return, the frame and the dispatch — lives in RegisterLaneCall, so this method
-        // grows by the guard alone. Generator/async frames are the one part of the gate that can
-        // still differ between two evaluations of the same node (argument evaluation there must go
-        // through ExpressionCache's resume buffer rather than straight into locals), so they stay a
-        // runtime test — second, because it can only exclude a site the compare already accepted.
-        if (ReferenceEquals(func, _regCallee) && suspendable is null)
+        // grows by the guard alone.
+        if (ReferenceEquals(func, _regCallee))
         {
             return RegisterLaneCall(context, engine, Unsafe.As<ScriptFunction>(func), thisObject, referenceRecord, tailCall);
         }
@@ -546,7 +523,7 @@ internal sealed class JintCallExpression : JintExpression
     /// <para>
     /// This is <see cref="EvaluateInternal"/>'s generic lane with that bookkeeping added, and none of its fast
     /// lanes: the built-in and register lanes never serve a frame that can suspend, and the member-call lane
-    /// produces the same answer as the generic one. Only a site <see cref="MaySuspendVisitor"/> flags at build
+    /// produces the same answer as the generic one. Only a site <see cref="SuspensionPoints"/> flags at build
     /// time comes here, through the test <c>super(…)</c> always cost, so no other call pays for it. It keeps the
     /// dispatch in sync with the generic lane, and records nothing in the lanes' callee caches.
     /// </para>

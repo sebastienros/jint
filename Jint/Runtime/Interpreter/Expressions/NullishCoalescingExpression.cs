@@ -8,10 +8,12 @@ internal sealed class NullishCoalescingExpression : JintExpression
     private readonly JintExpression _left;
     private readonly JintExpression? _right;
     private readonly JsValue? _constant;
+    private readonly bool _maySuspend;
 
     public NullishCoalescingExpression(LogicalExpression expression) : base(expression)
     {
         _left = JintStackProbeExpression.BuildOperand(expression.Left);
+        _maySuspend = SuspensionPoints.MaySuspend(expression);
 
         // we can create a fast path for common literal case like variable ?? 0
         if (expression.Right is Literal l)
@@ -40,7 +42,7 @@ internal sealed class NullishCoalescingExpression : JintExpression
     private JsValue EvaluateConstantOrExpression(EvaluationContext context)
     {
         JsValue left;
-        var suspendable = context.Engine?.ExecutionContext.Suspendable;
+        var suspendable = _maySuspend ? context.Engine?.ExecutionContext.Suspendable : null;
         if (suspendable is { IsResuming: true }
             && suspendable.Data.TryTake(this, out LeftOperandSuspendData? suspendData))
         {
@@ -51,7 +53,7 @@ internal sealed class NullishCoalescingExpression : JintExpression
             left = _left.GetValue(context);
 
             // Check for generator suspension after evaluating left operand
-            if (context.IsSuspended())
+            if (_maySuspend && context.IsSuspended())
             {
                 return left;
             }
@@ -68,14 +70,9 @@ internal sealed class NullishCoalescingExpression : JintExpression
         }
 
         var right = _right!.GetValue(context);
-        if (context.IsSuspended())
+        if (suspendable is not null && context.IsSuspended())
         {
-            if (suspendable is not null)
-            {
-                suspendable.Data.GetOrCreate<LeftOperandSuspendData>(this).LeftValue = left;
-            }
-
-            return right;
+            suspendable.Data.GetOrCreate<LeftOperandSuspendData>(this).LeftValue = left;
         }
 
         return right;

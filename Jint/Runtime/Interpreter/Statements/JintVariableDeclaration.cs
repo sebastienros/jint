@@ -97,10 +97,11 @@ internal sealed class JintVariableDeclaration : JintStatement<VariableDeclaratio
 
             // var identifier targets with an initializer that needs no naming side channel can
             // write straight into a resolved slot, skipping AssignToIdentifier's environment
-            // walk and SetMutableBinding's name scan.
+            // walk and SetMutableBinding's name scan. That lane does not look for a suspension.
             var canUseVarSlotLane = statement.Kind == VariableDeclarationKind.Var
                 && leftIdentifier is not null
-                && init is not null
+                && declaration.Init is not null
+                && !SuspensionPoints.MaySuspend(declaration.Init)
                 && leftIdentifier.HasEvalOrArguments == false
                 && initNeedsNoNaming;
 
@@ -108,7 +109,7 @@ internal sealed class JintVariableDeclaration : JintStatement<VariableDeclaratio
             {
                 Left = left,
                 LeftPattern = pattern,
-                PatternMaySuspend = pattern is not null && MaySuspendVisitor.MaySuspend(pattern),
+                PatternMaySuspend = pattern is not null && SuspensionPoints.MaySuspend(pattern),
                 LeftIdentifierExpression = leftIdentifier,
                 EvalOrArguments = leftIdentifier?.HasEvalOrArguments == true,
                 Init = init,
@@ -122,17 +123,7 @@ internal sealed class JintVariableDeclaration : JintStatement<VariableDeclaratio
             _singleVarSlotDeclaration = _declarations[0];
         }
 
-        if (_declarations.Length > 1)
-        {
-            foreach (var declaration in statement.Declarations)
-            {
-                if (MaySuspendVisitor.MaySuspend(declaration))
-                {
-                    _tracksDeclaratorIndex = true;
-                    break;
-                }
-            }
-        }
+        _tracksDeclaratorIndex = _declarations.Length > 1 && SuspensionPoints.AnyMaySuspend(statement.Declarations.AsSpan());
     }
 
     /// <summary>
@@ -150,9 +141,7 @@ internal sealed class JintVariableDeclaration : JintStatement<VariableDeclaratio
         if (_singleVarSlotDeclaration is { } singleVar)
         {
             var engine = context.Engine;
-            ref readonly var executionContext = ref engine.ExecutionContext;
-            if (executionContext.Suspendable is null
-                && TryExecuteVarSlot(context, engine, executionContext.LexicalEnvironment, singleVar))
+            if (TryExecuteVarSlot(context, engine, engine.ExecutionContext.LexicalEnvironment, singleVar))
             {
                 return;
             }
@@ -183,9 +172,7 @@ internal sealed class JintVariableDeclaration : JintStatement<VariableDeclaratio
         if (_singleVarSlotDeclaration is { } singleVar)
         {
             var engine = context.Engine;
-            ref readonly var executionContext = ref engine.ExecutionContext;
-            if (executionContext.Suspendable is null
-                && TryExecuteVarSlot(context, engine, executionContext.LexicalEnvironment, singleVar))
+            if (TryExecuteVarSlot(context, engine, engine.ExecutionContext.LexicalEnvironment, singleVar))
             {
                 return Completion.Empty();
             }
@@ -317,14 +304,11 @@ internal sealed class JintVariableDeclaration : JintStatement<VariableDeclaratio
                 else
                 {
                     // A single declarator already tried the lane on the way in, and missed.
-                    if (declaration.CanUseVarSlotLane && _singleVarSlotDeclaration is null)
+                    if (declaration.CanUseVarSlotLane
+                        && _singleVarSlotDeclaration is null
+                        && TryExecuteVarSlot(context, engine, engine.ExecutionContext.LexicalEnvironment, declaration))
                     {
-                        ref readonly var ec = ref engine.ExecutionContext;
-                        if (ec.Suspendable is null
-                            && TryExecuteVarSlot(context, engine, ec.LexicalEnvironment, declaration))
-                        {
-                            continue;
-                        }
+                        continue;
                     }
 
                     var assigned = JintAssignmentExpression.SimpleAssignmentExpression.AssignToIdentifier(
@@ -418,7 +402,7 @@ internal sealed class JintVariableDeclaration : JintStatement<VariableDeclaratio
     }
 
     /// <summary>
-    /// Fast slot-assignment path for <c>var x = expr</c> inside non-suspendable frames: resolves
+    /// Fast slot-assignment path for <c>var x = expr</c> with an initializer that cannot suspend: resolves
     /// hop-0 slotted environments by <see cref="Environment._slotNames"/> layout identity
     /// (hitting across fresh/recursive activations with zero allocations), and falls back to
     /// <see cref="SlotLocationCache"/> when the <c>var</c> is hoisted past a nested lexical block.

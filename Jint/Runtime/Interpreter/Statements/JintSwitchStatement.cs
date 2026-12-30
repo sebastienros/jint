@@ -9,11 +9,13 @@ internal sealed class JintSwitchStatement : JintStatement<SwitchStatement>
 {
     private readonly JintSwitchBlock _switchBlock;
     private readonly JintExpression _discriminant;
+    private readonly bool _discriminantMaySuspend;
 
     public JintSwitchStatement(SwitchStatement statement) : base(statement)
     {
         _switchBlock = new JintSwitchBlock(statement.Cases);
         _discriminant = JintExpression.Build(statement.Discriminant);
+        _discriminantMaySuspend = SuspensionPoints.MaySuspend(statement.Discriminant);
     }
 
     protected override Completion ExecuteInternal(EvaluationContext context)
@@ -29,6 +31,13 @@ internal sealed class JintSwitchStatement : JintStatement<SwitchStatement>
         }
 
         var value = _discriminant.GetValue(context);
+
+        // The tests of the cases must not run against a placeholder, and then again on the resume.
+        if (_discriminantMaySuspend && context.IsSuspended())
+        {
+            return SuspendedInOperand(context, _statement);
+        }
+
         var r = _switchBlock.Execute(context, value);
         return HandleCompletion(context, r);
     }

@@ -17,6 +17,9 @@ internal sealed class JintAssignmentExpression : JintExpression
     private readonly JintMemberExpression? _leftMember;
     private readonly bool _isCompoundMemberEligible;
 
+    // Whether an operand can suspend the frame; no lane that skips the Reference may run then.
+    private readonly bool _maySuspend;
+
     private readonly JintExpression _right;
     private readonly Operator _operator;
 
@@ -53,7 +56,9 @@ internal sealed class JintAssignmentExpression : JintExpression
 
         _right = Build(expression.Right);
         _operator = expression.Operator;
+        _maySuspend = SuspensionPoints.MaySuspend(expression);
         _isCompoundMemberEligible = _leftMember is not null
+            && !_maySuspend
             && _operator is not (Operator.NullishCoalescingAssignment or Operator.LogicalAndAssignment or Operator.LogicalOrAssignment);
         _rightIsLiteral = expression.Right is Literal
         {
@@ -92,7 +97,7 @@ internal sealed class JintAssignmentExpression : JintExpression
         // Value-producing twin of the discard-mode slot lane (completion-value positions such
         // as eval/script bodies route here even for expression statements). Same gates: the
         // logical/nullish forms short-circuit, overloading and suspension need the Reference.
-        if (engine.ExecutionContext.Suspendable is null
+        if (!_maySuspend
             && _leftIdentifier is not null
             && !context.OperatorOverloadingAllowed
             && _operator is not (Operator.NullishCoalescingAssignment or Operator.LogicalAndAssignment or Operator.LogicalOrAssignment)
@@ -104,7 +109,6 @@ internal sealed class JintAssignmentExpression : JintExpression
 
         if (_isCompoundMemberEligible
             && !context.OperatorOverloadingAllowed
-            && engine.ExecutionContext.Suspendable is null
             && _leftMember!.TryCompoundAssignFast(context, this, out var memberResult))
         {
             return memberResult;
@@ -145,7 +149,7 @@ internal sealed class JintAssignmentExpression : JintExpression
     /// environment's binding, a global): one walk that reads the left operand without ending a string's ownership
     /// (<see cref="JintEnvironment.TryGetIdentifierEnvironmentWithBindingValueForAppend"/>), then the right-hand side,
     /// then either an in-place append or the ordinary store. Returns the result, or null when it declines before
-    /// evaluating anything: in a suspendable frame (whose resume needs the Reference path), under operator overloading,
+    /// evaluating anything: when an operand can suspend (the resume needs the Reference path), under operator overloading,
     /// and when the binding is missing or uninitialized, for <see cref="EvaluateMaterialized"/> to raise the error. A
     /// return value rather than an out parameter, so that the discard lane calls it as it calls EvaluateMaterialized,
     /// with nothing more on its frame.
@@ -154,7 +158,7 @@ internal sealed class JintAssignmentExpression : JintExpression
     {
         var engine = context.Engine;
         ref readonly var executionContext = ref engine.ExecutionContext;
-        if (executionContext.Suspendable is not null || context.OperatorOverloadingAllowed)
+        if (_maySuspend || context.OperatorOverloadingAllowed)
         {
             return null;
         }
@@ -578,7 +582,6 @@ internal sealed class JintAssignmentExpression : JintExpression
         if (!TryCompoundUnboxed(context)
             && !(_isCompoundMemberEligible
                 && !context.OperatorOverloadingAllowed
-                && context.Engine.ExecutionContext.Suspendable is null
                 && _leftMember!.TryCompoundAssignFast(context, this, out _))
             && (_operator != Operator.AdditionAssignment || _leftIdentifier is null || TryAppendToIdentifier(context) is null))
         {
@@ -595,7 +598,7 @@ internal sealed class JintAssignmentExpression : JintExpression
     /// computes on raw doubles and stores unboxed, with no materialization of the old or new
     /// value; other slot-stored values complete through <see cref="TryCompoundSlotValue"/>.
     /// The right-hand side runs exactly once. Everything that needs the full semantics
-    /// (operator overloading, generators/async, logical/nullish forms, TDZ, const,
+    /// (operator overloading, an operand that can suspend, logical/nullish forms, TDZ, const,
     /// dictionary/global/object environments) falls back before any evaluation.
     /// </summary>
     private bool TryCompoundUnboxed(EvaluationContext context)
@@ -603,7 +606,7 @@ internal sealed class JintAssignmentExpression : JintExpression
         var engine = context.Engine;
         if (_leftIdentifier is null
             || context.OperatorOverloadingAllowed
-            || engine.ExecutionContext.Suspendable is not null
+            || _maySuspend
             || _operator is Operator.NullishCoalescingAssignment or Operator.LogicalAndAssignment or Operator.LogicalOrAssignment)
         {
             return false;
@@ -928,6 +931,7 @@ internal sealed class JintAssignmentExpression : JintExpression
         // only routes this shape through EvaluateAndDiscard; every other assignment keeps its exact path.
         private readonly bool _structurallyNumeric;
         private readonly bool _hasIdentifierLeft;
+        private readonly bool _maySuspend;
 
         // Sum-of-products right-hand sides (the 3d-cube matrix kernels) evaluate on raw doubles
         // and box once instead of per binary node; see JintBinaryExpression.SumOfProductsLane.
@@ -945,6 +949,7 @@ internal sealed class JintAssignmentExpression : JintExpression
         {
             _hasIdentifierLeft = expression.Left is Identifier;
             _structurallyNumeric = IsNumericAssignmentShape(expression);
+            _maySuspend = SuspensionPoints.MaySuspend(expression);
         }
 
         private static bool IsNumericAssignmentShape(AssignmentExpression expression)
@@ -1075,7 +1080,7 @@ internal sealed class JintAssignmentExpression : JintExpression
         /// Plain assignment to a slot-stored binding (`b = a`, `x = f()` on locals): resolves the
         /// target through the slot-location cache instead of the per-assignment environment walk,
         /// mirroring <see cref="AssignToIdentifier"/>'s right-hand side semantics exactly
-        /// (anonymous function/class naming, abrupt and generator-abort completions). Const and
+        /// (anonymous function/class naming, abrupt completions). Const and
         /// TDZ targets bail before any evaluation so the slow path produces the spec error
         /// ordering; the target binding is re-validated after the right-hand side runs since it
         /// may have been written (or in degenerate cases deleted) during evaluation.
@@ -1086,21 +1091,8 @@ internal sealed class JintAssignmentExpression : JintExpression
 
             var engine = context.Engine;
 
-            // One execution-context read for the gate: each `engine.ExecutionContext` is a stack
-            // Peek with its own bounds check, and the gate did two of them per assignment
-            // (Suspendable, then LexicalEnvironment).
-            //
-            // Valid only until the right-hand side runs. Evaluating it can push execution contexts
-            // and grow the stack's backing array, which would leave this ref pointing at the old
-            // one — so the degenerate tail below deliberately re-reads engine.ExecutionContext
-            // instead of reusing this.
-            ref readonly var executionContext = ref engine.ExecutionContext;
-            if (executionContext.Suspendable is not null)
-            {
-                return false;
-            }
-
-            if (!_lhsSlotCache.TryResolve(engine, executionContext.LexicalEnvironment, _leftIdentifier!.Identifier, out var environment, out var slotIndex))
+            if (_maySuspend
+                || !_lhsSlotCache.TryResolve(engine, engine.ExecutionContext.LexicalEnvironment, _leftIdentifier!.Identifier, out var environment, out var slotIndex))
             {
                 return false;
             }
@@ -1130,12 +1122,6 @@ internal sealed class JintAssignmentExpression : JintExpression
             else
             {
                 completion = right.GetValue(context);
-            }
-
-            if (context.IsGeneratorAborted())
-            {
-                result = completion;
-                return true;
             }
 
             var rval = completion;
@@ -1190,7 +1176,9 @@ internal sealed class JintAssignmentExpression : JintExpression
 
             if (_structurallyNumeric)
             {
-                // `x = a op b` has always fallen back without the generic entry; its cost stays exactly that.
+                // `x = a op b` falls back without the generic entry, which would also put the previous node back;
+                // for a const, a temporal dead zone or an unresolvable name the location has to be this assignment.
+                context.LastSyntaxElement = _expression;
                 EvaluateInternal(context);
                 return;
             }
@@ -1206,13 +1194,8 @@ internal sealed class JintAssignmentExpression : JintExpression
         private bool TryAssignSlotDiscard(EvaluationContext context)
         {
             var engine = context.Engine;
-            ref readonly var executionContext = ref engine.ExecutionContext;
-            if (executionContext.Suspendable is not null)
-            {
-                return false;
-            }
-
-            if (!_lhsSlotCache.TryResolve(engine, executionContext.LexicalEnvironment, _leftIdentifier!.Identifier, out var environment, out var slotIndex))
+            if (_maySuspend
+                || !_lhsSlotCache.TryResolve(engine, engine.ExecutionContext.LexicalEnvironment, _leftIdentifier!.Identifier, out var environment, out var slotIndex))
             {
                 return false;
             }
@@ -1230,11 +1213,6 @@ internal sealed class JintAssignmentExpression : JintExpression
             }
 
             var rval = _right.EvaluateNumberOrValue(context, out var rnum);
-            if (context.IsGeneratorAborted())
-            {
-                return true;
-            }
-
             if (rval is null)
             {
                 if (binding.Mutable && binding.IsInitialized())
@@ -1266,13 +1244,13 @@ internal sealed class JintAssignmentExpression : JintExpression
         /// right side is `a op b` over number-slot/literal operands computes on raw doubles and stores
         /// unboxed, with no JsNumber materialization. Operand reads are pure slot reads (never getters),
         /// so declining after a partial read has no observable effect; anything not matching the exact
-        /// shape — operator overloading, generators/async, non-number operands, non-slot bindings — falls
-        /// back to the boxed path before storing.
+        /// shape — operator overloading, non-number operands, non-slot bindings — falls back to the boxed
+        /// path before storing.
         /// </summary>
         private bool TryAssignNumeric(EvaluationContext context)
         {
             var engine = context.Engine;
-            if (context.OperatorOverloadingAllowed || engine.ExecutionContext.Suspendable is not null)
+            if (context.OperatorOverloadingAllowed)
             {
                 return false;
             }
@@ -1341,13 +1319,14 @@ internal sealed class JintAssignmentExpression : JintExpression
             // Write-side inline cache for `obj.prop = rhs` (mirrors JintMemberExpression.GetValue's read cache):
             // resolves base+rhs once and stores straight into a live writable data descriptor, otherwise completes
             // through PutValue. Only declines (returns false) before evaluating anything, so the slow path stays sound.
-            if (_left is JintMemberExpression memberLeft
+            if (!_maySuspend
+                && _left is JintMemberExpression memberLeft
                 && memberLeft.TryAssignFast(context, _right, out var fastResult))
             {
                 return fastResult;
             }
 
-            var suspendable = engine.ExecutionContext.Suspendable;
+            var suspendable = _maySuspend ? engine.ExecutionContext.Suspendable : null;
 
             // slower version
             Reference? lref;
@@ -1371,7 +1350,7 @@ internal sealed class JintAssignmentExpression : JintExpression
                 // `(await p).x = 1` rejected with a TypeError and `o[await k] = 1` landed on the literal key
                 // "undefined" and never on the real one (sebastienros/jint#4086). Bailing here also stops
                 // the right-hand side from being evaluated on this pass and again on the resume.
-                if (context.IsSuspended())
+                if (suspendable is not null && context.IsSuspended())
                 {
                     engine._referencePool.Return(leftTarget as Reference);
                     return JsValue.Undefined;
@@ -1391,8 +1370,7 @@ internal sealed class JintAssignmentExpression : JintExpression
                 ? JsNumber.Create(unboxedProductSum)
                 : _right.GetValue(context);
 
-            // Neither state below is reachable without a suspendable frame — ExecutionContext.Generator
-            // is one of the three the Suspendable property folds together — so one null test replaces
+            // Neither state below is reachable while no operand can suspend, so one null test replaces
             // the two execution-context reads the checks would otherwise do on every assignment.
             if (suspendable is not null)
             {

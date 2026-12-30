@@ -76,6 +76,11 @@ internal sealed class JintYieldExpression : JintExpression
     protected override object EvaluateInternal(EvaluationContext context)
     {
         var expression = (YieldExpression) _expression;
+        if (HostContractVerification.Enabled)
+        {
+            SuspensionPoints.Verify(context.Engine, expression);
+        }
+
         var generator = context.Engine.ExecutionContext.Generator;
         var asyncGenerator = context.Engine.ExecutionContext.AsyncGenerator;
 

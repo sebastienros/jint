@@ -47,6 +47,21 @@ public class ExceptionThrownTests
         thrownValues.Should().ContainSingle();
     }
 
+    [TestCase("async function f() { throw await 'x'; } f().catch(() => {});")]
+    [TestCase("async function* f() { throw yield 1; } const it = f(); it.next().then(() => it.next('x')).catch(() => {});")]
+    [TestCase("function* f() { throw yield 1; } const it = f(); it.next(); try { it.next('x'); } catch (e) { }")]
+    public void AThrowWhoseOperandSuspendsFiresOneEvent(string script)
+    {
+        var engine = new Engine(options => options.Debugger.Enabled = true);
+
+        var thrownValues = new List<string>();
+        engine.Debugger.ExceptionThrown += (sender, args) => thrownValues.Add(args.ThrownValue.ToString());
+
+        engine.Execute(script);
+
+        thrownValues.Should().Equal("x");
+    }
+
     [Test]
     public void ImplicitTypeErrorFiresEvent()
     {

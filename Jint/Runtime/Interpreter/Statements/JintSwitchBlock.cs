@@ -133,8 +133,7 @@ start:
                 if (context.IsSuspended())
                 {
                     SaveSuspendData(context, input, defaultCaseIndex, v, blockEnv, oldEnv);
-                    var suspendedValue = context.Engine.ExecutionContext.Suspendable?.SuspendedValue ?? JsValue.Undefined;
-                    return new Completion(CompletionType.Return, suspendedValue, clause.Test._expression);
+                    return JintStatement.SuspendedInOperand(context, clause.Test._expression);
                 }
 
                 if (clauseSelector != input)

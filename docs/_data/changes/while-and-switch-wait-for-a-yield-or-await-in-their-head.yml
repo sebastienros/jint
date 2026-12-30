@@ -1,0 +1,5 @@
+page: language
+kind: fix
+title: "`while` and `switch` wait for a `yield` or `await` in their head"
+also: "the next 4.x"
+refs: [5262]

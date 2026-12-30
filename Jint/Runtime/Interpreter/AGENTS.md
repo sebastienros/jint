@@ -47,7 +47,9 @@ that runs twice; usually nothing throws.
 - **Do not suspend from a frame that has already suspended.** Its exception filters ask `IsSuspended` first.
 - **Keep the handler you started with.** `DiscardInterpreterCaches` can drop a function's body before the resume.
 - **A `return()` arrives as `GeneratorReturnException`.** A `catch` or `finally` in a handler treats it as a return, not as a throw.
-- **Ask `MaySuspendVisitor` when the handler is built**, so that code that cannot suspend pays nothing.
+- **Ask `SuspensionPoints.MaySuspend(node)` when the handler is built**, and give a node that cannot suspend a lane without any of
+  this. Do not ask whether the *frame* can suspend: a loop in an async function is as hot as any other. The answer is a mark on the
+  tree, made for the whole body before its handlers are built, so a new kind of body, or a new kind of suspension, belongs there too.
 - **Add a case to `SuspensionAtEveryOperandTests` for what you add.** It suspends each operand in every kind of frame and
   compares with the same script without the suspension.
 
