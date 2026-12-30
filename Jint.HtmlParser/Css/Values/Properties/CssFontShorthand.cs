@@ -65,8 +65,8 @@ internal static class CssFontShorthand
                 if ((set & (1 << component)) != 0) return false;
                 set |= 1 << component;
                 result[component] = Canonical(item);
-                // The angle of an oblique style follows it at once.
-                if (item.Keyword == "oblique" && index + 1 < items.Count && IsObliqueAngle(items[index + 1], work))
+                // The angle of an oblique style follows it at once. A math function there is left to be the size.
+                if (item.Keyword == "oblique" && index + 1 < items.Count && IsObliqueAngle(items[index + 1].Value, work))
                     result[component] += " " + Canonical(items[++index]);
             }
             index++;
@@ -131,30 +131,38 @@ internal static class CssFontShorthand
 
     private static int ComponentOf(Item item, CssValueWork work) => item.Keyword switch
     {
-        "italic" or "oblique" => Style,
+        _ when IsStyle(item.Keyword) => Style,
         "small-caps" => Variant,
-        "bold" or "bolder" or "lighter" => Weight,
         _ when IsWidth(item.Keyword) => Stretch,
-        _ when IsWeight(item, work) => Weight,
+        _ when IsWeight(item.Value, work) => Weight,
         _ => -1,
     };
 
-    // §2.2: <number [1,1000]>.
-    private static bool IsWeight(Item item, CssValueWork work)
+    // The four below are also what the grammar of the longhands asks (CssLayoutValues).
+
+    // §2.2: bold | <number [1,1000]> | bolder | lighter. The shorthand and the longhand take normal on their own.
+    internal static bool IsWeight(CssComponentValue item, CssValueWork work)
     {
-        if (item.Value.TokenKind != CssTokenKind.Number) return false;
-        work.Charge(item.Value.Token.NumberText.Length);
-        return double.TryParse(item.Value.Token.NumberText, NumberStyles.Float, CultureInfo.InvariantCulture, out var weight) &&
+        if (CssLayoutValues.Keyword(item) is "bold" or "bolder" or "lighter") return true;
+        if (item.TokenKind != CssTokenKind.Number) return false;
+        work.Charge(item.Token.NumberText.Length);
+        return double.TryParse(item.Token.NumberText, NumberStyles.Float, CultureInfo.InvariantCulture, out var weight) &&
             weight is >= 1 and <= 1000;
     }
 
-    // §2.4: <angle [-90deg,90deg]>. The range is not checked, as nothing else reads the angle.
-    private static bool IsObliqueAngle(Item item, CssValueWork work) =>
-        item.Value.TokenKind == CssTokenKind.Dimension &&
-        CssUnits.Recognize(item.Value.Token.Unit, work).Category() == CssUnitCategory.Angle;
+    // §2.4: the keywords of a style but normal.
+    internal static bool IsStyle(string keyword) => keyword is "italic" or "left" or "right" or "oblique";
+
+    // §2.4: <angle [-90deg,90deg]>.
+    internal static bool IsObliqueAngle(CssComponentValue item, CssValueWork work)
+    {
+        if (item.TokenKind != CssTokenKind.Dimension) return false;
+        work.Charge(item.Token.NumberText.Length);
+        return CssTransformList.Angle(item.Token) is >= -90 and <= 90;
+    }
 
     // §2.3, the keywords of CSS Fonts 3, which are the only widths the shorthand takes.
-    private static bool IsWidth(string keyword) => keyword is "ultra-condensed" or "extra-condensed" or "condensed" or
+    internal static bool IsWidth(string keyword) => keyword is "ultra-condensed" or "extra-condensed" or "condensed" or
         "semi-condensed" or "semi-expanded" or "expanded" or "extra-expanded" or "ultra-expanded";
 
     private static bool IsSystemFont(string keyword) =>

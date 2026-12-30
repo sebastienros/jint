@@ -290,7 +290,7 @@ internal static class CssTransformList
     }
 
     /// <summary>An <c>&lt;angle&gt;</c> in degrees (https://drafts.csswg.org/css-values-4/#angles).</summary>
-    private static double Angle(CssToken token)
+    internal static double Angle(CssToken token)
     {
         if (token.Kind == CssTokenKind.Number)
         {

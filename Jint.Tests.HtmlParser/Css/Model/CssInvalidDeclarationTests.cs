@@ -56,6 +56,27 @@ public sealed class CssInvalidDeclarationTests
     [TestCase("text-transform", "uppercase", "lowercase, full-width")]
     [TestCase("text-transform", "uppercase", "'lowercase'")]
     [TestCase("text-transform", "uppercase", "1px")]
+    // CSS Fonts 4 §2.2, §2.3 and §2.4.
+    [TestCase("font-weight", "bold", "bogus")]
+    [TestCase("font-weight", "bold", "0")]
+    [TestCase("font-weight", "bold", "1001")]
+    [TestCase("font-weight", "bold", "-100")]
+    [TestCase("font-weight", "bold", "100px")]
+    [TestCase("font-weight", "bold", "bold 900")]
+    [TestCase("font-style", "italic", "bogus")]
+    [TestCase("font-style", "italic", "oblique 91deg")]
+    [TestCase("font-style", "italic", "oblique -91deg")]
+    [TestCase("font-style", "italic", "oblique 101grad")]
+    [TestCase("font-style", "italic", "oblique 10")]
+    [TestCase("font-style", "italic", "oblique 10px")]
+    [TestCase("font-style", "italic", "italic 10deg")]
+    [TestCase("font-style", "italic", "italic oblique")]
+    [TestCase("font-style", "italic", "10deg")]
+    [TestCase("font-stretch", "condensed", "bogus")]
+    [TestCase("font-stretch", "condensed", "wider")]
+    [TestCase("font-stretch", "condensed", "-1%")]
+    [TestCase("font-stretch", "condensed", "100")]
+    [TestCase("font-stretch", "condensed", "condensed expanded")]
     public void InvalidDeclarationsAndCssomWritesPreserveEarlierValidValues(string name, string valid, string invalid)
     {
         var block = CssDeclarationBlock.Parse($"{name}:{valid};{name}:{invalid}!important");
@@ -111,6 +132,40 @@ public sealed class CssInvalidDeclarationTests
     [TestCase("text-transform", "full-size-kana full-width lowercase")]
     [TestCase("text-transform", "math-auto")]
     [TestCase("text-transform", "var(--t)")]
+    [TestCase("font-weight", "normal")]
+    [TestCase("font-weight", "bold")]
+    [TestCase("font-weight", "bolder")]
+    [TestCase("font-weight", "lighter")]
+    [TestCase("font-weight", "1")]
+    [TestCase("font-weight", "150.25")]
+    [TestCase("font-weight", "1000")]
+    [TestCase("font-weight", "calc(600 + 700)")]
+    [TestCase("font-weight", "var(--w)")]
+    [TestCase("font-style", "normal")]
+    [TestCase("font-style", "italic")]
+    [TestCase("font-style", "left")]
+    [TestCase("font-style", "right")]
+    [TestCase("font-style", "oblique")]
+    [TestCase("font-style", "oblique 14deg")]
+    [TestCase("font-style", "oblique -90deg")]
+    [TestCase("font-style", "oblique 90deg")]
+    [TestCase("font-style", "oblique 100grad")]
+    [TestCase("font-style", "oblique 0.25turn")]
+    [TestCase("font-style", "oblique calc(100deg)")]
+    [TestCase("font-style", "oblique var(--a)")]
+    [TestCase("font-stretch", "normal")]
+    [TestCase("font-stretch", "ultra-condensed")]
+    [TestCase("font-stretch", "semi-expanded")]
+    [TestCase("font-stretch", "0%")]
+    [TestCase("font-stretch", "95.5%")]
+    [TestCase("font-stretch", "calc(50% + 10%)")]
+    // The prefixed names of calc(), which no specification lists and pages still ship.
+    [TestCase("width", "-webkit-calc(100% - 10px)")]
+    [TestCase("margin", "-moz-calc(1px + 2px)")]
+    [TestCase("letter-spacing", "-webkit-calc(1px)")]
+    [TestCase("word-spacing", "-moz-calc(1px + 1em)")]
+    [TestCase("font-weight", "-webkit-calc(100 + 100)")]
+    [TestCase("font-style", "oblique -moz-calc(10deg)")]
     public void SupportedKeywordLengthAndFunctionTextSurvives(string name, string text)
     {
         var block = CssDeclarationBlock.Parse($"{name}:{text}");
@@ -133,7 +188,10 @@ public sealed class CssInvalidDeclarationTests
     [TestCase("letter-spacing")]
     [TestCase("word-spacing")]
     [TestCase("text-transform")]
-    public void TextPropertiesAcceptTheWideKeywords(string name)
+    [TestCase("font-weight")]
+    [TestCase("font-style")]
+    [TestCase("font-stretch")]
+    public void TextAndFontPropertiesAcceptTheWideKeywords(string name)
     {
         foreach (var keyword in new[] { "initial", "inherit", "unset", "revert", "revert-layer" })
         {
@@ -147,7 +205,11 @@ public sealed class CssInvalidDeclarationTests
     [TestCase("letter-spacing", "0", "0px")]
     [TestCase("word-spacing", "0", "0px")]
     [TestCase("text-transform", "Uppercase FULL-WIDTH", "uppercase full-width")]
-    public void TextPropertiesAreWrittenCanonically(string name, string declared, string expected)
+    [TestCase("font-weight", "BOLD", "bold")]
+    [TestCase("font-style", "Italic", "italic")]
+    [TestCase("font-style", "OBLIQUE 14deg", "oblique 14deg")]
+    [TestCase("font-stretch", "Semi-Expanded", "semi-expanded")]
+    public void TextAndFontPropertiesAreWrittenCanonically(string name, string declared, string expected)
     {
         CssDeclarationBlock.Parse($"{name}:{declared}").GetPropertyValue(name).Should().Be(expected);
     }

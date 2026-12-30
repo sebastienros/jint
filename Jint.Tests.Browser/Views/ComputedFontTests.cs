@@ -184,14 +184,21 @@ public sealed class ComputedFontTests
                 + string.Join(" || ", Enumerable.Repeat("normal | 0px | none | normal", 4)));
     }
 
-    // CSS Cascade 5 §4.1: an invalid declaration is dropped, so the earlier one wins (CSS Text 4 §2.1, §8.1 and §8.2).
+    // CSS Cascade 5 §4.1: an invalid declaration is dropped, so the earlier one wins (CSS Text 4 §2.1, §8.1 and §8.2,
+    // CSS Fonts 4 §2.2, §2.3 and §2.4).
     [TestCase("letterSpacing", "letter-spacing: 3px; letter-spacing: bogus", "3px")]
     [TestCase("letterSpacing", "letter-spacing: 3px; letter-spacing: 4", "3px")]
     [TestCase("wordSpacing", "word-spacing: 3px; word-spacing: auto", "3px")]
     [TestCase("wordSpacing", "word-spacing: 3px; word-spacing: 1px 2px", "3px")]
     [TestCase("textTransform", "text-transform: lowercase; text-transform: bogus", "lowercase")]
     [TestCase("textTransform", "text-transform: lowercase; text-transform: uppercase capitalize", "lowercase")]
-    public async Task AnInvalidTextDeclarationLeavesTheEarlierOne(string property, string declarations, string expected)
+    [TestCase("fontWeight", "font-weight: 300; font-weight: bogus", "300")]
+    [TestCase("fontWeight", "font-weight: 300; font-weight: 1001", "300")]
+    [TestCase("fontStyle", "font-style: italic; font-style: bogus", "italic")]
+    [TestCase("fontStyle", "font-style: italic; font-style: oblique 91deg", "italic")]
+    [TestCase("fontStretch", "font-stretch: condensed; font-stretch: bogus", "condensed")]
+    [TestCase("fontStretch", "font-stretch: condensed; font-stretch: -1%", "condensed")]
+    public async Task AnInvalidDeclarationLeavesTheEarlierOne(string property, string declarations, string expected)
     {
         (await Read($"<!doctype html><style>#x {{ {declarations} }}</style><div id=x>x</div>", $"read('x', '{property}')"))
             .Should().Be(expected);
@@ -205,12 +212,21 @@ public sealed class ComputedFontTests
     [TestCase("wordSpacing", "--v: auto; word-spacing: var(--v)", "4px", "0px")]
     [TestCase("textTransform", "text-transform: bogus", "uppercase", "none")]
     [TestCase("textTransform", "--v: none full-width; text-transform: var(--v)", "uppercase", "none")]
-    public async Task AnInvalidTextDeclarationAloneLeavesTheInheritedOrInitialValue(string property, string declaration,
+    [TestCase("fontWeight", "font-weight: bogus", "300", "400")]
+    [TestCase("fontWeight", "font-weight: 1001", "300", "400")]
+    [TestCase("fontWeight", "--v: 0; font-weight: var(--v)", "300", "400")]
+    [TestCase("fontStyle", "font-style: bogus", "italic", "normal")]
+    [TestCase("fontStyle", "font-style: oblique 91deg", "italic", "normal")]
+    [TestCase("fontStyle", "--v: oblique 91deg; font-style: var(--v)", "italic", "normal")]
+    [TestCase("fontStretch", "font-stretch: bogus", "expanded", "normal")]
+    [TestCase("fontStretch", "--v: wider; font-stretch: var(--v)", "expanded", "normal")]
+    public async Task AnInvalidDeclarationAloneLeavesTheInheritedOrInitialValue(string property, string declaration,
         string inherited, string initial)
     {
         (await Read($$"""
             <!doctype html><style>
-            #parent { letter-spacing: 2px; word-spacing: 4px; text-transform: uppercase }
+            #parent { letter-spacing: 2px; word-spacing: 4px; text-transform: uppercase; font-weight: 300; font-style: italic;
+                      font-stretch: expanded }
             #child, #alone { {{declaration}} }
             </style><div id=parent><div id=child>x</div></div><div id=alone>x</div>
             """, $"['child', 'alone'].map(id => read(id, '{property}')).join(' | ')")).Should().Be(inherited + " | " + initial);
@@ -241,11 +257,46 @@ public sealed class ComputedFontTests
     [TestCase("textTransform", "text-transform: math-auto", "math-auto")]
     [TestCase("textTransform", "--v: lowercase full-width; text-transform: var(--v)", "lowercase full-width")]
     [TestCase("textTransform", "text-transform: inherit", "uppercase")]
+    [TestCase("letterSpacing", "letter-spacing: -webkit-calc(1px)", "1px")]
+    [TestCase("wordSpacing", "word-spacing: -moz-calc(1px + 1px)", "2px")]
     public async Task EveryValidTextValueIsAnswered(string property, string declaration, string expected)
     {
         (await Read($$"""
             <!doctype html><style>
             #parent { font-size: 20px; letter-spacing: 2px; word-spacing: 4px; text-transform: uppercase }
+            #x { {{declaration}} }
+            </style><div id=parent><div id=x>x</div></div>
+            """, $"read('x', '{property}')")).Should().Be(expected);
+    }
+
+    [TestCase("fontWeight", "font-weight: 1", "1")]
+    [TestCase("fontWeight", "font-weight: 1000", "1000")]
+    [TestCase("fontWeight", "font-weight: NORMAL", "400")]
+    [TestCase("fontWeight", "font-weight: bold", "700")]
+    [TestCase("fontWeight", "font-weight: bolder", "400")]
+    [TestCase("fontWeight", "font-weight: lighter", "100")]
+    [TestCase("fontWeight", "font-weight: -webkit-calc(100 + 100)", "200")]
+    [TestCase("fontWeight", "font-weight: -moz-calc(100 + 100)", "200")]
+    [TestCase("fontWeight", "--v: 550; font-weight: var(--v)", "550")]
+    [TestCase("fontStyle", "font-style: normal", "normal")]
+    [TestCase("fontStyle", "font-style: Italic", "italic")]
+    [TestCase("fontStyle", "font-style: left", "left")]
+    [TestCase("fontStyle", "font-style: oblique", "oblique")]
+    [TestCase("fontStyle", "font-style: oblique 14deg", "oblique 14deg")]
+    [TestCase("fontStyle", "font-style: OBLIQUE -90deg", "oblique -90deg")]
+    [TestCase("fontStyle", "--v: Oblique 14deg; font-style: var(--v)", "oblique 14deg")]
+    [TestCase("fontStyle", "font-style: initial", "normal")]
+    [TestCase("fontStyle", "font-style: revert", "italic")]
+    [TestCase("fontStretch", "font-stretch: normal", "normal")]
+    [TestCase("fontStretch", "font-stretch: Condensed", "condensed")]
+    [TestCase("fontStretch", "font-stretch: ultra-expanded", "ultra-expanded")]
+    [TestCase("fontStretch", "font-stretch: 95%", "95%")]
+    [TestCase("fontStretch", "--v: semi-condensed; font-stretch: var(--v)", "semi-condensed")]
+    public async Task EveryValidFontValueIsAnswered(string property, string declaration, string expected)
+    {
+        (await Read($$"""
+            <!doctype html><style>
+            #parent { font-weight: 300; font-style: italic; font-stretch: expanded }
             #x { {{declaration}} }
             </style><div id=parent><div id=x>x</div></div>
             """, $"read('x', '{property}')")).Should().Be(expected);

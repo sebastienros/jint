@@ -23,7 +23,8 @@ internal static class CssLayoutValues
         "direction" or "writing-mode" or "white-space" or "white-space-collapse" or "text-wrap-mode" or
         "width" or "height" or "min-width" or "min-height" or "max-width" or "max-height" or
         "top" or "right" or "bottom" or "left" or "inset" or "margin" or "padding" or
-        "font-size" or "line-height" or "letter-spacing" or "word-spacing" or "text-transform" or
+        "font-size" or "font-weight" or "font-style" or "font-stretch" or
+        "line-height" or "letter-spacing" or "word-spacing" or "text-transform" or
         "flex" or "flex-flow" or "flex-direction" or "flex-wrap" or
         "flex-grow" or "flex-shrink" or "flex-basis" or "gap" or "row-gap" or "column-gap" or
         "overflow" or "overflow-x" or "overflow-y" or "border-width" or "border-style" or "z-index" or
@@ -54,7 +55,9 @@ internal static class CssLayoutValues
         {
             work.Charge(1);
             if (item.TokenKind == CssTokenKind.Whitespace) continue;
-            if (item.TokenKind != CssTokenKind.Ident) return text;
+            // The one keyword that goes with another kind of value: oblique <angle>.
+            if (item.TokenKind != CssTokenKind.Ident) return name == "font-style" && text.StartsWith("oblique", StringComparison.OrdinalIgnoreCase)
+                ? string.Concat("oblique", text.AsSpan("oblique".Length)) : text;
             work.Charge(item.Token.Text.Length);
             words.Add(Keyword(item));
         }
@@ -89,6 +92,7 @@ internal static class CssLayoutValues
         if (name == "display") return Display(items);
         if (name == "white-space") return WhiteSpace(items);
         if (name == "text-transform") return TextTransform(items);
+        if (name == "font-style") return FontStyle(items, work);
         if (name.StartsWith("align-", StringComparison.Ordinal) || name.StartsWith("justify-", StringComparison.Ordinal))
             return Alignment(name, items);
         if (name == "flex-flow") return items.Count <= 2 &&
@@ -138,6 +142,10 @@ internal static class CssLayoutValues
                 "flex-direction" => Direction(item),
                 "flex-wrap" => Wrap(item),
                 "flex-grow" or "flex-shrink" => Number(item, work),
+                // CSS Fonts 4 §2.2 and §2.3. The range of a math function is applied when it is computed.
+                "font-weight" => keyword == "normal" || Math(item) || CssFontShorthand.IsWeight(item, work),
+                "font-stretch" => keyword == "normal" || CssFontShorthand.IsWidth(keyword) || Math(item) ||
+                    item.TokenKind == CssTokenKind.Percentage && CssNumber.FromValidatedToken(item.Token.NumberText, work).Sign >= 0,
                 "overflow" or "overflow-x" or "overflow-y" => keyword is "visible" or "hidden" or "clip" or "scroll" or "auto" or "overlay",
                 "z-index" => keyword == "auto" || Math(item) || item.TokenKind == CssTokenKind.Number && item.Token.IsInteger,
                 _ when name.EndsWith("-style", StringComparison.Ordinal) => IsLineStyle(keyword),
@@ -212,6 +220,16 @@ internal static class CssLayoutValues
         return true;
     }
 
+    // CSS Fonts 4 §2.4 (https://drafts.csswg.org/css-fonts-4/#font-style-prop):
+    // normal | italic | left | right | oblique <angle [-90deg,90deg]>?. A math function is clamped to the range when it
+    // is computed, so its value is not checked.
+    private static bool FontStyle(List<CssComponentValue> items, CssValueWork work)
+    {
+        var keyword = Keyword(items[0]);
+        if (items.Count == 1) return keyword == "normal" || CssFontShorthand.IsStyle(keyword);
+        return items.Count == 2 && keyword == "oblique" && (Math(items[1]) || CssFontShorthand.IsObliqueAngle(items[1], work));
+    }
+
     private static bool Alignment(string name, List<CssComponentValue> items)
     {
         var content = name.EndsWith("-content", StringComparison.Ordinal);
@@ -238,8 +256,6 @@ internal static class CssLayoutValues
             second is "left" or "right" && justify || second is "self-start" or "self-end" && !content);
     }
 
-    // letter-spacing and word-spacing are normal | <length-percentage>, either sign (CSS Text 4 §8.2 and §8.1,
-    // https://drafts.csswg.org/css-text-4/#letter-spacing-property and #word-spacing-property).
     /// <summary>Whether one component is a size that <paramref name="name"/> takes; a shorthand asks it for its longhands too.</summary>
     internal static bool AcceptsComponent(string name, CssComponentValue item, CssValueWork work)
     {
@@ -248,6 +264,8 @@ internal static class CssLayoutValues
         var inset = name is "top" or "right" or "bottom" or "left" or "inset";
         var dimension = name.Contains("width", StringComparison.Ordinal) || name.Contains("height", StringComparison.Ordinal) && name != "line-height" || name == "flex-basis";
         var border = name.StartsWith("border-", StringComparison.Ordinal);
+        // letter-spacing and word-spacing are normal | <length-percentage>, either sign (CSS Text 4 §8.2 and §8.1,
+        // https://drafts.csswg.org/css-text-4/#letter-spacing-property and #word-spacing-property).
         var spacing = name is "letter-spacing" or "word-spacing";
         if (keyword == "auto") return margin || inset || dimension && !border && !name.StartsWith("max-", StringComparison.Ordinal);
         if (keyword == "none") return name.StartsWith("max-", StringComparison.Ordinal);
@@ -282,8 +300,9 @@ internal static class CssLayoutValues
 
     private static bool Number(CssComponentValue item, CssValueWork work) =>
         Math(item) || item.TokenKind == CssTokenKind.Number && CssNumber.FromValidatedToken(item.Token.NumberText, work).Sign >= 0;
+    // -webkit-calc() and -moz-calc() are the prefixed names of calc() that pages still ship.
     internal static bool Math(CssComponentValue item) => item.Kind == CssComponentKind.Function &&
-        item.FunctionName.ToLowerInvariant() is "calc" or "min" or "max" or "clamp" or "round" or "mod" or "rem" or
+        item.FunctionName.ToLowerInvariant() is "calc" or "-webkit-calc" or "-moz-calc" or "min" or "max" or "clamp" or "round" or "mod" or "rem" or
             "sin" or "cos" or "tan" or "asin" or "acos" or "atan" or "atan2" or "pow" or "sqrt" or "hypot" or
             "log" or "exp" or "abs" or "sign";
     internal static string Keyword(CssComponentValue item)
