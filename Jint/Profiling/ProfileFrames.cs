@@ -5,6 +5,7 @@ using Jint.Native.Function;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
 using Jint.Runtime.Interop;
+using Jint.Runtime.CallStack;
 using Jint.Runtime.Interpreter;
 
 namespace Jint.Profiling;
@@ -27,7 +28,7 @@ internal static class ProfileFrames
     private static readonly Assembly JintAssembly = typeof(Engine).GetTypeInfo().Assembly;
 
     /// <summary>
-    /// Identity comparison for the interning maps both profilers keep. Hand-written because
+    /// Identity comparison for the interning maps both profilers keep, and for <see cref="RecursionCounts"/>. Hand-written because
     /// <c>ReferenceEqualityComparer</c> is .NET 5+ and Jint still targets net472 and netstandard2.0, and
     /// because the keys — a <see cref="JintFunctionDefinition"/> or a <see cref="Function"/> — must not be
     /// compared by any <c>Equals</c> override they may have.

@@ -185,11 +185,9 @@ internal static class JintEnvironment
         // the lifetime of the function instance that captured them. If the EnvironmentMayEscape gate
         // is widened beyond closure-targets, that cache must be revisited.
         // f with a non-null State is always a ScriptFunction (the only caller is
-        // Function.PrepareForOrdinaryCall, invoked from ScriptFunction's call/construct paths).
-        // Only plain calls (newTarget undefined) rent: the construct path never returns its env to the
-        // cache, so renting there would just drain it and starve the next call's reuse.
-        if (state is { EnvironmentMayEscape: false, IsDirectRecursive: false }
-            && newTarget.IsUndefined())
+        // Function.PrepareForOrdinaryCall, invoked from ScriptFunction's call/construct paths). Both paths
+        // return what they rent (ScriptFunction.ReturnEnvironment).
+        if (state is { EnvironmentMayEscape: false, IsDirectRecursive: false })
         {
             if ((ScriptFunction) f is { _envReuse: { } envReuse } scriptFunction)
             {
@@ -225,10 +223,9 @@ internal static class JintEnvironment
         if (state is { UseFixedSlots: true })
         {
             env._slotNames = state.SlotNames;
-            // Take the cleared array that the previous call to any instance of this definition parked. A construct
-            // call takes it as well, and does not return it. Direct-recursive functions never reach here (handled
-            // by NewRecursiveFunctionEnvironment), and for a function whose environment may escape there is never
-            // one: its calls keep their arrays.
+            // Take the cleared array that the previous call or construction of any instance of this definition
+            // parked. Direct-recursive functions never reach here (handled by NewRecursiveFunctionEnvironment), and
+            // for a function whose environment may escape there is never one: its calls keep their arrays.
             var definition = f._functionDefinition!;
             var slots = definition._parkedSlots;
             if (slots is null)
@@ -252,10 +249,7 @@ internal static class JintEnvironment
         JsValue newTarget,
         Interpreter.JintFunctionDefinition.State state)
     {
-        // Only plain calls rent — see the sibling comment in NewFunctionEnvironment (construct never returns).
-        var pooled = newTarget.IsUndefined()
-            ? ((RecursiveEnvPool?) ((ScriptFunction) f)._envReuse)?.TryRent()
-            : null;
+        var pooled = ((RecursiveEnvPool?) ((ScriptFunction) f)._envReuse)?.TryRent();
         if (pooled is not null)
         {
             // The env still carries its cleared fixed-slot Binding[] (and dictionary capacity) from when

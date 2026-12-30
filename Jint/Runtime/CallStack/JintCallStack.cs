@@ -7,6 +7,7 @@ using Jint.Collections;
 using Jint.Native.Function;
 using Jint.Profiling;
 using Jint.Runtime.Environments;
+using Jint.Runtime.Interpreter;
 using Jint.Runtime.Interpreter.Expressions;
 using Environment = Jint.Runtime.Environments.Environment;
 
@@ -52,7 +53,10 @@ internal readonly record struct CallStackExecutionContext
 internal sealed class JintCallStack
 {
     private readonly RefStack<CallStackElement> _stack = new();
-    private readonly Dictionary<CallStackElement, int>? _statistics;
+
+    // Null unless Options.Constraints.MaxRecursionDepth is set, so an engine without the limit pays one null test per
+    // push and per pop.
+    private readonly RecursionCounts? _recursionCounts;
 
     /// <summary>
     /// The profiling session recording this stack's activations, or <see langword="null"/> — which it is
@@ -74,7 +78,7 @@ internal sealed class JintCallStack
     {
         if (trackRecursionDepth)
         {
-            _statistics = new Dictionary<CallStackElement, int>(CallStackElementComparer.Instance);
+            _recursionCounts = new RecursionCounts();
         }
     }
 
@@ -92,24 +96,7 @@ internal sealed class JintCallStack
     {
         _stack.Push(in item);
         _profiler?.RecordEnter(item.Function);
-        if (_statistics is not null)
-        {
-#pragma warning disable CA1854
-#pragma warning disable CA1864
-            if (_statistics.ContainsKey(item))
-#pragma warning restore CA1854
-#pragma warning restore CA1864
-            {
-                return ++_statistics[item];
-            }
-            else
-            {
-                _statistics.Add(item, 0);
-                return 0;
-            }
-        }
-
-        return -1;
+        return _recursionCounts is not null ? _recursionCounts.Enter(item.Function) : -1;
     }
 
     internal void RestoreTop(in CallStackElement item)
@@ -121,18 +108,7 @@ internal sealed class JintCallStack
     {
         var item = _stack.Pop();
         _profiler?.RecordExit();
-        if (_statistics is not null)
-        {
-            if (_statistics[item] == 0)
-            {
-                _statistics.Remove(item);
-            }
-            else
-            {
-                _statistics[item]--;
-            }
-        }
-
+        _recursionCounts?.Leave(item.Function, count: 1);
         return item;
     }
 
@@ -143,12 +119,11 @@ internal sealed class JintCallStack
     /// blocks all used to spell, which discarded both the flag and the frame.
     /// </summary>
     /// <remarks>
-    /// The only reason <see cref="Pop"/> copies the frame out of the array is that the recursion-depth
-    /// statistics are keyed on it, and those are tracked only when <c>Options.Constraints.MaxRecursionDepth</c>
-    /// is set — so by default a 32-byte <see cref="CallStackElement"/> was copied on every call the engine
-    /// makes for a value nobody reads. With statistics on, this is <see cref="Pop"/> unchanged. Both arms
-    /// zero the vacated slot and record the profiler's exit in the same place, so the array retains nothing
-    /// and a profile's enter/exit stream stays balanced by construction.
+    /// <see cref="Pop"/> copies a 32-byte <see cref="CallStackElement"/> out of the array, which nobody reads
+    /// here. Only the recursion counts need its function, and those are kept only when
+    /// <c>Options.Constraints.MaxRecursionDepth</c> is set. Both arms zero the vacated slot and record the
+    /// profiler's exit in the same place, so the array retains nothing and a profile's enter/exit stream stays
+    /// balanced by construction.
     /// </remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void TryPopAndDiscard()
@@ -158,9 +133,9 @@ internal sealed class JintCallStack
             return;
         }
 
-        if (_statistics is not null)
+        if (_recursionCounts is not null)
         {
-            PopTracked();
+            PopCounted();
             return;
         }
 
@@ -169,13 +144,17 @@ internal sealed class JintCallStack
     }
 
     /// <summary>
-    /// The statistics-tracking arm of <see cref="TryPopAndDiscard"/>, kept out of line so that the
-    /// <see cref="CallStackElement"/> <see cref="Pop"/> returns never becomes a local of the hot method —
-    /// a 32-byte GC-tracked return buffer there costs a prologue that zeroes it on the arm that does not
-    /// use it, and keeps the method too large to inline into its <c>finally</c> blocks.
+    /// The counting arm of <see cref="TryPopAndDiscard"/>, kept out of line so that the hot method stays small
+    /// enough to inline into its <c>finally</c> blocks.
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private void PopTracked() => Pop();
+    private void PopCounted()
+    {
+        var function = _stack._array[_stack._size - 1].Function;
+        _stack.PopAndDiscard();
+        _profiler?.RecordExit();
+        _recursionCounts!.Leave(function, count: 1);
+    }
 
     /// <summary>
     /// Replaces the top frame with a proper tail call's target, and returns the target's new recursion
@@ -196,10 +175,10 @@ internal sealed class JintCallStack
     /// </para>
     /// <para>
     /// The retention is the trampoline's to undo. The frame count does not change here while
-    /// <paramref name="function"/> gains an occurrence, so the statistic runs exactly one occurrence of
+    /// <paramref name="function"/> gains an occurrence, so the count runs exactly one occurrence of
     /// the <em>displaced</em> function ahead of the stack — that is the one <c>ContinueTailCalls</c>
     /// hands back through <see cref="ReleaseTailRetention"/> when it returns. A same-definition
-    /// replacement is counted like any other, so the statistic keeps step with the hop count instead of
+    /// replacement is counted like any other, so the count keeps step with the hop count instead of
     /// standing still.
     /// </para>
     /// </remarks>
@@ -210,18 +189,7 @@ internal sealed class JintCallStack
         top = replacement;
         _profiler?.RecordTailReplace(function);
 
-        if (_statistics is null)
-        {
-            return -1;
-        }
-
-        if (_statistics.TryGetValue(replacement, out var depth))
-        {
-            return _statistics[replacement] = depth + 1;
-        }
-
-        _statistics.Add(replacement, 0);
-        return 0;
+        return _recursionCounts is not null ? _recursionCounts.Enter(function) : -1;
     }
 
     /// <summary>
@@ -229,32 +197,14 @@ internal sealed class JintCallStack
     /// trampoline that displaced them has returned.
     /// </summary>
     /// <remarks>
-    /// Tolerant of a missing entry on purpose: a host callback can call
-    /// <c>Engine.Advanced.ResetCallStack()</c> from inside a running trampoline, which clears the
-    /// statistics outright, and the release still has to be a no-op rather than a throw.
+    /// A host callback can call <c>Engine.Advanced.ResetCallStack()</c> from inside a running trampoline, which
+    /// forgets every count, so there can be less to hand back than was retained.
     /// </remarks>
     internal void ReleaseTailRetention(Function function, int count)
     {
-        if (_statistics is null || count <= 0)
+        if (count > 0)
         {
-            return;
-        }
-
-        var item = new CallStackElement(function, null, default);
-        if (!_statistics.TryGetValue(item, out var depth))
-        {
-            return;
-        }
-
-        // depth counts occurrences beyond the first, so `count` occurrences leave depth - count, and
-        // removing the entry is how zero occurrences are spelled.
-        if (depth < count)
-        {
-            _statistics.Remove(item);
-        }
-        else
-        {
-            _statistics[item] = depth - count;
+            _recursionCounts?.Leave(function, count);
         }
     }
 
@@ -272,7 +222,7 @@ internal sealed class JintCallStack
     public void Clear()
     {
         _stack.Clear();
-        _statistics?.Clear();
+        _recursionCounts?.Clear();
         _profiler?.RecordAbandon();
     }
 
@@ -281,7 +231,7 @@ internal sealed class JintCallStack
     /// unwinds a nested script evaluation (a host callback re-entering the engine mid-run): only the
     /// frames that evaluation pushed are discarded, so an OUTER still-live run keeps its frames \u2014
     /// its stack traces stay intact and its balanced pops stay balanced. Popping (rather than
-    /// clearing) also keeps the recursion-depth statistics and the profiler's enter/exit stream
+    /// clearing) also keeps the recursion counts and the profiler's enter/exit stream
     /// consistent. A no-op when the stack is already at or below <paramref name="targetDepth"/>.
     /// </summary>
     internal void TrimTo(int targetDepth)
@@ -452,6 +402,86 @@ internal sealed class JintCallStack
         return "?";
     }
 
+}
+
+/// <summary>
+/// How many activations of each function are on the call stack of one engine, for
+/// <c>Options.Constraints.MaxRecursionDepth</c>.
+/// </summary>
+/// <remarks>
+/// Two functions count as one when they share a <see cref="JintFunctionDefinition"/>, as the closures do that one
+/// expression creates again and again. Their count is on the definition, which belongs to one engine, so a script function
+/// is counted without a lookup. It must not be on the definition's <c>State</c>, which every engine shares that runs the
+/// prepared script. A function without a definition (a built-in, a host callback, a bound function) counts for itself, in a
+/// dictionary: a field for it would make every function object larger, with or without a limit.
+/// </remarks>
+internal sealed class RecursionCounts
+{
+    // A count on a definition holds only for the epoch it was written in, so Clear forgets all of them at once, also
+    // those of functions that have no frame any more and that a tail call retains.
+    private int _epoch = 1;
+
+    private readonly Dictionary<Function, int> _functionsWithoutDefinition = new(ProfileFrames.FunctionIdentity);
+
+    /// <summary>Counts one more activation, and returns how many there were before it.</summary>
+    internal int Enter(Function function)
+    {
+        var definition = function._functionDefinition;
+        if (definition is null)
+        {
+            return EnterWithoutDefinition(function);
+        }
+
+        if (definition._recursionEpoch != _epoch)
+        {
+            definition._recursionEpoch = _epoch;
+            definition._activationCount = 0;
+        }
+
+        return definition._activationCount++;
+    }
+
+    /// <summary>Takes back <paramref name="count"/> activations, or as many as there are.</summary>
+    internal void Leave(Function function, int count)
+    {
+        var definition = function._functionDefinition;
+        if (definition is null)
+        {
+            LeaveWithoutDefinition(function, count);
+        }
+        else if (definition._recursionEpoch == _epoch)
+        {
+            definition._activationCount = Math.Max(0, definition._activationCount - count);
+        }
+    }
+
+    internal void Clear()
+    {
+        _epoch++;
+        _functionsWithoutDefinition.Clear();
+    }
+
+    // Both take one lookup unless the function is on the stack more than once. A function that is not on it has no entry,
+    // so the dictionary keeps nothing alive.
+    private int EnterWithoutDefinition(Function function)
+    {
+        if (_functionsWithoutDefinition.TryAdd(function, 1))
+        {
+            return 0;
+        }
+
+        var activations = _functionsWithoutDefinition[function];
+        _functionsWithoutDefinition[function] = activations + 1;
+        return activations;
+    }
+
+    private void LeaveWithoutDefinition(Function function, int count)
+    {
+        if (_functionsWithoutDefinition.Remove(function, out var activations) && activations > count)
+        {
+            _functionsWithoutDefinition[function] = activations - count;
+        }
+    }
 }
 
 /// <summary>
