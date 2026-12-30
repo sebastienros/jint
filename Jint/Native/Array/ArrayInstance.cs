@@ -889,14 +889,18 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool IsArrayIndex(double value, out uint index)
+    {
+        index = (uint) value;
+        return value == index && index != uint.MaxValue;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool IsArrayIndex(JsValue p, out uint index)
     {
         if (p.IsNumber())
         {
-            var value = ((JsNumber) p)._value;
-            var intValue = (uint) value;
-            index = intValue;
-            return value == intValue && intValue != uint.MaxValue;
+            return IsArrayIndex(((JsNumber) p)._value, out index);
         }
 
         index = !p.IsSymbol() ? ParseArrayIndex(p.ToString()) : uint.MaxValue;

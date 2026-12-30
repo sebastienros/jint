@@ -1835,6 +1835,81 @@ internal sealed class JintMemberExpression : JintExpression
     }
 
     /// <summary>
+    /// <c>base[key] = rhs</c> without renting a <see cref="Reference"/> for an element store, and without boxing the
+    /// number that such a store takes as its key. As in <see cref="TryAssignFast"/>, <c>false</c> means that nothing
+    /// was evaluated. Otherwise base, key and right-hand side are evaluated once each, in that order, and what is no
+    /// element store completes through <see cref="Engine.PutValue"/>, which is where a nullish base throws and the key
+    /// is converted.
+    /// https://tc39.es/ecma262/#sec-assignment-operators-runtime-semantics-evaluation
+    /// </summary>
+    internal bool TryAssignComputedFast(
+        EvaluationContext context,
+        JintExpression right,
+        JintBinaryExpression.SumOfProductsLane? rightSumOfProducts,
+        out JsValue result)
+    {
+        // A literal string key names a property as `obj.prop` does, and TryAssignFast has taken it.
+        if (!_computedReadEligible || (_propertyExpression is null && _determinedProperty is not JsNumber))
+        {
+            result = JsValue.Undefined;
+            return false;
+        }
+
+        var baseValue = _objectExpression.GetValue(context);
+
+        // A null key stands for the unboxed number. Only an element store can use one, so for any other base the key is
+        // read as a value and an existing JsNumber is used again.
+        JsValue? key = null;
+        double number;
+        if (_determinedProperty is JsNumber constantKey)
+        {
+            number = constantKey._value;
+        }
+        else if (baseValue is JsArray or JsTypedArray)
+        {
+            key = _propertyExpression!.EvaluateNumberOrValue(context, out number);
+        }
+        else
+        {
+            key = _propertyExpression!.GetValue(context);
+            number = 0;
+        }
+
+        result = rightSumOfProducts is not null && rightSumOfProducts.TryEvaluate(context, out var sum)
+            ? JsNumber.Create(sum)
+            : right.GetValue(context);
+
+        context.LastSyntaxElement = _expression;
+
+        if (key is not null || !TryStoreElement(baseValue, number, result))
+        {
+            PutComputed(context.Engine, baseValue, key ?? _determinedProperty ?? JsNumber.Create(number), result);
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Stores an element of a dense array (over one that exists, or as an append at the current length) or a Number
+    /// element of a typed array when there is nothing to convert. Declines everything else, having done nothing, for
+    /// <see cref="Engine.PutValue"/>: holes, growth out of order and every restricted state. To be asked only after the
+    /// right-hand side has run, which may have changed the array or its prototypes.
+    /// </summary>
+    internal static bool TryStoreElement(JsValue baseValue, double index, JsValue value)
+    {
+        if (baseValue is JsArray array)
+        {
+            return array.CanUseFastAccess
+                   && ArrayInstance.IsArrayIndex(index, out var arrayIndex)
+                   && (array.TryWriteExistingDense(arrayIndex, value) || array.TryAppendDense(arrayIndex, value));
+        }
+
+        return value is JsNumber number
+               && baseValue is JsTypedArray typedArray
+               && typedArray.TryWriteNumber(index, number._value);
+    }
+
+    /// <summary>
     /// Compound-assignment fast lane for member targets (<c>obj.prop op= rhs</c> and <c>arr[idx] op= rhs</c>)
     /// whose operands cannot suspend, without operator overloading: reuses this node's shape/descriptor/dense-array
     /// caches to read, compute, and store without renting a <see cref="Reference"/> or entering
