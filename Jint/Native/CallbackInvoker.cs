@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Jint.Native.Function;
@@ -72,22 +73,12 @@ internal readonly struct CallbackInvoker
         _hasLastArgument = lastArgument is not null;
         _lastArgument = lastArgument ?? JsValue.Undefined;
 
-        // Same gate ScriptFunction.Call applies before taking its own register-backed arm, asked
-        // here once for the whole loop. Initialize() is what the callee's [[Call]] does first
-        // anyway, and the State it returns lives on the AST node, so the reference stays valid.
-        if (!engine._isDebugMode
-            && callable is ScriptFunction { _isClassConstructor: false } scriptFunction
-            && scriptFunction.TryInitializeDefinition() is { SupportsRegisterCall: true } state)
+        if (TryGetRegisterTarget(engine, callable, out _registerTarget, out _registerState))
         {
-            _registerTarget = scriptFunction;
-            _registerState = state;
             _pool = null;
             _arguments = [];
             return;
         }
-
-        _registerTarget = null;
-        _registerState = null;
 
         if (pooled)
         {
@@ -107,6 +98,73 @@ internal readonly struct CallbackInvoker
             Arguments.WriteNoTypeCheck(_arguments, argumentCount - 1, _lastArgument);
         }
     }
+
+    private CallbackInvoker(ScriptFunction target, JintFunctionDefinition.State state, int argumentCount, JsValue lastArgument)
+    {
+        Debug.Assert(argumentCount is > 0 and <= 4, "the register lane serves at most four arguments");
+
+        _callable = target;
+        _registerTarget = target;
+        _registerState = state;
+        _argumentCount = argumentCount;
+        _hasLastArgument = true;
+        _lastArgument = lastArgument;
+        _pool = null;
+        _arguments = [];
+    }
+
+    /// <summary>
+    /// Whether the register lane serves <paramref name="callable"/>: the one place that question is answered.
+    /// </summary>
+    private static bool TryGetRegisterTarget(
+        Engine engine,
+        ICallable callable,
+        [NotNullWhen(true)] out ScriptFunction? target,
+        [NotNullWhen(true)] out JintFunctionDefinition.State? state)
+    {
+        // Same gate ScriptFunction.Call applies before taking its own register-backed arm, asked
+        // here once for the whole loop. Initialize() is what the callee's [[Call]] does first
+        // anyway, and the State it returns lives on the AST node, so the reference stays valid.
+        if (!engine._isDebugMode
+            && callable is ScriptFunction { _isClassConstructor: false } scriptFunction
+            && scriptFunction.TryInitializeDefinition() is { SupportsRegisterCall: true } definition)
+        {
+            target = scriptFunction;
+            state = definition;
+            return true;
+        }
+
+        target = null;
+        state = null;
+        return false;
+    }
+
+    /// <summary>
+    /// An invoker for a callback the register lane serves, and none for any other. For a built-in that may not
+    /// reuse one argument array, because a callee outside the lane may keep each array it was handed.
+    /// </summary>
+    /// <remarks>
+    /// <c>argumentCount</c> and <c>lastArgument</c> mean what they do for <see cref="Rent"/>. There is nothing to
+    /// <see cref="Return"/>.
+    /// </remarks>
+    public static bool TryCreateForRegisters(Engine engine, ICallable callable, int argumentCount, JsValue lastArgument, out CallbackInvoker invoker)
+    {
+        if (TryGetRegisterTarget(engine, callable, out var target, out var state))
+        {
+            invoker = new CallbackInvoker(target, state, argumentCount, lastArgument);
+            return true;
+        }
+
+        invoker = default;
+        return false;
+    }
+
+    /// <summary>
+    /// How many leading arguments the callee of a register-lane invoker binds to a parameter. The lane takes no
+    /// callee that can reach an argument any other way, so a caller need not build the ones past this.
+    /// </summary>
+    /// <remarks>Only for an invoker from <see cref="TryCreateForRegisters"/>.</remarks>
+    public int ParameterSlotCount => _registerState!.ParameterSlotCount;
 
     /// <summary>
     /// An invoker whose argument array — if it needs one at all — comes from the engine's pool.
