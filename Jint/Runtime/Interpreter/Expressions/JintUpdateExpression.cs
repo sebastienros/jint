@@ -18,7 +18,7 @@ internal sealed class JintUpdateExpression : JintExpression
     private readonly bool _evalOrArguments;
 
     // Slot-location cache for the discard-mode fast path; see SlotLocationCache for the
-    // validity reasoning (with-statement shadowing, pooling, cross-engine sharing).
+    // validity reasoning (with-statement shadowing, pooling, sharing by function instances).
     private SlotLocationCache _slotCache;
 
     public JintUpdateExpression(UpdateExpression expression) : base(expression)

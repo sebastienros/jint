@@ -67,9 +67,8 @@ internal sealed class JintIdentifierExpression : JintExpression
     /// so the same start instance can sit on a different chain. A name that a pinned intermediate
     /// gains after its creation (<see cref="DeclarativeEnvironment.AddBinding"/>) is the one
     /// mutation identity cannot see — covered by <see cref="Engine._envBindingInjectionEpoch"/>.
-    /// Instances are immutable and published through a single reference field so cross-engine
-    /// shared handler trees observe consistent snapshots; a mismatch falls through to the walk
-    /// and re-publishes (never a permanent decline).
+    /// Instances are immutable: a mismatch falls through to the walk, which replaces the memo
+    /// (never a permanent decline). Only the engine that owns this handler reads or replaces it.
     /// </summary>
     private sealed class NestedChainMemo
     {
@@ -204,11 +203,9 @@ internal sealed class JintIdentifierExpression : JintExpression
         // probing walk behind it runs out of line in ReadSlotOffIdentityLane, after the scope
         // path. See SlotLocationCache and SlotChainMemo for why those probes (and the memo's
         // identity + epoch guard) are load-bearing.
-        // Engine-identity gate: a Prepared<Script> reused across multiple Engine instances
-        // shares JintIdentifierExpression nodes, so the cached env may be from a previous
-        // Engine and must not be dereferenced for slots. Gating up front also skips the walk —
-        // significant on harnesses (DromaeoBenchmark, SunSpiderBenchmark) that create a
-        // new Engine per iteration.
+        // The engine-identity gate holds for every cached env: engines that run one Prepared<Script>
+        // share its syntax tree and not this handler, which belongs to the engine that built it
+        // (HandlerOwnershipTests).
         var cachedSlotEnv = _cachedSlotEnv;
         if (cachedSlotEnv is not null && ReferenceEquals(cachedSlotEnv._engine, engine))
         {
