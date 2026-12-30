@@ -81,14 +81,14 @@ The API baseline is `Jint.Tests.Browser/Verify/PublicApiTest.verified.txt`.
 ### What each `TextStyle` value can hold
 
 Each string is what `getComputedStyle(element)` answers for that property, from the same code. A host parses these
-strings, so the set of values is closed. `TextStyleTests` pins every row against `getComputedStyle`.
+strings, so the table says what each can hold. `TextStyleTests` pins every row against `getComputedStyle`.
 
 | Property | What the measurer gets |
 | --- | --- |
 | `FontFamily` | The family list as written: `Arial, "Helvetica Neue", sans-serif` |
 | `FontSize` | CSS pixels, never negative. `em`, `%`, `rem` and the keywords are resolved |
 | `FontWeight` | A number from 1 to 1000, as text. `bold` and `bolder` are resolved |
-| `FontStyle` | `normal`, `italic`, or `oblique` with an optional angle |
+| `FontStyle` | `normal`, `italic`, or `oblique` with an optional angle, written as the page wrote it: `oblique 14deg` |
 | `LineHeight` | `normal`, a number (a multiple of `FontSize`), or a length in `px` |
 | `LetterSpacing` | `normal`, or a length in `px` |
 | `WordSpacing` | A length in `px`, or a percentage |
@@ -98,6 +98,10 @@ strings, so the set of values is closed. `TextStyleTests` pins every row against
 
 The table needs the grammar check of #5298 (`CssLayoutValues.Checks`), which covers `font-weight`, `font-style`,
 `letter-spacing`, `word-spacing` and `text-transform`. Without it, `letter-spacing: banana` reaches the host as text.
+
+**A value the measurer cannot read is the default.** The cascade does not fold every math function: a weight of
+`sqrt(160000)` or a spacing of `calc(1px + 2%)` reaches the measurer as written. A measurer treats such a value as the
+default of its property, and must not throw for it.
 
 ## The contract
 
