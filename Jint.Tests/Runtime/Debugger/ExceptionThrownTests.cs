@@ -47,6 +47,23 @@ public class ExceptionThrownTests
         thrownValues.Should().ContainSingle();
     }
 
+    [Theory]
+    [InlineData("async function f() { throw await 'x'; } f().catch(() => {});")]
+    [InlineData("async function* f() { throw yield 1; } const it = f(); it.next().then(() => it.next('x')).catch(() => {});")]
+    // The generator catches it itself: 4.x reports a throw once more in each frame that it leaves (#3653 is on main only).
+    [InlineData("function* f() { try { throw yield 1; } catch (e) { } } const it = f(); it.next(); it.next('x');")]
+    public void AThrowWhoseOperandSuspendsFiresOneEvent(string script)
+    {
+        var engine = new Engine(options => options.Debugger.Enabled = true);
+
+        var thrownValues = new List<string>();
+        engine.Debugger.ExceptionThrown += (sender, args) => thrownValues.Add(args.ThrownValue.ToString());
+
+        engine.Execute(script);
+
+        thrownValues.Should().Equal("x");
+    }
+
     [Fact]
     public void ImplicitTypeErrorFiresEvent()
     {

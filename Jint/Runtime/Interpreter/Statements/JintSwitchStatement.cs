@@ -29,6 +29,13 @@ internal sealed class JintSwitchStatement : JintStatement<SwitchStatement>
         }
 
         var value = _discriminant.GetValue(context);
+
+        // The tests of the cases must not run against a placeholder, and then again on the resume.
+        if (context.IsSuspended())
+        {
+            return SuspendedInOperand(context, _statement);
+        }
+
         var r = _switchBlock.Execute(context, value);
         return HandleCompletion(context, r);
     }

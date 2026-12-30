@@ -51,9 +51,7 @@ internal sealed class JintIfStatement : JintStatement<IfStatement>
             var testResult = _test.GetBooleanValue(context);
             if (context.IsSuspended())
             {
-                var suspendable = context.Engine.ExecutionContext.Suspendable;
-                var suspendedValue = suspendable?.SuspendedValue ?? JsValue.Undefined;
-                result = new Completion(CompletionType.Return, suspendedValue, _statement);
+                result = SuspendedInOperand(context, _statement);
             }
             else if (testResult)
             {

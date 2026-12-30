@@ -267,4 +267,57 @@ public class EvalTests
 
         engine.Evaluate("seen.join(',')").AsString().Should().Be("1,2,3,4");
     }
+
+    private const string PrivateNameOfTheOuterClass =
+        "(() => { class A { #q = 1; m() { return class { n(o) { return o.#q; } }; } } const a = new A(); return new (a.m())().n(a); })()";
+
+    private const string PrivateNameThroughThreeClasses =
+        "(() => { class A { #q = 2; m() { return class { #p = 3; m() { return class { n(a, b) { return a.#q + b.#p; } }; } }; } } const a = new A(), b = new (a.m())(); return new (b.m())().n(a, b); })()";
+
+    private const string PrivateNameInBothClasses =
+        "(() => { class A { #q = 'outer'; m() { return class { #q = 'inner'; n(o) { return o.#q; } }; } n(o) { return o.#q; } } const a = new A(), b = new (a.m())(); return b.n(b) + ' ' + a.n(a); })()";
+
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-static-semantics-allprivateidentifiersvalid: a class can use the private names of the
+    /// classes around it. The parser checks a script and the code of <c>new Function</c>, and the engine the code of an eval.
+    /// </summary>
+    [Theory]
+    [InlineData(PrivateNameOfTheOuterClass, "1")]
+    [InlineData(PrivateNameThroughThreeClasses, "5")]
+    [InlineData(PrivateNameInBothClasses, "inner outer")]
+    public void AClassUsesThePrivateNamesOfTheClassesAroundIt(string source, string expected)
+    {
+        var engine = new Engine();
+        engine.SetValue("source", source);
+
+        engine.Evaluate($"String({source})").AsString().Should().Be(expected);
+        engine.Evaluate("String(new Function('return ' + source)())").AsString().Should().Be(expected);
+        engine.Evaluate("String(eval(source))").AsString().Should().Be(expected);
+        engine.Evaluate("String((0, eval)(source))").AsString().Should().Be(expected);
+    }
+
+    [Fact]
+    public void AClassInADirectEvalUsesThePrivateNamesOfTheMethodAroundTheEval()
+    {
+        var engine = new Engine();
+        engine.Execute("class A { #q = 1; m(source) { return eval(source); } } const a = new A();");
+
+        engine.Evaluate("new (a.m('(class { n(o) { return o.#q; } })'))().n(a)").AsNumber().Should().Be(1);
+        engine.Evaluate("new (a.m('(class { #p = 2; n(o) { return o.#q + this.#p; } })'))().n(a)").AsNumber().Should().Be(3);
+    }
+
+    /// <summary>In the second one only a class inside declares the name.</summary>
+    [Theory]
+    [InlineData("(class { #q = 1; m() { return class { n(o) { return o.#r; } }; } })")]
+    [InlineData("(class { m() { return class { #q = 1; }; } n(o) { return o.#q; } })")]
+    public void APrivateNameThatNoClassAroundItDeclaresIsASyntaxError(string source)
+    {
+        var engine = new Engine();
+        engine.SetValue("source", source);
+        engine.Execute("function nameOf(run) { try { run(); return 'none'; } catch (e) { return e.name; } }");
+
+        engine.Evaluate("nameOf(() => eval(source))").AsString().Should().Be("SyntaxError");
+        engine.Evaluate("nameOf(() => (0, eval)(source))").AsString().Should().Be("SyntaxError");
+        engine.Evaluate("nameOf(() => new Function('return ' + source))").AsString().Should().Be("SyntaxError");
+    }
 }
