@@ -36,7 +36,7 @@ internal sealed partial class BigIntConstructor : Constructor
     private JsValue AsIntN(JsValue thisObject, JsValue bitsValue, JsValue bigintValue)
     {
         var bits = TypeConverter.ToIndex(_realm, bitsValue);
-        var bigint = bigintValue.ToBigInteger(_engine);
+        var bigint = TypeConverter.ToBigInt(bigintValue, _engine);
 
         // A value that already fits in that many signed bits is its own result, whatever the count. One that does
         // not is wider than bits, so bits fits in an int and 2^bits is never larger than the value itself.
@@ -62,7 +62,7 @@ internal sealed partial class BigIntConstructor : Constructor
     private JsValue AsUintN(JsValue thisObject, JsValue bitsValue, JsValue bigintValue)
     {
         var bits = TypeConverter.ToIndex(_realm, bitsValue);
-        var bigint = bigintValue.ToBigInteger(_engine);
+        var bigint = TypeConverter.ToBigInt(bigintValue, _engine);
 
         // A non-negative value that already fits is its own result, and a wider one is cut down to its low bits.
         // Only a negative value grows: its result is bits wide whatever its own size.
@@ -93,7 +93,7 @@ internal sealed partial class BigIntConstructor : Constructor
             return NumberToBigInt((JsNumber) prim);
         }
 
-        return prim.ToBigInteger(_engine);
+        return TypeConverter.ToBigInt(prim, _engine);
     }
 
     /// <summary>

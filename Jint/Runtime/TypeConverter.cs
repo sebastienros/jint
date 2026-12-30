@@ -167,6 +167,31 @@ public static class TypeConverter
             : ToNumberUnlikely(o);
     }
 
+    /// <summary>
+    /// <see cref="ToNumber(JsValue)"/> for a caller that knows its engine: it fails with a <see cref="JavaScriptException"/>,
+    /// also where a host is the caller.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static double ToNumber(JsValue o, Engine engine)
+    {
+        return o.IsNumber()
+            ? ((JsNumber) o)._value
+            : ToNumberUnlikely(o, engine);
+    }
+
+    private static double ToNumberUnlikely(JsValue o, Engine engine)
+    {
+        var primitive = ToPrimitive(o, Types.Number);
+        if (primitive.IsSymbol() || primitive.IsBigInt())
+        {
+            Throw.TypeError(engine.Realm, NotANumber(primitive._type & ~InternalTypes.InternalFlags));
+        }
+
+        return ToNumber(primitive);
+    }
+
+    private static string NotANumber(InternalTypes type) => "Cannot convert a " + type + " value to a number";
+
     private static double ToNumberUnlikely(JsValue o)
     {
         var type = o._type & ~InternalTypes.InternalFlags;
@@ -185,7 +210,7 @@ public static class TypeConverter
             case InternalTypes.BigInt:
             case InternalTypes.Empty:
                 // TODO proper TypeError would require Engine instance and a lot of API changes
-                Throw.TypeErrorNoEngine("Cannot convert a " + type + " value to a number");
+                Throw.TypeErrorNoEngine(NotANumber(type));
                 return 0;
             default:
                 return ToNumber(ToPrimitive(o, Types.Number));
@@ -216,7 +241,7 @@ public static class TypeConverter
             case InternalTypes.BigInt:
             case InternalTypes.Empty:
                 // TODO proper TypeError would require Engine instance and a lot of API changes
-                Throw.TypeErrorNoEngine("Cannot convert a " + type + " value to a number");
+                Throw.TypeErrorNoEngine(NotANumber(type));
                 return JsNumber.PositiveZero;
             default:
                 return new JsNumber(ToNumber(ToPrimitive(o, Types.Number)));
@@ -628,10 +653,21 @@ public static class TypeConverter
     {
         return value is JsBigInt bigInt
             ? bigInt._value
-            : ToBigIntUnlikely(value);
+            : ToBigIntUnlikely(value, engine: null);
     }
 
-    private static BigInteger ToBigIntUnlikely(JsValue value)
+    /// <summary>
+    /// <see cref="ToBigInt(JsValue)"/> for a caller that knows its engine: it fails with a <see cref="JavaScriptException"/>,
+    /// also where a host is the caller.
+    /// </summary>
+    internal static BigInteger ToBigInt(JsValue value, Engine engine)
+    {
+        return value is JsBigInt bigInt
+            ? bigInt._value
+            : ToBigIntUnlikely(value, engine);
+    }
+
+    private static BigInteger ToBigIntUnlikely(JsValue value, Engine? engine)
     {
         var prim = ToPrimitive(value, Types.Number);
         switch (prim.Type)
@@ -641,9 +677,9 @@ public static class TypeConverter
             case Types.Boolean:
                 return ((JsBoolean) prim)._value ? BigInteger.One : BigInteger.Zero;
             case Types.String:
-                return StringToBigInt(prim.ToString());
+                return StringToBigInt(prim.ToString(), engine);
             default:
-                Throw.TypeErrorNoEngine("Cannot convert a " + prim.Type + " to a BigInt");
+                ThrowNotABigInt(prim.Type, engine);
                 return BigInteger.One;
         }
     }
@@ -663,18 +699,35 @@ public static class TypeConverter
             case Types.Boolean:
                 return ((JsBoolean) prim)._value ? JsBigInt.One : JsBigInt.Zero;
             case Types.String:
-                return new JsBigInt(StringToBigInt(prim.ToString()));
+                return new JsBigInt(StringToBigInt(prim.ToString(), engine: null));
             default:
-                Throw.TypeErrorNoEngine("Cannot convert a " + prim.Type + " to a BigInt");
+                ThrowNotABigInt(prim.Type, engine: null);
                 return JsBigInt.One;
         }
     }
 
-    internal static BigInteger StringToBigInt(string str)
+    private static void ThrowNotABigInt(Types type, Engine? engine)
+    {
+        var message = "Cannot convert a " + type + " to a BigInt";
+        if (engine is null)
+        {
+            Throw.TypeErrorNoEngine(message);
+        }
+
+        Throw.TypeError(engine.Realm, message);
+    }
+
+    private static BigInteger StringToBigInt(string str, Engine? engine)
     {
         if (!TryStringToBigInt(str, out var result))
         {
-            Throw.SyntaxErrorNoEngine("Cannot convert " + str + " to a BigInt");
+            var message = "Cannot convert " + str + " to a BigInt";
+            if (engine is null)
+            {
+                Throw.SyntaxErrorNoEngine(message);
+            }
+
+            Throw.SyntaxError(engine.Realm, message, engine.GetLastSyntaxElement()?.Location ?? default);
         }
 
         return result;
