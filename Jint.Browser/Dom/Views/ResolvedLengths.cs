@@ -204,7 +204,7 @@ internal static class ResolvedLengths
                 (steps ??= []).Add(text == "bolder");
                 continue;
             }
-            // The declaration gate does not check a weight, so what is not one keeps its text.
+            // The declaration gate lets through math that is not folded here, such as sqrt(); it keeps its text.
             if (OwnFontWeight(text, current, viewport) is { } own) weight = own;
             else if (steps is null) return property.Text;
             break;
@@ -408,7 +408,7 @@ internal static class ResolvedLengths
         return text == "-0" ? "0" : text;
     }
 
-    private static bool IsMath(string function) => function is "calc" or "min" or "max" or "clamp" or "-webkit-calc";
+    private static bool IsMath(string function) => function is "calc" or "min" or "max" or "clamp" or "-webkit-calc" or "-moz-calc";
 
     // CSS Values 4 §6.1-§6.2 and §7.1: px per unit, or false when the unit needs a measurement this model lacks.
     private static bool TryFactor(string unit, Basis basis, double? rem, out double factor)
@@ -542,7 +542,7 @@ internal static class ResolvedLengths
             basis.Charge(1);
             var ok = function switch
             {
-                "calc" or "-webkit-calc" => TrySum(out value),
+                "calc" or "-webkit-calc" or "-moz-calc" => TrySum(out value),
                 "min" or "max" => TryMinMax(function == "min", out value),
                 "clamp" => TryClamp(out value),
                 _ => false

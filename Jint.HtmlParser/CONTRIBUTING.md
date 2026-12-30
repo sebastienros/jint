@@ -296,9 +296,9 @@ legacy aliases resolved by `CssPropertyRegistry.NormalizeName`), `animation`/`tr
 expansion to the cascade, after substitution. A small token grammar gate discards invalid
 visibility/layout keywords, lengths, numeric ranges and shorthand arity before declarations replace
 earlier valid values. It covers display, visibility, position, float/clear, box sizing, direction/writing
-mode, whitespace, dimensions, physical insets, margins/padding, border widths/styles, font size/line
-height, flex, alignment, gaps, overflow and z-index. Keyword escapes and case are decoded. Other
-catalog properties remain text; this is not a full property grammar engine.
+mode, whitespace, dimensions, physical insets, margins/padding, border widths/styles, font
+size/weight/style/stretch, line height, letter/word spacing, text transform, flex, alignment, gaps, overflow and
+z-index. Keyword escapes and case are decoded. Other catalog properties remain text; this is not a full property grammar engine.
 Colors, lengths, fonts, transforms and functions are returned as declared, with only light CSSOM
 normalization. There is no math evaluation, color conversion, typed URL resolution, `all` reset,
 container query, keyframe model or `@property` registration.
