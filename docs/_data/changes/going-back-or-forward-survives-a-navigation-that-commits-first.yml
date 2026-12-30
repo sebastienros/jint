@@ -1,0 +1,4 @@
+page: async
+kind: fix
+title: "Going back or forward survives another navigation that commits first"
+refs: [0]
