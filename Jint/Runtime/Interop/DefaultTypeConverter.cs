@@ -623,15 +623,14 @@ public class DefaultTypeConverter : ClrTypeConverter
             return false;
         }
 
-        Exception refusal;
+        Exception? refusal = null;
         try
         {
             converted = System.Convert.ChangeType(value, type, formatProvider);
             return true;
         }
-        catch (Exception e) when (!Throw.MustPropagateHostException(e))
+        catch (Exception e) when (!Throw.MustPropagateHostException(e) && ExceptionFilter.Keep(e, ref refusal))
         {
-            refusal = e;
         }
 
         // check if we can do a cast with operator overloading; outside the handler, because the operator may call script

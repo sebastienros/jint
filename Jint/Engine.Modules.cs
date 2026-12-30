@@ -340,6 +340,7 @@ public partial class Engine
             }
 
             ResolvedSpecifier moduleResolution;
+            Exception? refusal = null;
             try
             {
                 moduleResolution = GuardedResolve(referrerLocation, request, payload.Budget);
@@ -353,7 +354,8 @@ public partial class Engine
                 return;
             }
             catch (Exception ex) when (_engine._eventLoop.IsRunningJob
-                                       && !ModuleLoadCompletion.MustPropagateLoaderException(_engine, ex))
+                                       && !ModuleLoadCompletion.MustPropagateLoaderException(_engine, ex)
+                                       && ExceptionFilter.Keep(ex, ref refusal))
             {
                 // A loader signals refusal with whatever exception it likes — DefaultModuleLoader throws
                 // ModuleResolutionException, a sibling of JavaScriptException that the catch above does not
@@ -362,7 +364,7 @@ public partial class Engine
                 // left: escaping would erupt out of ProcessTasks with the graph state's pending count never
                 // decremented, stranding the import promise forever. The refusal becomes the load's failure,
                 // and the original exception travels along for the blocking importer to rethrow.
-                Finish(module: null, CreateLoadError(ex), ex);
+                Finish(module: null, CreateLoadError(refusal), refusal);
                 return;
             }
 
@@ -429,24 +431,25 @@ public partial class Engine
                     completion.OpenInlineSettleWindow();
                     AsyncModuleLoader.LoadModuleAsync(_engine, moduleResolution, completion);
                 }
-                catch (Exception ex) when (!completion.IsCompleted)
+                catch (Exception ex) when (!completion.IsCompleted
+                                           && !ModuleLoadCompletion.MustPropagateLoaderException(_engine, ex)
+                                           && ExceptionFilter.Keep(ex, ref refusal))
                 {
                     // A loader that throws instead of reporting through the completion still has to end up as
                     // a rejection rather than an exception on whatever thread happened to be evaluating. The
                     // filter is what keeps an exception thrown *after* an inline settle propagating: SetError
                     // on a settled completion is a no-op, and Build deliberately rethrows non-module failures.
-                    if (ModuleLoadCompletion.MustPropagateLoaderException(_engine, ex))
-                    {
-                        // A constraint that becomes a rejection no longer bounds anything: the same cancelled
-                        // engine with a synchronous loader surfaces ExecutionCanceledException, and a host's
-                        // shutdown handling is written against exactly that. The unsettled completion must
-                        // not stay registered, or a later import of the specifier would wait on it forever.
-                        RemovePendingLoad(cacheKey);
-                        completion.ReleaseCancellation();
-                        throw;
-                    }
-
-                    completion.SetError(ex);
+                    completion.SetError(refusal);
+                }
+                catch when (!completion.IsCompleted)
+                {
+                    // A constraint that becomes a rejection no longer bounds anything: the same cancelled
+                    // engine with a synchronous loader surfaces ExecutionCanceledException, and a host's
+                    // shutdown handling is written against exactly that. The unsettled completion must
+                    // not stay registered, or a later import of the specifier would wait on it forever.
+                    RemovePendingLoad(cacheKey);
+                    completion.ReleaseCancellation();
+                    throw;
                 }
                 finally
                 {
@@ -1024,6 +1027,7 @@ public partial class Engine
                 new ModuleLoadBudget(_engine.Options.Modules),
                 evaluationPending);
 
+            Exception? refusal = null;
             try
             {
                 _engine._host.LoadImportedModule(referrer: null, referencingModuleLocation, request, payload);
@@ -1034,14 +1038,15 @@ public partial class Engine
                     ? ex.Error
                     : CreateLoadError(ex));
             }
-            catch (Exception ex) when (!ModuleLoadCompletion.MustPropagateLoaderException(_engine, ex))
+            catch (Exception ex) when (!ModuleLoadCompletion.MustPropagateLoaderException(_engine, ex)
+                                       && ExceptionFilter.Keep(ex, ref refusal))
             {
                 // Resolution refusals arrive as ModuleResolutionException — not JavaScriptException — and the
                 // same failure delivered through the loader's asynchronous settle would arrive as the
                 // operation's Error. One failure must not have two delivery channels depending on where it
                 // happened, and host code written to the poll-then-GetResult pattern must not crash at the
                 // start call.
-                capability.Reject(CreateLoadError(ex));
+                capability.Reject(CreateLoadError(refusal));
             }
             var operation = new ModuleImportOperation(_engine, capability.PromiseInstance);
 

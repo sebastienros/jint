@@ -13,6 +13,7 @@ public abstract class ModuleLoader : IModuleLoader
         // entry throws one saying how to reach the loader correctly, and reducing it to the generic message
         // below made it read as a missing file. It propagates as itself.
         ModuleRecord moduleRecord;
+        Exception? failure = null;
         if (resolved.ModuleRequest.IsBytesModule())
         {
             byte[] bytes;
@@ -21,9 +22,10 @@ public abstract class ModuleLoader : IModuleLoader
                 bytes = LoadModuleContentsAsBytes(engine, resolved);
             }
             catch (Exception ex) when (ex is not NotSupportedException
-                                       && !ModuleLoadCompletion.MustPropagateLoaderException(engine, ex))
+                                       && !ModuleLoadCompletion.MustPropagateLoaderException(engine, ex)
+                                       && ExceptionFilter.Keep(ex, ref failure))
             {
-                ThrowLoadError(engine, resolved, ex);
+                ThrowLoadError(engine, resolved, failure);
                 return default!;
             }
 
@@ -40,9 +42,10 @@ public abstract class ModuleLoader : IModuleLoader
                 code = LoadModuleContents(engine, resolved);
             }
             catch (Exception ex) when (ex is not NotSupportedException
-                                       && !ModuleLoadCompletion.MustPropagateLoaderException(engine, ex))
+                                       && !ModuleLoadCompletion.MustPropagateLoaderException(engine, ex)
+                                       && ExceptionFilter.Keep(ex, ref failure))
             {
-                ThrowLoadError(engine, resolved, ex);
+                ThrowLoadError(engine, resolved, failure);
                 return default!;
             }
 
@@ -65,14 +68,7 @@ public abstract class ModuleLoader : IModuleLoader
 
         // Attach the host-defined [[ModuleSource]] (used by source-phase imports). Returns null for
         // ordinary modules, leaving behaviour unchanged.
-        try
-        {
-            moduleRecord.ModuleSource = GetModuleSource(engine, resolved);
-        }
-        catch (Exception ex) when (!ModuleLoadCompletion.MustPropagate(ex))
-        {
-            ThrowLoadError(engine, resolved, ex);
-        }
+        moduleRecord.ModuleSource = GetModuleSourceOrThrow(engine, resolved);
 
         return moduleRecord;
     }
@@ -87,18 +83,20 @@ public abstract class ModuleLoader : IModuleLoader
     }
 
     /// <summary>
-    /// Reaches <see cref="GetModuleSource"/> from the asynchronous load path, which builds the module record
-    /// outside this class and must still attach the same host-defined <c>[[ModuleSource]]</c>.
+    /// Calls <see cref="GetModuleSource"/> and reports what it throws as a failed load. The asynchronous load path uses it
+    /// too: it builds the module record outside this class and must still attach the same host-defined
+    /// <c>[[ModuleSource]]</c>.
     /// </summary>
-    internal Jint.Native.Object.ObjectInstance? GetModuleSourceForAsyncLoad(Engine engine, ResolvedSpecifier resolved)
+    internal Jint.Native.Object.ObjectInstance? GetModuleSourceOrThrow(Engine engine, ResolvedSpecifier resolved)
     {
+        Exception? failure = null;
         try
         {
             return GetModuleSource(engine, resolved);
         }
-        catch (Exception ex) when (!ModuleLoadCompletion.MustPropagate(ex))
+        catch (Exception ex) when (!ModuleLoadCompletion.MustPropagate(ex) && ExceptionFilter.Keep(ex, ref failure))
         {
-            ThrowLoadError(engine, resolved, ex);
+            ThrowLoadError(engine, resolved, failure);
             return null;
         }
     }
