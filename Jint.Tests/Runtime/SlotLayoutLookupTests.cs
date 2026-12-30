@@ -24,13 +24,14 @@ public class SlotLayoutLookupTests
     private const string ClosurePerCall = "function f(n) { EVAL " + Locals + " var below = ''; const g = () => { var own = n; LANE r += own; }; g(); if (n > 0) { below = f(n - 1); } g(); return " + State + " + '/' + below; } f(5)";
     private const string InterleavedClosures = "function f(n) { EVAL " + Locals + " return function () { var own = n; LANE r += own; return " + State + "; }; } var gs = [f(0), f(1), f(2), f(3)], out = ''; for (var q = 0; q < 3; q++) { for (var g of gs) { out += g() + '|'; } } out";
 
+    private const string FiveScopesAway = "function f(n) { EVAL " + Locals + " var below = ''; const g = () => { const z1 = n; return (() => { const z2 = z1; return (() => { const z3 = z2; return (() => { const z4 = z3; return (() => { var own = z4; LANE r += own; })(); })(); })(); })(); }; g(); if (n > 0) { below = f(n - 1); } g(); return " + State + " + '/' + below; } f(5)";
     private const string SwitchBlock = "function f(n) { EVAL " + Locals + " var below = ''; for (var k = 0; k < 2; k++) { switch (k) { case 0: let e = k + n; LANE r += e; if (n > 0) { below = f(n - 1); } break; default: let h = n; LANE r -= h; } } return " + State + " + '/' + below; } f(5)";
     private const string FunctionConstructor = "var f = new Function('n', `EVAL " + Locals + " var below = ''; for (var k = 0; k < 2; k++) { LANE if (k === 0 && n > 0) { below = f(n - 1); } } return " + State + " + '/' + below;`); f(5)";
     private const string InterleavedGenerators = "function* f(n) { EVAL " + Locals + " for (var k = 0; k < 2; k++) { LANE yield r; } return " + State + "; } var gs = [f(0), f(1), f(2), f(3)], out = []; for (var q = 0; q < 3; q++) { for (var g of gs) { out.push(g.next().value); } } out";
     private const string InterleavedAsyncFunctions = "var out = []; async function f(n) { EVAL " + Locals + " for (var k = 0; k < 2; k++) { LANE await null; } out.push(" + State + "); } for (var q = 0; q < 4; q++) { f(q); } out";
 
     private static readonly string[] _shapes =
-        [Recursion, NestedScope, ClosurePerCall, InterleavedClosures, SwitchBlock, FunctionConstructor, InterleavedGenerators, InterleavedAsyncFunctions];
+        [Recursion, NestedScope, ClosurePerCall, InterleavedClosures, FiveScopesAway, SwitchBlock, FunctionConstructor, InterleavedGenerators, InterleavedAsyncFunctions];
 
     /// <summary>
     /// One script per lane that reads or writes slots, over the names that <see cref="Locals"/> declares.
@@ -56,8 +57,8 @@ public class SlotLayoutLookupTests
     }
 
     /// <summary>
-    /// The expected answer comes from the same function with a direct eval in it, which keeps the function and every
-    /// scope in it off fixed slots, so that no site of it can use this cache.
+    /// The expected answer comes from the same function with a direct eval in it, which keeps the function off fixed slots,
+    /// so that no site finds one of its locals with this cache.
     /// </summary>
     [TestCaseSource(nameof(Lanes))]
     public void EveryActivationUsesItsOwnBindings(string lane)
@@ -256,6 +257,76 @@ public class SlotLayoutLookupTests
     }
 
     /// <summary>
+    /// A path has as many links as there are scopes between the site and its binding: the site finds the binding of another
+    /// activation of the same functions with it, at every distance, and stops when any scope on the way has the name.
+    /// </summary>
+    [Test]
+    public void APathPassesAnyNumberOfScopes([Range(1, 12)] int distance, [Values] bool endsInGlobal)
+    {
+        var engine = new Engine();
+        var pool = new List<DeclarativeEnvironment>();
+        Key[] holder = ["x"];
+        var layouts = Enumerable.Range(0, Math.Max(distance, 5)).Select(static i => new Key[] { "a" + i.ToString(System.Globalization.CultureInfo.InvariantCulture) }).ToArray();
+        var chains = Enumerable.Range(0, 3).Select(_ => NewChain(distance)).ToArray();
+        ScopePath? path = null;
+
+        Remember(chains[0]).Should().BeTrue();
+        var first = path;
+        for (var round = 0; round < 2; round++)
+        {
+            foreach (var chain in chains)
+            {
+                path!.Follow(engine, chain[distance]).Should().BeSameAs(chain[0]);
+                path.Follow(engine, chain[distance]).Should().BeSameAs(chain[0], "the same activation reads again");
+                path.IsPinned(engine, chain[distance]).Should().Be(distance <= 3);
+            }
+        }
+
+        // The site of an eval source also runs elsewhere, and no link of the longer chain may stay behind: with one, the path
+        // would be refused at every read there.
+        foreach (var other in new[] { 1, 4, 5 })
+        {
+            var chain = NewChain(other);
+            Remember(chain).Should().BeTrue();
+            path!.Follow(engine, chain[other]).Should().BeSameAs(chain[0]);
+            chain = NewChain(other);
+            path.Follow(engine, chain[other]).Should().BeSameAs(chain[0]);
+            Remember(chains[1]).Should().BeTrue();
+            path.Follow(engine, chains[2][distance]).Should().BeSameAs(chains[2][0]);
+        }
+
+        path.Should().BeSameAs(first);
+
+        for (var scope = 1; scope <= distance; scope++)
+        {
+            // recognised by its layout alone, and one that the path has passed
+            foreach (var chain in new[] { NewChain(distance), chains[1] })
+            {
+                Remember(chains[1]).Should().BeTrue();
+                ((DeclarativeEnvironment) chain[scope]).CreateMutableBindingAndInitialize("x", canBeDeleted: true, JsNumber.Create(1), DisposeHint.Normal);
+                path!.IsPinned(engine, chain[distance]).Should().BeFalse();
+                path.Follow(engine, chain[distance]).Should().BeNull();
+            }
+
+            chains[1] = NewChain(distance);
+        }
+
+        bool Remember(Environment[] chain) => ScopePath.TryRemember(ref path, engine, chain[chain.Length - 1], chain[0], chain[0]);
+
+        Environment[] NewChain(int length)
+        {
+            var chain = new Environment[length + 1];
+            chain[0] = endsInGlobal ? engine.Realm.GlobalEnv : NewScope(engine, holder, pool, engine.Realm.GlobalEnv);
+            for (var i = 0; i < length; i++)
+            {
+                chain[i + 1] = NewScope(engine, layouts[i], pool, chain[i]);
+            }
+
+            return chain;
+        }
+    }
+
+    /// <summary>
     /// The scopes that script can build today share few sites between layouts, so this drives one site over chains
     /// built by hand: fresh and reused environments of five layouts, two of which hold the name at different places,
     /// with names that are added and deleted beside the slots, a with object, and environments without slots. The chains
@@ -298,7 +369,7 @@ public class SlotLayoutLookupTests
                         env = NewScope(engine, layouts[random.Next(2)], pool, env);
                     }
 
-                    for (var depth = random.Next(6); depth > 0; depth--)
+                    for (var depth = random.Next(10); depth > 0; depth--)
                     {
                         env = NextScope(engine, random, layouts, pool, env);
                     }

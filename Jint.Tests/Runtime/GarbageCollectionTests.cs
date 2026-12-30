@@ -149,6 +149,48 @@ public class GarbageCollectionTests
         }
     }
 
+    /// <summary>
+    /// A constructor that has returned keeps its environment for the next <c>new</c>. That environment had <c>this</c>,
+    /// <c>new.target</c> and the arguments, so it lets go of them before it is parked. The last shape keeps its
+    /// bindings in a dictionary rather than in slots.
+    /// </summary>
+    [TestCase("function Make(o) { this.o = o; }")]
+    [TestCase("class Make { constructor(o) { let held = o; this.o = held; } }")]
+    [TestCase("class Make { constructor(...rest) { this.o = rest[0]; } }")]
+    public void AConstructorDoesNotRetainItsLastInstance(string constructor)
+    {
+        var engine = new Engine();
+        engine.Execute(constructor);
+
+        var (argument, instance) = ConstructAndForget(engine);
+
+        Collect();
+
+        argument.IsAlive.Should().BeFalse("only the bindings of the finished constructor could still reach the argument");
+        instance.IsAlive.Should().BeFalse("only the `this` of the finished constructor could still reach the instance");
+        GC.KeepAlive(engine);
+
+        // NoInlining so neither object can stay rooted in this frame across the collection.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static (WeakReference Argument, WeakReference Instance) ConstructAndForget(Engine engine)
+        {
+            var observed = new List<WeakReference>();
+            engine.SetValue("observe", new Action<JsValue>(value => observed.Add(new WeakReference(value))));
+            engine.Execute("""
+                for (var i = 0; i < 3; i++) {
+                    var o = { n: i };
+                    var instance = new Make(o);
+                }
+                observe(o);
+                observe(instance);
+                o = instance = undefined;
+                observe = undefined;
+                Math.max(1, 2);
+                """);
+            return (observed[0], observed[1]);
+        }
+    }
+
     private static void Collect()
     {
         GC.Collect(2, GCCollectionMode.Forced, blocking: true);

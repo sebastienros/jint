@@ -414,8 +414,6 @@ internal sealed class JintStatementList
     /// </summary>
     internal static void BlockDeclarationInstantiation(DeclarativeEnvironment env, DeclarationCache declarations)
     {
-        var privateEnv = env._engine.ExecutionContext.PrivateEnvironment;
-
         var list = declarations.Declarations;
         var dictionary = env._dictionary ??= new HybridDictionary<Binding>(list.Count, checkExistingKeys: !declarations.AllLexicalScoped);
         dictionary.EnsureCapacity(list.Count);
@@ -434,7 +432,25 @@ internal sealed class JintStatementList
                     dictionary.CreateMutableBinding(bn, canBeDeleted: false);
                 }
             }
+        }
 
+        dictionary.CheckExistingKeys = true;
+
+        if (!declarations.AllLexicalScoped)
+        {
+            InstantiateBlockFunctions(env, declarations);
+        }
+    }
+
+    /// <summary>
+    /// Step 3.b of https://tc39.es/ecma262/#sec-blockdeclarationinstantiation for an environment that has its bindings: the
+    /// functions of the block are initialized before its first statement runs.
+    /// </summary>
+    internal static void InstantiateBlockFunctions(DeclarativeEnvironment env, DeclarationCache declarations)
+    {
+        var privateEnv = env._engine.ExecutionContext.PrivateEnvironment;
+        foreach (var declaration in declarations.Declarations)
+        {
             if (declaration.Declaration is FunctionDeclaration functionDeclaration)
             {
                 var definition = env._engine.GetOrCreateFunctionDefinition(functionDeclaration);
@@ -447,7 +463,5 @@ internal sealed class JintStatementList
                 // JintFunctionDeclarationStatement.ExecuteAnnexBVarScopeAssignment.
             }
         }
-
-        dictionary.CheckExistingKeys = true;
     }
 }

@@ -522,6 +522,7 @@ which otherwise surface half an hour into a benchmark session:
 | `WebApiFetchObjectModelBenchmark` | `Fetch` (implies `Events`, `Url`, `Files`) | `Fetch/` | `HeadersAppendAndIterate`, `RequestConstruction`, `ResponseConstruction`, `RequestClone` |
 | `WebApiStreamsBenchmark` | `Streams` | `Streams/` | `PumpWithReader`, `PumpWithAsyncIteration`, `PipeToSink`, `PipeThroughTransform` |
 | `WebApiTimerBenchmark` | `Timers` | `Timers/` | `ScheduleAndCancel`, `FanOutFiring`, `IntervalFiring` |
+| `EventLoopBenchmark` | `Messaging`, and `IndexedDb` for `SeparateTaskQueue` | `Jint/Runtime/EventLoop.cs` | `ReactionChain`, `ReactionBacklog`, `CheckpointWithReactions`, `CheckpointBehindATask`, `CheckpointWithNothingToRun`, `SeparateTaskQueue`, control `PlainCalls` |
 | `WebApiStorageBenchmark` | `Storage` | `Storage/` | `GetItem`, `NamedProperty`, `MapGet` |
 | `WebApiCryptoBenchmark` | `Crypto` | `Crypto/` | `RandomValuesSmall`, `RandomValuesLarge`, `RandomUuid` |
 | `WebApiSubtleCryptoBenchmark` | `Crypto` | `Crypto/` | `DigestSha256`, `HmacSign`, `HmacVerify`, `RsaVerify`, `EcdsaVerify`, `AesGcmEncrypt` |

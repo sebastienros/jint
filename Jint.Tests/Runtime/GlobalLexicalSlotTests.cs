@@ -381,13 +381,13 @@ public class GlobalLexicalSlotTests
     }
 
     /// <summary>
-    /// A site this far below the global scope, or inside a <c>with</c> statement, has no path to the binding and looks it up
-    /// each time. It sees what every other site sees.
+    /// A site far below the global scope has a longer path than others, and one inside a <c>with</c> statement has none and
+    /// looks the binding up each time. Both see what every other site sees.
     /// </summary>
     [TestCase("{ const e1 = 1; { const e2 = 1; { const e3 = 1; { const e4 = 1; { const e5 = 1; BODY } } } } }")]
     [TestCase("with ({}) { BODY }")]
     [TestCase("with ({}) { const e1 = 1; { const e2 = 1; { const e3 = 1; { const e4 = 1; BODY } } } }")]
-    public void ASiteWithoutAPathToTheGlobalScopeFollowsTheBinding(string scopes)
+    public void ASiteFarBelowTheGlobalScopeOrInsideAWithStatementFollowsTheBinding(string scopes)
     {
         var engine = new Engine();
         engine.Execute($$"""

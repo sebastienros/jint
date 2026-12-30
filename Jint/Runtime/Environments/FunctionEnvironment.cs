@@ -66,6 +66,18 @@ internal sealed class FunctionEnvironment : DeclarativeEnvironment
         ClearDisposeCapability();
     }
 
+    /// <summary>
+    /// Lets go of what a construction bound, before the environment is parked. The function would otherwise keep its last
+    /// instance alive until it runs again. The slots are the caller's, as in <see cref="Reset"/>.
+    /// </summary>
+    internal void ReleaseBindings()
+    {
+        _thisValue = null;
+        _thisBindingStatus = ThisBindingStatus.Uninitialized;
+        NewTarget = null;
+        _dictionary?.ClearPreservingCapacity();
+        ClearDisposeCapability();
+    }
 
     internal override bool HasThisBinding() => _thisBindingStatus != ThisBindingStatus.Lexical;
 

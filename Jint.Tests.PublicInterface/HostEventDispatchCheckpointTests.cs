@@ -1,6 +1,9 @@
 #if NET8_0_OR_GREATER
 #nullable enable
 
+// GetMemoryReport is [Experimental], and it is where a host sees the length of the queue.
+#pragma warning disable JINT0001
+
 using Jint;
 using Jint.Native;
 using Jint.Runtime;
@@ -135,6 +138,103 @@ public class HostEventDispatchCheckpointTests
         var dispatchEvent = engine.Evaluate("EventTarget.prototype.dispatchEvent");
         Assert.Throws<StatementsCountOverflowException>(
             () => engine.Call(dispatchEvent, engine.GetValue("target"), [engine.Evaluate("new Event('ping')")]));
+    }
+
+    /// <summary>
+    /// Two listeners, each followed by a checkpoint. The first one calls <c>defer</c>, so its checkpoint stops at a task,
+    /// and only then queues a reaction.
+    /// </summary>
+    private static Engine TargetWithATaskInTheWay(List<string> log, string firstListener)
+    {
+        var engine = new Engine(options => options.UseWebApis(WebApiFeatures.Events));
+        engine.SetValue("record", new Action<string>(log.Add));
+        engine.SetValue("defer", new Action<string>(name => engine.Tasks.Post(() => log.Add(name))));
+        engine.Execute($$"""
+            globalThis.target = new EventTarget();
+            target.addEventListener('ping', () => { {{firstListener}} });
+            target.addEventListener('ping', () => record('second'));
+            """);
+        return engine;
+    }
+
+    [Test]
+    public void ATaskThatACheckpointStoppedAtStillCountsAsWaiting()
+    {
+        var log = new List<string>();
+        var engine = TargetWithATaskInTheWay(log, "defer('task');");
+
+        Dispatch(engine);
+        engine.Diagnostics.GetMemoryReport().EventLoopQueueDepth.Should().Be(1);
+        engine.Tasks.TimeUntilNextScheduledWork.Should().Be(TimeSpan.Zero);
+
+        engine.Tasks.ProcessTasks();
+        log.Should().Equal("second", "task");
+        engine.Diagnostics.GetMemoryReport().EventLoopQueueDepth.Should().Be(0);
+        engine.Tasks.TimeUntilNextScheduledWork.Should().BeNull();
+    }
+
+    [Test]
+    public void ARestoreDropsTheTaskThatACheckpointStoppedAt()
+    {
+        var log = new List<string>();
+        var engine = TargetWithATaskInTheWay(log, "defer('task');");
+        var snapshot = engine.Advanced.CaptureGlobalSnapshot();
+
+        Dispatch(engine);
+        engine.Advanced.RestoreGlobalSnapshot(snapshot);
+        engine.Diagnostics.GetMemoryReport().EventLoopQueueDepth.Should().Be(0);
+
+        engine.Tasks.Post(() => log.Add("task of the next cycle"));
+        engine.Tasks.ProcessTasks();
+        log.Should().Equal("second", "task of the next cycle");
+    }
+
+    /// <summary>IndexedDB gives tasks a queue of their own, which then has to begin with the task that waits longest.</summary>
+    [Test]
+    public void ATaskThatACheckpointStoppedAtStaysFirstWhenTasksGetTheirOwnQueue()
+    {
+        var log = new List<string>();
+        var engine = TargetWithATaskInTheWay(
+            log, "defer('task 1'); defer('task 2'); Promise.resolve().then(() => record('microtask'));");
+
+        Dispatch(engine);
+        engine.WebApi.Enable(WebApiFeatures.IndexedDb);
+        engine.Tasks.ProcessTasks();
+
+        log.Should().Equal("second", "microtask", "task 1", "task 2");
+    }
+
+    [Test]
+    public void ATaskThatACheckpointStoppedAtRunsAfterAListenerThatThrew()
+    {
+        var log = new List<string>();
+        var engine = TargetWithATaskInTheWay(log, "defer('task');");
+        engine.Execute("target.addEventListener('ping', () => { throw new Error('no'); });");
+
+        Assert.Throws<JavaScriptException>(() => Dispatch(engine));
+        engine.Tasks.ProcessTasks();
+
+        log.Should().Equal("second", "task");
+    }
+
+    [Test]
+    public void TasksKeepTheirOrderWhenACheckpointStopsAtEachOfThem()
+    {
+        var log = new List<string>();
+        var engine = TargetWithATaskInTheWay(log, "Promise.resolve().then(() => record('reaction'));");
+        for (var i = 1; i <= 3; i++)
+        {
+            var name = $"task {i}";
+            engine.Tasks.Post(() =>
+            {
+                log.Add(name);
+                Dispatch(engine);
+            });
+        }
+
+        engine.Tasks.ProcessTasks();
+
+        log.Should().Equal("task 1", "second", "task 2", "second", "task 3", "reaction", "reaction", "reaction", "second");
     }
 }
 #endif

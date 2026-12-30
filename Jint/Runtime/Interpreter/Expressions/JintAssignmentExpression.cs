@@ -783,8 +783,9 @@ internal sealed class JintAssignmentExpression : JintExpression
             return false;
         }
 
-        // The binding is where it was, mutable and initialized, after the right-hand side has run: nothing can delete it,
-        // and its segment keeps its slots.
+        // The binding is where it was, mutable and initialized, after the right-hand side has run: script cannot delete it,
+        // its segment keeps its slots, and RestoreGlobalSnapshot, which takes segments away, refuses to run during an
+        // evaluation.
         result = ComputeCompound(context, binding.PeekValue!, _right.GetValue(context));
         binding = binding.ChangeValue(result);
         return true;

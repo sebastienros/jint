@@ -35,10 +35,10 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
     private readonly JintStatement? _tightSingleStatement;
     private readonly JintStatementList? _tightBodyList;
 
-    // Body-lexical flattening: when the body block's let/const bindings are slot-eligible
-    // (no function/class declarations, no escaping closures — BlockState.SlotNames implies both),
-    // contain no using declarations and don't shadow the loop header's names, they fold into the
-    // pooled loop environment. The body then runs against that environment directly, eliding the
+    // Body-lexical flattening: when the body block's bindings have slots (BlockState.SlotNames), contain
+    // no using declarations and don't shadow the loop header's names, they fold into the pooled loop
+    // environment. That is pooled only when nothing in the loop captures it, so the bindings are of
+    // let and const alone. The body then runs against that environment directly, eliding the
     // block-env attach/swap/park ceremony per iteration; the body's slot range is re-TDZ'd before
     // each iteration instead — unless the block's conservative scan proved every slot initializes
     // before any reference can evaluate, in which case the previous iteration's leftover values
@@ -130,6 +130,7 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
         if (_canPoolLoopEnv && _body.BlockStatement is { } flattenCandidate)
         {
             var bodyState = flattenCandidate.State;
+            System.Diagnostics.Debug.Assert(bodyState.SlotNames is null || bodyState.CanReuseEnvironment);
             if (bodyState.SlotNames is { } bodyNames
                 && _boundNames!.Count + bodyNames.Length <= 16
                 && !HasUsingDeclarations(bodyState)

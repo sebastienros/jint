@@ -42,9 +42,9 @@ namespace Jint.Runtime.Environments;
 /// therefore uses a path where a site in a function uses <see cref="IsCurrent"/>.
 /// </para>
 /// <para>
-/// Such a name is out of reach for a site that stands too deep for a <see cref="ScopePath"/>, or inside a <c>with</c>
-/// statement. The place of a site in the source decides that, so the site does not try again: it has no location, and
-/// each read is one walk of the chain (<see cref="IsGlobalOutOfReach"/>).
+/// Such a name is out of reach for a site inside a <c>with</c> statement. The place of a site in the source decides that,
+/// so the site does not try again: it has no location, and each read is one walk of the chain
+/// (<see cref="IsGlobalOutOfReach"/>).
 /// </para>
 /// </remarks>
 internal struct SlotLocationCache
@@ -69,8 +69,8 @@ internal struct SlotLocationCache
     internal readonly bool HasLocation => _layout is not null;
 
     /// <summary>
-    /// Whether the site has found its name in the global environment at the end of a chain that no <see cref="ScopePath"/>
-    /// can describe. Remembering where the global environment has the name cannot help such a site.
+    /// Whether the site has found its name in the global environment through the object of a <c>with</c> statement, which no
+    /// <see cref="ScopePath"/> passes. Remembering where the global environment has the name cannot help such a site.
     /// </summary>
     internal readonly bool IsGlobalOutOfReach => _isGlobalOutOfReach;
 
@@ -251,7 +251,8 @@ internal struct SlotLocationCache
 
     /// <summary>
     /// Leaves the site without a location, so that neither a read nor a lane looks for a slot before it walks the chain. One
-    /// eval source can run at several depths: a site of it can still find a local of a function later, and remembers that.
+    /// eval source can run inside a <c>with</c> statement and elsewhere: a site of it does not come back to the global
+    /// environment, but it can still find a local of a function later, and remembers that.
     /// </summary>
     private void GiveUpOnGlobal()
     {

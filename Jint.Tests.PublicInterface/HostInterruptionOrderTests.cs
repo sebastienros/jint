@@ -125,6 +125,31 @@ public class HostInterruptionOrderTests
     }
 
 #if NET8_0_OR_GREATER
+    /// <summary>
+    /// The host function catches the exception, so the call goes on and the reaction gets into the queue when the job has ended.
+    /// The checkpoint has stopped at a task by then, and the reaction stays behind that one.
+    /// </summary>
+    [Test]
+    public void AReactionThatIsReleasedAtATaskRunsAfterIt()
+    {
+        var engine = CreateEngine(configure: static options => options.UseWebApis(WebApiFeatures.Events));
+        engine.SetValue("post", new Action(() => engine.Tasks.Post(() => _log.Add("task"))));
+        engine.Execute("""
+            var target = new EventTarget();
+            target.addEventListener('ping', () => {
+                Promise.resolve().then(() => { attempt(hit); record('caught'); });
+                post();
+            });
+            target.addEventListener('ping', () => record('second listener'));
+            """);
+
+        engine.Call(engine.Evaluate("EventTarget.prototype.dispatchEvent"), engine.GetValue("target"), [engine.Evaluate("new Event('ping')")]);
+        _log.Should().Equal("caught", "second listener");
+
+        engine.Tasks.ProcessTasks();
+        _log.Should().Equal("caught", "second listener", "task", "The promise job was interrupted.");
+    }
+
     /// <summary>No script but the event listener is on the stack when it returns, so the queue runs.</summary>
     [Test]
     public void AReactionDoesNotRunAfterAListenerThatIsCalledOnTheWayOut([Values] Interruption interruption)
