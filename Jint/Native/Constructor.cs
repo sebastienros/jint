@@ -34,5 +34,12 @@ public abstract class Constructor : Function.Function, IConstructor
         return null;
     }
 
+    /// <summary>
+    /// Creates the object of a <c>new</c>, or of a script class that extends this constructor.
+    /// </summary>
+    /// <param name="arguments">
+    /// The arguments. The array is borrowed for the call: the engine may use it again, so copy the values to keep them.
+    /// </param>
+    /// <param name="newTarget">The constructor <c>new</c> was applied to, which decides the prototype of the object.</param>
     public abstract ObjectInstance Construct(JsCallArguments arguments, JsValue newTarget);
 }

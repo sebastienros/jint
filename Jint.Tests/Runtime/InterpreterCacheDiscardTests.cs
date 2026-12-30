@@ -199,18 +199,19 @@ public class InterpreterCacheDiscardTests
 
     /// <summary>
     /// Not a handler tree at all: the engine pools <c>Reference</c> objects, and a returned one keeps the base
-    /// it last resolved against — here the wrapped object a member assignment wrote to.
+    /// it last resolved against — here the wrapped object a member assignment wrote to. It lets go of it when the
+    /// host's entry ends, so this needs no discard.
     /// </summary>
-    [TestCase(false)]
-    [TestCase(true)]
-    public void APooledReferenceReleasesTheBaseItLastResolved(bool discard)
+    [Test]
+    public void APooledReferenceReleasesTheBaseItLastResolved()
     {
         var engine = new Engine();
         var snapshot = engine.Advanced.CaptureGlobalSnapshot();
 
         var services = RunRequestAssigningAMember(engine, snapshot);
 
-        AssertReleasedOnlyWhenDiscarded(engine, services, discard);
+        CollectEverything();
+        services.IsAlive.Should().BeFalse("the entry that resolved the reference has ended");
 
         RunRequestAssigningAMember(engine, snapshot);
     }

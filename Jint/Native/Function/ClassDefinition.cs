@@ -17,7 +17,7 @@ internal sealed class ClassDefinition
     internal static CallExpression _defaultSuperCall;
 
     /// <summary>The only statement of <see cref="_superConstructor"/>: <c>super(...args);</c>.</summary>
-    private static readonly Statement _defaultSuperCallStatement;
+    internal static readonly Statement _defaultSuperCallStatement;
 
     private static readonly MethodDefinition _emptyConstructor;
 
@@ -1195,30 +1195,8 @@ internal sealed class ClassDefinition
                 return JsValue.Undefined;
             }, 1, PropertyFlag.Configurable);
 
-            // Create field initializer that sets the backing private field
-            ScriptFunction? initializer = null;
-            if (accessorProperty.Value is not null)
-            {
-                var intrinsics = engine.Realm.Intrinsics;
-                var env = engine.ExecutionContext.LexicalEnvironment;
-                var privEnv = engine.ExecutionContext.PrivateEnvironment;
-
-                if (!engine.TryGetFunctionDefinition(accessorProperty.Value, out var definition))
-                {
-                    engine.CacheFunctionDefinition(accessorProperty.Value, definition = new JintFunctionDefinition(new ClassFieldFunction(accessorProperty.Value)));
-                }
-
-                initializer = intrinsics.Function.OrdinaryFunctionCreate(intrinsics.Function.PrototypeObject, definition, FunctionThisMode.Global, env, privEnv);
-                initializer.MakeMethod(target);
-                initializer._classFieldInitializerName = name;
-            }
-
-            var fieldDef = new ClassFieldDefinition
-            {
-                Name = backingName,
-                Initializer = initializer,
-                InitializerFunctionName = accessorProperty.Value?.IsAnonymousFunctionDefinition() == true ? name : null,
-            };
+            // The field initializer sets the backing private field
+            var fieldDef = CreateFieldDefinition(engine, target, backingName, name, accessorProperty.Value, accessorProperty.Decorators.Count > 0);
             var pe = new PrivateElement
             {
                 Key = privateName,
@@ -1249,30 +1227,8 @@ internal sealed class ClassDefinition
             // Define the accessor property (getter/setter) on the target
             target.DefinePropertyOrThrow(name, new GetSetPropertyDescriptor(getter, setter, PropertyFlag.Configurable));
 
-            // Create field initializer for the backing storage
-            ScriptFunction? initializer = null;
-            if (accessorProperty.Value is not null)
-            {
-                var intrinsics = engine.Realm.Intrinsics;
-                var env = engine.ExecutionContext.LexicalEnvironment;
-                var privEnv = engine.ExecutionContext.PrivateEnvironment;
-
-                if (!engine.TryGetFunctionDefinition(accessorProperty.Value, out var definition))
-                {
-                    engine.CacheFunctionDefinition(accessorProperty.Value, definition = new JintFunctionDefinition(new ClassFieldFunction(accessorProperty.Value)));
-                }
-
-                initializer = intrinsics.Function.OrdinaryFunctionCreate(intrinsics.Function.PrototypeObject, definition, FunctionThisMode.Global, env, privEnv);
-                initializer.MakeMethod(target);
-                initializer._classFieldInitializerName = name;
-            }
-
-            var fieldDef = new ClassFieldDefinition
-            {
-                Name = backingName,
-                Initializer = initializer,
-                InitializerFunctionName = accessorProperty.Value?.IsAnonymousFunctionDefinition() == true ? name : null,
-            };
+            // The field initializer sets the backing storage
+            var fieldDef = CreateFieldDefinition(engine, target, backingName, name, accessorProperty.Value, accessorProperty.Decorators.Count > 0);
             return new AutoAccessorResult(fieldDef, null, name);
         }
     }
@@ -1290,31 +1246,62 @@ internal sealed class ClassDefinition
             return new ClassFieldDefinition { Name = JsValue.Undefined, Initializer = null };
         }
 
-        ScriptFunction? initializer = null;
-        if (fieldDefinition.Value is not null)
+        return CreateFieldDefinition(engine, homeObject, name, name, fieldDefinition.Value, fieldDefinition.Decorators.Count > 0);
+    }
+
+    /// <summary>
+    /// The ClassFieldDefinition Record of a field, or of the backing field of an auto-accessor.
+    /// </summary>
+    /// <param name="engine">The engine.</param>
+    /// <param name="homeObject">The [[HomeObject]] of the initializer.</param>
+    /// <param name="fieldName">The name of the field.</param>
+    /// <param name="name">The name written in the class, which an anonymous function in the initializer gets.</param>
+    /// <param name="value">The initializer, or null.</param>
+    /// <param name="decorated">Whether the element has decorators, which wrap the function of its initializer.</param>
+    private static ClassFieldDefinition CreateFieldDefinition(
+        Engine engine,
+        ObjectInstance homeObject,
+        JsValue fieldName,
+        JsValue name,
+        Expression? value,
+        bool decorated)
+    {
+        if (value is null)
         {
-            var intrinsics = engine.Realm.Intrinsics;
-            var env = engine.ExecutionContext.LexicalEnvironment;
-            var privateEnv = engine.ExecutionContext.PrivateEnvironment;
-
-            if (!engine.TryGetFunctionDefinition(fieldDefinition.Value, out var definition))
-            {
-                engine.CacheFunctionDefinition(fieldDefinition.Value, definition = new JintFunctionDefinition(new ClassFieldFunction(fieldDefinition.Value)));
-            }
-
-            initializer = intrinsics.Function.OrdinaryFunctionCreate(intrinsics.Function.PrototypeObject, definition, FunctionThisMode.Global, env, privateEnv);
-
-            initializer.MakeMethod(homeObject);
-            initializer._classFieldInitializerName = name;
+            return new ClassFieldDefinition { Name = fieldName };
         }
+
+        // A literal needs no function to answer it. The debugger and coverage have to see it run, which is fixed for the
+        // engine, and a profile lists a frame for it. A profile can start after the class is defined, so the option decides.
+        if (value is Literal literal
+            && !decorated
+            && !engine._evaluationContext.BypassStatementFastPaths
+            && !engine.Options.Profiling.Enabled
+            && JintLiteralExpression.GetConstant(literal) is { } literalValue)
+        {
+            return new ClassFieldDefinition { Name = fieldName, Literal = literal, LiteralValue = literalValue };
+        }
+
+        var intrinsics = engine.Realm.Intrinsics;
+        var env = engine.ExecutionContext.LexicalEnvironment;
+        var privateEnv = engine.ExecutionContext.PrivateEnvironment;
+
+        if (!engine.TryGetFunctionDefinition(value, out var definition))
+        {
+            engine.CacheFunctionDefinition(value, definition = new JintFunctionDefinition(new ClassFieldFunction(value)));
+        }
+
+        var initializer = intrinsics.Function.OrdinaryFunctionCreate(intrinsics.Function.PrototypeObject, definition, FunctionThisMode.Global, env, privateEnv);
+        initializer.MakeMethod(homeObject);
+        initializer._classFieldInitializerName = name;
 
         // NamedEvaluation applies only to an initializer that is itself an anonymous function definition, which is a
         // question about its syntax and answered here once rather than for every instance the class constructs.
         return new ClassFieldDefinition
         {
-            Name = name,
+            Name = fieldName,
             Initializer = initializer,
-            InitializerFunctionName = fieldDefinition.Value?.IsAnonymousFunctionDefinition() == true ? name : null,
+            InitializerFunctionName = value.IsAnonymousFunctionDefinition() ? name : null,
         };
     }
 

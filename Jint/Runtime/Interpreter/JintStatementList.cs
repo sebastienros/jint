@@ -350,11 +350,7 @@ internal sealed class JintStatementList
             return new Completion(CompletionType.Return, generatorReturn.Value, s!._statement);
         }
 
-        var completion = exception switch
-        {
-            JavaScriptException javaScriptException => CreateThrowCompletion(s, javaScriptException),
-            _ => new Completion(CompletionType.Throw, ThrowCompletion.ValueOf(exception, context.Engine.Realm), (exception as TypeErrorException)?.Node ?? s!._statement)
-        };
+        var completion = CreateThrowCompletion(context.Engine, exception, s!._statement);
 
         // A throw raised while a return() resumption is on its way out - an iterator's return() failing as the loop
         // or pattern it belongs to is closed (https://tc39.es/ecma262/#sec-iteratorclose) - replaces that return
@@ -394,9 +390,18 @@ internal sealed class JintStatementList
         }
     }
 
-    private static Completion CreateThrowCompletion(JintStatement? s, JavaScriptException v)
+    /// <summary>
+    /// The Throw completion of an exception that <see cref="ThrowCompletion.Is(Exception)"/> accepts. It is located where
+    /// the exception says, or else at <paramref name="statement"/>.
+    /// </summary>
+    internal static Completion CreateThrowCompletion(Engine engine, Exception exception, Node statement)
     {
-        Node source = s!._statement;
+        if (exception is not JavaScriptException v)
+        {
+            return new Completion(CompletionType.Throw, ThrowCompletion.ValueOf(exception, engine.Realm), (exception as TypeErrorException)?.Node ?? statement);
+        }
+
+        var source = statement;
         if (v.Location != default)
         {
             // A thrown primitive has nowhere else to keep its call stack, so the completion carries it to the

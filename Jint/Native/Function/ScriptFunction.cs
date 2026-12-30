@@ -846,6 +846,11 @@ public sealed class ScriptFunction : Function, IConstructor
             }
         }
 
+        if (state.IsSynthesizedConstructor && !_engine._evaluationContext.BypassStatementFastPaths)
+        {
+            return ConstructSynthesized(arguments, newTarget, thisArgument as ObjectInstance);
+        }
+
         var strict = _thisMode == FunctionThisMode.Strict;
         var constructorEnv = PrepareForOrdinaryCall(newTarget, state, strict);
         TailCallRequest? tailCallRequest = null;
@@ -925,6 +930,80 @@ public sealed class ScriptFunction : Function, IConstructor
                 constructorEnv.ReleaseBindings();
                 ReturnEnvironment(constructorEnv, state);
             }
+        }
+    }
+
+    /// <summary>
+    /// The default constructor of a class that declares none, step 14.a of
+    /// https://tc39.es/ecma262/#sec-runtime-semantics-classdefinitionevaluation, without running the function Jint
+    /// synthesizes for it: no environment, no rest array and no copy of it. The parent receives the caller's argument
+    /// list, as it would from a <c>new</c> of its own.
+    /// </summary>
+    /// <remarks>
+    /// What script and host can see is what the synthesized body does: the running execution context, the statements
+    /// charged and when, and the node an error is located at. Debug mode and coverage run that body. An error of a field
+    /// without an initializer is at the last node that ran; when that was in a parent, it stays there.
+    /// </remarks>
+    /// <param name="arguments">The arguments of the construction.</param>
+    /// <param name="newTarget">The constructor <c>new</c> was applied to.</param>
+    /// <param name="instance">The new object of a base class, or null for a derived class, whose parent makes it.</param>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private ObjectInstance ConstructSynthesized(JsCallArguments arguments, JsValue newTarget, ObjectInstance? instance)
+    {
+        var engine = _engine;
+        engine.EnterLeafCallExecutionContext(_scriptOrModule, _environment!, _privateEnvironment, _realm, this, strict: true);
+        try
+        {
+            var context = engine._evaluationContext;
+            var body = _functionDefinition!.Function.Body;
+            if (instance is not null)
+            {
+                instance.InitializeInstanceElements(this);
+                context.PrepareFor(body);
+                context.RunBeforeExecuteStatementChecks(body);
+                return instance;
+            }
+
+            context.PrepareFor(body);
+            context.RunBeforeExecuteStatementChecks(body);
+            var statement = ClassDefinition._defaultSuperCallStatement;
+            Exception? abrupt = null;
+            try
+            {
+                context.PrepareFor(statement);
+                context.RunBeforeExecuteStatementChecks(statement);
+                context.PrepareFor((Node) _functionDefinition.SourceTextNode);
+
+                var parent = GetPrototypeOf();
+                if (parent is null || !parent.IsConstructor)
+                {
+                    Throw.TypeError(engine.Realm, "Not a constructor");
+                }
+
+                instance = ((IConstructor) parent).Construct(arguments, newTarget);
+                instance.InitializeInstanceElements(this);
+                return instance;
+            }
+            // What the statement list of the body does with an exception, except for one that only passes through:
+            // rethrowing it at each level would cost a nested dispatch (see JintStatementList.IsAbruptCompletion). A
+            // JavaScriptException passes through once it has a location, which the innermost level gives it.
+            catch (Exception e) when ((e is not JavaScriptException error || error.Location == default)
+                                      && ThrowCompletion.Is(e)
+                                      && ExceptionFilter.Keep(e, ref abrupt))
+            {
+                var completion = JintStatementList.CreateThrowCompletion(engine, abrupt, statement);
+                Throw.JavaScriptException(engine, completion.Value, in completion);
+                throw;
+            }
+            catch (Exception e) when (JintStatementList.LacksLocation(e))
+            {
+                JintStatementList.AttachLocation(engine, e, statement);
+                throw;
+            }
+        }
+        finally
+        {
+            engine.LeaveExecutionContext();
         }
     }
 

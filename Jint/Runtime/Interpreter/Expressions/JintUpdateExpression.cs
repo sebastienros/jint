@@ -333,8 +333,9 @@ internal sealed class JintUpdateExpression : JintExpression
                 }
                 else
                 {
-                    // `value` becomes the old numeric value a postfix update returns
-                    value = TypeConverter.ToNumeric(value);
+                    // `value` becomes the old numeric value a postfix update returns; the conversion can hand an
+                    // arguments object to its valueOf
+                    value = TypeConverter.ToNumeric(JintIdentifierExpression.HandOn(value));
                     newValue = AddChange(value);
                 }
             }

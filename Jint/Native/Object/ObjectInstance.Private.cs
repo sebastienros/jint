@@ -289,6 +289,17 @@ internal sealed class ClassFieldDefinition
     public Function.Function? Initializer { get; set; }
 
     /// <summary>
+    /// The initializer when it is a literal that <see cref="ObjectInstance.DefineField"/> stores without a call, and
+    /// <see cref="Initializer"/> is null then.
+    /// </summary>
+    public Acornima.Ast.Literal? Literal { get; init; }
+
+    /// <summary>
+    /// The value of <see cref="Literal"/>.
+    /// </summary>
+    public JsValue? LiteralValue { get; init; }
+
+    /// <summary>
     /// The name <see cref="ObjectInstance.DefineField"/> gives the function its initializer answers, or <c>null</c> when it
     /// gives none. It is decided once, from the syntax, when the class is defined: ClassFieldDefinitionEvaluation applies
     /// NamedEvaluation "If IsAnonymousFunctionDefinition(AssignmentExpression) is true"

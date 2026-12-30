@@ -1143,6 +1143,7 @@ public sealed partial class Engine : IDisposable
                 // Otherwise this is a callback inside a call that goes on (YieldThreadToCallbacks).
                 _exceptionLeftToHost = null;
                 EndInterruptions(since: 0);
+                _referencePool.ReleaseValues();
             }
 
             Volatile.Write(ref _ownerThreadId, 0);
@@ -1616,10 +1617,6 @@ public sealed partial class Engine : IDisposable
                 DiscardFunctionBody(binding.PeekValue);
             }
         }
-
-        // A pooled Reference keeps the base and this values it last resolved, a wrapped host object among them.
-        // Return does not clear them, which is right for the hot path and wrong for an engine about to sit idle.
-        _referencePool.Clear();
     }
 
     private static void DiscardFunctionBody(JsValue? value)
@@ -1874,7 +1871,7 @@ public sealed partial class Engine : IDisposable
     // one Options instance be shared by engines that are already running.
     internal readonly bool _operatorOverloadingAllowed;
 
-    internal readonly ReferencePool _referencePool;
+    internal readonly ReferencePool _referencePool = new();
     internal readonly ArgumentsInstancePool _argumentsInstancePool;
     internal readonly JsValueArrayPool _jsValueArrayPool;
     internal readonly ObjectTraverseStackPool _objectTraverseStackPool;
@@ -2055,7 +2052,6 @@ public sealed partial class Engine : IDisposable
         // settles for the extension-method lookup (sebastienros/jint#3568).
         TakeInteropConversionState();
 
-        _referencePool = new ReferencePool();
         _argumentsInstancePool = new ArgumentsInstancePool(this);
         _jsValueArrayPool = new JsValueArrayPool();
         _objectTraverseStackPool = new ObjectTraverseStackPool();

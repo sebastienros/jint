@@ -746,6 +746,12 @@ internal sealed class JintFunctionDefinition
         /// </summary>
         public bool EnvironmentIsReusable(Engine engine) => !EnvironmentMayEscape && !engine._isDebugMode;
 
+        /// <summary>
+        /// Whether this is one of the two constructors Jint synthesizes for a class that declares none, which
+        /// <c>ScriptFunction.ConstructSynthesized</c> can run without executing its body.
+        /// </summary>
+        public bool IsSynthesizedConstructor;
+
         // True when the function body contains a direct call to itself by name. Tight recursion
         // (e.g. fib/ack/tak) keeps several frames live at once, which a single-slot per-call reuse cache
         // cannot serve — only the topmost frame would ever be reusable. Such functions use the bounded
@@ -1156,6 +1162,8 @@ internal sealed class JintFunctionDefinition
         // object always sits in an environment that is never reused — which is what lets it stay mapped to that
         // environment after the call returns (JsArguments.FunctionWasCalled).
         System.Diagnostics.Debug.Assert(!state.ArgumentsMayOutliveCall || state.EnvironmentMayEscape);
+
+        state.IsSynthesizedConstructor = ClassDefinition.IsSynthesizedConstructor(function);
 
         // This-binding elision: a non-arrow function that never references this/super/new.target
         // and creates no closures (escape analysis; also excludes generators/async/direct eval)

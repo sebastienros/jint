@@ -157,12 +157,16 @@ public class GarbageCollectionTests
     [TestCase("function Make(o) { this.o = o; }")]
     [TestCase("class Make { constructor(o) { let held = o; this.o = held; } }")]
     [TestCase("class Make { constructor(...rest) { this.o = rest[0]; } }")]
-    public void AConstructorDoesNotRetainItsLastInstance(string constructor)
+    [TestCase("class Base { } class Make extends Base { constructor(o) { super(); this.o = o; } }")]
+    [TestCase("function Make(o) { this.o = arguments[0]; }")]
+    [TestCase("function Make(o) { return arguments[0]; }")]
+    [TestCase("function Make(o, a, b, c, d) { return arguments[0]; }", "o, 1, 2, 3, 4")]
+    public void AConstructorDoesNotRetainItsLastInstance(string constructor, string arguments = "o")
     {
         var engine = new Engine();
         engine.Execute(constructor);
 
-        var (argument, instance) = ConstructAndForget(engine);
+        var (argument, instance) = ConstructAndForget(engine, arguments);
 
         Collect();
 
@@ -172,20 +176,19 @@ public class GarbageCollectionTests
 
         // NoInlining so neither object can stay rooted in this frame across the collection.
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        static (WeakReference Argument, WeakReference Instance) ConstructAndForget(Engine engine)
+        static (WeakReference Argument, WeakReference Instance) ConstructAndForget(Engine engine, string arguments)
         {
             var observed = new List<WeakReference>();
             engine.SetValue("observe", new Action<JsValue>(value => observed.Add(new WeakReference(value))));
-            engine.Execute("""
+            engine.Execute($$"""
                 for (var i = 0; i < 3; i++) {
                     var o = { n: i };
-                    var instance = new Make(o);
+                    var instance = new Make({{arguments}});
                 }
                 observe(o);
                 observe(instance);
                 o = instance = undefined;
                 observe = undefined;
-                Math.max(1, 2);
                 """);
             return (observed[0], observed[1]);
         }

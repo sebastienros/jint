@@ -246,7 +246,9 @@ internal sealed class JintAssignmentExpression : JintExpression
                 out var temp)
             && temp is not null) // an uninitialized (TDZ) binding reports null; the Reference path below produces the proper ReferenceError
         {
-            originalLeftValue = temp;
+            // The value goes on: as the result where a logical assignment stops here, or to a conversion, whose
+            // valueOf receives an arguments object.
+            originalLeftValue = JintIdentifierExpression.HandOn(temp);
             lref = engine._referencePool.Rent(identifierEnvironment, _leftIdentifier.Identifier.Value, strict, thisValue: null);
         }
         else
@@ -281,7 +283,7 @@ internal sealed class JintAssignmentExpression : JintExpression
                     if (KeepsLeftValue(originalLeftValue))
                     {
                         engine._referencePool.Return(lref);
-                        return MaterializeIfArguments(originalLeftValue);
+                        return originalLeftValue;
                     }
 
                     var rval = NamedEvaluation(context, _right);
@@ -300,7 +302,7 @@ internal sealed class JintAssignmentExpression : JintExpression
                     if (KeepsLeftValue(originalLeftValue))
                     {
                         engine._referencePool.Return(lref);
-                        return MaterializeIfArguments(originalLeftValue);
+                        return originalLeftValue;
                     }
 
                     var rval = NamedEvaluation(context, _right);
@@ -319,7 +321,7 @@ internal sealed class JintAssignmentExpression : JintExpression
                     if (KeepsLeftValue(originalLeftValue))
                     {
                         engine._referencePool.Return(lref);
-                        return MaterializeIfArguments(originalLeftValue);
+                        return originalLeftValue;
                     }
 
                     var rval = NamedEvaluation(context, _right);
@@ -357,24 +359,6 @@ internal sealed class JintAssignmentExpression : JintExpression
 
         engine._referencePool.Return(lref);
         return newLeftValue;
-    }
-
-    /// <summary>
-    /// A logical/nullish compound assignment (<c>??=</c>/<c>||=</c>/<c>&amp;&amp;=</c>) can short-circuit and
-    /// yield the current left-hand binding value as the expression result without ever reading it through
-    /// the identifier read path. When that value is the pooled <see cref="JsArguments"/> object it must opt
-    /// out of the pool before it escapes — otherwise a later call reuses its backing array and corrupts the
-    /// escaped object. Mirrors <c>JintIdentifierExpression.GetValue</c>'s materialize-on-read; the guard keeps
-    /// the common non-arguments assignment untouched.
-    /// </summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static JsValue MaterializeIfArguments(JsValue value)
-    {
-        if (value is JsArguments argumentsInstance)
-        {
-            argumentsInstance.Materialize();
-        }
-        return value;
     }
 
     /// <summary>
@@ -418,7 +402,7 @@ internal sealed class JintAssignmentExpression : JintExpression
         }
         else
         {
-            result = ComputeCompound(context, left, _right.GetValue(context));
+            result = ComputeCompound(context, JintIdentifierExpression.HandOn(left), _right.GetValue(context));
         }
 
         // A string the append has just created is held by nothing else, so the binding can own it. Only when the left

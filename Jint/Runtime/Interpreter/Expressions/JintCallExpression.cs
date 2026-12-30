@@ -142,10 +142,18 @@ internal sealed class JintCallExpression : JintExpression
         _delegatesEvaluation = _calleeIsSuper || _argumentsMaySuspend;
     }
 
-    /// <summary>The handler of a call: this one, or the one of a call of a private member.</summary>
+    /// <summary>
+    /// The handler of a call: this one, or the one of a call of a private member or of the <c>super(...args)</c> that
+    /// Jint synthesizes.
+    /// </summary>
     internal static JintExpression Build(CallExpression expression)
     {
         var call = new JintCallExpression(expression);
+        if (call._calleeIsSuper && ReferenceEquals(expression, ClassDefinition._defaultSuperCall))
+        {
+            return new DefaultSuperCallExpression(call);
+        }
+
         return call is { _calleeExpression: JintPrivateMemberExpression { MayShortCircuit: false }, _argumentsMaySuspend: false }
                && !expression.IsOptional()
             ? new PrivateCallExpression(call)
@@ -1199,9 +1207,18 @@ internal sealed class JintCallExpression : JintExpression
         var rented = false;
         var defaultSuperCall = ReferenceEquals(_expression, ClassDefinition._defaultSuperCall);
 
-        var argList = defaultSuperCall
-            ? _arguments.DefaultSuperCallArgumentListEvaluation(context)
-            : _arguments.ArgumentListEvaluation(context, this, out rented);
+        JsValue[] argList;
+        if (defaultSuperCall)
+        {
+            argList = _arguments.DefaultSuperCallArgumentListEvaluation(context);
+            // The synthesized call is nowhere in the script. The class is what a stack can show for it, here and in
+            // ScriptFunction.ConstructSynthesized.
+            context.PrepareFor((Node) thisEnvironment._functionObject._functionDefinition!.SourceTextNode);
+        }
+        else
+        {
+            argList = _arguments.ArgumentListEvaluation(context, this, out rented);
+        }
 
         if (func is null || !func.IsConstructor)
         {
@@ -1298,6 +1315,25 @@ internal sealed class JintCallExpression : JintExpression
         return superConstructor;
     }
 
+}
+
+/// <summary>
+/// The <c>super(...args)</c> of a default constructor. It is no node of the script, so nothing may be located there, also
+/// not what runs after it: the last node stays the one that ran last in the parent, as in
+/// <c>ScriptFunction.ConstructSynthesized</c>. The general handler does the call.
+/// </summary>
+internal sealed class DefaultSuperCallExpression : JintExpression
+{
+    private readonly JintCallExpression _general;
+
+    public DefaultSuperCallExpression(JintCallExpression general) : base(general._expression)
+    {
+        _general = general;
+    }
+
+    protected override object EvaluateInternal(EvaluationContext context) => _general.EvaluateWithoutNodeTracking(context);
+
+    public override JsValue GetValue(EvaluationContext context) => (JsValue) EvaluateInternal(context);
 }
 
 internal sealed class TailCallMarker

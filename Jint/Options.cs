@@ -1254,6 +1254,13 @@ public sealed partial class Options
         internal static readonly Func<Engine, Type, JsValue[], object?> _defaultCreateTypeReferenceObject =
             static (_, _, _) => null;
 
+        /// <summary>
+        /// Creates the CLR object when script constructs a <see cref="TypeReference"/>. With a result of <see langword="null"/>,
+        /// which is what the default answers, Jint looks for a constructor that fits.
+        /// </summary>
+        /// <remarks>
+        /// The array of arguments is borrowed for the call: the engine may use it again, so copy the values to keep them.
+        /// </remarks>
         public Func<Engine, Type, JsValue[], object?> CreateTypeReferenceObject { get; set { ThrowIfReadOnly(); field = value; } } = _defaultCreateTypeReferenceObject;
 
         internal static readonly ExceptionHandlerDelegate _defaultExceptionHandler = static exception => false;

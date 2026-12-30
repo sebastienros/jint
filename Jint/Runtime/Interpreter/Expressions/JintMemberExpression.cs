@@ -33,6 +33,7 @@ internal sealed class JintMemberExpression : JintExpression
     private readonly JintExpression? _propertyExpression;
     private readonly JsValue? _determinedProperty;
     private readonly bool _objectExpressionCanShortCircuit;
+    private readonly bool _namedReadEligible;
     private readonly bool _computedReadEligible;
     // Not readonly: a call or a tagged template whose callee this is clears it at build time (see
     // HandsOnBaseAsReceiver).
@@ -165,9 +166,11 @@ internal sealed class JintMemberExpression : JintExpression
 
         // Computed reads like a[i] / a[i][j] / a[0] (but not super[i] or optional a?.[i]) can take a
         // dense-array fast path in GetValue that resolves base+index without a Reference rent, and
-        // without the bookkeeping that an operand which can suspend needs.
+        // without the bookkeeping that an operand which can suspend needs. A read of the arguments
+        // object has a lane of its own (TryReadArguments).
         _computedReadEligible = _memberExpression.Computed
             && !SuspensionPoints.MaySuspend(expression)
+            && !_objectReadKeepsRawEnvironmentWalk
             && !_memberExpression.Optional
             && !_objectExpressionCanShortCircuit
             && _objectExpression is not JintSuperExpression;
@@ -189,6 +192,8 @@ internal sealed class JintMemberExpression : JintExpression
                             && !_memberExpression.Optional
                             && !_objectExpressionCanShortCircuit
                             && _objectExpression is not JintSuperExpression;
+
+        _namedReadEligible = _fastCallEligible && !_objectReadKeepsRawEnvironmentWalk;
 
         _stringReceiverCallEligible = _fastCallEligible && !CanBeOwnStringInstanceProperty((JsString) _determinedProperty!);
 
@@ -348,19 +353,7 @@ internal sealed class JintMemberExpression : JintExpression
                 baseReferenceName = identifierExpression.Identifier.Key.Name;
                 if (_objectReadKeepsRawEnvironmentWalk)
                 {
-                    // `arguments[i]` / `eval.x`: GetValue's HandOn would materialize the arguments object and
-                    // permanently opt the frame's JsArguments out of pooling; the raw walk
-                    // returns the live object and mapped-index reads stay on the parameter map. Sound only
-                    // because the object goes no further than this access: a callee is told otherwise
-                    // (HandsOnBaseAsReceiver), and a closure's late read is answered by a snapshot taken at
-                    // instantiation (State.ArgumentsMayOutliveCall).
-                    var env = engine.ExecutionContext.LexicalEnvironment;
-                    JintEnvironment.TryGetIdentifierEnvironmentWithBindingValue(
-                        env,
-                        identifierExpression.Identifier,
-                        strict,
-                        out _,
-                        out baseValue);
+                    baseValue = ReadBaseWithoutHandingItOn(engine, identifierExpression);
                 }
                 else
                 {
@@ -475,6 +468,53 @@ internal sealed class JintMemberExpression : JintExpression
     }
 
     /// <summary>
+    /// The base of <c>arguments[i]</c> or <c>eval.x</c>, or null when the name has no initialized binding. The
+    /// identifier read (<c>JintIdentifierExpression.HandOn</c>) would take the frame's arguments object out of its pool
+    /// and copy the values behind it. That is not needed while the object goes no further than this access: a callee is
+    /// told otherwise (<see cref="HandsOnBaseAsReceiver"/>), an inherited getter gets an object that has left the pool
+    /// (<see cref="JsArguments.Get(JsValue, JsValue)"/>), and a closure's late read is answered by a snapshot taken at
+    /// instantiation (<c>State.ArgumentsMayOutliveCall</c>).
+    /// </summary>
+    private static JsValue? ReadBaseWithoutHandingItOn(Engine engine, JintIdentifierExpression identifier)
+    {
+        ref readonly var executionContext = ref engine.ExecutionContext;
+        JintEnvironment.TryGetIdentifierEnvironmentWithBindingValue(
+            executionContext.LexicalEnvironment,
+            identifier.Identifier,
+            executionContext.Strict,
+            out _,
+            out var value);
+        return value;
+    }
+
+    /// <summary>
+    /// Reads a member straight off the frame's arguments object: no <see cref="Reference"/>, and the object stays in
+    /// its pool. Declines before it has evaluated anything with an effect: for a binding of that name that holds
+    /// something else, and for a key that may suspend.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool TryReadArguments(EvaluationContext context, Engine engine, [NotNullWhen(true)] out JsValue? result)
+    {
+        result = null;
+        if (engine._resolverWatchesValueBase
+            || (_determinedProperty is null && engine.ExecutionContext.Suspendable is not null)
+            || ReadBaseWithoutHandingItOn(engine, (JintIdentifierExpression) _objectExpression) is not JsArguments arguments)
+        {
+            return false;
+        }
+
+        var property = _determinedProperty ?? _propertyExpression!.GetValue(context);
+        context.LastSyntaxElement = _expression;
+        if ((property._type & (InternalTypes.String | InternalTypes.Integer)) == InternalTypes.Empty)
+        {
+            property = TypeConverter.ToPropertyKey(property);
+        }
+
+        result = arguments.Get(property, arguments);
+        return true;
+    }
+
+    /// <summary>
     /// Override GetValue to provide proper error location when base is null/undefined.
     /// For read operations, the error should be thrown with the property node's location.
     /// </summary>
@@ -482,13 +522,9 @@ internal sealed class JintMemberExpression : JintExpression
     {
         // Fast path for common property reads (e.g. obj.prop) where we can avoid creating and resolving a Reference.
         var engine = context.Engine;
-        if (_propertyExpression is null
-            && _determinedProperty is JsString determinedProperty
-            && !_memberExpression.Optional
-            && !_objectExpressionCanShortCircuit
-            && !engine._resolverWatchesValueBase
-            && _objectExpression is not JintSuperExpression)
+        if (_namedReadEligible && !engine._resolverWatchesValueBase)
         {
+            var determinedProperty = Unsafe.As<JsString>(_determinedProperty)!;
             var baseValue = _objectExpression.GetValue(context);
             if (context.IsSuspended())
             {
@@ -615,6 +651,11 @@ internal sealed class JintMemberExpression : JintExpression
 
             var rentedReference = engine._referencePool.Rent(baseValue, property, engine.ExecutionContext.Strict, thisValue: null);
             return CompleteReadFromReference(context, engine, rentedReference);
+        }
+
+        if (_objectReadKeepsRawEnvironmentWalk && TryReadArguments(context, engine, out var argumentsValue))
+        {
+            return argumentsValue;
         }
 
         var result = Evaluate(context);
@@ -1810,7 +1851,7 @@ internal sealed class JintMemberExpression : JintExpression
 
         if (_computedReadEligible)
         {
-            if (!_objectReadKeepsRawEnvironmentWalk && !engine._resolverWatchesValueBase)
+            if (!engine._resolverWatchesValueBase)
             {
                 return TryCompoundAssignComputedFast(context, engine, assignment, out result);
             }

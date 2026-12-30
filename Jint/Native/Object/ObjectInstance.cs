@@ -3501,6 +3501,14 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
                 functionInstance.SetFunctionName(functionName);
             }
         }
+        else if (fieldRecord.Literal is { } literal)
+        {
+            // What the initializer's function does: it is located at the literal, and its body charges one statement.
+            var context = receiver._engine._evaluationContext;
+            context.PrepareFor(literal);
+            context.RunBeforeExecuteStatementChecks(literal);
+            initValue = fieldRecord.LiteralValue!;
+        }
 
         if (fieldName is PrivateName privateName)
         {
