@@ -2958,11 +2958,13 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
     {
         if (!CreateDataProperty(p, v))
         {
-            Throw.TypeError(_engine.Realm, $"Cannot define property {p}, object is not extensible");
+            Throw.TypeError(_engine.Realm, CannotDefineProperty(p));
         }
 
         return true;
     }
+
+    private static string CannotDefineProperty(JsValue p) => $"Cannot define property {p}, object is not extensible";
 
     /// <summary>
     /// https://tc39.es/ecma262/#sec-createnonenumerabledatapropertyorthrow
@@ -3292,11 +3294,15 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
 
         if (fieldName is PrivateName privateName)
         {
-            receiver.PrivateFieldAdd(privateName, initValue);
+            receiver.PrivateFieldAdd(fieldRecord, privateName, initValue);
         }
         else
         {
-            receiver.CreateDataPropertyOrThrow(fieldName, initValue);
+            // CreateDataPropertyOrThrow, with the error at the field
+            if (!receiver.CreateDataProperty(fieldName, initValue))
+            {
+                ThrowFieldError(receiver._engine, fieldRecord, CannotDefineProperty(fieldName));
+            }
         }
     }
 
