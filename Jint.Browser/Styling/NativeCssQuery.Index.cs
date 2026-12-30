@@ -26,13 +26,10 @@ internal sealed partial class NativeCssQuery
     /// </summary>
     private sealed class RuleIndex
     {
-        private readonly List<int> _universal = [];
-        private readonly Dictionary<string, List<int>> _ids = new(StringComparer.OrdinalIgnoreCase);
-        // Keyed by an ASCII-case-folded hash so a class token is looked up as a span, without a substring.
-        private readonly Dictionary<int, ClassBucket> _classes = new();
-        private readonly Dictionary<string, List<int>> _types = new(StringComparer.OrdinalIgnoreCase);
-        // The UA sheet's [hidden], [dir] and [popover] rules, which would otherwise be tried on every element.
-        private readonly Dictionary<string, List<int>> _attributes = new(StringComparer.OrdinalIgnoreCase);
+        private readonly RuleBuckets _all = new();
+
+        // The rules that declare a height alone, so that asking for them walks past no other rule.
+        private readonly RuleBuckets _heights = new();
 
         // Per rule: the hashes of the keys each branch needs among the subject's ancestors (null: none can rule it
         // out), and whether its subjects are all, or none, pseudo-elements.
@@ -86,34 +83,22 @@ internal sealed partial class NativeCssQuery
                 }
 
                 keys.Clear();
-                if (!SelectorSubjectKeys.TryCollect(rules[i].Rule.Selector, keys))
-                {
-                    _universal.Add(i);
-                    continue;
-                }
-                foreach (var key in keys)
-                {
-                    work.Charge(1);
-                    List<int>? bucket;
-                    if (key.Kind == SelectorSubjectKeyKind.Class) bucket = ClassBucketFor(key.Name);
-                    else
-                    {
-                        var buckets = key.Kind switch
-                        {
-                            SelectorSubjectKeyKind.Id => _ids,
-                            SelectorSubjectKeyKind.Attribute => _attributes,
-                            _ => _types,
-                        };
-                        if (!buckets.TryGetValue(key.Name, out bucket)) buckets.Add(key.Name, bucket = []);
-                    }
-                    // A selector list may key one rule into the same bucket twice.
-                    if (bucket.Count == 0 || bucket[^1] != i) bucket.Add(i);
-                }
+                var keyed = SelectorSubjectKeys.TryCollect(selector, keys);
+                _all.Include(i, keyed ? keys : null, work);
+                if ((ruleFlags & RuleFlags.DeclaresHeight) != 0) _heights.Include(i, keyed ? keys : null, work);
             }
             _hasScrollOffsets = hasScrollOffsets;
         }
 
         internal bool HasScrollOffsets => _hasScrollOffsets;
+
+        /// <summary>Fills <paramref name="candidates"/> with rule positions that may match <paramref name="element"/>, ascending.</summary>
+        internal void Collect(Element element, List<int> candidates, int[] seen, ref int generation, CssValueWork work) =>
+            _all.Collect(element, candidates, seen, ref generation, work);
+
+        /// <summary>As <see cref="Collect"/>, of the rules that declare a height alone.</summary>
+        internal void CollectHeights(Element element, List<int> candidates, int[] seen, ref int generation, CssValueWork work) =>
+            _heights.Collect(element, candidates, seen, ref generation, work);
 
         internal ulong PropertyMask(int position) => _propertyMasks[position];
 
@@ -168,10 +153,29 @@ internal sealed partial class NativeCssQuery
                 {
                     flags |= RuleFlags.AffectsMeasurements | RuleFlags.DeclaresCustom;
                 }
+
+                if (DeclaresHeight(property)) flags |= RuleFlags.DeclaresHeight;
             }
 
             propertyMask = mask;
             return flags;
+        }
+
+        /// <summary>
+        /// Whether a declaration of <paramref name="property"/> can set a height, whatever its value. A block holds the
+        /// longhands of a shorthand, also of one whose <c>var()</c> is not substituted yet.
+        /// </summary>
+        internal static bool DeclaresHeight(string property) => property is "height" or "block-size" or "all";
+
+        internal static bool DeclaresHeight(CssDeclarationBlock block)
+        {
+            var count = block.Count;
+            for (var d = 0; d < count; d++)
+            {
+                if (DeclaresHeight(block.GetPropertyName(d))) return true;
+            }
+
+            return false;
         }
 
         internal static ulong BlockPropertyMask(CssDeclarationBlock block)
@@ -242,89 +246,7 @@ internal sealed partial class NativeCssQuery
             }
         }
 
-        /// <summary>Fills <paramref name="candidates"/> with rule positions that may match <paramref name="element"/>, ascending.</summary>
-        internal void Collect(Element element, List<int> candidates, int[] seen, ref int generation, CssValueWork work)
-        {
-            candidates.Clear();
-            if (++generation == int.MaxValue)
-            {
-                Array.Clear(seen);
-                generation = 1;
-            }
-            var sorted = true;
-            Add(candidates, _universal, seen, generation, ref sorted, work);
-            if (_types.Count != 0 && _types.TryGetValue(element.LocalName, out var typed)) Add(candidates, typed, seen, generation, ref sorted, work);
-            if (_ids.Count != 0 || _classes.Count != 0 || _attributes.Count != 0)
-                for (uint i = 0; i < (uint) element.AttributeCount; i++)
-                {
-                    work.Charge(1);
-                    var attribute = element.GetAttributeAt(i)!;
-                    // Selectors 4 §6: the matcher compares an attribute's local name with the selector's, ASCII
-                    // case-insensitively on an HTML element in an HTML document and exactly elsewhere, in whatever
-                    // namespace the selector allows; a case-insensitive lookup of every attribute admits all of those.
-                    if (_attributes.Count != 0 && _attributes.TryGetValue(attribute.LocalName, out var attributed))
-                        Add(candidates, attributed, seen, generation, ref sorted, work);
-                    if (attribute.NamespaceUri is not null) continue;
-                    if (attribute.LocalName == "id")
-                    {
-                        if (_ids.TryGetValue(attribute.Value, out var identified)) Add(candidates, identified, seen, generation, ref sorted, work);
-                    }
-                    else if (attribute.LocalName == "class" && _classes.Count != 0)
-                        AddClasses(candidates, attribute.Value, seen, generation, ref sorted, work);
-                }
-            if (!sorted) candidates.Sort();
-        }
-
-        // DOM §2.3 ordered set parser: class names are separated by ASCII whitespace.
-        private void AddClasses(List<int> candidates, string value, int[] seen, int generation, ref bool sorted, CssValueWork work)
-        {
-            var span = value.AsSpan();
-            var start = 0;
-            while (start < span.Length)
-            {
-                work.Charge(1);
-                while (start < span.Length && IsAsciiWhitespace(span[start])) start++;
-                var end = start;
-                while (end < span.Length && !IsAsciiWhitespace(span[end])) end++;
-                if (end > start)
-                {
-                    var token = span[start..end];
-                    if (_classes.TryGetValue(Hash(token), out var entry))
-                        for (; entry is not null; entry = entry.Next)
-                            if (EqualsIgnoringAsciiCase(token, entry.Name))
-                            {
-                                Add(candidates, entry.Rules, seen, generation, ref sorted, work);
-                                break;
-                            }
-                }
-                start = end;
-            }
-        }
-
-        private static void Add(List<int> candidates, List<int> bucket, int[] seen, int generation, ref bool sorted, CssValueWork work)
-        {
-            foreach (var index in bucket)
-            {
-                if (seen[index] == generation) continue;
-                seen[index] = generation;
-                if (candidates.Count != 0 && candidates[^1] > index) sorted = false;
-                candidates.Add(index);
-            }
-            work.Charge(1);
-        }
-
         private static bool IsAsciiWhitespace(char c) => c is ' ' or '\t' or '\n' or '\f' or '\r';
-
-        private List<int> ClassBucketFor(string name)
-        {
-            var hash = Hash(name);
-            _classes.TryGetValue(hash, out var head);
-            for (var entry = head; entry is not null; entry = entry.Next)
-                if (EqualsIgnoringAsciiCase(name, entry.Name)) return entry.Rules;
-            var created = new ClassBucket(name, head);
-            _classes[hash] = created;
-            return created.Rules;
-        }
 
         // Class matching is exact, or ASCII case-insensitive in quirks mode: folding ASCII only is a superset of both.
         private static int Hash(ReadOnlySpan<char> name)
@@ -344,11 +266,134 @@ internal sealed partial class NativeCssQuery
 
         private static char FoldAscii(char c) => c is >= 'A' and <= 'Z' ? (char) (c | 0x20) : c;
 
-        private sealed class ClassBucket(string name, ClassBucket? next)
+        /// <summary>Rule positions by the keys of their subjects; a rule without a key is offered to every element.</summary>
+        private sealed class RuleBuckets
         {
-            internal string Name { get; } = name;
-            internal List<int> Rules { get; } = [];
-            internal ClassBucket? Next { get; } = next;
+            private readonly List<int> _universal = [];
+            private readonly Dictionary<string, List<int>> _ids = new(StringComparer.OrdinalIgnoreCase);
+            // Keyed by an ASCII-case-folded hash so a class token is looked up as a span, without a substring.
+            private readonly Dictionary<int, ClassBucket> _classes = new();
+            private readonly Dictionary<string, List<int>> _types = new(StringComparer.OrdinalIgnoreCase);
+            // The UA sheet's [hidden], [dir] and [popover] rules, which would otherwise be tried on every element.
+            private readonly Dictionary<string, List<int>> _attributes = new(StringComparer.OrdinalIgnoreCase);
+
+            /// <summary>Files the rule at <paramref name="position"/> under <paramref name="keys"/>, or under none when they are <see langword="null"/>.</summary>
+            internal void Include(int position, List<SelectorSubjectKey>? keys, CssValueWork work)
+            {
+                if (keys is null)
+                {
+                    _universal.Add(position);
+                    return;
+                }
+
+                foreach (var key in keys)
+                {
+                    work.Charge(1);
+                    List<int>? bucket;
+                    if (key.Kind == SelectorSubjectKeyKind.Class) bucket = ClassBucketFor(key.Name);
+                    else
+                    {
+                        var buckets = key.Kind switch
+                        {
+                            SelectorSubjectKeyKind.Id => _ids,
+                            SelectorSubjectKeyKind.Attribute => _attributes,
+                            _ => _types,
+                        };
+                        if (!buckets.TryGetValue(key.Name, out bucket)) buckets.Add(key.Name, bucket = []);
+                    }
+                    // A selector list may key one rule into the same bucket twice.
+                    if (bucket.Count == 0 || bucket[^1] != position) bucket.Add(position);
+                }
+            }
+
+            /// <summary>Fills <paramref name="candidates"/> with rule positions that may match <paramref name="element"/>, ascending.</summary>
+            internal void Collect(Element element, List<int> candidates, int[] seen, ref int generation, CssValueWork work)
+            {
+                candidates.Clear();
+                if (++generation == int.MaxValue)
+                {
+                    Array.Clear(seen);
+                    generation = 1;
+                }
+                var sorted = true;
+                Add(candidates, _universal, seen, generation, ref sorted, work);
+                if (_types.Count != 0 && _types.TryGetValue(element.LocalName, out var typed)) Add(candidates, typed, seen, generation, ref sorted, work);
+                if (_ids.Count != 0 || _classes.Count != 0 || _attributes.Count != 0)
+                    for (uint i = 0; i < (uint) element.AttributeCount; i++)
+                    {
+                        work.Charge(1);
+                        var attribute = element.GetAttributeAt(i)!;
+                        // Selectors 4 §6: the matcher compares an attribute's local name with the selector's, ASCII
+                        // case-insensitively on an HTML element in an HTML document and exactly elsewhere, in whatever
+                        // namespace the selector allows; a case-insensitive lookup of every attribute admits all of those.
+                        if (_attributes.Count != 0 && _attributes.TryGetValue(attribute.LocalName, out var attributed))
+                            Add(candidates, attributed, seen, generation, ref sorted, work);
+                        if (attribute.NamespaceUri is not null) continue;
+                        if (attribute.LocalName == "id")
+                        {
+                            if (_ids.TryGetValue(attribute.Value, out var identified)) Add(candidates, identified, seen, generation, ref sorted, work);
+                        }
+                        else if (attribute.LocalName == "class" && _classes.Count != 0)
+                            AddClasses(candidates, attribute.Value, seen, generation, ref sorted, work);
+                    }
+                if (!sorted) candidates.Sort();
+            }
+
+            // DOM §2.3 ordered set parser: class names are separated by ASCII whitespace.
+            private void AddClasses(List<int> candidates, string value, int[] seen, int generation, ref bool sorted, CssValueWork work)
+            {
+                var span = value.AsSpan();
+                var start = 0;
+                while (start < span.Length)
+                {
+                    work.Charge(1);
+                    while (start < span.Length && IsAsciiWhitespace(span[start])) start++;
+                    var end = start;
+                    while (end < span.Length && !IsAsciiWhitespace(span[end])) end++;
+                    if (end > start)
+                    {
+                        var token = span[start..end];
+                        if (_classes.TryGetValue(Hash(token), out var entry))
+                            for (; entry is not null; entry = entry.Next)
+                                if (EqualsIgnoringAsciiCase(token, entry.Name))
+                                {
+                                    Add(candidates, entry.Rules, seen, generation, ref sorted, work);
+                                    break;
+                                }
+                    }
+                    start = end;
+                }
+            }
+
+            private static void Add(List<int> candidates, List<int> bucket, int[] seen, int generation, ref bool sorted, CssValueWork work)
+            {
+                foreach (var index in bucket)
+                {
+                    if (seen[index] == generation) continue;
+                    seen[index] = generation;
+                    if (candidates.Count != 0 && candidates[^1] > index) sorted = false;
+                    candidates.Add(index);
+                }
+                work.Charge(1);
+            }
+
+            private List<int> ClassBucketFor(string name)
+            {
+                var hash = Hash(name);
+                _classes.TryGetValue(hash, out var head);
+                for (var entry = head; entry is not null; entry = entry.Next)
+                    if (EqualsIgnoringAsciiCase(name, entry.Name)) return entry.Rules;
+                var created = new ClassBucket(name, head);
+                _classes[hash] = created;
+                return created.Rules;
+            }
+
+            private sealed class ClassBucket(string name, ClassBucket? next)
+            {
+                internal string Name { get; } = name;
+                internal List<int> Rules { get; } = [];
+                internal ClassBucket? Next { get; } = next;
+            }
         }
     }
 
