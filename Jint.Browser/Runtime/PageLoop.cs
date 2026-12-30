@@ -721,8 +721,8 @@ internal sealed class PageLoop : IDisposable
     /// document that has been thrown away.
     /// </para>
     /// <para>
-    /// It is wrapped, like everything else the loop runs on a page's behalf. A page survives its scripts;
-    /// it survives what watches them too.
+    /// Each step is wrapped by <see cref="RunStep{T}"/>, like everything else the loop runs on a page's behalf. A page
+    /// survives its scripts; it survives what watches them too.
     /// </para>
     /// </remarks>
     private void EndLoopTurn(bool updateRendering = true)
@@ -735,23 +735,36 @@ internal sealed class PageLoop : IDisposable
             return;
         }
 
+        // An idle turn still reads the shared jar: other pages, host/CDP writes and expiry can change it.
+        RunStep(
+            engine,
+            updateRendering
+                ? static engine => PageRuntime.Find(engine)?.UpdateRendering()
+                : static engine => PageRuntime.Find(engine)?.ProcessCookieChanges(),
+            _onPumpError);
+
+        if (_onTurnEnd is { } onTurnEnd)
+        {
+            RunStep(engine, onTurnEnd, _onPumpError);
+        }
+    }
+
+    /// <summary>
+    /// Runs one step of a turn and hands its failure to <paramref name="onError"/>, so that the steps after it still run.
+    /// </summary>
+    /// <remarks>
+    /// A step can call the host, whose cookie jar for example can throw. Each step gets a call of its own: in a shared
+    /// <c>try</c>, one that keeps failing would keep the later ones from ever running.
+    /// </remarks>
+    internal static void RunStep<T>(T state, Action<T> step, Action<Exception> onError)
+    {
         try
         {
-            if (updateRendering)
-            {
-                PageRuntime.Find(engine)?.UpdateRendering();
-            }
-            else
-            {
-                // Other pages, host/CDP writes and expiry can change the shared jar while this page is idle.
-                PageRuntime.Find(engine)?.ProcessCookieChanges();
-            }
-
-            _onTurnEnd?.Invoke(engine);
+            step(state);
         }
         catch (Exception exception)
         {
-            _onPumpError(exception);
+            onError(exception);
         }
     }
 
