@@ -150,8 +150,8 @@ internal static class CssFontShorthand
             weight is >= 1 and <= 1000;
     }
 
-    // §2.4: the keywords of a style but normal.
-    internal static bool IsStyle(string keyword) => keyword is "italic" or "left" or "right" or "oblique";
+    // §2.4: the keywords of a style but normal. Not its left and right, which no browser implements.
+    internal static bool IsStyle(string keyword) => keyword is "italic" or "oblique";
 
     // §2.4: <angle [-90deg,90deg]>.
     internal static bool IsObliqueAngle(CssComponentValue item, CssValueWork work)

@@ -40,9 +40,7 @@ public sealed class CssFontShorthandTests
     [TestCase("large menu", "large menu")]
     [TestCase("inherit", "inherit")]
     [TestCase("var(--f)", "var(--f)")]
-    // CSS Fonts 4 §2.4: the styles of the longhand, with the ends of the range of an oblique angle.
-    [TestCase("LEFT 12px x", "left 12px x")]
-    [TestCase("right bold 12px x", "right bold 12px x")]
+    // CSS Fonts 4 §2.4: the ends of the range of an oblique angle.
     [TestCase("oblique -90deg 12px x", "oblique -90deg 12px x")]
     [TestCase("oblique 100grad 12px x", "oblique 100grad 12px x")]
     // CSS Fonts 4 §2.7: a system font sets every longhand; no user preference is known here.
@@ -79,6 +77,8 @@ public sealed class CssFontShorthandTests
     [TestCase("12px inherit")]
     [TestCase("oblique 91deg 12px x")]
     [TestCase("oblique -91deg 12px x")]
+    [TestCase("left 12px x")]
+    [TestCase("right bold 12px x")]
     public void InvalidValuesLeaveTheEarlierDeclaration(string value)
     {
         var block = CssDeclarationBlock.Parse("font: italic 10px serif; font: " + value);

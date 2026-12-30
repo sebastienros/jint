@@ -221,8 +221,8 @@ internal static class CssLayoutValues
     }
 
     // CSS Fonts 4 §2.4 (https://drafts.csswg.org/css-fonts-4/#font-style-prop):
-    // normal | italic | left | right | oblique <angle [-90deg,90deg]>?. A math function is clamped to the range when it
-    // is computed, so its value is not checked.
+    // normal | italic | oblique <angle [-90deg,90deg]>?, without the left and right that no browser implements. A math
+    // function is clamped to the range when it is computed, so its value is not checked.
     private static bool FontStyle(List<CssComponentValue> items, CssValueWork work)
     {
         var keyword = Keyword(items[0]);
