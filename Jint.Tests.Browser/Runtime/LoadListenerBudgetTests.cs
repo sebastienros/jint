@@ -92,6 +92,8 @@ public sealed class LoadListenerBudgetTests
         response!.Url.Should().Be(fixture.Url("/"));
         page.Errors.Should().ContainSingle().Which.Kind.Should().Be(PageErrorKind.BudgetExceeded);
         var title = target == "/next" ? "next" : "first";
+        // The network counts as quiet before this request when the script ran for longer than the quiet period.
+        SpinWait.SpinUntil(() => fixture.Server.Received.Any(request => request.Path == target), Jint.Tests.TestBudgets.WedgeCeiling).Should().BeTrue();
         (await page.WaitForNetworkIdleAsync(TimeSpan.FromSeconds(30))).Should().BeTrue();
         (await page.WaitForAsync($"document.title === '{title}' && document.readyState === 'complete'", TimeSpan.FromSeconds(30))).Should().BeTrue();
         fixture.Server.Received.Should().Contain(request => request.Path == target);
