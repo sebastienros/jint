@@ -468,7 +468,7 @@ public class RegExpSplitFastPathTests
         // The splitter is built while split runs, so it takes the match timeout of the script running at that point; a
         // receiver made by another script, under another timeout, must not carry its own into the split.
         var engine = new Engine();
-        engine.Execute("globalThis.re = /^(?:a|a)*b/;", parsingOptions: new ScriptParsingOptions { RegexTimeout = TimeSpan.FromSeconds(4) });
+        engine.Execute("globalThis.re = /^(?:(?=a)a|a)*b/;", parsingOptions: new ScriptParsingOptions { RegexTimeout = TimeSpan.FromSeconds(4) });
 
         var act = () => engine.Execute("('a'.repeat(30) + '!b,').repeat(20).split(re)", parsingOptions: new ScriptParsingOptions { RegexTimeout = TimeSpan.FromMilliseconds(50) });
 

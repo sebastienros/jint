@@ -431,7 +431,7 @@ internal sealed class EcmaFastSet
 #endif
     }
 
-    private static void SetBitRange(ulong[] bits, int first, int last)
+    internal static void SetBitRange(ulong[] bits, int first, int last)
     {
         var startWord = first >> 6;
         var endWord = last >> 6;
@@ -834,6 +834,8 @@ internal sealed class EcmaAccelerator
     internal readonly int CandidateLiteralOffset;
     internal readonly EcmaFastSet? FirstSet;
     internal readonly bool StartAnchoredNonMultiline;
+    // A repeat holds another repeat, an alternation or a group: backtracking can then try the same text in many ways.
+    internal readonly bool HasNestedRepeat;
     // A superset of the characters that can start a match whose first atom is case-insensitive, or that begins with
     // nullable atoms, which neither CandidateLiteral nor FirstSet covers: without it /ZZQ/i over 64 KiB started the VM
     // at every position.
@@ -1040,6 +1042,7 @@ internal sealed class EcmaAccelerator
 
         // General VM prefilters
         var root = program.Root;
+        HasNestedRepeat = hasAmbiguousRepeat[root];
         if (nodes[root].Kind == EcmaNodeKind.Sequence)
         {
             var right = nodes[nodes[root].Y];
@@ -1082,6 +1085,11 @@ internal sealed class EcmaAccelerator
             {
                 FirstUnits = EcmaUnitFilters.BuildFirst(program, nodes, root, caseTables, FastSets, out FirstUnitsExcept, out FirstUnitsTryStart);
             }
+        }
+        else if (CandidateLiteralOffset > 0 && FirstSet is null)
+        {
+            // What EcmaExecutor.AdvanceToFixedLiteral tests a start for when the first atom is no set (/k--(?=x)/i).
+            FirstChars = TryBuildFirstChars(nodes, root, caseTables);
         }
 
         _positionEligible = EcmaPositionMatcher.MayApply(program, nodes);
@@ -2901,7 +2909,7 @@ internal sealed class EcmaAccelerator
         return System.Buffers.SearchValues.Create(array);
     }
 
-    private static Dictionary<int, List<int>> GetInverseFolds(EcmaCaseTables caseTables, bool unicodeAware)
+    internal static Dictionary<int, List<int>> GetInverseFolds(EcmaCaseTables caseTables, bool unicodeAware)
     {
         var slots = InverseFolds.GetValue(caseTables, static _ => new Dictionary<int, List<int>>?[2]);
         var slot = unicodeAware ? 1 : 0;
