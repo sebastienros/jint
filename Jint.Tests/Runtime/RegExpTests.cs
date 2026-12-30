@@ -527,8 +527,6 @@ public class RegExpTests
     // string-tagcloud.js parseJSON patterns (hot in benchmarks)
     [InlineData(@"""[^""\\\n\r]*""|true|false|null|-?\d+(?:\.\d*)?(:?[eE][+\-]?\d+)?", "g")]
     [InlineData(@"(?:^|:|,)(?:\s*\[)+", "g")]
-    // string-unpack-code.js pattern
-    [InlineData(@"\b\w+\b", "g")]
     // quantified non-capturing groups without captures/lookarounds whose body cannot match
     // the empty string are .NET-safe
     [InlineData(@"(?:ab)+", "")]
@@ -574,6 +572,9 @@ public class RegExpTests
     [InlineData("a", "u")]
     [InlineData("a", "v")]
     [InlineData("ä", "i")]
+    // word boundary assertions
+    [InlineData(@"a\b", "")]
+    [InlineData(@"a\B", "")]
     public void UsesCustomEngineWhenDotNetSemanticsDiverge(string pattern, string flags)
     {
         var engine = new Engine();
@@ -1154,7 +1155,6 @@ public class RegExpTests
     [InlineData(@"\w+", "i", false)]
     [InlineData("k", "i", false)]
     [InlineData("check", "i", false)]
-    [InlineData(@"\bfoo\b", "i", false)]
     [InlineData(@"\x6B", "i", false)]
     // ... while non-ASCII pattern content and \W do, on every subject.
     [InlineData(@"\xB5", "i", true)]
