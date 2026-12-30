@@ -27,7 +27,6 @@ workflows:
         - 'actions/configure-pages@v6.0.0'
         - 'actions/deploy-pages@v5.0.1'
         - 'actions/setup-dotnet@v6.1.0'
-        - 'actions/setup-node@v7.2.0'
         - 'actions/upload-pages-artifact@v5.0.1'
     '.github/workflows/gregsex-sync.yml':
         - 'actions/cache@v6.1.0'
@@ -90,11 +89,6 @@ dependencies:
         commit: 'sha1-0f4a354dd5547a28c70b7853dbd95d5b67886e73'
         owner_id: 44036562
         repo_id: 192625306
-    'actions/setup-node@v7.2.0':
-        ref: 'v7.2.0'
-        commit: 'sha1-8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce'
-        owner_id: 44036562
-        repo_id: 189476904
     'actions/setup-python@v7.1.0':
         ref: 'v7.1.0'
         commit: 'sha1-6d4fd22b20465ccc0f7354476588e8df7c9ca0e0'

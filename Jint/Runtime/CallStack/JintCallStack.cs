@@ -235,20 +235,68 @@ internal sealed class JintCallStack
     /// </remarks>
     internal List<ActiveFrame> CollectFrames(ExecutionContextStack contexts)
     {
-        var frames = new List<ActiveFrame>(_stack._size + 1);
-        WalkFrames(contexts, frames);
+        var elements = new CallStackElement[CountFrames(contexts)];
+        var resumedFrom = new int[elements.Length];
+        WalkFrames(contexts, _stack._size, elements, resumedFrom);
+
+        var frames = new List<ActiveFrame>(elements.Length);
+        for (var i = elements.Length - 1; i >= 0; i--)
+        {
+            frames.Add(new ActiveFrame(elements[i], resumedFrom[i] - 1));
+        }
+
         return frames;
+    }
+
+    /// <summary>
+    /// The frames of <see cref="CollectFrames"/> for a stack trace, from the outermost one, without the innermost
+    /// <paramref name="excludeTop"/> calls. The array is the live one when no function on the stack was resumed.
+    /// </summary>
+    private CallStackElement[] GetTraceFrames(ExecutionContextStack contexts, int excludeTop, out int count)
+    {
+        count = Math.Max(0, _stack._size - excludeTop);
+        for (var i = contexts.Count - 1; i > 0; i--)
+        {
+            if (contexts[i].Suspendable is not null)
+            {
+                return GetTraceFramesWithResumed(contexts, ref count);
+            }
+        }
+
+        return _stack._array;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private CallStackElement[] GetTraceFramesWithResumed(ExecutionContextStack contexts, ref int count)
+    {
+        // counted first, so that the only allocation is the array that the error keeps
+        var calls = count;
+        count = WalkFrames(contexts, calls, elements: null, resumedFrom: null);
+        if (count == calls)
+        {
+            return _stack._array;
+        }
+
+        var result = new CallStackElement[count];
+        WalkFrames(contexts, calls, result, resumedFrom: null);
+        return result;
     }
 
     /// <summary>
     /// How many frames <see cref="CollectFrames"/> has.
     /// </summary>
-    internal int CountFrames(ExecutionContextStack contexts) => WalkFrames(contexts, frames: null);
+    internal int CountFrames(ExecutionContextStack contexts) => WalkFrames(contexts, _stack._size, elements: null, resumedFrom: null);
 
-    private int WalkFrames(ExecutionContextStack contexts, List<ActiveFrame>? frames)
+    /// <summary>
+    /// Counts the frames, given the outermost <paramref name="calls"/> elements of the stack. When there is an array of that
+    /// size, it is filled from its end, so that the outermost frame is the first. <paramref name="resumedFrom"/> gets one
+    /// more than the index of the execution context that resumed the function, and nothing for a call.
+    /// </summary>
+    private int WalkFrames(ExecutionContextStack contexts, int calls, CallStackElement[]? elements, int[]? resumedFrom)
     {
-        var count = _stack._size;
-        var next = _stack._size - 1;
+        var count = calls;
+        var next = calls - 1;
+        var target = elements?.Length ?? 0;
         for (var depth = contexts.Count - 1; depth > 0; depth--)
         {
             ref readonly var context = ref contexts[depth];
@@ -256,7 +304,11 @@ internal sealed class JintCallStack
             // the calls that the code of this context has made
             while (next >= 0 && ReferenceEquals(_stack._array[next].CallingExecutionContext.LexicalEnvironment, context.LexicalEnvironment))
             {
-                frames?.Add(new ActiveFrame(_stack._array[next], ResumedFrom: -1));
+                if (elements is not null)
+                {
+                    elements[--target] = _stack._array[next];
+                }
+
                 next--;
             }
 
@@ -266,15 +318,23 @@ internal sealed class JintCallStack
                 && (next < 0 || !ReferenceEquals(_stack._array[next].Function, function)))
             {
                 count++;
-                frames?.Add(new ActiveFrame(
-                    new CallStackElement(function, expression: null, new CallStackExecutionContext(in contexts[depth - 1])),
-                    ResumedFrom: depth - 1));
+                if (elements is not null)
+                {
+                    ref readonly var caller = ref contexts[depth - 1];
+                    var delegation = (caller.Generator?._delegatingYieldNode ?? caller.AsyncGenerator?._delegatingYieldNode) as Expression;
+                    elements[--target] = new CallStackElement(function, delegation is null ? null : new CallSite(delegation), new CallStackExecutionContext(in caller));
+                    if (resumedFrom is not null)
+                    {
+                        resumedFrom[target] = depth;
+                    }
+                }
             }
         }
 
-        for (; frames is not null && next >= 0; next--)
+        if (elements is not null)
         {
-            frames.Add(new ActiveFrame(_stack._array[next], ResumedFrom: -1));
+            // the calls that are left are the outermost ones, and both arrays begin with those
+            Array.Copy(_stack._array, 0, elements, 0, next + 1);
         }
 
         return count;
@@ -301,29 +361,23 @@ internal sealed class JintCallStack
         return string.Join("->", _stack.Select(static cse => cse.ToString()).Reverse());
     }
 
-    // Both overloads walk the live stack directly.
     internal string BuildCallStackString(Engine engine, in SourceLocation location)
-        => BuildCallStackString(engine, location, location.Start, _stack._array, _stack._size);
+        => BuildCallStackString(engine, location, location.Start, GetTraceFrames(engine.ExecutionContexts, excludeTop: 0, out var count), count);
 
     internal string BuildCallStackString(Engine engine, Node node)
-        => BuildCallStackString(engine, node.Location, StackPosition.Of(node), _stack._array, _stack._size);
+        => BuildCallStackString(engine, node.Location, StackPosition.Of(node), GetTraceFrames(engine.ExecutionContexts, excludeTop: 0, out var count), count);
 
     /// <summary>
     /// Copies the current call-stack frames (excluding the top <paramref name="excludeTop"/> ones) into a
     /// standalone array so the stack trace can be rendered later, after the live stack has unwound. Used by
     /// <see cref="ErrorStackCapture"/> to defer the (often unread) stack-trace string of a constructed error.
     /// </summary>
-    internal CallStackElement[] SnapshotFrames(int excludeTop)
+    internal CallStackElement[] SnapshotFrames(ExecutionContextStack contexts, int excludeTop)
     {
-        var count = _stack._size - excludeTop;
-        if (count <= 0)
-        {
-            return [];
-        }
-
-        var frames = new CallStackElement[count];
-        Array.Copy(_stack._array, 0, frames, 0, count);
-        return frames;
+        var frames = GetTraceFrames(contexts, excludeTop, out var count);
+        return !ReferenceEquals(frames, _stack._array) ? frames
+            : count == 0 ? []
+            : frames.AsSpan(0, count).ToArray();
     }
 
     /// <summary>
@@ -467,6 +521,18 @@ internal sealed class JintCallStack
 /// </param>
 [StructLayout(LayoutKind.Auto)]
 internal readonly record struct ActiveFrame(CallStackElement Element, int ResumedFrom);
+
+/// <summary>
+/// The place of a <c>yield*</c> that resumed a generator, for the position of its frame. It is never evaluated.
+/// </summary>
+internal sealed class CallSite : JintExpression
+{
+    internal CallSite(Expression expression) : base(expression)
+    {
+    }
+
+    protected override object EvaluateInternal(EvaluationContext context) => throw new NotSupportedException();
+}
 
 /// <summary>
 /// How many activations of each function are on the call stack of one engine, for

@@ -13,6 +13,9 @@ namespace Jint.Benchmark;
 /// body the throw left, which made d frames cost O(d^2) (issue #4461); an <c>Error</c> carries its own, so
 /// <see cref="DeepStackThrow"/> is the pairing, and <see cref="TryNoThrow"/>, which never throws, the control.</para>
 ///
+/// <para><see cref="ThrowCatchInGenerator"/> is <see cref="ThrowCatchLoop"/> in the body of a generator that has been
+/// resumed: its stack trace has a frame that no call on the stack stands for.</para>
+///
 /// <para><b>Engine isolation.</b> Every row gets its own engine, warmed with its own script and nothing
 /// else (see <see cref="IsolatedScript"/>). It used to be one engine warmed with all six scripts, so a row
 /// was measured on an engine carrying the other five rows' globals (every script declares
@@ -29,6 +32,7 @@ public class ErrorHandlingBenchmark
 {
     private IsolatedScript _tryNoThrow;
     private IsolatedScript _throwCatchLoop;
+    private IsolatedScript _throwCatchInGenerator;
     private IsolatedScript _throwCatchReuseError;
     private IsolatedScript _errorConstructOnly;
     private IsolatedScript _errorStackAccess;
@@ -82,6 +86,24 @@ public class ErrorHandlingBenchmark
     {
         _tryNoThrow = IsolatedScript.Warm(Engine.PrepareScript(TryNoThrowSource), CreateEngine);
         _throwCatchLoop = IsolatedScript.Warm(Engine.PrepareScript(ThrowCatchLoopSource), CreateEngine);
+
+        // one resume for all iterations, so that the row is about the errors
+        _throwCatchInGenerator = IsolatedScript.Warm(Engine.PrepareScript("""
+            function* g() {
+                var s = 0;
+                yield s;
+                for (var i = 0; i < 10000; i++) {
+                    try { throw new Error('x'); } catch (e) { s++; }
+                }
+                yield s;
+            }
+            function f() {
+                var it = g();
+                it.next();
+                return it.next().value;
+            }
+            f();
+            """), CreateEngine);
 
         // unwind cost isolated from Error construction
         _throwCatchReuseError = IsolatedScript.Warm(Engine.PrepareScript("""
@@ -148,6 +170,9 @@ public class ErrorHandlingBenchmark
 
     [Benchmark]
     public JsValue ThrowCatchLoop() => _throwCatchLoop.Run();
+
+    [Benchmark]
+    public JsValue ThrowCatchInGenerator() => _throwCatchInGenerator.Run();
 
     [Benchmark]
     public JsValue ThrowCatchReuseError() => _throwCatchReuseError.Run();

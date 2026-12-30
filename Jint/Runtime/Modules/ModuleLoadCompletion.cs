@@ -338,7 +338,7 @@ public sealed class ModuleLoadCompletion
                 // asynchronously supports them exactly as far as a synchronously loaded one does.
                 if (_modules.ModuleLoader is ModuleLoader moduleLoader)
                 {
-                    module.ModuleSource ??= moduleLoader.GetModuleSourceForAsyncLoad(Engine, Resolved);
+                    module.ModuleSource ??= moduleLoader.GetModuleSourceOrThrow(Engine, Resolved);
                 }
 
                 // Registration is inside the try so a throwing debugger callback cannot leave the waiters

@@ -1,0 +1,7 @@
+page: errors
+kind: change
+title: "A stack trace names a resumed generator or async function"
+v4: "After a `yield` or an `await`, a stack trace shows the function's line under its caller's name."
+v5: "The function has its own line. Callers in `for`-`of` show where the generator is declared."
+todo: "Update code that compares or parses whole stack traces."
+refs: [5296]

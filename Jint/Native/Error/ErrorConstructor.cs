@@ -111,7 +111,7 @@ public sealed partial class ErrorConstructor : Constructor
             return null;
         }
 
-        var frames = engine.CallStack.SnapshotFrames(excludeTop);
+        var frames = engine.CallStack.SnapshotFrames(engine.ExecutionContexts, excludeTop);
         return new ErrorStackCapture(engine, lastSyntaxNode, frames);
     }
 
