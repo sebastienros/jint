@@ -109,6 +109,119 @@ public class ObjectRepresentationTests
     }
 
     [Test]
+    public void AFullFanoutStillReachesTheLayoutsThatExist()
+    {
+        // The guard is there to stop the tree from growing. An object that takes transitions which exist adds
+        // nothing to it, so a program with many layouts keeps the ones it had first.
+        var engine = new Engine();
+
+        JsObject Build(string first, string second) => JsObject.CreateFromEntries(engine,
+        [
+            new KeyValuePair<string, JsValue>(first, JsNumber.Create(1)),
+            new KeyValuePair<string, JsValue>(second, JsNumber.Create(1))
+        ]);
+
+        var original = Build("k0", "shared");
+        for (var i = 1; i < Shape.MaxFanout * 2; i++)
+        {
+            Build("k" + i, "shared");
+        }
+
+        var again = Build("k0", "shared");
+        again.ShapeOfOrNull.Should().NotBeNull().And.BeSameAs(original.ShapeOfOrNull);
+
+        // Below a transition that exists the tree still grows, as far as that shape has room for it.
+        Build("k0", "other").ShapeOfOrNull.Should().NotBeNull();
+        Build("unseen", "shared").ShapeOfOrNull.Should().BeNull();
+    }
+
+    private static Shape ShapeOf(JsValue value) => ((JsObject) value).ShapeOfOrNull;
+
+    [TestCase("names => Object.fromEntries(names.map(n => [n, 1]))", 1000, 25000, TestName = "fromEntries, many names")]
+    [TestCase("names => JSON.parse('{' + names.map(n => '\"' + n + '\":1').join() + '}')", 1000, 25000, TestName = "JSON.parse, many names")]
+    [TestCase("names => Object.fromEntries(names.map(n => [n, 1]))", 100, 3000, TestName = "fromEntries, few names")]
+    [TestCase("names => { var source = {}; for (var n of names) source[n] = 1; return { ...source }; }", 100, 3000, TestName = "spread, few names")]
+    [TestCase("names => { var source = {}; for (var n of names) source[n] = 1; return Object.assign({}, source); }", 100, 3000, TestName = "assign, few names")]
+    public void VaryingNamesDoNotGrowTheTreeWithoutEnd(string build, int pool, int objects)
+    {
+        // Every shape has room for 64 children of its own, so each object that gets past the root would add most
+        // of its shapes to the tree of Object.prototype. JSON.parse has a budget, but a new one for each call.
+        var engine = new Engine();
+        engine.Execute($$"""
+            var build = {{build}};
+            var seed = 1;
+            function names() {
+                var chosen = [];
+                for (var i = 0; i < 20; i++) {
+                    seed = seed * 48271 % 2147483647;
+                    chosen.push('n' + seed % {{pool}});
+                }
+                return chosen;
+            }
+            function known() { return build(['first', 'second', 'third']); }
+            function Point(x) { this.x = x; this.y = x; }
+            """);
+
+        var known = ShapeOf(engine.Evaluate("known()"));
+        known.Should().NotBeNull();
+
+        var seen = new HashSet<Shape>();
+        for (var i = 0; i < objects; i++)
+        {
+            for (var shape = ShapeOf(engine.Evaluate("build(names())")); shape is not null; shape = shape.Parent)
+            {
+                seen.Add(shape);
+            }
+        }
+
+        // The number is the limit itself, and one more for the root.
+        seen.Count.Should().BeGreaterThan(8000).And.BeLessThanOrEqualTo(16384 + 1);
+
+        // A full tree keeps the layouts it has, still takes a literal, whose number the program text bounds, and
+        // takes nothing from the tree of another prototype.
+        ShapeOf(engine.Evaluate("known()")).Should().BeSameAs(known);
+        ShapeOf(engine.Evaluate("({ literal: 1, only: 2 })")).Should().NotBeNull();
+        ShapeOf(engine.Evaluate("var p; for (var i = 0; i < 50; i++) { p = new Point(i); } p")).Should().NotBeNull();
+    }
+
+    [Test]
+    public void ManyWideTablesOfAHostAllGetAShape()
+    {
+        // 400 tables of 40 columns need nearly the whole budget of a host. The tree has to take all of it.
+        var engine = new Engine();
+        for (var table = 0; table < 400; table++)
+        {
+            var row = new KeyValuePair<string, JsValue>[40];
+            row[0] = new KeyValuePair<string, JsValue>("schema" + table / 20, JsNumber.Create(1));
+            for (var column = 1; column < row.Length; column++)
+            {
+                row[column] = new KeyValuePair<string, JsValue>("t" + table + "_" + column, JsNumber.Create(column));
+            }
+
+            ShapeOf(JsObject.CreateFromEntries(engine, row)).Should().NotBeNull("table {0} is within the budget", table);
+        }
+    }
+
+    [Test]
+    public void TheShapesOfLiteralsCountForTheTree()
+    {
+        var engine = new Engine();
+        engine.Execute("function build(name) { return Object.fromEntries([[name, 1]]); }");
+        ShapeOf(engine.Evaluate("build('before')")).Should().NotBeNull();
+
+        var names = new string[16384];
+        for (var i = 0; i < names.Length; i++)
+        {
+            names[i] = "k" + i + ": 0";
+        }
+
+        ShapeOf(engine.Evaluate("({ " + string.Join(", ", names) + " })")).Should().NotBeNull();
+
+        ShapeOf(engine.Evaluate("build('after')")).Should().BeNull();
+        ShapeOf(engine.Evaluate("build('before')")).Should().NotBeNull();
+    }
+
+    [Test]
     public void TheHostLayoutBudgetIsReportedExactlyWhereItRunsOut()
     {
         var engine = new Engine();

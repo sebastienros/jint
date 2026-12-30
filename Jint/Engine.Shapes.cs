@@ -21,10 +21,18 @@ public partial class Engine
     // keeps working but produces ordinary dictionary-mode objects.
     //
     // Note this is the ONLY bound on the layout path: JsObjectLayout caps a single layout at
-    // Shape.MaxShapeProperties, but resolving a layout walks Shape.Add directly (as object literals do)
-    // and therefore does not go through TryShapeAdd's MaxFanout guard.
+    // Shape.MaxShapeProperties, but resolving a layout goes through Shape.AddRange (as object literals do)
+    // and not through the guards of Shape.TryAdd. Shape.MaxTreeSize lists what bounds which add.
     internal const int HostShapeTransitionBudget = 16 * 1024;
     private int _hostShapeTransitions;
+
+    // Bounds how many new shapes object literals with functions may intern over this engine's lifetime: a host that
+    // evaluates one program text after the other must not grow the tree without bound. It is apart from the budget
+    // of the host, and a full tree does not refuse these literals, so that the data of a program does not take their
+    // shapes. The other way round it can: their shapes count for Shape.MaxTreeSize, so literals that spend this whole
+    // budget on one prototype fill its tree, and data that adds one property at a time gets no new shape there.
+    internal const int FunctionLiteralShapeBudget = 16 * 1024;
+    private int _functionLiteralShapes;
 
     internal Shape GetEmptyShape(ObjectInstance prototype) => GetShapeRoot(prototype).Empty;
 
@@ -45,6 +53,24 @@ public partial class Engine
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void ChargeHostShapeTransition() => _hostShapeTransitions++;
+
+    /// <summary>
+    /// The shape for an object literal with functions whose names are <paramref name="keys"/>, or <c>null</c> when it
+    /// does not exist and <see cref="FunctionLiteralShapeBudget"/> is spent. The budget is checked once per layout, so
+    /// the last one may exceed it by less than <see cref="Shape.MaxShapeProperties"/>, the most names the caller gives.
+    /// </summary>
+    internal Shape? TryGetFunctionLiteralShape(ObjectInstance prototype, Key[] keys)
+    {
+        var root = GetEmptyShape(prototype);
+        if (_functionLiteralShapes >= FunctionLiteralShapeBudget)
+        {
+            return root.FindRange(keys);
+        }
+
+        var shape = root.AddRange(keys, out var created);
+        _functionLiteralShapes += created;
+        return shape;
+    }
 
     /// <summary>
     /// Resolves a host-declared <see cref="JsObjectLayout"/> to the interned leaf <see cref="Shape"/> for
@@ -120,14 +146,7 @@ public partial class Engine
 
         private Shape BuildLayoutShape(JsObjectLayout layout)
         {
-            var shape = Empty;
-            var keys = layout.Keys;
-            for (var i = 0; i < keys.Length; i++)
-            {
-                shape = shape.Add(in keys[i]);
-            }
-
-            return shape;
+            return Empty.AddRange(layout.Keys, out _);
         }
     }
 }

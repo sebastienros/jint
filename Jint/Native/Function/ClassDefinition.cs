@@ -1427,34 +1427,18 @@ internal sealed class ClassDefinition
         bool enumerable,
         out JsValue definedKey) where T : IProperty
     {
+        if (method.Kind != PropertyKind.Get && method.Kind != PropertyKind.Set)
+        {
+            var methodClosure = CreateMethod(engine, obj, method, out definedKey);
+            return methodClosure is null ? null : DefineMethodProperty(obj, definedKey, methodClosure, enumerable);
+        }
+
         definedKey = JsValue.Undefined;
 
         var function = method.Value as IFunction;
         if (function is null)
         {
             Throw.SyntaxError(obj.Engine.Realm);
-        }
-
-        if (method.Kind != PropertyKind.Get && method.Kind != PropertyKind.Set && !function.Generator)
-        {
-            // An async method is an %AsyncFunction.prototype% function, every other plain method a %Function.prototype% one
-            // (a generator is handled below, and DefineMethod's default is %Function.prototype%).
-            var methodPrototype = function.Async ? engine.Realm.Intrinsics.AsyncFunction.PrototypeObject : null;
-            var methodDef = method.DefineMethod(obj, methodPrototype, sourceTextNode: method);
-
-            // A computed key that suspended (`{ [f() + await g()]() {} }`) produced no key at all —
-            // DefineMethod turned the placeholder undefined into the property key "undefined", and an
-            // object literal reuses the same target object across the resume, so defining it would leave
-            // a property the replay can never take back. IsSuspended rather than Suspended: the latter
-            // only sees a generator parked at a yield, and this shape suspends on an await too.
-            if (engine.ExecutionContext.IsSuspended)
-            {
-                return null;
-            }
-
-            definedKey = methodDef.Key;
-            methodDef.Closure.SetFunctionName(methodDef.Key);
-            return DefineMethodProperty(obj, methodDef.Key, methodDef.Closure, enumerable);
         }
 
         if (!engine.TryGetFunctionDefinition((Node) function, out var definition))
@@ -1468,9 +1452,9 @@ internal sealed class ClassDefinition
         var computed = method.Computed;
         var value = method.Key.TryGetKey(engine, computed);
 
-        // A computed key that suspended produced no key, as in the branch above: defining the accessor or the
-        // generator would leave an "undefined" property on a target the resume reuses, an object literal's or a
-        // class's. Only a computed key can suspend, which keeps the check off every other definition.
+        // A computed key that suspended produced no key, as in CreateMethod: defining the accessor would leave an
+        // "undefined" property on a target the resume reuses, an object literal's or a class's. Only a computed key can
+        // suspend, which keeps the check off every other definition.
         if (computed && engine.ExecutionContext.IsSuspended)
         {
             return null;
@@ -1481,52 +1465,96 @@ internal sealed class ClassDefinition
         var env = engine.ExecutionContext.LexicalEnvironment;
         var privateEnv = engine.ExecutionContext.PrivateEnvironment;
 
+        var getter = method.Kind == PropertyKind.Get;
+
+        var closure = intrinsics.Function.OrdinaryFunctionCreate(intrinsics.Function.PrototypeObject, definition, definition.ThisMode, env, privateEnv);
+        closure.MakeMethod(obj);
+        closure.SetFunctionName(propKey, getter ? "get" : "set");
+
+        if (method.Key is PrivateIdentifier privateIdentifier)
+        {
+            return new PrivateElement
+            {
+                Key = privateEnv!.Names[privateIdentifier],
+                Kind = PrivateElementKind.Accessor,
+                Get = getter ? closure : null,
+                Set = !getter ? closure : null
+            };
+        }
+
+        var propDesc = new GetSetPropertyDescriptor(
+            getter ? closure : null,
+            !getter ? closure : null,
+            PropertyFlag.Configurable);
+
+        obj.DefinePropertyOrThrow(propKey, propDesc);
+        return null;
+    }
+
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-runtime-semantics-methoddefinitionevaluation for a method that is no accessor,
+    /// up to its last step: the caller stores the function under <paramref name="key"/>. Returns <c>null</c> when a
+    /// computed key suspended.
+    /// </summary>
+    internal static ScriptFunction? CreateMethod<T>(
+        Engine engine,
+        ObjectInstance homeObject,
+        T method,
+        out JsValue key) where T : IProperty
+    {
+        key = JsValue.Undefined;
+
+        var function = method.Value as IFunction;
+        if (function is null)
+        {
+            Throw.SyntaxError(engine.Realm);
+        }
+
+        // DefineMethod's default is %Function.prototype%.
+        var intrinsics = engine.Realm.Intrinsics;
+        ObjectInstance? functionPrototype = null;
+        ObjectInstance? generatorPrototype = null;
         if (function.Generator)
         {
-            Prototype functionPrototype = function.Async
-                ? intrinsics.AsyncGeneratorFunction.PrototypeObject
-                : intrinsics.GeneratorFunction.PrototypeObject;
-
-            var closure = intrinsics.Function.OrdinaryFunctionCreate(functionPrototype!, definition, definition.ThisMode, env, privateEnv);
-            closure.MakeMethod(obj);
-            closure.SetFunctionName(propKey);
-
-            ObjectInstance closurePrototype = function.Async
-                ? intrinsics.AsyncGeneratorFunction.PrototypeObject.PrototypeObject
-                : intrinsics.GeneratorFunction.PrototypeObject.PrototypeObject;
-
-            var prototype = ObjectInstance.OrdinaryObjectCreate(engine, closurePrototype);
-            closure.DefinePropertyOrThrow(CommonProperties.Prototype, new PropertyDescriptor(prototype, PropertyFlag.Writable));
-            return DefineMethodProperty(obj, propKey, closure, enumerable);
-        }
-        else
-        {
-            var getter = method.Kind == PropertyKind.Get;
-
-            var closure = intrinsics.Function.OrdinaryFunctionCreate(intrinsics.Function.PrototypeObject, definition, definition.ThisMode, env, privateEnv);
-            closure.MakeMethod(obj);
-            closure.SetFunctionName(propKey, getter ? "get" : "set");
-
-            if (method.Key is PrivateIdentifier privateIdentifier)
+            if (function.Async)
             {
-                return new PrivateElement
-                {
-                    Key = privateEnv!.Names[privateIdentifier],
-                    Kind = PrivateElementKind.Accessor,
-                    Get = getter ? closure : null,
-                    Set = !getter ? closure : null
-                };
+                functionPrototype = intrinsics.AsyncGeneratorFunction.PrototypeObject;
+                generatorPrototype = intrinsics.AsyncGeneratorFunction.PrototypeObject.PrototypeObject;
             }
-
-            var propDesc = new GetSetPropertyDescriptor(
-                getter ? closure : null,
-                !getter ? closure : null,
-                PropertyFlag.Configurable);
-
-            obj.DefinePropertyOrThrow(propKey, propDesc);
+            else
+            {
+                functionPrototype = intrinsics.GeneratorFunction.PrototypeObject;
+                generatorPrototype = intrinsics.GeneratorFunction.PrototypeObject.PrototypeObject;
+            }
+        }
+        else if (function.Async)
+        {
+            functionPrototype = intrinsics.AsyncFunction.PrototypeObject;
         }
 
-        return null;
+        var methodDef = method.DefineMethod(homeObject, functionPrototype, sourceTextNode: method);
+
+        // A computed key that suspended (`{ [f() + await g()]() {} }`) produced no key at all —
+        // DefineMethod turned the placeholder undefined into the property key "undefined", and an
+        // object literal reuses the same target object across the resume, so defining it would leave
+        // a property the replay can never take back. IsSuspended rather than Suspended: the latter
+        // only sees a generator parked at a yield, and this shape suspends on an await too.
+        if (engine.ExecutionContext.IsSuspended)
+        {
+            return null;
+        }
+
+        key = methodDef.Key;
+        var closure = methodDef.Closure;
+        closure.SetFunctionName(key);
+
+        if (generatorPrototype is not null)
+        {
+            var prototype = ObjectInstance.OrdinaryObjectCreate(engine, generatorPrototype);
+            closure.DefinePropertyOrThrow(CommonProperties.Prototype, new PropertyDescriptor(prototype, PropertyFlag.Writable));
+        }
+
+        return closure;
     }
 
     /// <summary>
