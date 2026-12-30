@@ -4,6 +4,7 @@ using Jint.Native.Object;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
 using Jint.Runtime.Environments;
+using Jint.Runtime.Interop;
 using Jint.Runtime.Interpreter;
 using Environment = Jint.Runtime.Environments.Environment;
 
@@ -72,7 +73,7 @@ public abstract partial class Function : ObjectInstance, ICallable
     /// change under a function that has already been built.
     /// </summary>
     private protected static bool ClrExceptionsBubble(Engine engine)
-        => engine.Options.Interop.ExceptionHandler == Options.InteropOptions._defaultExceptionHandler;
+        => !HostException.HasHandler(engine);
 
     internal Function(
         Engine engine,

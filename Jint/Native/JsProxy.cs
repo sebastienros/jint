@@ -107,7 +107,7 @@ internal class JsProxy : ObjectInstance
         _clrHandler = clrHandler;
         HasCall = target.HasCall;
         _isConstructor = target.IsConstructor;
-        _bubbleExceptions = engine.Options.Interop.ExceptionHandler == Options.InteropOptions._defaultExceptionHandler;
+        _bubbleExceptions = !HostException.HasHandler(engine);
     }
 
     /// <summary>

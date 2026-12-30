@@ -196,7 +196,7 @@ internal abstract partial class IteratorInstance : ObjectInstance
     {
         if (InheritsNoReturnMethod())
         {
-            CloseNativeState(completion);
+            CloseNativeState(completion, interruption);
             return;
         }
 
@@ -217,11 +217,12 @@ internal abstract partial class IteratorInstance : ObjectInstance
     /// iterator disposes its host enumerator here, and every other built-in iterator holds nothing. IteratorClose
     /// reaches it whether or not it found a <c>return</c> to call. Without one there is nothing else to do (step 4.b);
     /// with one it runs after the <c>return</c>, however that ended, since the consumer is done with the iterator either
-    /// way and a script's <c>return</c> has no means of releasing the host's enumerator itself. A host exception it
-    /// raises is swallowed only when <paramref name="completion"/>, the completion leaving the close, is a throw, which
-    /// then wins (IteratorClose step 5).
+    /// way and a script's <c>return</c> has no means of releasing the host's enumerator itself. When
+    /// <paramref name="completion"/>, the completion leaving the close, is a throw, it wins over a host exception that
+    /// the release raises (IteratorClose step 5), and over a limit only if it is the <paramref name="interruption"/> of
+    /// another one (<see cref="IsKeptFrom"/>).
     /// </summary>
-    private protected virtual void CloseNativeState(CompletionType completion)
+    private protected virtual void CloseNativeState(CompletionType completion, Exception? interruption)
     {
     }
 
@@ -249,6 +250,7 @@ internal abstract partial class IteratorInstance : ObjectInstance
         // The completion leaving the close, as the native release is told it: a throw until the steps below are known
         // to have completed.
         var leaving = CompletionType.Throw;
+        Exception? raised = null;
         try
         {
             // Step 3: Let innerResult be Completion(GetMethod(iterator, "return")).
@@ -260,6 +262,7 @@ internal abstract partial class IteratorInstance : ObjectInstance
             catch (Exception e) when (CloseDiscards(completion, interruption, e))
             {
                 // Step 5: If completion is a throw completion, return ? completion.
+                raised = null;
                 return;
             }
 
@@ -274,6 +277,7 @@ internal abstract partial class IteratorInstance : ObjectInstance
                 catch (Exception e) when (CloseDiscards(completion, interruption, e))
                 {
                     // Step 5: If completion is a throw completion, return ? completion.
+                    raised = null;
                     return;
                 }
 
@@ -284,13 +288,18 @@ internal abstract partial class IteratorInstance : ObjectInstance
             }
 
             leaving = completion;
+            raised = null;
+        }
+        catch (Exception e) when (Interruption.Note(e, out raised))
+        {
+            throw;
         }
         finally
         {
             // A built-in iterator - the record itself, or the one an ObjectIterator wraps because its `next` was replaced
             // or GetIteratorDirect took it for an iterator helper - releases its native state, such as a host enumerator
             // to dispose, after the `return` or in its place (sebastienros/jint#4406).
-            CloseNatively(iterator, leaving);
+            CloseNatively(iterator, leaving, raised ?? interruption);
         }
     }
 
@@ -311,7 +320,15 @@ internal abstract partial class IteratorInstance : ObjectInstance
         => completion == CompletionType.Throw
            && (interruption is null
                ? ThrowCompletion.Is(raised)
-               : Throw.MustPropagateHostException(interruption) || !Throw.MustPropagateHostException(raised));
+               : IsKeptFrom(interruption, raised));
+
+    /// <summary>
+    /// Whether what leaves a close stays when a clean-up raises <paramref name="raised"/>. A limit takes the place of
+    /// everything but another limit, which only an <paramref name="interruption"/> can be.
+    /// </summary>
+    private protected static bool IsKeptFrom(Exception? interruption, Exception raised)
+        => !Throw.MustPropagateHostException(raised)
+           || (interruption is not null && Throw.MustPropagateHostException(interruption));
 
     /// <summary>
     /// https://tc39.es/ecma262/#sec-iteratorcloseall over what is still <paramref name="open"/>, which is in reverse
@@ -356,6 +373,8 @@ internal abstract partial class IteratorInstance : ObjectInstance
                     completion = CompletionType.Throw;
                 }
             }
+
+            raised = null;
         }
         catch (Exception e) when (Interruption.Note(e, out raised))
         {
@@ -385,21 +404,24 @@ internal abstract partial class IteratorInstance : ObjectInstance
     /// replaced (<see cref="ToIteratorRecord"/>) or by GetIteratorDirect for an iterator helper, and the sync record
     /// behind a CreateAsyncFromSyncIterator wrapper, whichever of the two that is. It never reads <c>return</c> again.
     /// </summary>
-    internal void CloseWithoutReturn(CompletionType completion) => CloseNatively(Instance, completion);
+    internal void CloseWithoutReturn(CompletionType completion, Exception? interruption = null)
+        => CloseNatively(Instance, completion, interruption);
 
     /// <summary>
     /// The native release an asynchronous close owes once the <c>return</c> it called has settled
     /// (https://tc39.es/ecma262/#sec-asynciteratorclose step 4.d): after the Await rather than at the call, so that a
     /// <c>return</c> still using the iterator until its promise settles finds it whole. A consumer that awaits nothing
     /// releases it as soon as the call returns. <paramref name="leaving"/> is the completion the close ends with: a
-    /// throw whenever steps 5-7 leave by one. A <c>for await</c> over a sync iterable holds the
+    /// throw whenever steps 5-7 leave by one, and <paramref name="interruption"/> what leaves if that is no completion. A
+    /// <c>for await</c> over a sync iterable holds the
     /// CreateAsyncFromSyncIterator wrapper, and the release reaches the sync iterator behind it. <c>yield*</c> releases
     /// its delegate this way when a return() or a throw() it forwards ends the delegation (sebastienros/jint#4429,
     /// sebastienros/jint#4440).
     /// </summary>
-    internal void CloseNativeStateAfterReturn(CompletionType leaving) => CloseNatively(Instance, leaving);
+    internal void CloseNativeStateAfterReturn(CompletionType leaving, Exception? interruption = null)
+        => CloseNatively(Instance, leaving, interruption);
 
-    private static void CloseNatively(ObjectInstance iterator, CompletionType completion)
+    private static void CloseNatively(ObjectInstance iterator, CompletionType completion, Exception? interruption)
     {
         // A CreateAsyncFromSyncIterator wrapper holds no native state of its own; its sync iterator may.
         if (iterator is AsyncFromSyncIterator wrapper)
@@ -409,7 +431,7 @@ internal abstract partial class IteratorInstance : ObjectInstance
 
         if (iterator is IteratorInstance native and not ObjectIterator)
         {
-            native.CloseNativeState(completion);
+            native.CloseNativeState(completion, interruption);
         }
     }
 
@@ -429,7 +451,8 @@ internal abstract partial class IteratorInstance : ObjectInstance
     /// An abrupt completion of either step propagates. Step 5 — the one that would swallow it —
     /// applies only when the caller's own completion is a throw completion, and a caller holding one
     /// catches it there and skips the Await (<see cref="CloseDiscards"/>). <paramref name="completion"/> is that
-    /// completion, which the native release has to know: under a throw it drops what a host's <c>Dispose</c> throws.
+    /// completion, which the native release has to know: under a throw it drops what a host's <c>Dispose</c> throws. An
+    /// interruption closes with <see cref="Close"/> instead: it goes on, so nothing waits for what <c>return</c> answers.
     /// </para>
     /// <para>
     /// This record is a built-in iterator stepped natively, the loop's record when a script's <c>@@asyncIterator</c>
@@ -444,7 +467,7 @@ internal abstract partial class IteratorInstance : ObjectInstance
     {
         if (InheritsNoReturnMethod())
         {
-            CloseNativeState(completion);
+            CloseNativeState(completion, interruption: null);
             innerResult = Undefined;
             return false;
         }
@@ -457,10 +480,14 @@ internal abstract partial class IteratorInstance : ObjectInstance
     /// <paramref name="iterator"/>; see <see cref="TryStartAsyncClose(CompletionType, out JsValue)"/>.
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static bool TryStartAsyncClose(ObjectInstance iterator, CompletionType completion, out JsValue innerResult)
+    private static bool TryStartAsyncClose(
+        ObjectInstance iterator,
+        CompletionType completion,
+        out JsValue innerResult)
     {
         ICallable? callable;
         var started = false;
+        Exception? raised = null;
         try
         {
             // Step 3: Let innerResult be Completion(GetMethod(iterator, "return")).
@@ -475,6 +502,10 @@ internal abstract partial class IteratorInstance : ObjectInstance
             innerResult = callable is null ? Undefined : callable.Call(iterator, Arguments.Empty);
             started = true;
         }
+        catch (Exception e) when (Interruption.Note(e, out raised))
+        {
+            throw;
+        }
         finally
         {
             if (!started)
@@ -482,7 +513,7 @@ internal abstract partial class IteratorInstance : ObjectInstance
                 // Reading or calling `return` threw, so the close has nothing to await and that throw is what leaves it:
                 // the native state is released at once, told a throw completion, so that a host's Dispose cannot
                 // replace it.
-                CloseNatively(iterator, CompletionType.Throw);
+                CloseNatively(iterator, CompletionType.Throw, raised);
             }
         }
 
@@ -490,7 +521,7 @@ internal abstract partial class IteratorInstance : ObjectInstance
         {
             // Step 4.b: If return is undefined, return ? completion. A built-in iterator still releases its native
             // state, as a sync close does at the same step.
-            CloseNatively(iterator, completion);
+            CloseNatively(iterator, completion, interruption: null);
             return false;
         }
 
@@ -624,7 +655,8 @@ internal abstract partial class IteratorInstance : ObjectInstance
         /// https://tc39.es/ecma262/#sec-asynciteratorclose steps 3 and 4.a-4.c, always reading <c>return</c> off the
         /// object this record holds.
         /// </summary>
-        internal override bool TryStartAsyncClose(CompletionType completion, out JsValue innerResult) => TryStartAsyncClose(_target, completion, out innerResult);
+        internal override bool TryStartAsyncClose(CompletionType completion, out JsValue innerResult)
+            => TryStartAsyncClose(_target, completion, out innerResult);
     }
 
     /// <summary>

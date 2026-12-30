@@ -28,7 +28,7 @@ internal static class ReflectionExtensions
             var propertyInfo = (PropertyInfo) memberInfo;
             if (value != null && propertyInfo.PropertyType.IsInstanceOfType(value))
             {
-                HostException.Invoke(engine, propertyInfo.SetMethod!, forObject, [value]);
+                HostException.SetValue(engine, propertyInfo, forObject, value);
             }
         }
     }

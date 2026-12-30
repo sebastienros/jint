@@ -299,7 +299,7 @@ internal sealed class IndexerAccessor : ReflectionAccessor
             return null;
         }
 
-        if (!KeyIsPresent(engine, target))
+        if (!KeyIsPresent(target))
         {
             return JsValue.Undefined;
         }
@@ -348,13 +348,14 @@ internal sealed class IndexerAccessor : ReflectionAccessor
             return;
         }
 
+        Exception? thrown = null;
         try
         {
             setter(target, _key, value);
         }
-        catch (Exception exception) when (HostException.NeedsWrapper(engine, exception))
+        catch (Exception exception) when (HostException.NeedsWrapper(engine, exception) && ExceptionFilter.Keep(exception, ref thrown))
         {
-            throw new TargetInvocationException(exception);
+            throw new TargetInvocationException(thrown);
         }
     }
 
@@ -374,7 +375,7 @@ internal sealed class IndexerAccessor : ReflectionAccessor
 
     public override PropertyDescriptor CreatePropertyDescriptor(Engine engine, object target, string memberName, bool enumerable = true)
     {
-        if (!KeyIsPresent(engine, target))
+        if (!KeyIsPresent(target))
         {
             return PropertyDescriptor.Undefined;
         }
@@ -392,7 +393,7 @@ internal sealed class IndexerAccessor : ReflectionAccessor
     /// no test of its own for it: every read, <c>in</c> and <c>hasOwnProperty</c> that reaches a dictionary's
     /// indexer runs through it (#4518).
     /// </remarks>
-    private bool KeyIsPresent(Engine engine, object target)
+    private bool KeyIsPresent(object target)
     {
         if (_containsKey is null)
         {
@@ -408,35 +409,37 @@ internal sealed class IndexerAccessor : ReflectionAccessor
         var compiled = _compiledContainsKey;
         if (compiled is null)
         {
-            return HostException.Invoke(engine, _containsKey, target, _keyParameters) as bool? == true;
+            return HostException.InvokeEntryMember(_containsKey, target, _keyParameters) as bool? == true;
         }
 
-        return InvokeCompiled(engine, compiled, target, _key);
+        return InvokeCompiled(compiled, target, _key);
     }
 
     private static object? InvokeCompiled(Engine engine, CompiledKeyedAccessor.KeyedIndexerGetter getter, object target, object key)
     {
+        Exception? thrown = null;
         try
         {
             return getter(target, key);
         }
-        catch (Exception exception) when (HostException.NeedsWrapper(engine, exception))
+        catch (Exception exception) when (HostException.NeedsWrapper(engine, exception) && ExceptionFilter.Keep(exception, ref thrown))
         {
             // reflection wraps whatever the indexer throws, the compiled delegate rethrows it as-is:
             // normalize so the callers' TargetInvocationException handling stays identical
-            throw new TargetInvocationException(exception);
+            throw new TargetInvocationException(thrown);
         }
     }
 
-    private static bool InvokeCompiled(Engine engine, CompiledKeyedAccessor.KeyedPredicate predicate, object target, object key)
+    private static bool InvokeCompiled(CompiledKeyedAccessor.KeyedPredicate predicate, object target, object key)
     {
+        Exception? thrown = null;
         try
         {
             return predicate(target, key);
         }
-        catch (Exception exception) when (HostException.NeedsWrapper(engine, exception))
+        catch (Exception exception) when (HostException.NeedsWrapper(exception) && ExceptionFilter.Keep(exception, ref thrown))
         {
-            throw new TargetInvocationException(exception);
+            throw new TargetInvocationException(thrown);
         }
     }
 }

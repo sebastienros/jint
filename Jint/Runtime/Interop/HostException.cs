@@ -30,9 +30,20 @@ internal static class HostException
         }
 
         return !Throw.MustPropagateHostException(exception)
-               && engine.Options.Interop.ExceptionHandler != Options.InteropOptions._defaultExceptionHandler
+               && HasHandler(engine)
                && !ReferenceEquals(engine._exceptionLeftToHost, exception);
     }
+
+    /// <summary>
+    /// <see cref="MayReachScript"/> for a boundary where only a handler of the host changes anything: without one every
+    /// exception passes it untouched, and an error of the script (<see cref="ThrowCompletion"/>) always does.
+    /// </summary>
+    internal static bool AsksHandler(Engine engine, Exception exception)
+        => HasHandler(engine) && !ThrowCompletion.Is(exception) && MayReachScript(engine, exception);
+
+    /// <summary>Whether the host has set an <see cref="Options.InteropOptions.ExceptionHandler"/>.</summary>
+    internal static bool HasHandler(Engine engine)
+        => engine.Options.Interop.ExceptionHandler != Options.InteropOptions._defaultExceptionHandler;
 
     /// <summary>
     /// Ends a call whose exception <see cref="MayReachScript"/> let in: with an error of the script, or with the exception.
@@ -110,6 +121,26 @@ internal static class HostException
         => InvokeCore(engine: null, method, target, arguments);
 
     /// <summary>
+    /// <see cref="PropertyInfo.GetValue(object, object[])"/> with the filter of <see cref="Invoke"/>, or without an engine with
+    /// the one of <see cref="InvokeEntryMember"/>. Reflection says itself that a property has no getter.
+    /// </summary>
+    internal static object? GetValue(Engine? engine, PropertyInfo property, object target, params object?[] index)
+        => property.GetMethod is { } getter ? InvokeCore(engine, getter, target, index) : property.GetValue(target, index);
+
+    /// <summary><see cref="GetValue"/> for <see cref="PropertyInfo.SetValue(object, object)"/>.</summary>
+    internal static void SetValue(Engine? engine, PropertyInfo property, object target, object? value)
+    {
+        if (property.SetMethod is { } setter)
+        {
+            InvokeCore(engine, setter, target, [value]);
+        }
+        else
+        {
+            property.SetValue(target, value);
+        }
+    }
+
+    /// <summary>
     /// Whether an <see cref="ArgumentException"/> out of <see cref="Invoke"/> says that the arguments do not fit. Otherwise the
     /// handler has left it to the host already, further in.
     /// </summary>
@@ -119,15 +150,16 @@ internal static class HostException
     private static object? InvokeCore(Engine? engine, MethodBase method, object? target, object?[] arguments)
     {
 #if NET8_0_OR_GREATER
+        Exception? thrown = null;
         try
         {
             return method is ConstructorInfo constructor
                 ? constructor.Invoke(BindingFlags.DoNotWrapExceptions, binder: null, arguments, culture: null)
                 : method.Invoke(target, BindingFlags.DoNotWrapExceptions, binder: null, arguments, culture: null);
         }
-        catch (Exception e) when (NeedsWrapper(engine, e, method, arguments))
+        catch (Exception e) when (IsWrappedByReflection(engine, e) && Accepts(method, target, arguments) && ExceptionFilter.Keep(e, ref thrown))
         {
-            throw new TargetInvocationException(e);
+            throw new TargetInvocationException(thrown);
         }
 #else
         return method is ConstructorInfo constructor ? constructor.Invoke(arguments) : method.Invoke(target, arguments);
@@ -158,24 +190,47 @@ internal static class HostException
     }
 
 #if NET8_0_OR_GREATER
-    private static bool NeedsWrapper(Engine? engine, Exception exception, MethodBase method, object?[] arguments)
+    /// <summary>The filter of <see cref="InvokeCore"/> for an exception of the member.</summary>
+    /// <remarks>
+    /// Reflection wraps also a <see cref="TargetInvocationException"/> that the member throws, and the caller of
+    /// <see cref="Invoke"/> takes one wrapper off. Nobody takes it off for <see cref="InvokeEntryMember"/>, so there it stays
+    /// the only one: another at each level of a recursion would keep every level on the stack.
+    /// </remarks>
+    private static bool IsWrappedByReflection(Engine? engine, Exception exception)
     {
-        if (exception is ArgumentException refusal)
+        if (engine is null)
         {
-            return (engine is null || IsRefusal(engine, refusal)) && Accepts(method, arguments);
+            return NeedsWrapper(exception);
         }
 
-        return engine is null ? NeedsWrapper(exception) : NeedsWrapper(engine, exception);
+        return exception is TargetInvocationException
+               || NeedsWrapper(engine, exception)
+               || (exception is ArgumentException refusal && IsRefusal(engine, refusal));
     }
 
-    /// <summary>Whether reflection passes these arguments to the method, and so did not refuse them itself.</summary>
+    /// <summary>Whether reflection calls the method with these arguments, and so did not refuse the call itself.</summary>
     /// <remarks>
     /// It says no for a pointer, which reflection takes from an <see cref="IntPtr"/> or a <see cref="Pointer"/>. Only a
     /// converter of the host could make one, and then its <see cref="ArgumentException"/> counts as a refusal.
     /// </remarks>
-    private static bool Accepts(MethodBase method, object?[] arguments)
+    private static bool Accepts(MethodBase method, object? target, object?[] arguments)
     {
+        var type = method.DeclaringType!;
+        if (method.ContainsGenericParameters
+            || (method is MethodInfo called
+                ? called.ReturnType.IsByRefLike || !(called.IsStatic || type.IsInstanceOfType(target))
+                : type.IsAbstract || type.IsByRefLike))
+        {
+            return false;
+        }
+
         var parameters = method.GetParameters();
+        if (parameters.Length != arguments.Length)
+        {
+            // an indexer that is read as a property
+            return false;
+        }
+
         for (var i = 0; i < parameters.Length; i++)
         {
             if (!Accepts(parameters[i], arguments[i]))

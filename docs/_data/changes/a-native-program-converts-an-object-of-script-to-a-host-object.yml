@@ -1,0 +1,4 @@
+page: clr
+kind: fix
+title: "A native program converts an object of script to a host object"
+refs: [5274]

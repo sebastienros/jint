@@ -8,6 +8,7 @@ using Jint.Native;
 using Jint.Native.Array;
 using Jint.Native.Iterator;
 using Jint.Native.Object;
+using Jint.Native.Promise;
 using Jint.Native.Symbol;
 using Jint.Runtime.Descriptors;
 using Jint.Runtime.Descriptors.Specialized;
@@ -2086,7 +2087,7 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
             // ImmutableSortedDictionary return through it is an iterator, not a collection. The collection test comes
             // first because IEnumerable<out T> is variant, so a cast to it costs a CastCache probe where the exact
             // ICollection<T> test is an interface-map scan, and a Dictionary's keys are a collection.
-            var keysValue = HostException.InvokeEntryMember(_typeDescriptor.KeysAccessor!.GetMethod!, Target)!;
+            var keysValue = HostException.GetValue(engine: null, _typeDescriptor.KeysAccessor!, Target)!;
             IEnumerable<string> keys = keysValue as ICollection<string> ?? (IEnumerable<string>) keysValue;
             _engine.CheckAmortizedConstraintsAtHostBoundary();
             // each step pulls from the user dictionary's key enumerator
@@ -2114,7 +2115,7 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
         {
             // a non-string-keyed dictionary implementing only the generic contracts lists its keys as the branch
             // above does, not its CLR members: every other lane answers the keys (#4527)
-            var keys = (IEnumerable) HostException.InvokeEntryMember(keysAccessor.GetMethod!, Target)!;
+            var keys = (IEnumerable) HostException.GetValue(engine: null, keysAccessor, Target)!;
             _engine.CheckAmortizedConstraintsAtHostBoundary();
             foreach (var key in keys)
             {
@@ -2801,13 +2802,7 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
     private static readonly JsCallDelegate _iteratorFunction = Iterator;
 
     private static JsValue Iterator(JsValue thisObject, JsCallArguments arguments)
-    {
-        var wrapper = UnwrapReceiver(thisObject, "[Symbol.iterator]");
-
-        return wrapper._typeDescriptor.IsDictionary
-            ? new DictionaryIterator(wrapper._engine, wrapper)
-            : new EnumerableIterator(wrapper._engine, (IEnumerable) wrapper.Target);
-    }
+        => new HostIterator(UnwrapReceiver(thisObject, "[Symbol.iterator]"));
 
     private GetSetPropertyDescriptor MaterializeLengthProperty()
     {
@@ -2853,7 +2848,7 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
             Throw.TypeError(_engine.Realm, "Cannot read the length of a host object that does not implement the type it is exposed as");
         }
 
-        return HostException.InvokeEntryMember(property.GetMethod!, Target);
+        return HostException.GetValue(engine: null, property, Target);
     }
 
     /// <summary>
@@ -2917,119 +2912,85 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
 
     public override int GetHashCode() => Target.GetHashCode();
 
-    private sealed class DictionaryIterator : IteratorInstance
+    /// <summary>
+    /// The iterator over a wrapped collection. Over a dictionary it steps the keys, and reads the value of each.
+    /// </summary>
+    private sealed class HostIterator : IteratorInstance
     {
-        private readonly ObjectWrapper _target;
-        private readonly IEnumerator<JsValue> _enumerator;
-        private bool _released;
+        // The dictionary whose keys the enumerator lists, or null when the enumerator is the host's own.
+        private readonly ObjectWrapper? _dictionary;
 
-        public DictionaryIterator(Engine engine, ObjectWrapper target) : base(engine)
-        {
-            _target = target;
-            _enumerator = target.EnumerateOwnPropertyKeys(Types.String).GetEnumerator();
-        }
-
-        /// <summary>
-        /// The native close IteratorClose reaches when a loop over the dictionary is left early, after a <c>return</c>
-        /// or in place of one (https://tc39.es/ecma262/#sec-iteratorclose): the key sequence is suspended inside its
-        /// <c>foreach</c> over the host's keys, and disposing it is what disposes the host's key enumerator
-        /// (sebastienros/jint#4410, sebastienros/jint#4406). One that runs to the end needs nothing more, since the
-        /// sequence's own <c>foreach</c> has disposed it by then. Once only: a close through a CreateAsyncFromSyncIterator
-        /// wrapper can reach it from the wrapper's <c>return</c> and from the loop's close both.
-        /// </summary>
-        private protected override void CloseNativeState(CompletionType completion)
-        {
-            if (_released)
-            {
-                return;
-            }
-
-            _released = true;
-            try
-            {
-                _enumerator.Dispose();
-            }
-            catch (Exception e) when (completion == CompletionType.Throw && !Throw.MustPropagateHostException(e))
-            {
-                // IteratorClose step 5: the throw that is closing the iterator wins over the host's.
-            }
-        }
-
-        public override bool TryIteratorStep(out ObjectInstance nextItem)
-        {
-            var completed = false;
-            try
-            {
-                var hasNext = _enumerator.MoveNext();
-                _engine.CheckAmortizedConstraintsAtHostBoundary();
-                if (hasNext)
-                {
-                    var key = _enumerator.Current;
-                    nextItem = IteratorResult.CreateKeyValueIteratorPosition(_engine, key, _target.Get(key));
-                    completed = true;
-                    return true;
-                }
-
-                completed = true;
-            }
-            finally
-            {
-                // A step that throws completes IteratorStepValue abruptly, which marks the record done, so no
-                // IteratorClose follows: dispose the key sequence here, as a foreach would (sebastienros/jint#4410).
-                // A failed key read has disposed it already; a failed value read leaves it suspended in its foreach.
-                // The native close, never IteratorClose: no `return` is read or called for a step that failed.
-                if (!completed)
-                {
-                    CloseNativeState(CompletionType.Throw);
-                }
-            }
-
-            nextItem = IteratorResult.CreateKeyValueIteratorPosition(_engine);
-            return false;
-        }
-    }
-
-    private sealed class EnumerableIterator : IteratorInstance
-    {
-        // The host's enumerator until it is released, then ReleasedEnumerator.Instance, which answers done; a step
-        // after the release therefore costs what any step costs and touches nothing the host has disposed.
+        // The enumerator until it is released, then ReleasedEnumerator.Instance, which answers done; a step after the
+        // release therefore costs what any step costs and touches nothing the host has disposed.
         private IEnumerator _enumerator;
 
-        public EnumerableIterator(Engine engine, IEnumerable target) : base(engine)
+        public HostIterator(ObjectWrapper target) : base(target._engine)
         {
-            _enumerator = target.GetEnumerator();
+            if (target._typeDescriptor.IsDictionary)
+            {
+                _dictionary = target;
+                _enumerator = target.EnumerateOwnPropertyKeys(Types.String).GetEnumerator();
+            }
+            else
+            {
+                _enumerator = ((IEnumerable) target.Target).GetEnumerator();
+            }
         }
 
         // The native close IteratorClose reaches when the iterator is left early, after a `return` or in place of one
         // (sebastienros/jint#4406). Release disposes once, however often this is reached.
-        private protected override void CloseNativeState(CompletionType completion)
+        private protected override void CloseNativeState(CompletionType completion, Exception? interruption)
         {
+            Exception? thrown = null;
             try
             {
                 Release();
             }
-            catch (Exception e) when (completion == CompletionType.Throw && !Throw.MustPropagateHostException(e))
+            catch (Exception e) when (completion == CompletionType.Throw && IsKeptFrom(interruption, e))
             {
                 // IteratorClose step 5 (https://tc39.es/ecma262/#sec-iteratorclose): the throw that is closing the
                 // iterator wins over one from the host's Dispose.
+            }
+            catch (Exception e) when (HostException.AsksHandler(_engine, e) && ExceptionFilter.Keep(e, ref thrown))
+            {
+                HostException.EndCall(_engine, thrown);
             }
         }
 
         public override bool TryIteratorStep(out ObjectInstance nextItem)
         {
             var completed = false;
+            Exception? interruption = null;
+            Exception? thrown = null;
             try
             {
                 var hasNext = _enumerator.MoveNext();
                 _engine.CheckAmortizedConstraintsAtHostBoundary();
                 if (hasNext)
                 {
-                    nextItem = IteratorResult.CreateValueIteratorPosition(_engine, FromObject(_engine, _enumerator.Current));
+                    nextItem = _dictionary is null
+                        ? IteratorResult.CreateValueIteratorPosition(_engine, FromObject(_engine, _enumerator.Current))
+                        : CreateEntry(_dictionary, (JsValue) _enumerator.Current!);
                     completed = true;
                     return true;
                 }
 
                 completed = true;
+
+                // Done. IteratorClose runs only for an abrupt completion (https://tc39.es/ecma262/#sec-iteratorclose), so
+                // nothing else releases the host's enumerator, which a C# foreach disposes at this point too
+                // (sebastienros/jint#4410).
+                Release();
+            }
+            catch (Exception e) when (HostException.AsksHandler(_engine, e) && ExceptionFilter.Keep(e, ref thrown))
+            {
+                // The host's enumerator goes first, as in a method of the host that has a foreach.
+                CloseNativeState(CompletionType.Throw, interruption: null);
+                HostException.EndCall(_engine, thrown);
+            }
+            catch (Exception e) when (Interruption.Note(e, out interruption))
+            {
+                throw;
             }
             finally
             {
@@ -3039,20 +3000,20 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
                 // close, never IteratorClose: no `return` is read or called for a step that failed.
                 if (!completed)
                 {
-                    CloseNativeState(CompletionType.Throw);
+                    CloseNativeState(CompletionType.Throw, interruption);
                 }
             }
 
-            // Done. IteratorClose runs only for an abrupt completion (https://tc39.es/ecma262/#sec-iteratorclose), so
-            // nothing else releases the host's enumerator, which a C# foreach disposes at this point too
-            // (sebastienros/jint#4410).
-            Release();
             nextItem = IteratorResult.CreateKeyValueIteratorPosition(_engine);
             return false;
         }
 
-        // Disposes the host's enumerator once, whichever of the end, a close or a failed step comes first. Out of line,
-        // so the step that every iteration takes keeps the size it had.
+        private static IteratorResult CreateEntry(ObjectWrapper dictionary, JsValue key)
+            => IteratorResult.CreateKeyValueIteratorPosition(dictionary._engine, key, dictionary.Get(key));
+
+        // Disposes the enumerator once, whichever of the end, a close or a failed step comes first. Disposing the keys of a
+        // dictionary disposes the host's enumerator, inside whose foreach they are suspended. Out of line, so the step that
+        // every iteration takes keeps the size it had.
         [MethodImpl(MethodImplOptions.NoInlining)]
         private void Release()
         {

@@ -1,5 +1,6 @@
 #nullable enable
 
+using System.Collections;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using Jint.Native;
@@ -564,6 +565,79 @@ public class HostClrExceptionTests
         public void FailWide<T>(T _, long __) => throw failure;
         public void FailEnum<T>(T _, DayOfWeek __) => throw failure;
         public long Wide { set => throw failure; }
+    }
+
+    /// <summary>
+    /// Reflection wraps what a member throws, and the handler decides about what is inside. The wrapper that the member throws
+    /// itself is its exception.
+    /// </summary>
+    [TestCase("hidden.Value;")]
+    [TestCase("hidden.Value = 1;")]
+    [TestCase("hidden.FailGeneric(1);")]
+    [TestCase("fail(null);")]
+    [TestCase("JSON.stringify(hidden);")]
+    public void TheHandlerDecidesAboutATargetInvocationExceptionThatAMemberThrows(string script)
+    {
+        var failure = new TargetInvocationException(new FormatException("host blew up"));
+        var asked = new List<Exception>();
+        var engine = new Engine(options =>
+        {
+            options.Interop.AllowWrite = true;
+            options.Interop.ExceptionHandler = e =>
+            {
+                asked.Add(e);
+                return e is FormatException;
+            };
+        });
+        engine.SetValue("hidden", new Hidden(failure));
+        engine.SetValue("fail", new Action<Hidden?>(_ => throw failure));
+
+        Caught.Exception(() => engine.Execute($"try {{ {script} }} catch {{ }}")).Should().BeSameAs(failure);
+        asked.Should().Equal(failure);
+    }
+
+    /// <summary>The engine cannot compile a call to a type that only this class sees, so it uses reflection.</summary>
+    private sealed class Hidden(Exception failure)
+    {
+        public int Value { get => throw failure; set => throw failure; }
+        public void FailGeneric<T>(T _) => throw failure;
+        public object toJSON() => throw failure;
+    }
+
+    /// <summary>
+    /// What a dictionary throws reaches the host in the wrapper of reflection, also when it is asked whether it has the key.
+    /// </summary>
+    [TestCase("entries.x;")]
+    [TestCase("delete entries.x;")]
+    [TestCase("entries.hasOwnProperty('x');")]
+    [TestCase("'x' in entries;")]
+    public void AnExceptionOfADictionaryKeepsItsWrapper(string script)
+    {
+        foreach (var entries in new object[] { new Entries<string>(), new Entries<Hidden>() })
+        {
+            var engine = new Engine();
+            engine.SetValue("entries", entries);
+
+            Caught.Exception(() => engine.Execute(script)).Should().BeOfType<TargetInvocationException>()
+                .Which.InnerException.Should().BeOfType<FormatException>();
+        }
+    }
+
+    public sealed class Entries<T> : IReadOnlyDictionary<string, T>
+    {
+        public T this[string key] => throw new KeyNotFoundException();
+        public IEnumerable<string> Keys => ["x"];
+        public IEnumerable<T> Values => [];
+        public int Count => 1;
+        public bool ContainsKey(string key) => throw new FormatException("host blew up");
+        public IEnumerator<KeyValuePair<string, T>> GetEnumerator() => throw new NotSupportedException();
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
+        public bool TryGetValue(string key, out T value)
+        {
+            value = default!;
+            return false;
+        }
     }
 
     /// <summary>

@@ -3,6 +3,7 @@ using Jint.Native;
 using Jint.Native.Array;
 using Jint.Native.Iterator;
 using Jint.Native.Object;
+using Jint.Native.Promise;
 using Jint.Runtime.Interpreter.Statements;
 using Environment = Jint.Runtime.Environments.Environment;
 
@@ -153,9 +154,10 @@ internal sealed partial class DestructuringPatternAssignmentExpression
 
         // "If iteratorRecord.[[Done]] is false, return ? IteratorClose(iteratorRecord, result)": a normal completion
         // and an abrupt one both close the iterator, a suspension does not, since the pattern is not over.
-        var completionType = CompletionType.Normal;
+        var completionType = CompletionType.Throw;
         Exception? interruption = null;
         var close = true;
+        GeneratorReturnException? returned = null;
         try
         {
             ref readonly var elements = ref pattern.Elements;
@@ -275,13 +277,18 @@ internal sealed partial class DestructuringPatternAssignmentExpression
                 pendingTarget = null;
             }
 
-            // The filter may have seen an exception that never left the pattern: a host's own finally can put an error
-            // in its place that a function called here catches.
             completionType = CompletionType.Normal;
+            interruption = null;
         }
-        catch (Exception exception) when (JintForInForOfStatement.LeavingOnException(exception, out completionType, out interruption))
+        catch (GeneratorReturnException exception)
         {
-            // Unreachable: the filter always declines.
+            // Thrown again below: a throw in here would keep the stack of every pattern further in.
+            completionType = CompletionType.Return;
+            interruption = null;
+            returned = exception;
+        }
+        catch (Exception exception) when (Interruption.Note(exception, out interruption))
+        {
             throw;
         }
         finally
@@ -290,6 +297,11 @@ internal sealed partial class DestructuringPatternAssignmentExpression
             {
                 iterator.Close(completionType, interruption);
             }
+        }
+
+        if (returned is not null)
+        {
+            GeneratorReturnException.Raise(returned.Value);
         }
 
         return JsValue.Undefined;

@@ -81,21 +81,43 @@ internal sealed class MethodDescriptor
         return defaults;
     }
 
-    private static object? ResolveDefaultValue(ParameterInfo parameter)
-    {
-        if (!parameter.HasDefaultValue)
-        {
-            return DBNull.Value;
-        }
+#endif
 
+    /// <summary>
+    /// The value that <paramref name="parameter"/> declares for a call that leaves it out, or <see cref="DBNull.Value"/> when
+    /// there is none that this can supply.
+    /// </summary>
+    internal static object? ResolveDefaultValue(ParameterInfo parameter)
+    {
         object? declared;
         try
         {
+            if (!parameter.HasDefaultValue)
+            {
+                return DBNull.Value;
+            }
+
             declared = parameter.DefaultValue;
+            var type = parameter.ParameterType;
+            type = type.IsByRef ? type.GetElementType()! : type;
+            if (declared is not null && !type.IsInstanceOfType(declared))
+            {
+                // The metadata has only a number for these, which is no value of the parameter's type. What else does not fit
+                // is left to the binder.
+                type = Nullable.GetUnderlyingType(type) ?? type;
+                declared = declared switch
+                {
+                    int number when type == typeof(IntPtr) => (IntPtr) number,
+                    uint number when type == typeof(UIntPtr) => (UIntPtr) number,
+                    _ when type.IsEnum => Enum.ToObject(type, declared),
+                    _ => DBNull.Value,
+                };
+            }
         }
         catch (Exception)
         {
-            // malformed or otherwise unreadable constant metadata: leave it to the binder
+            // malformed or otherwise unreadable constant metadata, or the default of a DateTime on the .NET Framework: leave
+            // it to the binder
             return DBNull.Value;
         }
 
@@ -109,7 +131,6 @@ internal sealed class MethodDescriptor
 
         return declared;
     }
-#endif
 
     public MethodBase Method { get; }
     public ParameterInfo[] Parameters { get; }
@@ -400,6 +421,7 @@ internal sealed class MethodDescriptor
             }
         }
 
+        Exception? thrown = null;
         try
         {
             if (Method is MethodInfo methodInfo)
@@ -417,11 +439,11 @@ internal sealed class MethodDescriptor
                 return invoker.Invoke(parameters);
             }
         }
-        catch (Exception e) when (HostException.NeedsWrapper(engine, e))
+        catch (Exception e) when (HostException.NeedsWrapper(engine, e) && ExceptionFilter.Keep(e, ref thrown))
         {
             // MethodBase.Invoke wraps exceptions thrown by the invoked member, the fast
             // invokers rethrow them as-is - normalize so callers see the legacy shape
-            throw new TargetInvocationException(e);
+            throw new TargetInvocationException(thrown);
         }
 
         throw new NotSupportedException("Method is unknown type");
@@ -657,7 +679,7 @@ internal sealed class MethodDescriptor
                 else if (value.IsUndefined() && methodParameter.IsOptional)
                 {
                     // undefined is considered missing, null is considered explicit value
-                    converted = methodParameter.DefaultValue;
+                    converted = System.Type.Missing;
                 }
                 else if (value is JsNumber jsNumber && InteropHelper.TryConvertNumberFast(jsNumber._value, parameterType, out converted))
                 {

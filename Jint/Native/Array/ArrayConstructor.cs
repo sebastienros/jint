@@ -352,64 +352,50 @@ public sealed partial class ArrayConstructor : Constructor
         ulong k,
         IteratorInstance iterator)
     {
-        try
+        if (callable is null)
         {
-            if (callable is null)
-            {
-                // Step 8.d.x: mapping is false, so mappedValue is nextValue, stored without an Await.
-                try
-                {
-                    target.CreateDataPropertyOrThrow(k, value);
-                }
-                catch (Exception e) when (ThrowCompletion.Is(e))
-                {
-                    // Step 8.d.xii: IfAbruptCloseAsyncIterator(defineStatus, iteratorRecord).
-                    iterator.AsyncIteratorClose(_realm, CompletionType.Throw, ThrowCompletion.ValueOf(e, _realm), promiseCapability);
-                    return;
-                }
+            // Step 8.d.x: mapping is false, so mappedValue is nextValue, stored without an Await.
+            StoreAndContinue(value);
+            return;
+        }
 
-                FromAsyncIteratorLoop(iterator, target, callable, thisArg, promiseCapability, k + 1);
-                return;
-            }
+        // Steps 8.d.ix.1 to 8.d.ix.4: mappedValue is what the mapper answers, awaited, and the source is closed if either
+        // is abrupt.
+        if (iterator.TryCallAwaited(_realm, callable, thisArg, [value, JsNumber.Create(k)], promiseCapability, out var mappedPromise))
+        {
+            PromiseOperations.UponPromise(
+                _engine,
+                mappedPromise,
+                StoreAndContinue,
+                reason => iterator.AsyncIteratorClose(_realm, CompletionType.Throw, reason, promiseCapability),
+                promiseCapability);
+        }
 
-            // Step 8.d.ix.1: Let mappedValue be Completion(Call(mapper, thisArg, « nextValue, 𝔽(k) »)).
-            // Step 8.d.ix.2: IfAbruptCloseAsyncIterator(mappedValue, iteratorRecord).
-            JsValue mappedValue;
+        // Steps 8.d.xi and 8.d.xii: CreateDataPropertyOrThrow and IfAbruptCloseAsyncIterator(defineStatus, iteratorRecord).
+        void StoreAndContinue(JsValue mappedValue)
+        {
+            Exception? interruption = null;
+            Exception? thrown = null;
             try
             {
-                mappedValue = callable.Call(thisArg, value, k);
+                target.CreateDataPropertyOrThrow(k, mappedValue);
+                interruption = null;
             }
-            catch (Exception e) when (ThrowCompletion.Is(e))
+            catch (Exception e) when (ThrowCompletion.Is(e, out interruption, ref thrown))
             {
-                iterator.AsyncIteratorClose(_realm, CompletionType.Throw, ThrowCompletion.ValueOf(e, _realm), promiseCapability);
+                interruption = null;
+                iterator.AsyncIteratorClose(_realm, CompletionType.Throw, ThrowCompletion.ValueOf(thrown, _realm), promiseCapability);
                 return;
             }
-
-            // Step 8.d.ix.3: Set mappedValue to Completion(Await(mappedValue)). Step 8.d.ix.4: IfAbruptCloseAsyncIterator.
-            var mappedPromise = _realm.Intrinsics.Promise.PromiseResolve(mappedValue);
-
-            PromiseOperations.UponPromise(_engine, (JsPromise) mappedPromise, resolvedMapped =>
+            finally
             {
-                // Steps 8.d.xi and 8.d.xii: CreateDataPropertyOrThrow, closing the source if it fails.
-                try
+                if (interruption is not null)
                 {
-                    target.CreateDataPropertyOrThrow(k, resolvedMapped);
+                    iterator.Close(CompletionType.Throw, interruption);
                 }
-                catch (Exception e) when (ThrowCompletion.Is(e))
-                {
-                    iterator.AsyncIteratorClose(_realm, CompletionType.Throw, ThrowCompletion.ValueOf(e, _realm), promiseCapability);
-                    return;
-                }
+            }
 
-                FromAsyncIteratorLoop(iterator, target, callable, thisArg, promiseCapability, k + 1);
-            },
-            reason => iterator.AsyncIteratorClose(_realm, CompletionType.Throw, reason, promiseCapability),
-            promiseCapability);
-        }
-        catch (Exception e) when (ThrowCompletion.Is(e))
-        {
-            // The Await's PromiseResolve reading a promise's constructor threw: an abrupt mappedValue, step 8.d.ix.4.
-            iterator.AsyncIteratorClose(_realm, CompletionType.Throw, ThrowCompletion.ValueOf(e, _realm), promiseCapability);
+            FromAsyncIteratorLoop(iterator, target, callable, thisArg, promiseCapability, k + 1);
         }
     }
 

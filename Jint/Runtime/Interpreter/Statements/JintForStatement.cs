@@ -523,6 +523,7 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
         engine.UpdateLexicalEnvironment(loopEnv);
 
         Completion completion;
+        Exception? abrupt = null;
         var unwinding = true;
         try
         {
@@ -536,12 +537,12 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
                 : ForBodyEvaluation(context, suspendData?.AccumulatedValue ?? JsValue.Undefined, skipTestOnce: resumingInBody, resumeUpdateOnce: resumingInUpdate, restoredIterationEnv: resumingInLoop && resumedEnv is not null);
             unwinding = false;
         }
-        catch (Exception ex) when (ex is JintException && JintStatementList.ShouldCatch(ex) && !context.IsSuspended())
+        catch (Exception ex) when (!context.IsSuspended() && JintStatementList.IsAbruptCompletion(ex, ref abrupt))
         {
             // A throw out of the declarations (step 8), the test, the update or a body that is not a block (step 12) is the
             // completion the resources are disposed with, as a throw out of a block's statements is the block's. So is a
             // return() resumption at a yield there, which HandleException turns into its return completion.
-            completion = JintStatementList.HandleException(context, ex, this);
+            completion = JintStatementList.HandleException(context, abrupt, this);
             unwinding = false;
         }
         finally

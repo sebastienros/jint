@@ -2,6 +2,7 @@
 
 using System.Collections;
 using Jint.Native;
+using Jint.Runtime;
 
 namespace Jint.Tests.Runtime.Interop;
 
@@ -1154,6 +1155,149 @@ public class ClrEnumeratorDisposalTests
         items.Disposals.Should().Be(1);
     }
 
+    private const string CatchHarness = """
+        // Synchronous and asynchronous consumers of `items`. Each answers what the script caught.
+        const attempt = async function (consumer) {
+            try { await consumer(); return 'no throw'; }
+            catch (e) { return e instanceof Error ? 'caught:' + e.constructor.name + ':' + e.message : 'caught:' + e; }
+        };
+        const consume = {
+            forOf: () => { for (const x of items) { } },
+            forOfBreak: () => { for (const x of items) { break; } },
+            spread: () => [...items],
+            spreadArguments: () => Math.max(...items),
+            destructure: () => { const [a, b, c, d] = items; },
+            destructureFirst: () => { const [a] = items; },
+            arrayFrom: () => Array.from(items),
+            setConstructor: () => new Set(items),
+            yieldStar: () => { function* g() { yield* items; } for (const x of g()) { } },
+            iteratorHelper: () => Iterator.from(items).toArray(),
+            next: () => { const it = items[Symbol.iterator](); while (!it.next().done) { } },
+            promiseAll: () => Promise.all(items),
+            forAwait: async () => { for await (const x of items) { } },
+            forAwaitBreak: async () => { for await (const x of items) { break; } },
+            fromAsync: () => Array.fromAsync(items),
+            asyncYieldStar: async () => { async function* g() { yield* items; } for await (const x of g()) { } }
+        };
+        """;
+
+    private static readonly string[] _toTheEnd =
+    [
+        "forOf", "spread", "spreadArguments", "destructure", "arrayFrom", "setConstructor", "yieldStar", "iteratorHelper", "next", "promiseAll",
+        "forAwait", "fromAsync", "asyncYieldStar",
+    ];
+
+    private static readonly string[] _leftEarly = ["forOfBreak", "destructureFirst", "forAwaitBreak"];
+
+    private static IEnumerable<object[]> FaultsOfAnEnumerator()
+        => _toTheEnd.SelectMany(static x => new object[][] { [x, "getEnumerator"], [x, "moveNext"], [x, "current"], [x, "dispose"] })
+            .Concat(_leftEarly.Select(static x => new object[] { x, "dispose" }));
+
+    /// <summary>
+    /// With <c>CatchClrExceptions</c>, script catches what the host's enumerator throws in any of its members, in the
+    /// synchronous consumers as in the asynchronous ones. The handler is asked once, and the enumerator is disposed once.
+    /// </summary>
+    [TestCaseSource(nameof(FaultsOfAnEnumerator))]
+    public void ScriptCatchesAnExceptionOfTheEnumeratorThatTheHandlerTakes(string consumer, string fault)
+    {
+        var items = new FaultingEnumerable(fault);
+        var asked = new List<Exception>();
+        var engine = new Engine(options => options.Interop.ExceptionHandler = e => { asked.Add(e); return true; });
+        engine.SetValue("items", items);
+
+        engine.Evaluate(CatchHarness + "\n" + $"attempt(consume.{consumer})").UnwrapIfPromise().AsString()
+            .Should().Be("caught:Error:" + Throw.GenericHostErrorMessage);
+
+        asked.Should().ContainSingle().Which.Should().BeSameAs(items.Failure);
+        items.Disposals.Should().Be(fault == "getEnumerator" ? 0 : 1);
+        items.StepsAfterDisposal.Should().Be(0);
+    }
+
+    /// <summary>
+    /// The exception reaches the host as it is when the handler leaves it to the host, after the one question, and when
+    /// there is no handler.
+    /// </summary>
+    [TestCaseSource(nameof(FaultsOfAnEnumerator))]
+    public void TheHostGetsAnExceptionOfTheEnumeratorThatTheHandlerRefuses(string consumer, string fault)
+    {
+        var items = new FaultingEnumerable(fault);
+        var asked = 0;
+        var engine = new Engine(options => options.Interop.ExceptionHandler = _ => { asked++; return false; });
+        engine.SetValue("items", items);
+
+        Caught.Exception(() => engine.Evaluate(CatchHarness + "\n" + $"attempt(consume.{consumer})").UnwrapIfPromise())
+            .Should().BeSameAs(items.Failure);
+
+        asked.Should().Be(1);
+        items.Disposals.Should().Be(fault == "getEnumerator" ? 0 : 1);
+        items.StepsAfterDisposal.Should().Be(0);
+    }
+
+    /// <summary>
+    /// What script throws inside a member of the enumerator is no exception of the host: script catches the same value, and
+    /// the handler is not asked.
+    /// </summary>
+    [TestCase("forOf")]
+    [TestCase("spread")]
+    [TestCase("next")]
+    [TestCase("forAwait")]
+    [TestCase("fromAsync")]
+    public void AnErrorOfTheScriptPassesTheEnumeratorAsItIs(string consumer)
+    {
+        static IEnumerable<int> Call(Action callback)
+        {
+            yield return 1;
+            callback();
+        }
+
+        var asked = 0;
+        var engine = new Engine(options => options.Interop.ExceptionHandler = _ => { asked++; return true; });
+        engine.SetValue("call", new Func<Action, IEnumerable<int>>(Call));
+
+        engine.Evaluate("const items = call(() => { throw 'E'; });\n" + CatchHarness + "\n" + $"attempt(consume.{consumer})")
+            .UnwrapIfPromise().AsString().Should().Be("caught:E");
+        asked.Should().Be(0);
+    }
+
+    /// <summary>A limit that script reaches inside a member of the enumerator ends the run, whatever the handler says.</summary>
+    [TestCase("moveNext")]
+    [TestCase("current")]
+    [TestCase("dispose")]
+    public void ALimitInsideTheEnumeratorEndsTheRun(string member)
+    {
+        var engine = new Engine(static options => options.CatchClrExceptions().LimitStatements(1_000));
+        engine.Execute("function spin() { for (;;) { } }");
+        var items = new FaultingEnumerable(member) { Fault = () => engine.Invoke("spin") };
+        engine.SetValue("items", items);
+
+        Caught.Exception(() => engine.Execute("try { for (const x of items) { } } catch { }"))
+            .Should().BeOfType<StatementsCountOverflowException>();
+        items.Disposals.Should().Be(1);
+    }
+
+    /// <summary>The same for the keys and the values of a wrapped dictionary.</summary>
+    [TestCase("key", "forOf")]
+    [TestCase("key", "next")]
+    [TestCase("value", "forOf")]
+    [TestCase("value", "next")]
+    [TestCase("dispose", "forOfBreak")]
+    public void ScriptCatchesAnExceptionOfAWrappedDictionary(string fault, string consumer)
+    {
+        var entries = new KeyTrackingSortedList { ["a"] = 1, ["b"] = 2, ["c"] = 3 };
+        entries.FailingKey = fault == "key" ? "b" : null;
+        entries.FailingValueKey = fault == "value" ? "b" : null;
+        entries.KeyDisposeThrows = fault == "dispose";
+        var asked = 0;
+        var engine = new Engine(options => options.Interop.ExceptionHandler = _ => { asked++; return true; });
+        engine.SetValue("items", entries);
+
+        engine.Evaluate(CatchHarness + "\n" + $"attempt(consume.{consumer})").UnwrapIfPromise().AsString()
+            .Should().Be("caught:Error:" + Throw.GenericHostErrorMessage);
+
+        asked.Should().Be(1);
+        entries.KeyEnumeratorsFinished.Should().Be(1);
+    }
+
     /// <summary>
     /// After a step threw, the iterator is done: the next <c>next()</c> answers done without stepping the host's
     /// enumerator, which it has disposed, and a later close does not dispose it again.
@@ -1282,25 +1426,53 @@ public class ClrEnumeratorDisposalTests
     }
 
     /// <summary>
-    /// A host collection of 1, 2 and 3 whose enumerator fails at one point: its second <c>MoveNext</c>
-    /// (<c>moveNext</c>), its second <c>Current</c> (<c>current</c>) or its <c>Dispose</c> (<c>dispose</c>). It counts
-    /// its <c>Dispose</c> calls and the steps taken after one.
+    /// A host collection of 1, 2 and 3 whose enumerator fails at one point: before there is one (<c>getEnumerator</c>), in
+    /// its second <c>MoveNext</c> (<c>moveNext</c>), its second <c>Current</c> (<c>current</c>) or its <c>Dispose</c>
+    /// (<c>dispose</c>). It counts its <c>Dispose</c> calls and the steps taken after one.
     /// </summary>
     private sealed class FaultingEnumerable(string fault) : IEnumerable<int>
     {
         public int Disposals;
         public int StepsAfterDisposal;
 
-        public IEnumerator<int> GetEnumerator() => new Enumerator(this, fault);
+        public Exception Failure { get; } = new InvalidOperationException(fault == "dispose" ? "dispose failed" : "step failed");
+
+        /// <summary>What happens at that point, in place of <see cref="Failure"/>.</summary>
+        public Action? Fault { get; init; }
+
+        public IEnumerator<int> GetEnumerator()
+        {
+            FailAt("getEnumerator");
+            return new Enumerator(this);
+        }
+
+        private void FailAt(string member)
+        {
+            if (member == fault)
+            {
+                (Fault ?? (() => throw Failure))();
+            }
+        }
 
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
-        private sealed class Enumerator(FaultingEnumerable owner, string fault) : IEnumerator<int>
+        private sealed class Enumerator(FaultingEnumerable owner) : IEnumerator<int>
         {
             private int _current;
             private bool _disposed;
 
-            public int Current => fault == "current" && _current == 2 ? throw new InvalidOperationException("step failed") : _current;
+            public int Current
+            {
+                get
+                {
+                    if (_current == 2)
+                    {
+                        owner.FailAt("current");
+                    }
+
+                    return _current;
+                }
+            }
 
             object IEnumerator.Current => Current;
 
@@ -1317,7 +1489,12 @@ public class ClrEnumeratorDisposalTests
                 }
 
                 _current++;
-                return fault == "moveNext" && _current == 2 ? throw new InvalidOperationException("step failed") : true;
+                if (_current == 2)
+                {
+                    owner.FailAt("moveNext");
+                }
+
+                return true;
             }
 
             public void Reset() => _current = 0;
@@ -1326,10 +1503,7 @@ public class ClrEnumeratorDisposalTests
             {
                 _disposed = true;
                 owner.Disposals++;
-                if (fault == "dispose")
-                {
-                    throw new InvalidOperationException("dispose failed");
-                }
+                owner.FailAt("dispose");
             }
         }
     }
@@ -1381,11 +1555,13 @@ public class ClrEnumeratorDisposalTests
 
     /// <summary>
     /// A <see cref="SortedList"/> whose key enumerators are a <c>yield</c> method counting the times its <c>finally</c>
-    /// ran. It can fail reading <see cref="FailingValueKey"/>'s value, and throw from that <c>finally</c>.
+    /// ran. It can fail at <see cref="FailingKey"/>, reading <see cref="FailingValueKey"/>'s value, and throw from that
+    /// <c>finally</c>.
     /// </summary>
     private sealed class KeyTrackingSortedList : SortedList
     {
         public int KeyEnumeratorsFinished;
+        public string? FailingKey;
         public string? FailingValueKey;
         public bool KeyDisposeThrows;
 
@@ -1413,7 +1589,7 @@ public class ClrEnumeratorDisposalTests
                 {
                     foreach (var key in keys)
                     {
-                        yield return key;
+                        yield return key.Equals(owner.FailingKey) ? throw new InvalidOperationException("key failed") : key;
                     }
                 }
                 finally

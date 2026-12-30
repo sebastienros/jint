@@ -5036,17 +5036,16 @@ public sealed partial class Engine : IDisposable
         var previousTryCatchDepth = _tryCatchDepth;
         _tryCatchDepth = 0;
         var completed = false;
-        Exception? leaving;
+        Exception? leaving = null;
         try
         {
             var result = callback(source, state);
             completed = true;
             return result;
         }
-        catch (Exception exception) when (ThrowCompletion.ChangesForHost(exception))
+        catch (Exception exception) when (ThrowCompletion.ChangesForHost(exception) && ExceptionFilter.Keep(exception, ref leaving))
         {
-            // Thrown below, once this block has given the stack back.
-            leaving = exception;
+            // The filter has kept it. It is thrown below, once this block has given the stack back.
         }
         finally
         {
@@ -5114,7 +5113,7 @@ public sealed partial class Engine : IDisposable
         _tryCatchDepth = 0;
         var completed = false;
         var owesCheck = false;
-        Exception? leaving;
+        Exception? leaving = null;
         try
         {
             memoryLimit.Check();
@@ -5123,11 +5122,10 @@ public sealed partial class Engine : IDisposable
             completed = true;
             return result;
         }
-        catch (Exception exception) when (ThrowCompletion.ChangesForHost(exception))
+        catch (Exception exception) when (ThrowCompletion.ChangesForHost(exception) && ExceptionFilter.Keep(exception, ref leaving))
         {
             // The same boundary as the constraint-only path above.
             memoryLimit.Check();
-            leaving = exception;
         }
         catch (Exception exception) when (ConstraintFailure.Note(exception, out owesCheck))
         {

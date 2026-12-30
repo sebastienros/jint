@@ -517,10 +517,12 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
         var destructuring = _destructuring;
         string? lhsName = null;
 
-        var completionType = CompletionType.Normal;
+        // What the finally closes the iterator with. An exception leaves the completion as it is, and the filter notes an
+        // interruption; every other way out that closes sets both.
+        var completionType = CompletionType.Throw;
         Exception? interruption = null;
         var close = false;
-        Exception? thrownOutOfAsyncLoop;
+        Exception? thrownOutOfAsyncLoop = null;
 
         try
         {
@@ -1011,6 +1013,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
                 if (result.Type == CompletionType.Break && (result.Target == null || string.Equals(result.Target, _statement?.LabelSet?.Name, StringComparison.Ordinal)))
                 {
                     completionType = CompletionType.Normal;
+                    interruption = null;
                     if (iteratorKind == IteratorKind.Async)
                     {
                         // step 8.j.ii.3: "If iteratorKind is async, return ? AsyncIteratorClose(
@@ -1025,10 +1028,11 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
 
                 if (result.Type != CompletionType.Continue || (result.Target is { } target && !LabelSetContains(target)))
                 {
-                    completionType = result.Type;
-                    interruption = null;
                     if (result.IsAbrupt())
                     {
+                        completionType = result.Type;
+                        interruption = null;
+
                         // Same step, for a throw, a return or a jump naming an enclosing label. A
                         // throw completion awaits the close too, even though step 5 then returns it
                         // whatever the close did (sebastienros/jint#4354).
@@ -1044,19 +1048,24 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
                 }
             }
         }
-        catch (Exception exception) when (iterationKind == IterationKind.AsyncIterate && close && LeavingAsyncLoopAbruptly(suspendable, exception))
+        catch (Exception exception) when (iterationKind == IterationKind.AsyncIterate && close && LeavingAsyncLoopAbruptly(suspendable, exception, ref thrownOutOfAsyncLoop))
         {
             // A throw, or a generator's return() resumption, that a for-await-of loop's AsyncIteratorClose has to await,
             // which only a frame that has left the unwind can do. Taken below, once the finally has restored the
             // environment the close suspends in. (iterationKind rather than the equivalent iteratorKind: the finally
             // already reads it.)
             close = false;
-            thrownOutOfAsyncLoop = exception;
         }
-        catch (Exception exception) when (LeavingOnException(exception, out completionType, out interruption))
+        catch (GeneratorReturnException generatorReturn)
         {
-            // Unreachable: the filter always declines. Kept as a rethrow so that a filter which one day
-            // sometimes accepts still leaves this site behaving exactly as it did before it had one.
+            // A generator's return() resumption at a `yield` in the head or in a body that is no block: the return completion
+            // that the loop ends with, as it does when the body is a block.
+            completionType = CompletionType.Return;
+            interruption = null;
+            return new Completion(CompletionType.Return, generatorReturn.Value, _statement!);
+        }
+        catch (Exception exception) when (Interruption.Note(exception, out interruption))
+        {
             throw;
         }
         finally
@@ -1064,7 +1073,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
             // Step 8.l restores the LexicalEnvironment, after 8.k has disposed the iteration's resources and before 8.m
             // closes the iterator
             // (https://tc39.es/ecma262/#sec-runtime-semantics-forin-div-ofbodyevaluation-lhs-stmt-iterator-lhskind-labelset). A
-            // completion the body returned was restored from already; this is the one an exception leaves with, such as a
+            // completion the body returned was restored from already; this is for one that came as an exception, such as a
             // generator's return() resumption at a `yield` that is the whole body. Restored after the close instead, a
             // `return` that threw skipped it, and the catch around the loop saw the loop's bindings.
             engine.UpdateLexicalEnvironment(oldEnv);
@@ -1110,7 +1119,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
         }
 
         // Reached only from the first catch above: every other way out of the loop returns or rethrows.
-        return CloseAsyncIteratorOnException(context, iteratorRecord, thrownOutOfAsyncLoop);
+        return CloseAsyncIteratorOnException(context, iteratorRecord, thrownOutOfAsyncLoop!);
     }
 
     /// <summary>
@@ -1162,13 +1171,14 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
     /// <see cref="CloseAsyncIteratorOnException"/>: an exception a script can catch — the ones a statement list would
     /// turn into a throw completion — or a <see cref="GeneratorReturnException"/>, the return completion a <c>yield</c>
     /// in the loop's binding pattern or brace-less body was resumed with, leaving a loop whose iterator is due a close.
-    /// Everything else declines into <see cref="LeavingOnException"/> as before, and so does an exception out of a frame
-    /// that has already suspended, which must not suspend a second time: what it threw came from the placeholder of the
-    /// first suspension.
+    /// Everything else is left alone, and so is an exception out of a frame that has already suspended, which must not
+    /// suspend a second time: what it threw came from the placeholder of the first suspension.
     /// </summary>
-    private static bool LeavingAsyncLoopAbruptly(ISuspendable? suspendable, Exception exception)
-        => suspendable is { IsSuspended: false }
-           && (exception is GeneratorReturnException || ThrowCompletion.Is(exception));
+    private static bool LeavingAsyncLoopAbruptly(
+        ISuspendable? suspendable,
+        Exception exception,
+        [NotNullWhen(true)] ref Exception? abrupt)
+        => suspendable is { IsSuspended: false } && JintStatementList.IsAbruptCompletion(exception, ref abrupt);
 
     /// <summary>
     /// The abrupt status of a for-await-of loop that arrived as an exception — from a body that is not a block, a
@@ -1212,57 +1222,6 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
         suspendable.Data.Clear(this);
         iteratorRecord.Close(CompletionType.Return);
         return completion;
-    }
-
-    /// <summary>
-    /// Exception filter for <see cref="BodyEvaluation"/>, and for the array pattern of a destructuring. It notes the
-    /// completion the <c>finally</c> closes the iterator with, and the <see cref="Interruption"/> if it is one, and then
-    /// <em>always declines</em>, so the frame never enters the unwind of an exception it could only rethrow.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// Declining is the point, and it is the point <see cref="JintStatementList.ShouldCatch"/> already
-    /// makes for statement lists: a throw from inside a catch handler restarts the two-pass dispatch, so
-    /// the runtime cannot collapse the frames it has already searched and each level costs roughly 10 KB
-    /// that stays live for the rest of the unwind. A <c>for-of</c> on the recursion path contributes one
-    /// such frame per JavaScript call, which is why a constraint exception raised underneath one unwound a
-    /// fraction as far as the same exception raised anywhere else — far enough short of the forward
-    /// ceiling that <c>Options.LimitRecursion</c> went on killing the process for that shape after the
-    /// statement lists had been fixed. A filter is answered in the first pass and leaves nothing behind.
-    /// </para>
-    /// <para>
-    /// Both can be written from that first pass: they are locals of the invocation being
-    /// unwound, their only reader is that invocation's <c>finally</c>, and an exit that is no exception writes them again.
-    /// Writing them does not recurse, allocate or throw, which is what a filter owes here — see
-    /// <see cref="ExceptionDataHelper.HasJavaScriptLocation"/>. What the loop has suspended with stays until the
-    /// <c>finally</c>, since an exception seen in the first pass may be replaced before it reaches the loop.
-    /// </para>
-    /// <para>
-    /// What the loop still does on the way out is unchanged. The <c>finally</c> reads the very
-    /// <see cref="CompletionType.Throw"/> written here, so IteratorClose is still performed with a throw
-    /// completion — which is what makes a failing <c>return()</c> swallowed rather than allowed to replace
-    /// the exception in flight, per step 5 of
-    /// <see href="https://tc39.es/ecma262/#sec-iteratorclose">IteratorClose</see>. The one exception that is not a
-    /// throw is a <see cref="GeneratorReturnException"/>: the return completion a <c>yield</c> in the loop's binding
-    /// pattern or brace-less body was resumed with. It closes a sync iterator with <see cref="CompletionType.Return"/>,
-    /// so a failing <c>return()</c> does replace it, as it replaces a <c>return</c> statement's. A loop whose head
-    /// declares <c>using</c> never sees one from its body: <see cref="DisposingIterationBody"/> hands the body's
-    /// exceptions on as completions, which the iteration's dispose needs.
-    /// </para>
-    /// <para>
-    /// One catch ahead of this filter does accept: a <c>for await</c> loop's throw that a script could catch, or its
-    /// generator's return() resumption, because
-    /// <see href="https://tc39.es/ecma262/#sec-asynciteratorclose">AsyncIteratorClose</see> awaits and only a frame that
-    /// has left the unwind can suspend (<see cref="LeavingAsyncLoopAbruptly"/>, sebastienros/jint#4354 and
-    /// sebastienros/jint#4391). That is not the shape above: its handler only parks the exception and returns, the close
-    /// runs after the <c>finally</c>, and nothing a statement list would decline is accepted, so a constraint exception
-    /// still unwinds through every loop untouched.
-    /// </para>
-    /// </remarks>
-    internal static bool LeavingOnException(Exception exception, out CompletionType completionType, out Exception? interruption)
-    {
-        completionType = exception is GeneratorReturnException ? CompletionType.Return : CompletionType.Throw;
-        return Interruption.Note(exception, out interruption);
     }
 
     /// <summary>
@@ -2046,15 +2005,16 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
 
         protected override Completion ExecuteInternal(EvaluationContext context)
         {
+            Exception? abrupt = null;
             try
             {
                 return _body.ExecuteWithoutStatementChecks(context);
             }
-            catch (Exception exception) when (exception is GeneratorReturnException || ThrowCompletion.Is(exception))
+            catch (Exception exception) when (JintStatementList.IsAbruptCompletion(exception, ref abrupt))
             {
                 // Reported to the debugger here, once, as a statement list reports it; the loop hands the throw on as the
                 // completion it now is.
-                return JintStatementList.HandleException(context, exception, _body);
+                return JintStatementList.HandleException(context, abrupt, _body);
             }
         }
     }

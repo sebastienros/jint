@@ -372,7 +372,8 @@ internal static class CompiledMemberAccessor
                 return false;
         }
 
-        if (memberType.IsByRef || memberType.IsPointer || (!isStatic && type.IsValueType))
+        // A ref struct cannot be boxed. Reflection refuses the call and says so.
+        if (memberType.IsByRef || memberType.IsPointer || memberType.IsByRefLike || (!isStatic && type.IsValueType))
         {
             return false;
         }

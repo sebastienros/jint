@@ -534,6 +534,7 @@ internal sealed class JintYieldExpression : JintExpression
         // to have completed.
         var leaving = CompletionType.Throw;
         var delegationEnds = true;
+        Exception? interruption = null;
         try
         {
             // Step 7.b.i: Let throw be ? GetMethod(iterator, "throw").
@@ -561,6 +562,7 @@ internal sealed class JintYieldExpression : JintExpression
             {
                 returnValue = IteratorValue(innerObj);
                 leaving = CompletionType.Normal;
+                interruption = null;
                 return null;
             }
 
@@ -568,11 +570,15 @@ internal sealed class JintYieldExpression : JintExpression
             returnValue = JsValue.Undefined;
             return innerObj;
         }
+        catch (Exception e) when (Interruption.Note(e, out interruption))
+        {
+            throw;
+        }
         finally
         {
             if (delegationEnds)
             {
-                iterator.CloseNativeStateAfterReturn(leaving);
+                iterator.CloseNativeStateAfterReturn(leaving, interruption);
             }
         }
     }
@@ -604,6 +610,7 @@ internal sealed class JintYieldExpression : JintExpression
         // to have completed.
         var leaving = CompletionType.Throw;
         var delegationEnds = true;
+        Exception? interruption = null;
         try
         {
             // Step 7.c.ii: Let return be ? GetMethod(iterator, "return").
@@ -613,6 +620,7 @@ internal sealed class JintYieldExpression : JintExpression
                 // Step 7.c.iii: the value received is the return completion's.
                 returnValue = receivedValue;
                 leaving = CompletionType.Return;
+                interruption = null;
                 return null;
             }
 
@@ -630,6 +638,7 @@ internal sealed class JintYieldExpression : JintExpression
             {
                 returnValue = IteratorValue(innerReturnObj);
                 leaving = CompletionType.Return;
+                interruption = null;
                 return null;
             }
 
@@ -637,11 +646,15 @@ internal sealed class JintYieldExpression : JintExpression
             returnValue = JsValue.Undefined;
             return innerReturnObj;
         }
+        catch (Exception e) when (Interruption.Note(e, out interruption))
+        {
+            throw;
+        }
         finally
         {
             if (delegationEnds)
             {
-                iterator.CloseNativeStateAfterReturn(leaving);
+                iterator.CloseNativeStateAfterReturn(leaving, interruption);
             }
         }
     }
@@ -760,6 +773,7 @@ internal sealed class JintYieldExpression : JintExpression
 
         JsPromise? innerPromise = null;
         var forwarded = false;
+        Exception? interruption = null;
         try
         {
             // Step 7.b.i: Let throw be ? GetMethod(iterator, "throw").
@@ -775,13 +789,17 @@ internal sealed class JintYieldExpression : JintExpression
 
             forwarded = true;
         }
+        catch (Exception e) when (Interruption.Note(e, out interruption))
+        {
+            throw;
+        }
         finally
         {
             if (!forwarded)
             {
                 // The throw ends the delegation here and now. Whatever it is, it propagates as it is: the release is told a
-                // throw completion, so a host's Dispose cannot replace it unless MustPropagateHostException says so.
-                iterator.CloseNativeStateAfterReturn(CompletionType.Throw);
+                // throw completion, so a host's Dispose replaces it only as IteratorInstance.CloseNativeState says.
+                iterator.CloseNativeStateAfterReturn(CompletionType.Throw, interruption);
             }
         }
 
@@ -838,16 +856,18 @@ internal sealed class JintYieldExpression : JintExpression
             var done = false;
             JsValue value = JsValue.Undefined;
             Exception? interruption = null;
+            Exception? thrown = null;
             try
             {
                 done = IteratorComplete(resultObj);
                 value = IteratorValue(resultObj);
                 interruption = null;
             }
-            catch (Exception e) when (ThrowCompletion.Is(e, out interruption))
+            catch (Exception e) when (ThrowCompletion.Is(e, out interruption, ref thrown))
             {
+                interruption = null;
                 ReleaseAfterForwardedResumption(asyncGenerator, delegationResumeType, CompletionType.Throw, promiseCapability);
-                asyncGenerator.ThrowAfterDelegation(ThrowCompletion.ValueOf(e, engine.Realm), promiseCapability);
+                asyncGenerator.ThrowAfterDelegation(ThrowCompletion.ValueOf(thrown, engine.Realm), promiseCapability);
                 return JsValue.Undefined;
             }
             finally
@@ -941,6 +961,7 @@ internal sealed class JintYieldExpression : JintExpression
         var engine = context.Engine;
 
         var forwarded = false;
+        Exception? interruption = null;
         try
         {
             var returnMethod = iterator.Instance.GetMethod(CommonProperties.Return);
@@ -964,15 +985,19 @@ internal sealed class JintYieldExpression : JintExpression
             forwarded = true;
             return result;
         }
+        catch (Exception e) when (Interruption.Note(e, out interruption))
+        {
+            throw;
+        }
         finally
         {
             if (!forwarded)
             {
                 // The throw ends the delegation here and now, and RunAsyncYieldDelegateLoop forgets it. Whatever it is - a
                 // script throw, a constraint that tripped inside the `return`, a host exception - it propagates as it is:
-                // the release is told a throw completion, so a host's Dispose cannot replace it unless
-                // MustPropagateHostException says so.
-                iterator.CloseNativeStateAfterReturn(CompletionType.Throw);
+                // the release is told a throw completion, so a host's Dispose replaces it only as
+                // IteratorInstance.CloseNativeState says.
+                iterator.CloseNativeStateAfterReturn(CompletionType.Throw, interruption);
             }
         }
     }
@@ -1096,6 +1121,7 @@ internal sealed class JintYieldExpression : JintExpression
 
         JsPromise? promise = null;
         var closing = false;
+        Exception? interruption = null;
         try
         {
             // Step 3: Let innerResult be Completion(GetMethod(iterator, "return")).
@@ -1110,12 +1136,16 @@ internal sealed class JintYieldExpression : JintExpression
 
             closing = true;
         }
+        catch (Exception e) when (Interruption.Note(e, out interruption))
+        {
+            throw;
+        }
         finally
         {
             if (!closing)
             {
                 // Step 6: the close is over, and RunAsyncYieldDelegateLoop forgets the delegation.
-                iteratorRecord.CloseNativeStateAfterReturn(CompletionType.Throw);
+                iteratorRecord.CloseNativeStateAfterReturn(CompletionType.Throw, interruption);
             }
         }
 

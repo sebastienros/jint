@@ -1,5 +1,6 @@
 #nullable enable
 
+using System.Runtime.InteropServices;
 using Jint.Native;
 
 namespace Jint.Tests.PublicInterface;
@@ -45,6 +46,97 @@ public class HostOptionalParameterTests
         engine.SetValue("size", new Func<Settings, int>(static x => x.Size));
 
         engine.Evaluate("size({ Size: 3 })").AsNumber().Should().Be(3);
+    }
+
+    /// <summary>For a constructor <c>undefined</c> is a missing argument, on every framework.</summary>
+    [Test]
+    public void UndefinedGivesAConstructorTheDefaultValue()
+    {
+        var engine = new Engine();
+        engine.SetValue("Pair", typeof(Pair));
+
+        engine.Evaluate("new Pair(undefined, undefined).Text").AsString().Should().Be("a 5");
+        engine.Evaluate("new Pair(undefined, 3).Text").AsString().Should().Be("a 3");
+    }
+
+    public sealed class Pair(string name = "a", int number = 5)
+    {
+        public string Text => $"{name} {number}";
+    }
+
+    /// <summary>The script gives no argument for the constructor, so its parameters have the values that they declare.</summary>
+    [Test]
+    public void AnObjectBecomesAClassWithTheDefaultValuesOfItsConstructor()
+    {
+        var engine = new Engine();
+        engine.SetValue("text", new Func<Defaults, string>(static x => x.Text));
+
+        engine.Evaluate("text({})").AsString().Should().Be(new Defaults().Text).And.Be("0 5 a <null> 1.5 One One 7 0001 -5 6 7 8 9");
+        engine.Evaluate("text({ Number: 3 })").AsString().Should().Be("0 3 a <null> 1.5 One One 7 0001 -5 6 7 8 9");
+    }
+
+#if NET8_0_OR_GREATER
+    /// <summary>
+    /// The metadata has only the number of such a default value. On the .NET Framework the binder of reflection fills it in,
+    /// and refuses its own number.
+    /// </summary>
+    [Test]
+    [TestCase("host.Name()", "One")]
+    [TestCase("new Made(undefined, undefined).Text", "One -5")]
+    [TestCase("host.Signed()", "-5")]
+    [TestCase("host.MaybeSigned()", "6")]
+    [TestCase("host.Unsigned()", "7")]
+    [TestCase("host.MaybeUnsigned()", "8")]
+    public void ADefaultValueThatTheMetadataHasAsANumberIsConverted(string call, string expected)
+    {
+        var engine = new Engine();
+        engine.SetValue("host", new WithDefaultsOfOtherTypes());
+        engine.SetValue("Made", typeof(MadeWithDefaults));
+
+        engine.Evaluate(call).AsString().Should().Be(expected);
+    }
+
+    public sealed class MadeWithDefaults(Level? level = Level.One, nint size = -5)
+    {
+        public string Text => $"{level} {size}";
+    }
+
+    public sealed class WithDefaultsOfOtherTypes
+    {
+        public string Name(Level? level = Level.One) => $"{level}";
+
+        public string Signed(nint size = -5) => $"{size}";
+
+        public string MaybeSigned(nint? size = 6) => $"{size}";
+
+        public string Unsigned(nuint size = 7) => $"{size}";
+
+        public string MaybeUnsigned(nuint? size = 8) => $"{size}";
+    }
+#endif
+
+    public sealed class Defaults(
+        [Optional] int none,
+        int number = 5,
+        string name = "a",
+        string? nothing = null,
+        decimal price = 1.5m,
+        Level level = Level.One,
+        Level? maybeLevel = Level.One,
+        int? maybeNumber = 7,
+        DateTime date = default,
+        nint native = -5,
+        nint? maybeNative = 6,
+        nuint unsigned = 7,
+        nuint? maybeUnsigned = 8,
+        in int byReference = 9)
+    {
+        private readonly int _byReference = byReference;
+
+        public int Number { get; set; } = number;
+
+        public string Text => FormattableString.Invariant(
+            $"{none} {Number} {name} {nothing ?? "<null>"} {price} {level} {maybeLevel} {maybeNumber} {date:yyyy} {native} {maybeNative} {unsigned} {maybeUnsigned} {_byReference}");
     }
 
     public sealed class Settings
