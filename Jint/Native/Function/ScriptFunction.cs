@@ -292,8 +292,9 @@ public sealed class ScriptFunction : Function, IConstructor
 
             // Capture funcEnv for end-of-call pool return when bindings can't escape. Direct-recursive
             // functions return their env to a small bounded pool (so each live frame reuses a distinct
-            // env); other non-escaping functions use the single-slot pool. Escaping envs are not pooled.
-            if (!state.EnvironmentMayEscape)
+            // env); other non-escaping functions use the single-slot pool. Escaping envs are not pooled, and
+            // with the debugger on none is.
+            if (state.EnvironmentIsReusable(_engine))
             {
                 funcEnv = localEnv;
             }

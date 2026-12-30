@@ -229,12 +229,13 @@ internal sealed class JintTryStatement : JintStatement<TryStatement>
             }
 
             DeclarativeEnvironment catchEnv;
-            var pooled = _canPoolCatchEnv && suspendable is null;
+            var pooled = _canPoolCatchEnv && suspendable is null && !engine._isDebugMode;
             if (pooled)
             {
                 // Pooled fixed-slot catch environment, reset and reused across entries. Gated on a
                 // non-suspendable context so it never has to round-trip through the async/generator
-                // suspend/resume save-and-restore machinery (which would keep the env live).
+                // suspend/resume save-and-restore machinery (which would keep the env live), and on an engine
+                // without a debugger, whose host could hold the env since a breakpoint.
                 var cachedEnv = Interlocked.Exchange(ref _cachedCatchEnv, null);
                 if (cachedEnv is not null && ReferenceEquals(cachedEnv._engine, engine))
                 {

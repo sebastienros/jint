@@ -466,9 +466,10 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
 
         // Reusable fixed-slot iteration environment: gated on a non-suspendable context so a
         // pooled env never round-trips through suspend/resume save-and-restore. ResetSlots at
-        // each iteration start re-establishes TDZ; the stable identity keeps body slot caches hot.
+        // each iteration start re-establishes TDZ; the stable identity keeps body slot caches hot. Not with
+        // the debugger on: a host can hold the env since a breakpoint, as a scope or in a closure.
         DeclarativeEnvironment? reusableEnv = null;
-        if (_canReuseIterationEnv && suspendable is null)
+        if (_canReuseIterationEnv && suspendable is null && !engine._isDebugMode)
         {
             var cachedEnv = System.Threading.Interlocked.Exchange(ref _cachedIterationEnv, null);
             if (cachedEnv is not null && ReferenceEquals(cachedEnv._engine, engine))

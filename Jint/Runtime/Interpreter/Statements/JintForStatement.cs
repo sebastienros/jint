@@ -346,12 +346,13 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
                 loopEnv = resumedIterationEnv;
                 engine.UpdateLexicalEnvironment(loopEnv);
             }
-            else if (_canPoolLoopEnv && suspendable is null)
+            else if (_canPoolLoopEnv && suspendable is null && !engine._isDebugMode)
             {
                 // Pooled fixed-slot environment, reset and reused across loop entries. ResetSlots leaves
                 // every binding uninitialized (TDZ re-established); the for-init then initializes them.
                 // Gated on a non-suspendable context so a pooled env never has to round-trip through the
-                // async/generator suspend/resume save-and-restore machinery.
+                // async/generator suspend/resume save-and-restore machinery, and on an engine without a
+                // debugger, whose host could hold the env since a breakpoint.
                 var cachedEnv = Interlocked.Exchange(ref _cachedLoopEnv, null);
                 if (cachedEnv is not null && ReferenceEquals(cachedEnv._engine, engine))
                 {
@@ -421,7 +422,7 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
             }
 
             // body flattening engages only when the pooled combined-slot environment is live
-            var flattenActive = _bodyFlattened && loopEnv is not null && _canPoolLoopEnv && suspendable is null;
+            var flattenActive = _bodyFlattened && loopEnv is not null && _canPoolLoopEnv && suspendable is null && !engine._isDebugMode;
             return ForBodyEvaluation(context, suspendData?.AccumulatedValue ?? JsValue.Undefined, skipTestOnce: resumingInBody, resumeUpdateOnce: resumingInUpdate, restoredIterationEnv, flattenActive);
         }
         finally
@@ -829,7 +830,10 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
         // the await (`for (let i = 0; (fns.push(() => i), await p); )` froze each closure at the value
         // i held when it was created). Whenever that environment was restored there is by definition
         // an iteration already in progress to stay inside, whichever position resumed.
-        if (!restoredIterationEnv && !skipTestOnce && !resumeUpdateOnce && _shouldCreatePerIterationEnvironment && !_canReuseIterationEnvironment)
+        //
+        // A closure that a debugger evaluated in an iteration captures its environment like one of the script.
+        var createPerIterationEnvironment = _shouldCreatePerIterationEnvironment && (!_canReuseIterationEnvironment || context.DebugMode);
+        if (createPerIterationEnvironment && !restoredIterationEnv && !skipTestOnce && !resumeUpdateOnce)
         {
             CreatePerIterationEnvironment(context);
         }
@@ -872,11 +876,11 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
             if (!resumeUpdateOnce)
             {
                 Completion result;
-                if (flattenActive && !context.DebugMode)
+                if (flattenActive)
                 {
                     // the pooled loop environment carries the body's slots: re-establish their TDZ
-                    // and run the block contents in place. Under a debugger the normal block path
-                    // runs instead — its fresh env shadows the (uninitialized) flattened slots.
+                    // and run the block contents in place. Never under a debugger: code evaluated at a
+                    // pause in the test or the update must not find the names of the body.
                     // When the block scan proved every slot initializes before any use, the
                     // re-TDZ is unobservable (loop entry already reset the whole slot array for
                     // the first iteration) and is skipped.
@@ -918,7 +922,7 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
                     }
                 }
 
-                if (_shouldCreatePerIterationEnvironment && !_canReuseIterationEnvironment)
+                if (createPerIterationEnvironment)
                 {
                     CreatePerIterationEnvironment(context);
                 }
