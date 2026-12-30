@@ -33,6 +33,29 @@ public sealed class CssInvalidDeclarationTests
     [TestCase("white-space", "pre", "bogus")]
     [TestCase("white-space-collapse", "preserve", "bogus")]
     [TestCase("z-index", "2", "1.5")]
+    // CSS Text 4 §8.2 and §8.1: normal | <length-percentage>.
+    [TestCase("letter-spacing", "2px", "bogus")]
+    [TestCase("letter-spacing", "2px", "auto")]
+    [TestCase("letter-spacing", "2px", "none")]
+    [TestCase("letter-spacing", "2px", "2")]
+    [TestCase("letter-spacing", "2px", "2s")]
+    [TestCase("letter-spacing", "2px", "1px 2px")]
+    [TestCase("letter-spacing", "2px", "'normal'")]
+    [TestCase("word-spacing", "1em", "bogus")]
+    [TestCase("word-spacing", "1em", "-3")]
+    [TestCase("word-spacing", "1em", "min-content")]
+    [TestCase("word-spacing", "1em", "normal 1px")]
+    [TestCase("word-spacing", "1em", "10deg")]
+    // CSS Text 4 §2.1: none | [capitalize | uppercase | lowercase] || full-width || full-size-kana | math-auto.
+    [TestCase("text-transform", "uppercase", "bogus")]
+    [TestCase("text-transform", "uppercase", "uppercase lowercase")]
+    [TestCase("text-transform", "uppercase", "full-width full-width")]
+    [TestCase("text-transform", "uppercase", "full-size-kana full-width full-size-kana")]
+    [TestCase("text-transform", "uppercase", "none lowercase")]
+    [TestCase("text-transform", "uppercase", "math-auto full-width")]
+    [TestCase("text-transform", "uppercase", "lowercase, full-width")]
+    [TestCase("text-transform", "uppercase", "'lowercase'")]
+    [TestCase("text-transform", "uppercase", "1px")]
     public void InvalidDeclarationsAndCssomWritesPreserveEarlierValidValues(string name, string valid, string invalid)
     {
         var block = CssDeclarationBlock.Parse($"{name}:{valid};{name}:{invalid}!important");
@@ -68,6 +91,26 @@ public sealed class CssInvalidDeclarationTests
     [TestCase("flex", "1 0 fit-content(50%)")]
     [TestCase("flex", "1 0 calc(50% - 1px)")]
     [TestCase("align-items", "anchor-center")]
+    [TestCase("letter-spacing", "normal")]
+    [TestCase("letter-spacing", "-0.1em")]
+    [TestCase("letter-spacing", "10%")]
+    [TestCase("letter-spacing", "calc(1px + 2%)")]
+    [TestCase("letter-spacing", "var(--s)")]
+    [TestCase("word-spacing", "normal")]
+    [TestCase("word-spacing", "-2px")]
+    [TestCase("word-spacing", "5%")]
+    [TestCase("word-spacing", "clamp(1px, 2em, 3px)")]
+    [TestCase("word-spacing", "var(--s, 1px)")]
+    [TestCase("text-transform", "none")]
+    [TestCase("text-transform", "capitalize")]
+    [TestCase("text-transform", "uppercase")]
+    [TestCase("text-transform", "lowercase")]
+    [TestCase("text-transform", "full-width")]
+    [TestCase("text-transform", "full-size-kana")]
+    [TestCase("text-transform", "uppercase full-width")]
+    [TestCase("text-transform", "full-size-kana full-width lowercase")]
+    [TestCase("text-transform", "math-auto")]
+    [TestCase("text-transform", "var(--t)")]
     public void SupportedKeywordLengthAndFunctionTextSurvives(string name, string text)
     {
         var block = CssDeclarationBlock.Parse($"{name}:{text}");
@@ -85,6 +128,28 @@ public sealed class CssInvalidDeclarationTests
         var block = CssDeclarationBlock.Parse($"display:none;display:{keyword};padding:2px;padding:{keyword}");
         block.GetPropertyValue("display").Should().Be(keyword);
         block.GetPropertyValue("padding").Should().Be(keyword);
+    }
+
+    [TestCase("letter-spacing")]
+    [TestCase("word-spacing")]
+    [TestCase("text-transform")]
+    public void TextPropertiesAcceptTheWideKeywords(string name)
+    {
+        foreach (var keyword in new[] { "initial", "inherit", "unset", "revert", "revert-layer" })
+        {
+            var block = CssDeclarationBlock.Parse($"{name}:{keyword.ToUpperInvariant()}");
+            block.GetPropertyValue(name).Should().Be(keyword);
+        }
+    }
+
+    // CSSOM §6.7.2: keywords are written in lowercase, and a length of zero with its unit.
+    [TestCase("letter-spacing", "NORMAL", "normal")]
+    [TestCase("letter-spacing", "0", "0px")]
+    [TestCase("word-spacing", "0", "0px")]
+    [TestCase("text-transform", "Uppercase FULL-WIDTH", "uppercase full-width")]
+    public void TextPropertiesAreWrittenCanonically(string name, string declared, string expected)
+    {
+        CssDeclarationBlock.Parse($"{name}:{declared}").GetPropertyValue(name).Should().Be(expected);
     }
 
     [Test]

@@ -23,7 +23,8 @@ internal static class CssLayoutValues
         "direction" or "writing-mode" or "white-space" or "white-space-collapse" or "text-wrap-mode" or
         "width" or "height" or "min-width" or "min-height" or "max-width" or "max-height" or
         "top" or "right" or "bottom" or "left" or "inset" or "margin" or "padding" or
-        "font-size" or "line-height" or "flex" or "flex-flow" or "flex-direction" or "flex-wrap" or
+        "font-size" or "line-height" or "letter-spacing" or "word-spacing" or "text-transform" or
+        "flex" or "flex-flow" or "flex-direction" or "flex-wrap" or
         "flex-grow" or "flex-shrink" or "flex-basis" or "gap" or "row-gap" or "column-gap" or
         "overflow" or "overflow-x" or "overflow-y" or "border-width" or "border-style" or "z-index" or
         "align-items" or "align-self" or "align-content" or "justify-items" or "justify-self" or "justify-content" ||
@@ -87,6 +88,7 @@ internal static class CssLayoutValues
         }
         if (name == "display") return Display(items);
         if (name == "white-space") return WhiteSpace(items);
+        if (name == "text-transform") return TextTransform(items);
         if (name.StartsWith("align-", StringComparison.Ordinal) || name.StartsWith("justify-", StringComparison.Ordinal))
             return Alignment(name, items);
         if (name == "flex-flow") return items.Count <= 2 &&
@@ -189,6 +191,27 @@ internal static class CssLayoutValues
         return !trim.Contains("none") || trim.Count == 1;
     }
 
+    // CSS Text 4 §2.1 (https://drafts.csswg.org/css-text-4/#text-transform-property):
+    // none | [capitalize | uppercase | lowercase] || full-width || full-size-kana | math-auto.
+    private static bool TextTransform(List<CssComponentValue> items)
+    {
+        if (items.Count == 1 && Keyword(items[0]) is "none" or "math-auto") return true;
+        var casing = false;
+        var width = false;
+        var kana = false;
+        foreach (var item in items)
+        {
+            switch (Keyword(item))
+            {
+                case "capitalize" or "uppercase" or "lowercase" when !casing: casing = true; break;
+                case "full-width" when !width: width = true; break;
+                case "full-size-kana" when !kana: kana = true; break;
+                default: return false;
+            }
+        }
+        return true;
+    }
+
     private static bool Alignment(string name, List<CssComponentValue> items)
     {
         var content = name.EndsWith("-content", StringComparison.Ordinal);
@@ -215,6 +238,8 @@ internal static class CssLayoutValues
             second is "left" or "right" && justify || second is "self-start" or "self-end" && !content);
     }
 
+    // letter-spacing and word-spacing are normal | <length-percentage>, either sign (CSS Text 4 §8.2 and §8.1,
+    // https://drafts.csswg.org/css-text-4/#letter-spacing-property and #word-spacing-property).
     /// <summary>Whether one component is a size that <paramref name="name"/> takes; a shorthand asks it for its longhands too.</summary>
     internal static bool AcceptsComponent(string name, CssComponentValue item, CssValueWork work)
     {
@@ -223,12 +248,13 @@ internal static class CssLayoutValues
         var inset = name is "top" or "right" or "bottom" or "left" or "inset";
         var dimension = name.Contains("width", StringComparison.Ordinal) || name.Contains("height", StringComparison.Ordinal) && name != "line-height" || name == "flex-basis";
         var border = name.StartsWith("border-", StringComparison.Ordinal);
+        var spacing = name is "letter-spacing" or "word-spacing";
         if (keyword == "auto") return margin || inset || dimension && !border && !name.StartsWith("max-", StringComparison.Ordinal);
         if (keyword == "none") return name.StartsWith("max-", StringComparison.Ordinal);
         if (keyword is "min-content" or "max-content" or "fit-content" or "stretch" or "contain" or "-webkit-fill-available" or "-moz-available" or "-moz-fit-content") return dimension && !border;
         if (keyword == "content") return name == "flex-basis";
         if (border && keyword is "thin" or "medium" or "thick") return true;
-        if (keyword == "normal") return name is "gap" or "row-gap" or "column-gap" or "line-height";
+        if (keyword == "normal") return spacing || name is "gap" or "row-gap" or "column-gap" or "line-height";
         if (keyword is "xx-small" or "x-small" or "small" or "medium" or "large" or "x-large" or "xx-large" or "xxx-large" or "smaller" or "larger" or "math") return name == "font-size";
         if (item.Kind == CssComponentKind.Function)
         {
@@ -239,7 +265,7 @@ internal static class CssLayoutValues
         }
         if (item.TokenKind is not (CssTokenKind.Number or CssTokenKind.Dimension or CssTokenKind.Percentage)) return false;
         var number = CssNumber.FromValidatedToken(item.Token.NumberText, work);
-        if (!margin && !inset && number.Sign < 0) return false;
+        if (!margin && !inset && !spacing && number.Sign < 0) return false;
         return item.TokenKind switch
         {
             CssTokenKind.Number => number.Sign == 0 || name == "line-height",

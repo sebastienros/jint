@@ -199,7 +199,8 @@ Their complete text is retained and an optional native parse diagnostic records
 `css/unsupported-nested-at-rule`; their contents do not cascade. Supported declarations
 around them and other rules still apply, including during `getComputedStyle` and `innerText` reads.
 
-Visibility/layout declarations use a small token grammar gate before entering the cascade; invalid
+Visibility, layout, `letter-spacing`, `word-spacing` and `text-transform` declarations use a small token
+grammar gate before entering the cascade; invalid
 keywords, primitive lengths/numbers and shorthand arity cannot replace earlier valid declarations.
 CSS-wide keywords and custom text remain accepted. Ordinary var() values defer validity until
 substitution; invalid results use inheritance/initial defaulting, without falling back to an earlier

@@ -184,6 +184,73 @@ public sealed class ComputedFontTests
                 + string.Join(" || ", Enumerable.Repeat("normal | 0px | none | normal", 4)));
     }
 
+    // CSS Cascade 5 §4.1: an invalid declaration is dropped, so the earlier one wins (CSS Text 4 §2.1, §8.1 and §8.2).
+    [TestCase("letterSpacing", "letter-spacing: 3px; letter-spacing: bogus", "3px")]
+    [TestCase("letterSpacing", "letter-spacing: 3px; letter-spacing: 4", "3px")]
+    [TestCase("wordSpacing", "word-spacing: 3px; word-spacing: auto", "3px")]
+    [TestCase("wordSpacing", "word-spacing: 3px; word-spacing: 1px 2px", "3px")]
+    [TestCase("textTransform", "text-transform: lowercase; text-transform: bogus", "lowercase")]
+    [TestCase("textTransform", "text-transform: lowercase; text-transform: uppercase capitalize", "lowercase")]
+    public async Task AnInvalidTextDeclarationLeavesTheEarlierOne(string property, string declarations, string expected)
+    {
+        (await Read($"<!doctype html><style>#x {{ {declarations} }}</style><div id=x>x</div>", $"read('x', '{property}')"))
+            .Should().Be(expected);
+    }
+
+    // Alone, it leaves the inherited value, and the initial one where no ancestor declares any. A value that is invalid
+    // only once var() is substituted does the same (CSS Variables 1 §3.1).
+    [TestCase("letterSpacing", "letter-spacing: bogus", "2px", "normal")]
+    [TestCase("letterSpacing", "--v: 5; letter-spacing: var(--v)", "2px", "normal")]
+    [TestCase("wordSpacing", "word-spacing: bogus", "4px", "0px")]
+    [TestCase("wordSpacing", "--v: auto; word-spacing: var(--v)", "4px", "0px")]
+    [TestCase("textTransform", "text-transform: bogus", "uppercase", "none")]
+    [TestCase("textTransform", "--v: none full-width; text-transform: var(--v)", "uppercase", "none")]
+    public async Task AnInvalidTextDeclarationAloneLeavesTheInheritedOrInitialValue(string property, string declaration,
+        string inherited, string initial)
+    {
+        (await Read($$"""
+            <!doctype html><style>
+            #parent { letter-spacing: 2px; word-spacing: 4px; text-transform: uppercase }
+            #child, #alone { {{declaration}} }
+            </style><div id=parent><div id=child>x</div></div><div id=alone>x</div>
+            """, $"['child', 'alone'].map(id => read(id, '{property}')).join(' | ')")).Should().Be(inherited + " | " + initial);
+    }
+
+    [TestCase("letterSpacing", "letter-spacing: NORMAL", "normal")]
+    [TestCase("letterSpacing", "letter-spacing: 0", "normal")]
+    [TestCase("letterSpacing", "letter-spacing: 0.1em", "2px")]
+    [TestCase("letterSpacing", "letter-spacing: -1px", "-1px")]
+    [TestCase("letterSpacing", "letter-spacing: 10%", "10%")]
+    [TestCase("letterSpacing", "letter-spacing: calc(1px - 3px)", "-2px")]
+    [TestCase("letterSpacing", "--v: 3px; letter-spacing: var(--v)", "3px")]
+    [TestCase("letterSpacing", "letter-spacing: initial", "normal")]
+    [TestCase("wordSpacing", "word-spacing: normal", "0px")]
+    [TestCase("wordSpacing", "word-spacing: 0", "0px")]
+    [TestCase("wordSpacing", "word-spacing: 1em", "20px")]
+    [TestCase("wordSpacing", "word-spacing: -2px", "-2px")]
+    [TestCase("wordSpacing", "word-spacing: 5%", "5%")]
+    [TestCase("wordSpacing", "word-spacing: max(1px, 0.5em)", "10px")]
+    [TestCase("wordSpacing", "--v: 1em; word-spacing: var(--v)", "20px")]
+    [TestCase("wordSpacing", "word-spacing: unset", "4px")]
+    [TestCase("textTransform", "text-transform: none", "none")]
+    [TestCase("textTransform", "text-transform: Capitalize", "capitalize")]
+    [TestCase("textTransform", "text-transform: lowercase", "lowercase")]
+    [TestCase("textTransform", "text-transform: full-width", "full-width")]
+    [TestCase("textTransform", "text-transform: full-size-kana", "full-size-kana")]
+    [TestCase("textTransform", "text-transform: uppercase full-width full-size-kana", "uppercase full-width full-size-kana")]
+    [TestCase("textTransform", "text-transform: math-auto", "math-auto")]
+    [TestCase("textTransform", "--v: lowercase full-width; text-transform: var(--v)", "lowercase full-width")]
+    [TestCase("textTransform", "text-transform: inherit", "uppercase")]
+    public async Task EveryValidTextValueIsAnswered(string property, string declaration, string expected)
+    {
+        (await Read($$"""
+            <!doctype html><style>
+            #parent { font-size: 20px; letter-spacing: 2px; word-spacing: 4px; text-transform: uppercase }
+            #x { {{declaration}} }
+            </style><div id=parent><div id=x>x</div></div>
+            """, $"read('x', '{property}')")).Should().Be(expected);
+    }
+
     [TestCase("<!doctype html>", "italic | 700 | 20px | 2")]
     [TestCase("", "normal | 400 | 16px | normal")]
     public async Task ATableInheritsNoFontInQuirksMode(string doctype, string expected)
