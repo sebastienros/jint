@@ -12,8 +12,8 @@ namespace Jint.Tests.Runtime;
 /// what it has finished. This test asks each of them the same question. In a case, <c>«…»</c> marks an operand
 /// that may suspend. The case first runs as an ordinary method. Then it runs again for each operand, and once
 /// for all of them, with the operand behind an <c>await</c>, a <c>yield</c> or a <c>yield*</c>, in an async
-/// function, a generator and an async generator. The log of every evaluation, conversion, property access and
-/// call has to be the same, and so does the result.
+/// function, a generator and an async generator. An async generator also takes turns between the two. The log
+/// of every evaluation, conversion, property access and call has to be the same, and so does the result.
 /// </para>
 /// <para>
 /// Each run also ends the operand with a rejection or <c>throw()</c>, which has to look like an operand that
@@ -210,6 +210,54 @@ public class SuspensionAtEveryOperandTests
     [TestCase("throw «t('e')»;")]
     [TestCase("try { throw «t('e')»; } catch (e) { say('caught'); r = e; }")]
 
+    // Operands that always complete, on both sides of one that suspends, in statements with one and with two of
+    // those, and in every place a statement can stand
+    [TestCase("r = t(1) + «t(2)» + t(3); r = [r, t(4), «t(5)», «t(6)», t(7)]; r = t(r) + «t(8)»;")]
+    [TestCase("r = t(1) ? «t(2)» : t(3); r = [r, t(0) ? t(4) : «t(5)»];")]
+    [TestCase("r = t(1) ? t(2) + «t(3)» : «t(4)»;")]
+    [TestCase("r = t(1) && «t(2)»; r = [r, t(0) || «t(3)», t(null) ?? «t(4)»];")]
+    [TestCase("r = t(1) && «t(2)»;")]
+    [TestCase("r = o('a', { m(x, y) { return x + y; } })?.m(t(1), «t(2)»);")]
+    [TestCase("r = [t(null)?.m(«t(1)»), o('a', { m(x) { return x; } })?.[key('k', 'm')](«t(2)»)];")]
+    [TestCase("let x = 1; x += t(1) + «t(2)»; x += «t(3)»; r = x;")]
+    [TestCase("const q = { p: 1 }; o('a', q).p += «t(2)»; o('b', q)[key('k', 'p')] += «t(3)»; o('c', q)[key('l', 'z')] = «t(4)»; r = q;")]
+    [TestCase("const q = {}; o('a', q)[t('p')] = o('b', q)[t('q')] = «t(4)»; r = q;")]
+    [TestCase("class C { [t('a')]() {} [«t('b')»]() {} static [t('c')] = t(1); } r = names(C);")]
+    [TestCase("const C = class { static [t('a')]() {} static [«t('b')»]() {} static [t('c')]() {} }; r = names(C);")]
+    [TestCase("const a = [t(1), «t(2)»], b = t(3), { c = t(4), ...d } = o('d', { e: 5 }); r = [a, b, c, d];")]
+    [TestCase("const { a = t(1), b = «t(2)», c = t(3) } = o('d', {}); r = [a, b, c];")]
+    [TestCase("if (t(1)) r = t(2) + «t(3)»; else r = «t(4)»; a: r = [r, «t(5)»]; { r = [r, «t(6)»]; } { say('x'); r = [r, «t(7)»]; }")]
+    [TestCase("for (let i = t(0) + «t(1)», n = t(3); i < n; i++) r = [r, t(i), «t(i)»];")]
+    [TestCase("for (var i = (t(0), «t(1)»), n = t(3); i < n; i++) { say('b'); r = [r, «t(i)»]; }")]
+    [TestCase("for (const k in (t(0), «o('s', { x: 1, y: 2 })»)) r = [r, k, «t(1)»]; for (const k of [t(1), «t(2)»]) r = [r, k, t(3)];")]
+    [TestCase("let i = 0; do r = [r, t(i), «t('b')»]; while (++i < «t(2)»); while (i-- > «t(0)») r = [r, t('w'), «t('x')»];")]
+    [TestCase("switch (t(1)) { case «t(1)»: r = [t('a'), «t('b')»]; case 5: r = [r, t('c'), «t('d')»]; break; default: r = «t('e')»; }")]
+    [TestCase("try { r = t(1) + «t(2)»; throw t('e') + «t('g')»; } catch (e) { r = [r, e, t('c'), «t('d')»]; } finally { r = [r, t('f'), «t('h')»]; say('end'); }")]
+    [TestCase("for (const a of «list('s', [1, 2])») { try { r = [r, t(a), «t('b')»]; if (a === 1) continue; return [r, t('z'), «t('r')»]; } finally { r = [r, t('f'), «t('g')»]; } }")]
+    [TestCase("with (o('a', { p: 1 })) r = [t(p), «t(2)», p];")]
+    [TestCase("{ using a = (t(0), «res('a')»); r = [t(1), «t(2)»]; } { await using b = (t(0), «res('b')»); r = [r, t(3), «t(4)»]; }")]
+    [TestCase("return [t(1), «t(2)», t(3)];")]
+    [TestCase("throw t('e') + «t('f')» + t('g');")]
+
+    // Kinds of operands that no row above has
+    [TestCase("super[«key('k', 'p')»]++; r = super.p; «t(this, 'this')».#x++; --«t(this, 'this')».#x; r = [r, this.#x++, this.#x];")]
+    [TestCase("super[«key('k', 'p')»] ??= «t(2)»; super.p &&= «t(3)»; «t(this, 'this')».#x ||= «t(4)»; «t(this, 'this')».#x **= «num('n', 2)»; r = this.#x;")]
+    [TestCase("let x = 1; const f = () => x; x += «t(2)»; x ||= «t(3)»; x &&= t(4) + «t(5)»; r = f();")]
+    [TestCase("r = «o('a', { tag(...x) { return x.length; } })»[«key('k', 'tag')»]`x${«t(1)»}y${t(2)}`;")]
+    [TestCase("r = super[«key('k', 'm')»]`x${«t(1)»}y${«t(2)»}`;")]
+    [TestCase("r = `a${t(1)}b${`c${t(2)}d${«t(3)»}`}e${«t(4)»}`;")]
+    [TestCase("r = new («o('a', { K: Object })»[«key('k', 'K')»])(«t(null)») instanceof Object;")]
+    [TestCase("r = [«o('a', { b: { m(x) { return x; } } })»?.[«key('k', 'b')»]?.m?.(«t(1)», ...«list('s', [2])»), «o('b', {})».n?.[«t('z')»](«t(2)»)];")]
+    [TestCase("r = [delete o('a', { p: 1 })[«key('k', 'p')»], typeof o('b', { q: 1 })[«t('q')»], void o('c', { s: 1 })[«t('s')»]];")]
+    [TestCase("r = [t(0), ...«list('a', [1, 2])», t(3), ...list('b', [4]), «t(5)», ...«t([6], 'c')»];")]
+    [TestCase("const a = { get x() { say('get x'); return 1; }, [«key('k', 'y')»]: t(2), set x(v) { say('set x'); }, ...«o('s', { z: 3 })», ['q' + «t(4)»]: t(5) }; r = [a, a.x];")]
+    [TestCase("class G extends t(Object, 'B') { #p = 1; [t('a')] = t(1); static accessor [«key('k', 'b')»] = t(2); static #q = t(3); [«t('c')»]() {} } r = names(G);")]
+    [TestCase("r = typeof import(t('nothing'), { with: «o('w', {})» }).then(null, () => 0);")]
+    [TestCase("r = [t(0), await [t(1), «t(2)»].length, «t(3)»];")]
+    [TestCase("for (const { a = «t(1)», [«key('k', 'b')»]: b } = «o('s', { b: 2 })»; a < b;) { r = [a, «t(b)»]; break; }")]
+    [TestCase("for (let [i = «t(0)», n = t(2)] = «list('s', [])»; i < n; i++) r = [r, «t(i)»];")]
+    [TestCase("for (const [c, d = «t(1)»] in «o('s', { xy: 1, z: 2 })») r = [r, c, d, «t('b')»];")]
+
     // try and using
     [TestCase("try { r = «t(1)»; throw «t('e')»; } catch (e) { r = e + «t('c')»; } finally { r += «t('f')»; }")]
     [TestCase("try { return «t(1)»; } finally { «t('f')»; say('end'); }")]
@@ -323,12 +371,58 @@ public class SuspensionAtEveryOperandTests
         Run("async function*", "(yield ").Should().Be(expected);
     }
 
+    [TestCase("export const c = [t(1), «t(2)»], d = t(3); a = a + t(4) + «t(5)»; export default [t(6), «t(7)», a];")]
     [TestCase("export default «t(1)»; t('b'); a = a + 5;")]
     [TestCase("export default (a = a + «t(5)»); t(a);")]
     [TestCase("export default class extends «t(Object)» { static [(a = a + 5, t('x'))]() {} }; t('b');")]
     public void AnExportedDefaultThatSuspendsKeepsWhatIsAlreadyEvaluated(string body)
     {
         CompareModules(body);
+    }
+
+    /// <summary>
+    /// A <c>yield</c> of an async generator suspends in stages: for the await of its operand, for the consumer, and for
+    /// the await of what <c>return()</c> hands it. No operand of its statement may run again,
+    /// whatever stage ends it. The logs are Node 26's.
+    /// </summary>
+    [TestCase("Promise.resolve('p')", false, "next", "'v'", "statement, before, -> p false, after, r beforevafter, h, -> last false, end hn2, -> undefined true, -> undefined true")]
+    [TestCase("Promise.resolve('p')", false, "return", "'v'", "statement, before, -> p false, -> v true, -> undefined true, -> undefined true")]
+    [TestCase("Promise.resolve('p')", false, "return", "Promise.reject('bad')", "statement, before, -> p false, -> threw bad, -> undefined true, -> undefined true")]
+    [TestCase("Promise.resolve('p')", false, "throw", "'v'", "statement, before, -> p false, -> threw v, -> undefined true, -> undefined true")]
+    [TestCase("Promise.resolve('p')", true, "next", "'v'", "statement, before, -> p false, after, r beforevafter, finally, f, g, fg, h, -> last false, end hn2, -> undefined true, -> undefined true")]
+    [TestCase("Promise.resolve('p')", true, "return", "'v'", "statement, before, -> p false, finally, f, g, fg, -> v true, -> undefined true, -> undefined true")]
+    [TestCase("Promise.resolve('p')", true, "return", "Promise.reject('bad')", "statement, before, -> p false, caught bad, c, d, cd, finally, f, g, fg, h, -> last false, end hn2, -> undefined true, -> undefined true")]
+    [TestCase("Promise.resolve('p')", true, "throw", "'v'", "statement, before, -> p false, caught v, c, d, cd, finally, f, g, fg, h, -> last false, end hn2, -> undefined true, -> undefined true")]
+    [TestCase("Promise.reject('no')", false, "next", "'v'", "statement, before, -> threw no, -> undefined true, -> undefined true, -> undefined true")]
+    [TestCase("Promise.reject('no')", false, "return", "'v'", "statement, before, -> threw no, -> v true, -> undefined true, -> undefined true")]
+    [TestCase("Promise.reject('no')", false, "return", "Promise.reject('bad')", "statement, before, -> threw no, -> threw bad, -> undefined true, -> undefined true")]
+    [TestCase("Promise.reject('no')", false, "throw", "'v'", "statement, before, -> threw no, -> threw v, -> undefined true, -> undefined true")]
+    [TestCase("Promise.reject('no')", true, "next", "'v'", "statement, before, caught no, c, d, cd, finally, f, g, fg, h, -> last false, end hv, -> undefined true, -> undefined true, -> undefined true")]
+    [TestCase("Promise.reject('no')", true, "return", "'v'", "statement, before, caught no, c, d, cd, finally, f, g, fg, h, -> last false, -> v true, -> undefined true, -> undefined true")]
+    [TestCase("Promise.reject('no')", true, "return", "Promise.reject('bad')", "statement, before, caught no, c, d, cd, finally, f, g, fg, h, -> last false, -> threw bad, -> undefined true, -> undefined true")]
+    [TestCase("Promise.reject('no')", true, "throw", "'v'", "statement, before, caught no, c, d, cd, finally, f, g, fg, h, -> last false, -> threw v, -> undefined true, -> undefined true")]
+    public void AYieldOfAnAsyncGeneratorRunsItsStatementOnce(string operand, bool inTry, string how, string argument, string expected)
+    {
+        var statement = $"log.push('statement'); r = t('before') + (yield {operand}) + t('after'); log.push('r ' + r);";
+        var body = inTry
+            ? $"try {{ {statement} }} catch (e) {{ log.push('caught ' + e); r = t('c') + await t('d'); log.push(r); }} finally {{ log.push('finally'); r = t('f') + await t('g'); log.push(r); }}"
+            : statement;
+
+        var log = new Engine().Evaluate($$"""
+            (async () => {
+              const log = [], t = x => { log.push(x); return x; };
+              const g = async function* () { let r; {{body}} r = t('h') + (yield 'last'); log.push('end ' + r); };
+              for (let pass = 0; pass < 2; pass++) {
+                const it = g();
+                for (const step of [() => it.next(), () => it.{{how}}({{argument}}), () => it.next('n2'), () => it.next('n3')])
+                  try { const s = await step(); log.push('-> ' + s.value + ' ' + s.done); } catch (e) { log.push('-> threw ' + e); }
+                log.push('|');
+              }
+              return log.join(', ');
+            })()
+            """).UnwrapIfPromise(TestBudgets.WedgeCeiling).AsString();
+
+        log.Should().Be($"{expected}, |, {expected}, |");
     }
 
     private const string Log = "const log = [], t = x => { if (log.push(typeof x === 'object' ? 'object' : String(x)) > 200) throw new Error('endless'); return x; };";
@@ -492,6 +586,12 @@ public class SuspensionAtEveryOperandTests
             { name: 'async generator, yield', driver: 'asyncGenerator', prefix: 'async *', suspend: yielded, fail: 'fault' },
             { name: 'async generator, yield*', driver: 'asyncGenerator', prefix: 'async *', suspend: x => `(yield* oneAsync(${x}))`, fail: 'fault' },
           ];
+          // Both kinds in one statement, beside each other and one in the other. Only for all operands at once.
+          const mixed = [
+            { name: 'async generator, await and yield', suspend: (x, i) => i % 2 ? yielded(x) : awaited(x) },
+            { name: 'async generator, yield and await', suspend: (x, i) => i % 2 ? awaited(x) : yielded(x) },
+            { name: 'async generator, nested', suspend: (x, i) => i % 2 ? yielded(awaited(x)) : awaited(yielded(x)) },
+          ];
           if (!needsAsync) frames.push(
             { name: 'generator, yield', driver: 'generator', prefix: '*', suspend: yielded, fail: 'fault' },
             { name: 'generator, yield of a yield', driver: 'generator', prefix: '*', suspend: x => yielded(yielded(x)), fail: 'fault' },
@@ -511,6 +611,7 @@ public class SuspensionAtEveryOperandTests
           const only = (at, wrap, others = x => `(${x})`) => (x, i) => i === at ? wrap(x) : others(x);
 
           const completes = await baseline(only());
+          for (const frame of mixed) await compare('all operands', { driver: 'asyncGenerator', prefix: 'async *', ...frame }, completes, frame.suspend);
           for (const frame of frames) {
             await compare('all operands', frame, completes, frame.suspend);
             for (const at of positions) await compare(`operand ${at}`, frame, completes, only(at, frame.suspend));

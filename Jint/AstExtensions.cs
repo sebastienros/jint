@@ -108,11 +108,11 @@ internal static class AstExtensions
         // `{ [(sideEffect(), "k")]: v }` (SequenceExpression) or `{ [new Key()]: v }` bind the
         // property "undefined" without running the key expression at all.
         //
-        // The handler comes from the engine's per-node cache rather than being rebuilt here: a suspension
-        // inside the key expression parks its replay state under the handler instance that parked it, so a
-        // fresh instance per evaluation would lose it and re-run the whole key subtree on resume.
+        // The engine keeps the handler per node, and a frame that suspends inside keeps it for its resume: the
+        // replay state of the key expression is parked under the handler instance that parked it, so a fresh
+        // instance per evaluation would lose it and re-run the whole key subtree on resume.
         var context = engine._evaluationContext;
-        var result = engine.GetOrBuildPropertyKeyExpression(expression).GetValue(context);
+        var result = (JsValue) engine.EvaluatePropertyKeyExpression(context, expression);
 
         // If the expression suspended the generator (e.g., yield in computed property name),
         // return the value. The caller should check ExecutionContext.Suspended.

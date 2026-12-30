@@ -158,8 +158,7 @@ internal sealed class JintVariableDeclaration : JintStatement<VariableDeclaratio
     /// <remarks>
     /// A suspension inside a declarator's initializer makes the statement list replay this statement on
     /// resume, and a replay that restarted at the first declarator re-ran every declarator before the
-    /// suspended one: the completed-await memo hands back the awaits, so what repeated was exactly the
-    /// declarators that do not await — their side effects, and a let/const initialized again with the second
+    /// suspended one, with their side effects, and initialized a let/const again with the second
     /// value. The index the walk suspended at is parked on the suspendable, keyed by this handler
     /// (handler trees are shared, so it cannot be a field here), read back only while resuming, and cleared
     /// when a resumed walk completes; <see cref="Expressions.JintSequenceExpression"/> keeps its operand

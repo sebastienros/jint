@@ -232,7 +232,7 @@ internal sealed class ExpressionCache
                 var argument = jse._argument.GetValue(context);
 
                 // If generator suspended during spread expression evaluation, stop processing before
-                // GetIterator. Resume re-evaluates the spread (the await inside is cached).
+                // GetIterator. Resume evaluates the spread again, and what is inside it finds its own place.
                 if (context.IsSuspended())
                 {
                     return i;

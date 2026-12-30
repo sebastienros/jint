@@ -537,11 +537,6 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
                 // the strength of the first step's success.
                 close = false;
 
-                if (suspendable is not null)
-                {
-                    engine.ExecutionContext.ClearCompletedAwaitsIfNotResuming();
-                }
-
                 DeclarativeEnvironment? iterationEnv = null;
                 JsValue nextValue;
                 var skipLhsSetup = false;

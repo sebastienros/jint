@@ -15,13 +15,12 @@ namespace Jint.Runtime.Interpreter.Expressions;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Jint resumes a suspended generator or async function by replaying the statement it suspended in. The awaits
-/// and yields that already completed hand back their memoized values, so whatever is not one of them runs again
-/// unless its handler parks its own position. A pattern that replayed from its first element stepped its iterator
-/// again for every element before the suspended one and bound the rest to the wrong values, read every property
-/// before the suspended one a second time, and let the construct around it evaluate the right-hand side again; a
-/// <c>throw()</c> at a default could miss its <c>yield</c> altogether, because the re-stepped value no longer
-/// needed the default (sebastienros/jint#4313).
+/// Jint resumes a suspended generator or async function by replaying the statement it suspended in. Whatever that
+/// statement had already evaluated runs again unless its handler parks its own position. A pattern that replayed
+/// from its first element stepped its iterator again for every element before the suspended one and bound the rest
+/// to the wrong values, read every property before the suspended one a second time, and let the construct around it
+/// evaluate the right-hand side again; a <c>throw()</c> at a default could miss its <c>yield</c> altogether,
+/// because the re-stepped value no longer needed the default (sebastienros/jint#4313).
 /// </para>
 /// <para>
 /// The spec has each element step the iterator once and each property read once, left to right:
@@ -40,7 +39,7 @@ namespace Jint.Runtime.Interpreter.Expressions;
 /// <para>
 /// Three things make that work. The pattern's state is keyed by its AST node on the suspendable, never in a field:
 /// handler trees are shared. A default, a computed key and a member target are evaluated through the engine's
-/// per-node handler cache (<see cref="Engine.GetOrBuildPropertyKeyExpression"/>) rather than a handler built for
+/// per-node handler cache (<see cref="Engine.EvaluatePropertyKeyExpression"/>) rather than a handler built for
 /// the occasion, because the replay state of whatever suspended inside them is keyed by that handler. And an array
 /// pattern always runs the iterator protocol here, with no array fast path, since a lane picked from the array's
 /// state at the start would not be the right one to resume in after the suspension.
@@ -243,7 +242,7 @@ internal sealed partial class DestructuringPatternAssignmentExpression
                         value = pendingValue ?? StepValue(iterator, ref done);
                         if (value.IsUndefined())
                         {
-                            value = EvaluateInitializer(context, assignmentPattern, property: null, engine.GetOrBuildPropertyKeyExpression(assignmentPattern.Right));
+                            value = EvaluateResumableInitializer(context, assignmentPattern, property: null);
                             if (context.IsSuspended())
                             {
                                 close = false;
@@ -356,7 +355,7 @@ internal sealed partial class DestructuringPatternAssignmentExpression
                 }
                 else if (identifier is null || p.Computed)
                 {
-                    var keyValue = engine.GetOrBuildPropertyKeyExpression(p.Key).GetValue(context);
+                    var keyValue = (JsValue) engine.EvaluatePropertyKeyExpression(context, p.Key);
                     if (context.IsSuspended())
                     {
                         return Suspended(suspendable!, pattern, argument, iterator: null, done: false, source, processedProperties, i, key: null, value: null, valueIsFinal: false, target: null);
@@ -392,7 +391,7 @@ internal sealed partial class DestructuringPatternAssignmentExpression
                         value = pendingValue ?? source.Get(sourceKey);
                         if (value.IsUndefined())
                         {
-                            value = EvaluateInitializer(context, assignmentPattern, p, engine.GetOrBuildPropertyKeyExpression(assignmentPattern.Right));
+                            value = EvaluateResumableInitializer(context, assignmentPattern, p);
                             if (context.IsSuspended())
                             {
                                 return Suspended(suspendable!, pattern, argument, iterator: null, done: false, source, processedProperties, i, sourceKey, JsValue.Undefined, valueIsFinal: false, reference);
@@ -474,6 +473,14 @@ internal sealed partial class DestructuringPatternAssignmentExpression
     }
 
     /// <summary>
+    /// <see cref="EvaluateInitializer"/> of this lane, through the handler that a suspension inside it parked under.
+    /// </summary>
+    private static JsValue EvaluateResumableInitializer(EvaluationContext context, AssignmentPattern pattern, AssignmentProperty? property)
+    {
+        return (JsValue) context.Engine.EvaluatePropertyKeyExpression(context, pattern.Right, InitializerFunctionName(pattern, property));
+    }
+
+    /// <summary>
     /// <see cref="ResolveTarget"/> of this lane: a member expression goes through the engine's per-node handler, so
     /// that a suspension inside it (<c>[o[await k]] = it</c>) finds its own replay state again. Null for a nested
     /// pattern, and when the target suspended: what came back is the suspension's sentinel, never a reference to write
@@ -487,7 +494,7 @@ internal sealed partial class DestructuringPatternAssignmentExpression
         }
 
         var engine = context.Engine;
-        var result = engine.GetOrBuildPropertyKeyExpression(member).Evaluate(context);
+        var result = engine.EvaluatePropertyKeyExpression(context, member, asReference: true);
         if (context.IsSuspended())
         {
             engine._referencePool.Return(result as Reference);

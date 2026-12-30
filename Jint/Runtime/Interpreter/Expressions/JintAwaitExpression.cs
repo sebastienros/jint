@@ -22,12 +22,6 @@ internal sealed class JintAwaitExpression : JintExpression
         var asyncInstance = engine.ExecutionContext.AsyncFunction;
         var asyncGenerator = engine.ExecutionContext.AsyncGenerator;
 
-        // === Async generator: return cached completed await value ===
-        if (asyncGenerator?._completedAwaits?.TryGetValue(_expression, out var agCached) == true)
-        {
-            return agCached;
-        }
-
         // === Async generator: check if resuming from THIS await point ===
         if (asyncGenerator is not null && asyncGenerator._isResuming
             && asyncGenerator._lastYieldNode is JintAwaitExpression lastAg
@@ -43,15 +37,7 @@ internal sealed class JintAwaitExpression : JintExpression
                 Throw.JavaScriptException(engine, returnValue, _expression.Location);
             }
 
-            asyncGenerator._completedAwaits ??= new Dictionary<object, JsValue>();
-            asyncGenerator._completedAwaits[_expression] = returnValue;
             return returnValue;
-        }
-
-        // === Async function: return cached completed await value ===
-        if (asyncInstance?._completedAwaits?.TryGetValue(_expression, out var completedValue) == true)
-        {
-            return completedValue;
         }
 
         // === Async function: check if resuming from THIS await point ===
@@ -69,9 +55,6 @@ internal sealed class JintAwaitExpression : JintExpression
                 asyncInstance._resumeWithThrow = false;
                 Throw.JavaScriptException(engine, returnValue, _expression.Location);
             }
-
-            asyncInstance._completedAwaits ??= new Dictionary<object, JsValue>();
-            asyncInstance._completedAwaits[_expression] = returnValue;
 
             return returnValue;
         }

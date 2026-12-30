@@ -538,6 +538,58 @@ public class GarbageCollectionTests
     }
 
     /// <summary>
+    /// A frame that is suspended in a computed key, or in a default or a target of a pattern, keeps the handler for its
+    /// resume. The handler reaches the engine, so nothing may keep it by the node of a script that engines share.
+    /// </summary>
+    [Test]
+    public void ASharedPreparedScriptWithASuspendedKeyDoesNotRetainEngines([Values] bool resumed)
+    {
+        var prepared = Engine.PrepareScript("""
+            var o = { p: 1 };
+            function f() { return 'k' + o.p; }
+            function* key() { return { [f() + o.p + (yield 1)]: 0 }; }
+            function* fallback() { let a; ({ a = f() + o.p + (yield 1) } = {}); return a; }
+            function* target() { [o[f() + o.p + (yield 1)]] = [0]; }
+            var suspended = [];
+            for (const g of [key, fallback, target]) {
+              // the first rounds warm the caches of the handlers
+              for (let i = 0; i < 3; i++) { const it = g(); it.next(); it.next('a'); }
+              const last = g();
+              last.next();
+              suspended.push(last);
+            }
+            """);
+
+        const int count = 20;
+        var references = new List<WeakReference>(count);
+        for (var i = 0; i < count; i++)
+        {
+            references.Add(EvaluateAndForget(prepared, resumed));
+        }
+
+        Collect();
+
+        var aliveCount = references.Count(static r => r.IsAlive);
+        aliveCount.Should().Be(0, $"{aliveCount} of {count} engines were not collected - the shared script still leads to their handlers.");
+
+        GC.KeepAlive(prepared);
+
+        // NoInlining so the engine reference cannot be stack-rooted in this frame across the collection.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static WeakReference EvaluateAndForget(Prepared<Script> prepared, bool resumed)
+        {
+            var engine = new Engine();
+            engine.Execute(prepared);
+            if (resumed)
+            {
+                engine.Execute("for (const it of suspended) it.next('b');");
+            }
+
+            return new WeakReference(engine);
+        }
+    }
+
+    /// <summary>
     /// One tagged-template site, reached through a function call rather than merely parsed, handing its
     /// template object back as the script's completion value.
     /// </summary>

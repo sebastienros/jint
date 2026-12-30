@@ -1488,9 +1488,54 @@ public sealed partial class Engine : IDisposable
     // handler instance that parked it, so a key expression rebuilt on every evaluation can never find its
     // own parked state. Building it afresh made `{ [f() + await g()]: 1 }` replay the whole key subtree
     // and call f twice (issue #3142), and `[a = side() + await p] = []` call side twice (issue #4313).
+    // The ceiling can empty the cache while a frame is suspended in such a handler, so that frame parks the
+    // handler itself (KeyHandlerSuspendData).
     private Dictionary<Expression, JintExpression>? _propertyKeyExpressions;
 
-    internal JintExpression GetOrBuildPropertyKeyExpression(Expression expression)
+    /// <summary>
+    /// Evaluates an expression that has no handler of its own in the tree around it, through the cache above: to its
+    /// value, to a function or class called <paramref name="functionName"/> when that is given, or, for
+    /// <paramref name="asReference"/>, to what <see cref="JintExpression.Evaluate"/> answers.
+    /// </summary>
+    /// <remarks>
+    /// When the frame suspends inside, it keeps the handler, and the resume takes it from there. The frame and not the
+    /// cache, which can be emptied before the resume, and not a weak table keyed by the node, which would keep the
+    /// engine alive as long as a prepared script that engines share.
+    /// </remarks>
+    internal object EvaluatePropertyKeyExpression(
+        EvaluationContext context,
+        Expression expression,
+        string? functionName = null,
+        bool asReference = false)
+    {
+        var suspendable = ExecutionContext.Suspendable;
+        var handler = suspendable is { IsResuming: true } && suspendable.Data.TryTake(expression, out KeyHandlerSuspendData? parked)
+            ? parked.Handler
+            : GetOrBuildPropertyKeyExpression(expression);
+
+        object result;
+        if (asReference)
+        {
+            result = handler.Evaluate(context);
+        }
+        else if (functionName is not null)
+        {
+            result = handler.EvaluateNamed(context, functionName);
+        }
+        else
+        {
+            result = handler.GetValue(context);
+        }
+
+        if (suspendable is not null && suspendable.IsSuspended)
+        {
+            suspendable.Data.GetOrCreate<KeyHandlerSuspendData>(expression).Handler = handler;
+        }
+
+        return result;
+    }
+
+    private JintExpression GetOrBuildPropertyKeyExpression(Expression expression)
     {
         var cache = _propertyKeyExpressions ??= new Dictionary<Expression, JintExpression>();
         if (!cache.TryGetValue(expression, out var built))
@@ -1533,9 +1578,8 @@ public sealed partial class Engine : IDisposable
         // _evaluatedScripts is kept on purpose: it holds only ASTs, and it is what makes the next run of a
         // script cache its rebuilt tree straight away instead of going through the uncached first evaluation.
         //
-        // _propertyKeyExpressions is kept on purpose too. Its handler identity is what a generator or an async
-        // function suspended inside a computed key finds its parked state by (issue #3142), and either can
-        // resume after this call; rebuilding the handler would replay the key's side effects.
+        // _propertyKeyExpressions is kept too, as the remarks of the public method say. A frame that is suspended
+        // inside a computed key does not depend on it: it holds the handler itself (KeyHandlerSuspendData).
 
         var realm = Realm;
         if (realm._dynamicFunctionCache is { } dynamicFunctions)

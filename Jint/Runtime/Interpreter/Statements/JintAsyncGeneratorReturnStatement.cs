@@ -70,16 +70,7 @@ internal sealed class JintAsyncGeneratorReturnStatement : JintStatement<ReturnSt
                 Throw.JavaScriptException(engine, awaited, _statement.Location);
             }
 
-            // A later replay of the body that passes through here again - as the replays of the awaits in the
-            // operand do - finds the completed await instead of evaluating the operand a second time.
-            generator._completedAwaits ??= new Dictionary<object, JsValue>();
-            generator._completedAwaits[_statement] = awaited;
             return new Completion(CompletionType.Return, awaited, _statement);
-        }
-
-        if (generator._completedAwaits?.TryGetValue(_statement, out var completed) == true)
-        {
-            return new Completion(CompletionType.Return, completed, _statement);
         }
 
         var value = _argument.GetValue(context);

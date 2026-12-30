@@ -839,8 +839,6 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
 
         while (true)
         {
-            context.Engine.ExecutionContext.ClearCompletedAwaitsIfNotResuming();
-
             if (!resumeUpdateOnce && !skipTestOnce && _test != null)
             {
                 debugHandler?.OnStep(_test._expression);
@@ -848,10 +846,8 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
                 var testHeld = _test.GetBooleanValue(context);
 
                 // The suspension check has to precede the result check, not sit inside its false
-                // branch. A yield/await in the test suspends and yet leaves a *truthy* value behind
-                // whenever the suspending expression's value is the memoized one — which is exactly
-                // what the trip after a resume does, since the resume's memo is not cleared until
-                // the loop stops resuming. Testing the value first let that trip fall through into
+                // branch. A yield in the test that suspends can leave a *truthy* value behind: what
+                // it hands out. Testing the value first let that trip fall through into
                 // the body: the loop ran one extra iteration per resume, incrementing the loop
                 // variable a second time and yielding the wrong value on the next trip.
                 if (context.IsSuspended())

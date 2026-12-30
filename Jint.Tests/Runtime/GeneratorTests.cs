@@ -879,8 +879,8 @@ public class GeneratorTests
         // https://tc39.es/ecma262/#sec-generator-function-definitions-runtime-semantics-evaluation:
         // every evaluation of `yield * AssignmentExpression` evaluates its operand and drives the
         // resulting iterator to completion, so a loop that comes back round to the same yield* node
-        // starts a fresh delegation. Jint replays a generator body from the top on each resume and
-        // memoized what each yield node had already returned; the memo was never invalidated, so the
+        // starts a fresh delegation. Jint used to replay a generator body on each resume from a
+        // memo of what each yield node had already returned; the memo was never invalidated, so the
         // second iteration answered the outer yield from the first iteration's value without ever
         // evaluating the operand -- which abandoned the delegation and, because the operand carries
         // the loop's own decrement here, left n unchanged and the loop running forever.

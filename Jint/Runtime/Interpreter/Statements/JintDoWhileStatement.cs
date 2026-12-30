@@ -65,8 +65,6 @@ internal sealed class JintDoWhileStatement : JintIterationStatement<DoWhileState
 
         do
         {
-            context.Engine.ExecutionContext.ClearCompletedAwaitsIfNotResuming();
-
             if (!skipBodyOnce)
             {
                 var completion = _body.Execute(context);

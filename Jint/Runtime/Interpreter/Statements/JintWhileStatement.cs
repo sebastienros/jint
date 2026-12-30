@@ -72,8 +72,6 @@ internal sealed class JintWhileStatement : JintIterationStatement<WhileStatement
 
         while (true)
         {
-            context.Engine.ExecutionContext.ClearCompletedAwaitsIfNotResuming();
-
             if (!skipTestOnce)
             {
                 if (context.DebugMode)
