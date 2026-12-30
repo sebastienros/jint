@@ -58,8 +58,8 @@ public sealed class BrowserOptions
 }
 ```
 
-Each public type and the option has XML documentation. The API baseline is
-`Jint.Tests.Browser/Verify/PublicApiTest.verified.txt`.
+Each public type and the option has XML documentation, in the style of [`docs/xml-doc-style.md`](../xml-doc-style.md).
+The API baseline is `Jint.Tests.Browser/Verify/PublicApiTest.verified.txt`.
 
 ### Notes on the API
 
@@ -120,7 +120,8 @@ it, `letter-spacing: banana` would reach the host as text.
 - **The deadline is checked before and after each call**, directly (`Engine.Constraints.Check()`, as the canvas does).
   The query's own checkpoint does a full check only on every 256th call, so it is not enough.
 - **A bad size is refused.** A size that is negative or not finite fails with an `InvalidOperationException` instead of
-  being laid out. A very large one is clamped as an `aspect-ratio` height is.
+  being laid out. A very large one is clamped: a width to the longest length the layout reads ($2^{25}$px,
+  `ResolvedLengths`), and a height to the rows that `DefiniteRows` allows an `aspect-ratio`.
 - **Every exception from `Measure` is wrapped** in an `InvalidOperationException` that names the measurer's type, with
   the original as its inner exception. It is never swallowed. Without the wrapper, script could catch an
   `ArgumentException` or a `NotSupportedException` (`DomFailures.Guard`), and a `TimeoutException` would be recorded as
@@ -145,8 +146,8 @@ One test pins each row.
 ## One seam between the layout and the host
 
 `FlatLayout.SizeQuery` asks one internal class, kept by `PageLayout`, three questions about a box: its max-content
-width, its min-content width, and its text height at a width. That class collects the text, keeps the answers, calls the host and checks what comes back. Nothing else in the package
-calls `Measure`.
+width, its min-content width, and its text height at a width. That class collects the text, keeps the answers, calls
+the host and checks what comes back. Nothing else in the package calls `Measure`.
 
 ```mermaid
 flowchart LR
@@ -161,9 +162,10 @@ flowchart LR
 ```
 
 **Every size query must reach this class.** Queries are created in two places: `PageLayout` (`CreateUnretainedSizes`,
-`CreateSizes`) and `NativeCssReadContext.MeasureSizes`, which `getComputedStyle` reads through. A measurer handed to only one of them makes `getComputedStyle(box).width` and `box.getBoundingClientRect().width`
-disagree for a shrunk inline-block. So the query finds the page's text class itself, the way it finds its viewport
-(`ViewportOf`). A test compares the two reads.
+`CreateSizes`) and `NativeCssReadContext.MeasureSizes`, which `getComputedStyle` reads through. A measurer handed to
+only one of them makes `getComputedStyle(box).width` and `box.getBoundingClientRect().width` disagree for a shrunk
+inline-block. So the query finds the page's text class itself, the way it finds its viewport (`ViewportOf`). A test
+compares the two reads.
 
 **Without a measurer the field is null.** Each entry point tests it first: no style read, no walk over text.
 
@@ -185,6 +187,15 @@ answers both what is measured and whether the box may shrink.
   Dropping it there would join `<a>Home</a> <a>About</a>` into one word that cannot wrap.
 - **A segment without runs is no segment.** A box without a segment holds no text.
 - **A replaced element or a form control has no inline content.** The text in a `<textarea>` is its value.
+
+The specifications behind the walk:
+
+- A block-level box between text puts the text before and after it in separate anonymous blocks
+  ([CSS 2 §9.2.1.1](https://www.w3.org/TR/CSS2/visuren.html#anonymous-block-level)).
+- Collapsible white space at the start and at the end of a line is removed
+  ([CSS Text 3 §4.1.2](https://drafts.csswg.org/css-text-3/#white-space-phase-2)).
+- Each run of text directly inside a flex container is an anonymous flex item
+  ([Flexbox §4](https://drafts.csswg.org/css-flexbox/#flex-items)).
 
 The three answers are:
 
@@ -208,11 +219,16 @@ width. Otherwise `<button><i class="icon"></i></button>` would be zero wide, and
 | An inline box | `WidthOf`, where it falls back to the parent's width | Its fit width |
 | An `inline-flex` row with an auto width | `BlockWidth` | As wide as its items and its text, no wider than its container |
 
-The fit width is CSS 2 §10.3.5, on the content box, plus the box's own padding and border:
+The fit width is the shrink-to-fit width of [CSS 2 §10.3.5](https://www.w3.org/TR/CSS2/visudet.html#float-width), which
+§10.3.9 gives an inline-block with an auto width. It is worked out on the content box, and the box adds its own padding
+and border:
 
 $$
 \text{fit} = \min(\max(\text{min-content},\ \text{available}),\ \text{max-content})
 $$
+
+`available` is the content width of the box's parent, less the box's own padding and border. CSS gives an inline box
+no `width` (§10.3.1); in the flat model its box is as wide as its content, by the same formula.
 
 - **Every other box keeps today's width.** That includes an inline box with a block-level child, such as a custom
   element around an app (CSS 2 §9.2.1.1), a box with an image or a form control inside, those elements themselves, and
@@ -235,6 +251,8 @@ $$
 \text{rows} = \max(\text{text rows},\ 1 + \text{rows of inline children}) + \text{rows of block children}
 $$
 
+- **An inline child** is a child box in flow whose `display` is `inline`, `inline-block`, `inline-flex` or
+  `inline-grid`. Every other child box is a block child.
 - **Text rows** are the box's text height at its content width plus 1/64px, rounded up to 16px rows. The 1/64px is the
   tolerance of `FlexRow.Lines`: padding added and taken away again can land just under the measured width and add a
   line.
@@ -297,6 +315,8 @@ Scripts see boxes closer to the ones the host draws, not equal to them.
 - **No inline flow.** A span is as wide as its text, but it sits in a row of its own at its container's left edge, not
   inside a line. `getClientRects()` stays one rectangle, and a `Range` still measures zeros.
 - **Heights stay rows of 16px.** Three lines of 24px take five rows. There are no margins and no vertical padding.
+- **An ordinary block ignores an authored `height`.** A chart container with `height: 400px` reports its rows, unless
+  it is a flex column or absolutely positioned. A definite `height` comes as its own change, not with the hook.
 - **A short line with many inline children is too tall.** `<p>By <a>Ann</a> in <a>News</a></p>` takes three rows: one
   for the paragraph and one for each link.
 - **Canvas and SVG text keep their estimates.** `measureText` assumes half an em per character, and
