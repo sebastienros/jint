@@ -46,7 +46,7 @@ internal sealed partial class PageLayout
     internal PageLayout(PageRuntime runtime)
     {
         _runtime = runtime;
-        TextMeasurer = runtime.Options.TextMeasurer;
+        Text = runtime.Options.TextMeasurer is { } measurer ? new PageText(measurer, runtime) : null;
         _scrollJob = FireScroll;
     }
 
@@ -55,8 +55,8 @@ internal sealed partial class PageLayout
     /// </summary>
     internal ElementVisibility Visibility { get; } = new(useComputedStyle: true);
 
-    /// <summary>What sizes the page's text, as its options said when its engine was built; <see langword="null"/> for rows.</summary>
-    internal TextMeasurer? TextMeasurer { get; }
+    /// <summary>What sizes the document's text, as the options said when its engine was built; <see langword="null"/> without a measurer.</summary>
+    internal PageText? Text { get; }
 
     /// <summary>How far the page is scrolled down, in CSS pixels.</summary>
     internal double ScrollY => _scrollY;
@@ -80,7 +80,7 @@ internal sealed partial class PageLayout
     {
         var document = _runtime.Document;
         var traversal = document is not null && Visibility.CascadeAvailable ? CssCascade.Traversal.Current(document) : null;
-        return new(document, Visibility, _runtime.Viewport.Width, traversal, null, null, TextMeasurer, _runtime.Dom.CssCheckpoint, _runtime.Dom.CancellationToken);
+        return new(document, Visibility, _runtime.Viewport.Width, traversal, null, null, Text, _runtime.Dom.CssCheckpoint, _runtime.Dom.CancellationToken);
     }
 
     private FlatLayout.SizeQuery CreateSizes()

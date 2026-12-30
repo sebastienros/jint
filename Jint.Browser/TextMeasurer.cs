@@ -8,8 +8,8 @@ namespace Jint.Browser;
 /// </para>
 /// <para>
 /// It must not call a <see cref="Page"/> or a <see cref="Browser"/>, nor wait for something that does. An exception it
-/// throws reaches whoever reads the geometry; a script sees an <see cref="ArgumentException"/> or a
-/// <see cref="NotSupportedException"/> as an error that it can catch.
+/// throws reaches whoever reads the geometry as the inner exception of an <see cref="InvalidOperationException"/>, which
+/// a script cannot catch.
 /// </para>
 /// <para>
 /// The same arguments must give the same size for as long as the browser lives: answers are cached. A font that a page
@@ -55,8 +55,13 @@ public readonly record struct TextSize(double Width, double Height);
 
 /// <summary>The properties of an element that decide how large its text is.</summary>
 /// <remarks>
+/// <para>
 /// Every string is what <c>getComputedStyle(element)</c> answers for the property. Styles compare by value, so one can be
 /// part of a cache key.
+/// </para>
+/// <para>
+/// Treat a value you cannot read, such as <c>calc(1px + 2%)</c>, as the default of its property, and do not throw for it.
+/// </para>
 /// </remarks>
 public sealed record TextStyle
 {
@@ -66,8 +71,8 @@ public sealed record TextStyle
     /// <summary>Gets the computed <c>font-size</c> in CSS pixels. Defaults to 16.</summary>
     public double FontSize { get; init; } = 16;
 
-    /// <summary>Gets the <c>font-weight</c>, a number such as <c>700</c> in the style of an element. Defaults to <c>normal</c>.</summary>
-    public string FontWeight { get; init; } = "normal";
+    /// <summary>Gets the <c>font-weight</c>, a number from 1 to 1000. Defaults to <c>400</c>.</summary>
+    public string FontWeight { get; init; } = "400";
 
     /// <summary>Gets the <c>font-style</c>. Defaults to <c>normal</c>.</summary>
     public string FontStyle { get; init; } = "normal";
@@ -78,8 +83,8 @@ public sealed record TextStyle
     /// <summary>Gets the <c>letter-spacing</c>: <c>normal</c> or a length in pixels. Defaults to <c>normal</c>.</summary>
     public string LetterSpacing { get; init; } = "normal";
 
-    /// <summary>Gets the <c>word-spacing</c>, a length such as <c>0px</c> in the style of an element. Defaults to <c>normal</c>.</summary>
-    public string WordSpacing { get; init; } = "normal";
+    /// <summary>Gets the <c>word-spacing</c>, a length in pixels or a percentage. Defaults to <c>0px</c>.</summary>
+    public string WordSpacing { get; init; } = "0px";
 
     /// <summary>Gets the <c>white-space</c>. Defaults to <c>normal</c>.</summary>
     public string WhiteSpace { get; init; } = "normal";

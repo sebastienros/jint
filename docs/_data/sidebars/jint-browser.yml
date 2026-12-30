@@ -21,6 +21,8 @@
     link: /packages/jint-browser/events-and-workers/
   - label: DevTools Protocol
     link: /packages/jint-browser/devtools/
+  - label: Text measuring
+    link: /packages/jint-browser/text-measuring/
   - label: Performance
     link: /packages/jint-browser/performance/
   - label: Budgets

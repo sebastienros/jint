@@ -66,7 +66,7 @@ public sealed class BrowserOptions
     /// <summary>Gets or sets what measures the text of every page. Defaults to <see langword="null"/>: text has no size.</summary>
     /// <remarks>
     /// With one, a box that is sized from its content is as wide as its text. Heights stay rows of 16 pixels, and
-    /// nothing is placed inside a line. Boxes are then computed for each read instead of being kept between reads.
+    /// nothing is placed inside a line. Boxes are then computed for each read, and only the measurements are kept.
     /// </remarks>
     public TextMeasurer? TextMeasurer { get; set; }
 

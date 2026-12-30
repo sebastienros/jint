@@ -15,27 +15,17 @@ internal readonly record struct InlineText(TextParagraph[] Paragraphs, bool Only
 {
     internal bool IsEmpty => Paragraphs.Length == 0;
 
-    // https://html.spec.whatwg.org/multipage/rendering.html#replaced-elements and #form-controls: an element whose
-    // rendering is not made of its children's text. What is inside is a fallback, a value or a list the user opens.
+    // What is inside these is a fallback, a value or a list the user opens, not text of the box. A button draws its content.
     internal static bool IsDrawnWithoutText(Element element) => element.NamespaceUri == Namespaces.Svg
-        || element is
-        {
-            NamespaceUri: Namespaces.Html,
-            LocalName: "img" or "iframe" or "video" or "audio" or "canvas" or "embed" or "object"
-                or "input" or "select" or "textarea" or "meter" or "progress"
-        };
-
-    /// <summary>Whether <paramref name="element"/> is never an inline box, whatever its <c>display</c>.</summary>
-    internal static bool IsReplacedOrControl(Element element)
-        => IsDrawnWithoutText(element) || element is { NamespaceUri: Namespaces.Html, LocalName: "button" };
+        || FlatLayout.SizeQuery.IsReplacedOrControl(element) && element.LocalName != "button";
 
     /// <summary>
-    /// Whether nothing is left of <paramref name="text"/> under <paramref name="whiteSpace"/>
-    /// (https://drafts.csswg.org/css-text-3/#white-space-phase-1): <c>pre-line</c> keeps its line breaks.
+    /// Whether nothing is left of <paramref name="run"/> at either end of a line
+    /// (https://drafts.csswg.org/css-text-3/#white-space-phase-2): <c>pre-line</c> keeps its line breaks.
     /// </summary>
-    internal static bool Collapses(string text, string whiteSpace)
-        => whiteSpace is not ("pre" or "pre-wrap" or "break-spaces")
-            && text.AsSpan().IndexOfAnyExcept(whiteSpace == "pre-line" ? " \t" : " \t\r\n") < 0;
+    internal static bool Collapses(TextRun run)
+        => run.Style.WhiteSpace is not ("pre" or "pre-wrap" or "break-spaces")
+            && run.Text.AsSpan().IndexOfAnyExcept(run.Style.WhiteSpace == "pre-line" ? " \t" : " \t\r\n") < 0;
 }
 
 /// <summary>Runs that are laid out together, compared by value: equal text in equal styles has one size.</summary>
@@ -51,12 +41,16 @@ internal sealed class TextParagraph : IEquatable<TextParagraph>
         foreach (var run in runs)
         {
             hash.Add(run);
+            Length += run.Text.Length;
         }
 
         _hash = hash.ToHashCode();
     }
 
     internal ReadOnlySpan<TextRun> Runs => _runs;
+
+    /// <summary>The characters of all runs.</summary>
+    internal long Length { get; }
 
     public bool Equals(TextParagraph? other)
         => ReferenceEquals(this, other) || other is not null && _hash == other._hash && Runs.SequenceEqual(other.Runs);

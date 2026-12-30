@@ -295,7 +295,7 @@ internal sealed partial class FlatLayout
         ElementVisibility visibility,
         double viewportWidth,
         CssCascade.Traversal? cascade, SizeMeasurements? measurements, PageLayoutDiagnostics? diagnostics,
-        TextMeasurer? measurer, Action? checkpoint = null, CancellationToken token = default)
+        PageText? pageText, Action? checkpoint = null, CancellationToken token = default)
     {
         internal SizeQuery(Document? document, ElementVisibility visibility, double viewportWidth,
             CssCascade.Traversal? cascade, Action? checkpoint = null, CancellationToken token = default)
@@ -1038,7 +1038,7 @@ internal sealed partial class FlatLayout
             }
             else
             {
-                width = measurer is null
+                width = pageText is null
                     ? Math.Min(available, PreferredContentWidth(element, 0) + edges)
                     : ShrinkToFit(element, available - edges) + edges;
             }
@@ -1209,13 +1209,13 @@ internal sealed partial class FlatLayout
             if (CssCascade.ValueOf(style, "display") is not ("block" or "flow-root" or "list-item" or "flex" or "grid"
                 or "inline-block" or "inline-flex" or "inline-grid"))
             {
-                return measurer is null ? null : ShrunkWidth(element, style, available);
+                return pageText is null ? null : ShrunkWidth(element, style, available);
             }
 
             var authored = LengthOf(style, "width", available);
             var maximum = LengthOf(style, "max-width", available);
             var minimum = LengthOf(style, "min-width", available);
-            var shrunk = measurer is null || authored is not null ? null : ShrunkWidth(element, style, available);
+            var shrunk = pageText is null || authored is not null ? null : ShrunkWidth(element, style, available);
             if (authored is null && maximum is null && minimum is null)
             {
                 return shrunk;
@@ -1269,12 +1269,23 @@ internal sealed partial class FlatLayout
         /// </summary>
         internal bool IsInline(Element element)
             => cascade?.LayoutOf(element) is { } style && CssCascade.ValueOf(style, "display") == "inline"
-                && element is not { NamespaceUri: Jint.HtmlParser.Namespaces.Html, LocalName: "img" or "iframe" or "video" or "audio" or "canvas" or "embed" or "object" or "input" or "select" or "textarea" or "button" or "meter" or "progress" }
+                && !IsReplacedOrControl(element)
                 && (element is not { NamespaceUri: Jint.HtmlParser.Namespaces.Svg, LocalName: "svg" } || element.ParentNode is Element { NamespaceUri: Jint.HtmlParser.Namespaces.Svg })
                 && !IsOutOfFlow(element, cascade)
                 && CssCascade.ValueOf(style, "float") is null or "" or "none"
                 // Only the root has a box and no box around it.
                 && BoxParent(element) is { } parent && FlexRow.ArrangementOf(parent, cascade) == FlexRow.Arrangement.Flow;
+
+        /// <summary>
+        /// Whether <paramref name="element"/> is a replaced element, a form control or a gauge, whose box is one of its own
+        /// whatever its display computes to (https://html.spec.whatwg.org/multipage/rendering.html#widgets).
+        /// </summary>
+        internal static bool IsReplacedOrControl(Element element) => element is
+        {
+            NamespaceUri: Jint.HtmlParser.Namespaces.Html,
+            LocalName: "img" or "iframe" or "video" or "audio" or "canvas" or "embed" or "object"
+                or "input" or "select" or "textarea" or "button" or "meter" or "progress"
+        };
 
         /// <summary>
         /// The width a percentage margin or padding of <paramref name="element"/> is of, or <see langword="null"/> without a
@@ -1358,7 +1369,7 @@ internal sealed partial class FlatLayout
 
             var widest = 0d;
             var wrapAt = minimum ? 0 : double.PositiveInfinity;
-            var measured = measurer is not null && TryTextWidth(element, wrapAt, out widest);
+            var measured = pageText is not null && TryTextWidth(element, wrapAt, out widest);
             foreach (var child in Children(element))
             {
                 Step();
@@ -1413,7 +1424,7 @@ internal sealed partial class FlatLayout
         {
             if (depth >= IntrinsicDepth || !FlexRow.IsHorizontal(element, cascade))
             {
-                return measurer is null ? RowHeight : MeasuredContent(element, depth, minimum: false);
+                return pageText is null ? RowHeight : MeasuredContent(element, depth, minimum: false);
             }
 
             return _maxContent is not null && _maxContent.TryGetValue((element, depth), out var known)
@@ -1432,19 +1443,19 @@ internal sealed partial class FlatLayout
                 Step();
                 if (!IsOutOfFlow(child, cascade))
                 {
-                    sum += FlexRow.ItemOf(child, FlexRow.Indefinite, cascade, nestedBasis, nestedMinimum, measurer is not null).Hypothetical;
+                    sum += FlexRow.ItemOf(child, FlexRow.Indefinite, cascade, nestedBasis, nestedMinimum, pageText is not null).Hypothetical;
                     items++;
                 }
             }
 
             // https://drafts.csswg.org/css-flexbox/#flex-items: each run of text directly inside is an item of its own.
             var measured = false;
-            if (measurer is not null && InlineTextOf(element) is { IsEmpty: false } text)
+            if (pageText is not null && InlineTextOf(element) is { IsEmpty: false } text)
             {
                 measured = true;
                 foreach (var paragraph in text.Paragraphs)
                 {
-                    sum += SizeOf(paragraph, double.PositiveInfinity).Width;
+                    sum += pageText.SizeOf(paragraph, double.PositiveInfinity).Width;
                     items++;
                 }
             }
@@ -1471,7 +1482,7 @@ internal sealed partial class FlatLayout
             var arrangement = depth >= IntrinsicDepth ? FlexRow.Arrangement.Flow : FlexRow.ArrangementOf(element, cascade);
             if (arrangement is not (FlexRow.Arrangement.Row or FlexRow.Arrangement.Wrap))
             {
-                return measurer is null ? RowHeight : MeasuredContent(element, depth, minimum: true);
+                return pageText is null ? RowHeight : MeasuredContent(element, depth, minimum: true);
             }
 
             return _minContent is not null && _minContent.TryGetValue((element, depth), out var known)
@@ -1490,7 +1501,7 @@ internal sealed partial class FlatLayout
                 Step();
                 if (!IsOutOfFlow(child, cascade))
                 {
-                    var item = FlexRow.ItemOf(child, FlexRow.Indefinite, cascade, nestedBasis, nestedMinimum, measurer is not null);
+                    var item = FlexRow.ItemOf(child, FlexRow.Indefinite, cascade, nestedBasis, nestedMinimum, pageText is not null);
                     var contribution = FlexRow.MinContribution(child, item, FlexRow.Indefinite, cascade, nestedMinimum);
                     total = arrangement == FlexRow.Arrangement.Wrap ? Math.Max(total, contribution) : total + contribution;
                     items++;
@@ -1498,12 +1509,12 @@ internal sealed partial class FlatLayout
             }
 
             var measured = false;
-            if (measurer is not null && InlineTextOf(element) is { IsEmpty: false } text)
+            if (pageText is not null && InlineTextOf(element) is { IsEmpty: false } text)
             {
                 measured = true;
                 foreach (var paragraph in text.Paragraphs)
                 {
-                    var contribution = SizeOf(paragraph, 0).Width;
+                    var contribution = pageText.SizeOf(paragraph, 0).Width;
                     total = arrangement == FlexRow.Arrangement.Wrap ? Math.Max(total, contribution) : total + contribution;
                     items++;
                 }
@@ -1590,7 +1601,7 @@ internal sealed partial class FlatLayout
             for (var i = 0; i < sizes.Length; i++)
             {
                 Step();
-                sizes[i] = FlexRow.ItemOf(items[i], available, cascade, basis, minimum, measurer is not null);
+                sizes[i] = FlexRow.ItemOf(items[i], available, cascade, basis, minimum, pageText is not null);
             }
 
             var gap = items.Count > 1 ? ColumnGap(container, available) : 0;

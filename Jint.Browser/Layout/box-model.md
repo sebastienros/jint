@@ -84,14 +84,17 @@ The box's margins are not applied, so it stays at its parent's left edge. An inl
 to it, and there is no inline flow to place it in.
 
 **Text has a width when the host measures it.** `BrowserOptions.TextMeasurer` answers how large a paragraph is at a
-width; `Layout/FlatLayout.Text.cs` asks it and nothing else does. Without one no rule below applies, no style is read for
+width; `PageText`, one for each document, calls it and nothing else does. `Layout/FlatLayout.Text.cs` collects the text
+and asks `PageText`, which checks the page's budget around the call, wraps what the measurer throws, refuses a size that
+is negative or not finite, and keeps the answers. Without a measurer no rule below applies, no style is read for
 it and no text node is walked. A box's *inline content* is its child text and the text of its
 [inline boxes](https://www.w3.org/TR/CSS2/visuren.html#inline-formatting), in tree order, one run for each text node, with
 the style `getComputedStyle` answers for the element that holds it. A `<br>` ends a paragraph, and so does a block-level
 child, whose siblings are in [anonymous blocks](https://www.w3.org/TR/CSS2/visuren.html#anonymous-block-level); an
 inline-block, a replaced element or a float is passed over. The text of a `display: contents` child is its parent's. A
-paragraph of nothing but white space that [collapses](https://drafts.csswg.org/css-text-3/#white-space-phase-1) is left
-out; white space beside other text is passed on, since it can be the space between two words. Then:
+text node of nothing but collapsible white space is left out at
+[either end of its line](https://drafts.csswg.org/css-text-3/#white-space-phase-2); inside a line it is passed on, since
+it can be the space between two words. Then:
 
 - A box sized from its content counts its text at its max-content width, where it counts one row without a measurer: an
   absolutely positioned box that shrinks to fit, and a flex item with an automatic basis. The item's automatic minimum
@@ -108,9 +111,10 @@ out; white space beside other text is passed on, since it can be the space betwe
 
 Padding on an inline box inside a line is not added to the line; the box is only never narrower than that one inline box.
 Heights are still rows, a shrunk box still sits in a row of its own at its parent's left edge, `getClientRects()` is one
-rectangle and a `Range` measures zeros. Nothing is kept between reads
+rectangle and a `Range` measures zeros. No box is kept between reads
 ([layout invalidation](../../docs/design/layout-invalidation.md)): text properties are not measurement properties, and a
-box that shrinks to its text would be a coupling of the rows inside it. One query asks about equal runs at one width once.
+box that shrinks to its text would be a coupling of the rows inside it. The measurer's answers are kept: a document
+asks about equal runs at one width once, until it holds 4,096 answers or 4 million characters and starts over.
 
 **A wrapping flex row is collected into lines.** [CSS Flexbox §9.3](https://drafts.csswg.org/css-flexbox/#algo-line-break)
 puts items on a line while their hypothetical widths — each one's basis clamped by its min and max widths — and the

@@ -59,6 +59,8 @@ public sealed class TextWidthTests
     [TestCase("<span id=x>ab<span style='display:contents'>cd</span></span>", 32)]
     [TestCase("<span id=x style='white-space:pre'>ab\ncdef</span>", 32)]
     [TestCase("<span id=x style='white-space:pre'>  </span>", 16)]
+    // White space between two inline boxes is a space, and none at either end of the line.
+    [TestCase("<span id=x> <a>ab</a> <a>cd</a> <br> <a>e</a> </span>", 40)]
     public async Task TextIsDividedAtForcedBreaksOnly(string markup, double width) => await WidthIs(markup, width);
 
     /// <summary>
@@ -75,6 +77,10 @@ public sealed class TextWidthTests
     [TestCase("<img id=x alt='text'>")]
     [TestCase("<input id=x value='text'>")]
     [TestCase("<button id=x>Save</button>")]
+    [TestCase("<button id=x><i class=icon></i></button>")]
+    [TestCase("<button><b id=x class=icon></b></button>")]
+    [TestCase("<button id=x style='display:inline-block'><i class=icon></i></button>")]
+    [TestCase("<a id=x style='display:inline-block'><i class=icon></i></a>")]
     [TestCase("<button id=x style='display:inline'>Save</button>")]
     [TestCase("<select id=x><option>One</option></select>")]
     [TestCase("<textarea id=x>text</textarea>")]
@@ -166,7 +172,7 @@ public sealed class TextWidthTests
     public async Task AChangeOfTextOrFontIsInTheNextRead(string change, string expected)
     {
         await using var browser = NewBrowser(new FixedTextMeasurer());
-        var page = await PageWithAsync(browser, "<p><span id=x>Hello</span></p>");
+        var page = await PageWithAsync(browser, "<p><span id=x style='display:inline-block'>Hello</span></p>");
         (await page.EvaluateAsync<string>(
             $"(() => {{ const read = () => x.getBoundingClientRect().width + ',' + getComputedStyle(x).width; const before = read(); {change}; return before + ' ' + read(); }})()"))
             .Should().Be("40,40px " + expected);
@@ -174,15 +180,17 @@ public sealed class TextWidthTests
     }
 
     /// <summary>
-    /// https://drafts.csswg.org/cssom/#resolved-values: the width of an inline box is the one its rectangle has here, with
-    /// and without a measurer. A browser answers <c>auto</c>.
+    /// https://drafts.csswg.org/cssom/#resolved-values: the resolved width of an inline-block is the one its box has, and
+    /// that of an inline box is <c>auto</c>, with and without a measurer.
     /// </summary>
-    [TestCase(true, "40,40px,40")]
-    [TestCase(false, "800,800px,800")]
-    public async Task EveryReadOfAWidthAgrees(bool measured, string expected)
+    [TestCase("inline-block", true, "40,40px,40")]
+    [TestCase("inline-block", false, "800,800px,800")]
+    [TestCase("inline", true, "40,auto,40")]
+    [TestCase("inline", false, "800,auto,800")]
+    public async Task EveryReadOfAWidthAgrees(string display, bool measured, string expected)
     {
         await using var browser = NewBrowser(measured ? new FixedTextMeasurer() : null);
-        var page = await PageWithAsync(browser, "<p><span id=x>Hello</span></p>");
+        var page = await PageWithAsync(browser, $"<p><span id=x style='display:{display}'>Hello</span></p>");
         (await page.EvaluateAsync<string>("[x.getBoundingClientRect().width, getComputedStyle(x).width, x.offsetWidth].join()"))
             .Should().Be(expected);
         (await page.BoundingBoxAsync("#x"))!.Value.Width.Should().Be(measured ? 40 : 800);

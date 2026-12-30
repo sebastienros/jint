@@ -108,7 +108,7 @@ The following paths deliberately keep the existing fresh-query behavior:
   that bypass Browser bindings. Even a customization that happens to be read-only takes this conservative
   fallback; no public host contract is restricted or replaced by an implicit invalidation obligation.
 - A `BrowserOptions.TextMeasurer`. A box can then follow from properties that no retained measurement tracks, such as
-  `font-size` and `letter-spacing`, and from text anywhere inside it. Its answers are kept for one query.
+  `font-size` and `letter-spacing`, and from text anywhere inside it. Only its answers are kept, by text, style and width.
 - `Page.RunOnLoopAsync` callbacks. This internal escape hatch can run arbitrary native writes, so its whole
   callback is suspended. Public `Page.EvaluateAsync` goes through the tracked script bindings instead.
 - Active CSS rule-usage coverage for this document. Recomputing preserves coverage observations, including

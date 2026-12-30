@@ -15,13 +15,13 @@ internal sealed class NativeCssReadContext
     private readonly double _viewportWidth;
     private readonly Action _verify;
     private readonly CancellationToken _token;
-    private readonly TextMeasurer? _measurer;
+    private readonly PageText? _pageText;
     private FlatLayout.SizeQuery? _sizes;
     private bool _failed;
 
     internal NativeCssReadContext(NativeCssQuery query, CssCascade.Traversal traversal,
         Document document, ElementVisibility visibility, double viewportWidth,
-        TextMeasurer? measurer, Action verify, CancellationToken token)
+        PageText? pageText, Action verify, CancellationToken token)
     {
         Query = query;
         Traversal = traversal;
@@ -30,7 +30,7 @@ internal sealed class NativeCssReadContext
         _viewportWidth = viewportWidth;
         _verify = verify;
         _token = token;
-        _measurer = measurer;
+        _pageText = pageText;
     }
 
     /// <summary>The viewport width the document's boxes are laid out in.</summary>
@@ -55,7 +55,7 @@ internal sealed class NativeCssReadContext
         {
             Verify();
             // No Visibility.CreateTraversal here: metric callbacks enter the SAME cascade/query.
-            return _sizes ??= new(_document, _visibility, _viewportWidth, Traversal, measurements, diagnostics, _measurer, Verify, _token);
+            return _sizes ??= new(_document, _visibility, _viewportWidth, Traversal, measurements, diagnostics, _pageText, Verify, _token);
         }
         catch { Discard(); throw; }
     }

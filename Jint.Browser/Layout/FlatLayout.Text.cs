@@ -11,7 +11,6 @@ internal sealed partial class FlatLayout
     {
         private Dictionary<Element, InlineText>? _inlineText;
         private Dictionary<Element, TextStyle>? _textStyles;
-        private Dictionary<(TextParagraph Paragraph, double Available), TextSize>? _textSizes;
 
         /// <summary>
         /// The width of <paramref name="element"/>'s own text wrapped at <paramref name="available"/>, its widest line;
@@ -23,7 +22,7 @@ internal sealed partial class FlatLayout
             var text = InlineTextOf(element);
             foreach (var paragraph in text.Paragraphs)
             {
-                width = Math.Max(width, SizeOf(paragraph, available).Width);
+                width = Math.Max(width, pageText!.SizeOf(paragraph, available).Width);
             }
 
             return !text.IsEmpty;
@@ -37,7 +36,7 @@ internal sealed partial class FlatLayout
         private bool TryInlineWidth(Element child, double available, out double width)
         {
             width = 0;
-            if (InlineText.IsReplacedOrControl(child) || !IsInline(child) || !InlineTextOf(child).OnlyInline)
+            if (!IsInline(child) || !InlineTextOf(child).OnlyInline)
             {
                 return false;
             }
@@ -50,31 +49,6 @@ internal sealed partial class FlatLayout
             }
 
             return true;
-        }
-
-        // The measurer's answer, once per query for equal runs at one width.
-        private TextSize SizeOf(TextParagraph paragraph, double available)
-        {
-            if (_textSizes is not null && _textSizes.TryGetValue((paragraph, available), out var size))
-            {
-                return size;
-            }
-
-            // The call cannot be interrupted, so a budget that is spent ends the read before another one.
-            token.ThrowIfCancellationRequested();
-            checkpoint?.Invoke();
-            size = measurer!.Measure(paragraph.Runs, available);
-            if (!IsSize(size.Width) || !IsSize(size.Height))
-            {
-                throw new InvalidOperationException(string.Create(System.Globalization.CultureInfo.InvariantCulture,
-                    $"The text measurer answered {size.Width} x {size.Height}. A size must be finite and not negative."));
-            }
-
-            size = new(Math.Min(size.Width, ResolvedLengths.MaxPixels), Math.Min(size.Height, ResolvedLengths.MaxPixels));
-            (_textSizes ??= new())[(paragraph, available)] = size;
-            return size;
-
-            static bool IsSize(double value) => double.IsFinite(value) && value >= 0;
         }
 
         /// <summary>
@@ -103,7 +77,6 @@ internal sealed partial class FlatLayout
         {
             var flow = FlexRow.ArrangementOf(element, cascade) == FlexRow.Arrangement.Flow;
             var onlyInline = true;
-            var blank = true;
             List<TextRun>? runs = null;
             List<TextParagraph>? paragraphs = null;
             for (var node = element.FirstChild; node is not null;)
@@ -115,7 +88,6 @@ internal sealed partial class FlatLayout
                     if (TextStyleOf((Element) text.ParentNode!) is { } style)
                     {
                         (runs ??= []).Add(new TextRun(text.Data, style));
-                        blank = blank && InlineText.Collapses(text.Data, style.WhiteSpace);
                     }
                 }
                 else if (node is Element child)
@@ -131,7 +103,7 @@ internal sealed partial class FlatLayout
                         case BoxKind.Box when child is { NamespaceUri: Namespaces.Html, LocalName: "br" }:
                             EndParagraph();
                             break;
-                        case BoxKind.Box when flow && !InlineText.IsReplacedOrControl(child) && IsInline(child):
+                        case BoxKind.Box when flow && IsInline(child):
                             enter = true;
                             break;
                         case BoxKind.Box:
@@ -147,16 +119,22 @@ internal sealed partial class FlatLayout
             EndParagraph();
             return new InlineText(paragraphs is null || IsInsideFallback(element) ? [] : [.. paragraphs], onlyInline);
 
-            // White space beside other text is the measurer's to collapse; text that is nothing else makes no line box.
+            // White space at either end of a line is removed (https://drafts.csswg.org/css-text-3/#white-space-phase-2), so a
+            // run of nothing else is left out there. Between other text it can be the space between two words, which the
+            // measurer collapses.
             void EndParagraph()
             {
-                if (runs is { Count: > 0 } && !blank)
+                if (runs is null) return;
+                var start = 0;
+                var end = runs.Count;
+                while (start < end && InlineText.Collapses(runs[start])) start++;
+                while (end > start && InlineText.Collapses(runs[end - 1])) end--;
+                if (start < end)
                 {
-                    (paragraphs ??= []).Add(new TextParagraph([.. runs]));
+                    (paragraphs ??= []).Add(new TextParagraph([.. runs[start..end]]));
                 }
 
-                runs?.Clear();
-                blank = true;
+                runs.Clear();
             }
 
             Node? Following(Node from, bool enter)
@@ -220,7 +198,7 @@ internal sealed partial class FlatLayout
         /// </summary>
         private double? ShrunkWidth(Element element, Styling.NativeCssComputedStyle style, double available)
         {
-            if (InlineText.IsReplacedOrControl(element) || BoxParent(element) is not { } parent
+            if (IsReplacedOrControl(element) || BoxParent(element) is not { } parent
                 || FlexRow.ArrangementOf(parent, cascade) != FlexRow.Arrangement.Flow)
             {
                 return null;
