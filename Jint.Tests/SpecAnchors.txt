@@ -818,6 +818,7 @@ ecma262 sec-source-text-module-record-initialize-environment
 ecma262 sec-source-text-module-records
 ecma262 sec-speciesconstructor
 ecma262 sec-static-semantics-allprivateidentifiersvalid
+ecma262 sec-static-semantics-boundnames
 ecma262 sec-static-semantics-classelementevaluation
 ecma262 sec-static-semantics-contains
 ecma262 sec-static-semantics-containsexpression

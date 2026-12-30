@@ -5860,7 +5860,14 @@ public sealed partial class Engine : IDisposable
             {
                 var jintFunctionDefinition = GetOrCreateFunctionDefinition(f.Declaration);
                 var fo = intrinsicFunction.InstantiateFunctionObject(jintFunctionDefinition, lexEnv, privateEnv);
-                varEnv.SetMutableBinding(f.Name, fo, strict: false);
+                if (f.Slot >= 0)
+                {
+                    varEnv.SetSlot(f.Slot, f.Name, fo, strict: false);
+                }
+                else
+                {
+                    varEnv.SetMutableBinding(f.Name, fo, strict: false);
+                }
             }
         }
 

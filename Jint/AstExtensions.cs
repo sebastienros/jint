@@ -592,7 +592,7 @@ internal static class AstExtensions
         {
             if (defaultExport)
             {
-                exportEntries.Add(new("default", null, null, "*default*"));
+                exportEntries.Add(new("default", null, null, SourceTextModuleRecord.DefaultBindingName));
             }
         }
         else

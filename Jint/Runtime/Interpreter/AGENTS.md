@@ -63,6 +63,9 @@ that runs twice; usually nothing throws.
 - **What a script declares at its top level with `let`, `const` or `class` has a slot too**, in a `GlobalLexicalSegment` that no
   chain of environments contains: `SlotLocationCache` compares the global environment and hands out the segment. Such a binding
   never owns a string, because the host and later scripts read it. A segment is never resized; each script adds its own.
+- **The names that a module declares have slots in its `ModuleEnvironment`.** An import has none, so a site that finds one is not
+  remembered: its value is in the other module, whose slot the import remembers. A name known when the module is parsed, `*default*`
+  included, belongs into the layout: a name that comes later marks the environment (`_hasInjectedBindings`).
 - **A lane that enqueues its own `PromiseReaction` wraps the continuation in `PromiseOperations.MakeJobCallback`**, or a host's
   `JobCallbacks` hook misses it.
 - **Re-raise a throw completion with `Throw.JavaScriptException(engine, value, in completion)`.** It marks the exception. Without the
