@@ -3081,12 +3081,13 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
         // — NOT the raw SetProperty primitive — so side-effecting overrides still run. ObjectPrototype is
         // itself a PlainObject and overrides SetOwnProperty to flip ObjectChangeFlags.ArrayIndex (which
         // disables the array fast-access path); skipping it silently breaks inherited-index iteration in
-        // Array.prototype.concat/sort. One PlainObject overrides [[DefineOwnProperty]] without also overriding
-        // SetOwnProperty: %ArrayIteratorPrototype%, whose override sets Engine._arrayIteratorNextMayBeReplaced. It
-        // cannot reach this lane while it is in built-in-shape mode, which the mask below excludes, and it leaves
-        // that mode only through a DefineOwnProperty or a RemoveOwnProperty, both of which set the flag, or a host's
-        // raw SetProperty (see that field). So skipping its DefineOwnProperty here loses nothing, and for every other
-        // PlainObject this routing is equivalent to the full path.
+        // Array.prototype.concat/sort. Two PlainObjects override [[DefineOwnProperty]] without also overriding
+        // SetOwnProperty, and skipping either's here loses nothing. %ArrayIteratorPrototype%'s sets
+        // Engine._arrayIteratorNextMayBeReplaced: it cannot reach this lane while it is in built-in-shape mode, which
+        // the mask below excludes, and it leaves that mode only through a DefineOwnProperty or a RemoveOwnProperty, both
+        // of which set the flag, or a host's raw SetProperty (see that field). %Promise.prototype%'s moves
+        // _propertiesVersion, which storing a new property does as well. For every other PlainObject this routing is
+        // equivalent to the full path.
         //
         // The `_initialized` gate keeps the absence check honest: a lazily-initialized PlainObject
         // (intrinsic prototypes, GlobalObject, NumberPrototype) populates _properties in Initialize(), so

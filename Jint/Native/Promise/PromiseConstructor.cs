@@ -164,15 +164,16 @@ internal sealed partial class PromiseConstructor : Constructor
     /// A promise is answered as it is only when its <c>constructor</c> is <c>%Promise%</c>: one whose
     /// <c>constructor</c> is anything else, a subclass's or another realm's, is wrapped in a new <c>%Promise%</c>, and a
     /// <c>constructor</c> getter that throws throws here, which is the await's throw completion before anything has
-    /// suspended. An untouched promise skips the read (<see cref="IsUntouchedPromise"/>). Only the two type tests are
-    /// inlined into the caller, so a primitive costs what it did and reads no realm; an object costs one call.
+    /// suspended. An untouched promise skips the read (<see cref="IsUntouchedPromise"/>). What is inlined into the caller
+    /// is the two type tests and <see cref="IsKnownUntouched"/>: a primitive costs what it did and reads no realm, an
+    /// untouched promise costs four comparisons, and any other object costs one call.
     /// </remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static JsPromise? ResolveForAwait(Engine engine, JsValue value)
     {
         if (value is JsPromise promise)
         {
-            return ResolvePromiseInRunningRealm(engine, promise);
+            return IsKnownUntouched(engine, promise) ? promise : ResolvePromiseInRunningRealm(engine, promise);
         }
 
         if (value is ObjectInstance)
@@ -190,7 +191,23 @@ internal sealed partial class PromiseConstructor : Constructor
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal static JsPromise ResolveForAwaitToPromise(Engine engine, JsValue value)
-        => engine.Realm.Intrinsics.Promise.ResolveForAwaitToPromise(value);
+        => ResolveForAwait(engine, value) ?? (JsPromise) engine.Realm.Intrinsics.Promise.PromiseResolve(value);
+
+    /// <summary>
+    /// Whether <paramref name="promise"/> is certain to be untouched (<see cref="IsUntouchedPromise"/>) in the running
+    /// realm, which is not looked up: the engine has one, and its <c>Promise.prototype</c> is as an earlier await found it
+    /// (<see cref="Engine._untouchedPromisePrototype"/>). <see langword="false"/> says nothing;
+    /// <see cref="ResolvePromiseInRunningRealm"/> then finds out.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool IsKnownUntouched(Engine engine, JsPromise promise)
+    {
+        var prototype = engine._untouchedPromisePrototype;
+        return prototype is not null
+               && ReferenceEquals(promise._prototype, prototype)
+               && promise._properties is null
+               && prototype.IsAsLastFoundUntouched;
+    }
 
     /// <summary>
     /// <see cref="ResolveForAwaitToPromise(Engine, JsValue)"/> against this <c>%Promise%</c> rather than the running
@@ -202,7 +219,15 @@ internal sealed partial class PromiseConstructor : Constructor
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static JsPromise ResolvePromiseInRunningRealm(Engine engine, JsPromise promise)
-        => engine.Realm.Intrinsics.Promise.ResolvePromiseForAwait(promise);
+    {
+        var intrinsic = engine.Realm.Intrinsics.Promise;
+        if (!engine._hasSecondRealm && intrinsic.PrototypeObject.TryRememberUntouched())
+        {
+            engine._untouchedPromisePrototype = intrinsic.PrototypeObject;
+        }
+
+        return intrinsic.ResolvePromiseForAwait(promise);
+    }
 
     /// <summary>
     /// An object that is not a promise: IsPromise is false, so nothing is read before a new <c>%Promise%</c> is

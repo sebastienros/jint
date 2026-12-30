@@ -24,6 +24,9 @@ internal sealed partial class PromisePrototype : Prototype
     private PropertyDescriptor? _constructorDescriptor;
     private uint _constructorDescriptorVersion;
 
+    // _propertiesVersion when TryRememberUntouched last succeeded.
+    private uint _untouchedVersion;
+
     internal PromisePrototype(
         Engine engine,
         Realm realm,
@@ -38,6 +41,57 @@ internal sealed partial class PromisePrototype : Prototype
     {
         CreateProperties_Generated();
         CreateSymbols_Generated();
+
+        // An assignment to `constructor` changes its value in place. Through [[Set]] that ends in DefineOwnProperty below,
+        // but the member-write cache would store into the descriptor directly; this keeps it on [[Set]].
+        GetOwnProperty(CommonProperties.Constructor)._flags |= PropertyDescriptor.WritesThroughDefineOwnProperty;
+    }
+
+    /// <summary>
+    /// A definition that finds the property there changes its descriptor in place, which does not move
+    /// <see cref="ObjectInstance._propertiesVersion"/>. Here it does, because <see cref="IsAsLastFoundUntouched"/> compares
+    /// nothing else. An assignment ends here too
+    /// (https://tc39.es/ecma262/#sec-ordinarysetwithowndescriptor step 2.d.iv).
+    /// </summary>
+    public override bool DefineOwnProperty(JsValue property, PropertyDescriptor desc)
+    {
+        var defined = base.DefineOwnProperty(property, desc);
+
+        // After the write: the value of a host's lazy descriptor is read before it, by code that may await.
+        unchecked { _propertiesVersion++; }
+        return defined;
+    }
+
+    /// <summary>
+    /// Whether nothing has changed an own property of this prototype since <see cref="TryRememberUntouched"/> last
+    /// succeeded, so that its <c>constructor</c> is still its realm's <c>%Promise%</c>: one comparison, for the await of
+    /// an untouched promise. A host that writes to the <see cref="PropertyDescriptor.Value"/> of the descriptor it fetched
+    /// bypasses it, as it does <see cref="Engine._arrayIteratorNextMayBeReplaced"/>.
+    /// </summary>
+    internal bool IsAsLastFoundUntouched
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _propertiesVersion == _untouchedVersion;
+    }
+
+    /// <summary>
+    /// Has <see cref="IsAsLastFoundUntouched"/> answer <see langword="true"/> until an own property changes, and answers
+    /// whether it could: <see cref="HasIntrinsicConstructor"/> holds, and every script write to that <c>constructor</c>
+    /// moves <see cref="ObjectInstance._propertiesVersion"/>. That needs the descriptor <see cref="Initialize"/> marked, and
+    /// the built-in shape, without which <c>ObjectInstance.Set</c> stores into a descriptor directly. A script that
+    /// deletes or replaces the <c>constructor</c>, or gives this prototype an integer key, ends one of the two for good.
+    /// </summary>
+    internal bool TryRememberUntouched()
+    {
+        if (!HasIntrinsicConstructor
+            || (_constructorDescriptor!._flags & PropertyDescriptor.WritesThroughDefineOwnProperty) == PropertyFlag.None
+            || (_type & InternalTypes.BuiltinShapeMode) == InternalTypes.Empty)
+        {
+            return false;
+        }
+
+        _untouchedVersion = _propertiesVersion;
+        return true;
     }
 
     /// <summary>
