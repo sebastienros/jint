@@ -56,9 +56,8 @@ internal sealed class Shape
     //   JsObject.CreateFromEntries) goes through TryAdd: MaxTreeSize, MaxShapeProperties, and MaxFanout, which counts
     //   only the children that came this way. The last two of the list may stop earlier, at a budget of their own:
     //   JsonParser.ShapeTransitionBudget per call, Engine.HostShapeTransitionBudget.
-    // - a whole layout at once goes through AddRange, which refuses nothing. The program text bounds a literal of
-    //   plain data, Engine.FunctionLiteralShapeBudget one with functions, and Engine.HostShapeTransitionBudget a
-    //   JsObjectLayout.
+    // - a whole layout at once goes through AddRange, which refuses nothing. Engine.LiteralShapeBudget bounds object
+    //   literals, and Engine.HostShapeTransitionBudget a JsObjectLayout.
     internal const int MaxTreeSize = 16 * 1024;
 
     // The root of this tree, itself for the root. A reference, because a literal may have thousands of names and

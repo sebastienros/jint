@@ -28,7 +28,8 @@ internal sealed class JintObjectExpression : JintExpression
     // guaranteed to be torn down. An integer-like own key reorders ahead of the string keys on first
     // enumeration and forces the object to deopt to a dictionary, so such literals skip the
     // shape-backed build and take the dictionary path directly — matching the spread / JSON.parse /
-    // constructor shape paths, which pre-exclude digit-leading keys for the same reason.
+    // constructor shape paths, which pre-exclude digit-leading keys for the same reason. Also false once the
+    // engine has refused this literal a shape (TryGetShape).
     private bool _fastKeysShapeable;
 
     // The hidden-class shape this literal builds, cached so every execution after the first reuses it
@@ -286,9 +287,10 @@ internal sealed class JintObjectExpression : JintExpression
         // shape and a flat slot array — no per-property PropertyDescriptor, no dictionary. Duplicate-keyed
         // literals (e.g. { a:1, a:2 }) and literals whose values may suspend mid-build fall through to the
         // general dictionary path below.
-        if (_fastKeysDistinct && _fastKeysShapeable && !_maySuspend)
+        if (_fastKeysDistinct && _fastKeysShapeable && !_maySuspend
+            && TryBuildObjectFastShapeBacked(context, engine) is { } shaped)
         {
-            return BuildObjectFastShapeBacked(context, engine);
+            return shaped;
         }
 
         ObjectInstance obj;
@@ -337,9 +339,10 @@ internal sealed class JintObjectExpression : JintExpression
     /// hidden-class shape plus a flat slot array. The shape (property names -> slot indices, shared
     /// across all objects of this layout under the same prototype) is derived once and cached on the
     /// node, so every later execution just allocates a single right-sized store array and fills it — no
-    /// PropertyDescriptor and no dictionary are allocated per object.
+    /// PropertyDescriptor and no dictionary are allocated per object. Returns <c>null</c>, before any value is
+    /// evaluated, when the engine refuses the literal a shape.
     /// </summary>
-    private JsObject BuildObjectFastShapeBacked(EvaluationContext context, Engine engine)
+    private JsObject? TryBuildObjectFastShapeBacked(EvaluationContext context, Engine engine)
     {
         var keys = _fastKeys!;
         var proto = engine.Realm.Intrinsics.Object.PrototypeObject;
@@ -347,9 +350,11 @@ internal sealed class JintObjectExpression : JintExpression
         var shape = _cachedShape;
         if (shape is null || !ReferenceEquals(_cachedShapeProto, proto))
         {
-            shape = engine.GetEmptyShape(proto).AddRange(keys, out _);
-            _cachedShape = shape;
-            _cachedShapeProto = proto;
+            shape = TryGetShape(engine, proto, hasFunctions: false);
+            if (shape is null)
+            {
+                return null;
+            }
         }
 
         // In-object properties: install the shape, then fill slots directly. A layout within the in-object
@@ -365,6 +370,24 @@ internal sealed class JintObjectExpression : JintExpression
     }
 
     /// <summary>
+    /// The shape of this literal under <paramref name="proto"/>, which the node keeps, or <c>null</c> once
+    /// <see cref="Engine.LiteralShapeBudget"/> is spent. The literal then builds dictionaries and does not ask again.
+    /// </summary>
+    private Shape? TryGetShape(Engine engine, ObjectInstance proto, bool hasFunctions)
+    {
+        var shape = engine.TryGetLiteralShape(proto, _fastKeys!, hasFunctions);
+        if (shape is null)
+        {
+            _fastKeysShapeable = false;
+            return null;
+        }
+
+        _cachedShape = shape;
+        _cachedShapeProto = proto;
+        return shape;
+    }
+
+    /// <summary>
     /// The shape-backed build for a literal that also has functions or methods, or <c>null</c> when this evaluation
     /// takes <see cref="BuildObjectNormal"/>.
     /// </summary>
@@ -372,7 +395,7 @@ internal sealed class JintObjectExpression : JintExpression
     /// Most of these literals are evaluated once: a module object, a prototype, a table of handlers. Their shape
     /// would never be used again, and it stays with <c>Object.prototype</c> as long as the engine lives. So the first
     /// evaluation builds a dictionary and only a second one, which shows a factory, derives the shape. A new
-    /// layout keeps the dictionary once <see cref="Engine.FunctionLiteralShapeBudget"/> is spent.
+    /// layout keeps the dictionary once <see cref="Engine.LiteralShapeBudget"/> is spent.
     /// </remarks>
     private JsObject? TryBuildObjectWithFunctions(EvaluationContext context)
     {
@@ -397,15 +420,12 @@ internal sealed class JintObjectExpression : JintExpression
         var shape = _cachedShape;
         if (shape is null || !ReferenceEquals(_cachedShapeProto, proto))
         {
-            shape = engine.TryGetFunctionLiteralShape(proto, _fastKeys!);
+            shape = TryGetShape(engine, proto, hasFunctions: true);
             if (shape is null)
             {
                 _functionLiteral = FunctionLiteral.None;
                 return null;
             }
-
-            _cachedShape = shape;
-            _cachedShapeProto = proto;
         }
 
         // The slots are empty until the loop has filled them. No script sees that: the only reference to the object

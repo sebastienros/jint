@@ -26,12 +26,14 @@ public partial class Engine
     internal const int HostShapeTransitionBudget = 16 * 1024;
     private int _hostShapeTransitions;
 
-    // Bounds how many new shapes object literals with functions may intern over this engine's lifetime: a host that
-    // evaluates one program text after the other must not grow the tree without bound. It is apart from the budget
-    // of the host, and a full tree does not refuse these literals, so that the data of a program does not take their
-    // shapes. The other way round it can: their shapes count for Shape.MaxTreeSize, so literals that spend this whole
-    // budget on one prototype fill its tree, and data that adds one property at a time gets no new shape there.
-    internal const int FunctionLiteralShapeBudget = 16 * 1024;
+    // Bounds how many new shapes object literals may intern over this engine's lifetime: a host that evaluates one
+    // program text after the other must not grow the tree without bound. Literals of plain data and literals with
+    // functions have a budget of this size each, apart from that of the host, and a full tree does not refuse them, so
+    // that the data of a program does not take the shapes of its factories. The other way round it can: the shapes of
+    // literals count for Shape.MaxTreeSize, so literals that spend a whole budget on one prototype fill its tree, and
+    // data that adds one property at a time gets no new shape there.
+    internal const int LiteralShapeBudget = 16 * 1024;
+    private int _plainLiteralShapes;
     private int _functionLiteralShapes;
 
     internal Shape GetEmptyShape(ObjectInstance prototype) => GetShapeRoot(prototype).Empty;
@@ -55,20 +57,21 @@ public partial class Engine
     internal void ChargeHostShapeTransition() => _hostShapeTransitions++;
 
     /// <summary>
-    /// The shape for an object literal with functions whose names are <paramref name="keys"/>, or <c>null</c> when it
-    /// does not exist and <see cref="FunctionLiteralShapeBudget"/> is spent. The budget is checked once per layout, so
-    /// the last one may exceed it by less than <see cref="Shape.MaxShapeProperties"/>, the most names the caller gives.
+    /// The shape for an object literal whose names are <paramref name="keys"/>, or <c>null</c> when it does not exist and
+    /// the <see cref="LiteralShapeBudget"/> of its kind is spent. The budget is checked once per layout, so the last one
+    /// may exceed it by the names of one literal.
     /// </summary>
-    internal Shape? TryGetFunctionLiteralShape(ObjectInstance prototype, Key[] keys)
+    internal Shape? TryGetLiteralShape(ObjectInstance prototype, Key[] keys, bool hasFunctions)
     {
         var root = GetEmptyShape(prototype);
-        if (_functionLiteralShapes >= FunctionLiteralShapeBudget)
+        ref var spent = ref (hasFunctions ? ref _functionLiteralShapes : ref _plainLiteralShapes);
+        if (spent >= LiteralShapeBudget)
         {
             return root.FindRange(keys);
         }
 
         var shape = root.AddRange(keys, out var created);
-        _functionLiteralShapes += created;
+        spent += created;
         return shape;
     }
 
