@@ -1,4 +1,4 @@
 page: errors
 kind: fix
 title: "The debugger has a frame for a resumed generator or async function"
-refs: [0]
+refs: [5294]

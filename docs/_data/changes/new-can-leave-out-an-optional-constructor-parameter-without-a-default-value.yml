@@ -1,4 +1,4 @@
 page: clr
 kind: fix
 title: "`new` can leave out an `[Optional]` constructor parameter without a default value"
-refs: [0]
+refs: [5294]
