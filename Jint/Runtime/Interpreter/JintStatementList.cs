@@ -142,6 +142,7 @@ internal sealed class JintStatementList
         var lastValue = JsEmpty.Instance;
         var i = suspendable is not null ? suspendable.Data.GetStatementListPosition(this) : 0;
         var temp = _jintStatements!;
+        Exception? thrown = null;
         try
         {
             for (; i < (uint) temp.Length; i++)
@@ -223,16 +224,16 @@ internal sealed class JintStatementList
                 suspendable?.Data.ClearStatementListPosition(this);
             }
         }
-        catch (Exception ex) when (LeavingOnException(suspendable, ex))
+        catch (Exception ex) when (LeavingOnException(suspendable, ex) && ExceptionFilter.Keep(ex, ref thrown))
         {
-            if (ex is JintException)
+            if (thrown is JintException)
             {
-                c = HandleException(context, ex, temp[i].Statement);
+                c = HandleException(context, thrown, temp[i].Statement);
             }
             else
             {
                 var locationNode = (Node?) context.Engine._lastSyntaxElement ?? temp[i].Statement._statement;
-                ExceptionDataHelper.TryAttachJavaScriptLocation(ex, context.Engine, locationNode.Location);
+                ExceptionDataHelper.TryAttachJavaScriptLocation(thrown, context.Engine, locationNode.Location);
                 throw;
             }
         }

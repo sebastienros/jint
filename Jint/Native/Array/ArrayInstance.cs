@@ -226,8 +226,9 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
         }
 
         var newLenDesc = new PropertyDescriptor(desc);
-        uint newLen = TypeConverter.ToUint32(value);
-        if (newLen != TypeConverter.ToNumber(value))
+        // https://tc39.es/ecma262/#sec-arraysetlength steps 3 and 4 convert the value twice, which a script can see
+        var newLen = TypeConverter.ToUint32(TypeConverter.ToNumber(value, _engine));
+        if (newLen != TypeConverter.ToNumber(value, _engine))
         {
             Throw.RangeError(_engine.Realm);
         }

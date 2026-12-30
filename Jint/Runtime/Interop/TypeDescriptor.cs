@@ -414,6 +414,7 @@ internal sealed class TypeDescriptor
         object key,
         out object? o)
     {
+        Exception? thrown = null;
         try
         {
             return getter(target, key, out o);
@@ -423,11 +424,11 @@ internal sealed class TypeDescriptor
             o = null;
             return false;
         }
-        catch (Exception exception) when (HostException.NeedsWrapper(exception))
+        catch (Exception exception) when (HostException.NeedsWrapper(exception) && ExceptionFilter.Keep(exception, ref thrown))
         {
             // reflection wraps whatever the dictionary throws, the compiled delegate rethrows it as-is:
             // normalize so the callers' TargetInvocationException handling stays identical
-            throw new TargetInvocationException(exception);
+            throw new TargetInvocationException(thrown);
         }
     }
 
@@ -587,15 +588,16 @@ internal sealed class TypeDescriptor
         object target,
         object key)
     {
+        Exception? thrown = null;
         try
         {
             return predicate(target, key);
         }
-        catch (Exception exception) when (HostException.NeedsWrapper(exception))
+        catch (Exception exception) when (HostException.NeedsWrapper(exception) && ExceptionFilter.Keep(exception, ref thrown))
         {
             // reflection wraps whatever the dictionary throws, the compiled delegate rethrows it as-is:
             // normalize so the callers' TargetInvocationException handling stays identical
-            throw new TargetInvocationException(exception);
+            throw new TargetInvocationException(thrown);
         }
     }
 
@@ -605,13 +607,14 @@ internal sealed class TypeDescriptor
         object key,
         object? value)
     {
+        Exception? thrown = null;
         try
         {
             setter(target, key, value);
         }
-        catch (Exception exception) when (HostException.NeedsWrapper(exception))
+        catch (Exception exception) when (HostException.NeedsWrapper(exception) && ExceptionFilter.Keep(exception, ref thrown))
         {
-            throw new TargetInvocationException(exception);
+            throw new TargetInvocationException(thrown);
         }
     }
 }

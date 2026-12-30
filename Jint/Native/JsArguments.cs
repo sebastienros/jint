@@ -533,8 +533,8 @@ public sealed class JsArguments : ObjectInstance
     /// from the call's environment where that environment may be reused.
     /// </summary>
     /// <param name="environmentOutlivesCall">
-    /// Whether a closure or a direct eval may have captured the call's environment, so that it is never handed
-    /// to a later call (<c>JintFunctionDefinition.State.EnvironmentMayEscape</c>).
+    /// Whether a closure, a direct eval or a debugger may have captured the call's environment, so that it is never
+    /// handed to a later call (<c>JintFunctionDefinition.State.EnvironmentIsReusable</c>).
     /// </param>
     internal void FunctionWasCalled(bool environmentOutlivesCall)
     {
@@ -559,9 +559,14 @@ public sealed class JsArguments : ObjectInstance
 
         if (_canReturnToPool)
         {
-            _engine._argumentsInstancePool.Return(this);
             // prevent double-return
             _canReturnToPool = false;
+
+            // An array of more than four arguments is not a pooled one, which its owner clears.
+            _func = null!;
+            _args = [];
+            _env = null!;
+            _engine._argumentsInstancePool.Return(this);
         }
     }
 }

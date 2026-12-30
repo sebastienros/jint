@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Jint.Native;
 using Jint.Native.Function;
 
@@ -12,7 +13,8 @@ namespace Jint.Runtime;
 /// A script's <c>catch</c> sees them because <see cref="Interpreter.JintStatementList"/> converts them. A built-in that
 /// makes something of an abrupt completion itself (IfAbruptRejectPromise and its kin) has to as well, because no statement
 /// need be in between: the callback, the getter or the conversion that threw may be a built-in's too. Catch them as
-/// <c>catch (Exception e) when (ThrowCompletion.Is(e))</c>, never as a <see cref="JavaScriptException"/>.
+/// <c>catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))</c>, never as a <see cref="JavaScriptException"/>, and
+/// read <c>thrown</c>, not <c>e</c>: <see cref="ExceptionFilter.Keep"/> says why.
 /// What ends the run, a constraint or a cancellation (<see cref="Throw.MustPropagateHostException"/>), is none of them.
 /// </remarks>
 internal static class ThrowCompletion
@@ -30,13 +32,22 @@ internal static class ThrowCompletion
     };
 
     /// <summary>
-    /// <see cref="Is(Exception)"/> for a <c>try</c> whose <c>finally</c> has to know of an
-    /// <see cref="Native.Promise.Interruption"/>: it also does what <see cref="Native.Promise.Interruption.Note"/> does.
+    /// <see cref="Is(Exception)"/> with <see cref="ExceptionFilter.Keep"/>, for a handler that reads the exception, which it
+    /// takes from <paramref name="thrown"/>.
     /// </summary>
-    internal static bool Is(Exception exception, out Exception? interruption)
+    internal static bool Is(Exception exception, [NotNullWhen(true)] ref Exception? thrown)
+        => Is(exception) && ExceptionFilter.Keep(exception, ref thrown);
+
+    /// <summary>
+    /// <see cref="Is(Exception)"/> for a <c>try</c> whose <c>finally</c> has to know of an
+    /// <see cref="Native.Promise.Interruption"/>: it also does what <see cref="Native.Promise.Interruption.Note"/> and
+    /// <see cref="ExceptionFilter.Keep"/> do. The handler reads the exception from <paramref name="thrown"/>, and sets
+    /// <paramref name="interruption"/> to <see langword="null"/>, because the filter can be asked again after it has taken one.
+    /// </summary>
+    internal static bool Is(Exception exception, out Exception? interruption, [NotNullWhen(true)] ref Exception? thrown)
     {
-        interruption = Is(exception) ? null : exception;
-        return interruption is null;
+        Native.Promise.Interruption.Note(exception, out interruption);
+        return interruption is null && ExceptionFilter.Keep(exception, ref thrown);
     }
 
     /// <summary>

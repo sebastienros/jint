@@ -344,13 +344,14 @@ internal sealed class IndexerAccessor : ReflectionAccessor
             return;
         }
 
+        Exception? thrown = null;
         try
         {
             setter(target, _key, value);
         }
-        catch (Exception exception) when (HostException.NeedsWrapper(engine, exception))
+        catch (Exception exception) when (HostException.NeedsWrapper(engine, exception) && ExceptionFilter.Keep(exception, ref thrown))
         {
-            throw new TargetInvocationException(exception);
+            throw new TargetInvocationException(thrown);
         }
     }
 
@@ -412,27 +413,29 @@ internal sealed class IndexerAccessor : ReflectionAccessor
 
     private static object? InvokeCompiled(Engine engine, CompiledKeyedAccessor.KeyedIndexerGetter getter, object target, object key)
     {
+        Exception? thrown = null;
         try
         {
             return getter(target, key);
         }
-        catch (Exception exception) when (HostException.NeedsWrapper(engine, exception))
+        catch (Exception exception) when (HostException.NeedsWrapper(engine, exception) && ExceptionFilter.Keep(exception, ref thrown))
         {
             // reflection wraps whatever the indexer throws, the compiled delegate rethrows it as-is:
             // normalize so the callers' TargetInvocationException handling stays identical
-            throw new TargetInvocationException(exception);
+            throw new TargetInvocationException(thrown);
         }
     }
 
     private static bool InvokeCompiled(CompiledKeyedAccessor.KeyedPredicate predicate, object target, object key)
     {
+        Exception? thrown = null;
         try
         {
             return predicate(target, key);
         }
-        catch (Exception exception) when (HostException.NeedsWrapper(exception))
+        catch (Exception exception) when (HostException.NeedsWrapper(exception) && ExceptionFilter.Keep(exception, ref thrown))
         {
-            throw new TargetInvocationException(exception);
+            throw new TargetInvocationException(thrown);
         }
     }
 }

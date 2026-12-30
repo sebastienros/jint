@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using Jint.Native.Function;
 using Jint.Runtime;
@@ -59,23 +60,38 @@ public partial class ObjectInstance
     /// <summary>
     /// https://tc39.es/ecma262/#sec-privatefieldadd
     /// </summary>
-    private void PrivateFieldAdd(PrivateName property, JsValue value)
+    private void PrivateFieldAdd(ClassFieldDefinition field, PrivateName property, JsValue value)
     {
         // If the host is a web browser, then
         // Perform ? HostEnsureCanAddPrivateElement(O).
 
         if (!Extensible)
         {
-            Throw.TypeError(_engine.Realm, "Object is not extensible");
+            ThrowFieldError(_engine, field, "Object is not extensible");
         }
 
         var entry = PrivateElementFind(property);
         if (entry is not null)
         {
-            Throw.TypeError(_engine.Realm, "Already present");
+            ThrowFieldError(_engine, field, "Already present");
         }
 
         AddPrivateElement(new PrivateElement { Key = property, Kind = PrivateElementKind.Field, Value = value });
+    }
+
+    /// <summary>
+    /// Reports a field that cannot be defined where it is written. The node is set only here: by then the last node that
+    /// ran can be one of the parent's constructor, or of a constructor that Jint synthesizes, which is in no file.
+    /// </summary>
+    [DoesNotReturn]
+    private static void ThrowFieldError(Engine engine, ClassFieldDefinition field, string message)
+    {
+        if (field.Node is { } node)
+        {
+            engine._evaluationContext.PrepareFor(node);
+        }
+
+        Throw.TypeError(engine.Realm, message);
     }
 
     /// <summary>
@@ -191,6 +207,12 @@ internal sealed class ClassFieldDefinition
 {
     public required JsValue Name { get; set; }
     public Function.Function? Initializer { get; set; }
+
+    /// <summary>
+    /// Where the field is: its initializer, or its key when it has none. Null for a definition that a suspended key left
+    /// unfinished, and for one that only runs what decorators added.
+    /// </summary>
+    public Expression? Node { get; init; }
 
     /// <summary>
     /// The name <see cref="ObjectInstance.DefineField"/> gives the function its initializer answers, or <c>null</c> when it

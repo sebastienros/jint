@@ -748,16 +748,18 @@ internal sealed class JintYieldExpression : JintExpression
             var done = false;
             JsValue value = JsValue.Undefined;
             Exception? interruption = null;
+            Exception? thrown = null;
             try
             {
                 done = IteratorComplete(resultObj);
                 value = IteratorValue(resultObj);
                 interruption = null;
             }
-            catch (Exception e) when (ThrowCompletion.Is(e, out interruption))
+            catch (Exception e) when (ThrowCompletion.Is(e, out interruption, ref thrown))
             {
+                interruption = null;
                 ReleaseAfterForwardedReturn(asyncGenerator, delegationResumeType, CompletionType.Throw, promiseCapability);
-                asyncGenerator.ThrowAfterDelegation(ThrowCompletion.ValueOf(e, engine.Realm), promiseCapability);
+                asyncGenerator.ThrowAfterDelegation(ThrowCompletion.ValueOf(thrown, engine.Realm), promiseCapability);
                 return JsValue.Undefined;
             }
             finally

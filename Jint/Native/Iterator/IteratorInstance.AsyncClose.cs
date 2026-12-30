@@ -58,6 +58,7 @@ internal abstract partial class IteratorInstance
     internal void AsyncIteratorClose(JsValue value, PromiseCapability capability, Realm realm)
     {
         JsPromise? promise = null;
+        Exception? thrown = null;
         try
         {
             // Steps 3 and 4.a-4.c, then step 4.d: Await(innerResult), whose PromiseResolve reads a promise's constructor
@@ -67,15 +68,16 @@ internal abstract partial class IteratorInstance
                 promise = (JsPromise) realm.Intrinsics.Promise.PromiseResolve(innerResult);
             }
         }
-        catch (Exception e) when (!Throw.MustPropagateHostException(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
         {
             // Nothing is left to await. The native state is released already unless PromiseResolve threw.
             CloseNativeStateAfterReturn(CompletionType.Throw);
-            if (ThrowCompletion.Is(e))
-            {
-                capability.Reject(ThrowCompletion.ValueOf(e, realm));
-                return;
-            }
+            capability.Reject(ThrowCompletion.ValueOf(thrown, realm));
+            return;
+        }
+        catch (Exception e) when (!Throw.MustPropagateHostException(e))
+        {
+            CloseNativeStateAfterReturn(CompletionType.Throw);
         }
 
         if (promise is null)
@@ -96,15 +98,16 @@ internal abstract partial class IteratorInstance
     internal JsValue CallNextMethodForAwait()
     {
         JsValue error;
+        Exception? thrown = null;
         try
         {
             return CallNextMethod();
         }
-        catch (Exception e) when (!ThrowCompletion.Is(e) && HostException.MayReachScript(_engine, e))
+        catch (Exception e) when (!ThrowCompletion.Is(e) && HostException.MayReachScript(_engine, e) && ExceptionFilter.Keep(e, ref thrown))
         {
             try
             {
-                HostException.EndCall(_engine, e);
+                HostException.EndCall(_engine, thrown);
                 return Undefined;
             }
             catch (JavaScriptException converted)

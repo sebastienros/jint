@@ -252,15 +252,16 @@ public sealed class ShadowRealm : ObjectInstance
     {
         var wrapped = new WrappedFunction(callerRealm.GlobalEnv._engine, callerRealm, target);
         string? failure = null;
+        Exception? thrown = null;
         try
         {
             CopyNameAndLength(wrapped, target);
         }
-        catch (Exception ex) when (ThrowCompletion.Is(ex))
+        catch (Exception ex) when (ThrowCompletion.Is(ex, ref thrown))
         {
             // Recorded, then thrown once the handler has returned: see WrappedFunction.Call for why a throw
             // from inside this catch is a native stack overflow waiting for a deep enough recursion.
-            failure = ex.Message;
+            failure = thrown.Message;
         }
 
         if (failure is not null)
@@ -597,11 +598,12 @@ public sealed class ShadowRealm : ObjectInstance
 
             JsValue result;
             string? failure = null;
+            Exception? thrown = null;
             try
             {
                 result = target.Call(wrappedThisArgument, wrappedArgs);
             }
-            catch (Exception ex) when (ThrowCompletion.Is(ex))
+            catch (Exception ex) when (ThrowCompletion.Is(ex, ref thrown))
             {
                 // The copy is thrown after the handler has returned, never from inside it. A throw from a
                 // catch block is dispatched on top of the one being handled, whose frames — everything from
@@ -611,7 +613,7 @@ public sealed class ShadowRealm : ObjectInstance
                 // boundary a few hundred times turned the guard's catchable RangeError at its bottom into a
                 // native stack overflow on the way back up. Thrown below, the frames it handled are gone first.
                 result = Undefined;
-                failure = ex.Message;
+                failure = thrown.Message;
             }
 
             if (failure is not null)

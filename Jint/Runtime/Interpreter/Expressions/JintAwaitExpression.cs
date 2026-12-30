@@ -237,6 +237,7 @@ internal sealed class JintAwaitExpression : JintExpression
 
         Completion result;
         Exception? interruption = null;
+        Exception? thrown = null;
         try
         {
             if (asyncInstance._body is not null)
@@ -254,9 +255,10 @@ internal sealed class JintAwaitExpression : JintExpression
 
             interruption = null;
         }
-        catch (Exception e) when (ThrowCompletion.Is(e, out interruption))
+        catch (Exception e) when (ThrowCompletion.Is(e, out interruption, ref thrown))
         {
-            var error = ThrowCompletion.ValueOf(e, engine.Realm);
+            interruption = null;
+            var error = ThrowCompletion.ValueOf(thrown, engine.Realm);
             var env = engine.ExecutionContext.LexicalEnvironment;
             if (!env.HasDisposeResources)
             {

@@ -356,7 +356,8 @@ public sealed class EvalFunction : Function
                 return null!;
             }
 
-            if (useSlots && entryIsShared)
+            // A host with a debugger can hold the environment since a breakpoint, as a scope or in a closure.
+            if (useSlots && entryIsShared && !_engine._isDebugMode)
             {
                 TryPoolEvalEnvironment(cached, lexEnv, script);
             }

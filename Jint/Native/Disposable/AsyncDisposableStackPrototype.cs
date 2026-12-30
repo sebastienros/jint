@@ -54,6 +54,7 @@ internal sealed partial class AsyncDisposableStackPrototype : Prototype
         // Per spec: create promise capability first, then validate receiver.
         // If validation fails, reject the promise instead of throwing synchronously.
         var capability = PromiseConstructor.NewPromiseCapability(_engine, _realm.Intrinsics.Promise);
+        Exception? thrown = null;
         try
         {
             var stack = AssertDisposableStack(thisObject);
@@ -86,9 +87,9 @@ internal sealed partial class AsyncDisposableStackPrototype : Prototype
                 exception => capability.RejectInterrupted(exception, _realm, "The disposal was interrupted."),
                 capability);
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
         {
-            capability.Reject(ThrowCompletion.ValueOf(e, _realm));
+            capability.Reject(ThrowCompletion.ValueOf(thrown, _realm));
         }
         return capability.PromiseInstance;
     }

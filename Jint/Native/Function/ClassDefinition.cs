@@ -957,6 +957,7 @@ internal sealed class ClassDefinition
             var fieldDef = new ClassFieldDefinition
             {
                 Name = backingName,
+                Node = accessorProperty.Value ?? accessorProperty.Key,
                 Initializer = initializer,
                 InitializerFunctionName = accessorProperty.Value?.IsAnonymousFunctionDefinition() == true ? name : null,
             };
@@ -1011,6 +1012,7 @@ internal sealed class ClassDefinition
             var fieldDef = new ClassFieldDefinition
             {
                 Name = backingName,
+                Node = accessorProperty.Value ?? accessorProperty.Key,
                 Initializer = initializer,
                 InitializerFunctionName = accessorProperty.Value?.IsAnonymousFunctionDefinition() == true ? name : null,
             };
@@ -1054,6 +1056,7 @@ internal sealed class ClassDefinition
         return new ClassFieldDefinition
         {
             Name = name,
+            Node = fieldDefinition.Value ?? fieldDefinition.Key,
             Initializer = initializer,
             InitializerFunctionName = fieldDefinition.Value?.IsAnonymousFunctionDefinition() == true ? name : null,
         };

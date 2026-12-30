@@ -139,14 +139,15 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
     /// </summary>
     private JsPromise? CallIteratorNext(IteratorInstance.ObjectIterator iterated, PromiseCapability promiseCapability)
     {
+        Exception? thrown = null;
         try
         {
             var result = iterated.CallNextMethodForAwait();
             return (JsPromise) _engine.Realm.Intrinsics.Promise.PromiseResolve(result);
         }
-        catch (Exception ex) when (ThrowCompletion.Is(ex))
+        catch (Exception ex) when (ThrowCompletion.Is(ex, ref thrown))
         {
-            promiseCapability.Reject(ThrowCompletion.ValueOf(ex, _realm));
+            promiseCapability.Reject(ThrowCompletion.ValueOf(thrown, _realm));
             return null;
         }
     }
@@ -173,6 +174,7 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
 
         var onFulfilled = new ClrFunction(_engine, "", (_, args) =>
         {
+            Exception? thrown = null;
             try
             {
                 var iterResult = args.At(0);
@@ -193,9 +195,9 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
                 onValue(value, capturedCounter, promiseCapability);
                 return Undefined;
             }
-            catch (Exception ex) when (ThrowCompletion.Is(ex))
+            catch (Exception ex) when (ThrowCompletion.Is(ex, ref thrown))
             {
-                promiseCapability.Reject(ThrowCompletion.ValueOf(ex, _realm));
+                promiseCapability.Reject(ThrowCompletion.ValueOf(thrown, _realm));
                 return Undefined;
             }
         }, 1, PropertyFlag.Configurable);
@@ -255,13 +257,14 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
         var promiseCapability = PromiseConstructor.NewPromiseCapability(_engine, _engine.Realm.Intrinsics.Promise);
 
         ICallable? returnMethod;
+        Exception? thrown = null;
         try
         {
             returnMethod = o.IsObject() ? o.AsObject().GetMethod(CommonProperties.Return) : null;
         }
-        catch (Exception ex) when (ThrowCompletion.Is(ex))
+        catch (Exception ex) when (ThrowCompletion.Is(ex, ref thrown))
         {
-            promiseCapability.Reject(ThrowCompletion.ValueOf(ex, _realm));
+            promiseCapability.Reject(ThrowCompletion.ValueOf(thrown, _realm));
             return promiseCapability.PromiseInstance;
         }
 
@@ -272,14 +275,15 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
         else
         {
             JsValue result;
+            Exception? thrownInside = null;
             try
             {
                 // step 6.a: Call(return, O, « ») — the spec forwards no arguments to return.
                 result = returnMethod.Call(o, Arguments.Empty);
             }
-            catch (Exception ex) when (ThrowCompletion.Is(ex))
+            catch (Exception ex) when (ThrowCompletion.Is(ex, ref thrownInside))
             {
-                promiseCapability.Reject(ThrowCompletion.ValueOf(ex, _realm));
+                promiseCapability.Reject(ThrowCompletion.ValueOf(thrownInside, _realm));
                 return promiseCapability.PromiseInstance;
             }
 
@@ -288,9 +292,9 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
             {
                 resultWrapper = (JsPromise) _engine.Realm.Intrinsics.Promise.PromiseResolve(result);
             }
-            catch (Exception ex) when (ThrowCompletion.Is(ex))
+            catch (Exception ex) when (ThrowCompletion.Is(ex, ref thrownInside))
             {
-                promiseCapability.Reject(ThrowCompletion.ValueOf(ex, _realm));
+                promiseCapability.Reject(ThrowCompletion.ValueOf(thrownInside, _realm));
                 return promiseCapability.PromiseInstance;
             }
 
@@ -385,14 +389,15 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
                 }
 
                 JsValue newAccumulator;
+                Exception? thrown = null;
                 try
                 {
                     newAccumulator = reducer.Call(Undefined, new[] { capturedAccumulator, value, (JsValue) idx });
                 }
-                catch (Exception ex) when (ThrowCompletion.Is(ex))
+                catch (Exception ex) when (ThrowCompletion.Is(ex, ref thrown))
                 {
                     try { iterated.Close(CompletionType.Throw); } catch (Exception closeError) when (!Throw.MustPropagateHostException(closeError)) { /* ignore */ }
-                    cap.Reject(ThrowCompletion.ValueOf(ex, _realm));
+                    cap.Reject(ThrowCompletion.ValueOf(thrown, _realm));
                     return;
                 }
 
@@ -550,14 +555,15 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
             onValue: (value, idx, cap) =>
             {
                 JsValue callResult;
+                Exception? thrown = null;
                 try
                 {
                     callResult = callback.Call(Undefined, new[] { value, (JsValue) idx });
                 }
-                catch (Exception ex) when (ThrowCompletion.Is(ex))
+                catch (Exception ex) when (ThrowCompletion.Is(ex, ref thrown))
                 {
                     try { iterated.Close(CompletionType.Throw); } catch (Exception closeError) when (!Throw.MustPropagateHostException(closeError)) { /* ignore */ }
-                    cap.Reject(ThrowCompletion.ValueOf(ex, _realm));
+                    cap.Reject(ThrowCompletion.ValueOf(thrown, _realm));
                     return;
                 }
 

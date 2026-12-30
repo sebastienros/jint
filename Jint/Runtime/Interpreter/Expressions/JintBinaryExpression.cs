@@ -884,15 +884,16 @@ internal abstract class JintBinaryExpression : JintExpression
 
                 if (method != null)
                 {
+                    Exception? thrown = null;
                     try
                     {
                         result = method.Call(engine, null, arguments);
                     }
-                    catch (Exception e) when (HostException.MayReachScript(engine, e))
+                    catch (Exception e) when (HostException.MayReachScript(engine, e) && ExceptionFilter.Keep(e, ref thrown))
                     {
-                        // MethodDescriptor.Call has already unwrapped the invoke, so `e` is the host's own
+                        // MethodDescriptor.Call has already unwrapped the invoke, so `thrown` is the host's own
                         // exception and its InnerException is that exception's cause.
-                        HostException.EndCall(engine, e);
+                        HostException.EndCall(engine, thrown);
                         result = null;
                         return false;
                     }

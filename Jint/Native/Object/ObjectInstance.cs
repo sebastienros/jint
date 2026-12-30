@@ -2958,11 +2958,13 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
     {
         if (!CreateDataProperty(p, v))
         {
-            Throw.TypeError(_engine.Realm, $"Cannot define property {p}, object is not extensible");
+            Throw.TypeError(_engine.Realm, CannotDefineProperty(p));
         }
 
         return true;
     }
+
+    private static string CannotDefineProperty(JsValue p) => $"Cannot define property {p}, object is not extensible";
 
     /// <summary>
     /// https://tc39.es/ecma262/#sec-createnonenumerabledatapropertyorthrow
@@ -3011,14 +3013,15 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
                     JsCallDelegate closure = (_, _) =>
                     {
                         var promiseCapability = PromiseConstructor.NewPromiseCapability(_engine, realm.Intrinsics.Promise);
+                        Exception? thrown = null;
                         try
                         {
                             method.Call(this);
                             promiseCapability.Resolve(Undefined);
                         }
-                        catch (Exception e) when (ThrowCompletion.Is(e))
+                        catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
                         {
-                            promiseCapability.Reject(ThrowCompletion.ValueOf(e, realm));
+                            promiseCapability.Reject(ThrowCompletion.ValueOf(thrown, realm));
                         }
                         return promiseCapability.PromiseInstance;
                     };
@@ -3292,11 +3295,15 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
 
         if (fieldName is PrivateName privateName)
         {
-            receiver.PrivateFieldAdd(privateName, initValue);
+            receiver.PrivateFieldAdd(fieldRecord, privateName, initValue);
         }
         else
         {
-            receiver.CreateDataPropertyOrThrow(fieldName, initValue);
+            // CreateDataPropertyOrThrow, with the error at the field
+            if (!receiver.CreateDataProperty(fieldName, initValue))
+            {
+                ThrowFieldError(receiver._engine, fieldRecord, CannotDefineProperty(fieldName));
+            }
         }
     }
 

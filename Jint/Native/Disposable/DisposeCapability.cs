@@ -218,13 +218,14 @@ internal sealed class DisposeCapability
             if (method is not null)
             {
                 JsValue methodResult;
+                Exception? thrown = null;
                 try
                 {
                     methodResult = method.Call(value);
                 }
-                catch (Exception e) when (ThrowCompletion.Is(e))
+                catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
                 {
-                    HandleDisposeException(ThrowCompletion.ValueOf(e, _engine.Realm));
+                    HandleDisposeException(ThrowCompletion.ValueOf(thrown, _engine.Realm));
                     _disposeIndex--;
                     continue;
                 }

@@ -50,15 +50,16 @@ internal sealed partial class AsyncFromSyncIteratorPrototype : ObjectInstance
         var value = arguments.At(0);
 
         ObjectInstance result;
+        Exception? thrown = null;
         try
         {
             // Per spec step 5: "If value is present" — distinguish 0-arg call from 1-arg call so the
             // wrapped sync iterator's next receives the same argument count.
             result = syncIterator.IteratorNext(arguments.Length > 0 ? value : null);
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
         {
-            promiseCapability.Reject(ThrowCompletion.ValueOf(e, _realm));
+            promiseCapability.Reject(ThrowCompletion.ValueOf(thrown, _realm));
             return promiseCapability.PromiseInstance;
         }
 
@@ -77,13 +78,14 @@ internal sealed partial class AsyncFromSyncIteratorPrototype : ObjectInstance
 
         // Get the return method from the sync iterator (IfAbruptRejectPromise)
         ICallable? returnMethod;
+        Exception? thrown = null;
         try
         {
             returnMethod = syncIterator.Instance.GetMethod(CommonProperties.Return);
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
         {
-            promiseCapability.Reject(ThrowCompletion.ValueOf(e, _realm));
+            promiseCapability.Reject(ThrowCompletion.ValueOf(thrown, _realm));
             return promiseCapability.PromiseInstance;
         }
 
@@ -92,13 +94,14 @@ internal sealed partial class AsyncFromSyncIteratorPrototype : ObjectInstance
             // Step 8: if return is undefined, resolve a done result, which is all the script sees. A built-in sync
             // iterator may still hold native state that its own close releases - a CLR collection's iterator disposes
             // its host enumerator - and the IteratorClose of a sync loop reaches it (sebastienros/jint#4408).
+            Exception? thrownInside = null;
             try
             {
                 syncIterator.CloseWithoutReturn(CompletionType.Normal);
             }
-            catch (Exception e) when (ThrowCompletion.Is(e))
+            catch (Exception e) when (ThrowCompletion.Is(e, ref thrownInside))
             {
-                promiseCapability.Reject(ThrowCompletion.ValueOf(e, _realm));
+                promiseCapability.Reject(ThrowCompletion.ValueOf(thrownInside, _realm));
                 return promiseCapability.PromiseInstance;
             }
 
@@ -120,9 +123,9 @@ internal sealed partial class AsyncFromSyncIteratorPrototype : ObjectInstance
             }
             result = oi;
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
         {
-            promiseCapability.Reject(ThrowCompletion.ValueOf(e, _realm));
+            promiseCapability.Reject(ThrowCompletion.ValueOf(thrown, _realm));
             return promiseCapability.PromiseInstance;
         }
 
@@ -141,27 +144,29 @@ internal sealed partial class AsyncFromSyncIteratorPrototype : ObjectInstance
 
         // Get the throw method from the sync iterator (IfAbruptRejectPromise)
         ICallable? throwMethod;
+        Exception? thrown = null;
         try
         {
             throwMethod = syncIterator.Instance.GetMethod(CommonProperties.Throw);
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
         {
-            promiseCapability.Reject(ThrowCompletion.ValueOf(e, _realm));
+            promiseCapability.Reject(ThrowCompletion.ValueOf(thrown, _realm));
             return promiseCapability.PromiseInstance;
         }
 
         if (throwMethod is null)
         {
             // Per spec step 7: close the iterator first, then reject with TypeError
+            Exception? thrownInside = null;
             try
             {
                 syncIterator.Close(CompletionType.Normal);
             }
-            catch (Exception closeError) when (ThrowCompletion.Is(closeError))
+            catch (Exception closeError) when (ThrowCompletion.Is(closeError, ref thrownInside))
             {
                 // IfAbruptRejectPromise: if close throws, reject with that error
-                promiseCapability.Reject(ThrowCompletion.ValueOf(closeError, _realm));
+                promiseCapability.Reject(ThrowCompletion.ValueOf(thrownInside, _realm));
                 return promiseCapability.PromiseInstance;
             }
 
@@ -183,9 +188,9 @@ internal sealed partial class AsyncFromSyncIteratorPrototype : ObjectInstance
             }
             result = oi;
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
         {
-            promiseCapability.Reject(ThrowCompletion.ValueOf(e, _realm));
+            promiseCapability.Reject(ThrowCompletion.ValueOf(thrown, _realm));
             return promiseCapability.PromiseInstance;
         }
 
@@ -207,14 +212,15 @@ internal sealed partial class AsyncFromSyncIteratorPrototype : ObjectInstance
         // IfAbruptRejectPromise for both
         bool done;
         JsValue value;
+        Exception? thrown = null;
         try
         {
             done = TypeConverter.ToBoolean(result.Get(CommonProperties.Done));
             value = result.Get(CommonProperties.Value);
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
         {
-            promiseCapability.Reject(ThrowCompletion.ValueOf(e, _realm));
+            promiseCapability.Reject(ThrowCompletion.ValueOf(thrown, _realm));
             return promiseCapability.PromiseInstance;
         }
 
@@ -224,7 +230,7 @@ internal sealed partial class AsyncFromSyncIteratorPrototype : ObjectInstance
         {
             valueWrapper = (JsPromise) _engine.Intrinsics.Promise.PromiseResolve(value);
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
         {
             // 6. If valueWrapper is an abrupt completion, done is false, and closeOnRejection is true, then
             //    a. Set valueWrapper to IteratorClose(syncIteratorRecord, valueWrapper). A throw completion: the close
@@ -235,7 +241,7 @@ internal sealed partial class AsyncFromSyncIteratorPrototype : ObjectInstance
                 syncIteratorRecord.Close(CompletionType.Throw);
             }
             // 7. IfAbruptRejectPromise(valueWrapper, promiseCapability).
-            promiseCapability.Reject(ThrowCompletion.ValueOf(e, _realm));
+            promiseCapability.Reject(ThrowCompletion.ValueOf(thrown, _realm));
             return promiseCapability.PromiseInstance;
         }
 

@@ -466,9 +466,10 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
 
         // Reusable fixed-slot iteration environment: gated on a non-suspendable context so a
         // pooled env never round-trips through suspend/resume save-and-restore. ResetSlots at
-        // each iteration start re-establishes TDZ; the stable identity keeps body slot caches hot.
+        // each iteration start re-establishes TDZ; the stable identity keeps body slot caches hot. Not with
+        // the debugger on: a host can hold the env since a breakpoint, as a scope or in a closure.
         DeclarativeEnvironment? reusableEnv = null;
-        if (_canReuseIterationEnv && suspendable is null)
+        if (_canReuseIterationEnv && suspendable is null && !engine._isDebugMode)
         {
             var cachedEnv = System.Threading.Interlocked.Exchange(ref _cachedIterationEnv, null);
             if (cachedEnv is not null && ReferenceEquals(cachedEnv._engine, engine))
@@ -493,6 +494,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
         var close = false;
         Exception? thrownOutOfAsyncLoop;
 
+        Exception? thrown = null;
         try
         {
             while (true)
@@ -978,14 +980,14 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
                 }
             }
         }
-        catch (Exception exception) when (iterationKind == IterationKind.AsyncIterate && close && LeavingAsyncLoopAbruptly(suspendable, exception))
+        catch (Exception exception) when (iterationKind == IterationKind.AsyncIterate && close && LeavingAsyncLoopAbruptly(suspendable, exception) && ExceptionFilter.Keep(exception, ref thrown))
         {
             // A throw, or a generator's return() resumption, that a for-await-of loop's AsyncIteratorClose has to await,
             // which only a frame that has left the unwind can do. Taken below, once the finally has restored the
             // environment the close suspends in. (iterationKind rather than the equivalent iteratorKind: the finally
             // already reads it.)
             close = false;
-            thrownOutOfAsyncLoop = exception;
+            thrownOutOfAsyncLoop = thrown;
         }
         catch (Exception exception) when (LeavingOnException(exception, out completionType))
         {
@@ -1581,13 +1583,14 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
         // Await step 2: PromiseResolve(%Promise%, value), whose read of a promise's constructor may throw. Then the Await
         // is abrupt before it suspends, and its throw completion is innerResult, which steps 5-8 take as it is.
         JsPromise promise;
+        Exception? thrown = null;
         try
         {
             promise = PromiseConstructor.ResolveForAwaitToPromise(engine, innerResult);
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
         {
-            return FinishAsyncIteratorClose(context, iteratorRecord, completion, ThrowCompletion.ValueOf(e, engine.Realm), rejected: true);
+            return FinishAsyncIteratorClose(context, iteratorRecord, completion, ThrowCompletion.ValueOf(thrown, engine.Realm), rejected: true);
         }
 
         var data = suspendable.Data.GetOrCreate<ForAwaitSuspendData>(this, iteratorRecord);
@@ -1996,15 +1999,16 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
 
         protected override Completion ExecuteInternal(EvaluationContext context)
         {
+            Exception? thrown = null;
             try
             {
                 return _body.ExecuteWithoutStatementChecks(context);
             }
-            catch (Exception exception) when (exception is GeneratorReturnException || ThrowCompletion.Is(exception))
+            catch (Exception exception) when ((exception is GeneratorReturnException || ThrowCompletion.Is(exception)) && ExceptionFilter.Keep(exception, ref thrown))
             {
                 // Reported to the debugger here, once, as a statement list reports it; the loop hands the throw on as the
                 // completion it now is.
-                return JintStatementList.HandleException(context, exception, _body);
+                return JintStatementList.HandleException(context, thrown, _body);
             }
         }
     }

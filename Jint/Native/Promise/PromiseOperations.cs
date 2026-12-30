@@ -51,6 +51,7 @@ internal static class PromiseOperations
         {
             if (callable is not null)
             {
+                Exception? thrown = null;
                 try
                 {
                     var result = hooks is null
@@ -60,11 +61,11 @@ internal static class PromiseOperations
                     // If promiseCapability is undefined, just return (spec step g)
                     promiseCapability?.Resolve(result);
                 }
-                catch (Exception e) when (ThrowCompletion.Is(e))
+                catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
                 {
                     // If promiseCapability is undefined, this is an assertion failure per spec
                     // but we need to handle it gracefully
-                    promiseCapability?.Reject(ThrowCompletion.ValueOf(e, ThrowCompletion.RealmOf(engine, callable)));
+                    promiseCapability?.Reject(ThrowCompletion.ValueOf(thrown, ThrowCompletion.RealmOf(engine, callable)));
                 }
             }
             else if (type == ReactionType.Fulfill)

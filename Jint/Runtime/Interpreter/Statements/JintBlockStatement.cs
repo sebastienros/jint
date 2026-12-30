@@ -153,13 +153,7 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
                 if (oldEnv is not null)
                 {
                     engine.UpdateLexicalEnvironment(oldEnv);
-
-                    if (blockEnv._slots is not null)
-                    {
-                        blockEnv._outerEnv = null;
-                        ResetSlots(blockEnv._slots, _blockState.SlotTemplates!);
-                        _cachedEnv = blockEnv;
-                    }
+                    Park(engine, blockEnv);
                 }
                 return blockValue;
             }
@@ -180,6 +174,21 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
         }
 
         return blockValue;
+    }
+
+    /// <summary>
+    /// Keeps the environment for the next run of this block, once the block has been left. It is reset here, so that it
+    /// does not root the scope chain and the values of the last run until then. With the debugger on nothing is kept:
+    /// a host can hold the environment since a breakpoint, as a scope or in a closure.
+    /// </summary>
+    private void Park(Engine engine, DeclarativeEnvironment blockEnv)
+    {
+        if (blockEnv._slots is not null && !engine._isDebugMode)
+        {
+            blockEnv._outerEnv = null;
+            ResetSlots(blockEnv._slots, _blockState.SlotTemplates!);
+            _cachedEnv = blockEnv;
+        }
     }
 
     /// <summary>
@@ -243,16 +252,7 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
         if (oldEnv is not null)
         {
             engine.UpdateLexicalEnvironment(oldEnv);
-
-            // Park only after leaving the block, and reset at park time so the cached env doesn't
-            // root the completed call's scope chain and the last run's binding values until the
-            // block next executes.
-            if (blockEnv._slots is not null)
-            {
-                blockEnv._outerEnv = null;
-                ResetSlots(blockEnv._slots, _blockState.SlotTemplates!);
-                _cachedEnv = blockEnv;
-            }
+            Park(engine, blockEnv);
         }
 
         var result = step.CompletedResult;
@@ -306,22 +306,23 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
     private Completion ExecuteSingle(EvaluationContext context)
     {
         Completion blockValue;
+        Exception? thrown = null;
         try
         {
             blockValue = _singleStatement!.Execute(context);
         }
         // The filter is what keeps a single-statement block out of the unwind of an exception it could
         // only rethrow; see JintStatementList.ShouldCatch for why that matters at recursion depth.
-        catch (Exception ex) when (JintStatementList.ShouldCatch(ex))
+        catch (Exception ex) when (JintStatementList.ShouldCatch(ex) && ExceptionFilter.Keep(ex, ref thrown))
         {
-            if (ex is JintException)
+            if (thrown is JintException)
             {
-                blockValue = JintStatementList.HandleException(context, ex, _singleStatement);
+                blockValue = JintStatementList.HandleException(context, thrown, _singleStatement);
             }
             else
             {
                 var locationNode = (Node?) context.Engine._lastSyntaxElement ?? _singleStatement!._statement;
-                ExceptionDataHelper.TryAttachJavaScriptLocation(ex, context.Engine, locationNode.Location);
+                ExceptionDataHelper.TryAttachJavaScriptLocation(thrown, context.Engine, locationNode.Location);
                 throw;
             }
         }

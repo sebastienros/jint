@@ -122,6 +122,7 @@ internal sealed class JintTryStatement : JintStatement<TryStatement>
             DestructuringPatternAssignmentExpression.TryGetResumedArgument(context, catchPattern, out var thrownValue);
 
             Completion? bindingCompletion = null;
+            Exception? thrown = null;
             try
             {
                 DestructuringPatternAssignmentExpression.ProcessResumablePattern(
@@ -130,11 +131,11 @@ internal sealed class JintTryStatement : JintStatement<TryStatement>
                     thrownValue ?? JsValue.Undefined,
                     engine.ExecutionContext.LexicalEnvironment);
             }
-            catch (Exception ex) when (ex is JintException && JintStatementList.ShouldCatch(ex) && !context.IsSuspended())
+            catch (Exception ex) when (ex is JintException && JintStatementList.ShouldCatch(ex) && !context.IsSuspended() && ExceptionFilter.Keep(ex, ref thrown))
             {
                 // The binding threw after the frame resumed (or a return() arrived at a yield in it): that is the
                 // catch clause's completion, and the finally block runs with it, outside this CLR handler.
-                bindingCompletion = JintStatementList.HandleException(context, ex, this);
+                bindingCompletion = JintStatementList.HandleException(context, thrown, this);
             }
 
             if (bindingCompletion is { } abrupt)
@@ -229,12 +230,13 @@ internal sealed class JintTryStatement : JintStatement<TryStatement>
             }
 
             DeclarativeEnvironment catchEnv;
-            var pooled = _canPoolCatchEnv && suspendable is null;
+            var pooled = _canPoolCatchEnv && suspendable is null && !engine._isDebugMode;
             if (pooled)
             {
                 // Pooled fixed-slot catch environment, reset and reused across entries. Gated on a
                 // non-suspendable context so it never has to round-trip through the async/generator
-                // suspend/resume save-and-restore machinery (which would keep the env live).
+                // suspend/resume save-and-restore machinery (which would keep the env live), and on an engine
+                // without a debugger, whose host could hold the env since a breakpoint.
                 var cachedEnv = Interlocked.Exchange(ref _cachedCatchEnv, null);
                 if (cachedEnv is not null && ReferenceEquals(cachedEnv._engine, engine))
                 {
@@ -269,6 +271,7 @@ internal sealed class JintTryStatement : JintStatement<TryStatement>
                 engine.UpdateLexicalEnvironment(catchEnv);
 
                 var catchParam = _statement.Handler?.Param;
+                Exception? thrown = null;
                 try
                 {
                     if (_catchParameterMaySuspend)
@@ -291,12 +294,12 @@ internal sealed class JintTryStatement : JintStatement<TryStatement>
                         catchParam.BindingInitialization(context, thrownValue, catchEnv);
                     }
                 }
-                catch (Exception ex) when (ex is JintException && JintStatementList.ShouldCatch(ex) && !context.IsSuspended())
+                catch (Exception ex) when (ex is JintException && JintStatementList.ShouldCatch(ex) && !context.IsSuspended() && ExceptionFilter.Keep(ex, ref thrown))
                 {
                     // A throwing binding is the catch clause's abrupt completion (step 6 of CatchClauseEvaluation):
                     // leave the catch environment and hand the throw back, so the finally block still runs first.
                     engine.UpdateLexicalEnvironment(oldEnv);
-                    return JintStatementList.HandleException(context, ex, this);
+                    return JintStatementList.HandleException(context, thrown, this);
                 }
             }
 

@@ -59,7 +59,7 @@ internal sealed class Interruption
     /// <summary>
     /// The exception filter for code that has to settle something before an interruption goes on. It is always
     /// <see langword="false"/>, so the exception goes on by itself, and a <c>finally</c> settles what
-    /// <paramref name="interruption"/> is set for. <see cref="ThrowCompletion.Is(Exception, out Exception)"/> is the filter
+    /// <paramref name="interruption"/> is set for. <see cref="ThrowCompletion.Is(Exception, out Exception, ref Exception)"/> is the filter
     /// for code that catches a throw completion as well.
     /// </summary>
     /// <remarks>
@@ -76,7 +76,7 @@ internal sealed class Interruption
     /// </remarks>
     internal static bool Note(Exception exception, out Exception? interruption)
     {
-        ThrowCompletion.Is(exception, out interruption);
+        interruption = ThrowCompletion.Is(exception) ? null : exception;
         return false;
     }
 

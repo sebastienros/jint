@@ -129,13 +129,14 @@ internal static class StatementDisposal
         [NotNullWhen(false)] out JsValue? error)
     {
         JsPromise promise;
+        Exception? thrown = null;
         try
         {
             promise = PromiseConstructor.ResolveForAwaitToPromise(engine, pendingPromise);
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
         {
-            error = ThrowCompletion.ValueOf(e, engine.Realm);
+            error = ThrowCompletion.ValueOf(thrown, engine.Realm);
             return false;
         }
 
@@ -170,13 +171,14 @@ internal static class StatementDisposal
     {
         // A primitive, which can never be a thenable, is handed to the continuation directly.
         JsPromise? promise;
+        Exception? thrown = null;
         try
         {
             promise = PromiseConstructor.ResolveForAwait(engine, pending);
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
         {
-            error = ThrowCompletion.ValueOf(e, engine.Realm);
+            error = ThrowCompletion.ValueOf(thrown, engine.Realm);
             return false;
         }
 

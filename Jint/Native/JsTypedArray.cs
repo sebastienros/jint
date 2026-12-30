@@ -395,8 +395,8 @@ public sealed class JsTypedArray : ObjectInstance
     internal void IntegerIndexedElementSet(int index, JsValue value)
     {
         TypedArrayValue numValue = _contentType != TypedArrayContentType.BigInt
-            ? TypeConverter.ToNumber(value)
-            : value.ToBigInteger(_engine);
+            ? TypeConverter.ToNumber(value, _engine)
+            : TypeConverter.ToBigInt(value, _engine);
 
         if (IsValidIntegerIndex(index))
         {
@@ -412,7 +412,7 @@ public sealed class JsTypedArray : ObjectInstance
     {
         if (_contentType != TypedArrayContentType.BigInt)
         {
-            var numValue = TypeConverter.ToNumber(value);
+            var numValue = TypeConverter.ToNumber(value, _engine);
             if (IsValidIntegerIndex(index))
             {
                 DoIntegerIndexedElementSet((int) index, numValue);
@@ -420,17 +420,10 @@ public sealed class JsTypedArray : ObjectInstance
         }
         else
         {
-            try
+            var numValue = TypeConverter.ToBigInt(value, _engine);
+            if (IsValidIntegerIndex(index))
             {
-                var numValue = TypeConverter.ToBigInt(value);
-                if (IsValidIntegerIndex(index))
-                {
-                    DoIntegerIndexedElementSet((int) index, numValue);
-                }
-            }
-            catch (ParseErrorException ex)
-            {
-                Throw.SyntaxError(_engine.Realm, ex.Message);
+                DoIntegerIndexedElementSet((int) index, numValue);
             }
         }
     }

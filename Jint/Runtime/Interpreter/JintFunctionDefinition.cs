@@ -148,7 +148,7 @@ internal sealed class JintFunctionDefinition
         }
 
         // The argument is evaluated only when there is an arguments object to tell.
-        argumentsInstance?.FunctionWasCalled(environmentOutlivesCall: state.EnvironmentMayEscape);
+        argumentsInstance?.FunctionWasCalled(environmentOutlivesCall: !state.EnvironmentIsReusable(context.Engine));
         return result;
     }
 
@@ -333,13 +333,14 @@ internal sealed class JintFunctionDefinition
         var engine = context.Engine;
 
         Completion result;
+        Exception? thrown = null;
         try
         {
             result = asyncBody(context);
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
         {
-            var error = ThrowCompletion.ValueOf(e, engine.Realm);
+            var error = ThrowCompletion.ValueOf(thrown, engine.Realm);
             // Per spec: DisposeResources before rejecting. Use the helper so async-dispose
             // resources are awaited via the state machine instead of sync-blocking. Skip
             // the helper entirely if the env has no disposables — common-case hot path.
@@ -707,6 +708,13 @@ internal sealed class JintFunctionDefinition
         public int TailCallMarkersInitialized;
 
         public bool EnvironmentMayEscape;
+
+        /// <summary>
+        /// Whether the environment of an activation can serve a later one once the body has completed: no closure of the
+        /// script can hold it, and no debugger is there to take a scope or evaluate a closure while the function is paused.
+        /// </summary>
+        public bool EnvironmentIsReusable(Engine engine) => !EnvironmentMayEscape && !engine._isDebugMode;
+
         // True when the function body contains a direct call to itself by name. Tight recursion
         // (e.g. fib/ack/tak) keeps several frames live at once, which a single-slot per-call reuse cache
         // cannot serve — only the topmost frame would ever be reusable. Such functions use the bounded

@@ -115,8 +115,9 @@ public sealed partial class Engine : IDisposable
         {
             if (!_eventLoop.IsRunningJob)
             {
-                // Otherwise this is a call inside a job that goes on, and the drain that runs it forgets the exception.
+                // Otherwise this is a call inside a job that goes on, and the drain that runs it does both.
                 _exceptionLeftToHost = null;
+                _referencePool.ReleaseValues();
             }
 
             EndInterruptions(since: 0);
@@ -330,9 +331,9 @@ public sealed partial class Engine : IDisposable
             }
         }
 
-        // A pooled Reference keeps the base and this values it last resolved, a wrapped host object among them.
-        // Return does not clear them, which is right for the hot path and wrong for an engine about to sit idle.
-        _referencePool.Clear();
+        // The end of a host call has released the pooled references. What GetValue(JsValue, JsValue) or a job on
+        // another thread used since then has not been released yet.
+        _referencePool.ReleaseValues();
     }
 
     private static void DiscardFunctionBody(JsValue? value)

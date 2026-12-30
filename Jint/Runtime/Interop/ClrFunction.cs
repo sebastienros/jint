@@ -69,15 +69,17 @@ public sealed class ClrFunction : Function, IEquatable<ClrFunction>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private JsValue CallSlow(JsValue thisObject, JsCallArguments arguments)
     {
+        Exception? thrown = null;
         try
         {
             return _func(thisObject, arguments);
         }
         catch (Exception e) when (e is not JavaScriptException
                                   && !Throw.MustPropagateHostException(e)
-                                  && HostException.MayReachScript(_engine, e))
+                                  && HostException.MayReachScript(_engine, e)
+                                  && ExceptionFilter.Keep(e, ref thrown))
         {
-            Throw.FromHost(_engine, e);
+            Throw.FromHost(_engine, thrown);
             return Undefined;
         }
     }

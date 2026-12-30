@@ -213,21 +213,78 @@ public class InterpreterCacheDiscardTests
 
     /// <summary>
     /// Not a handler tree at all: the engine pools <c>Reference</c> objects, and a returned one keeps the base
-    /// it last resolved against — here the wrapped object a member assignment wrote to.
+    /// it last resolved against — here the wrapped object a member assignment wrote to. It lets go of it when the
+    /// host's entry ends, so this needs no discard.
     /// </summary>
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void APooledReferenceReleasesTheBaseItLastResolved(bool discard)
+    [Fact]
+    public void APooledReferenceReleasesTheBaseItLastResolved()
     {
         var engine = new Engine();
         var snapshot = engine.Advanced.CaptureGlobalSnapshot();
 
         var services = RunRequestAssigningAMember(engine, snapshot);
 
-        AssertReleasedOnlyWhenDiscarded(engine, services, discard);
+        CollectEverything();
+        services.IsAlive.Should().BeFalse("the entry that resolved the reference has ended");
 
         RunRequestAssigningAMember(engine, snapshot);
+    }
+
+    /// <summary>
+    /// <see cref="Engine.GetValue(JsValue, JsValue)"/> uses a pooled <c>Reference</c> outside of a run, whose end
+    /// would release it.
+    /// </summary>
+    [Fact]
+    public void ADiscardReleasesTheScopeOfAValueReadByTheHost()
+    {
+        var engine = new Engine();
+
+        var scope = ReadMemberOfANewObject(engine);
+
+        engine.Advanced.DiscardInterpreterCaches();
+        CollectEverything();
+        scope.IsAlive.Should().BeFalse("the discard releases what the pooled references last named");
+        GC.KeepAlive(engine);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference ReadMemberOfANewObject(Engine engine)
+    {
+        var scope = new JsObject(engine);
+        engine.GetValue(scope, new JsString("missing")).Should().Be(JsValue.Undefined);
+        return new WeakReference(scope);
+    }
+
+    /// <summary>
+    /// A host that only runs the queue makes no call whose end would release the references.
+    /// </summary>
+    [Fact]
+    public void AJobRunByTheHostReleasesTheBaseItLastResolved()
+    {
+        // The cache of recent wrappers would keep the host object as well.
+        var engine = new Engine(options => options.Interop.CacheRecentObjectWrappers = false);
+
+        var target = RunJobAssigningAMember(engine);
+
+        CollectEverything();
+        target.IsAlive.Should().BeFalse("the queue that resolved the reference has been run");
+        GC.KeepAlive(engine);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference RunJobAssigningAMember(Engine engine)
+    {
+        var target = new List<string>();
+        engine.SetValue("ctx", target);
+        var promise = engine.Advanced.RegisterPromise();
+        engine.SetValue("promise", promise.Promise);
+        engine.Execute("var ran = false; promise.then(() => { var target = ctx; ctx = promise = undefined; ran = true; target.Label = 'unused'; });");
+
+        promise.Resolve(JsValue.Undefined);
+        engine.Advanced.ProcessTasks();
+
+        engine.GetValue("ran").Should().Be(JsBoolean.True);
+        return new WeakReference(target);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
