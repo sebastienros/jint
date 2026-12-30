@@ -388,6 +388,7 @@ internal sealed class MethodDescriptor
             }
         }
 
+        Exception? thrown = null;
         try
         {
             if (Method is MethodInfo methodInfo)
@@ -405,11 +406,11 @@ internal sealed class MethodDescriptor
                 return invoker.Invoke(parameters);
             }
         }
-        catch (Exception e) when (HostException.NeedsWrapper(engine, e))
+        catch (Exception e) when (HostException.NeedsWrapper(engine, e) && ExceptionFilter.Keep(e, ref thrown))
         {
             // MethodBase.Invoke wraps exceptions thrown by the invoked member, the fast
             // invokers rethrow them as-is - normalize so callers see the legacy shape
-            throw new TargetInvocationException(e);
+            throw new TargetInvocationException(thrown);
         }
 
         throw new NotSupportedException("Method is unknown type");

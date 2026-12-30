@@ -77,6 +77,7 @@ internal sealed class JintImportExpression : JintExpression
     {
         var promiseCapability = PromiseConstructor.NewPromiseCapability(context.Engine, context.Engine.Realm.Intrinsics.Promise);
 
+        Exception? thrown = null;
         try
         {
             var specifierString = TypeConverter.ToString(specifier);
@@ -128,9 +129,9 @@ internal sealed class JintImportExpression : JintExpression
             var payload = new DynamicImportPayload(context.Engine, moduleRequest, promiseCapability);
             context.Engine._host.LoadImportedModule(referrer, moduleRequest, payload);
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
         {
-            promiseCapability.Reject(ThrowCompletion.ValueOf(e, context.Engine.Realm));
+            promiseCapability.Reject(ThrowCompletion.ValueOf(thrown, context.Engine.Realm));
         }
 
         return promiseCapability.PromiseInstance;

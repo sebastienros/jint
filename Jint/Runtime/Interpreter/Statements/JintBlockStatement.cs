@@ -306,22 +306,23 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
     private Completion ExecuteSingle(EvaluationContext context)
     {
         Completion blockValue;
+        Exception? thrown = null;
         try
         {
             blockValue = _singleStatement!.Execute(context);
         }
         // The filter is what keeps a single-statement block out of the unwind of an exception it could
         // only rethrow; see JintStatementList.ShouldCatch for why that matters at recursion depth.
-        catch (Exception ex) when (JintStatementList.ShouldCatch(ex))
+        catch (Exception ex) when (JintStatementList.ShouldCatch(ex) && ExceptionFilter.Keep(ex, ref thrown))
         {
-            if (ex is JintException)
+            if (thrown is JintException)
             {
-                blockValue = JintStatementList.HandleException(context, ex, _singleStatement);
+                blockValue = JintStatementList.HandleException(context, thrown, _singleStatement);
             }
             else
             {
                 var locationNode = (Node?) context.Engine._lastSyntaxElement ?? _singleStatement!._statement;
-                ExceptionDataHelper.TryAttachJavaScriptLocation(ex, context.Engine, locationNode.Location);
+                ExceptionDataHelper.TryAttachJavaScriptLocation(thrown, context.Engine, locationNode.Location);
                 throw;
             }
         }

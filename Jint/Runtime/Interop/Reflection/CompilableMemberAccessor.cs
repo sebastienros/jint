@@ -89,13 +89,14 @@ internal abstract class CompilableMemberAccessor : ReflectionAccessor
             return false;
         }
 
+        Exception? thrown = null;
         try
         {
             value = getter(target);
         }
-        catch (Exception exception) when (HostException.MayReachScript(engine, exception))
+        catch (Exception exception) when (HostException.MayReachScript(engine, exception) && ExceptionFilter.Keep(exception, ref thrown))
         {
-            HostException.EndCall(engine, exception);
+            HostException.EndCall(engine, thrown);
         }
 
         return true;
@@ -124,13 +125,14 @@ internal abstract class CompilableMemberAccessor : ReflectionAccessor
             return false;
         }
 
+        Exception? thrown = null;
         try
         {
             return setter(target, value);
         }
-        catch (Exception exception) when (HostException.MayReachScript(engine, exception))
+        catch (Exception exception) when (HostException.MayReachScript(engine, exception) && ExceptionFilter.Keep(exception, ref thrown))
         {
-            HostException.EndCall(engine, exception);
+            HostException.EndCall(engine, thrown);
             return false; // unreachable, EndCall does not return
         }
     }
@@ -149,15 +151,16 @@ internal abstract class CompilableMemberAccessor : ReflectionAccessor
             return ReflectionGetValue(engine, target);
         }
 
+        Exception? thrown = null;
         try
         {
             return getter(target);
         }
-        catch (Exception exception) when (HostException.NeedsWrapper(engine, exception))
+        catch (Exception exception) when (HostException.NeedsWrapper(engine, exception) && ExceptionFilter.Keep(exception, ref thrown))
         {
             // reflection wraps whatever the member throws, the compiled delegate rethrows it as-is:
             // normalize so the callers' TargetInvocationException handling stays identical
-            throw new TargetInvocationException(exception);
+            throw new TargetInvocationException(thrown);
         }
     }
 
@@ -182,13 +185,14 @@ internal abstract class CompilableMemberAccessor : ReflectionAccessor
             return;
         }
 
+        Exception? thrown = null;
         try
         {
             setter(target, value);
         }
-        catch (Exception exception) when (HostException.NeedsWrapper(engine, exception))
+        catch (Exception exception) when (HostException.NeedsWrapper(engine, exception) && ExceptionFilter.Keep(exception, ref thrown))
         {
-            throw new TargetInvocationException(exception);
+            throw new TargetInvocationException(thrown);
         }
     }
 

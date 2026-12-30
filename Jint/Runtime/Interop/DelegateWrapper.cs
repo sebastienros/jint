@@ -361,6 +361,7 @@ internal sealed class DelegateWrapper : Function
         // binder - coerces nothing, so it may only run for an exactly-typed argument list.
         var invoker = _invoker;
         var viaCompiledLane = invoker is not null && _metadata.CanBind(parameters);
+        Exception? thrown = null;
 #endif
         try
         {
@@ -374,12 +375,13 @@ internal sealed class DelegateWrapper : Function
         // The compiled lane calls the delegate directly, so a host exception arrives unwrapped; the
         // reflection lane keeps its historical filter so only target exceptions (which it wraps)
         // are intercepted and a binder failure still surfaces as-is.
-        catch (Exception exception) when ((viaCompiledLane && HostException.MayReachScript(Engine, exception)) || exception is TargetInvocationException)
+        catch (Exception exception) when (((viaCompiledLane && HostException.MayReachScript(Engine, exception)) || exception is TargetInvocationException)
+                                           && ExceptionFilter.Keep(exception, ref thrown))
 #else
-        catch (TargetInvocationException exception)
+        catch (TargetInvocationException thrown)
 #endif
         {
-            HostException.EndCall(Engine, exception);
+            HostException.EndCall(Engine, thrown);
             throw;
         }
 
@@ -390,13 +392,14 @@ internal sealed class DelegateWrapper : Function
     private JsValue InvokeInRegisters(CompiledDelegateInvoker.Invoker1 invoker, object? argument0)
     {
         object? result;
+        Exception? thrown = null;
         try
         {
             result = invoker(_d, argument0);
         }
-        catch (Exception exception) when (HostException.MayReachScript(Engine, exception))
+        catch (Exception exception) when (HostException.MayReachScript(Engine, exception) && ExceptionFilter.Keep(exception, ref thrown))
         {
-            HostException.EndCall(Engine, exception);
+            HostException.EndCall(Engine, thrown);
             throw;
         }
 
@@ -406,13 +409,14 @@ internal sealed class DelegateWrapper : Function
     private JsValue InvokeInRegisters(CompiledDelegateInvoker.Invoker2 invoker, object? argument0, object? argument1)
     {
         object? result;
+        Exception? thrown = null;
         try
         {
             result = invoker(_d, argument0, argument1);
         }
-        catch (Exception exception) when (HostException.MayReachScript(Engine, exception))
+        catch (Exception exception) when (HostException.MayReachScript(Engine, exception) && ExceptionFilter.Keep(exception, ref thrown))
         {
-            HostException.EndCall(Engine, exception);
+            HostException.EndCall(Engine, thrown);
             throw;
         }
 

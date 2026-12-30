@@ -173,6 +173,7 @@ internal sealed partial class WrapForValidAsyncIteratorPrototype : Prototype
 
         var promiseCapability = PromiseConstructor.NewPromiseCapability(_engine, _realm.Intrinsics.Promise);
 
+        Exception? thrown = null;
         try
         {
             // Call(iteratorRecord.[[NextMethod]], iteratorRecord.[[Iterator]])
@@ -194,9 +195,9 @@ internal sealed partial class WrapForValidAsyncIteratorPrototype : Prototype
 
             PromiseOperations.PerformPromiseThen(_engine, resultPromise, onFulfilled, Undefined, promiseCapability);
         }
-        catch (Exception ex) when (ThrowCompletion.Is(ex))
+        catch (Exception ex) when (ThrowCompletion.Is(ex, ref thrown))
         {
-            promiseCapability.Reject(ThrowCompletion.ValueOf(ex, _realm));
+            promiseCapability.Reject(ThrowCompletion.ValueOf(thrown, _realm));
         }
 
         return promiseCapability.PromiseInstance;
@@ -219,6 +220,7 @@ internal sealed partial class WrapForValidAsyncIteratorPrototype : Prototype
 
         var promiseCapability = PromiseConstructor.NewPromiseCapability(_engine, _realm.Intrinsics.Promise);
 
+        Exception? thrown = null;
         try
         {
             var iterator = wrapper.Iterated.Instance;
@@ -250,9 +252,9 @@ internal sealed partial class WrapForValidAsyncIteratorPrototype : Prototype
                 PromiseOperations.PerformPromiseThen(_engine, resultPromise, onFulfilled, Undefined, promiseCapability);
             }
         }
-        catch (Exception ex) when (ThrowCompletion.Is(ex))
+        catch (Exception ex) when (ThrowCompletion.Is(ex, ref thrown))
         {
-            promiseCapability.Reject(ThrowCompletion.ValueOf(ex, _realm));
+            promiseCapability.Reject(ThrowCompletion.ValueOf(thrown, _realm));
         }
 
         return promiseCapability.PromiseInstance;

@@ -333,13 +333,14 @@ internal sealed class JintFunctionDefinition
         var engine = context.Engine;
 
         Completion result;
+        Exception? thrown = null;
         try
         {
             result = asyncBody(context);
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
         {
-            var error = ThrowCompletion.ValueOf(e, engine.Realm);
+            var error = ThrowCompletion.ValueOf(thrown, engine.Realm);
             // Per spec: DisposeResources before rejecting. Use the helper so async-dispose
             // resources are awaited via the state machine instead of sync-blocking. Skip
             // the helper entirely if the env has no disposables — common-case hot path.

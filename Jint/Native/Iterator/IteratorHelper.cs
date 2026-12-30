@@ -967,20 +967,23 @@ internal sealed class ZipIterator : ObjectInstance
             // second time there.
             _iters[i] = null;
 
+            Exception? thrown = null;
+            Exception? raisedByHost = null;
             try
             {
                 openIter.Close(isThrowCompletion ? CompletionType.Throw : CompletionType.Normal);
             }
-            catch (Exception ex) when (!Throw.MustPropagateHostException(ex))
+            catch (Exception ex) when (ThrowCompletion.Is(ex, ref thrown))
             {
                 // Per IteratorClose step 5: if completion is throw, ignore new exceptions
-                // Otherwise, capture the first exception. One that ends the run - a constraint that tripped inside a
-                // `return` - is neither: it propagates at once.
-                if (!isThrowCompletion && caughtException is null)
-                {
-                    caughtException = ex;
-                    isThrowCompletion = true; // Subsequent closes will ignore their exceptions
-                }
+                // Otherwise, capture the first exception.
+                Capture(thrown);
+            }
+            catch (Exception ex) when (!Throw.MustPropagateHostException(ex) && ExceptionFilter.Keep(ex, ref raisedByHost))
+            {
+                // One of the host. One that ends the run - a constraint that tripped inside a `return` - is neither: it
+                // propagates at once.
+                Capture(raisedByHost);
             }
         }
 
@@ -988,6 +991,15 @@ internal sealed class ZipIterator : ObjectInstance
         if (caughtException is not null)
         {
             throw caughtException;
+        }
+
+        void Capture(Exception exception)
+        {
+            if (!isThrowCompletion && caughtException is null)
+            {
+                caughtException = exception;
+                isThrowCompletion = true; // Subsequent closes will ignore their exceptions
+            }
         }
     }
 

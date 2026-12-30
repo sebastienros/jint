@@ -231,14 +231,15 @@ internal sealed class MethodInfoFunction : Function
                 {
                     JsValue compiledResult = null!;
                     bool handled;
+                    Exception? thrown = null;
                     try
                     {
                         handled = compiledInvoker(thisObj, arguments, out compiledResult);
                     }
-                    catch (Exception exception) when (HostException.MayReachScript(_engine, exception))
+                    catch (Exception exception) when (HostException.MayReachScript(_engine, exception) && ExceptionFilter.Keep(exception, ref thrown))
                     {
                         // the target method threw; surface it exactly like the reflection path
-                        HostException.EndCall(_engine, exception);
+                        HostException.EndCall(_engine, thrown);
                         throw; // unreachable, EndCall does not return
                     }
 
