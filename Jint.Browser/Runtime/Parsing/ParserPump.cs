@@ -106,14 +106,7 @@ internal sealed class ParserPump
                 return false;
             }
 
-            try
-            {
-                _beforeTask();
-            }
-            catch (Exception exception)
-            {
-                _onPumpError(exception);
-            }
+            PageLoop.RunStep(_beforeTask, static beforeTask => beforeTask(), _onPumpError);
 
             if (stop.IsCancellationRequested || completed())
             {
@@ -181,18 +174,17 @@ internal sealed class ParserPump
     /// </remarks>
     private void Drain()
     {
-        try
-        {
-            _tasks.ProcessTask();
-            var runtime = PageRuntime.Find(_engine);
-            runtime?.UpdateRendering();
+        PageLoop.RunStep(_tasks, static tasks => tasks.ProcessTask(), _onPumpError);
 
-            // HTML's "spin the event loop": while the parser waits, the page answers what a caller polls it with.
-            runtime?.Page.Loop.DrainReentrant();
-        }
-        catch (Exception exception)
+        if (PageRuntime.Find(_engine) is not { } runtime)
         {
-            _onPumpError(exception);
+            return;
         }
+
+        PageLoop.RunStep(runtime, static runtime => runtime.UpdateRendering(), _onPumpError);
+
+        // HTML's "spin the event loop": while the parser waits, the page answers what a caller polls it with, also
+        // after a task or a rendering step that failed.
+        PageLoop.RunStep(runtime.Page.Loop, static loop => loop.DrainReentrant(), _onPumpError);
     }
 }
