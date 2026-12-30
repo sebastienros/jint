@@ -347,7 +347,7 @@ internal sealed partial class IntrinsicTypedArrayPrototype : Prototype
         JsValue value;
         if (o._contentType == TypedArrayContentType.BigInt)
         {
-            value = JsBigInt.Create(jsValue.ToBigInteger(_engine));
+            value = JsBigInt.Create(TypeConverter.ToBigInt(jsValue, _engine));
         }
         else
         {
