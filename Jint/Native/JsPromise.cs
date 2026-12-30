@@ -107,29 +107,41 @@ internal sealed class JsPromise : ObjectInstance
     /// <summary>Adds the promises to <paramref name="waiting"/> that the reactions of this one settle.</summary>
     internal void AddWaiting(List<JsPromise> waiting)
     {
-        // Either can be the only one that tells: Promise.any passes its resolve function and a function of its own.
-        AddWaiting(PromiseFulfillReactions, waiting);
-        AddWaiting(PromiseRejectReactions, waiting);
-    }
-
-    private static void AddWaiting(List<PromiseReaction>? reactions, List<JsPromise> waiting)
-    {
-        if (reactions is not null)
+        _firstReaction?.AddWaiting(waiting);
+        if (_laterReactions is not null)
         {
-            foreach (var reaction in reactions)
+            foreach (var reaction in _laterReactions)
             {
                 reaction.AddWaiting(waiting);
             }
         }
     }
 
-    // Allocated lazily on the first PerformPromiseThen against a pending promise;
-    // nulled again on settle (a settled promise never accumulates reactions).
-    internal List<PromiseReaction>? PromiseRejectReactions;
-    internal List<PromiseReaction>? PromiseFulfillReactions;
+    // [[PromiseFulfillReactions]] and [[PromiseRejectReactions]] as one sequence, because every registration adds to
+    // both and only one of the two ever runs. The first registration is all that most promises get, so it has a field
+    // of its own, and the list holds the ones after it. Both are nulled again on settle (a settled promise never
+    // accumulates reactions).
+    private PromiseReaction? _firstReaction;
+    private List<PromiseReaction>? _laterReactions;
 
     internal JsPromise(Engine engine) : base(engine)
     {
+    }
+
+    /// <summary>
+    /// Registers a reaction on this promise, which is pending: step 9 of
+    /// https://tc39.es/ecma262/#sec-performpromisethen.
+    /// </summary>
+    internal void AddReaction(PromiseReaction reaction)
+    {
+        if (_firstReaction is null)
+        {
+            _firstReaction = reaction;
+        }
+        else
+        {
+            (_laterReactions ??= new List<PromiseReaction>()).Add(reaction);
+        }
     }
 
     // https://tc39.es/ecma262/#sec-promise-resolve-functions
@@ -210,9 +222,10 @@ internal sealed class JsPromise : ObjectInstance
 
         Settle(PromiseState.Rejected, reason);
 
-        var reactions = PromiseRejectReactions;
-        PromiseRejectReactions = null;
-        PromiseFulfillReactions = null;
+        var firstReaction = _firstReaction;
+        var laterReactions = _laterReactions;
+        _firstReaction = null;
+        _laterReactions = null;
         _completedEvent?.Set();
 
         // 7. If promise.[[PromiseIsHandled]] is false, perform HostPromiseRejectionTracker(promise, "reject").
@@ -222,7 +235,7 @@ internal sealed class JsPromise : ObjectInstance
             _engine._host.HostPromiseRejectionTracker(this, PromiseRejectionOperation.Reject);
         }
 
-        return PromiseOperations.TriggerPromiseReactions(_engine, reactions, reason);
+        return PromiseOperations.TriggerPromiseReactions(_engine, firstReaction, laterReactions, ReactionType.Reject, reason);
     }
 
     // https://tc39.es/ecma262/#sec-fulfillpromise
@@ -234,12 +247,13 @@ internal sealed class JsPromise : ObjectInstance
         }
 
         Settle(PromiseState.Fulfilled, result);
-        var reactions = PromiseFulfillReactions;
-        PromiseFulfillReactions = null;
-        PromiseRejectReactions = null;
+        var firstReaction = _firstReaction;
+        var laterReactions = _laterReactions;
+        _firstReaction = null;
+        _laterReactions = null;
         _completedEvent?.Set();
 
-        return PromiseOperations.TriggerPromiseReactions(_engine, reactions, result);
+        return PromiseOperations.TriggerPromiseReactions(_engine, firstReaction, laterReactions, ReactionType.Fulfill, result);
     }
 
     private void Settle(PromiseState state, JsValue result)

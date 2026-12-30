@@ -44,13 +44,12 @@ internal sealed class HostDefinedContinuation : IPromiseContinuation
 }
 
 /// <summary>
-/// Both reactions of one <c>then</c> whose HostMakeJobCallback captured host state
+/// The two handlers of one <c>then</c> whose HostMakeJobCallback captured host state
 /// (https://tc39.es/ecma262/#sec-performpromisethen steps 3-6), run by NewPromiseReactionJob
 /// (https://tc39.es/ecma262/#sec-newpromisereactionjob) with step 1.f's HostCallJobCallback around the handler.
 /// </summary>
 /// <remarks>
-/// One instance serves the fulfill and the reject reaction, which both carry it as their continuation and no
-/// handler or capability of their own.
+/// The reaction carries it as its continuation, and no handler or capability of its own.
 /// </remarks>
 internal sealed class HostDefinedReactionHandlers : IPromiseContinuation
 {
