@@ -10,14 +10,22 @@ public sealed class DebugCallStack : IReadOnlyList<CallFrame>
 
     internal DebugCallStack(Engine engine, SourceLocation location, JintCallStack callStack, JsValue? returnValue, long generation)
     {
-        _stack = new List<CallFrame>(callStack.Count + 1);
+        var frames = callStack.CollectFrames(engine.ExecutionContexts);
+        _stack = new List<CallFrame>(frames.Count + 1);
         var position = location.Start;
         var executionContext = new CallStackExecutionContext(engine.ExecutionContext);
-        foreach (var element in callStack.Stack)
+        foreach (var (element, resumedFrom) in frames)
         {
             _stack.Add(new CallFrame(element, in executionContext, in location, position, returnValue, _stack.Count, generation));
             location = element.Location;
             position = element.Position;
+            if (resumedFrom >= 0 && engine.Debugger.TryGetLastStep(resumedFrom, out var step))
+            {
+                // No call expression says where the caller is: a loop, a spread or a yield* can have resumed the function.
+                location = step;
+                position = step.Start;
+            }
+
             returnValue = null;
             executionContext = element.CallingExecutionContext;
         }

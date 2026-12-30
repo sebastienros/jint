@@ -81,6 +81,7 @@ internal abstract partial class IteratorInstance
         // Steps 3 to 4.c, and the start of step 4.d. Null for step 4.b: with no `return` there is nothing to await. onClosed
         // runs outside the try, so that nothing it raises is taken for the close's own.
         JsPromise? promise;
+        Exception? thrown = null;
         try
         {
             promise = TryStartAsyncClose(completion, out var innerResult)
@@ -93,10 +94,10 @@ internal abstract partial class IteratorInstance
             onClosed(null);
             return;
         }
-        catch (Exception e) when (HostException.MayReachScript(engine, e))
+        catch (Exception e) when (HostException.MayReachScript(engine, e) && ExceptionFilter.Keep(e, ref thrown))
         {
             // Step 5 again, for a host exception that has become an error of the script.
-            var error = ErrorOf(engine, realm, e);
+            var error = ErrorOf(engine, realm, thrown);
             onClosed(completion == CompletionType.Throw ? null : error);
             return;
         }
@@ -147,16 +148,17 @@ internal abstract partial class IteratorInstance
     /// </summary>
     internal bool TryCallNextMethod(Realm realm, [NotNullWhen(true)] out JsPromise? answer, [NotNullWhen(false)] out JsValue? error)
     {
+        Exception? thrown = null;
         try
         {
             answer = (JsPromise) realm.Intrinsics.Promise.PromiseResolve(CallNextMethod());
             error = null;
             return true;
         }
-        catch (Exception e) when (HostException.MayReachScript(_engine, e))
+        catch (Exception e) when (HostException.MayReachScript(_engine, e) && ExceptionFilter.Keep(e, ref thrown))
         {
             answer = null;
-            error = ErrorOf(_engine, realm, e);
+            error = ErrorOf(_engine, realm, thrown);
             return false;
         }
     }
@@ -297,13 +299,14 @@ internal abstract partial class IteratorInstance
         {
             using var realm = new RealmScope(engine, _realm);
             var error = AsyncIteratorCloseError(_realm, _completion, value, type == ReactionType.Reject);
+            Exception? thrown = null;
             try
             {
                 _record.CloseNativeStateAfterReturn(_completion == CompletionType.Throw || error is not null ? CompletionType.Throw : _completion);
             }
-            catch (Exception e) when (HostException.MayReachScript(engine, e))
+            catch (Exception e) when (HostException.MayReachScript(engine, e) && ExceptionFilter.Keep(e, ref thrown))
             {
-                error = ErrorOf(engine, _realm, e);
+                error = ErrorOf(engine, _realm, thrown);
             }
 
             _onClosed(error);

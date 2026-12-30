@@ -61,7 +61,7 @@ internal static class PromiseOperations
                     // If promiseCapability is undefined, just return (spec step g)
                     promiseCapability?.Resolve(result);
                 }
-                catch (Exception e) when (ThrowCompletion.Is(e) && ExceptionFilter.Keep(e, ref thrown))
+                catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
                 {
                     // If promiseCapability is undefined, this is an assertion failure per spec
                     // but we need to handle it gracefully

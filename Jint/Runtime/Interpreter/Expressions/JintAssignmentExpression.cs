@@ -1,7 +1,6 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Jint.Native;
-using Jint.Native.Array;
 using Jint.Native.Function;
 using Jint.Runtime.Descriptors;
 using Jint.Runtime.Environments;
@@ -1372,7 +1371,8 @@ internal sealed class JintAssignmentExpression : JintExpression
             // through PutValue. Only declines (returns false) before evaluating anything, so the slow path stays sound.
             if (!_maySuspend
                 && _left is JintMemberExpression memberLeft
-                && memberLeft.TryAssignFast(context, _right, out var fastResult))
+                && (memberLeft.TryAssignFast(context, _right, out var fastResult)
+                    || memberLeft.TryAssignComputedFast(context, _right, _rightSumOfProducts, out fastResult)))
             {
                 return fastResult;
             }
@@ -1445,28 +1445,9 @@ internal sealed class JintAssignmentExpression : JintExpression
                 }
             }
 
-            // Fast path for dense array element writes: arr[intIndex] = rval. Overwrite of an
-            // existing in-range slot (TryWriteExistingDense), or — probed only on that miss — an
-            // append at exactly the current length (TryAppendDense, the array-building pattern
-            // `m[i] = v` over fresh arrays). Hole fills, out-of-order growth and every restricted
-            // state defer to the full PutValue path below.
-            if (lref.Base is JsArray array
-                && !lref.IsSuperReference
-                && array.CanUseFastAccess
-                && lref.ReferencedName is JsNumber indexNumber
-                && ArrayInstance.IsArrayIndex(indexNumber, out var arrayIndex)
-                && (array.TryWriteExistingDense(arrayIndex, rval) || array.TryAppendDense(arrayIndex, rval)))
-            {
-                engine._referencePool.Return(lref);
-                return rval;
-            }
-
-            // The same for an element of a typed array, when there is nothing to convert.
-            if (rval is JsNumber elementValue
-                && lref.Base is JsTypedArray typedArray
-                && !lref.IsSuperReference
+            if (!lref.IsSuperReference
                 && lref.ReferencedName is JsNumber elementIndex
-                && typedArray.TryWriteNumber(elementIndex._value, elementValue._value))
+                && JintMemberExpression.TryStoreElement(lref.Base, elementIndex._value, rval))
             {
                 engine._referencePool.Return(lref);
                 return rval;

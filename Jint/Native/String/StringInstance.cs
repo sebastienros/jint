@@ -27,7 +27,7 @@ internal class StringInstance : ObjectInstance, IJsPrimitive
     /// exotic object owns an index only when the key is the <em>canonical</em> numeric string for an
     /// integral, non-negative index. So <c>"01"</c>, <c>"+1"</c>, <c>"1.0"</c> and <c>" 1"</c> denote no
     /// element -- their CanonicalNumericIndexString is undefined -- and neither does <c>"-0"</c>, which
-    /// step 6 rejects outright. <see cref="ArrayInstance.IsArrayIndex"/> is exactly that test: it accepts
+    /// step 6 rejects outright. <see cref="ArrayInstance.IsArrayIndex(JsValue, out uint)"/> is exactly that test: it accepts
     /// a numeric key by value (a JsNumber key stands in for the string ToPropertyKey would have produced,
     /// which is why <c>str[-0]</c> still resolves to index 0) and a string key only in canonical form.
     /// </summary>

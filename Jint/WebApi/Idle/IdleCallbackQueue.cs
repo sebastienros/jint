@@ -340,14 +340,15 @@ internal sealed class IdleCallbackQueue
     /// </remarks>
     private void InvokeCallback(IdleCallbackEntry entry, JsIdleDeadline deadline)
     {
+        Exception? thrown = null;
         try
         {
             // Through Engine.Call, so the callback owns a call-stack frame: see TimerEntry.Fire.
             _engine.Call(entry.Callback, JsValue.Undefined, [deadline], expression: null);
         }
-        catch (Exception e) when (_engine._webApi?.Diagnostics is { } diagnostics && ThrowCompletion.Is(e))
+        catch (Exception e) when (_engine._webApi?.Diagnostics is { } diagnostics && ThrowCompletion.Is(e, ref thrown))
         {
-            var exception = ThrowCompletion.ToJavaScriptException(e, entry.Realm);
+            var exception = ThrowCompletion.ToJavaScriptException(thrown, entry.Realm);
             // Report the exception is HTML's report an exception, whose step 5 fires an `error` event at the
             // global scope before step 6 reaches the console. A no-op unless the GlobalEvents feature is on and
             // a script is listening; see WebApiEngineState.FireGlobalErrorEvent.

@@ -251,6 +251,7 @@ internal sealed class PerformanceObserverRegistry(Engine engine)
 
         var callbackOptions = CreateCallbackOptions(registration, observer, realm);
 
+        Exception? thrown = null;
         try
         {
             try
@@ -269,9 +270,9 @@ internal sealed class PerformanceObserverRegistry(Engine engine)
                 _engine.CleanUpAfterRunningScript();
             }
         }
-        catch (Exception e) when (_engine._webApi?.Diagnostics is { } diagnostics && ThrowCompletion.Is(e))
+        catch (Exception e) when (_engine._webApi?.Diagnostics is { } diagnostics && ThrowCompletion.Is(e, ref thrown))
         {
-            var exception = ThrowCompletion.ToJavaScriptException(e, realm);
+            var exception = ThrowCompletion.ToJavaScriptException(thrown, realm);
             _engine._webApi?.FireGlobalErrorEvent(realm, exception);
             diagnostics.Report(DiagnosticEvent.ForUncaughtCallbackError(exception, DiagnosticCallbackSource.PerformanceObserver));
         }

@@ -2,7 +2,9 @@
 
 using System.Collections;
 using Jint.Native;
+using Jint.Native.Object;
 using Jint.Runtime;
+using Jint.Runtime.Descriptors;
 using Jint.Runtime.Interop;
 
 namespace Jint.Tests.PublicInterface;
@@ -204,7 +206,7 @@ public class HostReplacedInterruptionTests
         // The host gets the exception of its function in return(), also when another one was on its way before.
         new("for-of that an error closes", "record(outcomeOf(() => { for (const x of failing) { act(); throw new Error('of the body'); } }));"),
         new("for-of that an error of its head closes", "record(outcomeOf(() => { for (const { y = actAndThrow() } of failing); }));"),
-        new("array pattern that an error closes", "record(outcomeOf(() => { const [x = actAndThrow()] = failing; }));"),
+        new("array pattern that an error closes", "record(outcomeOf(() => { const [{ y = actAndThrow() }] = failing; }));"),
         new("built-in that an error closes", "record(outcomeOf(() => Array.from(failing, actAndThrow)));"),
         new("for-of that a break closes", "record(outcomeOf(() => { for (const x of failing) { act(); break; } }));"),
         new("array pattern that ends closes", "record(outcomeOf(() => { const [{ y = act() }] = failing; }));"),
@@ -296,6 +298,89 @@ public class HostReplacedInterruptionTests
         new("error through the host in a module", "show(import('throwsThroughHost'));"),
         new("error through the host in a module that awaits", "show(import('awaitsAndThrowsThroughHost'));"),
 
+        // Every built-in below rejects a promise with the error, or goes on with it. throwsThere has no statement of the script
+        // around it either.
+        new("error through the host in Array.fromAsync, method of the source", "show(Array.fromAsync(getter(Symbol.asyncIterator)));"),
+        new("error through the host in Array.fromAsync, done of a result", "show(Array.fromAsync({ __proto__: asyncSteps, [Symbol.asyncIterator]() { return this; }, next() { return getter('done'); } }));"),
+        new("error through the host in Array.fromAsync, length of the result", "show(Array.fromAsync.call(function () { return Object.defineProperty({}, 'length', { set: throwsThere }); }, [1]));"),
+        new("error through the host in Array.fromAsync of an array-like, length of the result", "show(Array.fromAsync.call(function () { return Object.defineProperty({}, 'length', { set: throwsThere }); }, { length: 0 }));"),
+        new("error through the host in Array.fromAsync of an array-like, length", "show(Array.fromAsync(getter('length')));"),
+        new("error through the host in Array.fromAsync of an array-like, element", "show(Array.fromAsync(getter('0', { length: 1 })));"),
+        new("error through the host in Array.fromAsync of an array-like, callback", "show(Array.fromAsync({ length: 1, 0: 1 }, throwsThere));"),
+        new("error through the host in Array.fromAsync of an array-like, element of the result", "show(Array.fromAsync.call(function () { return new Proxy({}, { defineProperty: throwsThere }); }, { length: 1, 0: 1 }, x => x));"),
+
+        new("error through the host in a synchronous delegate, next", """
+            const g = (async function* () { yield* { __proto__: steps, next: throwsThere }; })();
+            show(g.next()); show(g.next());
+            """),
+        new("error through the host in a synchronous delegate, done of a result", """
+            const g = (async function* () { yield* { __proto__: steps, next() { return getter('done'); } }; })();
+            show(g.next()); show(g.next());
+            """),
+        new("error through the host in a synchronous delegate, getter of return", """
+            const g = (async function* () { yield* getter('return', { __proto__: steps }); })();
+            show(g.next()); show(g.return(5)); show(g.next());
+            """),
+        new("error through the host in a synchronous delegate, return", """
+            const g = (async function* () { yield* { __proto__: steps, return: throwsThere }; })();
+            show(g.next()); show(g.return(5)); show(g.next());
+            """),
+        new("error through the host in a synchronous delegate, getter of throw", """
+            const g = (async function* () { yield* getter('throw', { __proto__: steps }); })();
+            show(g.next()); show(g.throw(5)); show(g.next());
+            """),
+        new("error through the host in a synchronous delegate, throw", """
+            const g = (async function* () { yield* { __proto__: steps, throw: throwsThere }; })();
+            show(g.next()); show(g.throw(5)); show(g.next());
+            """),
+        new("error through the host in a synchronous delegate, return in place of throw", """
+            const g = (async function* () { yield* { __proto__: steps, return: throwsThere }; })();
+            show(g.next()); show(g.throw(5)); show(g.next());
+            """),
+
+        new("error through the host in the source of an async helper", "show(asyncHelpers.map.call({ __proto__: asyncSteps, next: throwsThere }, x => x).next());"),
+        new("error through the host in done for an async helper", "show(asyncHelpers.map.call({ __proto__: asyncSteps, next() { return getter('done'); } }, x => x).next());"),
+        new("error through the host in value for an async helper", "show(asyncHelpers.map.call({ __proto__: asyncSteps, next() { return getter('value', { done: false }); } }, x => x).next());"),
+        new("error through the host in done for toArray of an async iterator", "show(asyncHelpers.toArray.call({ __proto__: asyncSteps, next() { return getter('done'); } }));"),
+        new("error through the host in return after find of an async iterator", "show(asyncHelpers.find.call({ __proto__: asyncSteps, return: throwsThere }, () => true));"),
+        new("error through the host in next of a wrapped async iterator", "show(AsyncIterator.from({ next: throwsThere }).next());"),
+        new("error through the host in return of a wrapped async iterator", "show(AsyncIterator.from({ next() { }, return: throwsThere }).return());"),
+        new("error through the host in the disposal of an async iterator, getter", "show(asyncHelpers[Symbol.asyncDispose].call(getter('return')));"),
+        new("error through the host in the disposal of an async iterator", "show(asyncHelpers[Symbol.asyncDispose].call({ return: throwsThere }));"),
+        new("error through the host in the disposal of an async iterator, promise", "show(asyncHelpers[Symbol.asyncDispose].call({ return: poisoned }));"),
+        new("error through the host in Iterator.zip", "const z = Iterator.zip([{ __proto__: steps, return() { record('closed'); return {}; } }, { __proto__: steps, return: throwsThere }]); z.next(); record(outcomeOf(() => z.return()));"),
+
+        new("error through the host in an executor", "show(new Promise(throwsThere));"),
+        new("error through the host in Promise.try", "show(Promise.try(throwsThere));"),
+        new("error through the host in resolve for Promise.all", "show(Promise.all.call(getter('resolve', class extends Promise { }), []));"),
+        new("error through the host in the iterator of Promise.all", "show(Promise.all(getter(Symbol.iterator)));"),
+        new("error through the host in next for Promise.all", "show(Promise.all({ __proto__: steps, next: throwsThere }));"),
+        new("error through the host in resolve for Promise.allKeyed", "show(Promise.allKeyed.call(getter('resolve', class extends Promise { }), {}));"),
+        new("error through the host in a value of Promise.allKeyed", "show(Promise.allKeyed(getter('a')));"),
+        new("error through the host in resolve for Promise.allSettledKeyed", "show(Promise.allSettledKeyed.call(getter('resolve', class extends Promise { }), {}));"),
+        new("error through the host in a value of Promise.allSettledKeyed", "show(Promise.allSettledKeyed(getter('a')));"),
+
+        new("error through the host in an async function of an expression", "show((async () => throwsThere())());"),
+        new("error through the host in the specifier of an import", "show(import({ toString: throwsThere }));"),
+        new("error through the host in a disposal", "try { (() => { using r = { [Symbol.dispose]: throwsThere }; })(); } catch (e) { record('caught ' + e); }"),
+        new("error through the host in a synchronous disposal that is awaited", "show((async () => { await using r = { [Symbol.dispose]: throwsThere }; return 5; })());"),
+        new("error through the host in the promise of a disposal", "show((async () => { await using r = { [Symbol.asyncDispose]: poisoned }; return 5; })());"),
+        new("error through the host in the promise of a disposal in a block", "show((async () => { { await using r = { [Symbol.asyncDispose]: poisoned }; } return 5; })());"),
+        new("error through the host in the promise of a disposal in a block of an async generator", "show((async function* () { { await using r = { [Symbol.asyncDispose]: poisoned }; } yield 5; })().next());"),
+        new("error through the host in the promise of return after an async loop", "show((async () => { for await (const x of { __proto__: asyncSteps, [Symbol.asyncIterator]() { return this; }, return: poisoned }) { break; } return 5; })());"),
+        new("error through the host in a function of another realm", "record(outcomeOf(() => new ShadowRealm().evaluate('f => { f(); }')(throwsThere)));"),
+
+#if NET8_0_OR_GREATER
+        new("error through the host in pull", "show(new ReadableStream({ pull: throwsThere }).getReader().read());"),
+        new("error through the host in cancel", "show(new ReadableStream({ cancel: throwsThere }).cancel());"),
+        new("error through the host in next of an iterable behind a stream", "show(ReadableStream.from({ __proto__: asyncSteps, [Symbol.asyncIterator]() { return this; }, next: throwsThere }).getReader().read());"),
+        new("error through the host in write", "show(new WritableStream({ write: throwsThere }).getWriter().write(1));"),
+        new("error through the host in transform", """
+            const t = new TransformStream({ transform: throwsThere });
+            show(t.readable.getReader().read()); show(t.writable.getWriter().write(1));
+            """),
+#endif
+
         // The same clean-up in a member of a .NET object.
         new("error through a delegate", Caught("runs(throws, act)")),
         new("error through a delegate with one parameter", Caught("runsOne(throws)")),
@@ -315,6 +400,24 @@ public class HostReplacedInterruptionTests
         // A built-in that the host calls itself: no statement of the script makes a JavaScriptException of its error.
         new("error of a built-in that the host calls", "record(outcomeOf(Array.from.bind(null, failsToConvert(Symbol(), act))));"),
         new("error of the disposal of an enumerator", "record(outcomeOf(() => { for (const x of failsInDispose(act)) { break; } }));"),
+
+        // The exception that leaves is one of the host here, so only a handler that may take it is concerned.
+        new("error of a function of the host", "record(outcomeOf(() => failsInFunction(act)));"),
+        new("error of a HostFunction", "record(outcomeOf(() => failsInHostFunction(act)));"),
+        new("error of an operator", "record(outcomeOf(() => operand(act) + operand(act)));"),
+        new("error of the trap get", "const p = proxy(function () { }, act); record(outcomeOf(() => { p.a; }));"),
+        new("error of the trap set", "const p = proxy(function () { }, act); record(outcomeOf(() => { p.a = 1; }));"),
+        new("error of the trap has", "const p = proxy(function () { }, act); record(outcomeOf(() => { 'a' in p; }));"),
+        new("error of the trap deleteProperty", "const p = proxy(function () { }, act); record(outcomeOf(() => { delete p.a; }));"),
+        new("error of the trap getOwnPropertyDescriptor", "const p = proxy(function () { }, act); record(outcomeOf(() => { Object.getOwnPropertyDescriptor(p, 'a'); }));"),
+        new("error of the trap defineProperty", "const p = proxy(function () { }, act); record(outcomeOf(() => { Reflect.defineProperty(p, 'a', {}); }));"),
+        new("error of the trap ownKeys", "const p = proxy(function () { }, act); record(outcomeOf(() => { Reflect.ownKeys(p); }));"),
+        new("error of the trap apply", "const p = proxy(function () { }, act); record(outcomeOf(() => { p(); }));"),
+        new("error of the trap construct", "const p = proxy(function () { }, act); record(outcomeOf(() => { new p(); }));"),
+        new("error of the trap getPrototypeOf", "const p = proxy(function () { }, act); record(outcomeOf(() => { Object.getPrototypeOf(p); }));"),
+        new("error of the trap setPrototypeOf", "const p = proxy(function () { }, act); record(outcomeOf(() => { Reflect.setPrototypeOf(p, null); }));"),
+        new("error of the trap isExtensible", "const p = proxy(function () { }, act); record(outcomeOf(() => { Object.isExtensible(p); }));"),
+        new("error of the trap preventExtensions", "const p = proxy(function () { }, act); record(outcomeOf(() => { Reflect.preventExtensions(p); }));"),
     ];
 
     private static string Caught(string expression)
@@ -342,6 +445,7 @@ public class HostReplacedInterruptionTests
         var engine = InterruptibleEngine.Create(Interruption.HostException, options =>
         {
             options.Interop.AllowWrite = true;
+            options.Interop.AllowOperatorOverloading = true;
             if (cleanUp == CleanUp.WithAnExceptionThatScriptMayCatch)
             {
                 options.CatchClrExceptions();
@@ -372,6 +476,8 @@ public class HostReplacedInterruptionTests
                     : new IOException("clean-up failed");
             }
         }));
+        // Not by its name, which another realm does not have.
+        JsValue act = JsValue.Undefined;
         engine.SetValue("actsAfter", new ClrFunction(engine, "actsAfter", (_, arguments) =>
         {
             try
@@ -380,7 +486,7 @@ public class HostReplacedInterruptionTests
             }
             finally
             {
-                engine.Invoke("act");
+                engine.Call(act);
             }
         }));
         engine.SetValue("runs", new Action<Action, Action>(RunBoth));
@@ -391,6 +497,15 @@ public class HostReplacedInterruptionTests
         engine.SetValue("Made", typeof(Made));
         engine.SetValue("failsInStep", new Func<Action, IEnumerable<int>>(FailsInStep));
         engine.SetValue("failsToConvert", new Func<JsValue, Action, IEnumerable<int>>(FailsToConvert));
+        engine.SetValue("failsInFunction", new ClrFunction(engine, "failsInFunction", (_, arguments) => Fail<JsValue>(() => engine.Call(arguments[0]))));
+        engine.SetValue("failsInHostFunction", new FailingFunction(engine));
+        engine.SetValue("operand", new Func<Action, Operand>(static act => new Operand(act)));
+        engine.SetValue("proxy", new ClrFunction(engine, "proxy", (_, arguments) =>
+        {
+            // The array belongs to this call, and the traps run after it.
+            var cleanUpOfTrap = arguments[1];
+            return engine.Advanced.CreateProxy(arguments[0].AsObject(), new FailingTraps(() => engine.Call(cleanUpOfTrap)));
+        }));
         engine.SetValue("failsInDispose", new Func<Action, IEnumerable<int>>(FailsInDispose));
         // While the host waits for it, the engine runs what it has left to run. On a slow computer it can end before the wait
         // begins: then the test cannot see such a job, but it does not fail either.
@@ -412,7 +527,7 @@ public class HostReplacedInterruptionTests
         }));
         engine.Execute($$"""
             state.passes = {{(interrupted ? "false" : "true")}};
-            function act() { {{(scriptCatches ? "try { cleansUp(stop); } catch { }" : "cleansUp(stop);")}} }
+            function act() { state.acted = true; {{(scriptCatches ? "try { cleansUp(stop); } catch { }" : "cleansUp(stop);")}} }
             function actAndThrow() { act(); throw new Error('of the script'); }
             const failing = {
                 [Symbol.iterator]() { return this; },
@@ -431,6 +546,17 @@ public class HostReplacedInterruptionTests
             const o = {};
             const resource = { [Symbol.dispose]() { record('disposed'); } };
             function throws() { throw new Error('of the script'); }
+            const throwsThere = actsAfter.bind(null, throws);
+            function getter(name, object = {}) {
+                return Object.defineProperty(object, name, { configurable: true, enumerable: true, get: throwsThere });
+            }
+            function poisoned() { return getter('constructor', Promise.resolve(5)); }
+            const steps = { [Symbol.iterator]() { return this; }, next() { return { done: false, value: 1 }; } };
+            const asyncHelpers = AsyncIterator.prototype;
+            const asyncSteps = {
+                next() { return { done: false, value: 1 }; },
+                return() { record('closed'); return {}; },
+            };
             function closing(close, value = 1) {
                 return {
                     [Symbol.iterator]() { return this; },
@@ -445,6 +571,7 @@ public class HostReplacedInterruptionTests
                 record(JSON.stringify(g.next()));
             }
             """);
+        act = engine.GetValue("act");
         engine.Modules.Add("acts", "act(); export const value = 5;");
         engine.Modules.Add("awaitsAndActs", "await null; act(); export const value = 5;");
         engine.Modules.Add("actsAndAwaits", "act(); await null; export const value = 5;");
@@ -457,6 +584,7 @@ public class HostReplacedInterruptionTests
 
         engine.Execute(shape.Script);
         engine.Evaluate("(async () => { await null; return 'works'; })()").UnwrapIfPromise().AsString().Should().Be("works");
+        engine.Evaluate("state.acted === true").AsBoolean().Should().BeTrue("without the clean-up the shape shows nothing");
         engine.Execute("record('later call');");
         return log;
     }
@@ -475,7 +603,7 @@ public class HostReplacedInterruptionTests
 
     private static IEnumerable<int> FailsInStep(Action act)
     {
-        RunBoth(static () => throw new IOException("of the enumerator"), act);
+        Fail<int>(act);
         yield return 1;
     }
 
@@ -493,8 +621,57 @@ public class HostReplacedInterruptionTests
         }
         finally
         {
-            RunBoth(static () => throw new IOException("of the enumerator"), act);
+            Fail<int>(act);
         }
+    }
+
+    /// <summary>What the host does everywhere below: it fails, and then cleans up.</summary>
+    private static T Fail<T>(Action act)
+    {
+        RunBoth(static () => throw new IOException("of the host"), act);
+        return default!;
+    }
+
+    private sealed class FailingFunction(Engine engine) : HostFunction(engine, "failsInHostFunction", 1)
+    {
+        protected override JsValue Invoke(JsValue thisObject, JsValue[] arguments)
+            => Fail<JsValue>(() => Engine.Call(arguments[0]));
+    }
+
+    public sealed class Operand(Action act)
+    {
+        public static int operator +(Operand left, Operand right) => left.Fails();
+
+        private int Fails() => Fail<int>(act);
+    }
+
+    private sealed class FailingTraps(Action act) : ProxyHandler
+    {
+        public override JsValue? Get(ObjectInstance target, JsValue property, JsValue receiver) => Fail<JsValue?>(act);
+
+        public override bool? Set(ObjectInstance target, JsValue property, JsValue value, JsValue receiver) => Fail<bool?>(act);
+
+        public override bool? Has(ObjectInstance target, JsValue property) => Fail<bool?>(act);
+
+        public override bool? DeleteProperty(ObjectInstance target, JsValue property) => Fail<bool?>(act);
+
+        public override PropertyDescriptor? GetOwnPropertyDescriptor(ObjectInstance target, JsValue property) => Fail<PropertyDescriptor?>(act);
+
+        public override bool? DefineProperty(ObjectInstance target, JsValue property, PropertyDescriptor descriptor) => Fail<bool?>(act);
+
+        public override IReadOnlyList<JsValue>? OwnKeys(ObjectInstance target) => Fail<IReadOnlyList<JsValue>?>(act);
+
+        public override JsValue? Apply(ObjectInstance target, JsValue thisObject, JsValue[] arguments) => Fail<JsValue?>(act);
+
+        public override ObjectInstance? Construct(ObjectInstance target, JsValue[] arguments, JsValue newTarget) => Fail<ObjectInstance?>(act);
+
+        public override JsValue? GetPrototypeOf(ObjectInstance target) => Fail<JsValue?>(act);
+
+        public override bool? SetPrototypeOf(ObjectInstance target, JsValue prototype) => Fail<bool?>(act);
+
+        public override bool? IsExtensible(ObjectInstance target) => Fail<bool?>(act);
+
+        public override bool? PreventExtensions(ObjectInstance target) => Fail<bool?>(act);
     }
 
     public sealed class Members(Action run, Action act)

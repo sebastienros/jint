@@ -40,7 +40,10 @@ RegularCore path, which the ECMAScript executor never touches, so they were drop
 - Fused lanes over capture spans: `exec` builds its result array directly (captures are slices of the subject, as
   the .NET lane did), replace with a function or a `$`-template collects every match before calling a replacer (the
   specification's order), split follows `SplitMatcher` as a forward search, and the range-only lanes (`test`,
-  `search`, global `match`, plain-string replace) ask the executor for no captures at all.
+  `search`, global `match`, plain-string replace) ask the executor for no captures at all. A replacer is called
+  without an argument array when the match has no `groups` object and at most one capture and `CallbackInvoker`'s
+  register lane serves the function, and arguments past its parameters are then not built (the idea is #4847's, which
+  applies it to the host-`Regex` lane); any other callable gets a new array per match.
 - **Breaking:** `JsRegExp.Value`, `JsRegExp.ParseResult` and `CompileRegex` on the parsing options are removed; a
   script `RegExp` converts to the CLR as the `JsRegExp` itself; a host `Regex` keeps .NET semantics unless
   `Options.Interop.RegexConversion = RegexConversionMode.EcmaScript`. All of it is in

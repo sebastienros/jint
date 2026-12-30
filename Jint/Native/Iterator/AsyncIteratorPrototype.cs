@@ -154,6 +154,7 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
 
         var onFulfilled = ClrFunction.CreateBuiltIn(_engine, "", (_, args) =>
         {
+            Exception? thrown = null;
             try
             {
                 var iterResult = args.At(0);
@@ -174,9 +175,9 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
                 onValue(value, capturedCounter, promiseCapability);
                 return Undefined;
             }
-            catch (Exception ex) when (ThrowCompletion.Is(ex))
+            catch (Exception ex) when (ThrowCompletion.Is(ex, ref thrown))
             {
-                promiseCapability.Reject(ThrowCompletion.ValueOf(ex, _realm));
+                promiseCapability.Reject(ThrowCompletion.ValueOf(thrown, _realm));
                 return Undefined;
             }
         }, 1, PropertyFlag.Configurable);
@@ -235,13 +236,14 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
         var promiseCapability = PromiseConstructor.NewPromiseCapability(_engine, _realm.Intrinsics.Promise);
 
         ICallable? returnMethod;
+        Exception? thrown = null;
         try
         {
             returnMethod = GetMethod(_realm, o, CommonProperties.Return);
         }
-        catch (Exception ex) when (ThrowCompletion.Is(ex))
+        catch (Exception ex) when (ThrowCompletion.Is(ex, ref thrown))
         {
-            promiseCapability.Reject(ThrowCompletion.ValueOf(ex, _realm));
+            promiseCapability.Reject(ThrowCompletion.ValueOf(thrown, _realm));
             return promiseCapability.PromiseInstance;
         }
 
@@ -257,9 +259,9 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
                 // step 6.a: Call(return, O, « ») — the spec forwards no arguments to return.
                 result = returnMethod.Call(o, Arguments.Empty);
             }
-            catch (Exception ex) when (ThrowCompletion.Is(ex))
+            catch (Exception ex) when (ThrowCompletion.Is(ex, ref thrown))
             {
-                promiseCapability.Reject(ThrowCompletion.ValueOf(ex, _realm));
+                promiseCapability.Reject(ThrowCompletion.ValueOf(thrown, _realm));
                 return promiseCapability.PromiseInstance;
             }
 
@@ -268,9 +270,9 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
             {
                 resultWrapper = (JsPromise) _realm.Intrinsics.Promise.PromiseResolve(result);
             }
-            catch (Exception ex) when (ThrowCompletion.Is(ex))
+            catch (Exception ex) when (ThrowCompletion.Is(ex, ref thrown))
             {
-                promiseCapability.Reject(ThrowCompletion.ValueOf(ex, _realm));
+                promiseCapability.Reject(ThrowCompletion.ValueOf(thrown, _realm));
                 return promiseCapability.PromiseInstance;
             }
 

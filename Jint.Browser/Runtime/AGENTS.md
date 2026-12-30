@@ -93,6 +93,8 @@ parser driver in [Parsing](Parsing/AGENTS.md), the box model in [box-model.md](.
 - `Load` waits for the commit request itself, so that the page's state is published before `NavigateAsync` returns.
 - The client, filter, cookies and storage belong to the context (`PageNetwork`), for documents, subresources, `fetch`,
   `XMLHttpRequest` and workers alike.
+- **A move through the history belongs to the page, not to the document it was asked of.** `Commit` hands a move that has not
+  started to the new engine (`_moves`), and `GoBackAsync` answers for its own move only.
 - History entries that share a document id move without a load. Others load again. Leaving the first `about:blank`
   replaces it.
 - **`Page.ReplacesEntry` alone decides whether a script's navigation adds an entry or replaces one.** A caller passes the

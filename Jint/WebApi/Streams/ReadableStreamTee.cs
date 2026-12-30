@@ -118,6 +118,7 @@ internal sealed class ReadableStreamTee : StreamTee
 
                 if (!_tee._canceled2 && _tee._cloneForBranch2)
                 {
+                    Exception? thrown = null;
                     try
                     {
                         // The clone reads properties, and a getter is script.
@@ -129,9 +130,9 @@ internal sealed class ReadableStreamTee : StreamTee
                             static (x, error) => x._tee.OnCloneFailed(error),
                             _tee);
                     }
-                    catch (Exception e) when (ThrowCompletion.Is(e))
+                    catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
                     {
-                        _tee.OnCloneFailed(ThrowCompletion.ValueOf(e, _tee._realm));
+                        _tee.OnCloneFailed(ThrowCompletion.ValueOf(thrown, _tee._realm));
                         return;
                     }
                 }

@@ -125,13 +125,14 @@ public abstract class HostFunction : Function.Function
     [MethodImpl(MethodImplOptions.NoInlining)]
     private JsValue CallGuarded(JsValue thisObject, JsCallArguments arguments)
     {
+        Exception? thrown = null;
         try
         {
             return Invoke(thisObject, arguments);
         }
-        catch (Exception e) when (e is not JavaScriptException && HostException.MayReachScript(_engine, e))
+        catch (Exception e) when (e is not JavaScriptException && HostException.MayReachScript(_engine, e) && ExceptionFilter.Keep(e, ref thrown))
         {
-            Throw.FromHost(_engine, e);
+            Throw.FromHost(_engine, thrown);
             return Undefined;
         }
     }

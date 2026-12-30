@@ -168,6 +168,7 @@ internal class JsAbortSignal : JsEventTarget
         ExceptionDispatchInfo? error = null;
         while (steps.MoveNext())
         {
+            Exception? thrown = null;
             try
             {
                 StreamPromises.Perform(
@@ -178,9 +179,9 @@ internal class JsAbortSignal : JsEventTarget
                     static (x, _) => x.signal.TakeAll(x.steps),
                     waiter: null);
             }
-            catch (Exception e) when (ThrowCompletion.Is(e))
+            catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
             {
-                error ??= ExceptionDispatchInfo.Capture(e);
+                error ??= ExceptionDispatchInfo.Capture(thrown);
             }
         }
 

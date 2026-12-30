@@ -75,6 +75,63 @@ public class HostOptionalParameterTests
         engine.Evaluate("text({ Number: 3 })").AsString().Should().Be("0 3 a <null> 1.5 One One 7 0001 -5 6 7 8 9");
     }
 
+    /// <summary>The same types for a constructor, whose arguments Jint completes itself on every framework.</summary>
+    [Test]
+    [TestCase("new Made(undefined, undefined).Text", "One -5")]
+    [TestCase("new Made().Text", "One -5")]
+    [TestCase("new Made(0).Text", "Zero -5")]
+    [TestCase("new Native().Text", "6 7 8")]
+    [TestCase("new Sized(1).Text", "int")]
+    public void AConstructorGetsTheDefaultValueThatTheMetadataHasAsANumber(string call, string expected)
+    {
+        var engine = new Engine();
+        engine.SetValue("Made", typeof(MadeWithDefaults));
+        engine.SetValue("Native", typeof(NativeDefaults));
+        engine.SetValue("Sized", typeof(Sized));
+
+        engine.Evaluate(call).AsString().Should().Be(expected);
+    }
+
+    public sealed class MadeWithDefaults(Level? level = Level.One, nint size = -5)
+    {
+        public string Text => $"{level} {size}";
+    }
+
+    public sealed class NativeDefaults(nint? maybeSigned = 6, nuint unsigned = 7, nuint? maybeUnsigned = 8)
+    {
+        public string Text => $"{maybeSigned} {unsigned} {maybeUnsigned}";
+    }
+
+    /// <summary>
+    /// The default value of the type, for an <c>object</c> too, where C# passes the marker
+    /// <see cref="System.Reflection.Missing"/> instead.
+    /// </summary>
+    [Test]
+    [TestCase("new Unset().Text", "0 <null>")]
+    [TestCase("new Unset(undefined, undefined).Text", "0 <null>")]
+    [TestCase("new Unset(3).Text", "3 <null>")]
+    public void AConstructorGetsTheDefaultValueOfTheTypeWhenAnOptionalParameterDeclaresNone(string call, string expected)
+    {
+        var engine = new Engine();
+        engine.SetValue("Unset", typeof(OptionalWithoutDefaults));
+
+        engine.Evaluate(call).AsString().Should().Be(expected);
+    }
+
+    public sealed class OptionalWithoutDefaults([Optional] int number, [Optional] object? value)
+    {
+        public string Text => $"{number} {value ?? "<null>"}";
+    }
+
+    /// <summary>The constructor that needs no default value stays the one that a call with one argument means.</summary>
+    public sealed class Sized
+    {
+        public Sized(int number, nint size = 5) => Text = $"{number} {size}";
+        public Sized(int _) => Text = "int";
+
+        public string Text { get; }
+    }
+
 #if NET8_0_OR_GREATER
     /// <summary>
     /// The metadata has only the number of such a default value. On the .NET Framework the binder of reflection fills it in,
@@ -82,7 +139,6 @@ public class HostOptionalParameterTests
     /// </summary>
     [Test]
     [TestCase("host.Name()", "One")]
-    [TestCase("new Made(undefined, undefined).Text", "One -5")]
     [TestCase("host.Signed()", "-5")]
     [TestCase("host.MaybeSigned()", "6")]
     [TestCase("host.Unsigned()", "7")]
@@ -91,14 +147,8 @@ public class HostOptionalParameterTests
     {
         var engine = new Engine();
         engine.SetValue("host", new WithDefaultsOfOtherTypes());
-        engine.SetValue("Made", typeof(MadeWithDefaults));
 
         engine.Evaluate(call).AsString().Should().Be(expected);
-    }
-
-    public sealed class MadeWithDefaults(Level? level = Level.One, nint size = -5)
-    {
-        public string Text => $"{level} {size}";
     }
 
     public sealed class WithDefaultsOfOtherTypes

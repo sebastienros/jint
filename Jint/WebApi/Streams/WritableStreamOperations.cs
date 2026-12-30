@@ -66,6 +66,7 @@ internal static class WritableStreamOperations
         // write before any of the bookkeeping below runs — and before it is asked to abort. A listener that is
         // interrupted, or that throws, does not keep the stream from being aborted. Nobody gets the promise of the abort then.
         JsValue? listenerError = null;
+        Exception? thrown = null;
         try
         {
             StreamPromises.Perform(
@@ -76,10 +77,10 @@ internal static class WritableStreamOperations
                 static (x, _) => StreamPromises.MarkHandled(AbortAfterSignal(x.stream, x.reason)),
                 waiter: null);
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
         {
             // Without a DiagnosticsSink, which would have got the error of the listener. See JsEventTarget.
-            listenerError = ThrowCompletion.ValueOf(e, realm);
+            listenerError = ThrowCompletion.ValueOf(thrown, realm);
         }
 
         // Not in the handler, because it calls the sink, and the handler keeps the frames of the listener on the stack.

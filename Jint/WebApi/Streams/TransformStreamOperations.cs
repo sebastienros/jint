@@ -139,13 +139,14 @@ internal static class TransformStreamOperations
     /// </summary>
     private static JsPromise RunAlgorithm(Engine engine, Realm realm, Action<JsValue>? algorithm, JsValue chunk)
     {
+        Exception? thrown = null;
         try
         {
             algorithm?.Invoke(chunk);
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
         {
-            return StreamPromises.RejectedWith(engine, realm, ThrowCompletion.ValueOf(e, realm));
+            return StreamPromises.RejectedWith(engine, realm, ThrowCompletion.ValueOf(thrown, realm));
         }
 
         return StreamPromises.ResolvedWithUndefined(engine, realm);
@@ -267,14 +268,15 @@ internal static class TransformStreamOperations
         // With no transform() the stream is an identity transform: each chunk is enqueued as it arrives.
         JsPromise IdentityTransform(JsValue chunk)
         {
+            Exception? thrown = null;
             try
             {
                 ControllerEnqueue(controller, chunk);
                 return StreamPromises.ResolvedWithUndefined(engine, realm);
             }
-            catch (Exception e) when (ThrowCompletion.Is(e))
+            catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
             {
-                return StreamPromises.RejectedWith(engine, realm, ThrowCompletion.ValueOf(e, realm));
+                return StreamPromises.RejectedWith(engine, realm, ThrowCompletion.ValueOf(thrown, realm));
             }
         }
 
@@ -319,6 +321,7 @@ internal static class TransformStreamOperations
         // Transform invocations are throttled by the readable side's backpressure, but an enqueue is still
         // accepted whenever the readable side can take one — a transformer may produce several chunks from
         // one.
+        Exception? thrown = null;
         try
         {
             StreamPromises.Perform(
@@ -329,11 +332,11 @@ internal static class TransformStreamOperations
                 static (x, error) => ErrorWritableAndUnblockWrite(x.stream, error),
                 stream.Writable);
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
         {
             // This is the readable strategy's size() throwing. Both sides fail, and the caller is told the
             // readable side's stored error rather than the raw exception.
-            ErrorWritableAndUnblockWrite(stream, ThrowCompletion.ValueOf(e, controller.Realm));
+            ErrorWritableAndUnblockWrite(stream, ThrowCompletion.ValueOf(thrown, controller.Realm));
             throw new JavaScriptException(stream.Readable.StoredError);
         }
 

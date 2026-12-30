@@ -233,8 +233,9 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
         }
 
         var newLenDesc = new PropertyDescriptor(desc);
-        uint newLen = TypeConverter.ToUint32(value);
-        if (newLen != TypeConverter.ToNumber(value))
+        // https://tc39.es/ecma262/#sec-arraysetlength steps 3 and 4 convert the value twice, which a script can see
+        var newLen = TypeConverter.ToUint32(TypeConverter.ToNumber(value, _engine));
+        if (newLen != TypeConverter.ToNumber(value, _engine))
         {
             Throw.RangeError(_engine.Realm);
         }
@@ -888,14 +889,18 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool IsArrayIndex(double value, out uint index)
+    {
+        index = (uint) value;
+        return value == index && index != uint.MaxValue;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool IsArrayIndex(JsValue p, out uint index)
     {
         if (p.IsNumber())
         {
-            var value = ((JsNumber) p)._value;
-            var intValue = (uint) value;
-            index = intValue;
-            return value == intValue && intValue != uint.MaxValue;
+            return IsArrayIndex(((JsNumber) p)._value, out index);
         }
 
         index = !p.IsSymbol() ? ParseArrayIndex(p.ToString()) : uint.MaxValue;

@@ -718,19 +718,6 @@ public static class JsValueExtensions
         Throw.ArgumentException($"Expected {expectedType} but got {value._type}");
     }
 
-    internal static BigInteger ToBigInteger(this JsValue value, Engine engine)
-    {
-        try
-        {
-            return TypeConverter.ToBigInt(value);
-        }
-        catch (ParseErrorException ex)
-        {
-            Throw.SyntaxError(engine.Realm, ex.Message);
-            return default;
-        }
-    }
-
     internal static ICallable GetCallable(this JsValue source, Realm realm)
     {
         if (source is ICallable callable)

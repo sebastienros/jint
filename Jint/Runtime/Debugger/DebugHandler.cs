@@ -1,4 +1,5 @@
-﻿using Jint.Native;
+﻿using System.Runtime.InteropServices;
+using Jint.Native;
 using Jint.Native.Function;
 using Jint.Runtime.Environments;
 using Jint.Runtime.Interpreter;
@@ -108,7 +109,54 @@ public class DebugHandler
         HandleNewStepMode(initialStepMode == StepMode.Unchanged ? StepMode.None : initialStepMode);
     }
 
-    private bool IsStepping => _engine.CallStack.Count <= _steppingDepth;
+    private bool IsStepping => _steppingDepth switch
+    {
+        int.MinValue => false,
+        int.MaxValue => true,
+        _ => _engine.CallStack.Count <= _steppingDepth && FrameCount <= _steppingDepth,
+    };
+
+    private int FrameCount => _engine.CallStack.CountFrames(_engine.ExecutionContexts);
+
+    /// <summary>
+    /// The last execution point that each execution context reached, by its index on the stack.
+    /// </summary>
+    private LastStep[] _lastSteps = new LastStep[8];
+
+    [StructLayout(LayoutKind.Auto)]
+    private readonly record struct LastStep(Function? Function, IScriptOrModule? ScriptOrModule, SourceLocation Location);
+
+    private void RememberStep(in SourceLocation location)
+    {
+        var index = _engine.ExecutionContextCount - 1;
+        if (index >= _lastSteps.Length)
+        {
+            Array.Resize(ref _lastSteps, Math.Max(index + 1, _lastSteps.Length * 2));
+        }
+
+        ref readonly var context = ref _engine.ExecutionContext;
+        _lastSteps[index] = new LastStep(context.Function, context.ScriptOrModule, location);
+    }
+
+    /// <summary>
+    /// Finds the last execution point of the execution context at <paramref name="index"/>. The array can still hold one
+    /// of a context that had that index before, whose code is another one.
+    /// </summary>
+    internal bool TryGetLastStep(int index, out SourceLocation location)
+    {
+        location = default;
+        if (index >= _lastSteps.Length)
+        {
+            return false;
+        }
+
+        ref readonly var step = ref _lastSteps[index];
+        ref readonly var context = ref _engine.ExecutionContexts[index];
+        location = step.Location;
+        return location != default
+            && ReferenceEquals(step.Function, context.Function)
+            && ReferenceEquals(step.ScriptOrModule, context.ScriptOrModule);
+    }
 
     /// <summary>
     /// The location of the current (step-eligible) AST node being executed.
@@ -825,6 +873,7 @@ public class DebugHandler
         JsValue? returnValue = null)
     {
         CurrentLocation = location;
+        RememberStep(in location);
 
         // Even if we matched a breakpoint, if we're stepping, the reason we're pausing is the step.
         // Still, we need to include the breakpoint at this location, in case the debugger UI needs to update
@@ -907,8 +956,8 @@ public class DebugHandler
         {
             _steppingDepth = newStepMode switch
             {
-                StepMode.Over => _engine.CallStack.Count,// Resume stepping when back at this level of the stack
-                StepMode.Out => _engine.CallStack.Count - 1,// Resume stepping when we've popped the stack
+                StepMode.Over => FrameCount,// Resume stepping when back at this level of the stack
+                StepMode.Out => FrameCount - 1,// Resume stepping when we've popped the stack
                 StepMode.None => int.MinValue,// Never step
                 _ => int.MaxValue,// Always step
             };

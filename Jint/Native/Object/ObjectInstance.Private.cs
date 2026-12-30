@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using Jint.Native.Function;
 using Jint.Runtime;
@@ -111,23 +112,46 @@ public partial class ObjectInstance
     /// <summary>
     /// https://tc39.es/ecma262/#sec-privatefieldadd
     /// </summary>
-    private void PrivateFieldAdd(PrivateName property, JsValue value)
+    private void PrivateFieldAdd(ClassFieldDefinition field, PrivateName property, JsValue value)
     {
         // If the host is a web browser, then
         // Perform ? HostEnsureCanAddPrivateElement(O).
 
         if (!Extensible)
         {
-            Throw.TypeError(_engine.Realm, "Object is not extensible");
+            ThrowFieldError(_engine, field, "Object is not extensible");
         }
 
         var entry = PrivateElementFind(property);
         if (entry is not null)
         {
-            Throw.TypeError(_engine.Realm, "Already present");
+            ThrowFieldError(_engine, field, "Already present");
         }
 
         AddPrivateElement(new PrivateElement { Key = property, Kind = PrivateElementKind.Field, Value = value });
+    }
+
+    /// <summary>
+    /// Reports a field that cannot be defined where it is written. The node is set only here: by then the last node that
+    /// ran can be one of the parent's constructor, or of a constructor that Jint synthesizes, which is in no file.
+    /// </summary>
+    [DoesNotReturn]
+    private static void ThrowFieldError(Engine engine, ClassFieldDefinition field, string message)
+    {
+        Node? node = field.Node is ChainExpression chain ? chain.Expression : field.Node;
+
+        // A call is shown at what it calls, as in the frame of a caller: `a.b()` at `b`.
+        if (node is CallExpression { Callee: MemberExpression callee })
+        {
+            node = callee;
+        }
+
+        if (node is not null)
+        {
+            engine._evaluationContext.PrepareFor(node);
+        }
+
+        Throw.TypeError(engine.Realm, message);
     }
 
     /// <summary>
@@ -289,13 +313,14 @@ internal sealed class ClassFieldDefinition
     public Function.Function? Initializer { get; set; }
 
     /// <summary>
-    /// The initializer when it is a literal that <see cref="ObjectInstance.DefineField"/> stores without a call, and
-    /// <see cref="Initializer"/> is null then.
+    /// Where the field is: its initializer, or its key when it has none. Null for a definition that a suspended key left
+    /// unfinished.
     /// </summary>
-    public Acornima.Ast.Literal? Literal { get; init; }
+    public Expression? Node { get; init; }
 
     /// <summary>
-    /// The value of <see cref="Literal"/>.
+    /// The value of <see cref="Node"/> when that is a literal that <see cref="ObjectInstance.DefineField"/> stores without
+    /// a call. <see cref="Initializer"/> is null then.
     /// </summary>
     public JsValue? LiteralValue { get; init; }
 

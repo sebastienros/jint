@@ -1385,6 +1385,8 @@ public sealed partial class Engine : IDisposable
 
     internal int ExecutionContextCount => _executionContexts.Count;
 
+    internal ExecutionContextStack ExecutionContexts => _executionContexts;
+
     // set by DebugHandler.Evaluate around watch/breakpoint-condition expression evaluation so the
     // host-boundary constraint checks can exempt it (see CheckAmortizedConstraintsAtHostBoundary)
     internal bool _debuggerEvaluating;

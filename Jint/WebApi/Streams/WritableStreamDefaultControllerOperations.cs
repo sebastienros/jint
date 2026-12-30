@@ -210,6 +210,7 @@ internal static class WritableStreamDefaultControllerOperations
             return 1;
         }
 
+        Exception? thrown = null;
         try
         {
             return StreamPromises.Perform(
@@ -220,9 +221,9 @@ internal static class WritableStreamDefaultControllerOperations
                 static (x, error) => ErrorIfNeeded(x.controller, error),
                 controller.Stream);
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
         {
-            ErrorIfNeeded(controller, ThrowCompletion.ValueOf(e, controller.Realm));
+            ErrorIfNeeded(controller, ThrowCompletion.ValueOf(thrown, controller.Realm));
             return 1;
         }
     }

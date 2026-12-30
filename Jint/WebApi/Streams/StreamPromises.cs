@@ -361,14 +361,15 @@ internal static class StreamPromises
         JsValue thisArgument,
         JsCallArguments arguments)
     {
+        Exception? thrown = null;
         try
         {
             var result = callback.Call(thisArgument, arguments);
             return ResolvedWith(engine, realm, result);
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
         {
-            return RejectedWith(engine, realm, ThrowCompletion.ValueOf(e, realm));
+            return RejectedWith(engine, realm, ThrowCompletion.ValueOf(thrown, realm));
         }
     }
 
@@ -414,13 +415,14 @@ internal static class StreamPromises
                 return;
             }
 
+            Exception? thrown = null;
             try
             {
                 _capability.Resolve(handler(value));
             }
-            catch (Exception e) when (ThrowCompletion.Is(e))
+            catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
             {
-                _capability.Reject(ThrowCompletion.ValueOf(e, PromiseOf(_capability).Realm));
+                _capability.Reject(ThrowCompletion.ValueOf(thrown, PromiseOf(_capability).Realm));
             }
         }
     }

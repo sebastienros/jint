@@ -1,3 +1,4 @@
+using Jint.Browser;
 using Jint.Tests.Browser.Navigation;
 
 namespace Jint.Tests.Browser.History;
@@ -63,6 +64,133 @@ public sealed class PageHistoryTests
 
         fixture.Page.Url.Should().EndWith("/app");
         (await fixture.Page.EvaluateAsync<double>("window.pops")).Should().Be(1, "a step inside one document is a popstate, not a fetch");
+    }
+
+    /// <summary>
+    /// The start of a move is a task of the document that shows, and here another navigation commits before the turn of that task.
+    /// </summary>
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task AMoveSurvivesANavigationThatCommitsBeforeItStarts(bool script)
+    {
+        await using var fixture = await CreateAsync();
+        var page = fixture.Page;
+        await page.NavigateAsync(fixture.Url("/one"));
+        await page.NavigateAsync(fixture.Url("/two"));
+        await LeaveAsync(fixture);
+
+        Task<bool>? moving = null;
+        if (script)
+        {
+            await FillQueueAsync(page, "history.back()");
+        }
+        else
+        {
+            await FillQueueAsync(page);
+            moving = page.GoBackAsync(Patience);
+            await page.Loop.PostAsync(static _ => true);
+        }
+
+        fixture.Next.Release();
+
+        if (moving is not null) (await moving).Should().BeTrue();
+        else (await page.WaitForUrlAsync(fixture.Url("/one"), Patience)).Should().BeTrue();
+        page.Url.Should().Be(fixture.Url("/one"));
+        page.Errors.Should().BeEmpty();
+    }
+
+    [Test]
+    public async Task AMoveWhoseEntryANavigationRemovedIsFalse()
+    {
+        await using var fixture = await CreateAsync();
+        var page = fixture.Page;
+        await page.NavigateAsync(fixture.Url("/one"));
+        await page.NavigateAsync(fixture.Url("/two"));
+        (await page.GoBackAsync(Patience)).Should().BeTrue();
+        await LeaveAsync(fixture);
+
+        await FillQueueAsync(page);
+        var moving = page.GoForwardAsync(Patience);
+        await page.Loop.PostAsync(static _ => true);
+        fixture.Next.Release();
+
+        (await moving).Should().BeFalse();
+        page.Url.Should().Be(fixture.Url("/next"));
+    }
+
+    [Test]
+    public async Task AMoveThatAnotherNavigationReplacesIsFalse()
+    {
+        await using var fixture = await CreateAsync();
+        var page = fixture.Page;
+        await page.NavigateAsync(fixture.Url("/one"));
+        await page.NavigateAsync(fixture.Url("/two"));
+        var one = new ResponseHold();
+        fixture.Server.Map("/one", _ => LoopbackResponse.Html("").HeldBy(one, headers: true));
+        fixture.Next.Release();
+
+        var moving = page.GoBackAsync(Patience);
+        await one.Reached.WaitAsync(Patience);
+        await page.EvaluateAsync("location.href = '/next'");
+
+        (await moving).Should().BeFalse();
+        (await page.WaitForUrlAsync(fixture.Url("/next"), Patience)).Should().BeTrue();
+        one.Release();
+    }
+
+    /// <summary>Starts the navigation to <c>/next</c>, which the server holds.</summary>
+    private static async Task LeaveAsync(HeldNext fixture)
+    {
+        await fixture.Page.EvaluateAsync("location.href = '/next'");
+        await fixture.Next.Reached.WaitAsync(Patience);
+    }
+
+    /// <summary>
+    /// Puts ten seconds of tasks into the queue of the document, so that one posted behind them has no turn before the held
+    /// navigation commits. The page looks for a commit between two tasks, and the commit drops the rest. Do not evaluate a script
+    /// between this and the commit: the end of an evaluation runs queued tasks. <paramref name="script"/> is a task in front.
+    /// </summary>
+    private static async Task FillQueueAsync(Page page, string? script = null)
+    {
+        var ran = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await page.Loop.PostAsync(engine =>
+        {
+            engine.Tasks.Post(() =>
+            {
+                if (script is not null) engine.Evaluate(script);
+                ran.TrySetResult();
+            });
+            for (var i = 0; i < 2000; i++) engine.Tasks.Post(static () => Thread.Sleep(5));
+            return true;
+        });
+        await ran.Task.WaitAsync(Patience);
+    }
+
+    private static async Task<HeldNext> CreateAsync()
+    {
+        var next = new ResponseHold();
+        var fixture = await LoopbackPage.CreateAsync(server => server
+            .MapHtml("/one", "<!doctype html><title>One</title>")
+            .MapHtml("/two", "<!doctype html><title>Two</title>")
+            .Map("/next", _ => LoopbackResponse.Html("<!doctype html><title>Next</title>").HeldBy(next, headers: true)));
+        return new HeldNext(fixture, next);
+    }
+
+    private sealed class HeldNext(LoopbackPage fixture, ResponseHold next) : IAsyncDisposable
+    {
+        internal Page Page => fixture.Page;
+
+        internal LoopbackServer Server => fixture.Server;
+
+        internal ResponseHold Next => next;
+
+        internal string Url(string path) => fixture.Url(path);
+
+        public async ValueTask DisposeAsync()
+        {
+            next.Release();
+            await fixture.DisposeAsync();
+        }
     }
 
     [Test]

@@ -171,13 +171,14 @@ public sealed partial class ArrayConstructor : Constructor
 
     private void FromAsyncClosure(JsValue c, JsValue asyncItems, JsValue mapfn, JsValue thisArg, PromiseCapability promiseCapability)
     {
+        Exception? thrown = null;
         try
         {
             FromAsyncClosureImpl(c, asyncItems, mapfn, thisArg, promiseCapability);
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
         {
-            promiseCapability.Reject(ThrowCompletion.ValueOf(e, _realm));
+            promiseCapability.Reject(ThrowCompletion.ValueOf(thrown, _realm));
         }
     }
 
@@ -299,14 +300,15 @@ public sealed partial class ArrayConstructor : Constructor
             // result never settled (sebastienros/jint#4526).
             bool done;
             JsValue value;
+            Exception? thrown = null;
             try
             {
                 done = TypeConverter.ToBoolean(iterResultObj.Get(CommonProperties.Done));
                 value = done ? Undefined : iterResultObj.Get(CommonProperties.Value);
             }
-            catch (Exception e) when (ThrowCompletion.Is(e))
+            catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
             {
-                promiseCapability.Reject(ThrowCompletion.ValueOf(e, _realm));
+                promiseCapability.Reject(ThrowCompletion.ValueOf(thrown, _realm));
                 return;
             }
 
@@ -318,9 +320,9 @@ public sealed partial class ArrayConstructor : Constructor
                     target.SetLength(capturedK);
                     promiseCapability.Resolve(target.Target);
                 }
-                catch (Exception e) when (ThrowCompletion.Is(e))
+                catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
                 {
-                    promiseCapability.Reject(ThrowCompletion.ValueOf(e, _realm));
+                    promiseCapability.Reject(ThrowCompletion.ValueOf(thrown, _realm));
                 }
                 return;
             }
@@ -406,6 +408,7 @@ public sealed partial class ArrayConstructor : Constructor
         JsValue thisArg,
         PromiseCapability promiseCapability)
     {
+        Exception? thrown = null;
         try
         {
             // ii. Let arrayLike be ! ToObject(asyncItems).
@@ -440,9 +443,9 @@ public sealed partial class ArrayConstructor : Constructor
             var target = ArrayOperations.For(a, forWrite: true);
             FromAsyncArrayLikeLoop(arrayLike, target, callable, thisArg, promiseCapability, 0, len);
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
         {
-            promiseCapability.Reject(ThrowCompletion.ValueOf(e, _realm));
+            promiseCapability.Reject(ThrowCompletion.ValueOf(thrown, _realm));
         }
     }
 
@@ -455,6 +458,7 @@ public sealed partial class ArrayConstructor : Constructor
         ulong k,
         ulong len)
     {
+        Exception? thrown = null;
         if (k >= len)
         {
             // Done - Set(A, "length", len, true)
@@ -463,9 +467,9 @@ public sealed partial class ArrayConstructor : Constructor
                 target.SetLength(len);
                 promiseCapability.Resolve(target.Target);
             }
-            catch (Exception e) when (ThrowCompletion.Is(e))
+            catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
             {
-                promiseCapability.Reject(ThrowCompletion.ValueOf(e, _realm));
+                promiseCapability.Reject(ThrowCompletion.ValueOf(thrown, _realm));
             }
             return;
         }
@@ -485,9 +489,9 @@ public sealed partial class ArrayConstructor : Constructor
                 reason => promiseCapability.Reject(reason),
                 promiseCapability);
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
         {
-            promiseCapability.Reject(ThrowCompletion.ValueOf(e, _realm));
+            promiseCapability.Reject(ThrowCompletion.ValueOf(thrown, _realm));
         }
     }
 
@@ -501,6 +505,7 @@ public sealed partial class ArrayConstructor : Constructor
         ulong k,
         ulong len)
     {
+        Exception? thrown = null;
         try
         {
             if (callable is not null)
@@ -514,13 +519,14 @@ public sealed partial class ArrayConstructor : Constructor
                 var capturedK = k;
                 PromiseOperations.UponPromise(_engine, (JsPromise) mappedPromise, resolvedMapped =>
                 {
+                    Exception? thrown = null;
                     try
                     {
                         target.CreateDataPropertyOrThrow(capturedK, resolvedMapped);
                     }
-                    catch (Exception e) when (ThrowCompletion.Is(e))
+                    catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
                     {
-                        promiseCapability.Reject(ThrowCompletion.ValueOf(e, _realm));
+                        promiseCapability.Reject(ThrowCompletion.ValueOf(thrown, _realm));
                         return;
                     }
 
@@ -537,9 +543,9 @@ public sealed partial class ArrayConstructor : Constructor
                 FromAsyncArrayLikeLoop(arrayLike, target, callable, thisArg, promiseCapability, k + 1, len);
             }
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
         {
-            promiseCapability.Reject(ThrowCompletion.ValueOf(e, _realm));
+            promiseCapability.Reject(ThrowCompletion.ValueOf(thrown, _realm));
         }
     }
 

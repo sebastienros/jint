@@ -22,7 +22,8 @@ public sealed partial class Page
     /// <param name="timeout">The ceiling on the wait for the step to commit.</param>
     /// <returns>
     /// <see langword="true"/> when a step was taken and committed, <see langword="false"/> when there was
-    /// nothing to go back to or the timeout won.
+    /// nothing to go back to, the timeout won, or the step ended without a commit, for example because another
+    /// navigation took its place.
     /// </returns>
     /// <exception cref="ObjectDisposedException">The page has been closed.</exception>
     public Task<bool> GoBackAsync(TimeSpan timeout) => TraverseAsync(-1, timeout);
@@ -31,7 +32,8 @@ public sealed partial class Page
     /// <param name="timeout">The ceiling on the wait for the step to commit.</param>
     /// <returns>
     /// <see langword="true"/> when a step was taken and committed, <see langword="false"/> when there was
-    /// nothing to go forward to or the timeout won.
+    /// nothing to go forward to, the timeout won, or the step ended without a commit, for example because another
+    /// navigation took its place.
     /// </returns>
     /// <exception cref="ObjectDisposedException">The page has been closed.</exception>
     public Task<bool> GoForwardAsync(TimeSpan timeout) => TraverseAsync(1, timeout);
@@ -66,31 +68,24 @@ public sealed partial class Page
             BrowserUi: true));
     }
 
-    /// <summary>Steps <paramref name="delta"/> entries through the history and waits for the commit.</summary>
-    /// <remarks>
-    /// <b>The wait is armed before the step, and that order is the whole point.</b> A traversal is queued
-    /// rather than run inline — HTML says so — and it commits on the page's own thread, so a wait started
-    /// afterwards could miss a commit that has already happened and time out instead.
-    /// </remarks>
+    /// <summary>Steps <paramref name="delta"/> entries through the history and waits for that step.</summary>
     private async Task<bool> TraverseAsync(int delta, TimeSpan timeout)
     {
         ObjectDisposedException.ThrowIf(_closed, this);
 
-        // Asked before the wait is armed, so that "there is nothing to go back to" is answered at once rather
-        // than by waiting out the whole timeout for a commit that was never going to come.
-        var available = await _loop.PostAsync(engine => _history.Peek(delta, out _) is not null).ConfigureAwait(false);
-        if (!available)
+        var move = await _loop.PostAsync(engine => RequestMove(delta, rendererInitiated: false)).ConfigureAwait(false);
+        if (move is null)
         {
             return false;
         }
 
-        var committed = WaitForNavigationAsync(timeout);
-        await _loop.PostAsync(engine =>
+        try
         {
-            RequestTraversal(delta);
-            return true;
-        }).ConfigureAwait(false);
-
-        return await committed.ConfigureAwait(false);
+            return await move.Task.WaitAsync(timeout, _loop.Closing).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is TimeoutException or OperationCanceledException)
+        {
+            return false;
+        }
     }
 }

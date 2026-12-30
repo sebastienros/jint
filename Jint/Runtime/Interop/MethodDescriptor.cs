@@ -43,20 +43,16 @@ internal sealed class MethodDescriptor
             ParameterFlags[i] = ComputeParameterFlags(Parameters[i].ParameterType);
         }
 
-#if NET8_0_OR_GREATER
         if (ParameterDefaultValuesCount > 0)
         {
             _parameterDefaultValues = ResolveDefaultValues(Parameters);
         }
-#endif
     }
 
-#if NET8_0_OR_GREATER
     /// <summary>
-    /// The value the reflection binder would substitute for each elided optional argument, resolved once so
-    /// <see cref="Invoke(Engine, object, Span{object})"/> can supply it itself and keep the fast invoker, and so
-    /// <see cref="CompiledMethodInvoker"/> can bake it into its thunk. <see cref="DBNull"/> marks a
-    /// parameter whose default only the binder can produce.
+    /// The value the reflection binder would substitute for each elided optional argument, resolved once so that a call
+    /// can supply it itself, which keeps the fast invoker where there is one, and so that the compiled invoker can bake it
+    /// into its thunk. <see cref="DBNull"/> marks a parameter whose default only the binder can produce.
     /// </summary>
     private readonly object?[]? _parameterDefaultValues;
 
@@ -80,8 +76,6 @@ internal sealed class MethodDescriptor
 
         return defaults;
     }
-
-#endif
 
     /// <summary>
     /// The value that <paramref name="parameter"/> declares for a call that leaves it out, or <see cref="DBNull.Value"/> when
@@ -678,8 +672,16 @@ internal sealed class MethodDescriptor
                 }
                 else if (value.IsUndefined() && methodParameter.IsOptional)
                 {
-                    // undefined is considered missing, null is considered explicit value
-                    converted = System.Type.Missing;
+                    // undefined is considered missing, null is considered explicit value. The binder of the .NET Framework
+                    // would refuse the number that the metadata has for some types, so it gets only what is left to it.
+                    var declared = GetDefaultValue(i);
+                    if (declared is DBNull)
+                    {
+                        // The binder has nothing for an [Optional] parameter that declares no value: null gives it the one of its type.
+                        declared = methodParameter.HasDefaultValue ? System.Type.Missing : null;
+                    }
+
+                    converted = declared;
                 }
                 else if (value is JsNumber jsNumber && InteropHelper.TryConvertNumberFast(jsNumber._value, parameterType, out converted))
                 {

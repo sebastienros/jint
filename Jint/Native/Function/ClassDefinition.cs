@@ -1196,7 +1196,7 @@ internal sealed class ClassDefinition
             }, 1, PropertyFlag.Configurable);
 
             // The field initializer sets the backing private field
-            var fieldDef = CreateFieldDefinition(engine, target, backingName, name, accessorProperty.Value, accessorProperty.Decorators.Count > 0);
+            var fieldDef = CreateFieldDefinition(engine, target, backingName, name, accessorProperty.Key, accessorProperty.Value, accessorProperty.Decorators.Count > 0);
             var pe = new PrivateElement
             {
                 Key = privateName,
@@ -1228,7 +1228,7 @@ internal sealed class ClassDefinition
             target.DefinePropertyOrThrow(name, new GetSetPropertyDescriptor(getter, setter, PropertyFlag.Configurable));
 
             // The field initializer sets the backing storage
-            var fieldDef = CreateFieldDefinition(engine, target, backingName, name, accessorProperty.Value, accessorProperty.Decorators.Count > 0);
+            var fieldDef = CreateFieldDefinition(engine, target, backingName, name, accessorProperty.Key, accessorProperty.Value, accessorProperty.Decorators.Count > 0);
             return new AutoAccessorResult(fieldDef, null, name);
         }
     }
@@ -1246,7 +1246,7 @@ internal sealed class ClassDefinition
             return new ClassFieldDefinition { Name = JsValue.Undefined, Initializer = null };
         }
 
-        return CreateFieldDefinition(engine, homeObject, name, name, fieldDefinition.Value, fieldDefinition.Decorators.Count > 0);
+        return CreateFieldDefinition(engine, homeObject, name, name, fieldDefinition.Key, fieldDefinition.Value, fieldDefinition.Decorators.Count > 0);
     }
 
     /// <summary>
@@ -1256,6 +1256,7 @@ internal sealed class ClassDefinition
     /// <param name="homeObject">The [[HomeObject]] of the initializer.</param>
     /// <param name="fieldName">The name of the field.</param>
     /// <param name="name">The name written in the class, which an anonymous function in the initializer gets.</param>
+    /// <param name="key">The key as it is written.</param>
     /// <param name="value">The initializer, or null.</param>
     /// <param name="decorated">Whether the element has decorators, which wrap the function of its initializer.</param>
     private static ClassFieldDefinition CreateFieldDefinition(
@@ -1263,12 +1264,13 @@ internal sealed class ClassDefinition
         ObjectInstance homeObject,
         JsValue fieldName,
         JsValue name,
+        Expression key,
         Expression? value,
         bool decorated)
     {
         if (value is null)
         {
-            return new ClassFieldDefinition { Name = fieldName };
+            return new ClassFieldDefinition { Name = fieldName, Node = key };
         }
 
         // A literal needs no function to answer it. The debugger and coverage have to see it run, which is fixed for the
@@ -1279,7 +1281,7 @@ internal sealed class ClassDefinition
             && !engine.Options.Profiling.Enabled
             && JintLiteralExpression.GetConstant(literal) is { } literalValue)
         {
-            return new ClassFieldDefinition { Name = fieldName, Literal = literal, LiteralValue = literalValue };
+            return new ClassFieldDefinition { Name = fieldName, Node = literal, LiteralValue = literalValue };
         }
 
         var intrinsics = engine.Realm.Intrinsics;
@@ -1300,6 +1302,7 @@ internal sealed class ClassDefinition
         return new ClassFieldDefinition
         {
             Name = fieldName,
+            Node = value,
             Initializer = initializer,
             InitializerFunctionName = value.IsAnonymousFunctionDefinition() ? name : null,
         };

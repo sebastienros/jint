@@ -110,6 +110,7 @@ internal sealed partial class ReadableStreamBYOBReaderPrototype : Prototype
         StreamBufferOperations.ArrayBufferViewInfo view;
         int min;
 
+        Exception? thrown = null;
         try
         {
             reader = Brand(thisObject);
@@ -144,9 +145,9 @@ internal sealed partial class ReadableStreamBYOBReaderPrototype : Prototype
 
             min = (int) minimum;
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
         {
-            return StreamPromises.RejectedWith(_engine, _realm, ThrowCompletion.ValueOf(e, _realm));
+            return StreamPromises.RejectedWith(_engine, _realm, ThrowCompletion.ValueOf(thrown, _realm));
         }
 
         var capability = StreamPromises.NewPromise(_engine, _realm);

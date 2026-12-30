@@ -126,6 +126,7 @@ internal sealed partial class LockManagerPrototype : Prototype
         // from here on rejects it rather than throwing.
         var capability = NewPromiseCapability();
 
+        Exception? thrown = null;
         try
         {
             const string What = "Failed to execute 'request' on 'LockManager'";
@@ -204,9 +205,9 @@ internal sealed partial class LockManagerPrototype : Prototype
 
             manager.Manager.Request(request, ifAvailable, steal);
         }
-        catch (Exception ex) when (ThrowCompletion.Is(ex))
+        catch (Exception ex) when (ThrowCompletion.Is(ex, ref thrown))
         {
-            capability.Reject(ThrowCompletion.ValueOf(ex, _realm));
+            capability.Reject(ThrowCompletion.ValueOf(thrown, _realm));
         }
 
         return capability.PromiseInstance;

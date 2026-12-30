@@ -177,7 +177,7 @@ public class ObjectRepresentationTests
         // The number is the limit itself, and one more for the root.
         seen.Count.Should().BeGreaterThan(8000).And.BeLessThanOrEqualTo(16384 + 1);
 
-        // A full tree keeps the layouts it has, still takes a literal, whose number the program text bounds, and
+        // A full tree keeps the layouts it has, still takes a literal, whose shapes have a budget of their own, and
         // takes nothing from the tree of another prototype.
         ShapeOf(engine.Evaluate("known()")).Should().BeSameAs(known);
         ShapeOf(engine.Evaluate("({ literal: 1, only: 2 })")).Should().NotBeNull();
@@ -219,6 +219,65 @@ public class ObjectRepresentationTests
 
         ShapeOf(engine.Evaluate("build('after')")).Should().BeNull();
         ShapeOf(engine.Evaluate("build('before')")).Should().NotBeNull();
+    }
+
+    [Test]
+    public void EverNewLiteralsGrowTheTreeOnlyToTheirBudget()
+    {
+        // A host that turns records into source text, in one engine.
+        var engine = new Engine();
+        engine.Execute("function early(id) { return { id, name: id }; }");
+        var early = ShapeOf(engine.Evaluate("early(1)"));
+
+        for (var i = 0; i < 20_000; i++)
+        {
+            engine.Evaluate($"({{ n{i}: {i} }})");
+        }
+
+        engine.GetEmptyShape(engine.Intrinsics.Object.PrototypeObject).TreeSize.Should().Be(16384);
+
+        // What had a shape keeps it, also at another place in the program.
+        ShapeOf(engine.Evaluate("early(2)")).Should().NotBeNull().And.BeSameAs(early);
+        ShapeOf(engine.Evaluate("({ id: 3, name: 4 })")).Should().BeSameAs(early);
+
+        // Literals with functions and layouts of the host have budgets of their own.
+        ShapeOf(engine.Evaluate("function factory(id) { return { id, read: () => id }; } factory(1); factory(2)")).Should().NotBeNull();
+        ShapeOf(CreateSample(engine)).Should().NotBeNull();
+    }
+
+    [Test]
+    public void ALiteralThatGetsNoShapeBuildsTheSameObjects()
+    {
+        const string Script = """
+            var log = [];
+            function late(id) { return { zeta: log.push('zeta'), id, inner: { deep: id }, alpha: log.push('alpha'), 'two words': null }; }
+            function describe(o) {
+                return Reflect.ownKeys(o).map(k => k + JSON.stringify(Object.getOwnPropertyDescriptor(o, k))).join() + JSON.stringify(o) + log;
+            }
+            var first = late(1), second = late(2);
+            second.added = 1;
+            delete first.id;
+            first.id = 5;
+            describe(first) + describe(second) + describe({ ...second, id: 9 }) + describe(late(3));
+            """;
+
+        var fresh = new Engine();
+        var expected = fresh.Evaluate(Script).AsString();
+        ShapeOf(fresh.Evaluate("late(4)")).Should().NotBeNull();
+
+        // One literal may have more names than the budget allows for; only the next new layout is refused.
+        var engine = new Engine();
+        var names = new string[16384 + 100];
+        for (var i = 0; i < names.Length; i++)
+        {
+            names[i] = "k" + i + ": 0";
+        }
+
+        ShapeOf(engine.Evaluate("({ " + string.Join(", ", names) + " })")).Should().NotBeNull();
+
+        engine.Evaluate(Script).AsString().Should().Be(expected);
+        ShapeOf(engine.Evaluate("late(4)")).Should().BeNull();
+        ShapeOf(engine.Evaluate("late(4).inner")).Should().BeNull();
     }
 
     [Test]

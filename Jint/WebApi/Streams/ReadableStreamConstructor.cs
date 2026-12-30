@@ -199,6 +199,7 @@ internal sealed partial class ReadableStreamConstructor : Constructor
     /// </summary>
     private JsPromise GetNextValue(IteratorInstance iterator)
     {
+        Exception? thrown = null;
         try
         {
             if (iterator.NextMethod is not { } nextMethod)
@@ -215,9 +216,9 @@ internal sealed partial class ReadableStreamConstructor : Constructor
 
             return StreamPromises.ResolvedWith(_engine, _realm, nextResult);
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
         {
-            return StreamPromises.RejectedWith(_engine, _realm, ThrowCompletion.ValueOf(e, _realm));
+            return StreamPromises.RejectedWith(_engine, _realm, ThrowCompletion.ValueOf(thrown, _realm));
         }
     }
 
@@ -230,6 +231,7 @@ internal sealed partial class ReadableStreamConstructor : Constructor
         var iteratorObject = iterator.Instance;
 
         JsValue returnResult;
+        Exception? thrown = null;
         try
         {
             var returnMethod = iteratorObject.GetMethod(CommonProperties.Return);
@@ -240,9 +242,9 @@ internal sealed partial class ReadableStreamConstructor : Constructor
 
             returnResult = returnMethod.Call(iteratorObject, reason);
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
         {
-            return StreamPromises.RejectedWith(_engine, _realm, ThrowCompletion.ValueOf(e, _realm));
+            return StreamPromises.RejectedWith(_engine, _realm, ThrowCompletion.ValueOf(thrown, _realm));
         }
 
         var returnPromise = StreamPromises.ResolvedWith(_engine, _realm, returnResult);

@@ -164,7 +164,7 @@ public class DefaultConstructorTests
     [TestCase("class E extends Error {} class B extends E {}", "throw new B('m')", "Error|m|    at B (<anonymous>:1:1)\n    at <anonymous>:2:17")]
     [TestCase("class A { constructor() { throw new Error('m'); } } class B extends A {}", "new B(1)", "Error|m|    at B (<anonymous>:1:33)\n    at <anonymous>:2:11")]
     [TestCase("class A { constructor() { return Object.freeze({}); } } class B extends A { y = 1; }", "new B()", "TypeError|Cannot define property y, object is not extensible|    at B (<anonymous>:1:81)\n    at <anonymous>:2:11")]
-    [TestCase("class A { constructor() { return Object.freeze({}); } } class B extends A { y; }", "new B()", "TypeError|Cannot define property y, object is not extensible|    at B (<anonymous>:1:27)\n    at <anonymous>:2:11")]
+    [TestCase("class A { constructor() { return Object.freeze({}); } } class B extends A { y; }", "new B()", "TypeError|Cannot define property y, object is not extensible|    at B (<anonymous>:1:77)\n    at <anonymous>:2:11")]
     [TestCase("class A { constructor(o) { return o; } } class B extends A { #p = 1; } var o = new B({});", "new B(o)", "TypeError|Already present|    at B (<anonymous>:1:67)\n    at <anonymous>:2:11")]
     [TestCase("class A { constructor() { return 1; } } class B extends A {}", "String(new B() instanceof B)", "true")]
     public void AnErrorKeepsItsTextAndItsStack(string setup, string script, string expected)
@@ -330,12 +330,12 @@ public class DefaultConstructorTests
     }
 
     /// <summary>
-    /// A field without an initializer has no node of its own, so its error is at the last node that ran. That was in
+    /// A private method that cannot be added sets no node, so its error is at the last node that ran. That was in
     /// Jint's own source when the synthesized body of the class between ran last.
     /// </summary>
-    [TestCase("class A { constructor() { return Object.freeze({}); } } class B extends A { } class C extends B { y; }", "1:27")]
-    [TestCase("function F(a) { return Object.freeze({}); } class B extends F { } class C extends B { y; }", "1:17")]
-    public void AnErrorOfAFieldWithoutInitializerIsAtTheLastNodeOfTheScript(string setup, string position)
+    [TestCase("class A { constructor() { return Object.freeze({}); } } class B extends A { } class C extends B { #m() { } }", "1:27")]
+    [TestCase("function F(a) { return Object.freeze({}); } class B extends F { } class C extends B { #m() { } }", "1:17")]
+    public void AnErrorOfAPrivateMethodIsAtTheLastNodeOfTheScript(string setup, string position)
     {
         foreach (var configure in new Action<Options>[] { _ => { }, options => options.Coverage.Enabled = true, options => options.Debugger.Enabled = true })
         {

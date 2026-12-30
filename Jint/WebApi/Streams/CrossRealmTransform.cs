@@ -363,6 +363,7 @@ internal static class CrossRealmTransform
     /// </returns>
     private static JsValue? PackAndPostMessageHandlingError(JsStream stream, JsMessagePort port, JsString type, JsValue value)
     {
+        Exception? thrown = null;
         try
         {
             // The clone reads properties, and a getter is script. When that is interrupted, nobody disentangles the port.
@@ -379,9 +380,9 @@ internal static class CrossRealmTransform
                 stream);
             return null;
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
         {
-            var error = ThrowCompletion.ValueOf(e, port._realm);
+            var error = ThrowCompletion.ValueOf(thrown, port._realm);
             CrossRealmTransformSendError(port, error);
             return error;
         }

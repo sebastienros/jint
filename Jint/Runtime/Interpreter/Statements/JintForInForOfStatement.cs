@@ -1582,13 +1582,14 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
         // Await step 2: PromiseResolve(%Promise%, value), whose read of a promise's constructor may throw. Then the Await
         // is abrupt before it suspends, and its throw completion is innerResult, which steps 5-8 take as it is.
         JsPromise promise;
+        Exception? thrown = null;
         try
         {
             promise = PromiseConstructor.ResolveForAwaitToPromise(engine, innerResult);
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
         {
-            return FinishAsyncIteratorClose(context, iteratorRecord, completion, ThrowCompletion.ValueOf(e, engine.Realm), rejected: true);
+            return FinishAsyncIteratorClose(context, iteratorRecord, completion, ThrowCompletion.ValueOf(thrown, engine.Realm), rejected: true);
         }
 
         if (HostContractVerification.Enabled)

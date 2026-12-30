@@ -457,11 +457,14 @@ public sealed partial class Page
     /// on the line after <c>history.back()</c> sees the old URL. A same-document traversal is queued as a job
     /// on the engine's own loop; one that crosses documents is a navigation like any other.
     /// </remarks>
-    internal void RequestTraversal(int delta, bool rendererInitiated = false)
+    internal void RequestTraversal(int delta, bool rendererInitiated = false) => RequestMove(delta, rendererInitiated);
+
+    /// <returns>The move, or <see langword="null"/> when there is no entry to move to.</returns>
+    private HistoryMove? RequestMove(int delta, bool rendererInitiated)
     {
         if (_closed)
         {
-            return;
+            return null;
         }
 
         if (delta == 0)
@@ -472,46 +475,87 @@ public sealed partial class Page
                 HistoryHandling.Replace,
                 reload: true,
                 reason: rendererInitiated ? PageNavigationReason.Reload : null);
-            return;
+            return null;
         }
 
         if (_history.Peek(delta, out var index) is not { } entry)
         {
             // Nothing that far back or forward; HTML says to do nothing at all.
-            return;
+            return null;
         }
 
         var runtime = PageRuntime.Find(_loop.CurrentEngine!);
-        if (runtime is null) return;
-        runtime.Engine.Tasks.Post(() =>
+        if (runtime is null) return null;
+
+        var move = new HistoryMove(entry, index, rendererInitiated);
+        // A document that unloads cannot take the page away from the next one.
+        if (!runtime.IsUnloading) _moves.Add(move);
+        runtime.Engine.Tasks.Post(() => StartMove(runtime, move));
+        return move;
+    }
+
+    /// <summary>
+    /// The moves that have not ended. A move belongs to the page and not to the document it was asked of
+    /// (https://html.spec.whatwg.org/multipage/browsing-the-web.html#traverse-the-history-by-a-delta), so <see cref="Commit"/>
+    /// gives those that have not started to the next engine. Loop thread only.
+    /// </summary>
+    private readonly List<HistoryMove> _moves = [];
+
+    /// <summary>
+    /// One move through the history. Its task answers <see langword="true"/> once the page shows the entry, and
+    /// <see langword="false"/> when the move has ended without that.
+    /// </summary>
+    private sealed class HistoryMove(HistoryEntry entry, int index, bool rendererInitiated)
+        : TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)
+    {
+        internal HistoryEntry Entry { get; } = entry;
+        internal int Index { get; } = index;
+        internal bool RendererInitiated { get; } = rendererInitiated;
+        internal bool Started { get; set; }
+    }
+
+    private void StartMove(PageRuntime runtime, HistoryMove move)
+    {
+        move.Started = true;
+        var entry = move.Entry;
+        var navigates = false;
+        try
         {
-            if (!ReferenceEquals(_history.At(index), entry))
-            {
-                runtime.Dom.ExistingNavigation?.TraversalUnavailable(entry.Key);
-                return;
-            }
             var navigation = runtime.Dom.ExistingNavigation;
-            if (navigation?.Handle(entry.Url, "traverse", traversal: entry) == true) return;
-            if (entry.DocumentId == _history.CurrentDocumentId)
+            if (!ReferenceEquals(_history.At(move.Index), entry))
             {
-                TraverseSameDocument(runtime, index);
+                navigation?.TraversalUnavailable(entry.Key);
                 return;
             }
 
+            if (navigation?.Handle(entry.Url, "traverse", traversal: entry) == true) return;
+            if (entry.DocumentId == _history.CurrentDocumentId)
+            {
+                TraverseSameDocument(runtime, move.Index);
+                return;
+            }
+
+            navigates = true;
             Start(new NavigationRequest(
                 entry.Url,
                 NavigationOptions.Default,
                 HistoryMode.Traverse,
-                index,
+                move.Index,
                 Body: null,
                 ContentType: null,
                 Reload: true,
                 Referrer: null,
                 NavigationEventDispatched: true,
                 NavigationId: navigation?.OngoingId ?? 0,
-                NavigationCancellation: navigation?.NavigationCancellation ?? default),
-                rendererInitiated ? PageNavigationReason.ScriptInitiated : null);
-        });
+                NavigationCancellation: navigation?.NavigationCancellation ?? default,
+                Move: move),
+                move.RendererInitiated ? PageNavigationReason.ScriptInitiated : null);
+        }
+        finally
+        {
+            // SignalNavigation has answered already if the page has moved.
+            if (!navigates) move.TrySetResult(false);
+        }
     }
 
     /// <summary>
@@ -721,6 +765,10 @@ public sealed partial class Page
             catch (Exception exception)
             {
                 await ReportNavigationFailureAsync(request, exception.Message).ConfigureAwait(false);
+            }
+            finally
+            {
+                request.Move?.TrySetResult(false);
             }
         });
     }
@@ -1376,6 +1424,12 @@ public sealed partial class Page
         runtime.NavigationType = request.NavigationType;
         runtime.NavigationRedirectCount = request.RedirectCount;
         runtime.LoadLimit = request.LoadLimit;
+        foreach (var move in _moves)
+        {
+            // The task that would have started it went with the old engine.
+            if (!move.Started && !ReferenceEquals(move.Entry, _history.Current)) engine.Tasks.Post(() => StartMove(runtime, move));
+        }
+
         LoadInto(engine, request.Url, request.Markup, request.Response, request.Referrer, request.OnPhase, request.LoaderId,
             request.ContentType, request.Creator, request.ResourceTiming);
 
@@ -1670,6 +1724,13 @@ public sealed partial class Page
         {
             waiter.TrySetResult(true);
         }
+
+        foreach (var move in _moves)
+        {
+            if (ReferenceEquals(move.Entry, _history.Current)) move.TrySetResult(true);
+        }
+
+        _moves.RemoveAll(static move => move.Task.IsCompleted);
     }
 
     private sealed class NavigationWaiter(long number) : TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)
@@ -1765,6 +1826,7 @@ public sealed partial class Page
         DocumentCreationFacts? Creator = null,
         bool Unattended = false,
         CancellationToken? Ongoing = null,
+        HistoryMove? Move = null,
         CancellationToken NavigationCancellation = default);
 
     private DocumentCreationFacts CreationFactsOf(Engine engine, bool includeBaseUrl)

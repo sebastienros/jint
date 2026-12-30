@@ -94,6 +94,7 @@ internal sealed partial class WritableStreamDefaultWriterPrototype : Prototype
     [JsFunction(Name = "abort", Length = 0, Flags = PropertyFlag.ConfigurableEnumerableWritable)]
     private JsPromise Abort(JsValue thisObject, JsValue reason)
     {
+        Exception? thrown = null;
         try
         {
             var writer = Brand(thisObject);
@@ -105,9 +106,9 @@ internal sealed partial class WritableStreamDefaultWriterPrototype : Prototype
 
             return WritableStreamOperations.DefaultWriterAbort(writer, reason);
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
         {
-            return StreamPromises.RejectedWith(_engine, _realm, ThrowCompletion.ValueOf(e, _realm));
+            return StreamPromises.RejectedWith(_engine, _realm, ThrowCompletion.ValueOf(thrown, _realm));
         }
     }
 

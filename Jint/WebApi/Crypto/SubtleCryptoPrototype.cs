@@ -1197,6 +1197,7 @@ internal sealed partial class SubtleCryptoPrototype : Prototype
         var capability = PromiseConstructor.NewPromiseCapability(_engine, _realm.Intrinsics.Promise);
         var what = "Failed to execute '" + AlgorithmNormalization.NameOf(operation) + "' on 'SubtleCrypto'";
 
+        Exception? thrown = null;
         try
         {
             if (thisObject is not JsSubtleCrypto)
@@ -1206,9 +1207,9 @@ internal sealed partial class SubtleCryptoPrototype : Prototype
 
             capability.Resolve(steps(what));
         }
-        catch (Exception e) when (ThrowCompletion.Is(e))
+        catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
         {
-            capability.Reject(ThrowCompletion.ValueOf(e, _realm));
+            capability.Reject(ThrowCompletion.ValueOf(thrown, _realm));
         }
 
         return capability.PromiseInstance;
