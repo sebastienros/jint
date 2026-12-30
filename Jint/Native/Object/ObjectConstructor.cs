@@ -9,9 +9,9 @@ public sealed partial class ObjectConstructor : Constructor
 {
     private static readonly JsString _name = new JsString("Object");
 
-    // Cached empty root shape for the last-seen Object.prototype, revalidated by identity so prepared
-    // scripts running across engines/realms pick up the right per-prototype transition tree (mirrors
-    // ScriptFunction's hot-constructor caching). Used by the shape-building copy-idiom targets below.
+    // Cached empty root shape for the last-seen Object.prototype, revalidated by identity so that each
+    // prototype gets its own transition tree (mirrors ScriptFunction's hot-constructor caching). Used by
+    // the shape-building copy-idiom targets below.
     private Shape? _emptyShapeRoot;
     private ObjectInstance? _emptyShapeRootProto;
 

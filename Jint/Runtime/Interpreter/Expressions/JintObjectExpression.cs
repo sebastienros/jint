@@ -34,7 +34,7 @@ internal sealed class JintObjectExpression : JintExpression
     // The hidden-class shape this literal builds, cached so every execution after the first reuses it
     // (an O(1) build: validate the prototype, allocate a slot array, fill it). Re-derived when the
     // active realm's Object.prototype differs from the one the cached shape is anchored to (a prepared
-    // script run across engines/realms); only the last-seen prototype is retained.
+    // script that this engine also runs in a ShadowRealm); only the last-seen prototype is retained.
     private Shape? _cachedShape;
     private ObjectInstance? _cachedShapeProto;
 

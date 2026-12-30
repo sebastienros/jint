@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using Jint.Native;
 using Jint.Native.Promise;
@@ -7,13 +8,14 @@ namespace Jint.Runtime;
 
 /// <summary>
 /// A single queued event-loop entry: either an opaque <see cref="Action"/> continuation or a
-/// promise reaction job carried as its (reaction, argument) pair so that enqueueing a reaction
+/// promise reaction job carried as its (reaction, type, argument) triple so that enqueueing a reaction
 /// does not allocate a closure per job.
 /// </summary>
 internal readonly struct EventLoopJob
 {
     private readonly object _state;
     private readonly JsValue? _argument;
+    private readonly ReactionType _reactionType;
 
     /// <summary>
     /// The <see cref="EventLoop.Generation"/> this job belongs to. A job whose generation is no longer the
@@ -30,11 +32,12 @@ internal readonly struct EventLoopJob
         _generation = generation;
     }
 
-    public EventLoopJob(PromiseReaction reaction, JsValue argument, int generation)
+    public EventLoopJob(PromiseReaction reaction, ReactionType reactionType, JsValue argument)
     {
         _state = reaction;
+        _reactionType = reactionType;
         _argument = argument;
-        _generation = generation;
+        _generation = reaction.Generation;
     }
 
     public int Generation => _generation;
@@ -44,13 +47,15 @@ internal readonly struct EventLoopJob
 
     public void Run(Engine engine)
     {
-        if (_state is PromiseReaction reaction)
+        // Tested for the delegate because that type is sealed, which makes the test one comparison. The constructors
+        // allow nothing but the two.
+        if (_state is Action continuation)
         {
-            PromiseOperations.RunReactionJob(engine, reaction, _argument!);
+            continuation();
         }
         else
         {
-            ((Action) _state)();
+            Unsafe.As<PromiseReaction>(_state).Run(engine, _reactionType, _argument!);
         }
     }
 }

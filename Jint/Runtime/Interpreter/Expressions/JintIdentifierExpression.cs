@@ -13,35 +13,9 @@ internal sealed class JintIdentifierExpression : JintExpression
     private Environment? _cachedEnvironment;
     private bool _cachedStrict;
 
-    // Slot-binding location cache: when an identifier resolves to a slot in some
-    // (possibly outer) DeclarativeEnvironment, remember the env reference and slot
-    // index so subsequent reads can skip the env-chain walk and SlotIndexOf scan.
-    // Validity: walk from the current execution env up looking for _cachedSlotEnv via
-    // ReferenceEquals — closure-captured envs cannot be pooled (escape-detection prevents it),
-    // so their identity is stable for the lifetime of the function instance that captured them.
-    // Strict-mode is intentionally not validated: a single AST node's strictness is fixed by
-    // its enclosing scope at parse time, so it cannot change between calls.
-    private DeclarativeEnvironment? _cachedSlotEnv;
-    private int _cachedSlotIndex = -1;
-
-    // Chain memo for the hops 1-3 slot reads (closure reads of outer bindings): pins the exact
-    // chain links a successful reachability walk probed, so steady-state loop reads validate
-    // with reference compares + the injection epoch instead of re-probing every intermediate.
-    // See SlotChainMemo for the soundness argument; the walk stays authoritative for misses.
-    private SlotChainMemo? _slotChainMemo;
-
-    // Layout-described location of the same slot binding (see ScopePath): validated by the layout of each
-    // environment on the chain instead of its identity, so a fresh activation of the function this node
-    // runs in — or a fresh iteration of its loop — still hits, where _cachedSlotEnv and _slotChainMemo
-    // describe the previous one and miss.
-    private ScopePath? _scopePath;
-
-    // How many times this node has tried to build a ScopePath. A build only happens after both the identity
-    // caches and the current path missed, so a site whose chain never yields a path (too deep, a with object,
-    // an injected binding) would otherwise re-walk on every fresh activation; past the cap it keeps whatever
-    // path it has and goes straight to the ordinary walk.
-    private byte _scopePathAttempts;
-    private const int MaxScopePathAttempts = 4;
+    // Where a slot-stored binding of this name is, so that a read skips the walk of the scope chain and the scan for
+    // the name. Strict mode is not part of the key: where the node is in the source decides it.
+    private SlotLocationCache _slotCache;
 
     // Version-based inline cache for global bindings: when resolution (from any scope depth)
     // lands on a plain data property of the real GlobalObject, remember the descriptor; see
@@ -54,45 +28,9 @@ internal sealed class JintIdentifierExpression : JintExpression
     private Runtime.Descriptors.PropertyDescriptor? _cachedGlobalDescriptor;
     private uint _cachedGlobalShapeVersion;
     private int _cachedGlobalLexicalVersion;
-    private NestedChainMemo? _nestedChainMemo;
 
-    // Bounded walk: chain depth is typically 1-3 in real code; deeper chains fall through.
-    private const int MaxSlotCacheChainDepth = 4;
-
-    /// <summary>
-    /// Memo of a successful nested-scope global walk: from the pinned start environment,
-    /// following the pinned intermediate links, the walk reached the cached GlobalEnvironment
-    /// with no intermediate owning the name. Chain-LINK identity is required, not just the
-    /// start: pooled loop environments are re-attached under different outers across entries,
-    /// so the same start instance can sit on a different chain. A name that a pinned intermediate
-    /// gains after its creation (<see cref="DeclarativeEnvironment.AddBinding"/>) is the one
-    /// mutation identity cannot see — covered by <see cref="Engine._envBindingInjectionEpoch"/>.
-    /// Instances are immutable and published through a single reference field so cross-engine
-    /// shared handler trees observe consistent snapshots; a mismatch falls through to the walk
-    /// and re-publishes (never a permanent decline).
-    /// </summary>
-    private sealed class NestedChainMemo
-    {
-        internal readonly Environment Start;
-        internal readonly Environment? Next1;
-        internal readonly Environment? Next2;
-        internal readonly Environment? Next3;
-        internal readonly int InjectionEpoch;
-
-        internal NestedChainMemo(Environment start, Environment? next1, Environment? next2, Environment? next3, int injectionEpoch)
-        {
-            Start = start;
-            Next1 = next1;
-            Next2 = next2;
-            Next3 = next3;
-            InjectionEpoch = injectionEpoch;
-
-            DeclarativeEnvironment.NoteOnChainMemo(start);
-            DeclarativeEnvironment.NoteOnChainMemo(next1);
-            DeclarativeEnvironment.NoteOnChainMemo(next2);
-            DeclarativeEnvironment.NoteOnChainMemo(next3);
-        }
-    }
+    // How a read from a nested scope reaches _cachedGlobalEnv without passing a binding of the name.
+    private ScopePath? _globalPath;
 
     // An `undefined` read the static analysis did not fold, which a resolution reaching the global's own
     // `undefined` may fold at run time (TryFoldUndefinedAtRunTime). Decided once, here, so every other
@@ -114,10 +52,6 @@ internal sealed class JintIdentifierExpression : JintExpression
         _identifier = identifier ?? new Environment.BindingName(expression.Name);
     }
 
-    // Separate slot-location cache for the unboxed numeric read (WS-5); kept apart from the
-    // GetValue caches above so it never perturbs the materializing read path.
-    private SlotLocationCache _numberSlotCache;
-
     public Environment.BindingName Identifier => _identifier;
 
     /// <summary>
@@ -128,7 +62,7 @@ internal sealed class JintIdentifierExpression : JintExpression
     internal bool TryReadNumber(EvaluationContext context, out double value)
     {
         var engine = context.Engine;
-        if (_numberSlotCache.TryResolve(engine, engine.ExecutionContext.LexicalEnvironment, _identifier, out var slotEnv, out var slotIndex))
+        if (_slotCache.TryResolve(engine, engine.ExecutionContext.LexicalEnvironment, _identifier, out var slotEnv, out var slotIndex))
         {
             return slotEnv.TryGetNumberSlot(slotIndex, out value);
         }
@@ -196,50 +130,29 @@ internal sealed class JintIdentifierExpression : JintExpression
         var strict = executionContext.Strict;
         JsValue? value;
 
-        // Slot-cache fast path, hop 0 first: the overwhelmingly common case is that the
-        // cached resolving env IS the current lexical environment, so it gets a straight-line
-        // identity check before any loop machinery and needs no shadow probes — no environment
-        // sits between the reader and the binding. Reads at hops 1-3 (closure reads of outer
-        // bindings) next try a pinned chain memo, which answers with reference compares; the
-        // probing walk behind it runs out of line in ReadSlotOffIdentityLane, after the scope
-        // path. See SlotLocationCache and SlotChainMemo for why those probes (and the memo's
-        // identity + epoch guard) are load-bearing.
-        // Engine-identity gate: a Prepared<Script> reused across multiple Engine instances
-        // shares JintIdentifierExpression nodes, so the cached env may be from a previous
-        // Engine and must not be dereferenced for slots. Gating up front also skips the walk —
-        // significant on harnesses (DromaeoBenchmark, SunSpiderBenchmark) that create a
-        // new Engine per iteration.
-        var cachedSlotEnv = _cachedSlotEnv;
-        if (cachedSlotEnv is not null && ReferenceEquals(cachedSlotEnv._engine, engine))
+        // Slot lane. The one test in front of it is all that a dictionary or global read below pays for it. Finding the
+        // slot in the current environment, or at the end of the remembered chain, is inline; following the chain of a
+        // fresh activation is one call. When neither has the binding, the full resolution below finds it again.
+        if (_slotCache.HasLocation)
         {
-            if (ReferenceEquals(env, cachedSlotEnv) || SlotLocationCache.MemoPins(_slotChainMemo, engine, env, cachedSlotEnv))
+            var holder = _slotCache.FindPinned(engine, env);
+            if ((holder is not null || (holder = _slotCache.Follow(engine, env)) is not null)
+                && holder._slots is { } slots
+                && (uint) _slotCache.SlotIndex < (uint) slots.Length)
             {
-                var slots = cachedSlotEnv._slots;
-                var idx = _cachedSlotIndex;
-                if (slots is not null && (uint) idx < (uint) slots.Length)
+                // PeekValue rather than Value: an owned string is marked by HandOn below, which tests the
+                // value's _type bit in place of the arguments type test this lane always made.
+                ref var binding = ref slots[_slotCache.SlotIndex];
+                value = binding.HasReferenceValue
+                    ? binding.PeekValue
+                    : DeclarativeEnvironment.MaterializeUnboxedOrNull(ref binding);
+                if (value is null)
                 {
-                    // PeekValue rather than Value: an owned string is marked by HandOn below, which tests the
-                    // value's _type bit in place of the arguments type test this lane always made.
-                    ref var binding = ref slots[idx];
-                    value = binding.HasReferenceValue
-                        ? binding.PeekValue
-                        : DeclarativeEnvironment.MaterializeUnboxedOrNull(ref binding);
-                    if (value is null)
-                    {
-                        ThrowNotInitialized(engine);
-                    }
-                    return HandOn(value);
+                    ThrowNotInitialized(engine);
                 }
-                // stale slot metadata for a reachable env — fall through to full resolution
-            }
-            else if (ReadSlotOffIdentityLane(engine, env, cachedSlotEnv) is { } slotValue)
-            {
-                // A scope path is only ever built right after _cachedSlotEnv is set, so nesting this lane here
-                // costs the dictionary and global reads below nothing beyond the null test they always paid.
-                return slotValue;
+                return HandOn(value);
             }
         }
-
 
         // Global-binding fast path: top-level identifier reads hit the cached descriptor
         // directly, skipping the property dictionary lookup entirely. The null pre-check keeps
@@ -285,20 +198,12 @@ internal sealed class JintIdentifierExpression : JintExpression
                 _cachedEnvironment = null;
             }
 
-            // Populate slot-binding cache when the resolved env stores this binding in a fixed slot.
-            // Closure-captured envs cannot be pooled (escape detection prevents it), so caching the
-            // env reference is safe; slot indices are immutable for the lifetime of the env.
             if (identifierEnvironment is DeclarativeEnvironment denv)
             {
                 var slotIndex = denv.FindSlotIndex(identifier.Key);
                 if (slotIndex >= 0)
                 {
-                    _cachedSlotEnv = denv;
-                    _cachedSlotIndex = slotIndex;
-                    if (_scopePathAttempts < MaxScopePathAttempts)
-                    {
-                        TryRememberScopePath(engine, env, denv, slotIndex);
-                    }
+                    _slotCache.Remember(engine, env, denv, slotIndex);
                 }
             }
             else if (identifierEnvironment is GlobalEnvironment globalEnv)
@@ -328,185 +233,70 @@ internal sealed class JintIdentifierExpression : JintExpression
     }
 
     /// <summary>
-    /// The slot lanes after the identity checks miss (<paramref name="env"/> is not <paramref name="cachedSlotEnv"/> and no
-    /// memo pins the chain): the layout-described <see cref="_scopePath"/> first, since it validates with reference
-    /// compares, then the probing reachability walk to <paramref name="cachedSlotEnv"/>.
-    /// Null when neither reaches the binding. A path hit re-pins the identity cache on the environment it found, and
-    /// past hop 0 pins the chain as a memo, so the rest of a fresh activation's reads — and every read of an
-    /// environment the engine reuses — take the inline identity lanes instead of coming back here.
-    /// </summary>
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private JsValue? ReadSlotOffIdentityLane(Engine engine, Environment env, DeclarativeEnvironment cachedSlotEnv)
-    {
-        DeclarativeEnvironment holder;
-        int index;
-        if (_scopePath is { } scopePath && scopePath.Resolve(engine, env) is { } pathHolder)
-        {
-            holder = pathHolder;
-            index = scopePath.SlotIndex;
-            if (!ReferenceEquals(holder, cachedSlotEnv))
-            {
-                _cachedSlotEnv = holder;
-                _cachedSlotIndex = index;
-            }
-
-            if (scopePath.Hops != 0)
-            {
-                _slotChainMemo = SlotChainMemo.ForValidatedChain(engine, env, scopePath.Hops);
-            }
-        }
-        else if (SlotLocationCache.WalkAndMemoize(engine, env, cachedSlotEnv, Identifier.Key, ref _slotChainMemo))
-        {
-            holder = cachedSlotEnv;
-            index = _cachedSlotIndex;
-        }
-        else
-        {
-            return null;
-        }
-
-        if (holder._slots is not { } slots || (uint) index >= (uint) slots.Length)
-        {
-            return null;
-        }
-
-        ref var binding = ref slots[index];
-        var value = binding.HasReferenceValue
-            ? binding.PeekValue
-            : DeclarativeEnvironment.MaterializeUnboxedOrNull(ref binding);
-        if (value is null)
-        {
-            ThrowNotInitialized(engine);
-        }
-        return HandOn(value);
-    }
-
-    /// <summary>
-    /// Builds a <see cref="ScopePath"/> for the slot binding the walk just found, counting the attempt. A failed
-    /// build keeps the current path: it still validates in full on every read, so a site that alternates between
-    /// a describable chain and one that is not keeps hitting on the first.
-    /// </summary>
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private void TryRememberScopePath(Engine engine, Environment env, DeclarativeEnvironment holder, int slotIndex)
-    {
-        _scopePathAttempts++;
-        if (ScopePath.TryCreate(engine, env, holder, Identifier.Key, slotIndex) is { } path)
-        {
-            _scopePath = path;
-        }
-    }
-
-    /// <summary>
     /// Validates the global-binding cache for the current environment: neither the global
     /// object's own-property shape nor the global lexical declaration set may have changed,
-    /// and a bounded walk from the current lexical env must reach the cached GlobalEnvironment
-    /// without passing an environment that could own the name (mirrors the slot-cache walk:
-    /// with-objects and declarative envs holding the binding — e.g. sloppy direct eval injected
-    /// a var — bail to full resolution; the per-read probes are what make nested-scope use
-    /// safe). Returns the cached plain data descriptor, or null on miss; it may be non-writable, so a
+    /// and the current lexical env must be the cached GlobalEnvironment or reach it without passing an
+    /// environment that owns the name or could come to own it (a with-object, or a declarative env holding
+    /// the binding, e.g. because a sloppy direct eval injected a var, sends the read to full resolution).
+    /// Returns the cached plain data descriptor, or null on miss; it may be non-writable, so a
     /// writer checks <see cref="Runtime.Descriptors.PropertyDescriptor.Writable"/> on what it gets.
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal Runtime.Descriptors.PropertyDescriptor? TryGetValidatedGlobalDescriptor(Engine engine, Environment env)
     {
         var cachedGlobalEnv = _cachedGlobalEnv;
-        if (cachedGlobalEnv is null)
-        {
-            return null;
-        }
-
-        // Hop 0 (top-level code) keeps the single identity compare up front and this method
-        // compact — it is by far the most common case (var-heavy scripts validate here many
-        // times per loop iteration) and must not pay for the nested-scope walk's code size.
-        if (ReferenceEquals(env, cachedGlobalEnv))
-        {
-            return ReferenceEquals(cachedGlobalEnv._engine, engine)
-                   && cachedGlobalEnv._global._propertiesVersion == _cachedGlobalShapeVersion
-                   && cachedGlobalEnv._lexicalMutations == _cachedGlobalLexicalVersion
-                ? _cachedGlobalDescriptor
-                : null;
-        }
-
-        return TryGetValidatedGlobalDescriptorNested(engine, env, cachedGlobalEnv);
-    }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private Runtime.Descriptors.PropertyDescriptor? TryGetValidatedGlobalDescriptorNested(Engine engine, Environment env, GlobalEnvironment cachedGlobalEnv)
-    {
-        if (!ReferenceEquals(cachedGlobalEnv._engine, engine)
+        if (cachedGlobalEnv is null
             || cachedGlobalEnv._global._propertiesVersion != _cachedGlobalShapeVersion
             || cachedGlobalEnv._lexicalMutations != _cachedGlobalLexicalVersion)
         {
             return null;
         }
 
-        // Chain-shape memo: when the exact pinned chain (every link by identity) still connects
-        // the current env to the global env and no binding has been injected into a pre-existing
-        // environment since (epoch), the per-hop shadow probes of the walk below are provably
-        // still false — the name sets of pinned envs are otherwise immutable.
-        var memo = _nestedChainMemo;
-        if (memo is not null
-            && ReferenceEquals(env, memo.Start)
-            && engine._envBindingInjectionEpoch == memo.InjectionEpoch)
+        // Top-level code keeps the single identity compare, and this method stays compact: it is by far the
+        // most common case (var-heavy scripts validate here many times per loop iteration) and must not pay
+        // for the code size of the way out of a nested scope.
+        return ReferenceEquals(env, cachedGlobalEnv) || CanReachGlobalFromNestedScope(engine, env, cachedGlobalEnv)
+            ? _cachedGlobalDescriptor
+            : null;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="cachedGlobalEnv"/> is on the chain from <paramref name="env"/> with no binding of the name in
+    /// front of it: by the remembered path, which a fresh activation of the same function follows too, or by a bounded
+    /// walk that asks every environment, and remembers the chain when it succeeds.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool CanReachGlobalFromNestedScope(Engine engine, Environment env, GlobalEnvironment cachedGlobalEnv)
+    {
+        var path = _globalPath;
+        if (path is not null)
         {
-            var next = env._outerEnv;
-            if (memo.Next1 is null
-                ? ReferenceEquals(next, cachedGlobalEnv)
-                : ReferenceEquals(next, memo.Next1)
-                  && (memo.Next2 is null
-                      ? ReferenceEquals(memo.Next1._outerEnv, cachedGlobalEnv)
-                      : ReferenceEquals(memo.Next1._outerEnv, memo.Next2)
-                        && (memo.Next3 is null
-                            ? ReferenceEquals(memo.Next2._outerEnv, cachedGlobalEnv)
-                            : ReferenceEquals(memo.Next2._outerEnv, memo.Next3)
-                              && ReferenceEquals(memo.Next3._outerEnv, cachedGlobalEnv))))
+            var end = path.IsPinned(engine, env) ? path.End : path.Follow(engine, env);
+            if (ReferenceEquals(end, cachedGlobalEnv))
             {
-                return _cachedGlobalDescriptor;
+                return true;
             }
         }
 
         var key = _identifier.Key;
         var search = env;
-        Environment? next1 = null, next2 = null, next3 = null;
-        for (var hops = 0; hops < MaxSlotCacheChainDepth; hops++)
+        for (var hops = 0; hops < ScopePath.MaxHops; hops++)
         {
-            if (search is ObjectEnvironment)
+            if (search is not DeclarativeEnvironment declarative || declarative.HasBinding(key))
             {
-                return null;
+                // a with-object may own the name at any time; another global environment is not the cached one
+                return false;
             }
 
-            if (search is DeclarativeEnvironment intermediate && intermediate.HasBinding(key))
+            if (ReferenceEquals(declarative._outerEnv, cachedGlobalEnv))
             {
-                return null;
+                return ScopePath.TryRemember(ref _globalPath, engine, env, cachedGlobalEnv);
             }
 
-            search = search._outerEnv;
-            if (search is null)
-            {
-                return null;
-            }
-
-            if (ReferenceEquals(search, cachedGlobalEnv))
-            {
-                _nestedChainMemo = new NestedChainMemo(env, next1, next2, next3, engine._envBindingInjectionEpoch);
-                return _cachedGlobalDescriptor;
-            }
-
-            if (hops == 0)
-            {
-                next1 = search;
-            }
-            else if (hops == 1)
-            {
-                next2 = search;
-            }
-            else
-            {
-                next3 = search;
-            }
+            search = declarative._outerEnv;
         }
 
-        return null;
+        return false;
     }
 
     /// <summary>
@@ -570,10 +360,9 @@ internal sealed class JintIdentifierExpression : JintExpression
     /// chains differ, and so is every function it declares, so a chain crossing an eval's environment is never
     /// folded either; a prepared script the debugger evaluates is shared the same way, which is why
     /// <see cref="Engine.DisableRuntimeUndefinedFolds"/> turns the fold off for its engine. And a sloppy direct eval,
-    /// an Annex B function alias, or an assignment that puts back a deleted variable, can add a binding to an
-    /// environment that already exists: <see cref="DeclarativeEnvironment.AddBinding"/> calls
-    /// <see cref="Engine.InvalidateRuntimeUndefinedFolds"/> for one named <c>undefined</c>, which is why every fold is
-    /// registered with the engine — the reads it serves validate nothing.
+    /// or an Annex B function alias, can add a binding to an environment that already exists: every place that may
+    /// add one named <c>undefined</c> calls <see cref="Engine.InvalidateRuntimeUndefinedFolds"/>, which is why every
+    /// fold is registered with the engine — the reads it serves validate nothing.
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void TryFoldUndefinedAtRunTime(Engine engine, Environment env, GlobalEnvironment globalEnv)

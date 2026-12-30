@@ -771,10 +771,10 @@ public sealed partial class Engine : IDisposable
     /// </summary>
     internal bool _hasWithEnvironment;
 
-    // Bumped when an environment that a chain memo passes gains a name (DeclarativeEnvironment.AddBinding,
-    // the one place that decides it) and when a snapshot is restored. A memo pins environments that do not
-    // own a name and re-validates against this, because the identity of an env does not show a name added
-    // to it.
+    // Bumped when an environment that a ScopePath passes gains a name (DeclarativeEnvironment.AddBinding,
+    // the one place that decides it) and when a snapshot is restored. A path remembers environments that
+    // do not own a name and re-validates against this, because the identity of an env does not show a
+    // name added to it.
     internal int _envBindingInjectionEpoch;
 
     // Every `undefined` read folded at run time (JintIdentifierExpression.TryFoldUndefinedAtRunTime). Such a read
@@ -1363,15 +1363,15 @@ public sealed partial class Engine : IDisposable
     }
 
     /// <summary>
-    /// Enqueues a promise reaction job without allocating a closure: the (reaction, argument)
-    /// pair is the job's state. See <see cref="EventLoopJob"/>. The job belongs to the cycle that registered the
+    /// Enqueues a promise reaction job without allocating a closure: the (reaction, type, argument)
+    /// triple is the job's state. See <see cref="EventLoopJob"/>. The job belongs to the cycle that registered the
     /// reaction rather than to the one settling the promise, so a reaction left over from an ended cycle is dropped
     /// where every other stale job is.
     /// </summary>
-    internal void AddToEventLoop(PromiseReaction reaction, JsValue value)
+    internal void AddToEventLoop(PromiseReaction reaction, ReactionType type, JsValue value)
     {
-        var job = new EventLoopJob(reaction, value, reaction.Generation);
-        if (reaction.Type == ReactionType.Reject
+        var job = new EventLoopJob(reaction, type, value);
+        if (type == ReactionType.Reject
             && _interruptions is { Count: > 0 } interruptions
             && Interruption.TryHoldBack(interruptions, value, in job))
         {

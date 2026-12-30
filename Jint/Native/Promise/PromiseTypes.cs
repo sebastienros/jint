@@ -13,41 +13,115 @@ internal enum PromiseState : byte
     Rejected
 }
 
-internal enum ReactionType
+/// <summary>
+/// The [[Type]] of a PromiseReaction Record: which side of a registration a job runs. A byte, so that it fits beside
+/// the other small fields of <see cref="EventLoopJob"/>.
+/// </summary>
+internal enum ReactionType : byte
 {
     Fulfill,
     Reject
 }
 
 /// <summary>
-/// What <c>then</c> or <c>await</c> leaves on a promise, and the state of the job its settlement makes.
-/// https://tc39.es/ecma262/#sec-performpromisethen
+/// One registration on a promise, and the state of the job its settlement makes. It stands for both PromiseReaction
+/// Records that https://tc39.es/ecma262/#sec-performpromisethen makes: they differ only in type and handler, and only one
+/// of them can ever run, so they share one object, and the job says with its <see cref="ReactionType"/> which it is.
 /// </summary>
 /// <remarks>
-/// <c>Generation</c> is the evaluation cycle of the registration (<see cref="Engine.EventLoopGeneration"/>), and the
-/// job is stamped with it. A promise can outlive its cycle and be settled by script of the next one, and stamped with
-/// that one's number the job would pass the fence.
+/// Script makes one of these per <c>then</c> and per <c>await</c>, so each kind of registration has a class of its own
+/// that holds no more than its job needs.
 /// </remarks>
-internal sealed record PromiseReaction(
-    ReactionType Type,
-    int Generation,
-    PromiseCapability? Capability,
-    JsValue? Handler,
-    IPromiseContinuation? Continuation = null
-)
+internal abstract class PromiseReaction(int generation)
 {
+    /// <summary>
+    /// The evaluation cycle the job is stamped with (<see cref="Engine.EventLoopGeneration"/>). It is that of the
+    /// registration: a promise can outlive its cycle and be settled by script of the next one, and stamped with that one's
+    /// number the job would pass the fence.
+    /// </summary>
+    internal readonly int Generation = generation;
+
+    /// <summary>
+    /// The job of https://tc39.es/ecma262/#sec-newpromisereactionjob, for the record of the given <paramref name="type"/>.
+    /// </summary>
+    internal abstract void Run(Engine engine, ReactionType type, JsValue value);
+
     /// <summary>
     /// Adds the promises to <paramref name="waiting"/> that wait for this reaction to a promise that is pending.
     /// </summary>
-    internal void AddWaiting(List<JsPromise> waiting)
+    internal abstract void AddWaiting(List<JsPromise> waiting);
+}
+
+/// <summary>
+/// A <c>then</c> on a pending promise, which can still go either way.
+/// </summary>
+internal sealed class PendingThenReaction(
+    PromiseCapability? capability,
+    JsValue onFulfilled,
+    JsValue onRejected,
+    int generation) : PromiseReaction(generation)
+{
+    private readonly PromiseCapability? _capability = capability;
+    private readonly JsValue _onFulfilled = onFulfilled;
+    private readonly JsValue _onRejected = onRejected;
+
+    internal override void Run(Engine engine, ReactionType type, JsValue value)
+        => PromiseOperations.RunReactionJob(engine, _capability, type == ReactionType.Fulfill ? _onFulfilled : _onRejected, type, value);
+
+    internal override void AddWaiting(List<JsPromise> waiting)
     {
-        Continuation?.AddWaiting(waiting);
-        Capability?.AddWaiting(waiting);
-        if (Handler is not null)
+        _capability?.AddWaiting(waiting);
+
+        // Either can be the only one that tells: Promise.any passes its resolve function and a function of its own.
+        PromiseCapability.Of(_onFulfilled)?.AddWaiting(waiting);
+        PromiseCapability.Of(_onRejected)?.AddWaiting(waiting);
+    }
+}
+
+/// <summary>
+/// A <c>then</c> on a promise that is settled already, with the one handler that its state selects.
+/// </summary>
+internal sealed class SettledThenReaction(
+    PromiseCapability? capability,
+    JsValue handler,
+    int generation) : PromiseReaction(generation)
+{
+    private readonly PromiseCapability? _capability = capability;
+    private readonly JsValue _handler = handler;
+
+    internal override void Run(Engine engine, ReactionType type, JsValue value)
+        => PromiseOperations.RunReactionJob(engine, _capability, _handler, type, value);
+
+    internal override void AddWaiting(List<JsPromise> waiting)
+    {
+        // No promise has this one in its list: it goes straight to the queue.
+    }
+}
+
+/// <summary>
+/// A registration of the engine itself, whose two handlers are both <paramref name="continuation"/>. It has no result
+/// capability.
+/// </summary>
+internal sealed class ContinuationReaction(
+    IPromiseContinuation continuation,
+    int generation) : PromiseReaction(generation)
+{
+    private readonly IPromiseContinuation _continuation = continuation;
+
+    internal override void Run(Engine engine, ReactionType type, JsValue value)
+    {
+        // Invoked directly, no JS function object involved. As for a handler without a capability, a throw completion
+        // that escapes has no reject target and is dropped.
+        try
         {
-            PromiseCapability.Of(Handler)?.AddWaiting(waiting);
+            _continuation.Invoke(engine, value, type);
+        }
+        catch (Exception e) when (ThrowCompletion.Is(e))
+        {
         }
     }
+
+    internal override void AddWaiting(List<JsPromise> waiting) => _continuation.AddWaiting(waiting);
 }
 
 /// <summary>

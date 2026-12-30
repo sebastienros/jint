@@ -587,7 +587,7 @@ public sealed class GlobalSnapshot
         {
             // THE INVARIANT: version counters and epochs are always BUMPED here, never restored to their
             // captured values. Every dependent cache — the identifier global-binding cache, the member
-            // inline caches, the slot-chain memos — decides an entry is still valid by comparing against
+            // inline caches, the scope paths — decides an entry is still valid by comparing against
             // the current counter, so moving a counter BACKWARDS could make a stale entry from before the
             // capture compare equal again and be revalidated against state it never saw. That is the one
             // catastrophic failure mode of this design. A monotonic bump can only ever cause a cache miss,

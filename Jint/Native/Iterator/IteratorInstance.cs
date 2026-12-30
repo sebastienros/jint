@@ -864,9 +864,9 @@ internal abstract partial class IteratorInstance : ObjectInstance
         }
 
         /// <summary>
-        /// True when this iterator was created by <paramref name="engine"/>. A for-in handler is shared
-        /// across engines when a <c>Prepared&lt;Script&gt;</c> is reused, so a parked iterator must only be
-        /// reused by the engine that owns it.
+        /// True when this iterator was created by <paramref name="engine"/>. That holds for every iterator a
+        /// for-in handler has parked, because the handler belongs to one engine: engines that run one
+        /// <c>Prepared&lt;Script&gt;</c> share its syntax tree and not its handlers.
         /// </summary>
         internal bool BelongsTo(Engine engine) => ReferenceEquals(_engine, engine);
 
