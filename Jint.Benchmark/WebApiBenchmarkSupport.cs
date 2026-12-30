@@ -171,6 +171,7 @@ internal static class WebApiBenchmarkSupport
             new WebApiStorageBenchmark(),
             new WebApiCryptoBenchmark(),
             new WebApiSubtleCryptoBenchmark(),
+            new EventLoopBenchmark(),
         ];
 
         var failures = 0;
