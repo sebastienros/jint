@@ -689,14 +689,6 @@ internal sealed class JintAssignmentExpression : JintExpression
     /// when the right-hand side replaced the slot array). Bails before any evaluation for const
     /// (mutable check) and TDZ/unboxed bindings so the slow path produces the exact error ordering.
     /// </summary>
-    /// <remarks>
-    /// Never inlined, so that the JIT compiles it with its own profile. <see cref="TryCompoundUnboxed"/> runs mostly for
-    /// numbers, so in its profile this is a branch that is rarely taken, and an inlined copy is compiled as cold code: the
-    /// test for an object on the right-hand side is then a helper call per append, and the number lane gets a larger stack
-    /// frame. The attribute can go when that no longer holds: when numbers no longer dominate the profile of the caller, or
-    /// when the string append is a method of its own that is not inlined. The listing of <c>DOTNET_JitDisasm</c> shows it.
-    /// </remarks>
-    [MethodImpl(MethodImplOptions.NoInlining)]
     private CompoundOutcome TryCompoundSlotValue(EvaluationContext context, DeclarativeEnvironment environment, int slotIndex, out JsValue result)
     {
         result = null!;
