@@ -15,6 +15,16 @@ internal abstract class Environment : JsValue
     protected internal readonly Engine _engine;
     protected internal Environment? _outerEnv;
 
+    /// <summary>
+    /// The names of the bindings in <see cref="DeclarativeEnvironment._slots"/>, in slot order; null for an environment
+    /// without slots. The array is also the environment's <em>layout</em>: who creates the environment owns the array and
+    /// gives the same one to every environment it creates, and nothing writes to it after it is built, so two
+    /// environments with one array have the same names in the same slots. <see cref="SlotLocationCache"/> and
+    /// <see cref="ScopePath"/> rely on that. A scope that needs other names takes a new array. Declared here, although only
+    /// a <see cref="DeclarativeEnvironment"/> has slots, so that a read can compare it without a type test.
+    /// </summary>
+    internal Key[]? _slotNames;
+
     protected Environment(Engine engine) : base(InternalTypes.ObjectEnvironmentRecord)
     {
         _engine = engine;

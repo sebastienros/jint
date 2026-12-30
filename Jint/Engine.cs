@@ -771,10 +771,10 @@ public sealed partial class Engine : IDisposable
     /// </summary>
     internal bool _hasWithEnvironment;
 
-    // Bumped when an environment that a chain memo passes gains a name (DeclarativeEnvironment.AddBinding,
-    // the one place that decides it) and when a snapshot is restored. A memo pins environments that do not
-    // own a name and re-validates against this, because the identity of an env does not show a name added
-    // to it.
+    // Bumped when an environment that a ScopePath passes gains a name (DeclarativeEnvironment.AddBinding,
+    // the one place that decides it) and when a snapshot is restored. A path remembers environments that
+    // do not own a name and re-validates against this, because the identity of an env does not show a
+    // name added to it.
     internal int _envBindingInjectionEpoch;
 
     // Every `undefined` read folded at run time (JintIdentifierExpression.TryFoldUndefinedAtRunTime). Such a read

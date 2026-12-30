@@ -22,9 +22,8 @@ internal class DeclarativeEnvironment : Environment
     internal bool _evalEnvironment;
     private DisposeCapability? _disposeCapability;
 
-    // Fixed-slot binding storage for qualifying functions
+    // Fixed-slot binding storage for qualifying functions; the names are in _slotNames
     internal Binding[]? _slots;
-    internal Key[]? _slotNames;
 
     /// <summary>
     /// Set, and never cleared, when this environment gains a name after it was instantiated (<see cref="AddBinding"/>), and
@@ -34,43 +33,26 @@ internal class DeclarativeEnvironment : Environment
     internal bool _hasInjectedBindings;
 
     /// <summary>
-    /// Set, and never cleared, when a chain memo (<see cref="SlotChainMemo"/>, or the one of a global read in
-    /// <c>JintIdentifierExpression</c>) passes this environment, and so remembers that it does not own the name of a read
-    /// site. A memo can outlive the use of a pooled environment, so the next use keeps the mark.
+    /// Set, and never cleared, when a <see cref="ScopePath"/> passes this environment, and so remembers that it does not own
+    /// the name of a read site. A path can outlive the use of a pooled environment, so the next use keeps the mark.
     /// </summary>
-    internal bool _isOnChainMemo;
-
-    /// <summary>
-    /// Tells an environment between a read site and the binding it found that a chain memo now relies on the names it does
-    /// not have. The constructors of the memos call it, so no memo can exist without it.
-    /// </summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static void NoteOnChainMemo(Environment? passed)
-    {
-        if (passed is not null)
-        {
-            // A memo passes no object environment, and the global environment is only ever its end.
-            Debug.Assert(passed is DeclarativeEnvironment);
-            Unsafe.As<DeclarativeEnvironment>(passed)._isOnChainMemo = true;
-        }
-    }
+    internal bool _isOnScopePath;
 
     /// <summary>
     /// Gives this environment a name that it does not have. Every name that enters after the instantiation comes through
     /// here, whatever brings it: a sloppy direct eval, also one that the debugger evaluates in a paused scope, or an
     /// assignment that puts back a variable which <c>delete</c> removed while the right-hand side ran. So this is the one
-    /// place that keeps what a read site remembers true: a name that enters an environment which a chain memo passes ends
-    /// every memo, and the environment's mark ends every <see cref="ScopePath"/> over it.
+    /// place that keeps a <see cref="ScopePath"/> true: a name that enters an environment which a path passes ends every path.
     /// </summary>
     /// <remarks>
-    /// The names of the instantiation itself come through here too when the environment is a new one, which no memo has
+    /// The names of the instantiation itself come through here too when the environment is a new one, which no path has
     /// passed. FunctionDeclarationInstantiation writes to the dictionary directly, because the environment it fills can be
     /// a pooled one, and it binds the same names each time.
     /// </remarks>
     private void AddBinding(Key name, in Binding binding)
     {
         // A name beside the slots, or beside what FunctionDeclarationInstantiation has bound, is never part of the layout.
-        if (_isOnChainMemo || _hasInjectedBindings || _slotNames is not null || this is FunctionEnvironment)
+        if (_isOnScopePath || _hasInjectedBindings || _slotNames is not null || this is FunctionEnvironment)
         {
             NoteLateBinding(name);
         }
@@ -83,7 +65,7 @@ internal class DeclarativeEnvironment : Environment
     private void NoteLateBinding(Key name)
     {
         _hasInjectedBindings = true;
-        if (_isOnChainMemo)
+        if (_isOnScopePath)
         {
             unchecked { _engine._envBindingInjectionEpoch++; }
         }
