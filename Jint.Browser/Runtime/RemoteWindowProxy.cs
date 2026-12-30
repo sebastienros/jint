@@ -23,7 +23,7 @@ internal sealed class RemoteWindowProxy : CrossPageObject
         var location = new RemoteLocation(source, target);
         Accessor("window", () => this);
         Accessor("self", () => this);
-        Accessor("location", () => location, value => location.Navigate(value, HistoryHandling.Auto));
+        Accessor("location", () => location, value => location.Navigate(value, LocationInstaller.HistoryFor(source)));
         Operation("close", 0, _ => { target.Close(source.Page); return Undefined; });
         Accessor("closed", () => target.Closed ? JsBoolean.True : JsBoolean.False);
         Operation("focus", 0, _ => Undefined);
@@ -79,7 +79,7 @@ internal sealed class RemoteWindowProxy : CrossPageObject
         internal RemoteLocation(PageRuntime source, BrowsingContextHandle target) : base(source)
         {
             _target = target;
-            Accessor("href", null, value => Navigate(value, HistoryHandling.Auto));
+            Accessor("href", null, value => Navigate(value, LocationInstaller.HistoryFor(Source)));
             Operation("replace", 1, args =>
             {
                 if (args.Length == 0) Throw.TypeError(Engine.Realm, "replace requires a URL.");

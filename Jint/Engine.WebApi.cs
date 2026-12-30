@@ -1358,6 +1358,46 @@ internal sealed class WebApiEngineState
         }
     }
 
+    /// <summary>
+    /// The engine's half of https://html.spec.whatwg.org/multipage/document-lifecycle.html#abort-a-document: cancels every
+    /// <c>fetch</c>, response body and <c>XMLHttpRequest</c> in flight, and drops what they have queued. Unlike the end of an
+    /// evaluation cycle this errors no stream and changes no object, because the script goes on and must not take it for a
+    /// failed request.
+    /// </summary>
+    internal void DiscardRequests()
+    {
+        // Copied before the walks, as in AbandonFetches.
+        if (_fetches is { Count: > 0 } fetches)
+        {
+            var pending = fetches.ToArray();
+            fetches.Clear();
+            foreach (var fetch in pending)
+            {
+                fetch.Discard();
+            }
+        }
+
+        if (_fetchBodies is { Count: > 0 } bodies)
+        {
+            var pending = bodies.ToArray();
+            bodies.Clear();
+            foreach (var body in pending)
+            {
+                body.Discard();
+            }
+        }
+
+        if (_xhrOperations is { Count: > 0 } operations)
+        {
+            var pending = operations.ToArray();
+            operations.Clear();
+            foreach (var operation in pending)
+            {
+                operation.Discard();
+            }
+        }
+    }
+
     private void AbandonFetches(bool retiring)
     {
         if (_fetches is not { Count: > 0 } fetches)

@@ -131,6 +131,11 @@ internal sealed partial class PageDomain
                 Lifecycle(DomContentLoaded, loaderId);
                 break;
 
+            case NavigationPhase.Stopped:
+                // No event of the document, as from Chromium. A client that waits for the load ends its wait here.
+                StoppedLoading();
+                break;
+
             default:
                 EmitDetached(ProtocolPageEvents.LoadEventFired(new LoadEventFiredEvent { Timestamp = Timestamp() }));
                 Lifecycle(Load, loaderId);
@@ -140,7 +145,7 @@ internal sealed partial class PageDomain
     }
 
     /// <summary>
-    /// The frame loads nothing any more: after <c>load</c>, or because the navigation ended without a document, which has no
+    /// The frame loads nothing any more: after <c>load</c>, or because the navigation or the load ended without it, which has no
     /// lifecycle event.
     /// </summary>
     internal void StoppedLoading()

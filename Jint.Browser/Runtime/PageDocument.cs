@@ -54,4 +54,10 @@ internal enum NavigationPhase
 
     /// <summary><c>load</c> and <c>pageshow</c> have been dispatched at the window.</summary>
     Loaded,
+
+    /// <summary>
+    /// The load ended before its time, because the page goes to another document. It comes after <see cref="Committed"/>, and
+    /// none of the others follows.
+    /// </summary>
+    Stopped,
 }

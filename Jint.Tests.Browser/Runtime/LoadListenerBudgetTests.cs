@@ -18,7 +18,7 @@ public sealed class LoadListenerBudgetTests
     [TestCase("addEventListener('pageshow', () => { while (true) {} })")]
     public async Task ALimitInAListenerDoesNotEndTheLoad(string listener)
     {
-        await using var fixture = await LoadedAsync(listener, options => options.MaxTaskDuration = TimeSpan.FromMilliseconds(100));
+        await using var fixture = await LoadedAsync(listener, static options => options.LimitTasksByWork());
 
         (await fixture.Page.EvaluateAsync<string>("heard.join()")).Should().Be("interactive,DOMContentLoaded,complete,load,pageshow");
         fixture.Page.Errors.Should().ContainSingle().Which.Kind.Should().Be(PageErrorKind.BudgetExceeded);
@@ -57,20 +57,91 @@ public sealed class LoadListenerBudgetTests
         [Values("exhaust()", "document.addEventListener('DOMContentLoaded', exhaust)")] string script)
         => FailsAsync($"<!doctype html><body>{element}<script>{Exhaust} {script};</script>");
 
+    // No task runs in the rest of the turn, whether it was queued before the limit or after it.
+    [TestCase("<script>exhaust()</script><img src=/pixel.gif>")]
+    [TestCase("<img src=/pixel.gif><script>setTimeout(exhaust, 50)</script><script src=/slow></script>")]
+    [TestCase(WaitingModule)]
+    [TestCase("<iframe src=/frame></iframe>")]
+    public Task TheMemoryLimitFailsALoadThatStillWaits(string body)
+        => FailsAsync($"<!doctype html><script>{Exhaust}</script><body>{body}", $"<!doctype html><script>{Exhaust}</script><body>{WaitingModule}");
+
+    // The document left, which alone is no failure of its load. The page still goes where it was sent.
+    [Test]
+    public Task TheMemoryLimitInAListenerFailsALoadThatStopped()
+        => FailsAsync($"<!doctype html><script>{Exhaust} document.addEventListener('readystatechange', exhaust); location = '/next'</script>", leaves: true);
+
+    // The script is over, and nothing waits for what the limit dropped. The page needs its document when the next one does not come.
+    [Test, Combinatorial]
+    public async Task TheMemoryLimitInAScriptThatLeavesKeepsTheDocument([Values("/next", "/204")] string target, [Values] bool inATimer)
+    {
+        var leave = $"location = '{target}'; exhaust();";
+        var body = inATimer ? $"<script>setTimeout(() => {{ {leave} }}, 50)</script><script src=/slow></script>" : $"<script>{leave}</script>";
+        await using var fixture = await LoopbackPage.CreateAsync(server =>
+            {
+                server.MapHtml("/", $"<!doctype html><title>first</title><script>{Exhaust}</script><body>{body}")
+                    .MapHtml("/slow", "")
+                    .MapHtml("/next", "<!doctype html><title>next</title>")
+                    .Map("/204", static _ => new LoopbackResponse { Status = 204, Reason = "No Content" });
+                server.ResponseDelay = static request => request.Path == "/slow" ? TimeSpan.FromMilliseconds(500) : TimeSpan.Zero;
+            },
+            configureBrowser: static options => options.MemoryLimit = 32_000_000);
+        var page = fixture.Page;
+
+        var response = await page.NavigateAsync(fixture.Url("/")).WaitAsync(TimeSpan.FromSeconds(30));
+
+        response!.Url.Should().Be(fixture.Url("/"));
+        page.Errors.Should().ContainSingle().Which.Kind.Should().Be(PageErrorKind.BudgetExceeded);
+        var title = target == "/next" ? "next" : "first";
+        (await page.WaitForNetworkIdleAsync(TimeSpan.FromSeconds(30))).Should().BeTrue();
+        (await page.WaitForAsync($"document.title === '{title}' && document.readyState === 'complete'", TimeSpan.FromSeconds(30))).Should().BeTrue();
+        fixture.Server.Received.Should().Contain(request => request.Path == target);
+        page.Url.Should().Be(fixture.Url(target == "/next" ? "/next" : "/"));
+    }
+
+    private const string WaitingModule = "<script>const module = document.createElement('script'); module.type = 'module'; "
+        + "module.textContent = 'await new Promise(() => {})'; document.body.append(module); setTimeout(exhaust, 50)</script>";
+
+    [Test]
+    public async Task ADocumentOpenedAfterTheMemoryLimitLoads()
+    {
+        await using var fixture = await LoopbackPage.CreateAsync(server => server.MapHtml("/", $"<!doctype html><script>{Exhaust}</script><body>"),
+            configureBrowser: static options => options.MemoryLimit = 32_000_000);
+        await fixture.Page.NavigateAsync(fixture.Url("/"));
+
+        // The event of the style sheet is lost.
+        var failure = await Caught.ExceptionAsync(() => fixture.Page.EvaluateAsync(
+            "const style = document.createElement('style'); style.textContent = 'p {}'; document.body.append(style); exhaust()"));
+        failure.Should().BeOfType<MemoryLimitExceededException>();
+
+        (await fixture.Page.EvaluateAndAwaitAsync<string>("""
+            new Promise(resolve => {
+                document.open();
+                addEventListener('load', () => resolve(document.readyState));
+                document.write('<p>opened');
+                document.close();
+            })
+            """).WaitAsync(TimeSpan.FromSeconds(30))).Should().Be("complete");
+    }
+
     private const string Exhaust = "function exhaust() { const kept = []; while (true) kept.push(new Array(4096).fill(0)); }";
 
-    private static async Task FailsAsync(string page, string frame = "")
+    private static async Task FailsAsync(string page, string frame = "", bool leaves = false)
     {
-        await using var fixture = await LoopbackPage.CreateAsync(server => server
-                .MapHtml("/", page)
-                .MapHtml("/frame", frame)
-                .MapHtml("/next", "<!doctype html><title>next</title><style></style><iframe srcdoc=x></iframe>"),
+        await using var fixture = await LoopbackPage.CreateAsync(server =>
+            {
+                server.MapHtml("/", page)
+                    .MapHtml("/frame", frame)
+                    .MapHtml("/slow", "")
+                    .MapHtml("/next", "<!doctype html><title>next</title><style></style><iframe srcdoc=x></iframe>");
+                server.ResponseDelay = static request => request.Path == "/slow" ? TimeSpan.FromMilliseconds(500) : TimeSpan.Zero;
+            },
             configureBrowser: static options => options.MemoryLimit = 32_000_000);
 
         var failure = await Caught.ExceptionAsync(() => fixture.Page.NavigateAsync(fixture.Url("/")).WaitAsync(TimeSpan.FromSeconds(30)));
         failure.Should().BeOfType<MemoryLimitExceededException>();
 
-        await fixture.Page.NavigateAsync(fixture.Url("/next")).WaitAsync(Jint.Tests.TestBudgets.WedgeCeiling);
+        if (leaves) (await fixture.Page.WaitForAsync("location.pathname === '/next' && document.readyState === 'complete'", TimeSpan.FromSeconds(30))).Should().BeTrue();
+        else await fixture.Page.NavigateAsync(fixture.Url("/next")).WaitAsync(Jint.Tests.TestBudgets.WedgeCeiling);
         (await fixture.Page.EvaluateAsync<string>("document.title + ' ' + document.readyState")).Should().Be("next complete");
     }
 

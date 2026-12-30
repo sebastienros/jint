@@ -1232,6 +1232,9 @@ internal class DomHostHooks
         if (!Runtime.Parsing.ParserDriver.HasScriptCreatedParser(document))
         {
             Runtime.PageRuntime.Find(realm.Engine)!.Parser!.OpenDisplayedDocument(document);
+
+            // Write steps step 4: the parser of the document was aborted, so the text goes nowhere.
+            if (!Runtime.Parsing.ParserDriver.HasScriptCreatedParser(document)) return;
         }
 
         Runtime.Parsing.ParserDriver.WriteScriptCreated(document, text);

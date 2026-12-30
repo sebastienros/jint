@@ -471,7 +471,8 @@ public sealed class NavigationTests
         await firstAnswer.Reached.WaitAsync(TestBudgets.WedgeCeiling);
         await fixture.Page.EvaluateAsync("location.href = 'next.html'");
         firstAnswer.Release();
-        await first;
+        // The page's own navigation takes the place of the one that has not committed.
+        (await Caught.ExceptionAsync(() => first)).Should().BeAssignableTo<OperationCanceledException>();
 
         await secondAnswer.Reached.WaitAsync(TestBudgets.WedgeCeiling);
         var secondPath = fixture.Server.Received.First(request => request.Path.EndsWith("/next.html", StringComparison.Ordinal)).Path;

@@ -17,7 +17,8 @@ internal sealed class JintTryStatement : JintStatement<TryStatement>
     // A plain `catch (e) { ... }` allocates a fresh DeclarativeEnvironment + dictionary node per entry just
     // to hold the single caught binding. When the catch parameter is a lone identifier and its binding cannot
     // escape (no closures/eval/with in the handler body), that env can use fixed-slot storage and be pooled
-    // across catch entries — the same reuse precedent as JintForStatement's pooled loop environment.
+    // across catch entries, unless the clause can suspend and so has to find it again — the same reuse
+    // precedent as JintForStatement's pooled loop environment.
     private readonly bool _canPoolCatchEnv;
     private readonly Key[]? _catchSlotNames;
     private DeclarativeEnvironment? _cachedCatchEnv;
@@ -44,6 +45,7 @@ internal sealed class JintTryStatement : JintStatement<TryStatement>
         }
 
         if (statement.Handler is { Param: Identifier catchIdentifier } handler
+            && !SuspensionPoints.MaySuspend(handler)
             && !JintFunctionDefinition.EnvironmentEscapeAstVisitor.MayEscape(handler.Body))
         {
             _catchSlotNames = new Key[] { catchIdentifier.Name };
@@ -51,7 +53,7 @@ internal sealed class JintTryStatement : JintStatement<TryStatement>
         }
 
         _catchParameterMaySuspend = statement.Handler?.Param is DestructuringPattern catchPattern
-                                    && MaySuspendVisitor.MaySuspend(catchPattern);
+                                    && SuspensionPoints.MaySuspend(catchPattern);
     }
 
     protected override Completion ExecuteInternal(EvaluationContext context)
@@ -267,12 +269,10 @@ internal sealed class JintTryStatement : JintStatement<TryStatement>
             }
 
             DeclarativeEnvironment catchEnv;
-            var pooled = _canPoolCatchEnv && suspendable is null;
+            var pooled = _canPoolCatchEnv;
             if (pooled)
             {
-                // Pooled fixed-slot catch environment, reset and reused across entries. Gated on a
-                // non-suspendable context so it never has to round-trip through the async/generator
-                // suspend/resume save-and-restore machinery (which would keep the env live).
+                // Pooled fixed-slot catch environment, reset and reused across entries.
                 var cachedEnv = Interlocked.Exchange(ref _cachedCatchEnv, null);
                 if (cachedEnv is not null && ReferenceEquals(cachedEnv._engine, engine))
                 {

@@ -452,6 +452,16 @@ internal class SourceTextModuleRecord : CyclicModuleRecord
             // Create the statement list and async instance once, reuse for resumption
             if (_tlaStatementList is null)
             {
+                // Engines that share a prepared module share its tree: the first one marks it, and the lock holds back
+                // the others until it has. A module with top-level await always ends up with a mark of its own.
+                lock (_source)
+                {
+                    if (!SuspensionPoints.MaySuspend(_source))
+                    {
+                        SuspensionPoints.MarkBody(_source, asyncGenerator: false);
+                    }
+                }
+
                 _tlaStatementList = new JintStatementList(statement: null, _source.Body);
                 _tlaAsyncInstance = new AsyncFunctionInstance
                 {

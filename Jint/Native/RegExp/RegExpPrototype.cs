@@ -475,7 +475,9 @@ internal sealed partial class RegExpPrototype : Prototype
             }
         }
 
-        var accumulatedResult = "";
+        // The replacer is script, so it can throw or run a replace of its own: the builder is this call's alone, and
+        // disposing it returns what it rented however the loop ends.
+        using var accumulatedResult = new ValueStringBuilder(stackalloc char[256]);
         var nextSourcePosition = 0;
 
         // Step 14.k: a capture keeps undefined rather than becoming "", which a replacer function observes;
@@ -556,18 +558,15 @@ internal sealed partial class RegExpPrototype : Prototype
 
             if (position >= nextSourcePosition)
             {
-                // Checked before the concatenation, so an over-long result is refused rather than
+                // Checked before appending, so an over-long result is refused rather than
                 // built: every match appends both the preserved slice and its replacement, and a
                 // replacement pattern can be arbitrarily larger than the match it stands in for.
                 JsString.ThrowIfLengthExceeded(
                     _realm,
                     (long) accumulatedResult.Length + (position - nextSourcePosition) + replacement.Length);
 
-#pragma warning disable CA1845
-                accumulatedResult = accumulatedResult +
-                                    s.Substring(nextSourcePosition, position - nextSourcePosition) +
-                                    replacement;
-#pragma warning restore CA1845
+                accumulatedResult.Append(s.AsSpan(nextSourcePosition, position - nextSourcePosition));
+                accumulatedResult.Append(replacement);
 
                 nextSourcePosition = position + matchLength;
             }
@@ -575,14 +574,19 @@ internal sealed partial class RegExpPrototype : Prototype
 
         if (nextSourcePosition >= lengthS)
         {
-            return accumulatedResult;
+            return accumulatedResult.ToString();
         }
 
         JsString.ThrowIfLengthExceeded(_realm, (long) accumulatedResult.Length + (lengthS - nextSourcePosition));
 
-#pragma warning disable CA1845
-        return accumulatedResult + s.Substring(nextSourcePosition);
-#pragma warning restore CA1845
+        if (nextSourcePosition == 0 && accumulatedResult.Length == 0)
+        {
+            // Nothing was replaced or put in front: the result is the subject, which needs no copy.
+            return s;
+        }
+
+        accumulatedResult.Append(s.AsSpan(nextSourcePosition));
+        return accumulatedResult.ToString();
     }
 
     // The (index, length) pairs FusedReplace collects, kept between calls so a replace over a handful of matches

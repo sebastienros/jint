@@ -142,6 +142,11 @@ internal sealed class JintAwaitExpression : JintExpression
         asyncGenerator._lastYieldNode = suspensionPoint;
         asyncGenerator._awaitSuspended = true;
 
+        if (HostContractVerification.Enabled)
+        {
+            SuspensionPoints.Verify(engine, (suspensionPoint as JintExpression)?._expression as Node ?? ((Statements.JintStatement) suspensionPoint)._statement);
+        }
+
         // Capture the current promise capability. The request was already dequeued by
         // AsyncGeneratorResumeNext(), so we must continue THIS request's execution on resume.
         // Resume directly in the reaction job (like async functions), not via an extra
@@ -196,6 +201,11 @@ internal sealed class JintAwaitExpression : JintExpression
         asyncInstance._lastAwaitNode = this;
         asyncInstance._state = AsyncFunctionState.SuspendedAwait;
         asyncInstance._savedContext = engine.ExecutionContext;
+
+        if (HostContractVerification.Enabled)
+        {
+            SuspensionPoints.Verify(engine, _expression);
+        }
 
         // The async instance itself is the reaction's continuation — no JS-callable handler
         // pair, no closure, no per-await function objects.

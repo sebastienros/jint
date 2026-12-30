@@ -68,16 +68,15 @@ internal sealed class JintUpdateExpression : JintExpression
 
     /// <summary>
     /// Discard-mode fast path: increments a slot-stored number binding without materializing
-    /// the old or new value. Anything that needs the full semantics (operator overloading,
-    /// generators/async, TDZ, const, non-number values, dictionary/global/object environments)
-    /// falls back to the materialized path which produces the exact errors and coercions.
+    /// the old or new value. Anything that needs the full semantics (operator overloading, TDZ,
+    /// const, non-number values, dictionary/global/object environments) falls back to the
+    /// materialized path which produces the exact errors and coercions.
     /// </summary>
     private bool TryUpdateUnboxed(EvaluationContext context)
     {
         var engine = context.Engine;
         if (_leftIdentifier is null
-            || context.OperatorOverloadingAllowed
-            || engine.ExecutionContext.Suspendable is not null)
+            || context.OperatorOverloadingAllowed)
         {
             return false;
         }
@@ -103,15 +102,14 @@ internal sealed class JintUpdateExpression : JintExpression
     /// number binding without an environment-chain walk or a second SetMutableBinding lookup, and
     /// materializes the value the surrounding expression consumes — the OLD value for postfix
     /// (<c>i++</c>), the NEW value for prefix (<c>++i</c>). Everything the fast path cannot prove
-    /// safe (operator overloading, generators/async, eval/arguments in strict mode, TDZ, const,
+    /// safe (operator overloading, eval/arguments in strict mode, TDZ, const,
     /// non-number values, global/object/dictionary environments) declines so the full materialized
     /// path produces the exact errors and coercions.
     /// </summary>
     private bool TryUpdateIdentifierNumberSlot(EvaluationContext context, out JsValue? result)
     {
         var engine = context.Engine;
-        if (context.OperatorOverloadingAllowed
-            || engine.ExecutionContext.Suspendable is not null)
+        if (context.OperatorOverloadingAllowed)
         {
             result = null;
             return false;

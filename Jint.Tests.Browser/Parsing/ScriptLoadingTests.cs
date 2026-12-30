@@ -98,20 +98,23 @@ public class ScriptLoadingTests
     public async Task DeferredResourceWaitDoesNotConsumeTheNativeParseCpuTurn(string attribute)
     {
         var hold = new ResponseHold();
+        var clock = new ManualClock();
         await using var loopback = await LoopbackPage.CreateAsync(server => server
             .Map("/delayed.js", _ => LoopbackResponse.Script("window.delayedRan = true;").HeldBy(hold, headers: true))
             .MapHtml("/", "<script " + attribute + " src=/delayed.js></script>"),
             configureBrowser: options =>
             {
-                options.MaxTaskDuration = TimeSpan.FromMilliseconds(200);
+                options.MaxTaskDuration = TimeSpan.FromSeconds(1);
+                options.ConfigureEngine(engine => engine.UseTaskClock(clock));
                 options.SubresourceTimeout = TestBudgets.WedgeCeiling;
             });
         var navigation = loopback.Page.NavigateAsync(loopback.Url("/"));
         try
         {
             await hold.Reached.WaitAsync(TestBudgets.WedgeCeiling);
-            // This delay is the stimulus: resource waiting exceeds the declared CPU budget.
-            await Task.Delay(TimeSpan.FromMilliseconds(600));
+            // This is the stimulus: resource waiting exceeds the declared CPU budget. The page is in that wait by then.
+            await Task.Delay(TimeSpan.FromMilliseconds(100));
+            clock.Advance(TimeSpan.FromSeconds(3));
         }
         finally { hold.Release(); }
         await navigation;

@@ -14,11 +14,15 @@ internal sealed class JintExpressionStatement : JintStatement<ExpressionStatemen
     // every other statement on the exact same call sequence as before
     private readonly bool _expressionCanDiscard;
 
+    // a suspension or a return() surfaces through the value of the statement
+    private readonly bool _maySuspend;
+
     public JintExpressionStatement(ExpressionStatement statement) : base(statement)
     {
         _expression = JintExpression.Build(statement.Expression);
         _identifierExpression = _expression as JintIdentifierExpression;
         _expressionCanDiscard = _expression.HasDiscardFastPath;
+        _maySuspend = SuspensionPoints.MaySuspend(statement);
     }
 
     /// <summary>
@@ -35,11 +39,9 @@ internal sealed class JintExpressionStatement : JintStatement<ExpressionStatemen
 
     protected override Completion ExecuteInternal(EvaluationContext context)
     {
-        // generators/async functions surface suspended values through completions,
-        // so elision only applies in plain synchronous frames
         if (!_expressionCanDiscard
-            || context.CompletionValuesObservable
-            || context.Engine.ExecutionContext.Suspendable is not null)
+            || _maySuspend
+            || context.CompletionValuesObservable)
         {
             var value = _identifierExpression is not null
                 ? _identifierExpression.GetValue(context)
@@ -55,7 +57,7 @@ internal sealed class JintExpressionStatement : JintStatement<ExpressionStatemen
     /// <summary>
     /// Tight-loop entry: evaluates the expression for side effects only, skipping the
     /// per-statement ceremony (PrepareFor, constraint checks, Completion construction).
-    /// Callers guarantee a non-suspendable frame, no constraint/debug checks and dead
+    /// Callers guarantee that the statement cannot suspend, no constraint/debug checks and dead
     /// completion values; expression evaluation still tracks the current node for errors.
     /// </summary>
     internal override void ExecuteDiscarded(EvaluationContext context)

@@ -203,7 +203,7 @@ public sealed class FragmentNavigationTests
     {
         await using var fixture = await LoopbackPage.CreateAsync(
             server => server.MapHtml("/app", "<title>app</title>").MapHtml("/next", "<title>next</title>"),
-            configureBrowser: options => options.MaxTaskDuration = TimeSpan.FromMilliseconds(500));
+            configureBrowser: static options => options.LimitTasksByWork());
         await fixture.Page.NavigateAsync(fixture.Url("/app"));
         await fixture.Page.EvaluateAsync(setup + listener + "; void 0");
 
@@ -227,7 +227,7 @@ public sealed class FragmentNavigationTests
             configureBrowser: options =>
             {
                 if (statements) options.ConfigureEngine(o => o.LimitStatements(3000));
-                else options.MaxTaskDuration = TimeSpan.FromSeconds(1);
+                else options.LimitTasksByWork();
             });
         await fixture.Page.NavigateAsync(fixture.Url("/app"));
         await fixture.Page.EvaluateAsync(setup + "window.n = 0; window.again = () => { location.hash = 'd' + ++n }; addEventListener('popstate', again); void 0");

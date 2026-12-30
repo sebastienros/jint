@@ -1,0 +1,5 @@
+page: language
+kind: fix
+title: "`Math.hypot` neither overflows nor underflows on the way"
+also: "the next 4.x"
+refs: [5279]

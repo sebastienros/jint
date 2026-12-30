@@ -7,22 +7,21 @@ internal sealed class JintConditionalExpression : JintExpression
     private readonly JintExpression _test;
     private readonly JintExpression _consequent;
     private readonly JintExpression _alternate;
+    private readonly bool _maySuspend;
 
     public JintConditionalExpression(ConditionalExpression expression) : base(expression)
     {
         _test = Build(expression.Test);
         _consequent = Build(expression.Consequent);
         _alternate = Build(expression.Alternate);
+        _maySuspend = SuspensionPoints.MaySuspend(expression);
     }
 
     protected override object EvaluateInternal(EvaluationContext context)
     {
-        var suspendable = context.Engine?.ExecutionContext.Suspendable;
-
-        // In a plain synchronous frame nothing can suspend or resume mid-expression, so the test
-        // can take the unboxed boolean path (comparison lanes return raw bools) instead of
-        // materializing a JsValue only to feed TypeConverter.ToBoolean.
-        if (suspendable is null && context.Engine is not null)
+        // While no operand can suspend, the test can take the unboxed boolean path (comparison lanes
+        // return raw bools) instead of materializing a JsValue only to feed TypeConverter.ToBoolean.
+        if (!_maySuspend && context.Engine is not null)
         {
             return _test.GetBooleanValue(context)
                 ? _consequent.GetValue(context)
@@ -30,6 +29,7 @@ internal sealed class JintConditionalExpression : JintExpression
         }
 
         JsValue testValue;
+        var suspendable = context.Engine?.ExecutionContext.Suspendable;
         if (suspendable is { IsResuming: true }
             && suspendable.Data.TryTake(this, out LeftOperandSuspendData? suspendData))
         {

@@ -17,7 +17,7 @@ namespace Jint.Runtime.Interpreter.Expressions;
 /// There are two lanes, and the caller picks one when it is built. <see cref="ProcessPatterns"/> is for a
 /// pattern that cannot suspend the frame it runs in, which is nearly every pattern, and it carries no
 /// suspension bookkeeping at all. <see cref="ProcessResumablePattern"/> is for a pattern with an <c>await</c>
-/// or a <c>yield</c> of the enclosing frame somewhere inside it (<see cref="MaySuspendVisitor"/>), and it
+/// or a <c>yield</c> of the enclosing frame somewhere inside it (<see cref="SuspensionPoints"/>), and it
 /// resumes at the element or property that suspended; see
 /// <c>DestructuringPatternAssignmentExpression.Resumable.cs</c>.
 /// </remarks>
@@ -36,7 +36,7 @@ internal sealed partial class DestructuringPatternAssignmentExpression : JintExp
     {
         _pattern = (DestructuringPattern) expression.Left;
         _right = Build(expression.Right);
-        _resumable = MaySuspendVisitor.MaySuspend(_pattern);
+        _resumable = SuspensionPoints.MaySuspend(_pattern);
     }
 
     /// <summary>

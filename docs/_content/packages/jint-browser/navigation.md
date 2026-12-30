@@ -18,7 +18,7 @@ var response = await page.NavigateAsync(
 - `DomContentLoaded`: parsing completed and `DOMContentLoaded` fired.
 - `Load`: the window `load` event fired. This is the default.
 
-The timeout covers fetching, parsing, and waiting. `NavigationFailedException` means no usable document was produced, such as a refused URL, transport failure, unsupported content type, or timeout. HTTP error statuses are not navigation failures: a `404` or `500` body is still loaded and returned as a `PageResponse`.
+The timeout covers fetching, parsing, and waiting. When it is over, a document that still loads stops, and the page stays usable. A call that has returned by then, with `Commit` or `DomContentLoaded`, gets an entry in `Page.Errors` instead of an exception. `SetContentAsync` and a navigation that a script starts have the default of 30 seconds. On a page that a protocol client can drive, only the calls of your own that wait for `Load` have this limit. `NavigationFailedException` means no usable document was produced, such as a refused URL, transport failure, unsupported content type, or timeout. HTTP error statuses are not navigation failures: a `404` or `500` body is still loaded and returned as a `PageResponse`.
 
 A `204`, a `205` or a download (`Content-Disposition: attachment`) has no document, so the page keeps the one it shows, with its URL and history, and `NavigateAsync` throws `NavigationFailedException`. `SubmitFormAsync` and `ReloadAsync` throw too. When a script, `ClickAsync` or `PressAsync` started that navigation, `WaitForNavigationAsync` returns `false`, `ClickAsync` still returns `true`, and `Page.Errors` names a download but not a `204`.
 
@@ -46,6 +46,25 @@ await navigated;
 ```
 
 `ClickAsync`, `PressAsync`, and `SubmitFormAsync` capture and await navigation they directly cause.
+
+### When a page navigates while it loads
+
+A script, a link or a form can take a page to another document before the first one has loaded. As in a browser, the first one
+stops loading at the next request it waits for:
+
+- Its open requests are cancelled, also those of `fetch()` and `XMLHttpRequest`, and its scripts hear nothing of them. `Page.Requests` shows them as failed. Scripts and timers go on until the next document commits.
+- `document.readyState` becomes `complete`, but neither `DOMContentLoaded` nor `load` fires.
+- `NavigateAsync` returns the response of the first document, without an exception, and the page shows that incomplete document. To get the next one, wait with `WaitForUrlAsync`.
+- `Page.Errors` gets no entry for it.
+
+A `mailto:` or `tel:` URL, a download and a move to a fragment give the page no other document, so the load goes on. If the next document does not come, the first one stays, incomplete.
+
+The last navigation wins. A script that sets `location` twice loads one document and gets one history entry. The same goes for
+a popup that gets a second URL before the first has arrived. `NavigateAsync` and `SubmitFormAsync` throw
+`OperationCanceledException` when a script starts another navigation before the document of the call has committed. `ClickAsync`,
+`PressAsync` and the other inputs return as usual, because the input has happened.
+
+### JavaScript URLs and frames
 
 JavaScript URLs run their percent-decoded source in the active document. Canceling a link's click prevents
 that execution. A non-string result leaves the document and URL unchanged; a string result replaces the

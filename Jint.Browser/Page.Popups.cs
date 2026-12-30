@@ -33,23 +33,41 @@ public sealed partial class Page
     /// https://html.spec.whatwg.org/multipage/browsing-the-web.html#navigate — a cross-document navigate event
     /// fires only when the source document is same origin with the target's active document.
     /// </summary>
+    /// <remarks>
+    /// Taken while the document of this page loads too, because the request ends that load. The task ends when the navigation has
+    /// started.
+    /// </remarks>
     internal Task RequestCrossPageNavigationAsync(CrossPageNavigation navigation)
-        => _loop.PostAsync<Task>(engine =>
+        => _loop.PostReentrantAsync(engine =>
         {
             var runtime = PageRuntime.Find(engine);
             var sameOrigin = runtime is not null && navigation.Origin.IsSameOrigin(Dom.DomDocumentMetadata.CreatorOrigin(runtime.Dom));
-            return Start(new NavigationRequest(
+            var replace = ReplacesEntry(runtime, navigation.History, navigation.Url, sameOrigin);
+            long navigationId = 0;
+            CancellationToken navigationCancellation = default;
+            if (sameOrigin && runtime!.Dom.ExistingNavigation is { } api
+                && PageUrl.Parse(navigation.Url, null) is { Scheme: not "javascript" })
+            {
+                if (api.Handle(navigation.Url, replace ? "replace" : "push")) return true;
+                navigationId = api.OngoingId;
+                navigationCancellation = api.NavigationCancellation;
+            }
+
+            Start(new NavigationRequest(
                 navigation.Url,
                 NavigationOptions.Default,
-                ReplacesEntry(runtime, navigation.History, navigation.Url, sameOrigin) ? HistoryMode.Replace : HistoryMode.Push,
+                replace ? HistoryMode.Replace : HistoryMode.Push,
                 TraversalIndex: -1,
                 navigation.Body,
                 navigation.ContentType,
                 Reload: navigation.Body is not null,
                 navigation.Referrer,
-                NavigationEventDispatched: !sameOrigin,
+                NavigationEventDispatched: true,
                 InitiatorUrl: navigation.SourceUrl,
-                Creator: new DocumentCreationFacts(navigation.Origin, navigation.BaseUrl)),
+                NavigationId: navigationId,
+                Creator: new DocumentCreationFacts(navigation.Origin, navigation.BaseUrl),
+                NavigationCancellation: navigationCancellation),
                 navigation.Body is null ? PageNavigationReason.ScriptInitiated : PageNavigationReason.FormSubmissionPost);
-        }).Unwrap();
+            return true;
+        });
 }

@@ -87,7 +87,7 @@ public sealed class ModuleInsertionTests
     [TestCase("add('module', null, `heard.push('first')`); add('', '/second.js'); document.body.lastChild.onload = () => { for (;;); }", "first,second,third,fourth")]
     public async Task AHandlerThatALimitStopsLetsTheNextScriptRun(string stopped, string heard)
     {
-        await using var fixture = await SlowModuleAsync(static options => options.MaxTaskDuration = TimeSpan.FromSeconds(1));
+        await using var fixture = await SlowModuleAsync(static options => options.LimitTasksByWork());
         // The handler runs in the loop of the page, or in a look of the wait, which then gets the failure of the limit.
         await fixture.Page.EvaluateAsync("setTimeout(() => { " + stopped + "; add('module', null, `heard.push('third')`); }, 50)");
         var third = () => fixture.Page.WaitForAsync("heard.includes('third')", TimeSpan.FromSeconds(20));

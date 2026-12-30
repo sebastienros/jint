@@ -656,7 +656,9 @@ internal static partial class InputDispatcher
     /// <kbd>Enter</kbd> and <kbd>Space</kbd> both press a button and the summary for its parent
     /// <c>&lt;details&gt;</c>; only <kbd>Space</kbd> presses a checkbox or a radio button, as in every engine —
     /// <kbd>Enter</kbd> there is not a toggle. Any other <c>&lt;summary&gt;</c> has no activation behaviour, so
-    /// it is not pressed and its keys keep their ordinary default action.
+    /// it is not pressed and its keys keep their ordinary default action. <kbd>Enter</kbd> follows a link,
+    /// which is an <c>&lt;a&gt;</c> or <c>&lt;area&gt;</c> with an <c>href</c>, and <kbd>Space</kbd> does not. A
+    /// link that is edited is text.
     /// </remarks>
     private static bool ActivatesFromKey(DomRealm dom, Element element, string key)
     {
@@ -668,6 +670,7 @@ internal static partial class InputDispatcher
         var activates = element.LocalName switch
         {
             "button" => true,
+            "a" or "area" => key == "Enter" && element.HasContentAttribute("href") && ContentEditing.HostOf(element) is null,
             "summary" => ActivationBehaviors.IsSummaryForItsParentDetails(element),
             "input" => EventDom.InputType(element) switch
             {

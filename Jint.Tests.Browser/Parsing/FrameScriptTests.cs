@@ -406,7 +406,7 @@ public class FrameScriptTests
         await using var loopback = await LoopbackPage.CreateAsync(server => server
                 .MapHtml("/child", "<!doctype html><script>while (true) {}</script><script>var continued = true;</script>")
                 .MapHtml("/", "<!doctype html><iframe src=/child></iframe><script>var continued = true;</script>"),
-            configureBrowser: options => options.MaxTaskDuration = TimeSpan.FromMilliseconds(100));
+            configureBrowser: static options => options.LimitTasksByWork());
         await loopback.Page.NavigateAsync(loopback.Url("/"));
         (await loopback.Page.EvaluateAsync<bool>("continued && frames[0].continued")).Should().BeTrue();
         loopback.Page.Errors.Should().ContainSingle(e => e.Kind == PageErrorKind.BudgetExceeded);

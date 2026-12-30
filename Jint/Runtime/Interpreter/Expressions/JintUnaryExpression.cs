@@ -33,11 +33,13 @@ internal sealed class JintUnaryExpression : JintExpression
 
     private readonly JintExpression _argument;
     private readonly Operator _operator;
+    private readonly bool _maySuspend;
 
     private JintUnaryExpression(NonUpdateUnaryExpression expression) : base(expression)
     {
         _argument = Build(expression.Argument);
         _operator = expression.Operator;
+        _maySuspend = SuspensionPoints.MaySuspend(expression);
     }
 
     internal static JintExpression Build(NonUpdateUnaryExpression expression)
@@ -170,16 +172,11 @@ internal sealed class JintUnaryExpression : JintExpression
         // `!x` in a boolean context (if/while/ternary/nested !) is exactly !ToBoolean(x), so the
         // argument can take the unboxed boolean path instead of materializing a JsBoolean only to
         // unbox it again. Gated identically to the logical expressions: operator overloading
-        // (op_LogicalNot), generator/async suspension and the engine-less fast-eval context fall
-        // back to the materializing base path. The single operand carries no left-operand state,
-        // so no suspend bookkeeping is needed on this fast path (it never runs while suspendable).
-        if (_operator == Operator.LogicalNot)
+        // (op_LogicalNot), an operand that can suspend and the engine-less fast-eval context fall
+        // back to the materializing base path.
+        if (_operator == Operator.LogicalNot && !_maySuspend && context.Engine is not null && !context.OperatorOverloadingAllowed)
         {
-            var suspendable = context.Engine?.ExecutionContext.Suspendable;
-            if (suspendable is null && context.Engine is not null && !context.OperatorOverloadingAllowed)
-            {
-                return !_argument.GetBooleanValue(context);
-            }
+            return !_argument.GetBooleanValue(context);
         }
 
         return base.GetBooleanValue(context);
@@ -188,8 +185,8 @@ internal sealed class JintUnaryExpression : JintExpression
     internal override JsValue? EvaluateNumberOrValue(EvaluationContext context, out double number)
     {
         if (_operator is Operator.UnaryNegation or Operator.BitwiseNot or Operator.UnaryPlus
-            && !context.OperatorOverloadingAllowed
-            && context.Engine is { ExecutionContext.Suspendable: null })
+            && !_maySuspend
+            && context.CanEvaluateUnboxed)
         {
             context.LastSyntaxElement = _expression;
             var argVal = _argument.EvaluateNumberOrValue(context, out var argNum);
@@ -274,16 +271,12 @@ internal sealed class JintUnaryExpression : JintExpression
                 }
             case Operator.UnaryNegation:
                 {
-                    if (!context.OperatorOverloadingAllowed && engine?.ExecutionContext.Suspendable is null)
+                    if (!_maySuspend && !context.OperatorOverloadingAllowed)
                     {
                         var argVal = _argument.EvaluateNumberOrValue(context, out var argNum);
                         if (argVal is null)
                         {
                             return JsNumber.Create(-argNum);
-                        }
-                        if (context.IsSuspended())
-                        {
-                            return JsValue.Undefined;
                         }
                         return EvaluateMinus(argVal);
                     }
@@ -304,7 +297,7 @@ internal sealed class JintUnaryExpression : JintExpression
                 }
             case Operator.BitwiseNot:
                 {
-                    if (!context.OperatorOverloadingAllowed && engine?.ExecutionContext.Suspendable is null)
+                    if (!_maySuspend && !context.OperatorOverloadingAllowed)
                     {
                         var argVal = _argument.EvaluateNumberOrValue(context, out var argNum);
                         if (argVal is null)
@@ -315,10 +308,6 @@ internal sealed class JintUnaryExpression : JintExpression
                                 intVal = TypeConverter.ToInt32(argNum);
                             }
                             return JsNumber.Create(~intVal);
-                        }
-                        if (context.IsSuspended())
-                        {
-                            return JsValue.Undefined;
                         }
                         var numeric = TypeConverter.ToNumeric(argVal);
                         return numeric.IsNumber()

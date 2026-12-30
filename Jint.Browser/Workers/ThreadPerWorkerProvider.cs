@@ -216,6 +216,7 @@ internal sealed class ThreadPerWorkerProvider : WorkerProvider, IClassicWorkerPr
                 options.WebApi.Fetch.Timeout,
                 options.WebApi.Fetch.UserAgent,
                 credentials,
+                sharedUrl is null && classicUrl is null ? (request.Specifier, request.ReferencingLocation) : null,
                 entryUrl,
                 documentUrl,
                 request.Parent.Options.WebApi.Fetch.ReferrerPolicy);

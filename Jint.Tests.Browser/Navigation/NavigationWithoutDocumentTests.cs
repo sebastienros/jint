@@ -70,7 +70,7 @@ public sealed class NavigationWithoutDocumentTests
     }
 
     [Test]
-    public async Task ACallThatNavigatesEnds([Values("/204", "/download")] string path, [Values("click", "tap", "key", "mouse", "submit", "back")] string how)
+    public async Task ACallThatNavigatesEnds([Values("/204", "/download")] string path, [Values("click", "tap", "key", "key on link", "mouse", "submit", "back")] string how)
     {
         await using var fixture = await CreateAsync(path);
 
@@ -112,6 +112,9 @@ public sealed class NavigationWithoutDocumentTests
             case "key":
                 // Enter in the only field of the form submits it.
                 await page.FocusAsync("input");
+                return await page.PressAsync("Enter");
+            case "key on link":
+                await page.FocusAsync("#link");
                 return await page.PressAsync("Enter");
             default:
                 var box = (await page.BoundingBoxAsync("#link"))!.Value;

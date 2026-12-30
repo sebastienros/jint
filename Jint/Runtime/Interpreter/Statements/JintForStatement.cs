@@ -24,7 +24,7 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
 
     // Tight loop: a body of expression statements, var/let/const declarations and if/else chains
     // over such statements cannot break/continue/label/return, so every body completion is
-    // structurally Normal and, when the frame additionally cannot suspend, debug or observe
+    // structurally Normal and, when the loop additionally cannot suspend, debug or observe
     // completion values, the per-iteration bookkeeping is dead. Bodies with lexical declarations
     // additionally require the flattened pooled environment (their slots live there); without it
     // the generic path creates the per-iteration block environment. The references reuse the
@@ -58,6 +58,7 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
 
     // When the loop env can be reused across iterations AND nothing captures it, it can also be pooled
     // across loop entries: a fixed-slot environment is reset and reused instead of allocated each entry.
+    // A loop that can suspend anywhere keeps its environment for the resume, so it never pools one.
     private readonly bool _canPoolLoopEnv;
     private readonly Key[]? _loopSlotNames;
     private readonly Binding[]? _loopSlotTemplates;
@@ -89,7 +90,9 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
 
                     // ...and pool that environment across loop entries via fixed slots (let bindings,
                     // 1-16 names). Re-entries reset and reuse one DeclarativeEnvironment.
-                    if (_canReuseIterationEnvironment && _boundNames!.Count is > 0 and <= 16)
+                    if (_canReuseIterationEnvironment
+                        && _boundNames!.Count is > 0 and <= 16
+                        && !SuspensionPoints.MaySuspend(statement))
                     {
                         var slotNames = new Key[_boundNames.Count];
                         var slotTemplates = new Binding[_boundNames.Count];
@@ -150,7 +153,12 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
             }
         }
 
-        if (_test is not null && IsTightBodyShape(statement.Body))
+        // The init runs before the loop does, so it may suspend.
+        if (statement.Test is not null
+            && !SuspensionPoints.MaySuspend(statement.Test)
+            && !SuspensionPoints.MaySuspend(statement.Body)
+            && (statement.Update is null || !SuspensionPoints.MaySuspend(statement.Update))
+            && IsTightBodyShape(statement.Body))
         {
             _tightBodyEligible = true;
             if (_body.BlockStatement is { } bodyBlock)
@@ -336,12 +344,10 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
                 loopEnv = resumedIterationEnv;
                 engine.UpdateLexicalEnvironment(loopEnv);
             }
-            else if (_canPoolLoopEnv && suspendable is null)
+            else if (_canPoolLoopEnv)
             {
                 // Pooled fixed-slot environment, reset and reused across loop entries. ResetSlots leaves
                 // every binding uninitialized (TDZ re-established); the for-init then initializes them.
-                // Gated on a non-suspendable context so a pooled env never has to round-trip through the
-                // async/generator suspend/resume save-and-restore machinery.
                 var cachedEnv = Interlocked.Exchange(ref _cachedLoopEnv, null);
                 if (cachedEnv is not null && ReferenceEquals(cachedEnv._engine, engine))
                 {
@@ -411,7 +417,7 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
             }
 
             // body flattening engages only when the pooled combined-slot environment is live
-            var flattenActive = _bodyFlattened && loopEnv is not null && _canPoolLoopEnv && suspendable is null;
+            var flattenActive = _bodyFlattened && loopEnv is not null;
             return ForBodyEvaluation(context, suspendData?.AccumulatedValue ?? JsValue.Undefined, skipTestOnce: resumingInBody, resumeUpdateOnce: resumingInUpdate, restoredIterationEnv, flattenActive);
         }
         finally
@@ -786,7 +792,7 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
     {
         var v = initialValue;
 
-        // Tight loop: with an expression-statements-only body, a non-suspendable frame, no
+        // Tight loop: with an expression-statements-only body that cannot suspend, no
         // per-statement (exact) constraint/debug checks, dead completion values and no fresh
         // per-iteration environment, nothing per iteration remains observable but test, body
         // expressions and update. Amortized constraints (timeout, cancellation) do not disarm
@@ -801,8 +807,7 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
             && !context.ShouldRunPerStatementChecks
             && !context.DebugMode
             && (!_shouldCreatePerIterationEnvironment || _canReuseIterationEnvironment)
-            && (!_tightBodyHasLexicalDeclarations || flattenActive)
-            && context.Engine.ExecutionContext.Suspendable is null)
+            && (!_tightBodyHasLexicalDeclarations || flattenActive))
         {
             return TightForBody(context, flattenActive);
         }

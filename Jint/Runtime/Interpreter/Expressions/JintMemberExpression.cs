@@ -160,8 +160,10 @@ internal sealed class JintMemberExpression : JintExpression
         }
 
         // Computed reads like a[i] / a[i][j] / a[0] (but not super[i] or optional a?.[i]) can take a
-        // dense-array fast path in GetValue that resolves base+index without a Reference rent.
+        // dense-array fast path in GetValue that resolves base+index without a Reference rent, and
+        // without the bookkeeping that an operand which can suspend needs.
         _computedReadEligible = _memberExpression.Computed
+            && !SuspensionPoints.MaySuspend(expression)
             && !_memberExpression.Optional
             && !_objectExpressionCanShortCircuit
             && _objectExpression is not JintSuperExpression;
@@ -552,18 +554,16 @@ internal sealed class JintMemberExpression : JintExpression
             return baseValue.GetV(engine.Realm, determinedProperty);
         }
 
-        // Fast path for computed dense-array element reads (a[i], a[i][j], a[0]) in non-suspendable
-        // contexts: resolve the base (recursively via GetValue, so chained reads stay rent-free) and
-        // the index once, then read the dense slot directly. A miss rents a Reference from the
-        // already-resolved operands — no re-evaluation — and completes through the normal path. The
-        // Suspendable==null gate means neither operand can suspend, so no suspend bookkeeping is needed.
+        // Fast path for computed dense-array element reads (a[i], a[i][j], a[0]): resolve the base
+        // (recursively via GetValue, so chained reads stay rent-free) and the index once, then read the
+        // dense slot directly. A miss rents a Reference from the already-resolved operands — no
+        // re-evaluation — and completes through the normal path.
         // The dense-array hit below only fires for an object (JsArray) base; every other outcome —
         // including a null/undefined base — completes through the rented Reference, which still reaches
         // CheckCoercible and TryPropertyReference. So only a resolver watching non-nullish bases has to
         // disarm this lane.
         if (_computedReadEligible
-            && !engine._resolverWatchesValueBase
-            && engine.ExecutionContext.Suspendable is null)
+            && !engine._resolverWatchesValueBase)
         {
             var baseValue = _objectExpression.GetValue(context);
 
@@ -859,25 +859,44 @@ internal sealed class JintMemberExpression : JintExpression
                 return ObjectInstance.UnwrapJsValue(_cachedReadDescriptor, baseObject);
             }
 
-            var ownDescriptor = baseObject.GetOwnProperty(property);
-            if (!ReferenceEquals(ownDescriptor, PropertyDescriptor.Undefined))
+            TryCacheOwnDescriptor(baseObject, property, out var ownDescriptor);
+            if (ownDescriptor is not null)
             {
-                _cachedReadObject = baseObject;
-                _cachedReadVersion = baseObject._propertiesVersion;
-                _cachedReadDescriptor = ownDescriptor;
-
                 return ObjectInstance.UnwrapJsValue(ownDescriptor, baseObject);
             }
 
             // GetOwnProperty already proved the own-property miss for this receiver.
-            _cachedReadObject = null;
-            _cachedReadDescriptor = null;
             return ReadAfterOwnMiss(baseObject, property, ownMissConfirmed: true);
         }
 
         _cachedReadObject = null;
         _cachedReadDescriptor = null;
         return ReadFromNonPlainReceiver(baseObject, property);
+    }
+
+    /// <summary>
+    /// Looks the own property up and makes it the entry of the version-based own-property cache. Returns
+    /// <see langword="false"/> when there is no entry to make: the property is absent
+    /// (<paramref name="descriptor"/> is <see langword="null"/>), or it is an element of <c>Array.prototype</c>, whose
+    /// descriptor can be replaced without a new version (<see cref="ObjectInstance.VersionWitnessesOwnProperty"/>)
+    /// and serves this one read only.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool TryCacheOwnDescriptor(ObjectInstance baseObject, JsString property, out PropertyDescriptor? descriptor)
+    {
+        var ownDescriptor = baseObject.GetOwnProperty(property);
+        descriptor = ReferenceEquals(ownDescriptor, PropertyDescriptor.Undefined) ? null : ownDescriptor;
+        if (descriptor is null || !ObjectInstance.VersionWitnessesOwnProperty(baseObject, property))
+        {
+            _cachedReadObject = null;
+            _cachedReadDescriptor = null;
+            return false;
+        }
+
+        _cachedReadObject = baseObject;
+        _cachedReadVersion = baseObject._propertiesVersion;
+        _cachedReadDescriptor = descriptor;
+        return true;
     }
 
     /// <summary>
@@ -1399,10 +1418,9 @@ internal sealed class JintMemberExpression : JintExpression
     {
         var engine = context.Engine;
 
-        // Same eligibility as GetValue's primary fast path, minus its custom-resolver gate, plus the
-        // computed-read path's Suspendable==null gate: a static string-named, non-optional,
-        // non-short-circuiting, non-super property write in a context where neither operand can suspend
-        // (so no generator/async bookkeeping is needed).
+        // Same eligibility as GetValue's primary fast path, minus its custom-resolver gate: a static
+        // string-named, non-optional, non-short-circuiting, non-super property write. The caller comes
+        // here only when neither operand can suspend, so no generator/async bookkeeping is needed.
         //
         // Unlike the read path, this one needs no custom-resolver gate: IReferenceResolver has no write-side
         // member, and none of its four methods is consulted while completing a property store —
@@ -1414,8 +1432,7 @@ internal sealed class JintMemberExpression : JintExpression
             || _determinedProperty is not JsString determinedProperty
             || _memberExpression.Optional
             || _objectExpressionCanShortCircuit
-            || _objectExpression is JintSuperExpression
-            || engine.ExecutionContext.Suspendable is not null)
+            || _objectExpression is JintSuperExpression)
         {
             result = JsValue.Undefined;
             return false;
@@ -1479,23 +1496,11 @@ internal sealed class JintMemberExpression : JintExpression
                 {
                     descriptor = _cachedReadDescriptor;
                 }
-                else
+                else if (!TryCacheOwnDescriptor(baseObject, determinedProperty, out descriptor))
                 {
-                    var ownDescriptor = baseObject.GetOwnProperty(determinedProperty);
-                    if (ReferenceEquals(ownDescriptor, PropertyDescriptor.Undefined))
-                    {
-                        // Absent own property: inherited-setter / CreateDataProperty semantics — handled by fallback.
-                        _cachedReadObject = null;
-                        _cachedReadDescriptor = null;
-                        descriptor = null;
-                    }
-                    else
-                    {
-                        _cachedReadObject = baseObject;
-                        _cachedReadVersion = baseObject._propertiesVersion;
-                        _cachedReadDescriptor = ownDescriptor;
-                        descriptor = ownDescriptor;
-                    }
+                    // An absent own property (inherited-setter / CreateDataProperty semantics) and an array element,
+                    // which is not stored in its descriptor, are handled by the fallback.
+                    descriptor = null;
                 }
 
                 // Re-read the flags live every store: Object.defineProperty flips Writable in place on the same
@@ -1578,7 +1583,7 @@ internal sealed class JintMemberExpression : JintExpression
 
     /// <summary>
     /// Compound-assignment fast lane for member targets (<c>obj.prop op= rhs</c> and <c>arr[idx] op= rhs</c>)
-    /// in non-suspendable frames without operator overloading: reuses this node's shape/descriptor/dense-array
+    /// whose operands cannot suspend, without operator overloading: reuses this node's shape/descriptor/dense-array
     /// caches to read, compute, and store without renting a <see cref="Reference"/> or entering
     /// <see cref="Engine.GetValue(Reference, bool)"/> / <see cref="Engine.PutValue(Reference, JsValue)"/>.
     /// Returns <c>false</c> only before evaluating anything; once base/key have been evaluated it always
@@ -1669,22 +1674,9 @@ internal sealed class JintMemberExpression : JintExpression
                 {
                     descriptor = _cachedReadDescriptor;
                 }
-                else
+                else if (!TryCacheOwnDescriptor(baseObject, determinedProperty, out descriptor))
                 {
-                    var ownDescriptor = baseObject.GetOwnProperty(determinedProperty);
-                    if (ReferenceEquals(ownDescriptor, PropertyDescriptor.Undefined))
-                    {
-                        _cachedReadObject = null;
-                        _cachedReadDescriptor = null;
-                        descriptor = null;
-                    }
-                    else
-                    {
-                        _cachedReadObject = baseObject;
-                        _cachedReadVersion = baseObject._propertiesVersion;
-                        _cachedReadDescriptor = ownDescriptor;
-                        descriptor = ownDescriptor;
-                    }
+                    descriptor = null;
                 }
 
                 const PropertyFlag WritablePlainDataMask =

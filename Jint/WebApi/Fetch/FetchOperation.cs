@@ -93,6 +93,9 @@ internal sealed class FetchOperation
 
     private int _settled;
 
+    /// <summary>Set by <see cref="Discard"/>, on the engine thread: a settle that is already queued does nothing.</summary>
+    private bool _discarded;
+
     /// <summary>
     /// The response body the transport handed back, between the pool thread that produced it and the engine
     /// thread that turns it into a stream. Taken by whichever of <see cref="ResolveWithResponse"/> and
@@ -568,6 +571,11 @@ internal sealed class FetchOperation
     /// </summary>
     private void RunSettle(Action? settle)
     {
+        if (_discarded)
+        {
+            return;
+        }
+
         var entered = EnterFetchRealm();
         try
         {
@@ -726,11 +734,30 @@ internal sealed class FetchOperation
     /// </summary>
     internal void Abandon(bool retiring)
     {
+        CancelUnsettled(retiring
+            ? "The engine was retired while the request was in flight."
+            : "The engine's globals were restored while the request was in flight.");
+
+        // Runs on the engine thread, from the restore, so the engine half of a streaming request body can be
+        // stopped here directly rather than through a job the fence would discard.
+        _requestBody?.Abandon();
+    }
+
+    /// <summary>
+    /// Cancels the request and leaves its promise pending for good, see <see cref="WebApiEngineState.DiscardRequests"/>.
+    /// </summary>
+    internal void Discard()
+    {
+        _discarded = true;
+        CancelUnsettled("The request was cancelled with its document.");
+        _requestBody?.StopProducing();
+    }
+
+    private void CancelUnsettled(string reason)
+    {
         Interlocked.Exchange(ref _settled, 1);
 
-        _observation?.Failed(retiring
-            ? "The engine was retired while the request was in flight."
-            : "The engine's globals were restored while the request was in flight.", null);
+        _observation?.Failed(reason, null);
 
         try
         {
@@ -743,13 +770,9 @@ internal sealed class FetchOperation
 
         _cancellation.Dispose();
 
-        // A response whose headers arrived but whose settle job the fence will discard: nothing will ever
+        // A response whose headers arrived but whose settle job is discarded: nothing will ever
         // read the body, so the connection is let go here rather than waiting for a finalizer.
         Interlocked.Exchange(ref _pendingBody, null)?.Dispose();
-
-        // Runs on the engine thread, from the restore, so the engine half of a streaming request body can be
-        // stopped here directly rather than through a job the fence would discard.
-        _requestBody?.Abandon();
     }
 
     private bool EnterFetchRealm()

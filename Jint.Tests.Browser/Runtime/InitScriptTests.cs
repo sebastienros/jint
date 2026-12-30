@@ -124,7 +124,7 @@ public sealed class InitScriptTests
     {
         await using var fixture = await LoopbackPage.CreateAsync(
             server => server.MapHtml("/", "<html><body><script>window.documentRan = true;</script></body></html>"),
-            configureBrowser: options => options.MaxTaskDuration = TimeSpan.FromMilliseconds(200));
+            configureBrowser: static options => options.LimitTasksByWork());
 
         await fixture.Page.AddInitScriptAsync("for (;;) {}");
         await fixture.Page.AddInitScriptAsync("window.secondRan = true");

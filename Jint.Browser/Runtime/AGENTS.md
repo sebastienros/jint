@@ -83,6 +83,10 @@ parser driver in [Parsing](Parsing/AGENTS.md), the box model in [box-model.md](.
   (`NavigateByInputAsync`) nobody hears the exception, so a download is a page error there, and a 204 is not.
 - One navigation runs at a time. If one that a script started fails, it becomes a page error, or rejects the promise when
   the Navigation API started it.
+- **The last navigation wins.** `Page.Start` gives up those that have not committed (`_ongoingNavigation`), that of the host and
+  of another page too, and stops a document that still loads. Two navigations of the host wait for each other. An input call
+  whose navigation was given up does not fail.
+- Whatever a host waits for must also end when a load stops: that load reports `NavigationPhase.Stopped` and nothing after it.
 - **A move to a fragment is done at once when the request came from the engine the page shows**: `popstate` fires before the
   call returns, `hashchange` is a task, and `WaitForNavigationAsync` ends after it. Do not ask `_load` or the navigation gate
   instead: both look busy while a document's own scripts run.

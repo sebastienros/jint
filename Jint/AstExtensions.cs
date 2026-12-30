@@ -783,7 +783,8 @@ internal static class AstExtensions
         protected override object VisitClassBody(ClassBody classBody)
         {
             var oldList = _privateNames;
-            _privateNames = new HashSet<PrivateIdentifier>(PrivateIdentifierNameComparer._instance);
+            // the names of the body come on top of those of the classes around it
+            _privateNames = new HashSet<PrivateIdentifier>(oldList ?? [], PrivateIdentifierNameComparer._instance);
             classBody.PrivateBoundIdentifiers(_privateNames);
             base.VisitClassBody(classBody);
             _privateNames = oldList;

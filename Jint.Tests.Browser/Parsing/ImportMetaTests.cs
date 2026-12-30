@@ -26,6 +26,11 @@ public sealed class ImportMetaTests
 
     [TestCase("<script type=module>" + Meta + "</script>", "/")]
     [TestCase("<base href=/sub/><script type=module>" + Meta + "</script>", "/sub/")]
+    [TestCase("<script type=module>" + Meta + "</script><base href=/sub/>", "/")]
+    [TestCase("<script type=module>import { url } from './js/url.js'; window.url = url;</script><base href=/sub/>", "/js/url.js")]
+    [TestCase("<script type=module src=js/meta.js></script><base href=/sub/>", "/js/meta.js")]
+    [TestCase("<script>for (const set of [{ src: '/js/url.js' }, { text: '" + Meta + "' }]) document.head.append(Object.assign(document.createElement('script'), "
+        + "{ type: 'module', async: false }, set)); document.head.append(Object.assign(document.createElement('base'), { href: '/sub/' }));</script>", "/")]
     [TestCase("<script type=module src=/js/meta.js?a=1#b></script>", "/js/meta.js?a=1#b")]
     [TestCase("<script type=module src=/moved.js></script>", "/js/entry.js")]
     [TestCase("<script type=module src=/moved.js#b></script>", "/js/entry.js#b")]
@@ -69,6 +74,31 @@ public sealed class ImportMetaTests
         (await fixture.Page.WaitForAsync("window.said", TimeSpan.FromSeconds(30))).Should().BeTrue();
         (await fixture.Page.EvaluateAsync<string>("said")).Should().Be(string.Join(',',
             fixture.Url("/js/worker.js"), fixture.Url("/js/x.js"), fixture.Url("/js/url.js"), fixture.Url("/js/next.js")));
+    }
+
+    /// <summary>
+    /// https://html.spec.whatwg.org/multipage/webappapis.html#resolve-a-module-specifier: without an import map a bare name is a
+    /// <c>TypeError</c>, also when a file of that name lies beside the module. An absolute URL of any scheme resolves. The engine
+    /// rejects every <c>import()</c> that could not load with a plain <c>Error</c>.
+    /// </summary>
+    [TestCase("import.meta.resolve('bare.js')", "TypeError")]
+    [TestCase("await import('bare.js')", "Error")]
+    [TestCase("await import('data:text/javascript,1')", "Error")]
+    [TestCase("import.meta.resolve('data:text/javascript,1')", "data:text/javascript,1")]
+    [TestCase("import.meta.resolve('other:a')", "other:a")]
+    public async Task AModuleWorkerResolvesOnlyUrls(string call, string expected)
+    {
+        // The URL of the worker itself is no specifier, so it needs no "./".
+        await using var fixture = await LoadedAsync("<title>worker</title>");
+        fixture.Server
+            .Map("/bare.js", _ => LoopbackResponse.Script(""))
+            .Map("/asks.js", _ => LoopbackResponse.Script("let said; try { said = String(" + call + "); } catch (e) { said = e.name; } postMessage(said);"));
+
+        await fixture.Page.EvaluateAsync("new Worker('asks.js', { type: 'module' }).onmessage = e => { window.said = e.data; }; void 0");
+
+        (await fixture.Page.WaitForAsync("window.said", TimeSpan.FromSeconds(30))).Should().BeTrue();
+        (await fixture.Page.EvaluateAsync<string>("said")).Should().Be(expected);
+        fixture.Server.Received.Should().NotContain(r => r.Path == "/bare.js");
     }
 
     [TestCase("meta.resolve('./a.js')", "/js/a.js")]

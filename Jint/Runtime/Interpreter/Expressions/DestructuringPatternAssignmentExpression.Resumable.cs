@@ -47,7 +47,7 @@ namespace Jint.Runtime.Interpreter.Expressions;
 /// </para>
 /// <para>
 /// None of this is on the path of a pattern that cannot suspend, which is decided when the construct around it is
-/// built, with <see cref="MaySuspendVisitor"/>.
+/// built, with <see cref="SuspensionPoints"/>.
 /// </para>
 /// </remarks>
 internal sealed partial class DestructuringPatternAssignmentExpression

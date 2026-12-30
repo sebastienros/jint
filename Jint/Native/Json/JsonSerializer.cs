@@ -183,10 +183,7 @@ public sealed class JsonSerializer
         Enter();
         try
         {
-            if (!TryCreateHolder(value, replacer, space, JsString.MaxLength, utf8: false, out var wrapper))
-            {
-                return JsValue.Undefined;
-            }
+            var wrapper = CreateHolder(value, replacer, space, JsString.MaxLength, utf8: false);
 
             var json = new ValueStringBuilder();
             try
@@ -271,10 +268,7 @@ public sealed class JsonSerializer
         Enter();
         try
         {
-            if (!TryCreateHolder(value, replacer, space, ClrLimits.MaxArrayLength, utf8: true, out var wrapper))
-            {
-                return false;
-            }
+            var wrapper = CreateHolder(value, replacer, space, ClrLimits.MaxArrayLength, utf8: true);
 
             var json = new ValueStringBuilder();
             try
@@ -316,16 +310,14 @@ public sealed class JsonSerializer
 
     /// <summary>
     /// The shared prologue of https://tc39.es/ecma262/#sec-json.stringify: configures the replacer and the
-    /// gap, and builds the wrapper object the value is serialized out of. Returns <see langword="false"/>
-    /// for the inputs that produce no output at all.
+    /// gap, and builds the wrapper object the value is serialized out of.
     /// </summary>
-    private bool TryCreateHolder(
+    private ObjectInstance CreateHolder(
         JsValue value,
         JsValue replacer,
         JsValue space,
         long maxDocumentLength,
-        bool utf8,
-        out ObjectInstance wrapper)
+        bool utf8)
     {
         _stack = new ObjectTraverseStack(_engine, _realm);
         var resultLength = _limits.MaxOutputCharacters;
@@ -356,20 +348,12 @@ public sealed class JsonSerializer
         _hasReplacerFunction = false;
         _replacerInvoker = default;
 
-        // for JSON.stringify(), any function passed as the first argument will return undefined
-        // if the replacer is not defined. The function is not called either.
-        if (value.HasCall && ReferenceEquals(replacer, JsValue.Undefined))
-        {
-            wrapper = null!;
-            return false;
-        }
-
         SetupReplacer(replacer);
         _gap = BuildSpacingGap(space);
 
-        wrapper = Realm.Intrinsics.Object.Construct(Arguments.Empty);
+        var wrapper = Realm.Intrinsics.Object.Construct(Arguments.Empty);
         wrapper.DefineOwnProperty(JsString.Empty, new PropertyDescriptor(value, PropertyFlag.ConfigurableEnumerableWritable));
-        return true;
+        return wrapper;
     }
 
     /// <summary>

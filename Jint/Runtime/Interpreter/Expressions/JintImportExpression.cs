@@ -33,7 +33,7 @@ internal sealed class JintImportExpression : JintExpression
     /// </summary>
     internal static JintExpression Build(ImportExpression expression)
     {
-        return MaySuspendVisitor.MaySuspend(expression)
+        return SuspensionPoints.MaySuspend(expression)
             ? new JintSuspendableImportExpression(expression)
             : new JintImportExpression(expression);
     }

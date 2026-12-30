@@ -141,7 +141,7 @@ internal sealed class PageModuleScriptLoader : AsyncModuleLoader, IAsyncModuleLo
     }
 
     /// <summary>
-    /// The base URL the document has now. An inline module takes it when it is registered, and an <c>import()</c> takes it when
+    /// The base URL the document has now. A module script takes it when it is prepared, and an <c>import()</c> takes it when
     /// no script with a URL asks, as from an event handler or from code of the host.
     /// </summary>
     internal string BaseUrl => BaseUrlSource();
@@ -152,6 +152,11 @@ internal sealed class PageModuleScriptLoader : AsyncModuleLoader, IAsyncModuleLo
     internal ImportMap? Map { get; set; }
 
     internal Element? ImportMapElement { get; set; }
+
+    /// <summary>
+    /// The <c>src</c> of the module script that starts now. An import map is for what scripts import, not for the script element.
+    /// </summary>
+    internal string? StartingUrl { get; set; }
 
     internal int PendingScripts { get; set; }
 
@@ -164,10 +169,9 @@ internal sealed class PageModuleScriptLoader : AsyncModuleLoader, IAsyncModuleLo
     internal PageModuleScriptLoader ForDocument(Func<string> baseUrl)
         => new(_network, _requests, _emulation, baseUrl, _maxBytes);
 
-    /// <summary>Registers an inline module's source and answers the specifier that names it.</summary>
-    internal string AddInline(string source)
+    /// <summary>Registers an inline module's source with its base URL and answers the specifier that names it.</summary>
+    internal string AddInline(string source, string baseUrl)
     {
-        var baseUrl = BaseUrl;
         var key = baseUrl;
         var url = UrlParser.Parse(key);
 
@@ -214,13 +218,29 @@ internal sealed class PageModuleScriptLoader : AsyncModuleLoader, IAsyncModuleLo
 
         // The base URL also chooses the scope of the import map.
         var referrer = ReferrerOf(referencingModuleLocation);
-        var mapped = Map?.Resolve(specifier, referrer);
-        var absolute = mapped ?? (IsUrlLike(specifier) ? PageUrl.Resolve(specifier, referrer) : null);
+        var url = PageUrl.ParseSpecifier(specifier, referrer);
+        string? absolute = null;
+
+        if (string.Equals(specifier, StartingUrl, StringComparison.Ordinal))
+        {
+            StartingUrl = null;
+        }
+        else if (Map is { } map)
+        {
+            absolute = map.Resolve(specifier, url, referrer, out var blocked);
+            if (blocked is not null)
+            {
+                Throw.ModuleResolutionException(blocked, specifier, referencingModuleLocation);
+                return default!;
+            }
+        }
+
+        absolute ??= url?.Serialize();
 
         if (absolute is null)
         {
             Throw.ModuleResolutionException(
-                IsUrlLike(specifier)
+                PageUrl.IsUrlSpecifier(specifier)
                     ? "The specifier could not be resolved against the document's base URL"
                     : "A bare specifier can only be resolved through an import map, and this document's map has no entry for it",
                 specifier,
@@ -258,25 +278,20 @@ internal sealed class PageModuleScriptLoader : AsyncModuleLoader, IAsyncModuleLo
         // from it would let a page name another origin as its own and skip the CORS check below.
         var origin = engine._webApi?.FetchNetwork.Origin;
 
-        var fetched = await SubresourceFetch.LoadAsync(
-            _network,
-            client,
-            new SubresourceRequest(
-                url,
-                referrer,
-                origin,
-                _maxBytes,
-                MaxRedirects,
-                RequestInitiator.Subresource,
-                _emulation.EffectiveUserAgent,
-                PageRequestKind.Script,
-                Jint.WebApi.Performance.ResourceTiming.Start(engine, engine.Realm,
-                    url.Serialize(excludeFragment: true), "script", referrer?.SerializeOrigin(), JsRequest.CredentialsSameOrigin),
-                // A module script is fetched in "cors" mode, so a cross-origin one - a JSON or text import
-                // that would hand script the bytes above all - needs the other origin's consent.
-                EnforceCors: true),
-            _requests,
-            cancellationToken).ConfigureAwait(false);
+        // https://html.spec.whatwg.org/multipage/document-lifecycle.html#abort-a-document drops the tasks of the requests that it
+        // cancels, so an import neither fails nor completes then.
+        var load = PageRuntime.Find(engine)?.LoadToken ?? CancellationToken.None;
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, load);
+        FetchedSubresource fetched;
+        try
+        {
+            fetched = await FetchAsync(engine, client, url, referrer, origin, request.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (load.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken).ConfigureAwait(false);
+            throw;
+        }
 
         // https://html.spec.whatwg.org/multipage/webappapis.html#fetch-a-single-module-script step 13: a
         // module whose MIME type is not a JavaScript one is a failure, unlike a classic script, which is
@@ -298,14 +313,30 @@ internal sealed class PageModuleScriptLoader : AsyncModuleLoader, IAsyncModuleLo
         return fetched.Text();
     }
 
+    private Task<FetchedSubresource> FetchAsync(Engine engine, HttpClient client, UrlRecord url, UrlRecord? referrer, UrlRecord? origin,
+        CancellationToken cancellationToken)
+        => SubresourceFetch.LoadAsync(
+            _network,
+            client,
+            new SubresourceRequest(
+                url,
+                referrer,
+                origin,
+                _maxBytes,
+                MaxRedirects,
+                RequestInitiator.Subresource,
+                _emulation.EffectiveUserAgent,
+                PageRequestKind.Script,
+                Jint.WebApi.Performance.ResourceTiming.Start(engine, engine.Realm,
+                    url.Serialize(excludeFragment: true), "script", referrer?.SerializeOrigin(), JsRequest.CredentialsSameOrigin),
+                // A module script is fetched in "cors" mode, so a cross-origin one - a JSON or text import
+                // that would hand script the bytes above all - needs the other origin's consent.
+                EnforceCors: true),
+            _requests,
+            cancellationToken);
+
     /// <summary>How many hops a module's redirect chain may follow.</summary>
     private const int MaxRedirects = 20;
-
-    private static bool IsUrlLike(string specifier)
-        => specifier.StartsWith('/')
-        || specifier.StartsWith("./", StringComparison.Ordinal)
-        || specifier.StartsWith("../", StringComparison.Ordinal)
-        || UrlParser.Parse(specifier) is not null;
 
     private static bool IsJavaScript(string? contentType)
     {

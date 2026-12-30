@@ -247,12 +247,24 @@ internal sealed class PageSession : IAsyncDisposable
     internal int Ordinal(string method, int index = 0)
     {
         var seen = 0;
+        return OrdinalOf(message => message.TryGetProperty("method", out var name) && name.GetString() == method && seen++ == index);
+    }
+
+    /// <summary>Where <paramref name="reply"/> sits among everything the connection has sent.</summary>
+    internal int OrdinalOfReply(JsonElement reply)
+    {
+        var identifier = reply.GetProperty("id").GetInt64();
+        return OrdinalOf(message => message.TryGetProperty("id", out var id) && id.GetInt64() == identifier);
+    }
+
+    private int OrdinalOf(Func<JsonElement, bool> matches)
+    {
         var sent = _connection.Sent;
 
         for (var i = 0; i < sent.Count; i++)
         {
             using var document = JsonDocument.Parse(sent[i]);
-            if (document.RootElement.TryGetProperty("method", out var name) && name.GetString() == method && seen++ == index)
+            if (matches(document.RootElement))
             {
                 return i;
             }

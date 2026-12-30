@@ -252,9 +252,9 @@ internal sealed class JsNavigation : JsEventTarget
                 Transition = operation.Transition;
                 ev.InterceptionState = "committed";
             }
-            // An uncanceled cross-document or intercepted navigation becomes the navigable's ongoing navigation,
-            // aborting an uncommitted host load (set the ongoing navigation); a plain fragment navigation does not.
-            if (type != "traverse" && (!sameDocument || ev.InterceptionState != "none")) Runtime!.Page.AbortBrowserUiNavigation();
+            // An intercepted navigation becomes the navigable's ongoing navigation and ends one that has not committed. For one
+            // that goes on to fetch, the page does that when it starts. A plain fragment navigation does not.
+            if (type != "traverse" && ev.InterceptionState != "none") Runtime!.Page.AbortUncommittedNavigations();
             if (!sameDocument && ev.InterceptionState == "none") return false;
 
             var before = VisibleEntries();
