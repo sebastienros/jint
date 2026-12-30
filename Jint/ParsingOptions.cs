@@ -51,7 +51,6 @@ public sealed record ScriptParsingOptions : IParsingOptions, IParsingLimitOption
     private static readonly ParserOptions _defaultParserOptions = Engine.BaseParserOptions with
     {
         AllowReturnOutsideFunction = true,
-        AllowTopLevelUsing = true,
         OnRegExp = Engine.DeferredRegExpHandler,
         // OnNode (source-text retention) is applied conditionally in ApplyTo based on RetainFunctionSourceText.
     };
