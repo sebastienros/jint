@@ -208,6 +208,17 @@ internal abstract class JintStatement
             ?? (suspendable.LastSuspensionNode as JintStatement)?._statement;
     }
 
+    /// <summary>
+    /// How a statement ends when one of its operands has suspended the frame. The statement asks
+    /// <see cref="EvaluationContext.IsSuspended"/> as soon as it has the operand, before it uses the value or runs
+    /// anything else: the value is a placeholder, and the resume evaluates the statement again.
+    /// </summary>
+    internal static Completion SuspendedInOperand(EvaluationContext context, Node source)
+    {
+        var suspendedValue = context.Engine.ExecutionContext.Suspendable?.SuspendedValue ?? JsValue.Undefined;
+        return new Completion(CompletionType.Return, suspendedValue, source);
+    }
+
     internal static bool IsNodeInsideRange(Node node, in Range range)
     {
         return range.Start <= node.Range.Start && node.Range.End <= range.End;

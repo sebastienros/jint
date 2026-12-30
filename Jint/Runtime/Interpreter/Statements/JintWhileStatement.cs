@@ -80,17 +80,16 @@ internal sealed class JintWhileStatement : JintIterationStatement<WhileStatement
                     context.Engine.Debugger.OnStep(_test._expression);
                 }
 
-                if (!_test.GetBooleanValue(context))
-                {
-                    // GetBooleanValue returns false for both actual false condition
-                    // and suspended evaluation (async/generator); check which case
-                    if (context.IsSuspended())
-                    {
-                        var suspendable = context.Engine.ExecutionContext.Suspendable;
-                        var suspendedValue = suspendable?.SuspendedValue ?? JsValue.Undefined;
-                        return new Completion(CompletionType.Return, suspendedValue, _statement);
-                    }
+                var testHeld = _test.GetBooleanValue(context);
 
+                // Asked before the result is used: a yield that suspends can leave a true value behind.
+                if (context.IsSuspended())
+                {
+                    return SuspendedInOperand(context, _statement);
+                }
+
+                if (!testHeld)
+                {
                     return new Completion(CompletionType.Normal, v, _statement);
                 }
             }

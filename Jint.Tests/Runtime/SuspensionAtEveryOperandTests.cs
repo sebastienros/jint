@@ -24,9 +24,8 @@ namespace Jint.Tests.Runtime;
 /// </para>
 /// <para>
 /// To cover a new handler, add a case. <c>Harness</c> says what the helpers of a case do. Not covered here are
-/// <c>super(…)</c>, which only an async arrow function in a constructor can suspend, <c>export default</c>, which
-/// needs a module, and decorators, which 4.x evaluates again from the first one when one of them suspends
-/// (sebastienros/jint#4402 is on main only).
+/// <c>super(…)</c>, which only an async arrow function in a constructor can suspend, and decorators, which 4.x
+/// evaluates again from the first one when one of them suspends (sebastienros/jint#4402 is on main only).
 /// </para>
 /// </remarks>
 public class SuspensionAtEveryOperandTests
@@ -161,6 +160,29 @@ public class SuspensionAtEveryOperandTests
     [InlineData("const q = {}; for await («o('u', q)»[«key('k', 'a')»] of «list('s', [1, 2])») «t('b')»; r = q;")]
     [InlineData("for await (const { a = «t(1)», ...b } of «list('s', [{}, { a: 2, c: 3 }])») { r = [a, b, «t('x')»]; }")]
 
+    // An operand that is all a statement evaluates before it runs something else. What it runs next is a call or an
+    // assignment that cannot suspend, so only the statement itself can keep it from running too early.
+    [InlineData("let i = 0, a = 0; while («t(i < 2)») { say('b'); a = a + 5; i++; } r = [i, a];")]
+    [InlineData("let i = 0, a = 0; while («t(i < 3)») { i++; if (a++ > 0) break; } r = [i, a];")]
+    [InlineData("let a = 0; while («t(true)») if (a++ > 2) break; r = a;")]
+    [InlineData("let a = 0; while («t(false)») { say('b'); a = a + 5; } r = a;")]
+    [InlineData("let i = 0, a = 0; do { say('b'); a = a + 5; } while («t(++i < 3)»); r = [i, a];")]
+    [InlineData("let i = 0, a = 0; for (; «t(i < 2)»; i++) { say('b'); a = a + 5; } r = [i, a];")]
+    [InlineData("let i = 0, a = 0; for («t(1)»; i < 2; «t(i++)») { say('b'); a = a + 5; } r = [i, a];")]
+    [InlineData("let a = 0; for (const k in «o('s', { x: 1 })») { say(k); a = a + 5; } for (const k of «list('l', [1])») { say('b'); a = a + 5; } r = a;")]
+    [InlineData("let a = 0; if («t(true)») { say('yes'); a = a + 5; } else { say('no'); a = a + 7; } r = a;")]
+    [InlineData("let a = 0; if («t(false)») { say('yes'); a = a + 5; } else { say('no'); a = a + 7; } r = a;")]
+    [InlineData("let a = 0; switch («t(1)») { case t(2): a = 9; } r = a;")]
+    [InlineData("let a = 0; switch («t(5)») { case t(2): r = 'two'; break; case (a = a + 5): r = 'five'; break; default: r = 'none'; } r = [r, a];")]
+    [InlineData("let a = 2; switch («t(false)») { case a++ > 2: r = 'first'; case t(true): r = 'second'; break; default: a = a + 5; } r = [r, a];")]
+    [InlineData("let a = 0; switch («t(9)») { case a++: let x = 1; default: x = t(2); r = () => x; } r = [r(), a];")]
+    [InlineData("let a = 0; with («o('s', { p: 1 })») { say('b'); a = p + 5; p = a; } r = a;")]
+    [InlineData("let a = 0; class C extends «t(Object, 'B')» { static [(a = a + 5, t('x'))]() {} static { say('block'); } } r = [names(C), a];")]
+    [InlineData("let a = 0; r = «fn('tag', 1)»`x${a = a + 5}y${t(2)}`; r = [r, a];")]
+    [InlineData("return «t(1)»;")]
+    [InlineData("throw «t('e')»;")]
+    [InlineData("try { throw «t('e')»; } catch (e) { say('caught'); r = e; }")]
+
     // try and using
     [InlineData("try { r = «t(1)»; throw «t('e')»; } catch (e) { r = e + «t('c')»; } finally { r += «t('f')»; }")]
     [InlineData("try { return «t(1)»; } finally { «t('f')»; say('end'); }")]
@@ -181,6 +203,83 @@ public class SuspensionAtEveryOperandTests
         engine.SetValue("body", body);
 
         engine.Evaluate("differences(body)").UnwrapIfPromise(TestBudgets.WedgeCeiling).AsString().Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// What a statement runs after an operand that suspends, where it calls a function by an outer name and assigns
+    /// to a local of a frame with slots. The harness above hands its functions over in a parameter, which keeps
+    /// both off the lanes they take here. A module takes part, whose body suspends as an async function's does.
+    /// </summary>
+    [Theory]
+    [InlineData("let i = 0; while («t(i < 2)») { t('b'); a = a + 5; i++; }")]
+    [InlineData("let i = 0; while («t(true)») if (i++ > 2) break; a = i;")]
+    [InlineData("while («t(false)») { t('b'); a = a + 5; }")]
+    [InlineData("let i = 0; do { t('b'); a = a + 5; } while («t(++i < 3)»);")]
+    [InlineData("for (let i = 0; «t(i < 2)»; i++) { t('b'); a = a + 5; }")]
+    [InlineData("if («t(true)») { t('yes'); a = a + 5; } else a = a + 7; if («t(false)») a = a + 5; else { t('no'); a = a + 7; }")]
+    [InlineData("switch («t(1)») { case t(2): a = 9; }")]
+    [InlineData("switch («t(5)») { case t(2): a = 9; break; case (a = a + 5): t('five'); }")]
+    [InlineData("switch («t(false)») { case a++ > 0: t('first'); case t(true): t('second'); break; default: a = a + 5; }")]
+    [InlineData("for (const k in «t({ x: 1 })») { t(k); a = a + 5; } for (const k of «t([1])») { t(k); a = a + 5; }")]
+    [InlineData("class C extends «t(Object)» { static [(a = a + 5, t('x'))]() {} static { t('block'); } }")]
+    [InlineData("try { throw «t('e')»; } catch (e) { t('caught'); a = a + 5; }")]
+    public void WhatFollowsAnOperandThatSuspendsRunsOnce(string body)
+    {
+        var rounds = $"for (let round = 0; round < 3; round++) {{ {body} log.push(a); }}";
+        CompareModules(rounds);
+
+        var engine = new Engine();
+        engine.Execute(Log);
+        string Run(string function, string open)
+        {
+            return engine.Evaluate($$"""
+                (async () => {
+                  const start = {{function}}() { let a = 0; {{Fill(rounds, open)}} };
+                  log.length = 0;
+                  for (let pass = 0; pass < 2; pass++) {
+                    const it = start();
+                    if (!it?.next) await it;
+                    else for (let s = await it.next(); !s.done;) s = await it.next(s.value);
+                    log.push('end');
+                  }
+                  return log.join();
+                })()
+                """).UnwrapIfPromise(TestBudgets.WedgeCeiling).AsString();
+        }
+
+        var expected = Run("function", "(");
+        Run("async function", "(await ").Should().Be(expected);
+        Run("function*", "(yield ").Should().Be(expected);
+        Run("async function*", "(await ").Should().Be(expected);
+        Run("async function*", "(yield ").Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData("export default «t(1)»; t('b'); a = a + 5;")]
+    [InlineData("export default (a = a + «t(5)»); t(a);")]
+    [InlineData("export default class extends «t(Object)» { static [(a = a + 5, t('x'))]() {} }; t('b');")]
+    public void AnExportedDefaultThatSuspendsKeepsWhatIsAlreadyEvaluated(string body)
+    {
+        CompareModules(body);
+    }
+
+    private const string Log = "const log = [], t = x => { if (log.push(typeof x === 'object' ? 'object' : String(x)) > 200) throw new Error('endless'); return x; };";
+
+    private static string Fill(string body, string open) => body.Replace("«", open).Replace("»", ")");
+
+    private static void CompareModules(string body)
+    {
+        var engine = new Engine();
+        string Run(string name, string open)
+        {
+            engine.Modules.Add(name, $"{Log} export {{ log }}; let a = 0; {Fill(body, open)} log.push('end', a);");
+            return string.Join(", ", engine.Modules.Import(name).Get("log").AsArray());
+        }
+
+        var expected = Run("plain", "(");
+        expected.Should().Contain("end");
+        Run("first", "(await ").Should().Be(expected);
+        Run("second", "(await ").Should().Be(expected);
     }
 
     private const string Harness = """
