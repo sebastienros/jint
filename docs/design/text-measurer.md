@@ -14,7 +14,9 @@ The hook comes in two pull requests: widths first, then heights. Both are review
 | Change | Who | When |
 | --- | --- | --- |
 | Fonts in the cascade | Maintainers | Merged, #5219 |
-| Invalid `letter-spacing`, `word-spacing` and `text-transform` declarations are dropped | Maintainers | Before the hook |
+| Invalid declarations of the text and font properties a measurer reads are dropped | Maintainers | #5298 |
+| `getComputedStyle` answers the computed width and height of an inline box | Maintainers | #5299 |
+| A step at the end of a turn that throws no longer stops the page from answering | Maintainers | #5300 |
 | The hook, and widths | Contributor | First pull request |
 | Heights | Contributor | After the hook |
 | A call back into `Page` from a measurer fails with a named exception | Maintainers | After the hook |
@@ -94,8 +96,8 @@ strings, so the set of values is closed. `TextStyleTests` pins every row against
 | `TextTransform` | `none`, or the keywords as written |
 | `Direction` | `ltr` or `rtl` |
 
-The `LetterSpacing` and `WordSpacing` rows need the maintainers' grammar check (`CssLayoutValues.Checks`) first. Without
-it, `letter-spacing: banana` would reach the host as text.
+The table needs the grammar check of #5298 (`CssLayoutValues.Checks`), which covers `font-weight`, `font-style`,
+`letter-spacing`, `word-spacing` and `text-transform`. Without it, `letter-spacing: banana` reaches the host as text.
 
 ## The contract
 
@@ -138,10 +140,13 @@ One test pins each row.
 | A `Page` member, such as a click | The task faults |
 | A protocol command | An error reply, `-32000`, with the message |
 | The `ResizeObserver` check at the end of a turn | An entry in `Page.Errors`, each turn |
+| A `ResizeObserver` delivery, which is a task of its own | An entry in `Page.Errors`. That delivery is lost |
 
-> [!WARNING]
-> A throw on the last path must not leave a wait parked on that turn. The maintainers fix the page loop for that
-> separately. The hook's observer test asserts that `WaitForIdleAsync` still returns.
+> [!NOTE]
+> The page keeps answering after a step of a turn has thrown: #5300 gives each step its own guard. So a measurer that
+> fails in the observer check costs its entry in `Page.Errors` and nothing else. The hook's observer test asserts that a
+> wait still ends in time. `Page.Errors` keeps the newest `BrowserOptions.MaxRecordedEvents` entries, so a measurer that
+> fails on every turn pushes older errors out.
 
 ## One seam between the layout and the host
 
