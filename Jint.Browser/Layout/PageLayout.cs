@@ -46,6 +46,7 @@ internal sealed partial class PageLayout
     internal PageLayout(PageRuntime runtime)
     {
         _runtime = runtime;
+        TextMeasurer = runtime.Options.TextMeasurer;
         _scrollJob = FireScroll;
     }
 
@@ -53,6 +54,9 @@ internal sealed partial class PageLayout
     /// What "not rendered" means, kept for the page because the cascade probe inside it latches.
     /// </summary>
     internal ElementVisibility Visibility { get; } = new(useComputedStyle: true);
+
+    /// <summary>What sizes the page's text, as its options said when its engine was built; <see langword="null"/> for rows.</summary>
+    internal TextMeasurer? TextMeasurer { get; }
 
     /// <summary>How far the page is scrolled down, in CSS pixels.</summary>
     internal double ScrollY => _scrollY;
@@ -76,7 +80,7 @@ internal sealed partial class PageLayout
     {
         var document = _runtime.Document;
         var traversal = document is not null && Visibility.CascadeAvailable ? CssCascade.Traversal.Current(document) : null;
-        return new(document, Visibility, _runtime.Viewport.Width, traversal, _runtime.Dom.CssCheckpoint, _runtime.Dom.CancellationToken);
+        return new(document, Visibility, _runtime.Viewport.Width, traversal, null, null, TextMeasurer, _runtime.Dom.CssCheckpoint, _runtime.Dom.CancellationToken);
     }
 
     private FlatLayout.SizeQuery CreateSizes()

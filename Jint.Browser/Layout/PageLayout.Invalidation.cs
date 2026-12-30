@@ -159,9 +159,10 @@ internal sealed partial class PageLayout
     private bool CanReuse()
     {
         // ConfigureEngine can install arbitrary native writers, converters and selector services.
-        // Keep its existing contract, without requiring hosts to adopt a new invalidation API.
+        // Keep its existing contract, without requiring hosts to adopt a new invalidation API. With a text measurer a
+        // box also follows from text properties and from text anywhere inside it, which retained measurements do not track.
         if (_runtime.Document?.MutationStamp == ulong.MaxValue || _reuseDisabled || _mutationDepth != 0 || _runtime.ReadyState is not ("interactive" or "complete")
-            || _runtime.Options.EngineConfiguration.Count != 0 || CssRuleUsage.IsTrackingDocument(_runtime.Document))
+            || _runtime.Options.EngineConfiguration.Count != 0 || TextMeasurer is not null || CssRuleUsage.IsTrackingDocument(_runtime.Document))
         {
             _sizes = null;
             _layout = null;
@@ -307,7 +308,7 @@ internal sealed partial class PageLayout
     internal BoxSnapshot CaptureBoxSnapshot()
     {
         var document = _runtime.Document;
-        if (document is null || _reuseDisabled || _mutationDepth != 0 || _runtime.Options.EngineConfiguration.Count != 0
+        if (document is null || _reuseDisabled || _mutationDepth != 0 || _runtime.Options.EngineConfiguration.Count != 0 || TextMeasurer is not null
             || document.MutationStamp == ulong.MaxValue)
         {
             return default;
@@ -341,7 +342,7 @@ internal sealed partial class PageLayout
     /// <summary>Whether no mutation, scroll, stylesheet edit or layout-affecting interaction happened since <paramref name="snapshot"/>.</summary>
     internal bool IsBoxSnapshotCurrent(in BoxSnapshot snapshot)
     {
-        if (!snapshot.Valid || _reuseDisabled || _mutationDepth != 0 || _runtime.Options.EngineConfiguration.Count != 0)
+        if (!snapshot.Valid || _reuseDisabled || _mutationDepth != 0 || _runtime.Options.EngineConfiguration.Count != 0 || TextMeasurer is not null)
         {
             return false;
         }

@@ -69,6 +69,29 @@ internal static class ResolvedStyle
     }
 
     /// <summary>
+    /// What a <see cref="TextMeasurer"/> is told of an element's style: each property as <see cref="ValueOf"/> answers it.
+    /// None of them needs a box, so layout can ask while it is sizing one.
+    /// </summary>
+    internal static TextStyle TextStyleOf(NativeCssComputedStyle style, Viewport viewport)
+    {
+        return new TextStyle
+        {
+            FontFamily = Value("font-family"),
+            FontSize = ResolvedLengths.NonNegativePixels(Value("font-size"), 0) ?? 0,
+            FontWeight = Value("font-weight"),
+            FontStyle = Value("font-style"),
+            LineHeight = Value("line-height"),
+            LetterSpacing = Value("letter-spacing"),
+            WordSpacing = Value("word-spacing"),
+            WhiteSpace = Value("white-space"),
+            TextTransform = Value("text-transform"),
+            Direction = Value("direction"),
+        };
+
+        string Value(string name) => ResolvedLengths.Resolve(name, style.GetNormalizedProperty(name), style, viewport);
+    }
+
+    /// <summary>
     /// The layout's sizes for an element of the page's document. A pseudo-element has no box in the flat model, so what
     /// depends on one stays its computed value.
     /// </summary>

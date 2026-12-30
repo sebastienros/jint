@@ -1,0 +1,7 @@
+page: setup
+kind: change
+title: "`Jint.Browser` can size boxes from measured text"
+v4: "There is no `Jint.Browser`."
+v5: "A page sizes boxes without text, or with a `TextMeasurer` of yours from the width of their text."
+todo: "Nothing is needed. To measure text, set `BrowserOptions.TextMeasurer`."
+refs: [4385]

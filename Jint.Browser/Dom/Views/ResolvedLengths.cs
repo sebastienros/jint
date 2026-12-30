@@ -30,7 +30,7 @@ internal static class ResolvedLengths
     private const int MaxDepth = 32;
 
     // The longest length layout uses, Chromium's largest layout unit: one that overflows is that long, not infinite.
-    private const double MaxPixels = 1 << 25;
+    internal const double MaxPixels = 1 << 25;
 
     // The lengths one computed value resolves against, computed only when a unit needs them. A percentage
     // resolves only where it is relative to a font size (font-size's own, line-height's) or once layout knows the

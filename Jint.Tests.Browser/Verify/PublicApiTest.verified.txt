@@ -97,6 +97,7 @@ namespace Jint.Browser
         public bool RecordErrors { get; set; }
         public bool ShareParsedScripts { get; set; }
         public System.TimeSpan SubresourceTimeout { get; set; }
+        public Jint.Browser.TextMeasurer? TextMeasurer { get; set; }
         public string UserAgent { get; set; }
         public Jint.Browser.Viewport Viewport { get; set; }
         public Jint.Browser.BrowserOptions ConfigureContext(System.Action<Jint.Browser.BrowserContextOptions> configure) { }
@@ -409,6 +410,37 @@ namespace Jint.Browser
         protected StoragePartitionProvider() { }
         public virtual Jint.WebApi.CacheStorageProvider? GetCacheStorage(string origin) { }
         public abstract Jint.WebApi.StorageProvider? GetLocalStorage(string origin);
+    }
+    public abstract class TextMeasurer
+    {
+        protected TextMeasurer() { }
+        public abstract Jint.Browser.TextSize Measure(System.ReadOnlySpan<Jint.Browser.TextRun> runs, double availableWidth);
+    }
+    public readonly struct TextRun : System.IEquatable<Jint.Browser.TextRun>
+    {
+        public TextRun(string Text, Jint.Browser.TextStyle Style) { }
+        public Jint.Browser.TextStyle Style { get; init; }
+        public string Text { get; init; }
+    }
+    public readonly struct TextSize : System.IEquatable<Jint.Browser.TextSize>
+    {
+        public TextSize(double Width, double Height) { }
+        public double Height { get; init; }
+        public double Width { get; init; }
+    }
+    public sealed class TextStyle : System.IEquatable<Jint.Browser.TextStyle>
+    {
+        public TextStyle() { }
+        public string Direction { get; init; }
+        public string FontFamily { get; init; }
+        public double FontSize { get; init; }
+        public string FontStyle { get; init; }
+        public string FontWeight { get; init; }
+        public string LetterSpacing { get; init; }
+        public string LineHeight { get; init; }
+        public string TextTransform { get; init; }
+        public string WhiteSpace { get; init; }
+        public string WordSpacing { get; init; }
     }
     public readonly struct Viewport : System.IEquatable<Jint.Browser.Viewport>
     {

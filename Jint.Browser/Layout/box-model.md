@@ -49,9 +49,9 @@ fall out of the row rule and every one of them is load-bearing:
 
 **An absolutely or fixed positioned box is as wide as CSS 2 §10.3.7 makes it, and covers its own pixel height.**
 Its `width`, else, with both `left` and `right` set, what they leave of its containing block, else its
-shrink-to-fit width: the preferred width of its in-flow content without text measurement (an authored width, a
-flex row's items side by side, the widest child, one row for text, each with its padding and border), bounded by
-the containing block's. A `fit-content`, `min-content` or `max-content` width shrinks to fit whatever the insets
+shrink-to-fit width: the preferred width of its in-flow content (an authored width, a
+flex row's items side by side, the widest child, one row for text that is not measured, each with its padding and
+border), bounded by the containing block's. A `fit-content`, `min-content` or `max-content` width shrinks to fit whatever the insets
 are, as a popover's does. It is clamped by `min-width`/`max-width`, and never less than its own padding and
 border. The containing block is the nearest positioned ancestor's padding box, or the viewport for a `fixed` box
 or without one, so a narrower or padded parent in between has no say, percentages included. A CodeMirror gutter
@@ -80,8 +80,37 @@ An absolute box with both `top` and `bottom` set and an `auto` height covers its
 computed value, and `ResolvedLengths.Pixels`, which every length layout reads goes through, finishes it, no longer
 than a browser lays out (2²⁵px). A percentage padding is of the containing block's width as well, not of the box's own
 (CSS 2 §8.4): of a grid item's area, and of the positioned ancestor's padding box for an absolutely positioned box.
-The box's margins are not applied, so it stays at its parent's left edge. An inline box keeps its parent's width: `width` does not apply
+The box's margins are not applied, so it stays at its parent's left edge. An inline box keeps its parent's width, unless its text is measured (below): `width` does not apply
 to it, and there is no inline flow to place it in.
+
+**Text has a width when the host measures it.** `BrowserOptions.TextMeasurer` answers how large a paragraph is at a
+width; `Layout/FlatLayout.Text.cs` asks it and nothing else does. Without one no rule below applies, no style is read for
+it and no text node is walked. A box's *inline content* is its child text and the text of its
+[inline boxes](https://www.w3.org/TR/CSS2/visuren.html#inline-formatting), in tree order, one run for each text node, with
+the style `getComputedStyle` answers for the element that holds it. A `<br>` ends a paragraph, and so does a block-level
+child, whose siblings are in [anonymous blocks](https://www.w3.org/TR/CSS2/visuren.html#anonymous-block-level); an
+inline-block, a replaced element or a float is passed over. The text of a `display: contents` child is its parent's. A
+paragraph of nothing but white space that [collapses](https://drafts.csswg.org/css-text-3/#white-space-phase-1) is left
+out; white space beside other text is passed on, since it can be the space between two words. Then:
+
+- A box sized from its content counts its text at its max-content width, where it counts one row without a measurer: an
+  absolutely positioned box that shrinks to fit, and a flex item with an automatic basis. The item's automatic minimum
+  is its min-content width, its longest word
+  ([CSS Flexbox §4.5](https://drafts.csswg.org/css-flexbox/#min-size-auto)), and both include its padding and border,
+  which shrinking leaves alone ([§9.7](https://drafts.csswg.org/css-flexbox/#resolve-flexible-lengths)). An image, an
+  input or another element that does not draw its children's text is still one row wide; a button counts its label.
+- Each piece of text directly inside a flex row counts as an item of the row's own width
+  ([§4](https://drafts.csswg.org/css-flexbox/#flex-items)) and moves none of the others.
+- An inline box, and an `inline-block` with an `auto` width, that hold text and nothing but text and inline boxes shrink to
+  fit it ([CSS 2 §10.3.5](https://www.w3.org/TR/CSS2/visudet.html#shrink-to-fit-float)), as does an `inline-flex` row with
+  an `auto` width around its items and its text. Every other box keeps the width it has without a measurer: one around a
+  block-level box, an image or a form control, those themselves, SVG elements, and a box with nothing to measure.
+
+Padding on an inline box inside a line is not added to the line; the box is only never narrower than that one inline box.
+Heights are still rows, a shrunk box still sits in a row of its own at its parent's left edge, `getClientRects()` is one
+rectangle and a `Range` measures zeros. Nothing is kept between reads
+([layout invalidation](../../docs/design/layout-invalidation.md)): text properties are not measurement properties, and a
+box that shrinks to its text would be a coupling of the rows inside it. One query asks about equal runs at one width once.
 
 **A wrapping flex row is collected into lines.** [CSS Flexbox §9.3](https://drafts.csswg.org/css-flexbox/#algo-line-break)
 puts items on a line while their hypothetical widths — each one's basis clamped by its min and max widths — and the
@@ -168,8 +197,8 @@ an image and a textarea too ([HTML §15.3.10](https://html.spec.whatwg.org/multi
 Only a scroll container — either axis `hidden`, `scroll` or `auto` — loses its automatic minimum; `overflow: clip` keeps
 it. An absolutely positioned child is not a flex item
 ([§4.1](https://drafts.csswg.org/css-flexbox/#abspos-items)): it takes no share and no gap, starts at the content
-box's main-start edge until its insets move it, and does not widen a content-sized row. The synthetic intrinsic size
-of anything else is still a row, not measured text, and a leaf's own padding is not added to it; margins, main-axis
+box's main-start edge until its insets move it, and does not widen a content-sized row. Without
+a text measurer the synthetic intrinsic size of anything else is a row, and a leaf's own padding is not added to it; margins, main-axis
 justification and ordering remain unmodeled. A row shares vertical space instead of stacking full-width controls, so
 a trailing button no longer owns its parent's centre. DOM rectangles, hit testing, offsets and resize measurements
 use the same boxes.
