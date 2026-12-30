@@ -58,9 +58,16 @@ namespace Jint.Benchmark;
 /// </description></item>
 /// <item><description>
 /// <see cref="AlternatingLayoutAbsentRead"/> — <see cref="ManyInstanceAbsentRead"/> with a second layout: every
-/// other instance has one more own property. A site remembers an absent name for one layout, so here no read finds
-/// an entry and each one records its own. <b>Its comparison is itself on the other commit</b>: it shows what
-/// recording costs when it never pays off.
+/// other instance has one more own property. A site remembers an absent name for two layouts, so every read finds an
+/// entry. <b>Its comparison is <see cref="ManyInstanceAbsentRead"/></b>, which needs only the first.
+/// </description></item>
+/// <item><description>
+/// <see cref="PairedLayoutAbsentRead"/> — the same two layouts in pairs, two instances of one and then two of the
+/// other. A site with one entry could use it for every second read here, and for none of the row above.
+/// </description></item>
+/// <item><description>
+/// <see cref="TwoClassMethodCall"/> — <see cref="ManyInstanceMethodCall"/> with instances of two classes in turn, which
+/// have the same field and a method of the same name each.
 /// </description></item>
 /// <item><description>
 /// <see cref="BuiltinReceiverMethodCall"/> — the changing receiver without a class of the script's own:
@@ -133,17 +140,27 @@ public class PrototypeChainReadBenchmark
         """;
 
     /// <summary>
-    /// <see cref="ManyInstances"/>, but every other instance gets one more own property. The class and the prototype
-    /// chain are the same for all of them, so the layout is the only thing that alternates.
+    /// <see cref="ManyInstances"/>, but the instances for which <paramref name="extended"/> holds get one more own
+    /// property. The class and the prototype chain are the same for all of them, so only the layout alternates.
     /// </summary>
-    private static readonly string TwoLayouts = $$"""
+    private static string TwoLayouts(string extended) => $$"""
         {{InstanceWarmup}}
         var items = [];
         for (var n = 0; n < {{InstanceCount}}; n++) {
           var item = new Leaf();
-          if (n % 2 === 1) item.extra = 1;
+          if ({{extended}}) item.extra = 1;
           items.push(item);
         }
+        """;
+
+    private static readonly string TwoClasses = $$"""
+        class Twin extends Derived {
+          leafOperation() { return this.value; }
+        }
+        {{InstanceWarmup}}
+        for (var t = 0; t < 32; t++) new Twin();
+        var items = [];
+        for (var n = 0; n < {{InstanceCount}}; n++) items.push(n % 2 === 1 ? new Twin() : new Leaf());
         """;
 
     private static readonly string OneInstance = $$"""
@@ -168,6 +185,8 @@ public class PrototypeChainReadBenchmark
     private IsolatedScript _manyGetterRead;
     private IsolatedScript _manyAbsentRead;
     private IsolatedScript _alternatingAbsentRead;
+    private IsolatedScript _pairedAbsentRead;
+    private IsolatedScript _twoClassMethodCall;
     private IsolatedScript _singleMethodCallIndexed;
     private IsolatedScript _singleGetterReadIndexed;
     private IsolatedScript _singleAbsentReadIndexed;
@@ -186,7 +205,9 @@ public class PrototypeChainReadBenchmark
         _manyMethodCall = IndexedLoop(ManyInstances, "items[i].leafOperation()", "total !== iterations");
         _manyGetterRead = IndexedLoop(ManyInstances, "items[i].leafAttribute", "total !== iterations");
         _manyAbsentRead = IndexedLoop(ManyInstances, "items[i].absentAttribute", "total === total");
-        _alternatingAbsentRead = IndexedLoop(TwoLayouts, "items[i].absentAttribute", "total === total");
+        _alternatingAbsentRead = IndexedLoop(TwoLayouts("n % 2 === 1"), "items[i].absentAttribute", "total === total");
+        _pairedAbsentRead = IndexedLoop(TwoLayouts("n % 4 > 1"), "items[i].absentAttribute", "total === total");
+        _twoClassMethodCall = IndexedLoop(TwoClasses, "items[i].leafOperation()", "total !== iterations");
         _singleMethodCallIndexed = IndexedLoop(OneInstance, "items[i].leafOperation()", "total !== iterations");
         _singleGetterReadIndexed = IndexedLoop(OneInstance, "items[i].leafAttribute", "total !== iterations");
         _singleAbsentReadIndexed = IndexedLoop(OneInstance, "items[i].absentAttribute", "total === total");
@@ -269,6 +290,8 @@ public class PrototypeChainReadBenchmark
         _manyGetterRead.Engine.Dispose();
         _manyAbsentRead.Engine.Dispose();
         _alternatingAbsentRead.Engine.Dispose();
+        _pairedAbsentRead.Engine.Dispose();
+        _twoClassMethodCall.Engine.Dispose();
         _singleMethodCallIndexed.Engine.Dispose();
         _singleGetterReadIndexed.Engine.Dispose();
         _singleAbsentReadIndexed.Engine.Dispose();
@@ -311,9 +334,17 @@ public class PrototypeChainReadBenchmark
     [Benchmark]
     public JsValue ManyInstanceAbsentRead() => _manyAbsentRead.Run();
 
-    /// <summary>The cost of an entry that is never used: the absent name, on objects of two layouts in turn.</summary>
+    /// <summary>Both entries of a site: the absent name, on objects of two layouts in turn.</summary>
     [Benchmark]
     public JsValue AlternatingLayoutAbsentRead() => _alternatingAbsentRead.Run();
+
+    /// <summary>The same two layouts, two objects of each at a time.</summary>
+    [Benchmark]
+    public JsValue PairedLayoutAbsentRead() => _pairedAbsentRead.Run();
+
+    /// <summary>Both entries of a site in the call lane: a method of the same name on objects of two classes in turn.</summary>
+    [Benchmark]
+    public JsValue TwoClassMethodCall() => _twoClassMethodCall.Run();
 
     /// <summary>The comparison for <see cref="ManyInstanceMethodCall"/>: the same script, one instance.</summary>
     [Benchmark]

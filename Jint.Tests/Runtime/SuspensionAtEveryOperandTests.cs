@@ -84,6 +84,10 @@ public class SuspensionAtEveryOperandTests
     [TestCase("let f = 0; f ||= «t(1)»; f &&= «t(2)»; f ??= «t(3)»; r = f;")]
     [TestCase("const a = [1, 2, 3]; a[«t(0)»] = «t(5)»; a[«t(1)»]++; a[«t(2)»] += «t(1)»; a[a.length] = «t(9)»; r = a;")]
     [TestCase("«t(this, 'this')».#x = «t(5)»; r = this.#x + «t(1)»; «t(this, 'this')».#x += «t(2)»; r += this.#x;")]
+    [TestCase("r = [«t(this, 'this')».#x++, --«t(this, 'this')».#x, this.#x++, «t(3)», ++this.#x];")]
+    [TestCase("«t(this, 'this')».#x &&= «t(null)»; «t(this, 'this')».#x ??= «t(0)»; «t(this, 'this')».#x ||= «t(7)»; r = this.#x;")]
+    [TestCase("this.#x = 4; this.#x += «t(2)»; this.#x -= 1; this.#x ??= «t(8)»; r = [this.#x, «t(3)», this.#x = this.#x * 2 + 3 * 4];")]
+    [TestCase("this.#x = «t(this, 'this')»; «t(1)»; r = [this.#x.#x.#x === this, this.#x.#m(«t(2)»), «t(this, 'this')».#x.#m(3)];")]
     [TestCase("super.p = «t(1)»; super[«key('k', 'p')»] = «t(2)»; r = super[«key('l', 'p')»] + «t(3)»; super.p += «t(4)»;")]
 
     // Members and calls
@@ -96,6 +100,7 @@ public class SuspensionAtEveryOperandTests
     [TestCase("const a = o('a', { m(x) { return a; } }); a.m(«t(1)»).m(«t(2)»).m(«t(3)», «t(4)»);")]
     [TestCase("r = new («fn('K')»)(«t(1)», ...«list('s', [2])», «t(3)») instanceof Object;")]
     [TestCase("r = [this.#m(«t(1)», «t(2)»), «t(this, 'this')».#m(«t(3)»), «t(this, 'this')»?.#m(...«list('s', [4])»)];")]
+    [TestCase("r = [«t(this, 'this')».#m(), this.#m(1), «t(2)», this.#m(3, 4), «t(this, 'this')».#m(5, 6, 7, 8, 9)];")]
     [TestCase("r = super.m(«t(1)», «t(2)») + super[«key('k', 'm')»](«t(3)»);")]
     [TestCase("r = eval(«t('1 + 1')») + «t(1)»;")]
     [TestCase("r = Math.max(«t(1)», «t(3)», Math.min(«t(2)», «t(9)»));")]

@@ -91,7 +91,7 @@ internal sealed class JintCallExpression : JintExpression
     // the AST shared by a Prepared<Script> — see the INVARIANT in JintStatement.Build. Unlike a realm
     // intrinsic, which is rooted anyway, a ScriptFunction drags its closure environment along — the
     // same retention a warmed member-read site already has for the holder of an inherited member
-    // (JintMemberExpression._cachedProtoHolder).
+    // (JintMemberExpression._inherited).
     private Function? _regProbedCallee;
     private ScriptFunction? _regCallee;
     private JintFunctionDefinition.State? _regState;
@@ -140,6 +140,16 @@ internal sealed class JintCallExpression : JintExpression
 
         _argumentsMaySuspend = SuspensionPoints.AnyMaySuspend(expression.Arguments.AsSpan());
         _delegatesEvaluation = _calleeIsSuper || _argumentsMaySuspend;
+    }
+
+    /// <summary>The handler of a call: this one, or the one of a call of a private member.</summary>
+    internal static JintExpression Build(CallExpression expression)
+    {
+        var call = new JintCallExpression(expression);
+        return call is { _calleeExpression: JintPrivateMemberExpression { MayShortCircuit: false }, _argumentsMaySuspend: false }
+               && !expression.IsOptional()
+            ? new PrivateCallExpression(call)
+            : call;
     }
 
     internal override void EnableShortCircuitPropagation() => _propagatesShortCircuit = true;
@@ -500,6 +510,72 @@ internal sealed class JintCallExpression : JintExpression
     }
 
     /// <summary>
+    /// <c>o.#m(…)</c> with arguments that do not suspend
+    /// (https://tc39.es/ecma262/#sec-function-calls-runtime-semantics-evaluation), without a <see cref="Reference"/>
+    /// unless an error message or a host's resolver needs one. It uses the lanes and the callee caches of
+    /// <see cref="EvaluateInternal"/>, whose comments say what their conditions are for. <see cref="PrivateCallExpression"/>
+    /// comes straight here, so that no other call pays for it, and a recursion does not have both methods on the stack.
+    /// </summary>
+    internal JsValue PrivateMemberCall(EvaluationContext context)
+    {
+        var engine = context.Engine;
+        if (engine._resolverWatchesValueBase)
+        {
+            return EvaluateSuspendable(context);
+        }
+
+        var tailPosition = ScriptFunction.CanPrepareTailCall(context, _isTailPosition);
+
+        var member = Unsafe.As<JintPrivateMemberExpression>(_calleeExpression);
+        var thisObject = member.EvaluateBase(context);
+        if (thisObject is null)
+        {
+            // The object suspended, and resumes through its own handler.
+            return JsValue.Undefined;
+        }
+
+        var func = member.GetElement(context, thisObject);
+
+        if (_fastArgsEligible
+            && ReferenceEquals(func, _fastCallee)
+            && _fastShape.Supported
+            && !engine._isDebugMode)
+        {
+            // Read before an argument can run this node again.
+            var shape = _fastShape;
+            var arg0 = _argCount >= 1 ? _arguments.GetValue(context, 0) : JsValue.Undefined;
+            var arg1 = _argCount >= 2 ? _arguments.GetValue(context, 1) : JsValue.Undefined;
+            return FastCall(engine, Unsafe.As<Function>(func), shape, thisObject, arg0, arg1);
+        }
+
+        if (ReferenceEquals(func, _regCallee))
+        {
+            return RegisterLaneCall(context, engine, Unsafe.As<ScriptFunction>(func), thisObject, referenceRecord: null, tailPosition);
+        }
+
+        object reference = IsCallableFlagged(func) ? func : member.RentReference(context, thisObject);
+        var arguments = _arguments.ArgumentListEvaluation(context, this, out var rented);
+        var result = CompleteCall(engine, func, thisObject, reference, arguments, rented, tailPosition);
+
+        if (IsFunctionFlagged(func))
+        {
+            var function = Unsafe.As<Function>(func);
+            if (_fastArgsEligible && !ReferenceEquals(function, _fastCallee))
+            {
+                _fastCallee = function;
+                _fastShape = function.GetFastCallShape(_argCount);
+            }
+
+            if (_regLaneEligible && !ReferenceEquals(function, _regProbedCallee))
+            {
+                ProbeRegisterCallee(engine, function);
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
     /// A call one of whose arguments may suspend the frame. EvaluateCall resolves the function and its this
     /// value once, before ArgumentListEvaluation
     /// (https://tc39.es/ecma262/#sec-function-calls-runtime-semantics-evaluation,
@@ -611,7 +687,6 @@ internal sealed class JintCallExpression : JintExpression
             reference = calleeReference;
         }
 
-        var referenceRecord = reference as Reference;
         var arguments = _arguments.ArgumentListEvaluation(context, _arguments, out var rented);
 
         if (suspendable is not null && suspendable.IsSuspended)
@@ -628,9 +703,27 @@ internal sealed class JintCallExpression : JintExpression
 
         if (directEval)
         {
-            return PerformDirectEval(engine, func, referenceRecord!, arguments, rented);
+            return PerformDirectEval(engine, func, (Reference) reference, arguments, rented);
         }
 
+        return CompleteCall(engine, func, thisObject, reference, arguments, rented, tailPosition);
+    }
+
+    /// <summary>
+    /// EvaluateCall (https://tc39.es/ecma262/#sec-evaluatecall) once the arguments are in hand, for the methods that
+    /// do not go through all of <see cref="EvaluateInternal"/>. Hands <paramref name="reference"/> back to the pool
+    /// when it is a <see cref="Reference"/>, and <paramref name="arguments"/> when <paramref name="rented"/>.
+    /// </summary>
+    private JsValue CompleteCall(
+        Engine engine,
+        JsValue func,
+        JsValue thisObject,
+        object reference,
+        JsCallArguments arguments,
+        bool rented,
+        bool tailPosition)
+    {
+        var referenceRecord = reference as Reference;
         var tailCall = tailPosition && func is ScriptFunction;
 
         if (!func.IsObject()

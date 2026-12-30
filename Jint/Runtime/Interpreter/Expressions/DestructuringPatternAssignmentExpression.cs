@@ -621,7 +621,7 @@ internal sealed partial class DestructuringPatternAssignmentExpression : JintExp
 
     private static Reference GetReferenceFromMember(EvaluationContext context, MemberExpression memberExpression)
     {
-        var expression = new JintMemberExpression(memberExpression);
+        var expression = JintMemberExpression.Build(memberExpression);
         var reference = expression.Evaluate(context) as Reference;
         if (reference is null)
         {

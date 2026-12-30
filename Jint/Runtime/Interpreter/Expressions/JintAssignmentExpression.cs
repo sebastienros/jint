@@ -48,7 +48,7 @@ internal sealed class JintAssignmentExpression : JintExpression
         DoneOwned,
     }
 
-    private JintAssignmentExpression(AssignmentExpression expression) : base(expression)
+    internal JintAssignmentExpression(AssignmentExpression expression) : base(expression)
     {
         _left = Build((Expression) expression.Left);
         _leftIdentifier = _left as JintIdentifierExpression;
@@ -66,7 +66,19 @@ internal sealed class JintAssignmentExpression : JintExpression
         };
     }
 
+    internal JintExpression LeftExpression => _left;
+
     internal JintExpression RightExpression => _right;
+
+    /// <summary>
+    /// Whether <c>??=</c>, <c>&amp;&amp;=</c> or <c>||=</c> leaves the target as it is, given its value.
+    /// </summary>
+    internal bool KeepsLeftValue(JsValue value) => _operator switch
+    {
+        Operator.NullishCoalescingAssignment => !value.IsNullOrUndefined(),
+        Operator.LogicalAndAssignment => !TypeConverter.ToBoolean(value),
+        _ => TypeConverter.ToBoolean(value),
+    };
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal JsValue ComputeCompoundValue(EvaluationContext context, JsValue originalLeftValue, JsValue rval)
@@ -74,6 +86,11 @@ internal sealed class JintAssignmentExpression : JintExpression
 
     internal static JintExpression Build(AssignmentExpression expression)
     {
+        if (PrivateAssignmentExpression.TryBuild(expression) is { } privateAssignment)
+        {
+            return privateAssignment;
+        }
+
         if (expression.Operator == Operator.Assignment)
         {
             if (expression.Left is DestructuringPattern)
@@ -256,102 +273,90 @@ internal sealed class JintAssignmentExpression : JintExpression
             originalLeftValue = context.Engine.GetValue(lref, returnReferenceToPool: false);
         }
 
-        var handledByOverload = false;
-        JsValue? newLeftValue = null;
-
-        if (context.OperatorOverloadingAllowed)
+        JsValue newLeftValue;
+        switch (_operator)
         {
-            newLeftValue = EvaluateOperatorOverloading(context, originalLeftValue, newLeftValue, ref handledByOverload);
+            case Operator.NullishCoalescingAssignment:
+                {
+                    if (KeepsLeftValue(originalLeftValue))
+                    {
+                        engine._referencePool.Return(lref);
+                        return MaterializeIfArguments(originalLeftValue);
+                    }
 
-            // RHS suspended during the overloading attempt; save LHS state and bail
-            // so the operator-switch below doesn't double-evaluate _right.
-            if (context.IsSuspended())
-            {
-                HandleSuspendedRight(engine, suspendable, lref, originalLeftValue);
-                return newLeftValue!;
-            }
+                    var rval = NamedEvaluation(context, _right);
+                    if (context.IsSuspended())
+                    {
+                        HandleSuspendedRight(engine, suspendable, lref, originalLeftValue);
+                        return rval;
+                    }
+
+                    newLeftValue = rval;
+                    break;
+                }
+
+            case Operator.LogicalAndAssignment:
+                {
+                    if (KeepsLeftValue(originalLeftValue))
+                    {
+                        engine._referencePool.Return(lref);
+                        return MaterializeIfArguments(originalLeftValue);
+                    }
+
+                    var rval = NamedEvaluation(context, _right);
+                    if (context.IsSuspended())
+                    {
+                        HandleSuspendedRight(engine, suspendable, lref, originalLeftValue);
+                        return rval;
+                    }
+
+                    newLeftValue = rval;
+                    break;
+                }
+
+            case Operator.LogicalOrAssignment:
+                {
+                    if (KeepsLeftValue(originalLeftValue))
+                    {
+                        engine._referencePool.Return(lref);
+                        return MaterializeIfArguments(originalLeftValue);
+                    }
+
+                    var rval = NamedEvaluation(context, _right);
+                    if (context.IsSuspended())
+                    {
+                        HandleSuspendedRight(engine, suspendable, lref, originalLeftValue);
+                        return rval;
+                    }
+
+                    newLeftValue = rval;
+                    break;
+                }
+
+            default:
+                {
+                    var rval = _right.GetValue(context);
+                    if (context.IsSuspended())
+                    {
+                        HandleSuspendedRight(engine, suspendable, lref, originalLeftValue);
+                        return rval;
+                    }
+
+                    JsValue? overloaded = null;
+                    if (context.OperatorOverloadingAllowed)
+                    {
+                        overloaded = EvaluateOperatorOverloading(context, originalLeftValue, rval);
+                    }
+
+                    newLeftValue = overloaded ?? ComputeCompound(context, originalLeftValue, rval);
+                    break;
+                }
         }
 
-        if (!handledByOverload)
-        {
-            switch (_operator)
-            {
-                case Operator.NullishCoalescingAssignment:
-                    {
-                        if (!originalLeftValue.IsNullOrUndefined())
-                        {
-                            engine._referencePool.Return(lref);
-                            return MaterializeIfArguments(originalLeftValue);
-                        }
-
-                        var rval = NamedEvaluation(context, _right);
-                        if (context.IsSuspended())
-                        {
-                            HandleSuspendedRight(engine, suspendable, lref, originalLeftValue);
-                            return rval;
-                        }
-
-                        newLeftValue = rval;
-                        break;
-                    }
-
-                case Operator.LogicalAndAssignment:
-                    {
-                        if (!TypeConverter.ToBoolean(originalLeftValue))
-                        {
-                            engine._referencePool.Return(lref);
-                            return MaterializeIfArguments(originalLeftValue);
-                        }
-
-                        var rval = NamedEvaluation(context, _right);
-                        if (context.IsSuspended())
-                        {
-                            HandleSuspendedRight(engine, suspendable, lref, originalLeftValue);
-                            return rval;
-                        }
-
-                        newLeftValue = rval;
-                        break;
-                    }
-
-                case Operator.LogicalOrAssignment:
-                    {
-                        if (TypeConverter.ToBoolean(originalLeftValue))
-                        {
-                            engine._referencePool.Return(lref);
-                            return MaterializeIfArguments(originalLeftValue);
-                        }
-
-                        var rval = NamedEvaluation(context, _right);
-                        if (context.IsSuspended())
-                        {
-                            HandleSuspendedRight(engine, suspendable, lref, originalLeftValue);
-                            return rval;
-                        }
-
-                        newLeftValue = rval;
-                        break;
-                    }
-
-                default:
-                    {
-                        var rval = _right.GetValue(context);
-                        if (context.IsSuspended())
-                        {
-                            HandleSuspendedRight(engine, suspendable, lref, originalLeftValue);
-                            return rval;
-                        }
-
-                        newLeftValue = ComputeCompound(context, originalLeftValue, rval);
-                        break;
-                    }
-            }
-        }
-
-        engine.PutValue(lref, newLeftValue!);
+        engine.PutValue(lref, newLeftValue);
 
         engine._referencePool.Return(lref);
-        return newLeftValue!;
+        return newLeftValue;
     }
 
     /// <summary>
@@ -815,7 +820,11 @@ internal sealed class JintAssignmentExpression : JintExpression
         }
     }
 
-    private JsValue? EvaluateOperatorOverloading(EvaluationContext context, JsValue originalLeftValue, JsValue? newLeftValue, ref bool handledByOverload)
+    /// <summary>
+    /// The result of the CLR operator that the two values select, or <see langword="null"/> if there is none. It takes
+    /// the right-hand side as a value, because that runs once whether an operator applies or not.
+    /// </summary>
+    private JsValue? EvaluateOperatorOverloading(EvaluationContext context, JsValue originalLeftValue, JsValue rval)
     {
         string? operatorClrName = null;
         switch (_operator)
@@ -859,28 +868,13 @@ internal sealed class JintAssignmentExpression : JintExpression
                 break;
         }
 
-        if (operatorClrName != null)
+        if (operatorClrName is not null
+            && JintBinaryExpression.TryOperatorOverloading(context, originalLeftValue, rval, operatorClrName, out var result))
         {
-            var rval = _right.GetValue(context);
-
-            // If RHS suspended, return immediately so the caller can detect
-            // IsSuspended and save state. Without this, the operator-switch
-            // below would call _right.GetValue again, re-running side effects
-            // inside the await argument and registering a second pair of
-            // promise handlers.
-            if (context.IsSuspended())
-            {
-                return rval;
-            }
-
-            if (JintBinaryExpression.TryOperatorOverloading(context, originalLeftValue, rval, operatorClrName, out var result))
-            {
-                newLeftValue = JsValue.FromObject(context.Engine, result);
-                handledByOverload = true;
-            }
+            return JsValue.FromObject(context.Engine, result);
         }
 
-        return newLeftValue;
+        return null;
     }
 
     private JsValue NamedEvaluation(EvaluationContext context, JintExpression expression)

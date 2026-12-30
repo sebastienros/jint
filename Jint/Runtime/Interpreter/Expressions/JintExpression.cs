@@ -36,9 +36,9 @@ internal abstract class JintExpression
     /// <summary>
     /// Tells this node that whoever built it will evaluate it as the base of the next link in the same
     /// optional chain, and so will consume <see cref="ShortCircuited"/> rather than mistake it for a value.
-    /// Only the two link types — <see cref="JintMemberExpression"/> and <see cref="JintCallExpression"/> —
-    /// can short-circuit at all, so every other node ignores the request. Build time only; nothing calls
-    /// this during evaluation.
+    /// Only the link types — <see cref="JintMemberExpression"/>, <see cref="JintPrivateMemberExpression"/> and
+    /// <see cref="JintCallExpression"/> — can short-circuit at all, so every other node ignores the request.
+    /// Build time only; nothing calls this during evaluation.
     /// </summary>
     internal virtual void EnableShortCircuitPropagation()
     {
@@ -247,7 +247,7 @@ internal abstract class JintExpression
             NodeType.ArrayExpression => JintArrayExpression.Build((ArrayExpression) expression),
             NodeType.ArrowFunctionExpression => new JintArrowFunctionExpression((ArrowFunctionExpression) expression),
             NodeType.BinaryExpression => JintBinaryExpression.Build((NonLogicalBinaryExpression) expression),
-            NodeType.CallExpression => new JintCallExpression((CallExpression) expression),
+            NodeType.CallExpression => JintCallExpression.Build((CallExpression) expression),
             NodeType.ConditionalExpression => new JintConditionalExpression((ConditionalExpression) expression),
             NodeType.FunctionExpression => new JintFunctionExpression((FunctionExpression) expression),
             NodeType.Identifier => new JintIdentifierExpression((Identifier) expression),
@@ -260,12 +260,12 @@ internal abstract class JintExpression
                 Operator.NullishCoalescing => new NullishCoalescingExpression((LogicalExpression) expression),
                 _ => null
             },
-            NodeType.MemberExpression => new JintMemberExpression((MemberExpression) expression),
+            NodeType.MemberExpression => JintMemberExpression.Build((MemberExpression) expression),
             NodeType.NewExpression => JintNewExpression.Build((NewExpression) expression),
             NodeType.ObjectExpression => JintObjectExpression.Build((ObjectExpression) expression),
             NodeType.SequenceExpression => new JintSequenceExpression((SequenceExpression) expression),
             NodeType.ThisExpression => new JintThisExpression((ThisExpression) expression),
-            NodeType.UpdateExpression => new JintUpdateExpression((UpdateExpression) expression),
+            NodeType.UpdateExpression => JintUpdateExpression.Build((UpdateExpression) expression),
             NodeType.UnaryExpression => JintUnaryExpression.Build((NonUpdateUnaryExpression) expression),
             NodeType.SpreadElement => new JintSpreadExpression((SpreadElement) expression),
             NodeType.TemplateLiteral => new JintTemplateLiteralExpression((TemplateLiteral) expression),
@@ -276,7 +276,7 @@ internal abstract class JintExpression
             NodeType.MetaProperty => new JintMetaPropertyExpression((MetaProperty) expression),
             NodeType.ChainExpression => ((ChainExpression) expression).Expression.Type == NodeType.CallExpression
                 ? new JintCallExpression((CallExpression) ((ChainExpression) expression).Expression)
-                : new JintMemberExpression((MemberExpression) ((ChainExpression) expression).Expression),
+                : JintMemberExpression.Build((MemberExpression) ((ChainExpression) expression).Expression),
             NodeType.AwaitExpression => new JintAwaitExpression((AwaitExpression) expression),
             NodeType.YieldExpression => new JintYieldExpression((YieldExpression) expression),
             _ => null
