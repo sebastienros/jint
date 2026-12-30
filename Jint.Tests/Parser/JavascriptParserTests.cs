@@ -179,4 +179,20 @@ public class JavascriptParserTests
     {
         Invoking(() => new Parser().ParseScript(code)).Should().ThrowExactly<Acornima.SyntaxErrorException>();
     }
+
+    /// <summary>A script has no scope that ends, so its top level cannot declare a resource. A block or a function can.</summary>
+    [Fact]
+    public void AUsingDeclarationAtTheTopLevelOfAScriptIsASyntaxError()
+    {
+        const string Code = "using r = { [Symbol.dispose]() { } };";
+        var engine = new Engine();
+        engine.SetValue("code", Code);
+
+        Invoking(() => engine.Execute(Code)).Should().ThrowExactly<JavaScriptException>();
+        Invoking(() => engine.Execute(Code, parsingOptions: ScriptParsingOptions.Default)).Should().ThrowExactly<JavaScriptException>();
+        Invoking(() => Engine.PrepareScript(Code)).Should().Throw<Exception>();
+        engine.Evaluate("try { eval(code); } catch (e) { e.name; }").AsString().Should().Be("SyntaxError");
+
+        engine.Execute("{ " + Code + " } new Function(code)();");
+    }
 }
