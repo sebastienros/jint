@@ -1,0 +1,7 @@
+page: errors
+kind: change
+title: "Code evaluated in the outermost frame of a strict script is strict"
+v4: "At a pause in a function, `q = 7` evaluated in that frame created a global variable."
+v5: "It is a `ReferenceError` when there is no `q`."
+todo: "Declare it with `var q = 7`, or write `globalThis.q = 7`."
+refs: [5292]

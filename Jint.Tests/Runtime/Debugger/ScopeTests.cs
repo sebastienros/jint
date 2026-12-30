@@ -706,12 +706,12 @@ public class ScopeTests
     }
 
     [Test]
-    public void AReturnedCallGivesItsClosureNoBindingsToInspect()
+    public void AReturnedCallGivesItsClosureTheBindingsToInspect()
     {
-        // The closure reads nothing of the call that made it, so that call's environment is reused by the next one and
-        // holds no bindings in between. Its names must not come back without values, however often it was used. An arrow,
-        // because in debug mode any other function has an arguments binding that keeps its scope in the list, and a
-        // breakpoint, because a debugger statement takes the functions around it off the path that reuses environments.
+        // The closure reads nothing of the call that made it, so without the debugger that call's environment is reused
+        // by the next one and holds no bindings in between. With it, nothing is reused: the names must never come back
+        // without values. An arrow, because in debug mode any other function has an arguments binding that keeps its scope
+        // in the list, and a breakpoint, because a debugger statement alone keeps the environments around it from reuse.
         const string script = @"const make = (p, q) => {
     var r = p + q;
     return () => {
@@ -729,8 +729,9 @@ last();";
             engine.Execute(script);
         }, (engine, info) =>
         {
-            info.CurrentScopeChain.Should().NotContain(s => s.ScopeType == DebugScopeType.Closure);
-            engine.Debugger.Evaluate("typeof p + typeof q + typeof r").AsString().Should().Be("undefinedundefinedundefined");
+            var scope = info.CurrentScopeChain.Should().ContainSingle(s => s.ScopeType == DebugScopeType.Closure).Which;
+            scope.BindingNames.Should().BeEquivalentTo("p", "q", "r");
+            engine.Debugger.Evaluate("[p, q, r].join()").AsString().Should().Be("5,6,11");
         });
     }
 }

@@ -59,7 +59,7 @@ that runs twice; usually nothing throws.
   names takes a new array. Add a name to a scope that already exists with a binding method of `DeclarativeEnvironment` and not in its
   `_dictionary`: `AddBinding` then ends the paths that passed the scope while it lacked the name.
 - **Slots do not say that an environment may be used again.** A block with a closure has slots, so that a site recognises its next
-  scope, and needs a new environment for each entry: ask `BlockState.CanReuseEnvironment`.
+  scope, and needs a new environment for each entry: ask `BlockState.CanReuseEnvironment`, and keep none in debug mode.
 - **What a script declares at its top level with `let`, `const` or `class` has a slot too**, in a `GlobalLexicalSegment` that no
   chain of environments contains: `SlotLocationCache` compares the global environment and hands out the segment. Such a binding
   never owns a string, because the host and later scripts read it. A segment is never resized; each script adds its own.

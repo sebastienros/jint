@@ -328,7 +328,7 @@ public sealed class ScriptFunction : Function, IConstructor
             var context = _engine._evaluationContext;
 
             var result = _functionDefinition.EvaluateBody(context, this, arguments, state);
-            if (!state.EnvironmentMayEscape)
+            if (state.EnvironmentIsReusable(_engine))
             {
                 funcEnv = localEnv;
             }

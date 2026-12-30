@@ -22,6 +22,7 @@ public sealed class Reference
     {
         _base = baseValue;
         _referencedName = referencedName;
+        _strict = strict;
         _thisValue = thisValue;
     }
 

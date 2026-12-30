@@ -160,7 +160,7 @@ internal sealed class JintFunctionDefinition
         }
 
         // The argument is evaluated only when there is an arguments object to tell.
-        argumentsInstance?.FunctionWasCalled(environmentOutlivesCall: state.EnvironmentMayEscape);
+        argumentsInstance?.FunctionWasCalled(environmentOutlivesCall: !state.EnvironmentIsReusable(context.Engine));
         return result;
     }
 

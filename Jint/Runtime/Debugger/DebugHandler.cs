@@ -169,10 +169,17 @@ public class DebugHandler
     /// What the code declares with <c>let</c>, <c>const</c> or <c>class</c> exists for this evaluation only. A
     /// <c>var</c> or a function with a name that is in scope at the paused position uses that variable:
     /// <c>var x = 7</c> and <c>function x() {}</c> write to it, <c>var x;</c> leaves it as it is, and a write to a
-    /// constant is a <c>TypeError</c>. With any other name it creates a property of the global object, which the next
+    /// constant is a <c>TypeError</c>, but a function with the name of the function expression it is paused in is ignored
+    /// without an error. With any other name it creates a property of the global object, which the next
     /// evaluation and the script see and <c>delete</c> removes. Where strict code is paused, <c>var q = 7</c> does that
-    /// too, while <c>q = 7</c> for a new name is a <c>ReferenceError</c>. When the evaluated code itself begins with
+    /// too, while <c>q = 7</c> for a new name is a <c>ReferenceError</c> and <c>delete q</c> a <c>SyntaxError</c>:
+    /// <c>Reflect.deleteProperty(globalThis, 'q')</c> removes the property there. When the evaluated code itself begins with
     /// <c>'use strict'</c>, all its names exist for this evaluation only. Code that fails keeps what it declared before.
+    /// </para>
+    /// <para>
+    /// A function that the code creates keeps the variables it sees, as a function of the script does. Without
+    /// <see cref="Options.DebuggerOptions.Enabled"/>, as in a host callback of an engine that has no debugger, it can lose
+    /// them when the script leaves their scope, because the engine then uses that scope again.
     /// </para>
     /// <para>
     /// Browsers differ in three cases. They refuse a <c>var</c> or a function with the name of a global <c>let</c>. A
@@ -556,13 +563,14 @@ public class DebugHandler
 
         // A function's [[PrivateEnvironment]] and [[Realm]] are exactly what PrepareForOrdinaryCall puts
         // on its execution context. The global frame has no function, so it keeps the running realm, and
-        // its code is strict only when it is a module's.
+        // its program or the engine says whether its code is strict.
         return new FrameEnvironments(
             lexicalEnvironment,
             variableEnvironment,
             function?._privateEnvironment,
             function?._realm ?? activeContext.Realm,
-            function?._functionDefinition?.Strict ?? variableEnvironment is ModuleEnvironment);
+            function?._functionDefinition?.Strict
+                ?? (frame.Engine._isStrict || variableEnvironment is ModuleEnvironment || frame.Program is { Strict: true }));
     }
 
     /// <summary>

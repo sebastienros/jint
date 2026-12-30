@@ -6,7 +6,7 @@ using Jint.Runtime.Debugger;
 namespace Jint.Tests.Runtime.Debugger;
 
 /// <summary>
-/// The engine reuses the environment of a constructor that no closure of the script can hold. A host can hold it all the
+/// The engine reuses the environment of a function that no closure of the script can hold. A host can hold it all the
 /// same after a breakpoint, as a scope or in a closure it evaluated there, so an engine with the debugger on reuses none.
 /// </summary>
 /// <remarks>
@@ -16,7 +16,9 @@ namespace Jint.Tests.Runtime.Debugger;
 public class EnvironmentReuseTests
 {
     [Test]
-    public void WhatTheDebuggerTookInAConstructorKeepsTheValuesOfItsActivation(
+    public void WhatTheDebuggerTookKeepsTheValuesOfItsActivation(
+        [Values("", "new ")] string first,
+        [Values("", "new ")] string later,
         [Values("", "'use strict';")] string directive,
         [Values("", "if (n > 0) F(a + 'r', n - 1);", "if (n > 0) new F(a + 'r', n - 1);")] string recursion)
     {
@@ -26,7 +28,7 @@ public class EnvironmentReuseTests
             b;
             {{recursion}}
             }
-            """);
+            """, first, later);
     }
 
     [Test]
@@ -38,7 +40,7 @@ public class EnvironmentReuseTests
             var b = a;
             b;
             this.value = b; } }
-            """);
+            """, "new ", "new ");
     }
 
     [Test]
@@ -65,13 +67,85 @@ public class EnvironmentReuseTests
         seen.Should().Be("one");
     }
 
+    /// <summary>
+    /// A block, a loop and a catch clause have environments of their own. The second one is that of the next iteration
+    /// as well as that of the next call.
+    /// </summary>
+    [TestCase("{ let b = a, c = a;", "}")]
+    [TestCase("for (let b = a, n = 0; n < 2; n++, b += 'x') { let c = b;", "}")]
+    [TestCase("for (let b = a, c = a, n = 0; n < 2; n++, b = c = 'x') {", "}")]
+    [TestCase("for (var n = 0; n < 2; n++) { let b = n === 0 ? a : 'x', c = b;", "}")]
+    [TestCase("var n = 0; while (n++ < 2) { let b = n === 1 ? a : 'x', c = b;", "}")]
+    [TestCase("for (const b of [a, 'x']) { let c = b;", "}")]
+    [TestCase("for (const { b, c } of [{ b: a, c: a }, { b: 'x', c: 'x' }]) {", "}")]
+    [TestCase("for (const b in { [a]: 0, x: 0 }) { const c = b;", "}")]
+    [TestCase("try { throw a; } catch (b) { let c = b;", "}")]
+    [TestCase("try { throw { b: a, c: a }; } catch ({ b, c }) {", "}")]
+    [TestCase("switch (1) { case 1: let b = a, c = a;", "}")]
+    public void WhatTheDebuggerTookInAStatementKeepsTheValuesOfItsRound(string head, string end)
+    {
+        AssertFirstActivationIsKept($$"""
+            function F(a) { {{head}}
+
+            b;
+            {{end}} }
+            """, "", "", "b", "c");
+    }
+
+    [Test]
+    public void WhatTheDebuggerTookInAStrictEvalKeepsItsValues()
+    {
+        var engine = CreateEngine();
+        JsValue? closure = null;
+        engine.Debugger.Break += (_, _) =>
+        {
+            closure ??= engine.Debugger.Evaluate("(() => b)");
+            return StepMode.None;
+        };
+
+        // The first run of a source is not cached yet, so the environment of the second is the first that is reused.
+        engine.Execute("""
+            function F(a, stop) { 'use strict'; return eval('let b = a; if (stop) { debugger; } b;'); }
+            F('0', false); F('1', true); F('2', false); F('3', false);
+            """);
+
+        engine.Invoke(closure!).Should().Be("1");
+    }
+
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-createmappedargumentsobject: nothing ends the mapping when the call returns, so a
+    /// closure that writes the parameter afterwards still changes the arguments object.
+    /// </summary>
+    [Test]
+    public void AClosureOfTheDebuggerStillWritesThroughToTheArgumentsObject([Values("", "new ")] string call)
+    {
+        var engine = CreateEngine();
+        engine.Execute("""
+            function F(a) {
+            var kept = arguments;
+            kept; }
+            """);
+
+        JsValue? closure = null;
+        engine.Debugger.BreakPoints.Set(new BreakPoint(3, 0));
+        engine.Debugger.Break += (_, _) =>
+        {
+            closure ??= engine.Debugger.Evaluate("(() => { a = 'written'; return kept[0] + kept.length; })");
+            return StepMode.None;
+        };
+
+        engine.Execute($"{call}F('1'); {call}F('2');");
+
+        engine.Invoke(closure!).Should().Be("written1");
+    }
+
     private static Engine CreateEngine() => new(options =>
     {
         options.Debugger.Enabled = true;
         options.Debugger.StatementHandling = DebuggerStatementHandling.Script;
     });
 
-    private static void AssertFirstActivationIsKept(string script)
+    private static void AssertFirstActivationIsKept(string script, string first, string later, string left = "a", string right = "b")
     {
         var engine = CreateEngine();
         engine.Execute(script);
@@ -81,17 +155,16 @@ public class EnvironmentReuseTests
         engine.Debugger.BreakPoints.Set(new BreakPoint(3, 0));
         engine.Debugger.Break += (_, info) =>
         {
-            closure ??= engine.Debugger.Evaluate("(() => a + b)");
-            scope ??= info.CurrentScopeChain.First(x => x.BindingNames.Contains("a"));
+            closure ??= engine.Debugger.Evaluate($"(() => {left} + {right})");
+            scope ??= info.CurrentScopeChain.First(x => x.BindingNames.Contains(left));
             return StepMode.None;
         };
 
-        engine.Execute("new F('1', 1);");
+        engine.Execute($"{first}F('1', 1);");
         engine.Invoke(closure!).Should().Be("11");
 
-        engine.Execute("new F('2', 1);");
+        engine.Execute($"{later}F('2', 1);");
         engine.Invoke(closure!).Should().Be("11");
-        scope!.GetBindingValue("a").Should().Be("1");
-        scope.GetBindingValue("b").Should().Be("1");
+        scope!.GetBindingValue(left).Should().Be("1");
     }
 }
