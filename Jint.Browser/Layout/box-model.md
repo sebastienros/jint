@@ -224,8 +224,9 @@ layout-free native computed query on demand ([CSSOM §9](https://drafts.csswg.or
 For a connected current-document HTML box to which width/height apply, every declaration reads the
 same `SizeQuery` dimensions as rectangles: an ordinary leaf can answer `1280px`/`16px` even when its
 authored dimensions are `40px`/`12px`. Horizontal flex still consumes its own computed width/basis.
-Ordinary non-replaced inline elements, `display:none`/`contents`, and missing boxes retain computed
-dimensions. The supported inline replaced-element classification uses synthetic boxes, without intrinsic
+Inline boxes, `display:none`/`contents`, and missing boxes retain computed dimensions, `auto` included.
+`SizeQuery.IsInline` decides which box is inline, for these, the percentage edges below and `clientLeft` alike:
+replaced elements, form controls, `meter` and `progress` are not, and use synthetic boxes, without intrinsic
 image or font measurements. Width queries do not measure height or place boxes; height queries request
 width only if the existing flex algorithm needs it. Authored inline and rule declarations stay unchanged.
 

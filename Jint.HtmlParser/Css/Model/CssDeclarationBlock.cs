@@ -413,7 +413,8 @@ internal sealed class CssDeclarationBlock
         if (name.StartsWith("--", StringComparison.Ordinal)) return text;
         var zeroed = CssTextOperations.WithLeadingZero(text);
         if (!ReferenceEquals(zeroed, text)) return zeroed;
-        if (text == "0" && name != "line-height" && (name is "width" or "height" or "top" or "right" or "bottom" or "left" or "flex-basis" or "font-size" ||
+        if (text == "0" && name != "line-height" && (name is "width" or "height" or "top" or "right" or "bottom" or "left" or "flex-basis" or "font-size" or
+            "letter-spacing" or "word-spacing" ||
             name.StartsWith("margin-", StringComparison.Ordinal) || name.StartsWith("padding-", StringComparison.Ordinal) ||
             name.EndsWith("-width", StringComparison.Ordinal) || name.EndsWith("-height", StringComparison.Ordinal) ||
             name.EndsWith("-gap", StringComparison.Ordinal))) return "0px";

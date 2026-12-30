@@ -31,8 +31,10 @@ internal static class ResolvedStyle
             style.VerifyRead();
             return value;
         }
+        // CSSOM §9: a size is the used value where the property applies, which it does not to a non-replaced inline box
+        // (CSS 2 §10.2, §10.5).
         if ((name is "width" or "height" || name == "grid-template-columns" && ResolvedValueText.IsGridContainer(style)) &&
-            SizesOf(style, element, runtime) is { } sizes && sizes.HasBox(element))
+            SizesOf(style, element, runtime) is { } sizes && sizes.HasBox(element) && !sizes.IsInline(element))
         {
             value = name == "grid-template-columns"
                 ? ResolvedValueText.GridColumns(ResolvedLengths.Resolve(name, property, style, viewport), style, sizes.Width(element),

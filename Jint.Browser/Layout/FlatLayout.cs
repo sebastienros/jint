@@ -1262,17 +1262,19 @@ internal sealed partial class FlatLayout
         }
 
         /// <summary>
-        /// Whether <paramref name="element"/>'s box is inline. A replaced element is laid out as a box of its own although
-        /// its display computes to inline, and a flex or grid item, a float and an absolutely positioned box are blocks
-        /// (https://drafts.csswg.org/css-display-3/#transformations).
+        /// Whether <paramref name="element"/>'s box is inline. A replaced element, a form control and a gauge are boxes of
+        /// their own although their display computes to inline
+        /// (https://html.spec.whatwg.org/multipage/rendering.html#widgets), and a flex or grid item, a float, an absolutely
+        /// positioned box and the root are blocks (https://drafts.csswg.org/css-display-3/#transformations).
         /// </summary>
         internal bool IsInline(Element element)
             => cascade?.LayoutOf(element) is { } style && CssCascade.ValueOf(style, "display") == "inline"
-                && element is not { NamespaceUri: Jint.HtmlParser.Namespaces.Html, LocalName: "img" or "iframe" or "video" or "audio" or "canvas" or "embed" or "object" }
+                && element is not { NamespaceUri: Jint.HtmlParser.Namespaces.Html, LocalName: "img" or "iframe" or "video" or "audio" or "canvas" or "embed" or "object" or "input" or "select" or "textarea" or "button" or "meter" or "progress" }
                 && (element is not { NamespaceUri: Jint.HtmlParser.Namespaces.Svg, LocalName: "svg" } || element.ParentNode is Element { NamespaceUri: Jint.HtmlParser.Namespaces.Svg })
                 && !IsOutOfFlow(element, cascade)
                 && CssCascade.ValueOf(style, "float") is null or "" or "none"
-                && (BoxParent(element) is not { } parent || FlexRow.ArrangementOf(parent, cascade) == FlexRow.Arrangement.Flow);
+                // Only the root has a box and no box around it.
+                && BoxParent(element) is { } parent && FlexRow.ArrangementOf(parent, cascade) == FlexRow.Arrangement.Flow;
 
         /// <summary>
         /// The width a percentage margin or padding of <paramref name="element"/> is of, or <see langword="null"/> without a

@@ -419,9 +419,9 @@ public sealed class ComputedStyleTests
                 style.color === color
               ].join('|');
             })()
-            """)).Should().Be("visible|1280px||false|true|false|true");
-        (await page.EvaluateAsync<string>("getComputedStyle(document.querySelector('.outer')).width")).Should().Be("1280px");
-        (await page.EvaluateAsync<string>("getComputedStyle(document.querySelector('.inner')).width")).Should().Be("1280px");
+            """)).Should().Be("visible|auto||false|true|false|true");
+        (await page.EvaluateAsync<string>("getComputedStyle(document.querySelector('.outer')).width")).Should().Be("10px");
+        (await page.EvaluateAsync<string>("getComputedStyle(document.querySelector('.inner')).width")).Should().Be("auto");
         (await page.EvaluateAsync<string>("getComputedStyle(document.getElementById('t')).cssText")).Should().BeEmpty();
         (await page.EvaluateAsync<string>("getComputedStyle(document.getElementById('root-child')).getPropertyValue('text-decoration')"))
             .Should().Be("underline solid red");
