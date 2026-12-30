@@ -75,15 +75,16 @@ public sealed class TypeReference : Constructor, IObjectWrapper
     /// <summary>What stands for the parameter at <paramref name="index"/> when the script leaves it out.</summary>
     private static JsValue? DefaultArgument(Engine engine, MethodDescriptor method, int index)
     {
-        if (method.GetDefaultValue(index) is IntPtr or UIntPtr)
-        {
-            // No JavaScript value converts to these. For undefined, MethodDescriptor.TryCall takes the declared value itself.
-            return Undefined;
-        }
+        var parameter = method.Parameters[index];
+
+        // No JavaScript value converts to an IntPtr or a UIntPtr, and an [Optional] parameter need not declare a value. For
+        // undefined, MethodDescriptor.TryCall finds the value itself.
+        var defaultValue = !parameter.HasDefaultValue || method.GetDefaultValue(index) is IntPtr or UIntPtr
+            ? Undefined
+            : FromObject(engine, parameter.DefaultValue);
 
         // A parameter typed as one kind of JsValue is left null, as for a method: its default is no value of that kind but
         // the JavaScript null.
-        var defaultValue = FromObject(engine, method.Parameters[index].DefaultValue);
         return method.AcceptsJsValue(index, defaultValue) ? defaultValue : null;
     }
 

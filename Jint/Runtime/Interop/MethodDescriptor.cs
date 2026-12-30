@@ -675,7 +675,13 @@ internal sealed class MethodDescriptor
                     // undefined is considered missing, null is considered explicit value. The binder of the .NET Framework
                     // would refuse the number that the metadata has for some types, so it gets only what is left to it.
                     var declared = GetDefaultValue(i);
-                    converted = declared is DBNull ? System.Type.Missing : declared;
+                    if (declared is DBNull)
+                    {
+                        // The binder has nothing for an [Optional] parameter that declares no value: null gives it the one of its type.
+                        declared = methodParameter.HasDefaultValue ? System.Type.Missing : null;
+                    }
+
+                    converted = declared;
                 }
                 else if (value is JsNumber jsNumber && InteropHelper.TryConvertNumberFast(jsNumber._value, parameterType, out converted))
                 {

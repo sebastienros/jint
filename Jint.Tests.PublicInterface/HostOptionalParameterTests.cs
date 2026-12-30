@@ -102,6 +102,27 @@ public class HostOptionalParameterTests
         public string Text => $"{maybeSigned} {unsigned} {maybeUnsigned}";
     }
 
+    /// <summary>
+    /// The default value of the type, for an <c>object</c> too, where C# passes the marker
+    /// <see cref="System.Reflection.Missing"/> instead.
+    /// </summary>
+    [Test]
+    [TestCase("new Unset().Text", "0 <null>")]
+    [TestCase("new Unset(undefined, undefined).Text", "0 <null>")]
+    [TestCase("new Unset(3).Text", "3 <null>")]
+    public void AConstructorGetsTheDefaultValueOfTheTypeWhenAnOptionalParameterDeclaresNone(string call, string expected)
+    {
+        var engine = new Engine();
+        engine.SetValue("Unset", typeof(OptionalWithoutDefaults));
+
+        engine.Evaluate(call).AsString().Should().Be(expected);
+    }
+
+    public sealed class OptionalWithoutDefaults([Optional] int number, [Optional] object? value)
+    {
+        public string Text => $"{number} {value ?? "<null>"}";
+    }
+
     /// <summary>The constructor that needs no default value stays the one that a call with one argument means.</summary>
     public sealed class Sized
     {
