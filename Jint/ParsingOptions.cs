@@ -64,7 +64,6 @@ public sealed record ScriptParsingOptions : IParsingOptions
     private static readonly ParserOptions _defaultParserOptions = Engine.BaseParserOptions with
     {
         AllowReturnOutsideFunction = true,
-        AllowTopLevelUsing = true,
         OnRegExp = Engine.DeferredAdaptiveRegExpHandler,
         // OnNode (source-text retention) is applied conditionally in ApplyTo based on RetainFunctionSourceText.
     };
@@ -82,12 +81,6 @@ public sealed record ScriptParsingOptions : IParsingOptions
     /// Defaults to <see langword="true"/>.
     /// </summary>
     public bool AllowReturnOutsideFunction { get; init; } = _defaultParserOptions.AllowReturnOutsideFunction;
-
-    /// <summary>
-    /// Gets or sets whether to allow using declarations at the top level.
-    /// Defaults to <see langword="true"/>.
-    /// </summary>
-    public bool AllowTopLevelUsing { get; init; } = _defaultParserOptions.AllowTopLevelUsing;
 
     /// <inheritdoc/>
     public bool? CompileRegex { get; init; }
@@ -113,7 +106,6 @@ public sealed record ScriptParsingOptions : IParsingOptions
     internal ParserOptions ApplyTo(ParserOptions baseOptions, RegexCompilation fallbackRegexCompilation, TimeSpan? fallbackRegexTimeout) => baseOptions with
     {
         AllowReturnOutsideFunction = AllowReturnOutsideFunction,
-        AllowTopLevelUsing = AllowTopLevelUsing,
         OnRegExp = GetOnRegExpHandler(fallbackRegexCompilation, fallbackRegexTimeout),
         OnNode = RetainFunctionSourceText ? Engine.DefaultNodeHandler : null,
         Tolerant = Tolerant,
