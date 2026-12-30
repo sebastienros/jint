@@ -2767,7 +2767,7 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
         {
             return member switch
             {
-                PropertyInfo pi => new PropertyAccessor(pi),
+                PropertyInfo pi => new PropertyAccessor(pi, TypeResolver.AllowNonPublicSetter(engine)),
                 MethodBase mb => new MethodAccessor(target.GetType(), MethodDescriptor.Build(new[] { mb })),
                 FieldInfo fi => new FieldAccessor(fi),
                 _ => null

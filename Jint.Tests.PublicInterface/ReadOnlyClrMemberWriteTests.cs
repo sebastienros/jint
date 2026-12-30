@@ -1,3 +1,4 @@
+using System.Reflection;
 using Jint.Runtime;
 using Jint.Runtime.Interop;
 
@@ -46,6 +47,17 @@ public class ReadOnlyClrMemberWriteTests
         public string this[string key] => _values.TryGetValue(key, out var value) ? value : null;
     }
 
+    public class IndexerWithPrivateSetter
+    {
+        private readonly Dictionary<string, string> _values = new(StringComparer.Ordinal) { ["a"] = Initial };
+
+        public string this[string key]
+        {
+            get => _values.TryGetValue(key, out var value) ? value : null;
+            private set => _values[key] = value;
+        }
+    }
+
     public class SetterOnlyHost
     {
         public string Written;
@@ -64,6 +76,12 @@ public class ReadOnlyClrMemberWriteTests
 
         public const string Constant = Initial;
 
+        public static string PrivateSetter { get; private set; } = Initial;
+    }
+
+    // apart from StaticHost, because a test writes to it
+    public static class NonPublicStaticHost
+    {
         public static string PrivateSetter { get; private set; } = Initial;
     }
 
@@ -245,6 +263,80 @@ public class ReadOnlyClrMemberWriteTests
 
         engine.Evaluate("host.a").AsString().Should().Be(Initial);
         host["a"].Should().Be(Initial);
+    }
+
+    [Test]
+    public void SloppyWriteThroughIndexerWithPrivateSetterIsSilentlyIgnored()
+    {
+        var host = new IndexerWithPrivateSetter();
+        var engine = CreateEngine(host);
+
+        engine.Evaluate("host.a = 'written';");
+
+        engine.Evaluate("host.a").AsString().Should().Be(Initial);
+        host["a"].Should().Be(Initial);
+    }
+
+    [Test]
+    public void StrictWriteThroughIndexerWithPrivateSetterThrowsTypeError()
+    {
+        var host = new IndexerWithPrivateSetter();
+        var engine = CreateEngine(host);
+
+        AssertTypeError(engine, "'use strict'; host.a = 'written';", "a");
+
+        engine.Evaluate("host.a").AsString().Should().Be(Initial);
+        host["a"].Should().Be(Initial);
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // a host that reports non-public properties keeps their setters
+    // ---------------------------------------------------------------------------------------------
+
+    private static Engine CreateNonPublicEngine() => new Engine(options =>
+    {
+        options.Interop.AllowWrite = true;
+        options.Interop.ObjectWrapperReportedPropertyBindingFlags |= BindingFlags.NonPublic;
+    });
+
+    [TestCase("PrivateSetter")]
+    [TestCase("InternalSetter")]
+    [TestCase("ProtectedSetter")]
+    [TestCase("PrivateInit")]
+    public void NonPublicBindingFlagKeepsNonPublicSetterWritable(string member)
+    {
+        var host = new Host();
+        var engine = CreateNonPublicEngine().SetValue("host", host);
+
+        engine.Evaluate($"'use strict'; host.{member} = 'written'; host.{member}").AsString().Should().Be("written");
+
+        typeof(Host).GetProperty(member).GetValue(host).Should().Be("written");
+
+        // the accessor cache is shared between engines, but partitioned by the binding flags
+        AssertTypeError(CreateEngine(host), $"'use strict'; host.{member} = 'again';", member);
+    }
+
+    [Test]
+    public void NonPublicBindingFlagKeepsPrivateIndexerSetterWritable()
+    {
+        var host = new IndexerWithPrivateSetter();
+        var engine = CreateNonPublicEngine().SetValue("host", host);
+
+        engine.Evaluate("'use strict'; host.a = 'written';");
+
+        host["a"].Should().Be("written");
+        AssertTypeError(CreateEngine(host), "'use strict'; host.a = 'again';", "a");
+    }
+
+    [Test]
+    public void NonPublicBindingFlagKeepsPrivateStaticSetterWritable()
+    {
+        var engine = CreateNonPublicEngine();
+        engine.SetValue("Host", TypeReference.CreateTypeReference(engine, typeof(NonPublicStaticHost)));
+
+        engine.Evaluate("'use strict'; Host.PrivateSetter = 'written';");
+
+        NonPublicStaticHost.PrivateSetter.Should().Be("written");
     }
 
     // ---------------------------------------------------------------------------------------------

@@ -9,12 +9,13 @@ internal sealed class PropertyAccessor : CompilableMemberAccessor
 
     public PropertyAccessor(
         PropertyInfo propertyInfo,
+        bool allowNonPublicSetter,
         PropertyInfo? indexerToTry = null)
         : base(propertyInfo, propertyInfo.PropertyType, indexerToTry)
     {
         _propertyInfo = propertyInfo;
         // not CanWrite, which is also true for a private, internal or protected setter
-        _writable = propertyInfo.GetSetMethod() is not null;
+        _writable = propertyInfo.GetSetMethod(allowNonPublicSetter) is not null;
     }
 
     public override bool Readable => _propertyInfo.CanRead;
