@@ -1,5 +1,6 @@
 #nullable enable
 
+using System.Runtime.InteropServices;
 using Jint.Native;
 
 namespace Jint.Tests.PublicInterface;
@@ -173,12 +174,103 @@ public class HostOptionalParameterTests
 
     #endregion
 
+    #region constructors
+
+    /// <summary>The metadata has only the number of some of these default values.</summary>
+    [Theory]
+    [InlineData("new Made(undefined, undefined).Text", "One -5")]
+    [InlineData("new Made().Text", "One -5")]
+    [InlineData("new Made(0).Text", "Zero -5")]
+    [InlineData("new Native().Text", "6 7 8")]
+    [InlineData("new Sized(1).Text", "int")]
+    public void AConstructorGetsTheDefaultValueThatTheMetadataHasAsANumber(string call, string expected)
+    {
+        var engine = new Engine();
+        engine.SetValue("Made", typeof(MadeWithDefaults));
+        engine.SetValue("Native", typeof(NativeDefaults));
+        engine.SetValue("Sized", typeof(Sized));
+
+        engine.Evaluate(call).AsString().Should().Be(expected);
+    }
+
+    /// <summary>
+    /// The default value of the type, for an <c>object</c> too, where C# passes the marker
+    /// <see cref="System.Reflection.Missing"/> instead.
+    /// </summary>
+    [Theory]
+    [InlineData("new Unset().Text", "0 <null>")]
+    [InlineData("new Unset(undefined, undefined).Text", "0 <null>")]
+    [InlineData("new Unset(3).Text", "3 <null>")]
+    public void AConstructorGetsTheDefaultValueOfTheTypeWhenAnOptionalParameterDeclaresNone(string call, string expected)
+    {
+        var engine = new Engine();
+        engine.SetValue("Unset", typeof(OptionalWithoutDefaults));
+
+        engine.Evaluate(call).AsString().Should().Be(expected);
+    }
+
+#if NET8_0_OR_GREATER
+    /// <summary>On the .NET Framework the binder of reflection fills these in, and refuses its own number.</summary>
+    [Theory]
+    [InlineData("host.Name()", "One")]
+    [InlineData("host.Signed()", "-5")]
+    [InlineData("host.MaybeSigned()", "6")]
+    [InlineData("host.Unsigned()", "7")]
+    [InlineData("host.MaybeUnsigned()", "8")]
+    public void ADefaultValueThatTheMetadataHasAsANumberIsConverted(string call, string expected)
+    {
+        var engine = new Engine();
+        engine.SetValue("host", new WithDefaultsOfOtherTypes());
+
+        engine.Evaluate(call).AsString().Should().Be(expected);
+    }
+#endif
+
+    #endregion
+
     #region hosts
 
     public enum Level
     {
         Zero = 0,
         One = 1,
+    }
+
+    public sealed class MadeWithDefaults(Level? level = Level.One, nint size = -5)
+    {
+        public string Text => $"{level} {size}";
+    }
+
+    public sealed class NativeDefaults(nint? maybeSigned = 6, nuint unsigned = 7, nuint? maybeUnsigned = 8)
+    {
+        public string Text => $"{maybeSigned} {unsigned} {maybeUnsigned}";
+    }
+
+    public sealed class OptionalWithoutDefaults([Optional] int number, [Optional] object? value)
+    {
+        public string Text => $"{number} {value ?? "<null>"}";
+    }
+
+    /// <summary>The constructor that needs no default value stays the one that a call with one argument means.</summary>
+    public sealed class Sized
+    {
+        public Sized(int number, nint size = 5) => Text = $"{number} {size}";
+        public Sized(int _) => Text = "int";
+
+        public string Text { get; }
+    }
+
+    public sealed class WithDefaultsOfOtherTypes
+    {
+        public string Name(Level? level = Level.One) => $"{level}";
+
+        public string Signed(nint size = -5) => $"{size}";
+
+        public string MaybeSigned(nint? size = 6) => $"{size}";
+
+        public string Unsigned(nuint size = 7) => $"{size}";
+
+        public string MaybeUnsigned(nuint? size = 8) => $"{size}";
     }
 
     public sealed class Host

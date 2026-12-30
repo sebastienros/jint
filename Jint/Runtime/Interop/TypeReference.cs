@@ -58,6 +58,22 @@ public sealed class TypeReference : Constructor, IObjectWrapper
 
     private readonly record struct MethodResolverState(Engine Engine, JsCallArguments Arguments);
 
+    /// <summary>What stands for the parameter at <paramref name="index"/> when the script leaves it out.</summary>
+    private static JsValue? DefaultArgument(Engine engine, MethodDescriptor method, int index)
+    {
+        var parameter = method.Parameters[index];
+
+        // No JavaScript value converts to an IntPtr or a UIntPtr, and an [Optional] parameter need not declare a value. For
+        // undefined, MethodDescriptor.Call finds the value itself.
+        var defaultValue = !parameter.HasDefaultValue || method.GetDefaultValue(index) is IntPtr or UIntPtr
+            ? Undefined
+            : FromObject(engine, parameter.DefaultValue);
+
+        // A parameter typed as one kind of JsValue is left null, as for a method: its default is no value of that kind but
+        // the JavaScript null.
+        return method.AcceptsDefault(index, defaultValue) ? defaultValue : null;
+    }
+
     public override ObjectInstance Construct(JsCallArguments arguments, JsValue newTarget)
     {
         static ObjectInstance ObjectCreator(Engine engine, Realm realm, ObjectCreateState state)
@@ -174,10 +190,7 @@ public sealed class TypeReference : Constructor, IObjectWrapper
 
                                 if (arguments.Length - 1 < i || arguments[i].IsUndefined())
                                 {
-                                    // A parameter typed as one kind of JsValue is left null, as for a method: its
-                                    // default is no value of that kind but the JavaScript null.
-                                    var defaultValue = FromObject(engine, currentParameter.DefaultValue);
-                                    newArguments[i] = method.AcceptsDefault(i, defaultValue) ? defaultValue : null!;
+                                    newArguments[i] = DefaultArgument(engine, method, i)!;
                                 }
                             }
                         }
