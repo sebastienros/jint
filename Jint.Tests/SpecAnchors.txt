@@ -915,7 +915,9 @@ ecma262 sec-typedarray-constructors
 ecma262 sec-typedarray-defineownproperty
 ecma262 sec-typedarray-get
 ecma262 sec-typedarraybytelength
+ecma262 sec-typedarraygetelement
 ecma262 sec-typedarraylength
+ecma262 sec-typedarraysetelement
 ecma262 sec-typeof-operator
 ecma262 sec-unary-minus-operator-runtime-semantics-evaluation
 ecma262 sec-undefined

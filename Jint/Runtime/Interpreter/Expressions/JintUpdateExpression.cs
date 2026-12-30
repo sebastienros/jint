@@ -168,6 +168,18 @@ internal sealed class JintUpdateExpression : JintExpression
 
         reference.AssertValid(engine.Realm);
 
+        // An element of a typed array: a Number, so nothing runs between the read and the store.
+        if (reference.Base is JsTypedArray typedArray
+            && !reference.IsSuperReference
+            && reference.ReferencedName is JsNumber index
+            && !engine._resolverWatchesValueBase
+            && typedArray.TryReadNumber(index._value, out var oldNumber)
+            && typedArray.TryWriteNumber(index._value, oldNumber + _change))
+        {
+            engine._referencePool.Return(reference);
+            return JsNumber.Create(_prefix ? oldNumber + _change : oldNumber);
+        }
+
         // The operand as read, until ComputeUpdate makes it the old numeric value a postfix update returns.
         var value = engine.GetValue(reference, false);
 

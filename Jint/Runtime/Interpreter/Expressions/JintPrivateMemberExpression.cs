@@ -324,11 +324,7 @@ internal sealed class PrivateCompoundAssignmentExpression : JintExpression
             return oldValue;
         }
 
-        var value = _right.GetValue(context);
-        if (!_isLogical)
-        {
-            value = _general.ComputeCompoundValue(context, oldValue, value);
-        }
+        var value = _isLogical ? _right.GetValue(context) : _general.EvaluateCompoundValue(context, oldValue);
 
         _left.SetElement(context, target, value);
         return value;

@@ -37,6 +37,10 @@ internal sealed class JintMemberExpression : JintExpression
     // Not readonly: a call or a tagged template whose callee this is clears it at build time (see
     // HandsOnBaseAsReceiver).
     private bool _objectReadKeepsRawEnvironmentWalk;
+
+    // Whether the last base a computed read met was a typed array. Only then does EvaluateNumberOrValue read the
+    // element itself; every other site keeps the lanes of GetValue.
+    private bool _readsTypedArray;
     private ObjectInstance? _cachedReadObject;
     private PropertyDescriptor? _cachedReadDescriptor;
     private uint _cachedReadVersion;
@@ -574,6 +578,12 @@ internal sealed class JintMemberExpression : JintExpression
                 return CompleteReadFromReference(context, engine, unboxedRentedRef);
             }
 
+            // Behind the dense hit above, and for a literal key behind the one below, so that neither pays for it.
+            if (_determinedProperty is null && baseValue is JsTypedArray typedArray)
+            {
+                return ReadTypedArrayBoxed(context, engine, typedArray);
+            }
+
             var property = _determinedProperty ?? _propertyExpression!.GetValue(context);
             context.LastSyntaxElement = _expression;
 
@@ -584,6 +594,11 @@ internal sealed class JintMemberExpression : JintExpression
                 && fastArray.TryGetValueFast(fastIndex, out var fastValue))
             {
                 return fastValue;
+            }
+
+            if (baseValue is JsTypedArray typedArrayOfLiteralKey)
+            {
+                return ReadTypedArrayBoxed(context, engine, typedArrayOfLiteralKey);
             }
 
             // Same lane for a host array-like: one virtual TryGetIndex, no Reference and no key object. Sits
@@ -626,6 +641,57 @@ internal sealed class JintMemberExpression : JintExpression
         }
 
         return CompleteReadFromReference(context, engine, reference);
+    }
+
+    internal override JsValue? EvaluateNumberOrValue(EvaluationContext context, out double number)
+    {
+        if (!_readsTypedArray || context.Engine._resolverWatchesValueBase)
+        {
+            return NumberOrValue(GetValue(context), out number);
+        }
+
+        // Only a computed read that GetValue took through its lane sets the flag, so what follows is that lane.
+        var engine = context.Engine;
+        var baseValue = _objectExpression.GetValue(context);
+        if (baseValue is JsTypedArray typedArray)
+        {
+            return ReadTypedArray(context, engine, typedArray, out number);
+        }
+
+        _readsTypedArray = false;
+        var property = _determinedProperty ?? _propertyExpression!.GetValue(context);
+        context.LastSyntaxElement = _expression;
+        var reference = engine._referencePool.Rent(baseValue, property, engine.ExecutionContext.Strict, thisValue: null);
+        return NumberOrValue(CompleteReadFromReference(context, engine, reference), out number);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private JsValue ReadTypedArrayBoxed(EvaluationContext context, Engine engine, JsTypedArray typedArray)
+    {
+        _readsTypedArray = true;
+        return ReadTypedArray(context, engine, typedArray, out var number) ?? JsNumber.Create(number);
+    }
+
+    /// <summary>
+    /// <c>typedArray[key]</c>, once the base is evaluated: the element in <paramref name="number"/> and null for an
+    /// index in range of a Number array, and the ordinary read for everything else.
+    /// https://tc39.es/ecma262/#sec-typedarray-get
+    /// </summary>
+    private JsValue? ReadTypedArray(EvaluationContext context, Engine engine, JsTypedArray typedArray, out double number)
+    {
+        double index;
+        var key = _determinedProperty is null
+            ? _propertyExpression!.EvaluateNumberOrValue(context, out index)
+            : NumberOrValue(_determinedProperty, out index);
+        context.LastSyntaxElement = _expression;
+
+        if (key is null && typedArray.TryReadNumber(index, out number))
+        {
+            return null;
+        }
+
+        var reference = engine._referencePool.Rent(typedArray, key ?? JsNumber.Create(index), engine.ExecutionContext.Strict, thisValue: null);
+        return NumberOrValue(CompleteReadFromReference(context, engine, reference), out number);
     }
 
     /// <summary>
@@ -1793,8 +1859,7 @@ internal sealed class JintMemberExpression : JintExpression
                 if (slot >= 0)
                 {
                     var oldVal = shapeObj.GetSlot(slot);
-                    var rval = assignment.RightExpression.GetValue(context);
-                    var newVal = assignment.ComputeCompoundValue(context, oldVal, rval);
+                    var newVal = assignment.EvaluateCompoundValue(context, oldVal);
 
                     if ((shapeObj._type & InternalTypes.ShapeMode) != InternalTypes.Empty
                         && ReferenceEquals(shapeObj.ShapeOf, shape))
@@ -1833,8 +1898,7 @@ internal sealed class JintMemberExpression : JintExpression
                     // A host-constructed data descriptor may hold null, which every read turns into undefined.
                     var oldVal = descriptor._value ?? JsValue.Undefined;
                     var versionBefore = baseObject._propertiesVersion;
-                    var rval = assignment.RightExpression.GetValue(context);
-                    var newVal = assignment.ComputeCompoundValue(context, oldVal, rval);
+                    var newVal = assignment.EvaluateCompoundValue(context, oldVal);
 
                     if (baseObject._propertiesVersion == versionBefore
                         && (descriptor._flags & WritablePlainDataMask) == PropertyFlag.Writable)
@@ -1856,8 +1920,7 @@ internal sealed class JintMemberExpression : JintExpression
         // Fallback: complete via the normal Reference pipeline without re-evaluating base.
         var reference = engine._referencePool.Rent(baseValue, determinedProperty, engine.ExecutionContext.Strict, thisValue: null);
         var fallbackOld = engine.GetValue(reference, returnReferenceToPool: false);
-        var fallbackRval = assignment.RightExpression.GetValue(context);
-        var fallbackNew = assignment.ComputeCompoundValue(context, fallbackOld, fallbackRval);
+        var fallbackNew = assignment.EvaluateCompoundValue(context, fallbackOld);
         engine.PutValue(reference, fallbackNew);
         engine._referencePool.Return(reference);
         result = fallbackNew;
@@ -1919,30 +1982,46 @@ internal sealed class JintMemberExpression : JintExpression
             && ArrayInstance.IsArrayIndex(indexNumber, out var fastIndex)
             && fastArray.TryGetValueFast(fastIndex, out var oldVal))
         {
-            var rval = assignment.RightExpression.GetValue(context);
-            var newVal = assignment.ComputeCompoundValue(context, oldVal, rval);
+            result = assignment.EvaluateCompoundValue(context, oldVal);
 
-            if (fastArray.CanUseFastAccess && fastArray.TryWriteExistingDense(fastIndex, newVal))
+            if (!fastArray.CanUseFastAccess || !fastArray.TryWriteExistingDense(fastIndex, result))
             {
-                result = newVal;
-                return true;
+                PutComputed(engine, baseValue, property, result);
             }
 
-            var mutatedRef = engine._referencePool.Rent(baseValue, property, engine.ExecutionContext.Strict, thisValue: null);
-            engine.PutValue(mutatedRef, newVal);
-            engine._referencePool.Return(mutatedRef);
-            result = newVal;
+            return true;
+        }
+
+        if (baseValue is JsTypedArray typedArray
+            && property is JsNumber elementIndex
+            && typedArray.TryReadNumber(elementIndex._value, out var oldNumber))
+        {
+            // The right-hand side can detach or shrink the buffer; TryWriteNumber looks at it as it is afterwards.
+            var newValue = assignment.EvaluateCompoundNumberOrValue(context, oldNumber, out var newNumber);
+            result = newValue ?? JsNumber.Create(newNumber);
+
+            if (newValue is not null || !typedArray.TryWriteNumber(elementIndex._value, newNumber))
+            {
+                PutComputed(engine, baseValue, property, result);
+            }
+
             return true;
         }
 
         var reference = engine._referencePool.Rent(baseValue, property, engine.ExecutionContext.Strict, thisValue: null);
         var fallbackOld = engine.GetValue(reference, returnReferenceToPool: false);
-        var fallbackRval = assignment.RightExpression.GetValue(context);
-        var fallbackNew = assignment.ComputeCompoundValue(context, fallbackOld, fallbackRval);
+        var fallbackNew = assignment.EvaluateCompoundValue(context, fallbackOld);
         engine.PutValue(reference, fallbackNew);
         engine._referencePool.Return(reference);
         result = fallbackNew;
         return true;
+    }
+
+    private static void PutComputed(Engine engine, JsValue baseValue, JsValue property, JsValue value)
+    {
+        var reference = engine._referencePool.Rent(baseValue, property, engine.ExecutionContext.Strict, thisValue: null);
+        engine.PutValue(reference, value);
+        engine._referencePool.Return(reference);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

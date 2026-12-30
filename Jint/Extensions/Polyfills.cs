@@ -454,6 +454,18 @@ internal static class SinglePolyfills
     }
 }
 
+internal static class BitConverterPolyfills
+{
+    extension(BitConverter)
+    {
+#if NETFRAMEWORK || NETSTANDARD2_0
+        // BitConverter.SingleToInt32Bits arrived in .NET Core 2.0 / netstandard2.1.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static int SingleToInt32Bits(float value) => Unsafe.As<float, int>(ref value);
+#endif
+    }
+}
+
 internal static class BytePolyfills
 {
     extension(byte)

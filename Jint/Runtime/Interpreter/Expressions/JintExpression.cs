@@ -182,15 +182,23 @@ internal abstract class JintExpression
     /// </summary>
     internal virtual JsValue? EvaluateNumberOrValue(EvaluationContext context, out double number)
     {
-        var val = GetValue(context);
-        if (val.IsNumber())
+        return NumberOrValue(GetValue(context), out number);
+    }
+
+    /// <summary>
+    /// The answer of <see cref="EvaluateNumberOrValue"/> for a value that is evaluated already.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private protected static JsValue? NumberOrValue(JsValue value, out double number)
+    {
+        if (value.IsNumber())
         {
-            number = Unsafe.As<JsNumber>(val)._value;
+            number = Unsafe.As<JsNumber>(value)._value;
             return null;
         }
 
         number = 0;
-        return val;
+        return value;
     }
 
     /// <summary>

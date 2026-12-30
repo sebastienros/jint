@@ -27,6 +27,9 @@ internal sealed class JintAssignmentExpression : JintExpression
     // before it still does after it. Not a regex literal: that is an object, and converting it runs its toString.
     private readonly bool _rightIsLiteral;
 
+    // Whether the right-hand side is a binary operator, whose GetValue is Evaluate and so puts the current node back.
+    private readonly bool _rightIsBinary;
+
     // Slot-location cache for the discard-mode fast path; see SlotLocationCache for the
     // validity reasoning (with-statement shadowing, pooling, sharing by function instances).
     private SlotLocationCache _slotCache;
@@ -60,6 +63,7 @@ internal sealed class JintAssignmentExpression : JintExpression
         _isCompoundMemberEligible = _leftMember is not null
             && !_maySuspend
             && _operator is not (Operator.NullishCoalescingAssignment or Operator.LogicalAndAssignment or Operator.LogicalOrAssignment);
+        _rightIsBinary = expression.Right is NonLogicalBinaryExpression;
         _rightIsLiteral = expression.Right is Literal
         {
             Kind: TokenKind.StringLiteral or TokenKind.NumericLiteral or TokenKind.BooleanLiteral or TokenKind.NullLiteral or TokenKind.BigIntLiteral
@@ -79,10 +83,6 @@ internal sealed class JintAssignmentExpression : JintExpression
         Operator.LogicalAndAssignment => !TypeConverter.ToBoolean(value),
         _ => TypeConverter.ToBoolean(value),
     };
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal JsValue ComputeCompoundValue(EvaluationContext context, JsValue originalLeftValue, JsValue rval)
-        => ComputeCompound(context, originalLeftValue, rval);
 
     internal static JintExpression Build(AssignmentExpression expression)
     {
@@ -631,51 +631,7 @@ internal sealed class JintAssignmentExpression : JintExpression
 
         if (rval is null && _operator != Operator.ExponentiationAssignment)
         {
-            double result;
-            switch (_operator)
-            {
-                case Operator.AdditionAssignment:
-                    result = left + right;
-                    break;
-                case Operator.SubtractionAssignment:
-                    result = left - right;
-                    break;
-                case Operator.MultiplicationAssignment:
-                    result = left * right;
-                    break;
-                case Operator.DivisionAssignment:
-                    // IEEE 754 division matches the ECMAScript algorithm for all special cases
-                    result = left / right;
-                    break;
-                case Operator.RemainderAssignment:
-                    // int32 lane avoids native fmod for integral operands; the fallback IEEE 754
-                    // remainder (fmod) matches the ECMAScript algorithm for all special cases
-                    result = RemainderUnboxed(left, right);
-                    break;
-                case Operator.BitwiseAndAssignment:
-                    result = JintBinaryExpression.EvaluateBitwiseDouble(Operator.BitwiseAnd, left, right);
-                    break;
-                case Operator.BitwiseOrAssignment:
-                    result = JintBinaryExpression.EvaluateBitwiseDouble(Operator.BitwiseOr, left, right);
-                    break;
-                case Operator.BitwiseXorAssignment:
-                    result = JintBinaryExpression.EvaluateBitwiseDouble(Operator.BitwiseXor, left, right);
-                    break;
-                case Operator.LeftShiftAssignment:
-                    result = JintBinaryExpression.EvaluateBitwiseDouble(Operator.LeftShift, left, right);
-                    break;
-                case Operator.RightShiftAssignment:
-                    result = JintBinaryExpression.EvaluateBitwiseDouble(Operator.RightShift, left, right);
-                    break;
-                case Operator.UnsignedRightShiftAssignment:
-                    result = JintBinaryExpression.EvaluateBitwiseDouble(Operator.UnsignedRightShift, left, right);
-                    break;
-                default:
-                    Throw.NotImplementedException();
-                    return false;
-            }
-
-            declarativeEnvironment.SetNumberSlot(slotIndex, result);
+            declarativeEnvironment.SetNumberSlot(slotIndex, ComputeCompoundNumber(left, right));
             return true;
         }
 
@@ -683,6 +639,122 @@ internal sealed class JintAssignmentExpression : JintExpression
         var newLeftValue = ComputeCompound(context, JsNumber.Create(left), rval ?? JsNumber.Create(right));
         declarativeEnvironment.SetMutableBinding(_leftIdentifier.Identifier.Key, newLeftValue, context.Engine.ExecutionContext.Strict);
         return true;
+    }
+
+    /// <summary>
+    /// Evaluates the right-hand side and applies the operator to a left operand that is a Number: null and the result in
+    /// <paramref name="number"/> when both operands are Numbers, and the result itself otherwise. Only for a node whose
+    /// operands cannot suspend, without operator overloading.
+    /// </summary>
+    internal JsValue? EvaluateCompoundNumberOrValue(EvaluationContext context, double left, out double number)
+    {
+        var rval = EvaluateRightNumberOrValue(context, out var right);
+        if (rval is null && _operator != Operator.ExponentiationAssignment)
+        {
+            number = ComputeCompoundNumber(left, right);
+            return null;
+        }
+
+        number = 0;
+        return ComputeCompound(context, JsNumber.Create(left), rval ?? JsNumber.Create(right));
+    }
+
+    /// <summary>
+    /// Evaluates the right-hand side and applies the operator to the value of the member that is assigned. A Number on
+    /// the left takes the right-hand side unboxed, so that <c>o.x += a * b</c> makes one box, the one that is stored.
+    /// The conditions are those of <see cref="EvaluateCompoundNumberOrValue"/>.
+    /// </summary>
+    internal JsValue EvaluateCompoundValue(EvaluationContext context, JsValue left)
+    {
+        if (NumberOrValue(left, out var leftNumber) is null)
+        {
+            return EvaluateCompoundNumberOrValue(context, leftNumber, out var number) ?? JsNumber.Create(number);
+        }
+
+        return ComputeCompound(context, left, _right.GetValue(context));
+    }
+
+    /// <summary>
+    /// <see cref="JintExpression.EvaluateNumberOrValue"/> of the right-hand side, which leaves the current node where
+    /// <see cref="JintExpression.GetValue"/> leaves it. The operator and the store run next, and what they throw is
+    /// reported there.
+    /// </summary>
+    private JsValue? EvaluateRightNumberOrValue(EvaluationContext context, out double number)
+    {
+        var right = _right;
+        if (_rightIsBinary)
+        {
+            var oldSyntaxElement = context.LastSyntaxElement;
+            context.PrepareFor(right._expression);
+            var value = right.EvaluateNumberOrValue(context, out number);
+            context.LastSyntaxElement = oldSyntaxElement;
+            return value;
+        }
+
+        if (right is JintIdentifierExpression)
+        {
+            context.LastSyntaxElement = right._expression;
+            return right.EvaluateNumberOrValue(context, out number);
+        }
+
+        // The unboxed lane of a member read leaves the node where its GetValue does; that of a unary operator does not.
+        return right is JintMemberExpression
+            ? right.EvaluateNumberOrValue(context, out number)
+            : NumberOrValue(right.GetValue(context), out number);
+    }
+
+    /// <summary>
+    /// The operator applied to two Numbers, for every compound assignment but <c>**=</c> and the logical ones.
+    /// Inlined, so that <see cref="TryCompoundUnboxed"/> stays one method.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private double ComputeCompoundNumber(double left, double right)
+    {
+        double result;
+        switch (_operator)
+        {
+            case Operator.AdditionAssignment:
+                result = left + right;
+                break;
+            case Operator.SubtractionAssignment:
+                result = left - right;
+                break;
+            case Operator.MultiplicationAssignment:
+                result = left * right;
+                break;
+            case Operator.DivisionAssignment:
+                // IEEE 754 division matches the ECMAScript algorithm for all special cases
+                result = left / right;
+                break;
+            case Operator.RemainderAssignment:
+                // int32 lane avoids native fmod for integral operands; the fallback IEEE 754
+                // remainder (fmod) matches the ECMAScript algorithm for all special cases
+                result = RemainderUnboxed(left, right);
+                break;
+            case Operator.BitwiseAndAssignment:
+                result = JintBinaryExpression.EvaluateBitwiseDouble(Operator.BitwiseAnd, left, right);
+                break;
+            case Operator.BitwiseOrAssignment:
+                result = JintBinaryExpression.EvaluateBitwiseDouble(Operator.BitwiseOr, left, right);
+                break;
+            case Operator.BitwiseXorAssignment:
+                result = JintBinaryExpression.EvaluateBitwiseDouble(Operator.BitwiseXor, left, right);
+                break;
+            case Operator.LeftShiftAssignment:
+                result = JintBinaryExpression.EvaluateBitwiseDouble(Operator.LeftShift, left, right);
+                break;
+            case Operator.RightShiftAssignment:
+                result = JintBinaryExpression.EvaluateBitwiseDouble(Operator.RightShift, left, right);
+                break;
+            case Operator.UnsignedRightShiftAssignment:
+                result = JintBinaryExpression.EvaluateBitwiseDouble(Operator.UnsignedRightShift, left, right);
+                break;
+            default:
+                Throw.NotImplementedException();
+                return 0;
+        }
+
+        return result;
     }
 
     /// <summary>
@@ -1395,10 +1467,22 @@ internal sealed class JintAssignmentExpression : JintExpression
             // `m[i] = v` over fresh arrays). Hole fills, out-of-order growth and every restricted
             // state defer to the full PutValue path below.
             if (lref.Base is JsArray array
+                && !lref.IsSuperReference
                 && array.CanUseFastAccess
                 && lref.ReferencedName is JsNumber indexNumber
                 && ArrayInstance.IsArrayIndex(indexNumber, out var arrayIndex)
                 && (array.TryWriteExistingDense(arrayIndex, rval) || array.TryAppendDense(arrayIndex, rval)))
+            {
+                engine._referencePool.Return(lref);
+                return rval;
+            }
+
+            // The same for an element of a typed array, when there is nothing to convert.
+            if (rval is JsNumber elementValue
+                && lref.Base is JsTypedArray typedArray
+                && !lref.IsSuperReference
+                && lref.ReferencedName is JsNumber elementIndex
+                && typedArray.TryWriteNumber(elementIndex._value, elementValue._value))
             {
                 engine._referencePool.Return(lref);
                 return rval;

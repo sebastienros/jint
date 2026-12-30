@@ -478,9 +478,17 @@ public sealed class JsTypedArray : ObjectInstance
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal bool IsValidIntegerIndex(int index)
     {
-        if (_viewedArrayBuffer.IsDetachedBuffer)
+        var buffer = _viewedArrayBuffer;
+        if (buffer.IsDetachedBuffer)
         {
             return false;
+        }
+
+        // A view of fixed length was checked against its buffer when it was created, and a buffer of fixed length that
+        // is not detached is as long as it was then, so the view cannot be out of bounds.
+        if (_arrayLength != LengthAuto && buffer.IsFixedLengthArrayBuffer)
+        {
+            return (uint) index < _arrayLength;
         }
 
         var taRecord = IntrinsicTypedArrayPrototype.MakeTypedArrayWithBufferWitnessRecord(this, ArrayBufferOrder.Unordered);
@@ -498,6 +506,58 @@ public sealed class JsTypedArray : ObjectInstance
         return true;
     }
 
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-typedarraygetelement for a Number key that is a valid index of an array whose
+    /// content type is Number. Declines everything else, having done nothing, for the ordinary [[Get]].
+    /// </summary>
+    internal bool TryReadNumber(double index, out double value)
+    {
+        if (!TryGetNumberPosition(index, out var position))
+        {
+            value = 0;
+            return false;
+        }
+
+        value = _viewedArrayBuffer.RawBytesToNumber(_arrayElementType, position, BitConverter.IsLittleEndian);
+        if (double.IsNaN(value))
+        {
+            // The one NaN that a JsNumber holds, so that no payload travels on in an unboxed number.
+            value = double.NaN;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-typedarraysetelement for a Number key that is a valid index of an array whose
+    /// content type is Number, and a value that is a Number already, so that nothing is converted. Declines everything
+    /// else, having done nothing, for the ordinary [[Set]], which also refuses an immutable buffer.
+    /// </summary>
+    internal bool TryWriteNumber(double index, double value)
+    {
+        if (_viewedArrayBuffer.IsImmutableBuffer || !TryGetNumberPosition(index, out var position))
+        {
+            return false;
+        }
+
+        _viewedArrayBuffer.SetNumberInBuffer(position, _arrayElementType, value, BitConverter.IsLittleEndian);
+        return true;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool TryGetNumberPosition(double index, out int position)
+    {
+        // The key -0 stands for the string "0", and compares equal to it here.
+        var integer = (int) index;
+        if (integer != index || _contentType != TypedArrayContentType.Number || !IsValidIntegerIndex(integer))
+        {
+            position = 0;
+            return false;
+        }
+
+        position = integer * _arrayElementType.GetElementSize() + _byteOffset;
+        return true;
+    }
 
     internal T[] ToNativeArray<T>()
     {
