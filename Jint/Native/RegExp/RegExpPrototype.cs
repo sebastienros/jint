@@ -377,7 +377,9 @@ internal sealed partial class RegExpPrototype : Prototype
         using var accumulatedResult = new ValueStringBuilder(stackalloc char[256]);
         var nextSourcePosition = 0;
 
-        var captures = new List<string>();
+        // Step 14.i: a capture keeps undefined rather than becoming "", which a replacer function observes;
+        // GetSubstitution reads an undefined capture as the empty string itself.
+        var captures = new List<JsValue>();
         for (var i = 0; i < results.Count; i++)
         {
             if (i > 0 && i % ConstraintCheckInterval == 0)
@@ -407,8 +409,7 @@ internal sealed partial class RegExpPrototype : Prototype
                 }
 
                 var capN = result.Get(n);
-                var value = !capN.IsUndefined() ? TypeConverter.ToString(capN) : "";
-                captures.Add(value);
+                captures.Add(!capN.IsUndefined() ? TypeConverter.ToString(capN) : Undefined);
                 n++;
             }
 
@@ -443,7 +444,13 @@ internal sealed partial class RegExpPrototype : Prototype
                     namedCaptures = TypeConverter.ToObject(_realm, namedCaptures);
                 }
 
-                replacement = GetSubstitution(_realm, matched, s, position, captures.ToArray(), namedCaptures, TypeConverter.ToString(replaceValue));
+                var captureStrings = new string[captures.Count];
+                for (var c = 0; c < captureStrings.Length; c++)
+                {
+                    captureStrings[c] = captures[c].IsUndefined() ? "" : ((JsString) captures[c]).ToString();
+                }
+
+                replacement = GetSubstitution(_realm, matched, s, position, captureStrings, namedCaptures, TypeConverter.ToString(replaceValue));
             }
 
             if (position >= nextSourcePosition)

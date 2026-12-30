@@ -40,6 +40,28 @@ public class RegExpGenericReplaceTests
         engine.Evaluate(script).AsString().Should().Be(expected, "of {0}", what);
     }
 
+    // Step 14.i: a replacer function gets undefined for a group that took no part, and a replacement string puts nothing
+    // there. The flags pick the engine: a pattern without u runs on .NET's.
+    [Theory]
+    [InlineData("g")]
+    [InlineData("gu")]
+    [InlineData("gy")]
+    [InlineData("guy")]
+    public void AGroupThatTookNoPartIsUndefinedForAReplacer(string flags)
+    {
+        var engine = new Engine();
+        engine.SetValue("flags", flags);
+        engine.Evaluate("""
+            var types = [];
+            var replaced = 'abaca'.replace(new RegExp('a(b)?(?<c>c)?', flags), (m, b, c, position, s, groups) => {
+                types.push(typeof b + ' ' + typeof c + ' ' + typeof groups.c);
+                return '[' + b + c + ']';
+            });
+            replaced + ' ' + types.join()
+            """).AsString().Should().Be("[bundefined][undefinedc][undefinedundefined] string undefined undefined,undefined string string,undefined undefined undefined");
+        engine.Evaluate("'abaca'.replace(new RegExp('a(b)?(c)?', flags), '[$1|$2]')").AsString().Should().Be("[b|][|c][|]");
+    }
+
     // The builder starts with room for 256 characters and grows by doubling.
     [Theory]
     [InlineData(1)]
