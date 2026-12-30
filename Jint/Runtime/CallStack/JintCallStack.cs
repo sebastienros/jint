@@ -227,6 +227,60 @@ internal sealed class JintCallStack
     }
 
     /// <summary>
+    /// The frames from the innermost one outwards, with one for each generator and async function that runs again after a
+    /// suspension. The call that created it has returned, so <see cref="_stack"/> has no element for it.
+    /// </summary>
+    /// <remarks>
+    /// Such an activation is found by its execution context, so that resuming one costs nothing here.
+    /// </remarks>
+    internal List<ActiveFrame> CollectFrames(ExecutionContextStack contexts)
+    {
+        var frames = new List<ActiveFrame>(_stack._size + 1);
+        WalkFrames(contexts, frames);
+        return frames;
+    }
+
+    /// <summary>
+    /// How many frames <see cref="CollectFrames"/> has.
+    /// </summary>
+    internal int CountFrames(ExecutionContextStack contexts) => WalkFrames(contexts, frames: null);
+
+    private int WalkFrames(ExecutionContextStack contexts, List<ActiveFrame>? frames)
+    {
+        var count = _stack._size;
+        var next = _stack._size - 1;
+        for (var depth = contexts.Count - 1; depth > 0; depth--)
+        {
+            ref readonly var context = ref contexts[depth];
+
+            // the calls that the code of this context has made
+            while (next >= 0 && ReferenceEquals(_stack._array[next].CallingExecutionContext.LexicalEnvironment, context.LexicalEnvironment))
+            {
+                frames?.Add(new ActiveFrame(_stack._array[next], ResumedFrom: -1));
+                next--;
+            }
+
+            // What is left was called from further out. While a function runs because it was called, its own call is next.
+            if (context.Function is { } function
+                && context.Suspendable is not null
+                && (next < 0 || !ReferenceEquals(_stack._array[next].Function, function)))
+            {
+                count++;
+                frames?.Add(new ActiveFrame(
+                    new CallStackElement(function, expression: null, new CallStackExecutionContext(in contexts[depth - 1])),
+                    ResumedFrom: depth - 1));
+            }
+        }
+
+        for (; frames is not null && next >= 0; next--)
+        {
+            frames.Add(new ActiveFrame(_stack._array[next], ResumedFrom: -1));
+        }
+
+        return count;
+    }
+
+    /// <summary>
     /// Pops frames until only <paramref name="targetDepth"/> remain. Used when an unhandled throw
     /// unwinds a nested script evaluation (a host callback re-entering the engine mid-run): only the
     /// frames that evaluation pushed are discarded, so an OUTER still-live run keeps its frames \u2014
@@ -403,6 +457,16 @@ internal sealed class JintCallStack
     }
 
 }
+
+/// <summary>
+/// A frame of <see cref="JintCallStack.CollectFrames"/>.
+/// </summary>
+/// <param name="Element">The call, or what stands for it when the function was resumed.</param>
+/// <param name="ResumedFrom">
+/// The index of the execution context that resumed the function, or -1 when the function was called.
+/// </param>
+[StructLayout(LayoutKind.Auto)]
+internal readonly record struct ActiveFrame(CallStackElement Element, int ResumedFrom);
 
 /// <summary>
 /// How many activations of each function are on the call stack of one engine, for

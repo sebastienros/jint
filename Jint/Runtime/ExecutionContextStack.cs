@@ -22,6 +22,11 @@ internal sealed class ExecutionContextStack
         get => _stack._size;
     }
 
+    /// <summary>
+    /// The context at <paramref name="index"/>, counted from the outermost one.
+    /// </summary>
+    public ref readonly ExecutionContext this[int index] => ref _stack._array[index];
+
     public void ReplaceTopLexicalEnvironment(Environment newEnv)
     {
         var array = _stack._array;
