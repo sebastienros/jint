@@ -701,7 +701,11 @@ public class HostNativeRecursionGuardTests
     /// </para>
     /// <para>
     /// The join ceiling is what reports the hop that never ends, and is never what passes a test: a bounded
-    /// recursion returns in well under a second. <c>@@hasInstance</c> is not a row: with no call expression in
+    /// recursion returns in well under a second. That needs a count which the first thread is sure to exceed, however
+    /// large the frames of code that is not optimised yet, because the lane asks for the count only where a stack runs
+    /// low. A recursion that hops below its count goes on to the end of the next stack, which has the default size:
+    /// 16 MB on a CI runner, 10,000 evals deep, and every collection that the tests beside it cause walks all of it.
+    /// That took two minutes. <c>@@hasInstance</c> is not a row: with no call expression in
     /// its loop it never reaches this lane's count, and what bounds it instead is the operator's own probe
     /// before any method but the intrinsic, which
     /// <see cref="AHasInstanceMethodThatAsksInstanceofOfItsOwnTargetRaisesACatchableError"/> pins on both lanes.
@@ -731,7 +735,7 @@ public class HostNativeRecursionGuardTests
                 using var engine = new Engine(options =>
                 {
                     options.Constraints.StackOverflowGuard = stackOverflowGuard;
-                    options.Constraints.MaxExecutionStackCount = 500;
+                    options.Constraints.MaxExecutionStackCount = 100;
                 });
                 EvaluateCatching(engine, script).Should().Be("RangeError:Maximum call stack size exceeded");
 
