@@ -169,8 +169,7 @@ public sealed class FragmentNavigationTests
     }
 
     /// <summary>
-    /// A page that moves often has a long history. A move that looks at all of it makes the page slower with each one, and an
-    /// endless recursion of moves ran out of time that way before it ran out of stack.
+    /// A page that moves often has a long history, and a move that copies all of it makes the page slower with each one.
     /// </summary>
     [TestCase("")]
     [TestCase(NavigationApi)]
