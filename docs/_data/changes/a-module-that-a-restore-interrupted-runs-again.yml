@@ -1,5 +1,5 @@
 page: async
 kind: fix
 title: "A module that a `RestoreGlobalSnapshot` interrupted runs again at its next import"
-also: "the next 4.x"
+also: "4.20.0"
 refs: [5175]

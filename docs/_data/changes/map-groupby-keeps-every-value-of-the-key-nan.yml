@@ -1,5 +1,5 @@
 page: language
 kind: fix
 title: "`Map.groupBy` keeps every value of the key `NaN`"
-also: "the next 4.x"
+also: "4.20.0"
 refs: [5162]

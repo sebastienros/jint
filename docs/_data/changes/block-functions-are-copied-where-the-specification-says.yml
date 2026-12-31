@@ -1,5 +1,5 @@
 page: language
 kind: fix
 title: "Block functions become variables exactly where the specification says"
-also: "the next 4.x"
+also: "4.20.0"
 refs: [5220]

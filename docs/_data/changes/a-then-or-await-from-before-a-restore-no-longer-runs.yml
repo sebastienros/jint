@@ -1,5 +1,5 @@
 page: async
 kind: fix
 title: "A `then` or `await` from before `RestoreGlobalSnapshot` no longer runs afterwards"
-also: "the next 4.x"
+also: "4.20.0"
 refs: [5167]

@@ -1,5 +1,5 @@
 page: limits
 kind: fix
 title: "A limit that ends a deep recursion no longer overflows the stack"
-also: "the next 4.x"
+also: "4.20.0"
 refs: [5243]

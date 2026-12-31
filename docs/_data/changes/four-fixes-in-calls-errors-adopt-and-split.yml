@@ -1,5 +1,5 @@
 page: language
 kind: fix
 title: "Calls without `new`, error prototypes, `adopt` and `split` follow the specification"
-also: "the next 4.x"
+also: "4.20.0"
 refs: [5187, 5189, 5190, 5191]

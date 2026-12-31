@@ -1,5 +1,5 @@
 page: language
 kind: fix
 title: "A script refused for a repeated name leaves no other declarations"
-also: "the next 4.x"
+also: "4.20.0"
 refs: [5214]

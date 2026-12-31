@@ -1,5 +1,5 @@
 page: intl
 kind: fix
 title: "A provider's default numbering system reaches every Intl formatter"
-also: "the next 4.x"
+also: "4.20.0"
 refs: [3418, 3458]
