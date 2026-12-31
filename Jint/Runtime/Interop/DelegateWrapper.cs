@@ -511,7 +511,7 @@ internal sealed class DelegateMetadata
 
         // A compiled expression, which is also what a JavaScript function converts to, has a Closure in front of the
         // parameters of its delegate type. The delegate supplies it. The references of the newer targets lack the type.
-        if (parameterInfos.Length > 0 && parameterInfos[0].ParameterType.FullName == "System.Runtime.CompilerServices.Closure")
+        if (parameterInfos.Length > 0 && string.Equals(parameterInfos[0].ParameterType.FullName, "System.Runtime.CompilerServices.Closure", StringComparison.Ordinal))
         {
             var reducedLength = parameterInfos.Length - 1;
             var reducedParameterInfos = new ParameterInfo[reducedLength];
