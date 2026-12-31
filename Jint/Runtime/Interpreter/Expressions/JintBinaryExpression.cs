@@ -106,11 +106,6 @@ internal abstract class JintBinaryExpression : JintExpression
             }
 
             var engine = context.Engine;
-            if (engine.ExecutionContext.Suspendable is not null)
-            {
-                return false;
-            }
-
             var env = engine.ExecutionContext.LexicalEnvironment;
             if (!_slotCache.TryResolve(engine, env, identifier.Identifier, out var environment, out var slotIndex)
                 || !environment.TryGetNumberSlotForRead(slotIndex, out left))
@@ -226,18 +221,24 @@ internal abstract class JintBinaryExpression : JintExpression
         }
 
         /// <summary>
-        /// Whether a lane may read its operands in the current frame, and the environment to read them from. A
-        /// generator or async function declines: its resume replays a saved left operand through the suspend
-        /// protocol, and a live slot read could see another value. Ask only once the lane knows that it is armed,
-        /// because the context that folds constants has no engine.
+        /// Whether a lane may read its operands, and the environment to read them from. Ask only once the lane knows
+        /// that it is armed, because the context that folds constants has no engine.
         /// </summary>
+        /// <remarks>
+        /// A generator or async function may enter too, because no lane covers an operand that can suspend. A resume
+        /// takes a saved left operand from <see cref="LeftOperandSuspendData"/>, and <see cref="TryEvaluateOperands"/>
+        /// saves one only when the right operand suspended. So nothing is ever saved for the nodes of a lane, and the
+        /// generic path reads their bindings live as well. A suspension beside them, as in <c>f(x &lt; 10, yield y)</c>,
+        /// is the business of the handler that has both as operands: it saves the finished value. A lane that takes in
+        /// an operand which can suspend has to decline in such a frame, as <see cref="JintMemberExpression.TryAssignFast"/>
+        /// does for operands of any kind.
+        /// </remarks>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool TryEnter(EvaluationContext context, out Engine engine, out Environments.Environment env)
         {
-            // read in front of the gate, so that both share one load of the execution context
             engine = context.Engine;
             env = engine.ExecutionContext.LexicalEnvironment;
-            return !context.OperatorOverloadingAllowed && engine.ExecutionContext.Suspendable is null;
+            return !engine._operatorOverloadingAllowed;
         }
 
         /// <summary>
@@ -746,11 +747,6 @@ internal abstract class JintBinaryExpression : JintExpression
             }
 
             var engine = context.Engine;
-            if (engine.ExecutionContext.Suspendable is not null)
-            {
-                return false;
-            }
-
             var env = engine.ExecutionContext.LexicalEnvironment;
             if (!_slotCache.TryResolve(engine, env, identifier.Identifier, out var environment, out var slotIndex)
                 || !environment.TryGetNumberSlotForRead(slotIndex, out var value))
@@ -2953,8 +2949,8 @@ internal abstract class JintBinaryExpression : JintExpression
         protected override object EvaluateInternal(EvaluationContext context)
         {
             // `x ^ y` / `z & 3` over slot/global numbers: both operands read unboxed, the
-            // integer op boxed once. Declines (non-int32 values, non-number bindings, BigInt,
-            // suspendable frames) re-evaluate generically — the lane reads are pure.
+            // integer op boxed once. Declines (non-int32 values, non-number bindings, BigInt)
+            // re-evaluate generically — the lane reads are pure.
             if (_lane.TryGetInt32Operands(context, out var leftInt, out var rightInt))
             {
                 return EvaluateIntegerBitwise(_operator, leftInt, rightInt);
