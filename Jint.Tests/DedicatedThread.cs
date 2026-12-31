@@ -147,7 +147,7 @@ internal static class DedicatedThread
     /// size that a thread asks for does not decide that: it is a minimum, and on Linux a thread can get the larger stack of
     /// one that has ended.
     /// </summary>
-    public static void RunWithStackLeft(int bytes, Action action)
+    public static void RunWithStackLeft(int bytes, Action action, TimeSpan? joinTimeout = null, string? timeoutMessage = null)
         => Run(
             () =>
             {
@@ -165,7 +165,10 @@ internal static class DedicatedThread
                         return true;
                     });
             },
-            maxStackSize: bytes + 512 * 1024);
+            joinTimeout,
+            timeoutMessage,
+            // Twice, because the .NET Framework reserves half of the stack.
+            maxStackSize: 2 * bytes + 512 * 1024);
 
     /// <summary>Whether the runtime's reserve is left, without which the engine must not go deeper.</summary>
     public static bool HasStackReserve()

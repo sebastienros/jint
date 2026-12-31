@@ -35,6 +35,8 @@ public sealed class FailedLoopStepTests
             (await page.WaitForAsync("window.observing", TestBudgets.WedgeCeiling)).Should().BeTrue();
 
             jar.Throws = true;
+            // The turn that is running can have read the jar already, and would still answer the wait.
+            SpinWait.SpinUntil(() => jar.Failures > 0, TestBudgets.WedgeCeiling).Should().BeTrue();
             (await page.WaitForSelectorAsync("#early", WaitTimeout).WaitAsync(WaitTimeout)).Should().BeTrue();
             navigation.IsCompleted.Should().BeFalse("the script still blocks the parser");
         }
