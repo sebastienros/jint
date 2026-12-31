@@ -19,7 +19,7 @@ public sealed class FragmentNavigationTests
     private static Task<LoopbackPage> LoadedAsync(string setup)
         => LoadedAsync(setup, "<a id=link href='#x'>x</a>");
 
-    private static async Task<LoopbackPage> LoadedAsync(string setup, string body)
+    private static async Task<LoopbackPage> LoadedAsync(string setup, string body, Action<BrowserOptions>? configureBrowser = null)
     {
         var fixture = await LoopbackPage.CreateAsync(server => server.MapHtml("/app", $$"""
             <title>fragments</title>
@@ -30,7 +30,7 @@ public sealed class FragmentNavigationTests
               addEventListener('popstate', e => seen.push(['popstate', location.hash, JSON.stringify(e.state), history.state, e.hasUAVisualTransition, e.isTrusted].join(':')));
               addEventListener('hashchange', e => seen.push('hashchange:' + new URL(e.oldURL).hash + '>' + new URL(e.newURL).hash));
             </script>
-            """));
+            """), configureBrowser: configureBrowser);
         await fixture.Page.NavigateAsync(fixture.Url("/app"));
         return fixture;
     }
@@ -152,17 +152,45 @@ public sealed class FragmentNavigationTests
             "popstate:#x:null::false:true|popstate:#y:null::false:true|returned:#y|hashchange:#x>#y|hashchange:>#x");
     }
 
-    /// <summary>A listener that moves without an end fails as any endless recursion does, and the page goes on.</summary>
+    /// <summary>
+    /// A listener that moves without an end fails as any endless recursion does, and the page goes on. The stack ends it after
+    /// thousands of moves, which a busy computer does not finish within the default budget of a task.
+    /// </summary>
     [TestCase("")]
     [TestCase(NavigationApi)]
     public async Task APopstateListenerThatMovesWithoutEndDoesNotEndThePage(string setup)
     {
-        await using var fixture = await LoadedAsync(setup);
+        await using var fixture = await LoadedAsync(setup, "", options => options.MaxTaskDuration = TestBudgets.WedgeCeiling);
 
         await fixture.Page.EvaluateAsync("let n = 0; addEventListener('popstate', () => { location.hash = 'n' + n++; }); try { location.hash = 'x'; } catch { }");
         await fixture.Page.WaitForIdleAsync(TimeSpan.FromSeconds(10));
 
         (await fixture.Page.EvaluateAsync<double>("1 + 1")).Should().Be(2);
+    }
+
+    /// <summary>
+    /// A page that moves often has a long history, and a move that copies all of it makes the page slower with each one.
+    /// </summary>
+    [TestCase("")]
+    [TestCase(NavigationApi)]
+    public async Task AMoveCostsNoMoreWhenTheHistoryIsLong(string setup)
+    {
+        await using var fixture = await LoadedAsync(setup);
+
+        await MoveAsync(100);
+        var atShort = await MoveAsync(50);
+        for (var i = 0; i < 10; i++) await MoveAsync(200);
+        var atLong = await MoveAsync(50);
+
+        (await fixture.Page.EvaluateAsync<int>("history.length")).Should().BeGreaterThan(2000);
+        atLong.Should().BeLessThan(2 * atShort, "a move allocates for itself and not for the entries of the history");
+
+        Task<long> MoveAsync(int count) => fixture.Page.RunOnLoopAsync(engine =>
+        {
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            engine.Execute("for (let i = 0; i < " + count + "; i++) location.hash = location.hash === '#a' ? 'b' : 'a';");
+            return GC.GetAllocatedBytesForCurrentThread() - before;
+        });
     }
 
     /// <summary>A host waits for the navigation to read what a router rendered, and routers render on <c>hashchange</c>.</summary>
