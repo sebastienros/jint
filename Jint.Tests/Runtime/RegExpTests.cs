@@ -527,6 +527,8 @@ public class RegExpTests
     // string-tagcloud.js parseJSON patterns (hot in benchmarks)
     [InlineData(@"""[^""\\\n\r]*""|true|false|null|-?\d+(?:\.\d*)?(:?[eE][+\-]?\d+)?", "g")]
     [InlineData(@"(?:^|:|,)(?:\s*\[)+", "g")]
+    // string-unpack-code.js pattern
+    [InlineData(@"\b\w+\b", "g")]
     // quantified non-capturing groups without captures/lookarounds whose body cannot match
     // the empty string are .NET-safe
     [InlineData(@"(?:ab)+", "")]
@@ -572,9 +574,6 @@ public class RegExpTests
     [InlineData("a", "u")]
     [InlineData("a", "v")]
     [InlineData("ä", "i")]
-    // word boundary assertions
-    [InlineData(@"a\b", "")]
-    [InlineData(@"a\B", "")]
     public void UsesCustomEngineWhenDotNetSemanticsDiverge(string pattern, string flags)
     {
         var engine = new Engine();
@@ -1076,8 +1075,12 @@ public class RegExpTests
     }
     [Theory]
     // The word-boundary assertions classify their neighbours with .NET's own word-character set,
-    // which under IgnoreCase takes in U+0130 LATIN CAPITAL LETTER I WITH DOT ABOVE. The spec's
-    // WordCharacters gains nothing in non-Unicode mode, so U+0130 is a boundary on both sides.
+    // which takes in U+0130 LATIN CAPITAL LETTER I WITH DOT ABOVE. The spec's WordCharacters
+    // doesn't have it in non-Unicode mode, so U+0130 is a boundary on both sides.
+    [InlineData(@"/a\b/", "aİ", true)]
+    [InlineData(@"/a\B/", "aİ", false)]
+    [InlineData(@"/\bk/", "İk", true)]
+    [InlineData(@"/\Bk/", "İk", false)]
     [InlineData(@"/a\b/i", "aİ", true)]
     [InlineData(@"/a\B/i", "aİ", false)]
     [InlineData(@"/\bk/i", "İk", true)]
@@ -1088,6 +1091,61 @@ public class RegExpTests
         var result = engine.Evaluate($"{pattern}.test({ToJsLiteral(subject)})");
 
         result.AsBoolean().Should().Be(expected);
+    }
+
+    [Fact]
+    public void EveryOperationTreatsTheDottedCapitalIAsANonWordCharacter()
+    {
+        var engine = new Engine();
+        var result = engine.Evaluate("""
+            const s = 'aİb ab';
+            const boundary = /\bb/;
+            JSON.stringify([
+                /\b\w+\b/.exec(s),
+                s.match(/\b\w+\b/g),
+                [...s.matchAll(/\w+\b/g)].map(m => m[0]),
+                s.replace(/\b\w/g, 'x'),
+                s.replace(/\b\w/g, m => m.toUpperCase()),
+                s.split(/\b/),
+                s.search(/\bb/),
+                s.search(/\B/),
+                [boundary.test(s), boundary.test('ab'), boundary.test(s)]
+            ])
+            """);
+
+        result.AsString().Should().Be(
+            """[["a"],["a","b","ab"],["a","b","ab"],"xİx xb","AİB Ab",["a","İ","b"," ","ab"],2,5,[true,false,true]]""");
+    }
+
+    [Theory]
+    // The parser writes the assertions as lookarounds, which .NET matches several times slower than its own.
+    // This fails when a new version of the parser writes them in another way.
+    [InlineData(@"\bfoo\b", "")]
+    [InlineData(@"\bfoo\b", "i")]
+    [InlineData(@"o\Bo|\Bf", "g")]
+    [InlineData(@"o\Bo|\Bf", "gi")]
+    public void WordBoundariesOfDotNetAreUsed(string pattern, string flags)
+    {
+        var engine = new Engine();
+
+        var constructed = (JsRegExp) engine.Realm.Intrinsics.RegExp.Construct([pattern, flags]);
+        constructed.Value.ToString().Should().Be(pattern);
+
+        var prepared = (JsRegExp) engine.Evaluate(Engine.PrepareScript($"/{pattern}/{flags}"));
+        prepared.Value.ToString().Should().Be(pattern);
+        prepared.Value.Options.Should().HaveFlag(RegexOptions.Compiled);
+    }
+
+    [Fact]
+    public void APatternWithAWordBoundaryKeepsItsGroups()
+    {
+        var engine = new Engine();
+        var result = engine.Evaluate("""
+            const m = /(?<first>\b\w+\b) (\w+)(x)?/.exec('foo bar');
+            JSON.stringify([m, m.groups.first])
+            """);
+
+        result.AsString().Should().Be("""[["foo bar","foo","bar",null],"foo"]""");
     }
 
     [Theory]
@@ -1155,6 +1213,7 @@ public class RegExpTests
     [InlineData(@"\w+", "i", false)]
     [InlineData("k", "i", false)]
     [InlineData("check", "i", false)]
+    [InlineData(@"\bfoo\b", "i", false)]
     [InlineData(@"\x6B", "i", false)]
     // ... while non-ASCII pattern content and \W do, on every subject.
     [InlineData(@"\xB5", "i", true)]

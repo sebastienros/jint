@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 
 namespace Jint.Native.RegExp;
@@ -67,6 +69,15 @@ internal static class RegExpParseCache
     // Test262's strict + sloppy dual runs of tests that eval tens of thousands of distinct literals,
     // which would otherwise mass-upgrade under parallel lockstep); genuinely hot patterns sail past it.
     private const int AdaptiveUpgradeThreshold = 2;
+
+    // What the parser writes for \b and \B. Where case is ignored, the group turns that off.
+    private const string WordCharacter = @"[\d\x41-\x5A\x5F\x61-\x7A]";
+    private const string Boundary = $":(?<={WordCharacter})(?!{WordCharacter})|(?<!{WordCharacter})(?={WordCharacter}))";
+    private const string NoBoundary = $":(?<={WordCharacter})(?={WordCharacter})|(?<!{WordCharacter})(?!{WordCharacter}))";
+
+    // .NET 7 and 8 match negative lookarounds wrong in a compiled regex (https://github.com/dotnet/runtime/issues/97455),
+    // so the parser asks for no compilation of such a pattern there.
+    private static readonly bool _canCompileNegativeLookarounds = Environment.Version.Major is not (7 or 8);
 
     private static readonly ConcurrentDictionary<Key, Entry> _cache = new();
 
@@ -139,14 +150,21 @@ internal static class RegExpParseCache
 
     private static RegExpParseResult Adapt(in Key key)
     {
+        var hasWordBoundary = HasWordBoundary(key.Pattern);
+
 #pragma warning disable CS0618 // Tokenizer.AdaptRegExp is obsolete but is the supported adaptation entry point.
         var result = Tokenizer.AdaptRegExp(
-            key.Pattern, key.Flags, key.Compiled, TimeSpan.FromTicks(key.TimeoutTicks), throwIfNotAdaptable: false,
+            key.Pattern, key.Flags, key.Compiled && !hasWordBoundary, TimeSpan.FromTicks(key.TimeoutTicks), throwIfNotAdaptable: false,
             Engine.BaseParserOptions.EcmaVersion, Engine.BaseParserOptions.ExperimentalESFeatures);
 #pragma warning restore CS0618
 
         if (result.Success)
         {
+            if (hasWordBoundary)
+            {
+                result = RestoreWordBoundaries(in result, key.Compiled);
+            }
+
             if (_cache.Count >= Capacity)
             {
                 _cache.Clear();
@@ -157,4 +175,35 @@ internal static class RegExpParseCache
 
         return result;
     }
+
+    /// <summary>Whether a pattern has a <c>\b</c> or <c>\B</c>. True also for an escaped backslash before the letter.</summary>
+    internal static bool HasWordBoundary(string pattern)
+        => pattern.Contains("\\b", StringComparison.Ordinal) || pattern.Contains("\\B", StringComparison.Ordinal);
+
+    /// <summary>
+    /// Puts .NET's own <c>\b</c> and <c>\B</c> back. The parser writes them as lookarounds, because .NET counts U+0130 as a
+    /// word character, but they take several times as long to match. A subject with that character goes to the custom engine
+    /// instead, see <see cref="JsRegExp.NeedsCustomEngineFallback"/>.
+    /// </summary>
+    private static RegExpParseResult RestoreWordBoundaries(in RegExpParseResult result, bool compiled)
+    {
+        var regex = result.Regex!;
+        var pattern = new StringBuilder(regex.ToString())
+            .Replace("(?" + Boundary, @"\b")
+            .Replace("(?-i" + Boundary, @"\b")
+            .Replace("(?" + NoBoundary, @"\B")
+            .Replace("(?-i" + NoBoundary, @"\B")
+            .ToString();
+
+        var options = regex.Options;
+        if (compiled && (_canCompileNegativeLookarounds || !HasNegativeLookaround(pattern)))
+        {
+            options |= RegexOptions.Compiled;
+        }
+
+        return RegExpParseResult.ForSuccess(new Regex(pattern, options, regex.MatchTimeout), result.AdditionalData);
+    }
+
+    private static bool HasNegativeLookaround(string pattern)
+        => pattern.Contains("(?!", StringComparison.Ordinal) || pattern.Contains("(?<!", StringComparison.Ordinal);
 }

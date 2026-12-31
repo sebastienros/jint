@@ -607,7 +607,7 @@ public sealed partial class RegExpConstructor : Constructor
         // characters that the spec's Canonicalize keeps apart in non-unicode mode, where it is
         // toUpperCase with a hard barrier rather than Unicode case folding. Only the verdict that holds
         // for every subject takes the pattern away from .NET here; the subject-dependent one keeps the
-        // .NET engine and is resolved per match, see JsRegExp.NeedsCaseFoldingFallback.
+        // .NET engine and is resolved per match, see JsRegExp.NeedsCustomEngineFallback.
         if (flags.Contains('i') && GetCaseFoldingHazard(pattern) == CaseFoldingHazard.Always)
         {
             return true;
@@ -705,9 +705,11 @@ public sealed partial class RegExpConstructor : Constructor
 
                 if (next is 'b' or 'B')
                 {
-                    // To match the JS behavior, Acornima has to rewrite \b and \B as lookarounds when converting to .NET Regex,
-                    // but this is 7 times slower than without rewriting, so there's no point in using the .NET Regex engine.
-                    return true;
+                    // Zero-width assertion, doesn't affect nullability. RegExpParseCache keeps .NET's own one, and
+                    // JsRegExp.NeedsCustomEngineFallback takes the subjects it is wrong for away from .NET.
+                    i++;
+                    TryConsumeQuantifier(pattern, ref i, out _);
+                    continue;
                 }
 
                 // A consuming escape atom; skip the whole escape sequence so that a quantifier
