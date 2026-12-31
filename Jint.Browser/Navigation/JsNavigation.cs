@@ -257,8 +257,8 @@ internal sealed class JsNavigation : JsEventTarget
             if (type != "traverse" && ev.InterceptionState != "none") Runtime!.Page.AbortUncommittedNavigations();
             if (!sameDocument && ev.InterceptionState == "none") return false;
 
-            var before = VisibleEntries();
             var from = CurrentEntry!;
+            var disposed = WrappersRemovedBy(type);
             var oldUrl = Runtime!.DocumentUrl;
             var fragment = type != "traverse" && !classicHistory && ev.InterceptionState == "none";
             Runtime.Page.CommitNavigationApi(Runtime, url, type, traversal, classicState, tracker?.State, signal: !fragment);
@@ -266,14 +266,6 @@ internal sealed class JsNavigation : JsEventTarget
             operation.Entry = CurrentEntry!;
             tracker?.Committed.Resolve(operation.Entry);
             operation.Transition?.Committed.Resolve(Undefined);
-            List<JsNavigationHistoryEntry>? disposed = null;
-            // A set, because a page that moves often has a long history, and every move compares all of it.
-            var kept = VisibleEntries().ToHashSet();
-            foreach (var removed in before)
-            {
-                if (!kept.Contains(removed) && _entries.TryGetValue(removed, out var wrapper))
-                    (disposed ??= []).Add(wrapper);
-            }
             Dispatch(JsNavigationCurrentEntryChangeEvent.CreateTrusted(Owner.Dom, type, from));
             if (disposed is not null)
             {
@@ -292,6 +284,39 @@ internal sealed class JsNavigation : JsEventTarget
             Engine.LeaveExecutionContext();
             Engine.CleanUpAfterRunningScript();
         }
+    }
+
+    /// <summary>
+    /// The entries that script has seen and that a move of this type is about to remove: a push removes what is ahead of the
+    /// current entry, and a replacement the current one.
+    /// </summary>
+    /// <remarks>
+    /// Asked before the move. Comparing the whole history before and after it would make each move of a page with a long
+    /// history slower than the last.
+    /// </remarks>
+    private List<JsNavigationHistoryEntry>? WrappersRemovedBy(string type)
+    {
+        var history = Runtime!.Page.History;
+        int first, last;
+        switch (type)
+        {
+            case "replace":
+                first = last = history.Index;
+                break;
+            case "push" when history.Index + 1 < history.Length:
+                first = history.Index + 1;
+                last = history.NavigationRange().Last;
+                break;
+            default:
+                return null;
+        }
+
+        List<JsNavigationHistoryEntry>? removed = null;
+        for (var i = first; i <= last; i++)
+        {
+            if (_entries.TryGetValue(history.At(i)!, out var wrapper)) (removed ??= []).Add(wrapper);
+        }
+        return removed;
     }
 
     private bool CanRewriteUrl(string url)
