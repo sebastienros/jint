@@ -859,7 +859,9 @@ internal sealed partial class MathInstance : BuiltinShapeObject
     // enough that JIT may decline to inline these tiny callees by default. Spec edge cases (NaN,
     // ±0, ±Infinity) are handled by the System.Math implementations themselves for these three.
 
-    [JsFunction]
+    // Not tan and tanh: with them on the fast-call lane too, the compiled dispatcher that every fast Math function
+    // shares does more work per call, and Math.abs got slower.
+    [JsFunction(FastCall = true, Leaf = true)]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static JsValue Sqrt(JsValue thisObject, [ToNumber] double x)
     {

@@ -164,6 +164,7 @@ public class FastCallLaneTests
     [InlineData("isNaN(p)", "isNaN")]
     [InlineData("isFinite(p)", "isFinite")]
     [InlineData("parseInt(\"10\", p)", "parseInt")]
+    [InlineData("Math.sqrt(p)", "sqrt")]
     public void AWarmedSiteKeepsTheBuiltinFrameWhenAnArgumentCoercesThroughUserCode(string call, string builtin)
     {
         var engine = new Engine();
@@ -176,6 +177,55 @@ public class FastCallLaneTests
             """).AsString();
 
         stack.Should().Contain("at " + builtin, "the built-in frame must survive at a warmed site too");
+    }
+
+    /// <summary>
+    /// <c>Math.sqrt</c> at a warmed site. The first evaluation of the site
+    /// dispatches generically and arms the lane, so each value is asserted for every pass.
+    /// </summary>
+    [Theory]
+    [InlineData("4", "2")]
+    [InlineData("-0", "-0")]
+    [InlineData("0", "0")]
+    [InlineData("-1", "NaN")]
+    [InlineData("NaN", "NaN")]
+    [InlineData("Infinity", "Infinity")]
+    [InlineData("", "NaN")]
+    [InlineData("9, 4", "3")]
+    [InlineData("'16'", "4")]
+    [InlineData("{ valueOf() { return 25; } }", "5")]
+    public void AWarmedSquareRootGivesTheSpecifiedResult(string arguments, string expected)
+    {
+        var result = new Engine().Evaluate($$"""
+            function f() { return Math.sqrt({{arguments}}); }
+            const results = [];
+            for (let i = 0; i < 4; i++) {
+                const v = f();
+                results.push(Object.is(v, -0) ? "-0" : String(v));
+            }
+            results.join();
+            """).AsString();
+
+        result.Should().Be(string.Join(",", Enumerable.Repeat(expected, 4)));
+    }
+
+    /// <summary>
+    /// No script can observe that a call with a Number takes the lane, so this reads the verdict the call site reads.
+    /// </summary>
+    [Fact]
+    public void SquareRootIsLeafForNumbersAlone()
+    {
+        var engine = new Engine();
+        var undefined = JsValue.Undefined;
+
+        var shape = ShapeOf(engine, "Math.sqrt", 1);
+
+        shape.Leaf.Should().BeTrue();
+        shape.IsLeafFor(undefined, JsNumber.Create(2), undefined).Should().BeTrue();
+        shape.IsLeafFor(undefined, JsNumber.Create(0.5), undefined).Should().BeTrue();
+        shape.IsLeafFor(undefined, engine.Evaluate("({ valueOf: function () { return 1; } })"), undefined).Should().BeFalse("an object's valueOf is user code");
+        shape.IsLeafFor(undefined, engine.Evaluate("Symbol()"), undefined).Should().BeFalse("ToNumber of a Symbol is a TypeError");
+        shape.IsLeafFor(undefined, new JsString("1"), undefined).Should().BeFalse("only a Number makes ToNumber a no-op");
     }
 
     /// <summary>
