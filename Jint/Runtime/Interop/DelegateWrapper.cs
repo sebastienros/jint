@@ -447,17 +447,35 @@ internal sealed class DelegateMetadata
     // MethodInfo, so an instance-keyed cache would never hit. Everything stored here derives purely
     // from the key and holds no engine state, which is what makes one process-wide cache sound
     // across engines. The trade-off matches the other reflection caches in this namespace: an entry
-    // pins the MethodInfo, and therefore its declaring assembly, for the process lifetime. A concurrent
-    // duplicate build is benign — both produce equivalent metadata and one is discarded.
+    // pins the MethodInfo, and therefore its declaring assembly, for the process lifetime. A method compiled at
+    // run time is not in the key, see For. A concurrent duplicate build is benign — both produce equivalent
+    // metadata and one is discarded.
     private static readonly ConcurrentDictionary<Signature, DelegateMetadata> _cache = new();
 
     private readonly MethodInfo _invokeMethod;
 
     [StructLayout(LayoutKind.Auto)]
-    private readonly record struct Signature(MethodInfo Target, Type DelegateType);
+    private readonly record struct Signature(MethodInfo? Target, Type DelegateType);
 
+    /// <summary>The metadata of <paramref name="d"/>, shared by all delegates of its type that are compiled at run time.</summary>
+    /// <remarks>
+    /// Every compiled expression, and with it every script function that converts to a delegate, has a method of its own,
+    /// which the cache would keep alive. Such a method has no declaring type and no attributes on its parameters. A global
+    /// function of a module has no declaring type either, and may have a <c>params</c> array.
+    /// </remarks>
     internal static DelegateMetadata For(Delegate d)
-        => _cache.GetOrAdd(new Signature(d.Method, d.GetType()), static signature => new DelegateMetadata(in signature));
+    {
+        var target = d.Method;
+        var isShared = target.DeclaringType is null && !EndsInParamsArray(target);
+        return _cache.GetOrAdd(new Signature(isShared ? null : target, d.GetType()), static signature => new DelegateMetadata(in signature));
+    }
+
+    private static bool EndsInParamsArray(MethodInfo target)
+    {
+        var parameters = target.GetParameters();
+        return parameters.Length > 0
+            && Attribute.IsDefined(parameters[parameters.Length - 1], typeof(ParamArrayAttribute));
+    }
 
     private DelegateMetadata(in Signature signature)
     {
@@ -480,10 +498,7 @@ internal sealed class DelegateMetadata
         }
 
         // The two signatures can differ in length only at the front, so their last parameters are the same one.
-        var targetParameters = signature.Target.GetParameters();
-        var hasParamsArray = parameters.Length > 0
-            && targetParameters.Length > 0
-            && Attribute.IsDefined(targetParameters[targetParameters.Length - 1], typeof(ParamArrayAttribute));
+        var hasParamsArray = parameters.Length > 0 && signature.Target is { } target && EndsInParamsArray(target);
 
         Parameters = parameters;
         HasParamsArray = hasParamsArray;

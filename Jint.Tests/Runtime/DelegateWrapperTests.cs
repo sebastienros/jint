@@ -1,4 +1,5 @@
-﻿using Jint.Runtime.Interop;
+﻿using System.Runtime.CompilerServices;
+using Jint.Runtime.Interop;
 
 namespace Jint.Tests.Runtime;
 
@@ -35,6 +36,39 @@ public class DelegateWrapperTests
         engine.Evaluate("f(1)").AsNumber().Should().Be(1);
         Invoking(() => engine.Evaluate("try { f(1.5) } catch { }"))
             .Should().Throw<NotSupportedException>().WithMessage(NativeHostInterop.ConversionMessage);
+    }
+
+    /// <summary>
+    /// Every compiled expression and every script function that converts to a delegate has a method of its own, so a cache
+    /// that keeps them grows with every script a host runs.
+    /// </summary>
+    [Test]
+    public void AMethodCompiledAtRunTimeIsNotKeptAlive()
+    {
+        var methods = DescribeCompiledDelegates();
+
+        for (var i = 0; i < 3; i++)
+        {
+            GC.Collect(2, GCCollectionMode.Forced, blocking: true);
+            GC.WaitForPendingFinalizers();
+        }
+
+        methods.Count(static x => x.IsAlive).Should().Be(0);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static List<WeakReference> DescribeCompiledDelegates()
+    {
+        var methods = new List<WeakReference>();
+        for (var i = 0; i < 10; i++)
+        {
+            var value = System.Linq.Expressions.Expression.Parameter(typeof(int));
+            var compiled = System.Linq.Expressions.Expression.Lambda<Func<int, int>>(value, value).Compile();
+            DelegateMetadata.For(compiled).Parameters.Should().ContainSingle().Which.ParameterType.Should().Be(typeof(int));
+            methods.Add(new WeakReference(compiled.Method));
+        }
+
+        return methods;
     }
 
     private static void RegisterCallback(CallbackAction callback, params object[] arguments)
