@@ -273,7 +273,7 @@ internal sealed partial class RegExpPrototype : Prototype
             && !fullUnicode
             && !mayHaveNamedCaptures
             && rx is JsRegExp { HasDefaultRegExpExec: true, UsesDotNetEngine: true } rei
-            && !rei.NeedsCaseFoldingFallback(s))
+            && !rei.NeedsCustomEngineFallback(s))
         {
             var count = global ? int.MaxValue : 1;
 
@@ -792,7 +792,7 @@ internal sealed partial class RegExpPrototype : Prototype
         // and nothing else holds it, so a search for the next match finds the same pieces. A species constructor of a script
         // can return any RegExp: one that is not sticky, or one whose lastIndex the script reads later.
         if (c is RegExpConstructor && !unicodeMatching && splitter is JsRegExp R && R.HasDefaultRegExpExec && R.UsesDotNetEngine
-            && !R.NeedsCaseFoldingFallback(s))
+            && !R.NeedsCustomEngineFallback(s))
         {
             // we can take faster path
 
@@ -1063,7 +1063,7 @@ internal sealed partial class RegExpPrototype : Prototype
             }
 
             // Fast path for .NET Regex engine
-            if (!R.FullUnicode && !R.NeedsCaseFoldingFallback(s))
+            if (!R.FullUnicode && !R.NeedsCustomEngineFallback(s))
             {
                 if (!R.Sticky && !R.Global)
                 {
@@ -1241,7 +1241,7 @@ internal sealed partial class RegExpPrototype : Prototype
 
         if (!fullUnicode
             && rx is JsRegExp { HasDefaultRegExpExec: true, UsesDotNetEngine: true } dotnetRei
-            && !dotnetRei.NeedsCaseFoldingFallback(s))
+            && !dotnetRei.NeedsCustomEngineFallback(s))
         {
             // fast path (only for .NET Regex engine). One match at a time rather than Regex.Matches, whose
             // Count scans the whole subject before the first constraint check could run.
@@ -1442,10 +1442,10 @@ internal sealed partial class RegExpPrototype : Prototype
         }
 
         // ... or when it can, but this particular subject is one of the rare ones on which its
-        // case-insensitive matching would disagree with Canonicalize. See JsRegExp.CaseFoldingTriggers.
-        if (R.NeedsCaseFoldingFallback(s))
+        // case-insensitive matching or its word boundaries would disagree with the specification.
+        if (R.NeedsCustomEngineFallback(s))
         {
-            return CustomEngineBuiltinExec(R, GetCaseFoldingFallbackEngine(R), s, lastIndex, global, sticky);
+            return CustomEngineBuiltinExec(R, GetFallbackEngine(R), s, lastIndex, global, sticky);
         }
 
         var matcher = R.Value;
@@ -1566,12 +1566,12 @@ internal sealed partial class RegExpPrototype : Prototype
     }
 
     /// <summary>
-    /// The custom-engine compilation that stands in for the .NET one on a subject carrying a
-    /// <see cref="JsRegExp.CaseFoldingTriggers">fold trigger</see>. Compiled on first need, under the
+    /// The custom-engine compilation that stands in for the .NET one on a subject for which
+    /// <see cref="JsRegExp.NeedsCustomEngineFallback"/> asks for it. Compiled on first need, under the
     /// same timeout the pattern would have been compiled with in the first place.
     /// </summary>
-    private static JintRegExpEngine GetCaseFoldingFallbackEngine(JsRegExp R)
-        => R.GetCaseFoldingFallbackEngine(GetCustomEngineTimeout(R));
+    private static JintRegExpEngine GetFallbackEngine(JsRegExp R)
+        => R.GetFallbackEngine(GetCustomEngineTimeout(R));
 
     /// <summary>
     /// Effective per-match timeout for a custom-engine regex: the value the pattern was compiled under,

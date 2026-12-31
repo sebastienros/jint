@@ -17,12 +17,11 @@ public sealed class JsRegExp : ObjectInstance
 
     private PropertyDescriptor _prototypeDescriptor = null!;
 
-    // 0 = not determined yet, 1 = no hazard, 2 = hazard. Determined lazily on the first match rather
-    // than at construction: a regexp literal caches its adaptation on the AST node and skips
-    // RegExpConstructor entirely on every evaluation after the first, so there is no construction-time
-    // hook that all of them pass through.
-    private byte _caseFoldingHazard;
-    private JintRegExpEngine? _caseFoldingFallbackEngine;
+    // Determined lazily on the first match rather than at construction: a regexp literal caches its
+    // adaptation on the AST node and skips RegExpConstructor entirely on every evaluation after the
+    // first, so there is no construction-time hook that all of them pass through.
+    private SubjectHazard _subjectHazard;
+    private JintRegExpEngine? _fallbackEngine;
 
     // One-entry memo of the last subject probed for a trigger, so a match loop over one string
     // (`while (re.exec(s))`, @@match, @@replace) scans it once instead of once per match.
@@ -40,6 +39,26 @@ public sealed class JsRegExp : ObjectInstance
     /// </summary>
     internal static readonly SearchValues<char> CaseFoldingTriggers =
         SearchValues.Create("\u0130\u0131\u017F\u212A");
+
+    /// <summary>
+    /// The only character that .NET's <c>\b</c> and <c>\B</c> take for a word character under
+    /// <see cref="RegexOptions.ECMAScript"/> and
+    /// <see href="https://tc39.es/ecma262/#sec-wordcharacters">WordCharacters</see> doesn't.
+    /// </summary>
+    private const char WordBoundaryTrigger = '\u0130';
+
+    /// <summary>What makes some subjects unsafe for a pattern that otherwise runs on the .NET engine.</summary>
+    private enum SubjectHazard : byte
+    {
+        Undetermined,
+        None,
+
+        /// <summary>The pattern ignores case, and the subject has one of the <see cref="CaseFoldingTriggers"/>.</summary>
+        CaseFolding,
+
+        /// <summary>The pattern has a word boundary, and the subject has the <see cref="WordBoundaryTrigger"/>.</summary>
+        WordBoundary,
+    }
 
     public JsRegExp(Engine engine)
         : base(engine, ObjectClass.RegExp)
@@ -64,9 +83,9 @@ public sealed class JsRegExp : ObjectInstance
             _flags = value;
 
             // Every construction and every compile() assigns Flags last, so this is the one place that
-            // has to drop the lazily determined case-folding state along with the flags themselves.
-            _caseFoldingHazard = 0;
-            _caseFoldingFallbackEngine = null;
+            // has to drop the lazily determined hazard along with the flags themselves.
+            _subjectHazard = SubjectHazard.Undetermined;
+            _fallbackEngine = null;
             _lastProbedSubject = null;
 
             // Reset all flags before parsing (needed for RegExp.prototype.compile re-initialization)
@@ -140,29 +159,26 @@ public sealed class JsRegExp : ObjectInstance
     internal bool HasDefaultRegExpExec => Properties == null && Prototype is RegExpPrototype { HasDefaultExec: true };
 
     /// <summary>
-    /// Whether this match has to leave the .NET engine for the custom one because the pattern is
-    /// case-insensitive in a way .NET resolves differently from the specification's Canonicalize, and
-    /// this particular subject carries one of the <see cref="CaseFoldingTriggers"/> that makes the
-    /// difference observable. Everything else stays on .NET: the scan is the only cost a pattern with
-    /// the hazard pays on a subject without a trigger, and it is memoized per subject instance so a
-    /// match loop over one string pays it once.
+    /// Whether this match has to leave the .NET engine for the custom one, because this particular subject
+    /// has a character over which .NET disagrees with the specification: one of the
+    /// <see cref="CaseFoldingTriggers"/> for a pattern that ignores case, or the
+    /// <see cref="WordBoundaryTrigger"/> for one with a word boundary. Everything else stays on .NET: the
+    /// scan is the only cost a pattern with the hazard pays on a subject without a trigger, and it is
+    /// memoized per subject instance so a match loop over one string pays it once.
     /// <para>
     /// A host-supplied <see cref="Regex"/> is exempt - it is the host's own .NET pattern, not one
-    /// adapted from JavaScript, so its casing rules are the host's to decide. So is a Unicode-mode
+    /// adapted from JavaScript, so its rules are the host's to decide. So is a Unicode-mode
     /// pattern, which never reaches the .NET engine at all.
     /// </para>
     /// </summary>
-    internal bool NeedsCaseFoldingFallback(string subject)
+    internal bool NeedsCustomEngineFallback(string subject)
     {
-        if (_caseFoldingHazard == 0)
+        if (_subjectHazard == SubjectHazard.Undetermined)
         {
-            _caseFoldingHazard = (byte) (IgnoreCase && !IsHostRegex && !FullUnicode
-                && RegExp.RegExpConstructor.HasSubjectDependentCaseFoldingHazard(Source, _flags)
-                ? 2
-                : 1);
+            _subjectHazard = DetermineSubjectHazard();
         }
 
-        if (_caseFoldingHazard == 1)
+        if (_subjectHazard == SubjectHazard.None)
         {
             return false;
         }
@@ -170,20 +186,37 @@ public sealed class JsRegExp : ObjectInstance
         if (!ReferenceEquals(subject, _lastProbedSubject))
         {
             _lastProbedSubject = subject;
-            _lastProbedSubjectHasTrigger = subject.AsSpan().ContainsAny(CaseFoldingTriggers);
+            _lastProbedSubjectHasTrigger = _subjectHazard == SubjectHazard.WordBoundary
+                ? subject.Contains(WordBoundaryTrigger)
+                : subject.AsSpan().ContainsAny(CaseFoldingTriggers);
         }
 
         return _lastProbedSubjectHasTrigger;
     }
 
+    private SubjectHazard DetermineSubjectHazard()
+    {
+        if (IsHostRegex || FullUnicode)
+        {
+            return SubjectHazard.None;
+        }
+
+        // First, because the triggers of case folding include the one of the word boundaries.
+        if (IgnoreCase && RegExpConstructor.HasSubjectDependentCaseFoldingHazard(Source, _flags))
+        {
+            return SubjectHazard.CaseFolding;
+        }
+
+        return RegExpParseCache.HasWordBoundary(Value.ToString()) ? SubjectHazard.WordBoundary : SubjectHazard.None;
+    }
+
     /// <summary>
     /// The custom-engine compilation of this pattern, built on the first subject that needs it and
-    /// reused afterwards. Never reached unless <see cref="NeedsCaseFoldingFallback"/> said so, so a
+    /// reused afterwards. Never reached unless <see cref="NeedsCustomEngineFallback"/> said so, so a
     /// pattern whose subjects never carry a trigger never pays the compilation.
     /// </summary>
-    internal JintRegExpEngine GetCaseFoldingFallbackEngine(TimeSpan timeout)
-        => _caseFoldingFallbackEngine ??=
-            RegExp.RegExpConstructor.TryCompileWithCustomEngine(Engine.Realm, Source, _flags, timeout);
+    internal JintRegExpEngine GetFallbackEngine(TimeSpan timeout)
+        => _fallbackEngine ??= RegExpConstructor.TryCompileWithCustomEngine(Engine.Realm, Source, _flags, timeout);
 
     /// <summary>Whether this regex uses the .NET Regex engine (not the custom engine).</summary>
     internal bool UsesDotNetEngine => IsHostRegex || ParseResult.ConversionResult is Regex;
