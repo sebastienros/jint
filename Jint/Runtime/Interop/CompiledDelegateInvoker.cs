@@ -23,10 +23,8 @@ namespace Jint.Runtime.Interop;
 /// semantically identical to <see cref="Delegate.DynamicInvoke"/> for every delegate shape —
 /// multicast invocation lists, closures and open-instance delegates included — so no per-shape
 /// eligibility reasoning is needed; only types the generated code cannot reference are declined.
-/// The signature it binds is the delegate type's own, which is not always its target method's — an
-/// open-instance delegate declares the receiver as an <c>Invoke</c> parameter while the
-/// <see cref="MethodInfo"/> behind it does not — so the arity is reported back and the caller only
-/// uses the thunk for an argument list of exactly that length.
+/// The signature it binds is the delegate type's own, which is also what <see cref="DelegateMetadata"/>
+/// describes.
 /// </para>
 /// <para>
 /// Exceptions thrown by the host delegate propagate unwrapped (there is no reflection frame to wrap
@@ -50,8 +48,7 @@ internal static class CompiledDelegateInvoker
     internal delegate object? Invoker2(Delegate target, object? argument0, object? argument1);
 
     /// <summary>
-    /// A built thunk together with the signature it binds — the delegate type's own <c>Invoke</c> signature,
-    /// which the caller has to check against the argument list it builds before using the thunk.
+    /// A built thunk together with the return type of the delegate type's own <c>Invoke</c>.
     /// <see cref="Invoke"/> is <see langword="null"/> for a declined delegate type, in which case every other
     /// member is <see langword="null"/> as well. <see cref="Invoke1"/>/<see cref="Invoke2"/> are the
     /// register-passing twins, non-null only for a delegate type of exactly that arity; a caller that has one
@@ -63,7 +60,6 @@ internal static class CompiledDelegateInvoker
         Invoker? Invoke,
         Invoker1? Invoke1,
         Invoker2? Invoke2,
-        Type[]? ParameterTypes,
         Type? ReturnType);
 
     // Process-wide L2 cache; a null thunk is the "known ineligible" sentinel so a declined delegate
@@ -73,7 +69,7 @@ internal static class CompiledDelegateInvoker
     private static readonly ConcurrentDictionary<Type, CompiledInvoker> _cache = new();
 
     /// <summary>
-    /// Returns the thunk for <paramref name="delegateType"/> together with the signature it binds, or an
+    /// Returns the thunk for <paramref name="delegateType"/> together with its return type, or an
     /// entry whose <see cref="CompiledInvoker.Invoke"/> is <see langword="null"/> when the type is
     /// ineligible or the runtime cannot compile the thunk to native code.
     /// </summary>
@@ -168,7 +164,7 @@ internal static class CompiledDelegateInvoker
                 argument1);
         }
 
-        result = new CompiledInvoker(invoker, invoker1, invoker2, invokeParameterTypes, invokeReturnType);
+        result = new CompiledInvoker(invoker, invoker1, invoker2, invokeReturnType);
         return true;
     }
 

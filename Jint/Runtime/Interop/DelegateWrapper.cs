@@ -48,7 +48,7 @@ internal sealed class DelegateWrapper : Function
 
 #if NET8_0_OR_GREATER
         var compiled = CompiledDelegateInvoker.For(d.GetType());
-        if (ThunkBindsTheArguments(in compiled, d.Method))
+        if (compiled.Invoke is not null && compiled.ReturnType == d.Method.ReturnType)
         {
             _invoker = compiled.Invoke;
             _invoker1 = compiled.Invoke1;
@@ -56,22 +56,6 @@ internal sealed class DelegateWrapper : Function
         }
 #endif
     }
-
-#if NET8_0_OR_GREATER
-    /// <summary>
-    /// Whether the thunk built for the delegate <em>type</em> takes the argument list this wrapper builds.
-    /// </summary>
-    /// <remarks>
-    /// Where the arity agrees, <see cref="DelegateMetadata"/> holds the very parameter types the thunk casts to. It
-    /// does not for an open-instance delegate, which declares the receiver as an <c>Invoke</c> parameter while the
-    /// <see cref="MethodInfo"/> behind it does not. Such a delegate cannot be bound by this wrapper at all, and
-    /// keeping it on the reflection path preserves the exception it already produced.
-    /// </remarks>
-    private bool ThunkBindsTheArguments(in CompiledDelegateInvoker.CompiledInvoker compiled, MethodInfo target)
-        => compiled.Invoke is not null
-           && compiled.ParameterTypes!.Length == _metadata.Parameters.Length
-           && compiled.ReturnType == target.ReturnType;
-#endif
 
     protected internal override JsValue Call(JsValue thisObject, JsCallArguments arguments)
     {
@@ -449,10 +433,12 @@ internal readonly record struct ParameterMetadata(Type ParameterType, Type Boxed
 /// bind JavaScript arguments, resolved once instead of on every construction and every call.
 /// </summary>
 /// <remarks>
-/// The parameter types are those of the delegate type's <c>Invoke</c>, because that is what an argument is handed
-/// to. The target method's may be base types of them: C# makes an <c>Action&lt;string&gt;</c> out of a
-/// <c>void M(object)</c>, and a value converted to <see cref="object"/> need not be a string. Only the target method
-/// says whether the last parameter is a <c>params</c> array.
+/// The parameters are those of the delegate type's <c>Invoke</c>, because that is what an argument is handed to. The
+/// target method's differ in type and in number. C# makes an <c>Action&lt;string&gt;</c> out of a <c>void M(object)</c>,
+/// and a value converted to <see cref="object"/> need not be a string. A compiled expression, which is also what a
+/// JavaScript function converts to, has a <c>Closure</c> in front, and so has an extension method the object it is
+/// bound to. An open-instance delegate has its receiver in front, which the method has not. Only the target method says
+/// whether the last parameter is a <c>params</c> array.
 /// </remarks>
 internal sealed class DelegateMetadata
 {
@@ -465,7 +451,7 @@ internal sealed class DelegateMetadata
     // duplicate build is benign — both produce equivalent metadata and one is discarded.
     private static readonly ConcurrentDictionary<Signature, DelegateMetadata> _cache = new();
 
-    private readonly MethodInfo? _invokeMethod;
+    private readonly MethodInfo _invokeMethod;
 
     [StructLayout(LayoutKind.Auto)]
     private readonly record struct Signature(MethodInfo Target, Type DelegateType);
@@ -475,42 +461,29 @@ internal sealed class DelegateMetadata
 
     private DelegateMetadata(in Signature signature)
     {
-        var parameterInfos = signature.Target.GetParameters();
-
-#if NETFRAMEWORK
-        if (parameterInfos.Length > 0 && parameterInfos[0].ParameterType == typeof(System.Runtime.CompilerServices.Closure))
-        {
-            var reducedLength = parameterInfos.Length - 1;
-            var reducedParameterInfos = new ParameterInfo[reducedLength];
-            Array.Copy(parameterInfos, 1, reducedParameterInfos, 0, reducedLength);
-            parameterInfos = reducedParameterInfos;
-        }
-#endif
-
-        // an open-instance delegate has one more, see DelegateWrapper.ThunkBindsTheArguments
         _invokeMethod = GetInvokeMethod(signature.DelegateType);
-        var invokeParameters = _invokeMethod?.GetParameters();
-        if (invokeParameters?.Length != parameterInfos.Length)
-        {
-            invokeParameters = parameterInfos;
-        }
+        var parameterInfos = _invokeMethod.GetParameters();
 
         ParameterMetadata[] parameters = parameterInfos.Length == 0 ? [] : new ParameterMetadata[parameterInfos.Length];
-        var hasParamsArray = false;
         var mayReceiveHostCallback = false;
         for (var i = 0; i < parameterInfos.Length; i++)
         {
-            var parameterType = invokeParameters[i].ParameterType;
+            var parameterType = parameterInfos[i].ParameterType;
             parameters[i] = new ParameterMetadata(
                 parameterType,
                 BoxedType: Nullable.GetUnderlyingType(parameterType) ?? parameterType,
                 IsJsValue: typeof(JsValue).IsAssignableFrom(parameterType),
                 IsValueType: parameterType.IsValueType);
 
-            hasParamsArray |= Attribute.IsDefined(parameterInfos[i], typeof(ParamArrayAttribute));
             mayReceiveHostCallback |= typeof(Delegate).IsAssignableFrom(parameterType)
                 || (parameterType.IsArray && typeof(Delegate).IsAssignableFrom(parameterType.GetElementType()!));
         }
+
+        // The two signatures can differ in length only at the front, so their last parameters are the same one.
+        var targetParameters = signature.Target.GetParameters();
+        var hasParamsArray = parameters.Length > 0
+            && targetParameters.Length > 0
+            && Attribute.IsDefined(targetParameters[targetParameters.Length - 1], typeof(ParamArrayAttribute));
 
         Parameters = parameters;
         HasParamsArray = hasParamsArray;
@@ -525,7 +498,7 @@ internal sealed class DelegateMetadata
 
     [UnconditionalSuppressMessage("Trimming", "IL2070:UnrecognizedReflectionPattern",
         Justification = "The Invoke method of a delegate type is never trimmed.")]
-    private static MethodInfo? GetInvokeMethod(Type delegateType) => delegateType.GetMethod("Invoke");
+    private static MethodInfo GetInvokeMethod(Type delegateType) => delegateType.GetMethod("Invoke")!;
 
     internal ParameterMetadata[] Parameters { get; }
 
@@ -544,7 +517,7 @@ internal sealed class DelegateMetadata
     /// it calls has one, see <see cref="HostException.Invoke"/>.
     /// </summary>
     internal object? InvokeByReflection(Engine engine, Delegate d, object?[] parameters)
-        => _invokeMethod is not null && RuntimeFeature.IsDynamicCodeSupported
+        => RuntimeFeature.IsDynamicCodeSupported
             ? HostException.Invoke(engine, _invokeMethod, d, parameters)
             : d.DynamicInvoke(parameters);
 
