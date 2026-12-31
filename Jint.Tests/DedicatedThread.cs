@@ -167,7 +167,8 @@ internal static class DedicatedThread
             },
             joinTimeout,
             timeoutMessage,
-            maxStackSize: bytes + 512 * 1024);
+            // Twice, because the .NET Framework reserves half of the stack.
+            maxStackSize: 2 * bytes + 512 * 1024);
 
     /// <summary>Whether the runtime's reserve is left, without which the engine must not go deeper.</summary>
     public static bool HasStackReserve()
