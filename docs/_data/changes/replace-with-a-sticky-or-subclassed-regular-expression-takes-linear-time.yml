@@ -1,5 +1,5 @@
 page: language
 kind: fix
 title: "`replace` with a sticky or subclassed regular expression takes linear time"
-also: "the next 4.x"
+also: "4.20.0"
 refs: [5289]

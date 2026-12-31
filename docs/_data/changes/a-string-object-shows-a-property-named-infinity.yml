@@ -1,5 +1,5 @@
 page: language
 kind: fix
 title: "A String object shows a property named `Infinity`"
-also: "the next 4.x"
+also: "4.20.0"
 refs: [5278]

@@ -1,4 +1,5 @@
 page: errors
 kind: fix
 title: "Script catches its own error after a host clean-up replaced another exception"
+also: "4.20.0"
 refs: [5274, 5294]

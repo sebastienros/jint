@@ -1,5 +1,5 @@
 page: intl
 kind: fix
 title: "A zoned date before year 1 or after 9999 keeps its time"
-also: "the next 4.x"
+also: "4.20.0"
 refs: [5164]

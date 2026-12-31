@@ -1,4 +1,5 @@
 page: errors
 kind: fix
 title: "A built-in called from .NET fails with a `JavaScriptException`"
+also: "4.20.0"
 refs: [5273]

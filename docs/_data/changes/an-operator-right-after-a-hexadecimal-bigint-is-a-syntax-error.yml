@@ -1,5 +1,5 @@
 page: language
 kind: fix
 title: "`0x1nin x` is a syntax error, as `1nin x` was"
-also: "the next 4.x"
+also: "4.20.0"
 refs: [5286]

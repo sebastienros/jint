@@ -1,5 +1,5 @@
 page: intl
 kind: fix
 title: "Styled year-month and month-day omit fields they lack"
-also: "the next 4.x"
+also: "4.20.0"
 refs: [3590, 3601]

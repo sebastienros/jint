@@ -1,5 +1,5 @@
 page: intl
 kind: fix
 title: "Narrow month and weekday names, localized AM/PM"
-also: "the next 4.x"
+also: "4.20.0"
 refs: [3398, 3399, 4692]

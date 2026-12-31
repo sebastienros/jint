@@ -1,5 +1,5 @@
 page: intl
 kind: fix
 title: "`NumberFormat` rounds a Number by its decimal digits"
-also: "the next 4.x"
+also: "4.20.0"
 refs: [4997]

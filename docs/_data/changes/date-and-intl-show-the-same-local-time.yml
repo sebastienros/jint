@@ -1,5 +1,5 @@
 page: intl
 kind: fix
 title: "`Date` and `Intl.DateTimeFormat` use the offsets of the same `ITimeSystem`"
-also: "the next 4.x"
+also: "4.20.0"
 refs: [5125]

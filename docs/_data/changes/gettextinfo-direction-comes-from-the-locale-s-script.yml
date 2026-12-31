@@ -1,5 +1,5 @@
 page: intl
 kind: fix
 title: "`getTextInfo()`.direction comes from the locale's script"
-also: "the next 4.x"
+also: "4.20.0"
 refs: [4411]

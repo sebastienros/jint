@@ -1,5 +1,5 @@
 page: intl
 kind: fix
 title: "Intl reads numeric strings and BigInts exactly"
-also: "the next 4.x"
+also: "4.20.0"
 refs: [4944]

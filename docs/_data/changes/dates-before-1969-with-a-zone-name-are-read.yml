@@ -1,5 +1,5 @@
 page: language
 kind: fix
 title: "Dates before 1969 with a zone name, and `GMT +0530`, are read"
-also: "the next 4.x"
+also: "4.20.0"
 refs: [5148]
