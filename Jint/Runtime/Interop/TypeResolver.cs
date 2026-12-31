@@ -423,6 +423,12 @@ public sealed class TypeResolver
         return profile.IsCaptured ? profile.PropertyBindingFlags : engine.Options.Interop.ObjectWrapperReportedPropertyBindingFlags;
     }
 
+    /// <summary>
+    /// A host that reports non-public properties has asked for their setters too.
+    /// </summary>
+    internal static bool AllowNonPublicSetter(Engine engine)
+        => (PropertyBindingFlags(engine) & BindingFlags.NonPublic) != BindingFlags.Default;
+
     /// <inheritdoc cref="AllowGetType"/>
     private static BindingFlags MethodBindingFlags(Engine engine)
     {
@@ -869,7 +875,7 @@ public sealed class TypeResolver
 
             if (list?.Count == 1)
             {
-                return new PropertyAccessor(list[0]);
+                return new PropertyAccessor(list[0], AllowNonPublicSetter(engine));
             }
 
             // try to find explicit method implementations
@@ -1201,7 +1207,7 @@ public sealed class TypeResolver
 
         if (property is not null)
         {
-            var reflected = new PropertyAccessor(property, indexerToTry);
+            var reflected = new PropertyAccessor(property, AllowNonPublicSetter(engine), indexerToTry);
             accessor = maySubstituteGenerated && TrySubstituteGeneratedAccessor(type, property, reflected, out var substitute)
                 ? substitute
                 : reflected;

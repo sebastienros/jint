@@ -1,0 +1,7 @@
+page: clr
+kind: change
+title: "A property or indexer without a public setter is read-only"
+v4: "With CLR writes allowed, script could use a non-public property setter. Such an indexer setter threw `InvalidOperationException`."
+v5: "The write is ignored, or throws `TypeError` in strict mode. A public `init` stays assignable."
+todo: "Make the setter `public`, or include `BindingFlags.NonPublic` in `Options.Interop.ObjectWrapperReportedPropertyBindingFlags`."
+refs: [5267]

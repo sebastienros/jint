@@ -988,6 +988,10 @@ public sealed partial class Options
         /// It does not decide whether the wrapper's own properties can be deleted: a property a script defines on a
         /// wrapper can be deleted whenever it is configurable, whatever this option says.
         /// </para>
+        /// <para>
+        /// A property or indexer also needs a public setter, unless
+        /// <see cref="ObjectWrapperReportedPropertyBindingFlags"/> includes <see cref="BindingFlags.NonPublic"/>.
+        /// </para>
         /// </remarks>
         public bool AllowWrite { get; set { ThrowIfReadOnly(); field = value; } }
 

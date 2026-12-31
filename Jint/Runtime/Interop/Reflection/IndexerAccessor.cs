@@ -38,14 +38,14 @@ internal sealed class IndexerAccessor : ReflectionAccessor
     private CompiledKeyedAccessor.KeyedPredicate? _compiledContainsKey;
     private bool _compiledContainsKeyResolved;
 
-    // Indexer.CanWrite, and false for a key that cannot be an entry. Every string-keyed write the wrapper
+    // Whether there is a setter to call, and false for a key that cannot be an entry. Every string-keyed write the wrapper
     // serves reads it, so it is taken once here rather than asked of the PropertyInfo per write. Declared after
     // the fields the read lane touches, so that the runtime's auto layout moves none of them for it. This and
     // _targetIsDictionary fill the two bytes base's five flags leave free before the reference fields, so the
     // object keeps base's size; a third flag would not fit, which is why KeyCannotBeAnEntry is derived (#4518).
     private readonly bool _writable;
 
-    private IndexerAccessor(PropertyInfo indexer, MethodInfo? containsKey, object key, bool keyCannotBeAnEntry = false) : base(indexer.PropertyType)
+    private IndexerAccessor(PropertyInfo indexer, MethodInfo? containsKey, object key, bool allowNonPublicSetter, bool keyCannotBeAnEntry = false) : base(indexer.PropertyType)
     {
         Indexer = indexer;
         FirstIndexParameter = indexer.GetIndexParameters()[0];
@@ -55,13 +55,13 @@ internal sealed class IndexerAccessor : ReflectionAccessor
         _keyParameters = [key];
 
         _getter = indexer.GetGetMethod();
-        _setter = indexer.GetSetMethod();
+        _setter = indexer.GetSetMethod(allowNonPublicSetter);
 
         _keyFitsAccessors = key is not null && FirstIndexParameter.ParameterType.IsInstanceOfType(key);
         _keyFitsContainsKey = key is not null
                               && containsKey?.GetParameters() is [{ ParameterType: var containsKeyType }]
                               && containsKeyType.IsInstanceOfType(key);
-        _writable = indexer.CanWrite && !keyCannotBeAnEntry;
+        _writable = _setter is not null && !keyCannotBeAnEntry;
 
         if (keyCannotBeAnEntry)
         {
@@ -146,7 +146,7 @@ internal sealed class IndexerAccessor : ReflectionAccessor
             && descriptor.IsNonStringKeyedGenericDictionary
             && !descriptor.GenericDictionaryKeyType!.IsInstanceOfType(_key))
         {
-            accessor = new IndexerAccessor(Indexer, _containsKey, _key, keyCannotBeAnEntry: true);
+            accessor = new IndexerAccessor(Indexer, _containsKey, _key, allowNonPublicSetter: false, keyCannotBeAnEntry: true);
         }
 
         accessor._targetIsDictionary = descriptor.IsDictionary;
@@ -222,7 +222,7 @@ internal sealed class IndexerAccessor : ReflectionAccessor
         {
             indexer = fallbackIndexer;
             // just to keep compiler happy, we know we have a value
-            indexerAccessor ??= new IndexerAccessor(indexer, containsKey: null, key: null!);
+            indexerAccessor ??= new IndexerAccessor(indexer, containsKey: null, key: null!, TypeResolver.AllowNonPublicSetter(engine));
             return true;
         }
 
@@ -279,7 +279,7 @@ internal sealed class IndexerAccessor : ReflectionAccessor
                 containsKeyMethod = targetType.GetMethod(nameof(IDictionary.Contains), paramTypeArray);
             }
 
-            return new IndexerAccessor(indexerProperty, containsKeyMethod, key);
+            return new IndexerAccessor(indexerProperty, containsKeyMethod, key, TypeResolver.AllowNonPublicSetter(engine));
         }
 
         // the key type doesn't work for this indexer

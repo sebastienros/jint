@@ -100,7 +100,7 @@ public class JsAccessibleGeneratorTests
             {
                 public int Kept { get; set; }
 
-                // reflection writes a non-public accessor; generated code cannot
+                // generated code cannot call a non-public accessor
                 public int PrivateSetter { get; private set; }
                 public int PrivateGetter { private get; set; }
                 public int InitOnly { get; init; }

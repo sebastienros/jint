@@ -32,7 +32,7 @@ public sealed class GeneratedModel
     public int Counter;
     public readonly string Stamped = "stamped";
 
-    /// <summary>Reflection writes a non-public accessor; generated code cannot, so this stays reflected.</summary>
+    /// <summary>Generated code cannot call a non-public accessor, so this stays reflected.</summary>
     public int Hidden { get; private set; }
 
     public JsValue Echo(JsValue value) => value ?? JsValue.Undefined;
