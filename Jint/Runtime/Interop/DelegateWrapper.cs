@@ -494,10 +494,16 @@ internal sealed class DelegateMetadata
     // across engines. The trade-off matches the other reflection caches in this namespace: an entry
     // pins the MethodInfo, and therefore its declaring assembly, for the process lifetime. A concurrent
     // duplicate build is benign — both produce equivalent metadata and one is discarded.
+    // A method compiled at run time has no declaring type and goes into the weak table: every compiled expression,
+    // and with it every script function that converts to a delegate, has one of its own.
     private static readonly ConcurrentDictionary<MethodInfo, DelegateMetadata> _cache = new();
 
+    private static readonly ConditionalWeakTable<MethodInfo, DelegateMetadata> _compiledMethods = new();
+
     internal static DelegateMetadata For(MethodInfo method)
-        => _cache.GetOrAdd(method, static m => new DelegateMetadata(m));
+        => method.DeclaringType is null
+            ? _compiledMethods.GetValue(method, static m => new DelegateMetadata(m))
+            : _cache.GetOrAdd(method, static m => new DelegateMetadata(m));
 
     private DelegateMetadata(MethodInfo method)
     {
