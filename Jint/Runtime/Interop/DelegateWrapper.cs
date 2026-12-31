@@ -503,15 +503,15 @@ internal sealed class DelegateMetadata
     {
         var parameterInfos = method.GetParameters();
 
-#if NETFRAMEWORK
-        if (parameterInfos.Length > 0 && parameterInfos[0].ParameterType == typeof(System.Runtime.CompilerServices.Closure))
+        // A compiled expression, which is also what a JavaScript function converts to, has a Closure in front of the
+        // parameters of its delegate type. The delegate supplies it. The references of the newer targets lack the type.
+        if (parameterInfos.Length > 0 && parameterInfos[0].ParameterType.FullName == "System.Runtime.CompilerServices.Closure")
         {
             var reducedLength = parameterInfos.Length - 1;
             var reducedParameterInfos = new ParameterInfo[reducedLength];
             Array.Copy(parameterInfos, 1, reducedParameterInfos, 0, reducedLength);
             parameterInfos = reducedParameterInfos;
         }
-#endif
 
         ParameterMetadata[] parameters = parameterInfos.Length == 0 ? [] : new ParameterMetadata[parameterInfos.Length];
         var hasParamsArray = false;

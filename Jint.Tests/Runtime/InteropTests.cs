@@ -256,7 +256,6 @@ public partial class InteropTests : IDisposable
     [Fact]
     public void DynamicDelegateCanBeSet()
     {
-#if NETFRAMEWORK
         var parameters = new[]
         {
             System.Linq.Expressions.Expression.Parameter(typeof(int)),
@@ -270,7 +269,6 @@ public partial class InteropTests : IDisposable
         RunTest(@"
                 assert(add(1,1) === 2);
             ");
-#endif
     }
 
     [Fact]
