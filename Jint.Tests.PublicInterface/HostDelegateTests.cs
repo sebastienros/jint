@@ -1,6 +1,7 @@
 using System.Reflection;
 using Jint.Native;
 using Jint.Runtime;
+using Expression = System.Linq.Expressions.Expression;
 
 namespace Jint.Tests.PublicInterface;
 
@@ -234,6 +235,59 @@ public class HostDelegateTests
         recorder.Values.Should().ContainSingle().Which.Should().Be("ok");
 
         Invoking(() => engine.Execute("f(1);")).Should().Throw<ArgumentException>();
+    }
+
+    public sealed class CallbackHost
+    {
+        public Func<double> None;
+        public Func<double, double> One;
+        public Func<double, string, string> Two;
+        public Func<int, int, int, int> Three;
+        public Action<string> Nothing;
+    }
+
+    [Fact]
+    public void AScriptFunctionStoredInADelegateMemberCanBeCalledFromScript()
+    {
+        // The delegate that a function converts to is compiled, and its method has a Closure in front of the parameters
+        // of the delegate type (sebastienros/jint#5303).
+        var host = new CallbackHost();
+        var engine = new Engine(options => options.Interop.AllowWrite = true);
+        engine.SetValue("host", host);
+        engine.Execute("""
+            var seen;
+            host.None = () => 7;
+            host.One = x => x * 2;
+            host.Two = (x, s) => s + x;
+            host.Three = (a, b, c) => a * 100 + b * 10 + c;
+            host.Nothing = s => { seen = s; };
+            """);
+
+        host.None().Should().Be(7);
+        engine.Evaluate("host.None()").AsNumber().Should().Be(7);
+        engine.Evaluate("host.None(1, 2)").AsNumber().Should().Be(7);
+        engine.Evaluate("host.One(21)").AsNumber().Should().Be(42);
+        engine.Evaluate("host.One()").AsNumber().Should().Be(0);
+        engine.Evaluate("host.Two(1, 'a')").AsString().Should().Be("a1");
+        engine.Evaluate("host.Three(1, 2, 3)").AsNumber().Should().Be(123);
+        engine.Evaluate("host.Nothing('x'); seen").AsString().Should().Be("x");
+
+        // a warmed call site takes the lane for a fixed number of arguments
+        engine.Evaluate("var f = host.One, total = 0; for (var i = 0; i < 10; i++) { total += f(i); } total")
+            .AsNumber().Should().Be(90);
+    }
+
+    [Fact]
+    public void ACompiledExpressionCanBeCalled()
+    {
+        var x = Expression.Parameter(typeof(int), "x");
+        var y = Expression.Parameter(typeof(int), "y");
+        var engine = new Engine();
+        engine.SetValue("one", Expression.Lambda<Func<int>>(Expression.Constant(1)).Compile());
+        engine.SetValue("negate", Expression.Lambda<Func<int, int>>(Expression.Negate(x), x).Compile());
+        engine.SetValue("add", Expression.Lambda<Func<int, int, int>>(Expression.Add(x, y), x, y).Compile());
+
+        engine.Evaluate("one() + ' ' + negate(2) + ' ' + add(3, 4)").AsString().Should().Be("1 -2 7");
     }
 
     [Fact]
