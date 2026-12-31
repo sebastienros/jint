@@ -6,8 +6,8 @@ namespace Jint.Browser.Layout;
 
 /// <summary>
 /// https://drafts.csswg.org/css-flexbox/#layout-algorithm - horizontal placement in the synthetic box model: items
-/// collected into lines (§9.3), each line's flexible lengths resolved (§9.7), gaps between items. Intrinsic text
-/// measurement is still one row, not a font or CSS layout engine.
+/// collected into lines (§9.3), each line's flexible lengths resolved (§9.7), gaps between items. Text is one row wide
+/// unless the host measures it.
 /// </summary>
 internal static class FlexRow
 {
@@ -149,7 +149,7 @@ internal static class FlexRow
     /// flex base size, its used min and max main sizes, its hypothetical main size — the base size clamped by them,
     /// which lines are collected with and a content-sized container counts — its flex factors, and its horizontal
     /// padding and border, which every one of the sizes includes and shrinking leaves alone. The last is zero for an
-    /// item that specifies no length, whose padding is not read.
+    /// item that specifies no length, whose padding is not read unless the host measures text.
     /// </summary>
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
     internal readonly record struct Item(double Base, double Hypothetical, double Minimum, double Maximum, double Grow, double Shrink, double Edges);
@@ -181,10 +181,11 @@ internal static class FlexRow
     /// <param name="cascade">The query's cascade.</param>
     /// <param name="autoBasis">The content width an item with an automatic basis starts from.</param>
     /// <param name="autoMinimum">The min-content width of an item's content, for its automatic minimum.</param>
-    internal static Item ItemOf(Element child, double available, CssCascade.Traversal? cascade, Func<Element, double>? autoBasis, Func<Element, double>? autoMinimum)
+    /// <param name="measured">Whether the host measures text: a content width then includes the item's padding and border.</param>
+    internal static Item ItemOf(Element child, double available, CssCascade.Traversal? cascade, Func<Element, double>? autoBasis, Func<Element, double>? autoMinimum, bool measured = false)
     {
         var style = cascade?.LayoutOf(child);
-        double? edges = null;
+        double? edges = measured && style is not null && !InlineText.IsDrawnWithoutText(child) ? HorizontalEdges(style, available, cascade) : null;
         var flexBasis = ResolvedText(style, "flex-basis", cascade);
         var basis = ResolvedLengths.NonNegativePixels(flexBasis, available) is { } length ? BorderBox(length)
             : (flexBasis != "content" || double.IsNaN(available)) && Resolved(style, "width", available, cascade) is { } width ? BorderBox(width)
@@ -199,7 +200,7 @@ internal static class FlexRow
         double BorderBox(double specified) => BorderBoxWidth(style!, specified, edges ??= HorizontalEdges(style!, available, cascade));
 
         // https://drafts.csswg.org/css-flexbox/#min-size-auto: an item that is not a scroll container does not shrink
-        // below its content's minimum width. There is no text measurement here, so content is taken to be at least one
+        // below its content's minimum width. Without text measurement content is taken to be at least one
         // row wide — enough for a port, a toggle or an icon to keep a box a pointer can hit — and a row of items as wide
         // as autoMinimum makes it (its min-content width). The content size suggestion is capped by a definite width,
         // never by the flex basis: a `flex: 1 0 0%` column holding a checkbox keeps its row, it does not collapse to

@@ -7,7 +7,7 @@ description: "What does not work because nothing is drawn, and what to use inste
 | You need | Here | Use instead |
 | --- | --- | --- |
 | Screenshots, PDF, a window | Not available; DevTools commands for them fail | [Text, Markdown or an accessibility snapshot](extraction.md) |
-| Real positions and sizes | Computed boxes; text has no width and does not wrap | [`IsVisibleAsync` and locators](dom-and-evaluation.md) |
+| Real positions and sizes | Computed boxes; text has no width and does not wrap, unless [you measure it](#layout-and-style) | [`IsVisibleAsync` and locators](dom-and-evaluation.md) |
 | Canvas and WebGL | A 2D context that draws nothing; no WebGL or WebGPU | The data that the page draws |
 | Audio and video | Not loaded | `Page.Requests` lists the address |
 | WebAssembly, service workers, clipboard | Not available | |
@@ -22,6 +22,7 @@ The [divergence register](https://github.com/sebastienros/jint/blob/main/Jint.Br
 ## Layout and style
 
 - Each element is a row in document order. Only flex rows and grid containers place elements side by side.
+- Text is one row high, and a box around it is as wide as its parent. Set [`BrowserOptions.TextMeasurer`](text-measuring.md) to give text a width: links, labels, flex items and popups are then as wide as their text. Heights stay rows of 16 pixels, and nothing is placed inside a line.
 - Clicks, scrolling, `IntersectionObserver` and `ResizeObserver` use these boxes. `IntersectionObserver` reports an element once, as fully visible.
 - An open popover does not cover the page, and CSS anchor positioning is not computed. `popover="hint"` works as `auto`. `command` buttons do nothing.
 - Web Animations run, but never change the computed style. Style sheets start no animations or transitions.

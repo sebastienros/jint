@@ -31,8 +31,8 @@ namespace Jint.Browser.Layout;
 /// the centre of a toolbar. <see cref="FlexRow"/> collects a row's items into lines — one, unless it wraps — and
 /// shares each line's width by computed bases, min and max widths, growth, shrinkage and gaps; a line is as tall as
 /// its tallest item, and the row is its own row plus its lines. The same rectangles answer hit tests, offsets and
-/// resize measurements. Other formatting remains the flat model: no text measurement, margins, main-axis
-/// justification or ordering.
+/// resize measurements. Other formatting remains the flat model: no margins, main-axis justification or ordering, and
+/// text is one row wide unless the host measures it (<see cref="TextMeasurer"/>, <c>FlatLayout.Text.cs</c>).
 /// </para>
 /// <para>
 /// <b>Grid items are placed in their tracks.</b> <see cref="GridPlacement"/> gives each item of a grid whose column
@@ -46,7 +46,7 @@ namespace Jint.Browser.Layout;
 /// is installed, so pages which never read geometry allocate no layout observer records.
 /// </para>
 /// </remarks>
-internal sealed class FlatLayout
+internal sealed partial class FlatLayout
 {
     /// <summary>The height of one row, which is the height of a leaf element's box.</summary>
     /// <remarks>
@@ -290,16 +290,16 @@ internal sealed class FlatLayout
     /// PageLayout may retain native measurement data across classified writes, never its old cascade or guards.
     /// Native mutation scopes, parsing and unclassified callbacks always get independent queries.
     /// </summary>
-    internal sealed class SizeQuery(
+    internal sealed partial class SizeQuery(
         Document? document,
         ElementVisibility visibility,
         double viewportWidth,
         CssCascade.Traversal? cascade, SizeMeasurements? measurements, PageLayoutDiagnostics? diagnostics,
-        Action? checkpoint = null, CancellationToken token = default)
+        PageText? pageText, Action? checkpoint = null, CancellationToken token = default)
     {
         internal SizeQuery(Document? document, ElementVisibility visibility, double viewportWidth,
             CssCascade.Traversal? cascade, Action? checkpoint = null, CancellationToken token = default)
-            : this(document, visibility, viewportWidth, cascade, null, null, checkpoint, token) { }
+            : this(document, visibility, viewportWidth, cascade, null, null, null, checkpoint, token) { }
 
         private int _work;
         internal SizeMeasurements Measurements { get; } = measurements ?? new();
@@ -991,6 +991,7 @@ internal sealed class FlatLayout
                     {
                         // Only a flex row, a grid or an absolutely positioned box sizes a child from content outside it;
                         // WidthCouplings assumes so, and changes with any shrink-to-fit this gains (float, fit-content in flow).
+                        // The boxes a TextMeasurer shrinks need no coupling: with one, no count is kept between queries.
                         _widths.Add(element, PositionedWidth(element)
                             ?? (arrangement == FlexRow.Arrangement.Grid ? GridItemWidth(element, parent, width) : null)
                             ?? BlockWidth(element, width) ?? width);
@@ -1037,7 +1038,9 @@ internal sealed class FlatLayout
             }
             else
             {
-                width = Math.Min(available, PreferredContentWidth(element, 0) + edges);
+                width = pageText is null
+                    ? Math.Min(available, PreferredContentWidth(element, 0) + edges)
+                    : ShrinkToFit(element, available - edges) + edges;
             }
 
             if (LengthOf(style, "max-width", available) is { } maximum) width = Math.Min(width, maximum + extra);
@@ -1191,25 +1194,31 @@ internal sealed class FlatLayout
         /// (https://www.w3.org/TR/CSS2/visudet.html#blockwidth): its own width, else its containing block's, clamped
         /// by its min-width and max-width — a limited-width form row is a quarter of the form. Its horizontal margins
         /// are not applied: it stays at its parent's left edge. <see langword="null"/> for a box that fills its
-        /// parent, and for an inline box, which width does not apply to.
+        /// parent, and for an inline box, which width does not apply to. With a <see cref="TextMeasurer"/> an inline box
+        /// and an auto width inline-block can shrink to their text instead (<see cref="ShrunkWidth"/>).
         /// </summary>
         private double? BlockWidth(Element element, double available)
         {
-            // No shrink-to-fit: an inline-block's width is its own or its parent's, never its content's. WidthCouplings
-            // relies on that, so making one shrink to fit makes it a coupling too.
-            if (cascade?.LayoutOf(element) is not { } style
-                || CssCascade.ValueOf(style, "display") is not ("block" or "flow-root" or "list-item" or "flex" or "grid"
-                    or "inline-block" or "inline-flex" or "inline-grid"))
+            // Without a measurer there is no shrink-to-fit: an inline-block's width is its own or its parent's, never its
+            // content's. WidthCouplings relies on that, so making one shrink to fit makes it a coupling too.
+            if (cascade?.LayoutOf(element) is not { } style)
             {
                 return null;
+            }
+
+            if (CssCascade.ValueOf(style, "display") is not ("block" or "flow-root" or "list-item" or "flex" or "grid"
+                or "inline-block" or "inline-flex" or "inline-grid"))
+            {
+                return pageText is null ? null : ShrunkWidth(element, style, available);
             }
 
             var authored = LengthOf(style, "width", available);
             var maximum = LengthOf(style, "max-width", available);
             var minimum = LengthOf(style, "min-width", available);
+            var shrunk = pageText is null || authored is not null ? null : ShrunkWidth(element, style, available);
             if (authored is null && maximum is null && minimum is null)
             {
-                return null;
+                return shrunk;
             }
 
             // CSS Box Sizing 3: under the initial content-box, width, min-width and max-width size the content, and the
@@ -1218,7 +1227,7 @@ internal sealed class FlatLayout
             var (left, right) = Inset(style, available);
             var edges = left + right;
             var extra = CssCascade.ValueOf(style, "box-sizing") is "border-box" ? 0 : edges;
-            var width = authored is { } own ? own + extra : available;
+            var width = authored is { } own ? own + extra : shrunk ?? available;
             if (maximum is { } max) width = Math.Min(width, max + extra);
             if (minimum is { } min) width = Math.Max(width, min + extra);
             return Math.Max(width, edges);
@@ -1260,12 +1269,23 @@ internal sealed class FlatLayout
         /// </summary>
         internal bool IsInline(Element element)
             => cascade?.LayoutOf(element) is { } style && CssCascade.ValueOf(style, "display") == "inline"
-                && element is not { NamespaceUri: Jint.HtmlParser.Namespaces.Html, LocalName: "img" or "iframe" or "video" or "audio" or "canvas" or "embed" or "object" or "input" or "select" or "textarea" or "button" or "meter" or "progress" }
+                && !IsReplacedOrControl(element)
                 && (element is not { NamespaceUri: Jint.HtmlParser.Namespaces.Svg, LocalName: "svg" } || element.ParentNode is Element { NamespaceUri: Jint.HtmlParser.Namespaces.Svg })
                 && !IsOutOfFlow(element, cascade)
                 && CssCascade.ValueOf(style, "float") is null or "" or "none"
                 // Only the root has a box and no box around it.
                 && BoxParent(element) is { } parent && FlexRow.ArrangementOf(parent, cascade) == FlexRow.Arrangement.Flow;
+
+        /// <summary>
+        /// Whether <paramref name="element"/> is a replaced element, a form control or a gauge, whose box is one of its own
+        /// whatever its display computes to (https://html.spec.whatwg.org/multipage/rendering.html#widgets).
+        /// </summary>
+        internal static bool IsReplacedOrControl(Element element) => element is
+        {
+            NamespaceUri: Jint.HtmlParser.Namespaces.Html,
+            LocalName: "img" or "iframe" or "video" or "audio" or "canvas" or "embed" or "object"
+                or "input" or "select" or "textarea" or "button" or "meter" or "progress"
+        };
 
         /// <summary>
         /// The width a percentage margin or padding of <paramref name="element"/> is of, or <see langword="null"/> without a
@@ -1329,10 +1349,13 @@ internal sealed class FlatLayout
             => IsOutOfFlow(element, cascade) && cascade?.LayoutOf(element) is { } style ? TranslationX(style, element) : 0;
 
         /// <summary>
-        /// The preferred (max-content) width of a box's content without text measurement: a horizontal flex row's items
-        /// side by side, else its widest in-flow child; one row for text.
+        /// The preferred (max-content) width of a box's content: a horizontal flex row's items side by side, else its widest
+        /// in-flow child or, with a <see cref="TextMeasurer"/>, its text; without one, one row for text.
         /// </summary>
-        private double PreferredContentWidth(Element element, int depth)
+        /// <param name="element">The box.</param>
+        /// <param name="depth">How many levels up the width is asked for.</param>
+        /// <param name="minimum">Its min-content width instead (https://drafts.csswg.org/css-sizing-3/#min-content), which only a measurer asks for.</param>
+        private double PreferredContentWidth(Element element, int depth, bool minimum = false)
         {
             if (depth >= IntrinsicDepth)
             {
@@ -1341,10 +1364,12 @@ internal sealed class FlatLayout
 
             if (FlexRow.IsHorizontal(element, cascade))
             {
-                return ContentBasis(element, depth) - IntrinsicInset(element);
+                return (minimum ? MinContent(element, depth) : ContentBasis(element, depth)) - IntrinsicInset(element);
             }
 
             var widest = 0d;
+            var wrapAt = minimum ? 0 : double.PositiveInfinity;
+            var measured = pageText is not null && TryTextWidth(element, wrapAt, out widest);
             foreach (var child in Children(element))
             {
                 Step();
@@ -1352,11 +1377,11 @@ internal sealed class FlatLayout
                 // An absolutely positioned child is out of flow, and does not widen its parent.
                 if (!IsOutOfFlow(child, cascade))
                 {
-                    widest = Math.Max(widest, PreferredWidth(child, depth + 1));
+                    widest = Math.Max(widest, measured && TryInlineWidth(child, wrapAt, out var inline) ? inline : PreferredWidth(child, depth + 1, minimum));
                 }
             }
 
-            return widest > 0 ? widest : RowHeight;
+            return measured || widest > 0 ? widest : RowHeight;
         }
 
         /// <summary>
@@ -1364,28 +1389,29 @@ internal sealed class FlatLayout
         /// padding and border, clamped by its min-width and max-width. A percentage here is of the width being worked out,
         /// and does not count (https://drafts.csswg.org/css-sizing-3/#cyclic-percentage-contribution).
         /// </summary>
-        private double PreferredWidth(Element element, int depth)
+        private double PreferredWidth(Element element, int depth, bool minimum)
         {
             if (cascade?.LayoutOf(element) is not { } style)
             {
-                return PreferredContentWidth(element, depth);
+                return PreferredContentWidth(element, depth, minimum);
             }
 
             var edges = IntrinsicInset(element);
             var extra = CssCascade.ValueOf(style, "box-sizing") is "border-box" ? 0 : edges;
-            var width = LengthOf(style, "width", FlexRow.Indefinite) is { } authored ? authored + extra : PreferredContentWidth(element, depth) + edges;
-            if (LengthOf(style, "max-width", FlexRow.Indefinite) is { } maximum) width = Math.Min(width, maximum + extra);
-            if (LengthOf(style, "min-width", 0) is { } minimum) width = Math.Max(width, minimum + extra);
+            var width = LengthOf(style, "width", FlexRow.Indefinite) is { } authored ? authored + extra : PreferredContentWidth(element, depth, minimum) + edges;
+            if (LengthOf(style, "max-width", FlexRow.Indefinite) is { } most) width = Math.Min(width, most + extra);
+            if (LengthOf(style, "min-width", 0) is { } least) width = Math.Max(width, least + extra);
             return Math.Max(width, edges);
         }
 
         /// <summary>
-        /// The content size a flex item with an automatic basis starts from (css-flexbox §9.2 step 3.E, max-content
-        /// without text measurement, https://drafts.csswg.org/css-flexbox/#intrinsic-main-sizes): a row container is as
+        /// The content size a flex item with an automatic basis starts from (css-flexbox §9.2 step 3.E, max-content,
+        /// https://drafts.csswg.org/css-flexbox/#intrinsic-main-sizes): a row container is as
         /// wide as its in-flow items' hypothetical widths side by side — each one's base size clamped by its min and
         /// max widths, the width <c>getBoundingClientRect</c> gives it in the row — the gaps between them, and its own
         /// padding and border, so a toolbar group holds its buttons and the spacer after it starts where it ends. A
-        /// wrapping row counts its items on one line, as its max-content width does. Anything else is one row.
+        /// wrapping row counts its items on one line, as its max-content width does. Anything else is one row, or with a
+        /// <see cref="TextMeasurer"/> its preferred content width and its padding and border (<see cref="MeasuredContent"/>).
         /// </summary>
         /// <remarks>
         /// Nested rows are counted <see cref="IntrinsicDepth"/> levels down. While a row is sized from its items its
@@ -1398,7 +1424,7 @@ internal sealed class FlatLayout
         {
             if (depth >= IntrinsicDepth || !FlexRow.IsHorizontal(element, cascade))
             {
-                return RowHeight;
+                return pageText is null ? RowHeight : MeasuredContent(element, depth, minimum: false);
             }
 
             return _maxContent is not null && _maxContent.TryGetValue((element, depth), out var known)
@@ -1417,12 +1443,24 @@ internal sealed class FlatLayout
                 Step();
                 if (!IsOutOfFlow(child, cascade))
                 {
-                    sum += FlexRow.ItemOf(child, FlexRow.Indefinite, cascade, nestedBasis, nestedMinimum).Hypothetical;
+                    sum += FlexRow.ItemOf(child, FlexRow.Indefinite, cascade, nestedBasis, nestedMinimum, pageText is not null).Hypothetical;
                     items++;
                 }
             }
 
-            var size = Math.Max(RowHeight, sum + IntrinsicGaps(element, items)) + IntrinsicInset(element);
+            // https://drafts.csswg.org/css-flexbox/#flex-items: each run of text directly inside is an item of its own.
+            var measured = false;
+            if (pageText is not null && InlineTextOf(element) is { IsEmpty: false } text)
+            {
+                measured = true;
+                foreach (var paragraph in text.Paragraphs)
+                {
+                    sum += pageText.SizeOf(paragraph, double.PositiveInfinity).Width;
+                    items++;
+                }
+            }
+
+            var size = Math.Max(measured ? 0 : RowHeight, sum + IntrinsicGaps(element, items)) + IntrinsicInset(element);
             (_maxContent ??= new())[(element, depth)] = size;
             return size;
         }
@@ -1431,7 +1469,8 @@ internal sealed class FlatLayout
         /// The min-content width of a row container's content, which its automatic minimum as a flex item keeps
         /// (https://drafts.csswg.org/css-flexbox/#min-size-auto): its in-flow items' min-content contributions side by
         /// side with the gaps between them, or, when it wraps, the largest of them; and its own padding and border.
-        /// A toolbar group is never shrunk below its buttons. Anything else is one row, without text measurement.
+        /// A toolbar group is never shrunk below its buttons. Anything else is one row, or with a
+        /// <see cref="TextMeasurer"/> its min-content width (<see cref="MeasuredContent"/>).
         /// </summary>
         /// <remarks>
         /// Every item without a min-width reaches this through its automatic minimum, a leaf included, so the guard
@@ -1443,7 +1482,7 @@ internal sealed class FlatLayout
             var arrangement = depth >= IntrinsicDepth ? FlexRow.Arrangement.Flow : FlexRow.ArrangementOf(element, cascade);
             if (arrangement is not (FlexRow.Arrangement.Row or FlexRow.Arrangement.Wrap))
             {
-                return RowHeight;
+                return pageText is null ? RowHeight : MeasuredContent(element, depth, minimum: true);
             }
 
             return _minContent is not null && _minContent.TryGetValue((element, depth), out var known)
@@ -1462,15 +1501,27 @@ internal sealed class FlatLayout
                 Step();
                 if (!IsOutOfFlow(child, cascade))
                 {
-                    var item = FlexRow.ItemOf(child, FlexRow.Indefinite, cascade, nestedBasis, nestedMinimum);
+                    var item = FlexRow.ItemOf(child, FlexRow.Indefinite, cascade, nestedBasis, nestedMinimum, pageText is not null);
                     var contribution = FlexRow.MinContribution(child, item, FlexRow.Indefinite, cascade, nestedMinimum);
                     total = arrangement == FlexRow.Arrangement.Wrap ? Math.Max(total, contribution) : total + contribution;
                     items++;
                 }
             }
 
+            var measured = false;
+            if (pageText is not null && InlineTextOf(element) is { IsEmpty: false } text)
+            {
+                measured = true;
+                foreach (var paragraph in text.Paragraphs)
+                {
+                    var contribution = pageText.SizeOf(paragraph, 0).Width;
+                    total = arrangement == FlexRow.Arrangement.Wrap ? Math.Max(total, contribution) : total + contribution;
+                    items++;
+                }
+            }
+
             var gaps = arrangement == FlexRow.Arrangement.Wrap ? 0 : IntrinsicGaps(element, items);
-            var size = Math.Max(RowHeight, total + gaps) + IntrinsicInset(element);
+            var size = Math.Max(measured ? 0 : RowHeight, total + gaps) + IntrinsicInset(element);
             (_minContent ??= new())[(element, depth)] = size;
             return size;
         }
@@ -1550,7 +1601,7 @@ internal sealed class FlatLayout
             for (var i = 0; i < sizes.Length; i++)
             {
                 Step();
-                sizes[i] = FlexRow.ItemOf(items[i], available, cascade, basis, minimum);
+                sizes[i] = FlexRow.ItemOf(items[i], available, cascade, basis, minimum, pageText is not null);
             }
 
             var gap = items.Count > 1 ? ColumnGap(container, available) : 0;

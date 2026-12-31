@@ -69,6 +69,9 @@ internal sealed partial class PageLayout
     /// <summary>Whether a traversal built at <paramref name="captured"/> is still current; saturation declines it for good.</summary>
     internal bool IsStyleRevisionCurrent(ulong captured) => captured == _styleRevision && captured != ulong.MaxValue;
 
+    // A measurer reads properties that no retained measurement tracks, and a configured engine can change a document unseen.
+    private bool HostDecidesBoxes => _runtime.Options.EngineConfiguration.Count != 0 || Text is not null;
+
     /// <summary>
     /// A collection count may be retained only while Browser owns every writer and no mutation or
     /// parser callback is in progress. Collection membership does not depend on the CSS cascade.
@@ -159,9 +162,10 @@ internal sealed partial class PageLayout
     private bool CanReuse()
     {
         // ConfigureEngine can install arbitrary native writers, converters and selector services.
-        // Keep its existing contract, without requiring hosts to adopt a new invalidation API.
+        // Keep its existing contract, without requiring hosts to adopt a new invalidation API. With a text measurer a
+        // box also follows from text properties and from text anywhere inside it, which retained measurements do not track.
         if (_runtime.Document?.MutationStamp == ulong.MaxValue || _reuseDisabled || _mutationDepth != 0 || _runtime.ReadyState is not ("interactive" or "complete")
-            || _runtime.Options.EngineConfiguration.Count != 0 || CssRuleUsage.IsTrackingDocument(_runtime.Document))
+            || HostDecidesBoxes || CssRuleUsage.IsTrackingDocument(_runtime.Document))
         {
             _sizes = null;
             _layout = null;
@@ -307,7 +311,7 @@ internal sealed partial class PageLayout
     internal BoxSnapshot CaptureBoxSnapshot()
     {
         var document = _runtime.Document;
-        if (document is null || _reuseDisabled || _mutationDepth != 0 || _runtime.Options.EngineConfiguration.Count != 0
+        if (document is null || _reuseDisabled || _mutationDepth != 0 || HostDecidesBoxes
             || document.MutationStamp == ulong.MaxValue)
         {
             return default;
@@ -341,7 +345,7 @@ internal sealed partial class PageLayout
     /// <summary>Whether no mutation, scroll, stylesheet edit or layout-affecting interaction happened since <paramref name="snapshot"/>.</summary>
     internal bool IsBoxSnapshotCurrent(in BoxSnapshot snapshot)
     {
-        if (!snapshot.Valid || _reuseDisabled || _mutationDepth != 0 || _runtime.Options.EngineConfiguration.Count != 0)
+        if (!snapshot.Valid || _reuseDisabled || _mutationDepth != 0 || HostDecidesBoxes)
         {
             return false;
         }

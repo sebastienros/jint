@@ -113,7 +113,7 @@ internal static class CssCascade
             // Child CSS remains valid, but principal-page geometry cannot supply its dimensions.
             if (runtime is not null && ReferenceEquals(runtime.Document, document))
                 traversal.ReadContext = new NativeCssReadContext(input.Query, traversal, document,
-                    runtime.Layout.Visibility, media!.Viewport.Width, readWitness!, input.Query.Work.Token);
+                    runtime.Layout.Visibility, media!.Viewport.Width, runtime.Layout.Text, readWitness!, input.Query.Work.Token);
             return traversal;
         }
 
