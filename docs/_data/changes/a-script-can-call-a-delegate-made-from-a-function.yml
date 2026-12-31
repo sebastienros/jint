@@ -1,0 +1,5 @@
+page: clr
+kind: fix
+title: "A script can call a delegate made from a function or expression"
+also: "the next 4.x"
+refs: [5303]

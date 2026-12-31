@@ -1,6 +1,6 @@
-using System.Reflection;
 using Jint.Native;
 using Jint.Runtime;
+using Expression = System.Linq.Expressions.Expression;
 
 namespace Jint.Tests.PublicInterface;
 
@@ -220,21 +220,82 @@ public class HostDelegateTests
         engine.Evaluate("try { uri(/a/) } catch (e) { e.name }").AsString().Should().Be("TypeError");
     }
 
-    [Test]
-    public void AnOpenInstanceDelegateIsNotMisbound()
+    public sealed class CallbackHost
     {
-        // The delegate type's Invoke declares the receiver as its first parameter while the target
-        // MethodInfo does not, so the wrapper's positional binding produces an argument list one short.
-        // That has never worked; what matters is that it keeps failing as a binding error instead of
-        // being read past the end by a strongly-typed invocation lane.
+        public Func<double> None;
+        public Func<double, double> One;
+        public Func<double, string, string> Two;
+        public Func<int, int, int, int> Three;
+        public Action<string> Nothing;
+    }
+
+    [Test]
+    public void AScriptFunctionStoredInADelegateMemberCanBeCalledFromScript()
+    {
+        // The delegate that a function converts to is compiled, and its method has a Closure in front of the parameters
+        // of the delegate type (sebastienros/jint#5303).
+        var host = new CallbackHost();
+        var engine = new Engine(options => options.Interop.AllowWrite = true);
+        engine.SetValue("host", host);
+        engine.Execute("""
+            var seen;
+            host.None = () => 7;
+            host.One = x => x * 2;
+            host.Two = (x, s) => s + x;
+            host.Three = (a, b, c) => a * 100 + b * 10 + c;
+            host.Nothing = s => { seen = s; };
+            """);
+
+        host.None().Should().Be(7);
+        engine.Evaluate("host.None()").AsNumber().Should().Be(7);
+        engine.Evaluate("host.None(1, 2)").AsNumber().Should().Be(7);
+        engine.Evaluate("host.One(21)").AsNumber().Should().Be(42);
+        engine.Evaluate("host.One()").AsNumber().Should().Be(0);
+        engine.Evaluate("host.Two(1, 'a')").AsString().Should().Be("a1");
+        engine.Evaluate("host.Three(1, 2, 3)").AsNumber().Should().Be(123);
+        engine.Evaluate("host.Nothing('x'); seen").AsString().Should().Be("x");
+
+        // a warmed call site takes the lane for a fixed number of arguments
+        engine.Evaluate("var f = host.One, total = 0; for (var i = 0; i < 10; i++) { total += f(i); } total")
+            .AsNumber().Should().Be(90);
+    }
+
+    [Test]
+    public void ACompiledExpressionCanBeCalled()
+    {
+        var x = Expression.Parameter(typeof(int), "x");
+        var y = Expression.Parameter(typeof(int), "y");
         var engine = new Engine();
-        var length = (Func<string, int>) Delegate.CreateDelegate(
+        engine.SetValue("one", Expression.Lambda<Func<int>>(Expression.Constant(1)).Compile());
+        engine.SetValue("negate", Expression.Lambda<Func<int, int>>(Expression.Negate(x), x).Compile());
+        engine.SetValue("add", Expression.Lambda<Func<int, int, int>>(Expression.Add(x, y), x, y).Compile());
+
+        engine.Evaluate("one() + ' ' + negate(2) + ' ' + add(3, 4)").AsString().Should().Be("1 -2 7");
+    }
+
+    [Test]
+    public void ADelegateBoundToTheFirstArgumentOfAStaticMethodTakesTheOthers()
+    {
+        // the method group of an extension method: the method has the bound object in front
+        var engine = new Engine();
+        engine.SetValue("shout", new Func<string>("a".Shout));
+        engine.SetValue("append", new Func<string, string>("a".Plus));
+        engine.SetValue("appendAll", new Func<object[], string>("a".PlusAll));
+
+        engine.Evaluate("shout()").AsString().Should().Be("a!");
+        engine.Evaluate("append('b')").AsString().Should().Be("ab");
+        engine.Evaluate("appendAll('b', 1)").AsString().Should().Be("ab1");
+    }
+
+    [Test]
+    public void AnOpenInstanceDelegateTakesItsReceiverAsTheFirstArgument()
+    {
+        var engine = new Engine();
+        engine.SetValue("len", (Func<string, int>) Delegate.CreateDelegate(
             typeof(Func<string, int>),
-            typeof(string).GetProperty(nameof(string.Length))!.GetGetMethod()!);
+            typeof(string).GetProperty(nameof(string.Length))!.GetGetMethod()!));
 
-        engine.SetValue("len", length);
-
-        Invoking(() => engine.Execute("len('abcd');")).Should().Throw<TargetParameterCountException>();
+        engine.Evaluate("len('abcd')").AsNumber().Should().Be(4);
     }
 
     [Test]
@@ -406,4 +467,13 @@ public class HostDelegateTests
 
         engine.Evaluate("call(41)").UnwrapIfPromise().AsNumber().Should().Be(42);
     }
+}
+
+internal static class HostDelegateTestExtensions
+{
+    public static string Shout(this string text) => text + "!";
+
+    public static string Plus(this string text, string other) => text + other;
+
+    public static string PlusAll(this string text, params object[] others) => text + string.Concat(others);
 }
