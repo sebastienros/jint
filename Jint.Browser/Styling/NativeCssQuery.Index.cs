@@ -267,7 +267,8 @@ internal sealed partial class NativeCssQuery
         private static char FoldAscii(char c) => c is >= 'A' and <= 'Z' ? (char) (c | 0x20) : c;
 
         /// <summary>Rule positions by the keys of their subjects; a rule without a key is offered to every element.</summary>
-        private sealed class RuleBuckets
+        /// <remarks>A struct, so that every match of an element reaches the collections through the index alone.</remarks>
+        private readonly struct RuleBuckets()
         {
             private readonly List<int> _universal = [];
             private readonly Dictionary<string, List<int>> _ids = new(StringComparer.OrdinalIgnoreCase);

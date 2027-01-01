@@ -471,6 +471,7 @@ internal sealed partial class NativeCssQuery
 
     // Whether the index lets the rule at a position be tried on an element with these ancestors. A scoped rule always
     // is: its scoping root is matched apart from its selector.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     private bool Admits(int position, bool pseudo, in AncestorFilter ancestors) =>
         _scopeChains?.ContainsKey(_rules![position].Rule) == true || _index!.Admits(position, pseudo, ancestors);
 
