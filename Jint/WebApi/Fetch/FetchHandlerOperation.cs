@@ -200,7 +200,9 @@ public sealed class FetchHandlerOperation
     {
         try
         {
-            Complete(FetchHandlerHosting.CreateResponse(value));
+            var response = FetchHandlerHosting.CreateResponse(value, drivesEngine: false, invocationToken: default);
+            FetchResponseBodyContent.TakeOverAbortBridge(response, ref _hostAbortBridge);
+            Complete(response);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {

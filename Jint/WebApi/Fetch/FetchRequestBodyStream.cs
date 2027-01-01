@@ -5,9 +5,7 @@ using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
 using Jint.Native;
-using Jint.Native.TypedArray;
 using Jint.Runtime;
-using Jint.WebApi.Files;
 using Jint.WebApi.Streams;
 
 namespace Jint.WebApi.Fetch;
@@ -206,13 +204,13 @@ internal sealed class FetchRequestBodyStream : ReadRequest, IStreamLockHolder
 
         // "If chunk is not a Uint8Array object, terminate" — a stream carrying strings or plain objects is
         // not a body, and saying so beats coercing it into one.
-        if (chunk is not JsTypedArray { _arrayElementType: TypedArrayElementType.Uint8 })
+        if (!FetchBody.TryGetChunkBytes(chunk, out var bytes))
         {
             Fail("The request body stream produced a chunk that is not a Uint8Array.", releaseReader: true);
             return;
         }
 
-        if (!FileApi.TryGetBufferSourceBytes(chunk, out var bytes) || bytes.IsEmpty)
+        if (bytes.IsEmpty)
         {
             // A zero-length chunk transmits nothing; reading on is the whole of its handling.
             ReadAgain();

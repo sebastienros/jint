@@ -453,11 +453,18 @@ public partial class Engine
         /// <see cref="InvokeFetchHandlerAsync"/> is the <c>await</c>-shaped alternative.
         /// </para>
         /// <para>
-        /// <b>The request body is read on this thread, in full, before the handler runs.</b> Bodies are
-        /// buffered rather than streamed here — Jint has no <c>ReadableStream</c> — so a
-        /// <see cref="HttpContent"/> reading from a live socket blocks the caller until it has all arrived.
-        /// Buffer it yourself (a <see cref="ByteArrayContent"/>) or use
+        /// <b>The request body is read on this thread, in full, before the handler runs.</b> It is not
+        /// streamed to the script, so a <see cref="HttpContent"/> reading from a live socket blocks the
+        /// caller until it has all arrived. Buffer it yourself (a <see cref="ByteArrayContent"/>) or use
         /// <see cref="InvokeFetchHandlerAsync"/>, which reads it without blocking.
+        /// </para>
+        /// <para>
+        /// <b>An answer whose body is a stream is streamed.</b> The content of such a response has no length,
+        /// and each read of it takes one chunk from the script's stream. A read only queues its work, so the
+        /// host pumps until the read has finished, as it does for the operation. Those pumps share one budget of
+        /// constraints until the next call, so for a long body call <c>Constraints.Reset()</c> before each. The
+        /// body can be read once, asynchronously. Send it before restoring, retiring or disposing the engine: a
+        /// read after that fails. Disposing the response cancels the stream on a later turn.
         /// </para>
         /// <para>
         /// <b>Every failure of the invocation arrives through the operation</b>, even the ones that happen
@@ -530,9 +537,10 @@ public partial class Engine
         /// The two compose: the constraint stops the run, this tells the script.
         /// </para>
         /// <para>
-        /// <b>Lifetime.</b> The registration is released when this operation completes, however it completes,
-        /// and again when <see cref="AdvancedOperations.RestoreGlobalSnapshot"/> or <see cref="Engine.Dispose"/> releases every
-        /// host bridge — so a long-lived token accumulates nothing across the requests a pooled engine serves,
+        /// <b>Lifetime.</b> The registration is released when this operation completes, however it completes (for
+        /// an answer whose body is a stream, when that body ends), and again when
+        /// <see cref="AdvancedOperations.RestoreGlobalSnapshot"/> or <see cref="Engine.Dispose"/> releases every
+        /// host bridge. So a long-lived token accumulates nothing across the requests a pooled engine serves,
         /// and retains no finished engine. What it deliberately does not do is chase an abort already on the
         /// event loop: a token that fired before the handler answered still aborts the signal on the next
         /// pump, which is what cancels the outbound work an abandoned handler had started.
@@ -615,7 +623,7 @@ public partial class Engine
         /// have nothing to put in a second parameter. What
         /// <see cref="InvokeFetchHandler(HttpRequestMessage, CancellationToken)"/> documents about that wiring
         /// holds here — the abort lands on a pump, it settles nothing by itself, and the registration is
-        /// released when this call returns however it returns.
+        /// released when this call returns however it returns, or with the end of a streamed body.
         /// </para>
         /// <para>
         /// <b>One consequence is specific to this shape, and is why a host that wants a graceful answer on
@@ -633,6 +641,16 @@ public partial class Engine
         /// default), exactly as an <c>await</c> of <see cref="EvaluateAsync(string, string, CancellationToken)"/>
         /// is: a handler whose promise never settles fails with a <see cref="PromiseRejectedException"/> naming
         /// the timeout rather than hanging the request forever.
+        /// </para>
+        /// <para>
+        /// <b>An answer whose body is a stream is streamed.</b> The content of such a response has no length,
+        /// and each read of it is an entry into the engine that takes one chunk from the script's stream, with
+        /// fresh constraints and <c>PromiseTimeout</c> on its wait. The token of a read only ends that wait: the
+        /// next read gets the chunk. <paramref name="cancellationToken"/> covers the body too: once it fires, a
+        /// read throws <see cref="OperationCanceledException"/> carrying it. The engine works for this request
+        /// until the body has ended. The body can be read once, asynchronously; send it before restoring,
+        /// retiring or disposing the engine, and dispose the response to cancel the stream early.
+        /// <c>request.signal</c> follows <paramref name="cancellationToken"/> until the body ends.
         /// </para>
         /// </remarks>
         /// <param name="request">
@@ -687,17 +705,27 @@ public partial class Engine
 
             try
             {
-                // Owns the release from here, and refuses an already-cancelled token before the handler runs.
-                var settled = await _engine.RunOnReservationAsync(
+                HttpResponseMessage? response = null;
+
+                // Owns the release from here, and refuses an already-cancelled token before the handler runs. The answer
+                // is converted under the reservation, because a streamed body locks its stream.
+                await _engine.RunOnReservationAsync(
                     owner,
                     (operations: this, route, request, body, signal),
                     static (_, state) => state.operations.InvokeRoute(in state.route, state.request, state.body, state.signal),
-                    cancellationToken).ConfigureAwait(false);
-                return FetchHandlerHosting.CreateResponse(settled);
+                    cancellationToken,
+                    complete: (_, settled) =>
+                    {
+                        response = FetchHandlerHosting.CreateResponse(settled, drivesEngine: true, cancellationToken);
+                        FetchResponseBodyContent.TakeOverAbortBridge(response, ref bridge);
+                    }).ConfigureAwait(false);
+
+                return response!;
             }
             finally
             {
-                // However this call ends — answered, thrown, cancelled — the host's registration goes back.
+                // However this call ends — answered, thrown, cancelled — the host's registration goes back, unless a
+                // streamed answer took it over and gives it back when its body ends.
                 // An abort already enqueued is not chased; see HostAbortSignalBridge.Release.
                 bridge?.Release();
             }

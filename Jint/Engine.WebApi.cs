@@ -335,6 +335,9 @@ internal sealed class WebApiEngineState
     /// </summary>
     private List<FetchBodyStream>? _fetchBodies;
 
+    /// <summary>The streamed bodies of fetch handler responses that a host may still be reading.</summary>
+    private List<FetchResponseBodyContent>? _responseBodies;
+
     /// <summary>
     /// The sockets this engine has open, in the order they were created. Engine-thread-only for the same
     /// reason the fetch list is: a socket is added by the <c>WebSocket</c> constructor and removed by its own
@@ -590,6 +593,17 @@ internal sealed class WebApiEngineState
     internal void RegisterBodyStream(FetchBodyStream body) => (_fetchBodies ??= new List<FetchBodyStream>()).Add(body);
 
     internal void UnregisterBodyStream(FetchBodyStream body) => _fetchBodies?.Remove(body);
+
+    /// <summary>
+    /// Adds the streamed body of a fetch handler's response, so that a host that reads it hears when the engine takes it
+    /// away. Pruned here, as <see cref="Engine.RegisterHostStreamBridge"/> prunes: a body ends on the host's threads too.
+    /// </summary>
+    internal void RegisterResponseBody(FetchResponseBodyContent body)
+    {
+        var bodies = _responseBodies ??= new List<FetchResponseBodyContent>();
+        bodies.RemoveAll(static candidate => candidate.IsOver);
+        bodies.Add(body);
+    }
 
     /// <summary>
     /// The engine's prioritized task queues, or <see langword="null"/> when the scheduler feature is off.
@@ -1244,7 +1258,14 @@ internal sealed class WebApiEngineState
         Timers?.Clear();
         Scheduler?.Clear();
         AbandonFetches(retiring);
-        AbandonFetchBodies();
+
+        // Before the fetched bodies: one of them can be what a handler's streamed answer reads from.
+        foreach (var body in TakeResponseBodies())
+        {
+            body.OnEngineReset(retiring);
+        }
+
+        AbandonFetchBodies(retiring ? "the engine was retired" : "the engine's globals were restored");
         AbandonEventSources();
         AbandonXhrOperations();
         AbandonWebSockets();
@@ -1516,7 +1537,19 @@ internal sealed class WebApiEngineState
         }
     }
 
-    private void AbandonFetchBodies()
+    private FetchResponseBodyContent[] TakeResponseBodies()
+    {
+        if (_responseBodies is not { Count: > 0 } bodies)
+        {
+            return [];
+        }
+
+        var taken = bodies.ToArray();
+        bodies.Clear();
+        return taken;
+    }
+
+    private void AbandonFetchBodies(string why)
     {
         if (_fetchBodies is not { Count: > 0 } bodies)
         {
@@ -1528,7 +1561,7 @@ internal sealed class WebApiEngineState
 
         foreach (var body in pendingBodies)
         {
-            body.Abandon();
+            body.Abandon(why);
         }
     }
 
@@ -1552,6 +1585,14 @@ internal sealed class WebApiEngineState
     {
         var endedWorkers = EndWorkerConnections(WorkerEndReason.ParentDisposed, WorkerEndReason.WorkerDisposed);
 
+        // A host that waits for a chunk of a streamed answer hears that none will come, and a body that is still being
+        // downloaded gives its connection back: nothing is going to read the rest of it.
+        foreach (var body in TakeResponseBodies())
+        {
+            body.OnEngineDisposed();
+        }
+
+        AbandonFetchBodies("the engine was disposed");
         ReleaseHostAbortBridges();
         CloseBroadcastChannels();
         CloseMessagePorts();
