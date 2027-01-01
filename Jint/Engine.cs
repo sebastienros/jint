@@ -154,7 +154,7 @@ public sealed partial class Engine : IDisposable
     private int _disposed;
     private int _retired;
     private int _retirementFinished;
-    // Use the same monitor on every target to serialize Retire and Dispose. Teardown invokes host-owned
+    // Use the same monitor on every target to serialize Retire and Dispose. Retirement invokes host-owned
     // cancellation and disposal callbacks while holding it; those callbacks must not join another thread
     // that is entering the same engine's lifecycle methods. Created on first use by LifecycleLock, never by
     // the constructor, so building an engine does not pay for a monitor only retirement and disposal need.
@@ -6494,11 +6494,14 @@ public sealed partial class Engine : IDisposable
     /// </para>
     /// <para>
     /// It runs before any of the engine's own release, and on the disposing thread rather than on the one
-    /// that last ran script, so a handler that needs the engine's thread has to marshal for itself.
+    /// that last ran script, so a handler that needs the engine's thread has to marshal for itself. The
+    /// disposing thread has the engine meanwhile. A call into it from another thread is refused or waits, so a
+    /// handler must not wait for one.
     /// </para>
     /// <para>
-    /// Raised exactly once: a second <see cref="Dispose"/> raises nothing. A handler that throws still
-    /// leaves the engine released, and its exception reaches the caller of <see cref="Dispose"/>.
+    /// Raised exactly once: a second <see cref="Dispose"/> raises nothing, and neither does one that is
+    /// refused. A handler that throws still leaves the engine released, and its exception reaches the caller
+    /// of <see cref="Dispose"/>.
     /// </para>
     /// </remarks>
     public event EventHandler? Disposed;
@@ -6516,27 +6519,50 @@ public sealed partial class Engine : IDisposable
     /// <see cref="ObjectDisposedException"/>, and <see cref="IsDisposed"/> answers for everything else.
     /// </para>
     /// <para>
-    /// Teardown invokes host callbacks while serializing lifecycle cleanup. They must not wait for another
-    /// thread to call <see cref="AdvancedOperations.Retire"/> or <see cref="Dispose"/> on this engine.
+    /// It is refused while another thread or an <c>*Async</c> call has the engine. The engine is then not
+    /// disposed and works on: call this again when that call has ended.
     /// </para>
     /// </remarks>
+    /// <exception cref="InvalidOperationException">Another thread or an <c>*Async</c> call has the engine.</exception>
     public void Dispose()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        if (IsDisposed)
         {
             return;
         }
 
-        try
+        // A host call that gave the engine to a callback is not refused but waits for it. It must not do so with the
+        // lock, which the callback takes when it disposes or retires the engine.
+        using HostCallScope? inside = IsInsideEngine() ? EnterHostCall() : null;
+        HostCallScope ownership;
+
+        // A concurrent Retire can briefly claim an idle engine to release its transient state.
+        lock (LifecycleLock)
         {
-            // Before EnterHostCall, so a handler is not fighting the ownership guard, and before anything is
-            // released, so what it sees is an engine that is going rather than one already half gone.
-            Disposed?.Invoke(this, EventArgs.Empty);
+            if (IsDisposed)
+            {
+                return;
+            }
+
+            // Before the mark, because this is what refuses a busy engine, and a refused call must be repeatable. It
+            // never waits, unlike EnterHostCall.
+            if (!TryEnterHostCall(out ownership))
+            {
+                Throw.InvalidOperationException(ConcurrentUseMessage);
+            }
+
+            Volatile.Write(ref _disposed, 1);
         }
-        finally
+
+        using (ownership)
         {
-            // A concurrent Retire can briefly claim an idle engine to release its transient state.
-            lock (LifecycleLock)
+            try
+            {
+                // Outside the lock, so that a handler can wait for a thread that calls Retire or Dispose, and before
+                // anything is released, so what it sees is an engine that is going rather than one already half gone.
+                Disposed?.Invoke(this, EventArgs.Empty);
+            }
+            finally
             {
                 DisposeCore();
             }
@@ -6545,7 +6571,6 @@ public sealed partial class Engine : IDisposable
 
     private void DisposeCore()
     {
-        using var ownership = EnterHostCall();
 #if NET8_0_OR_GREATER
         using var held = HoldForCycleEnd();
 #endif

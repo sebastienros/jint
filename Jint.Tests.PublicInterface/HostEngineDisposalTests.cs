@@ -93,6 +93,101 @@ public class HostEngineDisposalTests
     }
 
     /// <summary>
+    /// A call that has the engine refuses <see cref="Engine.Dispose"/>. The engine is then not disposed: nobody was
+    /// told so, it goes on working, and the next <see cref="Engine.Dispose"/> is the one that counts.
+    /// </summary>
+    [Test]
+    public async Task ADisposeThatIsRefusedChangesNothingAndCanBeRepeated()
+    {
+        var engine = new Engine(options => options.Constraints.PromiseTimeout = TestBudgets.WedgeCeiling);
+        var raised = 0;
+        engine.Disposed += (_, _) => raised++;
+        var gate = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        engine.SetValue("hostWork", new Func<Task<int>>(() => gate.Task));
+        var pending = engine.EvaluateAsync("(async () => await hostWork())()");
+
+        Invoking(engine.Dispose).Should().Throw<InvalidOperationException>().WithMessage("*already in use*");
+
+        engine.IsDisposed.Should().BeFalse();
+        raised.Should().Be(0);
+        Invoking(() => engine.Tasks.Post(() => { })).Should().NotThrow();
+
+        gate.SetResult(42);
+        (await pending).AsNumber().Should().Be(42);
+        engine.Evaluate("1 + 1").AsNumber().Should().Be(2);
+
+        engine.Dispose();
+        engine.Dispose();
+
+        engine.IsDisposed.Should().BeTrue();
+        raised.Should().Be(1);
+    }
+
+    /// <summary>
+    /// A handler can hand its work to another thread and wait for it, also when that thread disposes or retires
+    /// the same engine: both have nothing left to do, so neither waits for the handler nor is refused.
+    /// </summary>
+    [Test]
+    public void AHandlerCanWaitForAnotherThreadThatDisposesOrRetiresTheEngine()
+    {
+        var engine = new Engine();
+        var finished = false;
+        engine.Disposed += (_, _) => finished = Task.Run(() =>
+        {
+            engine.Dispose();
+            engine.Advanced.Retire();
+        }).Wait(TestBudgets.WedgeCeiling);
+
+        engine.Dispose();
+
+        finished.Should().BeTrue();
+    }
+
+    /// <summary>
+    /// A host function that was given a callback waits for the engine while the callback runs on another thread. It can
+    /// do so in <see cref="Engine.Dispose"/>, and the callback can end the engine itself meanwhile.
+    /// </summary>
+    [Test]
+    public async Task ACallbackCanEndTheEngineWhileItsHostFunctionWaitsToDispose([Values] bool retire)
+    {
+        var engine = new Engine();
+        using var called = new ManualResetEventSlim();
+        var disposing = false;
+        Thread? hostThread = null;
+        engine.SetValue("end", new Action(() =>
+        {
+            called.Set();
+            SpinWait.SpinUntil(
+                () => Volatile.Read(ref disposing) && (hostThread!.ThreadState & ThreadState.WaitSleepJoin) != 0,
+                TestBudgets.WedgeCeiling).Should().BeTrue("the host function waits for the engine, which this callback has");
+
+            if (retire)
+            {
+                engine.Advanced.Retire();
+            }
+            else
+            {
+                engine.Dispose();
+            }
+        }));
+        engine.SetValue("host", new Action<Action>(callback =>
+        {
+            hostThread = Thread.CurrentThread;
+            var running = Task.Run(callback);
+            called.Wait(TestBudgets.WedgeCeiling).Should().BeTrue();
+            Volatile.Write(ref disposing, true);
+            engine.Dispose();
+            running.Wait(TestBudgets.WedgeCeiling).Should().BeTrue();
+        }));
+
+        var run = DedicatedThread.RunAsync(() => engine.Execute("host(() => end());"));
+
+        (await Task.WhenAny(run, Task.Delay(TestBudgets.WedgeCeiling))).Should().BeSameAs(run, "neither thread waits for the other");
+        await run;
+        engine.IsDisposed.Should().BeTrue();
+    }
+
+    /// <summary>
     /// The event runs on the disposing thread rather than on the one that last ran script, which is what a
     /// handler needing the engine's thread has to marshal for itself.
     /// </summary>

@@ -55,7 +55,7 @@ compiler finds those.
 | `Engine.Options` | The frozen options that the engine runs with. They may be a copy of what the host passed. | `Jint/Engine.cs`, `HostEngineConfigurationTests` |
 | `Engine.Invoke(string)`, `InvokeAsync(string)` | The string names one property of the global object. It is never parsed as code. | `Jint/Engine.cs`, `HostCallableResolutionTests` |
 | `Engine.Tasks.Post` | Any thread may call it. It only queues; the action runs on the thread that pumps. Do not add the check for host calls to it. | `Jint/Engine.Tasks.cs`, `HostPostedWorkTests` |
-| `Engine.IsDisposed`, `Engine.Disposed`, `Dispose` | The event fires once, before anything is released. A handler that throws does not stop the release. | `Jint/Engine.cs`, `HostEngineDisposalTests` |
+| `Engine.IsDisposed`, `Engine.Disposed`, `Dispose` | The event fires once, before anything is released. A handler that throws does not stop the release. A `Dispose` that is refused changes nothing, and can be repeated. | `Jint/Engine.cs`, `HostEngineDisposalTests` |
 | `Options.Host.JobCallbacks`, `JobCallbackHooks` | When `Capture`, `Enter` and `Exit` are called. A new path for promise reactions must call them. | `Jint/Runtime/JobCallbackHooks.cs`, `HostJobCallbackTests` |
 
 The table is not complete: every public or protected member is a contract, and so is what the area files promise to a host.
