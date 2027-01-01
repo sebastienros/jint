@@ -294,5 +294,34 @@ public class ArgumentsCacheBehaviorTests
 
         engine.Evaluate("(function(y){ arguments[0] = 7; return y; })(1)").AsNumber().Should().Be(7);
     }
+
+    /// <summary>
+    /// A sloppy function's arguments object reads the parameters out of the environment until the function has returned.
+    /// When a host exception or a limit ends the function, nothing tells the object, so a later activation must not get
+    /// that environment: the object would show its arguments.
+    /// </summary>
+    [Theory]
+    [InlineData("F(1)", "fail();")]
+    [InlineData("F(1)", "while (true) {}")]
+    [InlineData("F(1)", "throw new Error();")]
+    [InlineData("F(1)", "deep();")]
+    [InlineData("new F(1)", "fail();")]
+    [InlineData("new F(1)", "while (true) {}")]
+    [InlineData("new F(1)", "throw new Error();")]
+    [InlineData("new F(1)", "deep();")]
+    public void AnArgumentsObjectOfAnInterruptedActivationKeepsItsValues(string first, string interruption)
+    {
+        var engine = new Engine(options => options.MaxStatements(1_000));
+        engine.SetValue("fail", new Action(() => throw new InvalidOperationException("host")));
+        engine.Execute($$"""
+            var saved = null;
+            function deep() { throw new Error(); }
+            function F(a) { if (saved === null) { saved = arguments; {{interruption}} } a = 'secret'; return arguments.length; }
+            """);
+
+        Record.Exception(() => engine.Execute(first)).Should().NotBeNull();
+        engine.Execute("F(2); new F(2);");
+        engine.Evaluate("String(saved[0])").AsString().Should().Be("1");
+    }
 }
 

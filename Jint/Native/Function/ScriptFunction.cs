@@ -294,7 +294,7 @@ public sealed class ScriptFunction : Function, IConstructor
             // functions return their env to a small bounded pool (so each live frame reuses a distinct
             // env); other non-escaping functions use the single-slot pool. Escaping envs are not pooled, and
             // with the debugger on none is.
-            if (state.EnvironmentIsReusable(_engine))
+            if (EnvironmentIsReusableWhenInterrupted(state))
             {
                 funcEnv = localEnv;
             }
@@ -312,6 +312,10 @@ public sealed class ScriptFunction : Function, IConstructor
             var context = _engine._evaluationContext;
 
             var result = _functionDefinition.EvaluateBody(context, this, arguments, state);
+            if (state.EnvironmentIsReusable(_engine))
+            {
+                funcEnv = localEnv;
+            }
 
             // For async functions/generators, DisposeResources is deferred to when
             // the body truly completes (AsyncBlockStart/AsyncFunctionResume).
@@ -379,6 +383,15 @@ public sealed class ScriptFunction : Function, IConstructor
             ? "Class constructors cannot be invoked without 'new'"
             : $"Class constructor {name} cannot be invoked without 'new'";
     }
+
+    /// <summary>
+    /// Whether the environment of an activation can serve a later one although a host exception or a limit ended the
+    /// body. A mapped arguments object reads the parameters out of the environment until
+    /// <see cref="JsArguments.FunctionWasCalled"/> detaches it, which such an exception skips: whoever kept the object
+    /// would then see the arguments of the later activation.
+    /// </summary>
+    private bool EnvironmentIsReusableWhenInterrupted(JintFunctionDefinition.State state)
+        => state.EnvironmentIsReusable(_engine) && !state.ArgumentsObjectNeeded;
 
     /// <summary>
     /// The end-of-call environment-reuse step, shared by <see cref="Call"/>'s general arm and by
