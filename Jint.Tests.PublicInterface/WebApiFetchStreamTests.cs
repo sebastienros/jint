@@ -4,6 +4,7 @@
 
 using System.Net;
 using System.Net.Http;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
@@ -65,6 +66,9 @@ public class WebApiFetchStreamTests
         /// </summary>
         internal ManualResetEventSlim Disposed { get; } = new(false);
 
+        /// <summary>What the read that finds the end throws instead of answering it.</summary>
+        internal Exception? Failure { get; set; }
+
         internal void Emit(string text) => _chunks.Writer.TryWrite(SystemEncoding.UTF8.GetBytes(text));
 
         internal void Complete() => _chunks.Writer.TryWrite(null);
@@ -87,6 +91,11 @@ public class WebApiFetchStreamTests
 
             if (chunk is null)
             {
+                if (Failure is { } failure)
+                {
+                    throw failure;
+                }
+
                 return 0;
             }
 
@@ -454,6 +463,88 @@ public class WebApiFetchStreamTests
         Outcome(engine, "p").Should().Be("AbortError:signal is aborted without reason");
         observer.Reason.Should().Be("The request was aborted.");
     });
+
+    [Test]
+    public Task AnAbortBetweenTheHeadersAndTheResponseLeavesOneResourceEntry() => DedicatedThread.RunAsync(() =>
+    {
+        using var client = new HttpClient(new GatedHandler());
+        using var engine = new Engine(options => options
+            .UseWebApis(WebApiFeatures.Performance)
+            .UseFetch(fetch => fetch.HttpClient = client));
+
+        engine.Execute("var c = new AbortController(); var p = fetch('https://example.org/', { signal: c.signal }); c.abort();");
+
+        Outcome(engine, "p").Should().Be("AbortError:signal is aborted without reason");
+        engine.Tasks.ProcessTasks();
+        engine.Evaluate("performance.getEntriesByType('resource').length").AsNumber().Should().Be(1);
+    });
+
+    [Test]
+    public Task ABodyThatScriptDroppedIsNotKeptByItsSignal() => DedicatedThread.RunAsync(() =>
+    {
+        var handler = new GatedHandler();
+        handler.Body.Emit("never read");
+        handler.Body.Complete();
+        using var engine = WebEngine(handler);
+
+        var body = FetchAndDropTheBody(engine, handler);
+        Collect(engine);
+
+        body.IsAlive.Should().BeFalse("the controller lives on, and must not keep a body that nobody has");
+        engine.Evaluate("c.signal.aborted").AsBoolean().Should().BeFalse();
+    });
+
+    [TestCase("", "r.text()")]
+    [TestCase("var held = r.clone(); r = null;", "held.text()")]
+    [TestCase("var reader = r.body.getReader(); r = null;", "reader.read()")]
+    public Task AnAbortStillFailsABodyThatScriptHoldsAfterACollection(string hold, string read) => DedicatedThread.RunAsync(() =>
+    {
+        var handler = new GatedHandler();
+        handler.Body.Emit("held");
+        handler.Body.Complete();
+        using var engine = WebEngine(handler);
+        FetchResponse(engine);
+        TakeTheEndOfTheBody(engine, handler);
+
+        engine.Execute(hold);
+        Collect(engine);
+        engine.Execute("c.abort();");
+
+        Outcome(engine, read).Should().Be("AbortError:signal is aborted without reason");
+    });
+
+    [Test]
+    public Task ACancellationThatOnlyTheTransportKnowsOfIsANetworkError() => DedicatedThread.RunAsync(() =>
+    {
+        var handler = new GatedHandler();
+        handler.Body.Failure = new OperationCanceledException("the transport gave up");
+        handler.Body.Complete();
+        using var engine = WebEngine(handler);
+        FetchResponse(engine);
+        TakeTheEndOfTheBody(engine, handler);
+
+        Outcome(engine, "r.text()").Should().Be("TypeError:Failed to fetch");
+    });
+
+    /// <summary>A method of its own, so that no local of the test holds the body.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference FetchAndDropTheBody(Engine engine, GatedHandler handler)
+    {
+        FetchResponse(engine);
+        TakeTheEndOfTheBody(engine, handler);
+        var body = new WeakReference(engine.Evaluate("r.body"));
+        engine.Execute("r = null;");
+        return body;
+    }
+
+    private static void Collect(Engine engine)
+    {
+        // What a read of a member remembered would hold on to what script has just let go of.
+        engine.Advanced.DiscardInterpreterCaches();
+        GC.Collect(2, GCCollectionMode.Forced, blocking: true);
+        GC.WaitForPendingFinalizers();
+        GC.Collect(2, GCCollectionMode.Forced, blocking: true);
+    }
 
     [Test]
     public Task AnAbortAfterARestoreLeavesAnEarlierCyclesBodyAlone() => DedicatedThread.RunAsync(() =>

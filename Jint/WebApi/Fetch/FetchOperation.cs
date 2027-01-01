@@ -613,7 +613,7 @@ internal sealed class FetchOperation
         {
             if (Interlocked.Exchange(ref _pendingBody, null) is { } unread)
             {
-                _observation?.Failed(AbortedReason, null);
+                unread.ReportFailure(AbortedReason);
                 unread.Dispose();
             }
 

@@ -104,6 +104,12 @@ internal sealed class FetchBodyStream : IDisposable
     private EventLoopRegistration _registration;
     private JsReadableStream _stream = null!;
     private JsAbortSignal _signal = null!;
+
+    /// <summary>
+    /// What the signal holds for this body, kept to take it from the signal again. It holds the body weakly: a signal
+    /// can outlive any number of them, and must not keep what script has dropped, with the bytes queued in it.
+    /// </summary>
+    private Action? _abortAlgorithm;
     private CancellationTokenSource _cancellation = null!;
     private PromiseCapability? _pull;
     private bool _finished;
@@ -192,8 +198,11 @@ internal sealed class FetchBodyStream : IDisposable
         engine._webApi?.RegisterBodyStream(this);
 
         // "If response's body is non-null and is readable, then error response's body" — a body that has
-        // arrived completely is readable until it has been read, so this outlives the download.
-        signal.AddAbortAlgorithm(OnSignalAborted);
+        // arrived completely is readable until it has been read, so this outlives the download. Until then the
+        // engine's list of bodies holds this object, and afterwards the stream does, through its algorithms and
+        // LeftReadable, so the signal need not.
+        _abortAlgorithm = AbortAlgorithmFor(new WeakReference<FetchBodyStream>(this));
+        signal.AddAbortAlgorithm(_abortAlgorithm);
         _stream.LeftReadable = StopObservingSignal;
 
         // Task.Run rather than a bare call so the first read can never happen on the engine's thread, whatever
@@ -264,7 +273,27 @@ internal sealed class FetchBodyStream : IDisposable
         }
     }
 
-    private void StopObservingSignal() => _signal.RemoveAbortAlgorithm(OnSignalAborted);
+    // Static, so that the delegate can capture nothing of the body but the weak reference.
+    private static Action AbortAlgorithmFor(WeakReference<FetchBodyStream> body)
+        => () =>
+        {
+            if (body.TryGetTarget(out var target))
+            {
+                target.OnSignalAborted();
+            }
+        };
+
+    private void StopObservingSignal() => _signal.RemoveAbortAlgorithm(_abortAlgorithm!);
+
+    /// <summary>
+    /// Tells the host's observer and the resource timing that the body ended early, both of which hear of the end of
+    /// a request from whoever holds its body by then. Any thread; only the first end of a request counts.
+    /// </summary>
+    internal void ReportFailure(string reason, Exception? exception = null)
+    {
+        _observation?.Failed(reason, exception);
+        _resourceTiming?.Complete(_total, failed: true);
+    }
 
     /// <summary>
     /// https://streams.spec.whatwg.org/#dictdef-underlyingsource — the pull algorithm. Its promise stays
@@ -328,9 +357,9 @@ internal sealed class FetchBodyStream : IDisposable
                 // A read that the token ended has not failed, whatever it threw; see below.
                 catch (Exception ex) when (!token.IsCancellationRequested)
                 {
-                    _observation?.Failed("Reading the response body failed: " + ex.Message, ex);
-                    _resourceTiming?.Complete(_total, failed: true);
-                    Post(null, new FetchFailureException(FetchFailureKind.Network, "Reading the response body failed: " + ex.Message, ex));
+                    var failed = "Reading the response body failed: " + ex.Message;
+                    ReportFailure(failed, ex);
+                    Post(null, new FetchFailureException(FetchFailureKind.Network, failed, ex));
                     return;
                 }
 
@@ -348,8 +377,7 @@ internal sealed class FetchBodyStream : IDisposable
                 if (_total > _maxBytes)
                 {
                     var message = $"The response body exceeded the {_maxBytes} byte limit set by Options.WebApi.Fetch.MaxResponseBytes.";
-                    _observation?.Failed(message, null);
-                    _resourceTiming?.Complete(_total, failed: true);
+                    ReportFailure(message);
                     Post(null, new FetchFailureException(FetchFailureKind.ResponseTooLarge, message));
                     return;
                 }
@@ -409,8 +437,7 @@ internal sealed class FetchBodyStream : IDisposable
 
         // The fetch promise resolved when the headers arrived, so this is the observer's only notice that the
         // body ended early.
-        _observation?.Failed(reason, null);
-        _resourceTiming?.Complete(_total, failed: true);
+        ReportFailure(reason);
 
         if (timedOut)
         {
