@@ -35,7 +35,7 @@ internal sealed class FetchResponseBodyContent : HttpContent, IStreamLockHolder
     private readonly Engine _engine;
     private readonly JsReadableStreamDefaultReader _reader;
 
-    // The cycle the stream belongs to. No memory budget goes with it: each read has one of its own.
+    // The cycle the stream belongs to. No memory budget goes with it: a chunk starts one over, see OnChunk.
     private readonly int _generation;
     private readonly bool _drivesEngine;
     private readonly CancellationToken _invocationToken;
@@ -421,11 +421,13 @@ internal sealed class FetchResponseBodyContent : HttpContent, IStreamLockHolder
 
         if (!bytes.IsEmpty)
         {
-            read.Chunk = bytes.ToArray();
+            var copy = bytes.ToArray();
 
             // Here and not at the read: a pipe or a pull() that keeps itself going runs under the budget it began with,
-            // whoever asks, and its chunks arrive under that one.
+            // whoever asks, and its chunks arrive under that one. It throws when the chunk and its copy do not fit, and
+            // then the chunk is not the host's.
             _engine._memoryLimitConstraint?.RestartBudget();
+            read.Chunk = copy;
             read.Answer();
         }
         else if (read.Pulling)

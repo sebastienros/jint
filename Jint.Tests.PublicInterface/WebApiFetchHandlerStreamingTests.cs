@@ -688,6 +688,52 @@ public class WebApiFetchHandlerStreamingTests
         }
     }
 
+    // The limit is checked before a chunk starts the budget over, so what the chunk cost is not forgotten. Nothing is
+    // queued ahead, so pull() runs with the read waiting and its chunk is the host's at once.
+    [TestCase(false, "c.enqueue(new Uint8Array(50_000_000));")]
+    [TestCase(true, "c.enqueue(new Uint8Array(50_000_000));")]
+    [TestCase(false, "c.enqueue((kept = [new Uint8Array(30e6), new Uint8Array(30e6)], new Uint8Array(1)));")]
+    [TestCase(true, "c.enqueue((kept = [new Uint8Array(30e6), new Uint8Array(30e6)], new Uint8Array(1)));")]
+    public async Task AChunkDoesNotHideWhatWentOverTheLimit(bool polled, string enqueue)
+    {
+        var engine = Handler(
+            "let kept; function handler() { return new Response(new ReadableStream({ pull(c) { " + enqueue + " c.close(); } }, { highWaterMark: 0 })); }",
+            options => options.LimitMemory(4_000_000));
+
+        var send = async () =>
+        {
+            using var response = await Invoke(engine, polled);
+            await Finish(engine, polled, ReadToEnd(response));
+        };
+
+        await send.Should().ThrowAsync<MemoryLimitExceededException>();
+    }
+
+    // Work the handler started keeps the operation of its call, which no chunk may start over while a window is armed.
+    [TestCase(false, "return new Response(chunks().pipeThrough(new TransformStream()));")]
+    [TestCase(true, "return new Response(chunks().pipeThrough(new TransformStream()));")]
+    [TestCase(false, "const { readable, writable } = new TransformStream(); const writer = writable.getWriter(); (async () => { for (let i = 0; i < 1024; i++) await writer.write(new Uint8Array(65536)); await writer.close(); })(); return new Response(readable);")]
+    [TestCase(true, "const { readable, writable } = new TransformStream(); const writer = writable.getWriter(); (async () => { for (let i = 0; i < 1024; i++) await writer.write(new Uint8Array(65536)); await writer.close(); })(); return new Response(readable);")]
+    public async Task AWindowArmedAfterTheInvocationBoundsWhatTheHandlerStarted(bool polled, string answer)
+    {
+        var engine = Handler(
+            "let n = 0; const chunks = () => new ReadableStream({ pull(c) { c.enqueue(new Uint8Array(65536)); if (++n === 1024) c.close(); } }); function handler() { " + answer + " }",
+            options => options.LimitMemory(4_000_000));
+        var window = engine.Constraints.Find<MemoryLimitConstraint>()!;
+        using var response = await Invoke(engine, polled);
+
+        window.Begin();
+        try
+        {
+            var send = () => Finish(engine, polled, ReadToEnd(response));
+            await send.Should().ThrowAsync<MemoryLimitExceededException>();
+        }
+        finally
+        {
+            window.End();
+        }
+    }
+
     // What the script reads in one call is its own to pay for.
     [TestCase(false, "await r.arrayBuffer();")]
     [TestCase(true, "await r.arrayBuffer();")]

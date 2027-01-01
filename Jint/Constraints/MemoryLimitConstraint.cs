@@ -266,16 +266,18 @@ public sealed class MemoryLimitConstraint : Constraint
     /// <summary>
     /// Starts the budget of the operation in progress over, because a part of its work has left the engine: a chunk of a
     /// streamed answer that the host has taken. Such a body has no end of its own, so the limit holds from one chunk to
-    /// the next. An armed <see cref="Begin"/> window belongs to the host and is left alone, as is an operation that has
-    /// gone over the limit already.
+    /// the next. The limit is checked first, so an operation that is over it fails here. Nothing starts over while a
+    /// <see cref="Begin"/> window is armed, whichever operation is in progress, nor for one that has failed already.
     /// </summary>
     internal void RestartBudget()
     {
-        if (_activeState is not { Exceeded: false } state || ReferenceEquals(state, _explicitOperation))
+        if (_explicitOperation is not null || _activeState is not { Exceeded: false } state)
         {
             return;
         }
 
+        // Only a check says that an operation is over its limit, and what it allocated is about to be forgotten.
+        Check();
         state.AllocatedBytes = 0;
         StartSegment();
     }

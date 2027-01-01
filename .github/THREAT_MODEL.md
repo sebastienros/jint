@@ -1269,8 +1269,9 @@ returned value never sees it happen.
   dispatches it cannot manufacture a response, and the host's operation can only ever settle
   from the event `FetchEventConstructor.CreateTrustedFetchEvent` made for a real inbound request.
 - **A streamed answer is pulled by the host, and each read is bounded.** A `Response` whose body
-  is a stream is handed over as content that takes one chunk for each read of the host, so a
-  script produces nothing the host has not asked for beyond the stream's own queue. After
+  is a stream is handed over as content that takes one chunk for each read of the host, so
+  `pull()` is called for a read, or to fill the queue up to its high water mark. `enqueue` does
+  not stop at that mark, so a script can still fill the queue, within its budget. After
   `InvokeFetchHandlerAsync` each read is an entry of its own, with fresh constraints and
   `PromiseTimeout` on its wait; after `InvokeFetchHandler` a read is a job of the host's pump.
   The number of reads is the script's to choose: a body has no end of its own. `LimitMemory`

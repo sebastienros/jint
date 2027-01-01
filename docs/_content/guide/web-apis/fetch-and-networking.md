@@ -163,8 +163,9 @@ await copy;
 - After `InvokeFetchHandlerAsync` each read has fresh [constraints](../constraints.md), and `PromiseTimeout` bounds its
   wait. After `InvokeFetchHandler` a read is a job of your pump, and jobs share one budget until the next call, so a
   long body can reach `LimitStatements`: call `engine.Constraints.Reset()` before `engine.Tasks.ProcessTasks()`.
-- `LimitMemory` holds from one chunk to the next, not over the whole body. For one budget over all of it, `Begin` and
-  `End` the `MemoryLimitConstraint` around it.
+- `LimitMemory` holds from one chunk to the next, not over the whole body, and a chunk and the copy made of it for you
+  have to fit in it together. For a bound over the whole body, `Begin` and `End` the `MemoryLimitConstraint` around
+  the reads: while it is armed, no chunk starts a budget over.
 - `Fetch.Timeout` and `MaxResponseBytes` still apply to a fetched body.
 - The token of `InvokeFetchHandlerAsync` covers the body too: once it fires, a read throws `OperationCanceledException`
   with it, whatever token the read has. After `InvokeFetchHandler` a read ends only with its own token.
