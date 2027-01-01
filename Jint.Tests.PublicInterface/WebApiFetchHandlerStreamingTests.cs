@@ -771,6 +771,35 @@ public class WebApiFetchHandlerStreamingTests
         body.LetGo.Wait(TestBudgets.WedgeCeiling).Should().BeTrue("the transport should have let go of the body");
     });
 
+    // The answer reads from a fetched body, which the engine errors too. The host hears how the answer ended, not that.
+    [TestCase(true, Ending.Restore)]
+    [TestCase(true, Ending.Retire)]
+    [TestCase(true, Ending.Dispose)]
+    [TestCase(false, Ending.Retire)]
+    public Task AWaitingReadOfAFetchedBodyHearsThatTheEngineLetItGo(bool polled, Ending ending) => DedicatedThread.RunAsync(() =>
+    {
+        var body = new EndlessBody();
+        using var client = Endless(body);
+        using var engine = PassingThrough(client, "return new Response(r.body);");
+        var snapshot = engine.Advanced.CaptureGlobalSnapshot();
+
+        using var response = Invoke(engine, polled).GetAwaiter().GetResult();
+        var stream = response.Content.ReadAsStreamAsync().GetAwaiter().GetResult();
+        Read(engine, polled, stream).GetAwaiter().GetResult().Should().Be("first");
+
+        var read = ReadText(stream);
+        if (polled)
+        {
+            engine.Tasks.ProcessTasks();
+        }
+
+        End(engine, snapshot, ending);
+
+        var waiting = () => read.WaitAsync(TestBudgets.WedgeCeiling).GetAwaiter().GetResult();
+        waiting.Should().Throw<InvalidOperationException>().WithMessage("*Send the body first*");
+        body.LetGo.Wait(TestBudgets.WedgeCeiling).Should().BeTrue();
+    });
+
     [TestCase(false)]
     [TestCase(true)]
     public Task DisposingTheEngineClosesTheUpstreamConnection(bool polled) => DedicatedThread.RunAsync(() =>
