@@ -709,6 +709,53 @@ public class WebApiFetchHandlerStreamingTests
         await send.Should().ThrowAsync<MemoryLimitExceededException>();
     }
 
+    // A chunk that waited in the queue is taken on the budget of the read, while what made it goes on under its own. That
+    // one starts over too, or the producer fails although the host has taken all of it. Here it is a loop that waits for
+    // nobody, and a pull() that is asked for more before it has ended.
+    [Test]
+    public async Task AProducerWhoseChunksWaitedStartsOverToo(
+        [Values] bool polled,
+        [Values("", "type: 'bytes',")] string type,
+        [Values(
+            "start(c) { (async () => { while (true) { c.enqueue(new Uint8Array(65536)); await step(); } })(); }",
+            "async pull(c) { c.enqueue(new Uint8Array(65536)); await step(); }")] string source)
+    {
+        var strategy = type.Length == 0 ? "{ highWaterMark: 1 }" : "{ highWaterMark: 65536 }";
+        using var engine = Handler(
+            $$"""
+            let next;
+            const step = () => new Promise(resolve => { next = resolve; });
+            function handler() { return new Response(new ReadableStream({ {{type}} {{source}} }, {{strategy}})); }
+            """,
+            options => options.LimitMemory(4_000_000));
+        using var response = await Invoke(engine, polled);
+        var stream = await response.Content.ReadAsStreamAsync();
+        var buffer = new byte[65536];
+
+        for (var i = 0; i < 128; i++)
+        {
+            (await Finish(engine, polled, stream.ReadAsync(buffer).AsTask())).Should().Be(buffer.Length);
+            engine.Execute("next()");
+        }
+    }
+
+    // The producer can be in the middle of a turn, which nothing has checked yet.
+    [Test]
+    public async Task AChunkThatWaitedDoesNotHideThatItsProducerWentOverTheLimit()
+    {
+        using var engine = Handler("let kept; " + AnswerWithAStream, options => options.LimitMemory(4_000_000));
+        using var response = await Invoke(engine, polled: true);
+        var stream = await response.Content.ReadAsStreamAsync();
+        string? taken = null;
+        engine.SetValue("take", new Action(() => taken = Read(engine, polled: true, stream).GetAwaiter().GetResult()));
+
+        var produce = () => engine.Execute(
+            "source.enqueue(enc.encode('x')), kept = [new Uint8Array(30e6), new Uint8Array(30e6)], take();");
+
+        produce.Should().Throw<MemoryLimitExceededException>();
+        taken.Should().Be("x");
+    }
+
     // Work the handler started keeps the operation of its call, which no chunk may start over while a window is armed.
     [TestCase(false, "return new Response(chunks().pipeThrough(new TransformStream()));")]
     [TestCase(true, "return new Response(chunks().pipeThrough(new TransformStream()));")]

@@ -158,7 +158,8 @@ internal static class ReadableStreamDefaultControllerOperations
 
             try
             {
-                controller.Queue.Enqueue(controller.Realm, chunk, chunkSize);
+                controller.Queue.Enqueue(
+                    controller.Realm, chunk, chunkSize, controller.Engine._memoryLimitConstraint?.CaptureProducer());
             }
             catch (JavaScriptException e)
             {
@@ -221,7 +222,7 @@ internal static class ReadableStreamDefaultControllerOperations
 
         if (!controller.Queue.IsEmpty)
         {
-            var chunk = controller.Queue.Dequeue();
+            var chunk = controller.Queue.Dequeue(out var producer);
 
             if (controller.CloseRequested && controller.Queue.IsEmpty)
             {
@@ -235,7 +236,7 @@ internal static class ReadableStreamDefaultControllerOperations
 
             // The chunk steps run last, after the close or the pull: a consumer that reads the final chunk
             // sees the stream already closed.
-            readRequest.ChunkSteps(chunk);
+            readRequest.QueuedChunkSteps(chunk, producer);
             return;
         }
 

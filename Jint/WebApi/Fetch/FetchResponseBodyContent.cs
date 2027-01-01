@@ -4,6 +4,7 @@ using System.Net.Http;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
+using Jint.Constraints;
 using Jint.Native;
 using Jint.Native.Promise;
 using Jint.Runtime;
@@ -418,7 +419,10 @@ internal sealed class FetchResponseBodyContent : HttpContent, IStreamLockHolder
         }
     }
 
-    private void OnChunk(ChunkRead read, JsValue chunk)
+    /// <param name="read">The read that gets it.</param>
+    /// <param name="chunk">What the stream gave.</param>
+    /// <param name="producer">The operation that made a chunk which waited in the queue.</param>
+    private void OnChunk(ChunkRead read, JsValue chunk, MemoryLimitConstraint.OperationState? producer = null)
     {
         if (_ended)
         {
@@ -436,9 +440,9 @@ internal sealed class FetchResponseBodyContent : HttpContent, IStreamLockHolder
             var copy = bytes.ToArray();
 
             // Here and not at the read: a pipe or a pull() that keeps itself going runs under the budget it began with,
-            // whoever asks, and its chunks arrive under that one. It throws when the chunk and its copy do not fit, and
-            // then the chunk is not the host's.
-            _engine._memoryLimitConstraint?.RestartBudget();
+            // whoever asks. Its chunks arrive under that one, or wait for a read that has another. It throws when the chunk
+            // and its copy do not fit, and then the chunk is not the host's.
+            _engine._memoryLimitConstraint?.RestartBudget(producer);
             read.Chunk = copy;
             read.Answer();
         }
@@ -699,6 +703,9 @@ internal sealed class FetchResponseBodyContent : HttpContent, IStreamLockHolder
         }
 
         internal override void ChunkSteps(JsValue chunk) => body.OnChunk(this, chunk);
+
+        internal override void QueuedChunkSteps(JsValue chunk, MemoryLimitConstraint.OperationState? producer)
+            => body.OnChunk(this, chunk, producer);
 
         internal override void CloseSteps() => body.OnClose();
 

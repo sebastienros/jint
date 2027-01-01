@@ -1,5 +1,6 @@
 #if NET8_0_OR_GREATER
 using System.Runtime.InteropServices;
+using Jint.Constraints;
 using Jint.Native;
 using Jint.Runtime;
 
@@ -30,7 +31,10 @@ internal sealed class StreamQueue
     /// <summary>
     /// https://streams.spec.whatwg.org/#dequeue-value
     /// </summary>
-    internal JsValue Dequeue()
+    internal JsValue Dequeue() => Dequeue(out _);
+
+    /// <summary><see cref="Dequeue()"/>, with the producer that <see cref="Enqueue"/> was given.</summary>
+    internal JsValue Dequeue(out MemoryLimitConstraint.OperationState? producer)
     {
         var valueWithSize = _queue.Dequeue();
         TotalSize -= valueWithSize.Size;
@@ -42,6 +46,7 @@ internal sealed class StreamQueue
             TotalSize = 0;
         }
 
+        producer = valueWithSize.Producer;
         return valueWithSize.Value;
     }
 
@@ -50,7 +55,13 @@ internal sealed class StreamQueue
     /// is not a non-negative number, or is <c>+∞</c> — the two ways a queuing strategy's <c>size()</c> can
     /// make the running total meaningless.
     /// </summary>
-    internal void Enqueue(Realm realm, JsValue value, double size)
+    /// <param name="realm">The realm of the error.</param>
+    /// <param name="value">The chunk.</param>
+    /// <param name="size">Its size, as the strategy says.</param>
+    /// <param name="producer">
+    /// What <see cref="MemoryLimitConstraint.CaptureProducer"/> answered, for a queue that the host can take chunks from.
+    /// </param>
+    internal void Enqueue(Realm realm, JsValue value, double size, MemoryLimitConstraint.OperationState? producer = null)
     {
         if (!IsNonNegativeNumber(size))
         {
@@ -62,7 +73,7 @@ internal sealed class StreamQueue
             Throw.RangeError(realm, "The return value of a queuing strategy's size function must be a finite number");
         }
 
-        _queue.Enqueue(new ValueWithSize(value, size));
+        _queue.Enqueue(new ValueWithSize(value, size, producer));
         TotalSize += size;
     }
 
@@ -91,6 +102,6 @@ internal sealed class StreamQueue
     /// https://streams.spec.whatwg.org/#value-with-size
     /// </summary>
     [StructLayout(LayoutKind.Auto)]
-    private readonly record struct ValueWithSize(JsValue Value, double Size);
+    private readonly record struct ValueWithSize(JsValue Value, double Size, MemoryLimitConstraint.OperationState? Producer);
 }
 #endif

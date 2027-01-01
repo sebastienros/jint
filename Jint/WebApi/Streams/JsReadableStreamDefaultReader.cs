@@ -1,4 +1,5 @@
 #if NET8_0_OR_GREATER
+using Jint.Constraints;
 using Jint.Native;
 using Jint.Native.Promise;
 using Jint.Runtime;
@@ -21,6 +22,12 @@ internal abstract class ReadRequest : StreamReadRequest
 {
     /// <summary>Called when a chunk is available for reading.</summary>
     internal abstract void ChunkSteps(JsValue chunk);
+
+    /// <summary>
+    /// <see cref="ChunkSteps"/> for a chunk that waited in the queue, which <paramref name="producer"/> made: another
+    /// operation than the one that reads, as a rule.
+    /// </summary>
+    internal virtual void QueuedChunkSteps(JsValue chunk, MemoryLimitConstraint.OperationState? producer) => ChunkSteps(chunk);
 
     /// <summary>Called when no chunks are available because the stream is closed.</summary>
     internal abstract void CloseSteps();
