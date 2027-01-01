@@ -1,12 +1,13 @@
+using System.Net.Sockets;
 using Jint.WebApi.Fetch;
 
 namespace Jint.Browser.Runtime;
 
 /// <summary>
-/// The network error reasons a request can be failed with, and the <c>net::ERR_*</c> string each stands for.
+/// The <c>net::ERR_*</c> strings: for a failure that happened, and for the reasons a request can be failed with.
 /// </summary>
 /// <remarks>
-/// One table for the two clients that fail a request on purpose: the protocol's <c>Fetch.failRequest</c>,
+/// The reasons are one table for the two clients that fail a request on purpose: the protocol's <c>Fetch.failRequest</c>,
 /// whose <c>Network.ErrorReason</c> values are spelled <c>ConnectionRefused</c>, and a host route's
 /// <c>RoutedRequest.AbortAsync</c>, which takes Playwright's <c>connectionrefused</c> — the same words, so the
 /// lookup ignores case.
@@ -22,10 +23,16 @@ internal static class PageNetworkErrors
     /// <summary>Chrome's code for a request that the client itself refused.</summary>
     internal const string BlockedByClient = "net::ERR_BLOCKED_BY_CLIENT";
 
+    /// <summary>Chrome's code for a request that somebody gave up, and for a navigation that keeps the document.</summary>
+    internal const string Aborted = "net::ERR_ABORTED";
+
+    /// <summary>Chrome's code for a failure that has no other.</summary>
+    internal const string Failed = "net::ERR_FAILED";
+
     private static readonly Dictionary<string, string> s_reasons = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["Failed"] = "net::ERR_FAILED",
-        ["Aborted"] = "net::ERR_ABORTED",
+        ["Failed"] = Failed,
+        ["Aborted"] = Aborted,
         ["TimedOut"] = "net::ERR_TIMED_OUT",
         ["AccessDenied"] = "net::ERR_ACCESS_DENIED",
         ["ConnectionClosed"] = "net::ERR_CONNECTION_CLOSED",
@@ -40,19 +47,48 @@ internal static class PageNetworkErrors
         ["BlockedByResponse"] = "net::ERR_BLOCKED_BY_RESPONSE",
     };
 
-    /// <summary>Whether a request ended because of its port, also when the failure is the cause of another one.</summary>
-    internal static bool IsBadPort(Exception? failure)
+    /// <summary>
+    /// The <c>net::ERR_*</c> string a client parses, for a request or a navigation that ended in
+    /// <paramref name="failure"/>.
+    /// </summary>
+    /// <remarks>
+    /// The outermost cause that has a code of its own decides. The type and the kind of a failure say what happened. Its
+    /// message does not: it names the URL, and a URL can hold any text.
+    /// </remarks>
+    internal static string CodeOf(Exception? failure)
     {
         for (var cause = failure; cause is not null; cause = cause.InnerException)
         {
-            if (cause is FetchFailureException { Kind: FetchFailureKind.BadPort })
+            var code = cause switch
             {
-                return true;
+                NavigationFailedException { TimedOut: true } or NavigationFailedException { KeepsDocument: true } => Aborted,
+                OperationCanceledException => Aborted,
+                FetchFailureException { Kind: FetchFailureKind.BadPort } => UnsafePort,
+                FetchFailureException { Kind: FetchFailureKind.PolicyDenied } => BlockedByClient,
+
+                // The recorder fails a request with the code that the client or the route chose, so this is that code.
+                FetchFailureException { Kind: FetchFailureKind.Intercepted } chosen
+                    when chosen.Message.StartsWith("net::ERR_", StringComparison.Ordinal) => chosen.Message,
+                SocketException socket => CodeOf(socket.SocketErrorCode),
+                _ => null,
+            };
+
+            if (code is not null)
+            {
+                return code;
             }
         }
 
-        return false;
+        return Failed;
     }
+
+    private static string CodeOf(SocketError error) => error switch
+    {
+        SocketError.HostNotFound or SocketError.NoData or SocketError.TryAgain => "net::ERR_NAME_NOT_RESOLVED",
+        SocketError.ConnectionRefused => "net::ERR_CONNECTION_REFUSED",
+        SocketError.TimedOut => "net::ERR_TIMED_OUT",
+        _ => Failed,
+    };
 
     /// <summary>The <c>net::ERR_*</c> string <paramref name="reason"/> stands for, when it is a known reason.</summary>
     internal static bool TryGet(string reason, out string error)
@@ -63,7 +99,7 @@ internal static class PageNetworkErrors
             return true;
         }
 
-        error = "net::ERR_FAILED";
+        error = Failed;
         return false;
     }
 }

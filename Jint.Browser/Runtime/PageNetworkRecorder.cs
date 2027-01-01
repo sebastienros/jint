@@ -207,6 +207,14 @@ internal sealed class PageNetworkRecorder : FetchObserver, IFetchResponseBodyBud
         => NotFetched(FetchObservation.NextId().Value, url, "GET", initiator, kind, reason, refusal);
 
     /// <summary>
+    /// Records a navigation that was refused before it was sent, as <see cref="RecordNotFetched"/> does for a
+    /// subresource. Its <paramref name="loaderId"/> is its identifier, as it is for one that is sent.
+    /// </summary>
+    internal void RecordNavigationNotFetched(string loaderId, string url, string method, bool hasBody, Exception refusal)
+        => NotFetched(FetchObservation.NextId().Value, url, method, RequestInitiator.Document, PageRequestKind.Document,
+            refusal.Message, refusal, hasBody: hasBody, loaderId: loaderId);
+
+    /// <summary>
     /// Records a request of the page's script that was refused before it was sent, as <see cref="RecordNotFetched"/>
     /// does for a subresource.
     /// </summary>
@@ -220,7 +228,7 @@ internal sealed class PageNetworkRecorder : FetchObserver, IFetchResponseBodyBud
             Retire(request.Id.Value);
         }
 
-        NotFetched(request.Id.Value, request.Url.AbsoluteUri, request.Method, initiator, kind, reason, exception, request);
+        NotFetched(request.Id.Value, request.Url.AbsoluteUri, request.Method, initiator, kind, reason, exception, request.HasBody, request);
     }
 
     private void NotFetched(
@@ -231,7 +239,9 @@ internal sealed class PageNetworkRecorder : FetchObserver, IFetchResponseBodyBud
         PageRequestKind kind,
         string reason,
         Exception? refusal,
-        ObservedFetchRequest? refused = null)
+        bool hasBody = false,
+        ObservedFetchRequest? refused = null,
+        string? loaderId = null)
     {
         lock (_gate)
         {
@@ -245,21 +255,21 @@ internal sealed class PageNetworkRecorder : FetchObserver, IFetchResponseBodyBud
         }
 
         var request = new PageNetworkRequest(
-            RequestId: Identify(id),
+            RequestId: loaderId ?? Identify(id),
             Kind: kind,
             Initiator: initiator,
-            LoaderId: _loaderId(),
-            DocumentUrl: _documentUrl(),
+            LoaderId: loaderId ?? _loaderId(),
+            DocumentUrl: loaderId is null ? _documentUrl() : url,
             Url: url,
             Method: method,
             Headers: refused is null ? [] : Headers(refused),
             // Nothing slows down a script that repeats a refused request, so a client is told of the body and not sent it.
             PostData: null,
-            HasPostData: refused is { HasBody: true },
+            HasPostData: hasBody,
             RedirectCount: 0,
             RedirectResponse: null);
 
-        var errorText = PageNetworkErrors.IsBadPort(refusal) ? PageNetworkErrors.UnsafePort : PageNetworkErrors.BlockedByClient;
+        var errorText = PageNetworkErrors.CodeOf(refusal) == PageNetworkErrors.UnsafePort ? PageNetworkErrors.UnsafePort : PageNetworkErrors.BlockedByClient;
         Safely(() => listener.NotFetched(request, errorText));
     }
 
@@ -564,7 +574,7 @@ internal sealed class PageNetworkRecorder : FetchObserver, IFetchResponseBodyBud
         switch (decision.Kind)
         {
             case PageNetworkDecisionKind.Fail:
-                return FetchResponseInterception.Fail(decision.Error ?? "net::ERR_FAILED");
+                return FetchResponseInterception.Fail(decision.Error ?? PageNetworkErrors.Failed);
 
             case PageNetworkDecisionKind.Fulfill:
                 return FetchResponseInterception.Fulfill(
@@ -792,77 +802,19 @@ internal sealed class PageNetworkRecorder : FetchObserver, IFetchResponseBodyBud
             }
 
             entry.Request.Failure(reason);
-            errorText = entry.ErrorText ?? NetworkError(reason, exception);
+            errorText = PageNetworkErrors.CodeOf(exception);
             blockedReason = entry.BlockedReason;
             DropCapture(entry);
         }
 
         if (_listener is { } listener)
         {
-            var canceled = exception is OperationCanceledException || errorText == "net::ERR_ABORTED";
+            var canceled = errorText == PageNetworkErrors.Aborted;
             Safely(() => listener.LoadingFailed(entry.RequestId, entry.Kind, errorText, canceled, blockedReason));
         }
     }
 
-    /// <summary>
-    /// The <c>net::ERR_*</c> string a client parses, for a failure nobody named one for.
-    /// </summary>
-    /// <remarks>
-    /// A reason a listener chose carries its own code and never reaches here; this is the transport's own
-    /// words, which are a sentence rather than a code. Five cases are told apart because a client acts on
-    /// each differently, and everything else is the generic failure.
-    /// </remarks>
-    internal static string NetworkError(string reason, Exception? exception)
-    {
-        // First, because the reason names the URL, and a URL can hold any text.
-        if (PageNetworkErrors.IsBadPort(exception))
-        {
-            return PageNetworkErrors.UnsafePort;
-        }
-
-        if (reason.Contains("net::ERR_", StringComparison.Ordinal))
-        {
-            var start = reason.IndexOf("net::ERR_", StringComparison.Ordinal);
-            var end = start;
-            while (end < reason.Length && (char.IsAsciiLetterOrDigit(reason[end]) || reason[end] == '_' || reason[end] == ':'))
-            {
-                end++;
-            }
-
-            return reason.Substring(start, end - start);
-        }
-
-        for (var inner = exception; inner is not null; inner = inner.InnerException)
-        {
-            if (inner is System.Net.Sockets.SocketException socket)
-            {
-                return socket.SocketErrorCode switch
-                {
-                    System.Net.Sockets.SocketError.HostNotFound
-                        or System.Net.Sockets.SocketError.NoData
-                        or System.Net.Sockets.SocketError.TryAgain => "net::ERR_NAME_NOT_RESOLVED",
-                    System.Net.Sockets.SocketError.ConnectionRefused => "net::ERR_CONNECTION_REFUSED",
-                    System.Net.Sockets.SocketError.TimedOut => "net::ERR_TIMED_OUT",
-                    _ => "net::ERR_FAILED",
-                };
-            }
-        }
-
-        if (exception is OperationCanceledException || reason.Contains("cancel", StringComparison.OrdinalIgnoreCase)
-            || reason.Contains("abort", StringComparison.OrdinalIgnoreCase))
-        {
-            return "net::ERR_ABORTED";
-        }
-
-        if (reason.Contains("filter", StringComparison.OrdinalIgnoreCase))
-        {
-            return PageNetworkErrors.BlockedByClient;
-        }
-
-        return "net::ERR_FAILED";
-    }
-
-    /// <summary>Turns a listener's decision into the engine's own interception, and remembers a failure.</summary>
+    /// <summary>Turns a listener's decision into the engine's own interception, and remembers why it blocked one.</summary>
     private FetchInterception? Translate(Entry entry, PageNetworkDecision decision)
     {
         switch (decision.Kind)
@@ -870,13 +822,10 @@ internal sealed class PageNetworkRecorder : FetchObserver, IFetchResponseBodyBud
             case PageNetworkDecisionKind.Fail:
                 lock (_gate)
                 {
-                    // Kept so that OnFailed reports the code the client chose rather than deriving one from
-                    // the sentence the transport will raise.
-                    entry.ErrorText = decision.ErrorText;
                     entry.BlockedReason = decision.BlockedReason;
                 }
 
-                return FetchInterception.Fail(decision.ErrorText ?? "net::ERR_FAILED");
+                return FetchInterception.Fail(decision.ErrorText ?? PageNetworkErrors.Failed);
 
             case PageNetworkDecisionKind.Fulfill:
                 return FetchInterception.Fulfill(
@@ -1267,8 +1216,6 @@ internal sealed class PageNetworkRecorder : FetchObserver, IFetchResponseBodyBud
         internal bool CachedBody { get; set; }
 
         internal string? PostData { get; set; }
-
-        internal string? ErrorText { get; set; }
 
         internal string? BlockedReason { get; set; }
 

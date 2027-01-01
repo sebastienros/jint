@@ -237,7 +237,7 @@ internal static class SubresourceFetch
         catch (OperationCanceledException)
         {
             request.Timing?.Complete(0, failed: true);
-            observation?.Failed("The load was cancelled.", null);
+            observation?.Cancelled("The load was cancelled.");
             throw;
         }
         catch (Exception exception)

@@ -193,7 +193,7 @@ internal sealed class FetchOperation
         // reason — https://fetch.spec.whatwg.org/#abort-fetch.
         if (request.Signal.Aborted)
         {
-            observation?.Failed("The request was aborted before it was sent.", null);
+            observation?.Cancelled("The request was aborted before it was sent.");
             capability.Reject(request.Signal.Reason);
             return capability.PromiseInstance;
         }
@@ -536,14 +536,14 @@ internal sealed class FetchOperation
             // bounded by the constraint, and the constraint is what must not become a rejection.
             if (_engineCancellation.IsCancellationRequested)
             {
-                _observation?.Failed(EngineCancelledReason, null);
+                _observation?.Cancelled(EngineCancelledReason);
                 Enqueue(null);
                 return;
             }
 
             if (_signalToken.IsCancellationRequested)
             {
-                _observation?.Failed(AbortedReason, null);
+                _observation?.Cancelled(AbortedReason);
                 Enqueue(RejectWithAbortReason);
                 return;
             }
@@ -630,7 +630,7 @@ internal sealed class FetchOperation
         {
             if (Interlocked.Exchange(ref _pendingBody, null) is { } unread)
             {
-                unread.ReportFailure(AbortedReason);
+                unread.ReportFailure(AbortedReason, new OperationCanceledException(AbortedReason));
                 unread.Dispose();
             }
 
@@ -807,7 +807,7 @@ internal sealed class FetchOperation
     {
         Interlocked.Exchange(ref _settled, 1);
 
-        _observation?.Failed(reason, null);
+        _observation?.Cancelled(reason);
 
         try
         {
