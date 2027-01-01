@@ -140,6 +140,12 @@ internal sealed class FunctionEnvironment : DeclarativeEnvironment
 
     // optimization to have logic near record internal structures.
 
+    /// <summary>
+    /// Binds the parameters to <paramref name="arguments"/>. Without these the names stay in their temporal dead zone, until
+    /// the parameter list initializes them (<see cref="Jint.Runtime.Interpreter.ParameterListHandler"/>), or are
+    /// <c>undefined</c> where a name comes twice: steps 21 and 24 to 26 of
+    /// https://tc39.es/ecma262/#sec-functiondeclarationinstantiation.
+    /// </summary>
     internal void InitializeParameters(
         Key[] parameterNames,
         bool hasDuplicates,
@@ -154,8 +160,8 @@ internal sealed class FunctionEnvironment : DeclarativeEnvironment
         {
             for (uint i = 0; i < (uint) parameterNames.Length; i++)
             {
-                var parameterValue = arguments?.At((int) i, Undefined) ?? Undefined;
-                _slots[i] = new Binding(parameterValue, canBeDeleted: false, mutable: true, strict: false);
+                var parameterValue = arguments is null ? null : arguments.At((int) i, Undefined) ?? Undefined;
+                _slots[i] = new Binding(parameterValue!, canBeDeleted: false, mutable: true, strict: false);
             }
             return;
         }
@@ -211,6 +217,22 @@ internal sealed class FunctionEnvironment : DeclarativeEnvironment
         for (var i = 0; i < parameterNames.Length; i++)
         {
             slots[i] = new Binding(arguments.At(i), canBeDeleted: false, mutable: true, strict: false);
+        }
+    }
+
+    /// <summary>
+    /// Gives each parameter whose argument is missing or <c>undefined</c> the value of its initializer, which is a constant.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal void ApplyConstantDefaults(JsValue?[] defaults)
+    {
+        var slots = _slots!;
+        for (var i = 0; i < defaults.Length; i++)
+        {
+            if (defaults[i] is { } value && ReferenceEquals(slots[i].PeekValue, Undefined))
+            {
+                slots[i] = new Binding(value, canBeDeleted: false, mutable: true, strict: false);
+            }
         }
     }
 }

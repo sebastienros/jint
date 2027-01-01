@@ -5664,12 +5664,23 @@ public sealed partial class Engine : IDisposable
     {
         var fastEnv = (FunctionEnvironment) ExecutionContext.LexicalEnvironment;
         fastEnv.InitializeParametersFast(configuration.ParameterNames, in argumentsList);
+        if (configuration.ConstantDefaults is { } defaults)
+        {
+            fastEnv.ApplyConstantDefaults(defaults);
+        }
 
-        // Stamp every non-parameter slot from the template: undefined for a hoisted var, the temporal
-        // dead zone with the declaration's mutability for a top-level let/const. One unconditional
-        // copy for every fixed-slot function — see State.NonParameterSlotTemplate for why the arm has
-        // no branch of its own to select.
-        var slots = fastEnv._slots!;
+        StampNonParameterSlots(fastEnv, configuration);
+    }
+
+    /// <summary>
+    /// Writes every slot that is not a parameter from the template: undefined for a hoisted var, the temporal dead zone
+    /// with the declaration's mutability for a top-level let/const. One unconditional copy for every fixed-slot function
+    /// (<see cref="JintFunctionDefinition.State.NonParameterSlotTemplate"/>).
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void StampNonParameterSlots(FunctionEnvironment environment, JintFunctionDefinition.State configuration)
+    {
+        var slots = environment._slots!;
         var template = configuration.NonParameterSlotTemplate!;
         var paramCount = configuration.ParameterSlotCount;
         for (var i = 0; i < template.Length; i++)
@@ -5697,21 +5708,17 @@ public sealed partial class Engine : IDisposable
             return null;
         }
 
-        // Fast path for simple functions with fixed-slot storage
+        // Fast path for functions with fixed-slot storage whose parameters take arguments or constants
         if (configuration.CanUseFastFDI && !_isDebugMode)
         {
             var fastEnv = (FunctionEnvironment) ExecutionContext.LexicalEnvironment;
             fastEnv.InitializeParameters(configuration.ParameterNames, false, argumentsList);
-
-            // Stamp every non-parameter slot from the template (see FunctionDeclarationInstantiationFast).
-            var slots = fastEnv._slots!;
-            var template = configuration.NonParameterSlotTemplate!;
-            var paramCount = configuration.ParameterSlotCount;
-            for (var i = 0; i < template.Length; i++)
+            if (configuration.ConstantDefaults is { } defaults)
             {
-                slots[paramCount + i] = template[i];
+                fastEnv.ApplyConstantDefaults(defaults);
             }
 
+            StampNonParameterSlots(fastEnv, configuration);
             return null;
         }
 
@@ -5775,13 +5782,8 @@ public sealed partial class Engine : IDisposable
             var varsToInitialize = configuration.VarsToInitialize!;
             if (env._slots is not null)
             {
-                // Fast path: vars go directly into pre-allocated slots
-                var paramCount = configuration.ParameterSlotCount;
-                for (var i = 0; i < varsToInitialize.Count; i++)
-                {
-                    env._slots[paramCount + i] = new Binding(
-                        JsValue.Undefined, canBeDeleted: false, mutable: true, strict: false);
-                }
+                // The lexical names as well: nothing that the parameter list runs can tell.
+                StampNonParameterSlots(env, configuration);
             }
             else if (varsToInitialize.Count > 0)
             {
@@ -5873,51 +5875,32 @@ public sealed partial class Engine : IDisposable
         UpdateLexicalEnvironment(lexEnv);
 
         var declarations = configuration.LexicalDeclarations;
-        if (declarations?.Declarations.Count > 0)
+        if (declarations?.Declarations.Count > 0 && lexEnv._slots is null)
         {
-            if (lexEnv._slots is not null)
+            var lexicalDeclarations = declarations.Value.Declarations;
+            var checkExistingKeys = (lexEnv._dictionary is not null && lexEnv._dictionary.Count > 0) || !declarations.Value.AllLexicalScoped;
+            var dictionary = lexEnv._dictionary ??= new HybridDictionary<Binding>(lexicalDeclarations.Count, checkExistingKeys);
+            dictionary.EnsureCapacity(dictionary.Count + lexicalDeclarations.Count);
+
+            for (var i = 0; i < lexicalDeclarations.Count; i++)
             {
-                // Fast path: lexical bindings go directly into pre-allocated slots
-                var lexOffset = configuration.ParameterSlotCount + configuration.VarSlotCount;
-                var lexicalDeclarations = declarations.Value.Declarations;
-                for (var i = 0; i < lexicalDeclarations.Count; i++)
+                var declaration = lexicalDeclarations[i];
+                foreach (var bn in declaration.BoundNames)
                 {
-                    var declaration = lexicalDeclarations[i];
-                    foreach (var bn in declaration.BoundNames)
+                    if (declaration.IsConstantDeclaration)
                     {
-                        lexEnv._slots[lexOffset++] = declaration.IsConstantDeclaration
-                            ? new Binding(null!, canBeDeleted: false, mutable: false, strict: true)
-                            : new Binding(null!, canBeDeleted: false, mutable: true, strict: false);
+                        // A const is a strict binding in sloppy code too: CreateImmutableBinding(dn, true)
+                        // (https://tc39.es/ecma262/#sec-functiondeclarationinstantiation).
+                        dictionary.CreateImmutableBinding(bn, strict: true);
+                    }
+                    else
+                    {
+                        dictionary.CreateMutableBinding(bn, canBeDeleted: false);
                     }
                 }
             }
-            else
-            {
-                var lexicalDeclarations = declarations.Value.Declarations;
-                var checkExistingKeys = (lexEnv._dictionary is not null && lexEnv._dictionary.Count > 0) || !declarations.Value.AllLexicalScoped;
-                var dictionary = lexEnv._dictionary ??= new HybridDictionary<Binding>(lexicalDeclarations.Count, checkExistingKeys);
-                dictionary.EnsureCapacity(dictionary.Count + lexicalDeclarations.Count);
 
-                for (var i = 0; i < lexicalDeclarations.Count; i++)
-                {
-                    var declaration = lexicalDeclarations[i];
-                    foreach (var bn in declaration.BoundNames)
-                    {
-                        if (declaration.IsConstantDeclaration)
-                        {
-                            // A const is a strict binding in sloppy code too: CreateImmutableBinding(dn, true)
-                            // (https://tc39.es/ecma262/#sec-functiondeclarationinstantiation).
-                            dictionary.CreateImmutableBinding(bn, strict: true);
-                        }
-                        else
-                        {
-                            dictionary.CreateMutableBinding(bn, canBeDeleted: false);
-                        }
-                    }
-                }
-
-                dictionary.CheckExistingKeys = true;
-            }
+            dictionary.CheckExistingKeys = true;
         }
 
         if (configuration.FunctionsToInitialize != null)
@@ -5928,7 +5911,7 @@ public sealed partial class Engine : IDisposable
             {
                 var jintFunctionDefinition = GetOrCreateFunctionDefinition(f.Declaration);
                 var fo = intrinsicFunction.InstantiateFunctionObject(jintFunctionDefinition, lexEnv, privateEnv);
-                if (f.Slot >= 0)
+                if (varEnv._slots is not null)
                 {
                     varEnv.SetSlot(f.Slot, f.Name, fo, strict: false);
                 }

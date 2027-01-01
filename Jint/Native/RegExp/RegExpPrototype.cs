@@ -772,8 +772,8 @@ internal sealed partial class RegExpPrototype : Prototype
     /// One replacer call for a match with no groups object and at most one capture, whose arguments — the matched text,
     /// the capture, the position and the subject — are handed over in registers
     /// (https://tc39.es/ecma262/#sec-regexp.prototype-@@replace). An argument past the callee's parameters is not built:
-    /// the register lane takes no callee with an arguments object, a rest or default parameter or an eval that can reach
-    /// them, so nothing could read it.
+    /// the register lane takes no callee with an arguments object, a rest parameter or an eval that can reach them, so
+    /// nothing could read it.
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static string ReplaceFromRegisters(in CallbackInvoker invoker, string s, int[] spans, int offset, int groupCount)

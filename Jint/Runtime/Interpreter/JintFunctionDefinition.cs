@@ -692,7 +692,13 @@ internal sealed class JintFunctionDefinition
         public bool UseFixedSlots;
         public Key[]? SlotNames;
         public int ParameterSlotCount;
-        public int VarSlotCount;
+
+        /// <summary>
+        /// For a list of plain names of which some have an initializer, each a constant: the values of the initializers, by
+        /// parameter, and null for a parameter without one. Null for every other list, and where <see cref="UseFixedSlots"/>
+        /// does not hold. Constants belong to no engine, so the engines that share this State may share them.
+        /// </summary>
+        public JsValue?[]? ConstantDefaults;
 
         /// <summary>
         /// The initial <see cref="Binding"/> for every slot the fixed-slot instantiation arm fills —
@@ -718,7 +724,8 @@ internal sealed class JintFunctionDefinition
 
         /// <summary>
         /// True when <see cref="Engine.FunctionDeclarationInstantiation"/> can be served by its
-        /// fixed-slot arm: <see cref="UseFixedSlots"/>, and no function to instantiate. The arm can express
+        /// fixed-slot arm: <see cref="UseFixedSlots"/>, no function to instantiate, and parameters that take an argument or a
+        /// constant (<see cref="ConstantDefaults"/>) without running anything. The arm can express
         /// every other binding kind the slot layout admits, including the temporal dead zone (see
         /// <see cref="NonParameterSlotTemplate"/>).
         /// </summary>
@@ -776,6 +783,12 @@ internal sealed class JintFunctionDefinition
         /// script can hold it, and no debugger is there to take a scope or evaluate a closure while the function is paused.
         /// </summary>
         public bool EnvironmentIsReusable(Engine engine) => !EnvironmentMayEscape && !engine._isDebugMode;
+
+        /// <summary>
+        /// Whether an activation has its names in slots. With a debugger only a simple parameter list does: a scope lists
+        /// every name of its layout, also the lexical ones, which a debugger finds in a scope of their own.
+        /// </summary>
+        public bool EnvironmentHasSlots(Engine engine) => UseFixedSlots && (IsSimpleParameterList || !engine._isDebugMode);
 
         /// <summary>
         /// Whether this is one of the two constructors Jint synthesizes for a class that declares none, which
@@ -1077,9 +1090,9 @@ internal sealed class JintFunctionDefinition
             state.LexicalDeclarations = DeclarationCacheBuilder.Build(hoistingScope._lexicalDeclarations);
         }
 
-        // Fixed-slot qualification: use array-based binding storage for simple functions
-        if (state.IsSimpleParameterList
-            && !state.HasDuplicates
+        // Fixed-slot qualification: array-based binding storage where one environment holds all names and code cannot add
+        // to them. The names that a pattern, an initializer or a rest parameter binds come like the others, in source order.
+        if (!state.HasDuplicates
             && !state.HasParameterExpressions
             && !state.NeedsEvalContext
             && !state.ArgumentsObjectNeeded)
@@ -1142,12 +1155,17 @@ internal sealed class JintFunctionDefinition
 
                 state.SlotNames = slotNames;
                 state.ParameterSlotCount = state.ParameterNames.Length;
-                state.VarSlotCount = varsToInitialize.Count;
                 state.NonParameterSlotTemplate = nonParameterSlotTemplate;
                 state.UseFixedSlots = true;
 
-                // The fast arm copies a template, and a function object is new in every call.
-                state.CanUseFastFDI = functionsToInitialize is null;
+                if (!state.IsSimpleParameterList)
+                {
+                    state.ConstantDefaults = FindConstantDefaults(function);
+                }
+
+                // The fast arm copies arguments and constants, and a function object is new in every call.
+                state.CanUseFastFDI = functionsToInitialize is null
+                    && (state.IsSimpleParameterList || state.ConstantDefaults is not null);
                 for (var i = 0; i < functionsToInitialize?.Length; i++)
                 {
                     ref var f = ref functionsToInitialize[i];
@@ -1673,6 +1691,40 @@ Start:
         state.ParameterNames = parameterNames.ToArray();
     }
 
+    /// <summary>
+    /// The value of <see cref="State.ConstantDefaults"/> for <paramref name="function"/>.
+    /// </summary>
+    private static JsValue?[]? FindConstantDefaults(IFunction function)
+    {
+        ref readonly var parameters = ref function.Params;
+        var defaults = new JsValue?[parameters.Count];
+        for (var i = 0; i < defaults.Length; i++)
+        {
+            var parameter = parameters[i];
+            if (parameter is Identifier)
+            {
+                continue;
+            }
+
+            if (parameter is not AssignmentPattern { Left: Identifier } withDefault
+                || ConstantValue(withDefault.Right) is not { } value)
+            {
+                return null;
+            }
+
+            defaults[i] = value;
+        }
+
+        return defaults;
+
+        static JsValue? ConstantValue(Expression expression) => expression switch
+        {
+            Literal literal => JintLiteralExpression.ConvertToJsValue(literal),
+            NonUpdateUnaryExpression unary => (JintUnaryExpression.BuildConstantExpression(unary) as JintConstantExpression)?.Value,
+            _ => null,
+        };
+    }
+
     private static class ArgumentsUsageAstVisitor
     {
         public static bool HasArgumentsReference(IFunction function)
@@ -2103,8 +2155,8 @@ Start:
             // Parameter default/pattern expressions can contain closures (and direct eval) too:
             // `function f(a, get = function () { return a; }) { return get; }` — the escaped closure
             // resolves `a` through the call's environment chain, so the environment must not be reused.
-            // (MayEscapeWithReferences doesn't need this: fixed slots require IsSimpleParameterList,
-            // so its parameters are always plain identifiers.)
+            // (MayEscapeWithReferences doesn't need this: a parameter list that creates a function, an arrow or a
+            // class, or makes a call, has HasParameterExpressions (ParameterScopeAstVisitor), and no fixed slots.)
             foreach (var parameter in function.Params)
             {
                 if (!parameter.ChildNodes.IsEmpty() && MayEscape(parameter))
