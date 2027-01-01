@@ -14,7 +14,12 @@ if (reflectionEnabled)
     {
         throw new InvalidOperationException("Default CLR interop changed.");
     }
-    Console.WriteLine("Default reflection-enabled CLR interop: 2 checks passed.");
+    // The names that the trimmed run expects to be gone exist here, so a rename cannot make that check empty.
+    if (!OptInTypes.All(IsInJint))
+    {
+        throw new InvalidOperationException("A type of OptInTypes is no longer in Jint.");
+    }
+    Console.WriteLine("Default reflection-enabled CLR interop: 3 checks passed.");
     return;
 }
 
@@ -91,7 +96,18 @@ foreach (var enableOperators in new[] { false, true })
     Check(rejected, "reflection-dependent options must fail closed");
 }
 
+Check(!OptInTypes.Any(IsInJint), "web APIs and Node modules that nothing enables must be trimmed away");
+
 Console.WriteLine($"Reflection-free managed trimming: {passed} checks passed.");
+
+internal static partial class Program
+{
+    // Each is the way in to an area that a host has to ask for.
+    private static readonly string[] OptInTypes = ["Jint.WebApi.WebApiRegistration", "Jint.NodeCompat.NodeBuiltinModuleLoader"];
+
+    [UnconditionalSuppressMessage("Trimming", "IL2026:RequiresUnreferencedCode", Justification = "Whether trimming removed the type is the question.")]
+    private static bool IsInJint(string typeName) => typeof(Engine).Assembly.GetType(typeName) is not null;
+}
 
 internal sealed class HostValue
 {

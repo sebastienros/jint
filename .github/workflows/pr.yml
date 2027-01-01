@@ -185,7 +185,7 @@ jobs:
       run: |
         set -o pipefail
         "$RUNNER_TEMP/trimmed/Jint.TrimmedExample" | tee trimmed-run.log
-        grep -q '^Reflection-free managed trimming: 10 checks passed\.$' trimmed-run.log
+        grep -q '^Reflection-free managed trimming: 11 checks passed\.$' trimmed-run.log
 
     - name: Without the switch, default CLR interop is unchanged
       shell: bash
@@ -193,7 +193,7 @@ jobs:
         set -o pipefail
         dotnet run --project Jint.TrimmedExample/Jint.TrimmedExample.csproj --configuration Release \
           -p:PublishTrimmed=false -p:JintReflectionEnabled=default | tee default-run.log
-        grep -q '^Default reflection-enabled CLR interop: 2 checks passed\.$' default-run.log
+        grep -q '^Default reflection-enabled CLR interop: 3 checks passed\.$' default-run.log
 
   # Native AOT legs (Jint.AotExample, the packed parser's AOT publish, the six-RID browser tool) run only
   # in release.yml, where a published package depends on them: they are the slowest legs and the gaps they

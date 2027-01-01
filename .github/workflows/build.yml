@@ -182,6 +182,24 @@ jobs:
           throw 'the package carries Jint.SourceGenerators.dll, whose post-initialization output does not compile outside Jint'
         }
 
+    - name: The package documents public members, and only those
+      shell: pwsh
+      run: |
+        $nupkg = Get-ChildItem artifacts/package/release/Jint.[0-9]*.nupkg | Select-Object -First 1
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $zip = [System.IO.Compression.ZipFile]::OpenRead($nupkg.FullName)
+        $files = @($zip.Entries | Where-Object { $_.FullName -like 'lib/*/Jint.xml' } | ForEach-Object {
+          $reader = [System.IO.StreamReader]::new($_.Open())
+          @{ Name = $_.FullName; Text = $reader.ReadToEnd() }
+          $reader.Dispose()
+        })
+        $zip.Dispose()
+        if ($files.Count -ne 5) { throw "expected a documentation file for each of 5 target frameworks, found $($files.Count)" }
+        foreach ($file in $files) {
+          if (-not $file.Text.Contains('"T:Jint.Engine"')) { throw "$($file.Name) does not document Engine" }
+          if ($file.Text.Contains('"T:Jint.Native.Intl.Data.LikelySubtags"')) { throw "$($file.Name) documents the internal class LikelySubtags" }
+        }
+
     - name: Build the consumer against the package
       run: dotnet build tools/package-consumer/PackageConsumer.csproj --configuration Release
 

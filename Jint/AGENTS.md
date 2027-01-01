@@ -37,6 +37,11 @@ Governs everything under `Jint/`. The folders below have their own files for the
 - **Reading an option does not write to it.** A setting that computes its value on the first read computes it in `SetReadOnly` too.
 - **Read an option into a field of the engine only after `Options.Apply`.** That call runs the host's `Configure` callbacks, and a
   value read earlier misses what they set. The comments in the `Engine` constructor name the one group that is read twice.
+- **Code that every engine runs does not name a subsystem that a host has to ask for.** The trimmer cannot evaluate
+  `if (options.Enabled)`, so one direct call behind it keeps the whole subsystem, and what it uses of .NET, in every trimmed or
+  Native AOT application: the web APIs cost 7 MB that way. Let the setter or `Use` method that turns it on store a delegate, and call
+  that, as `Options.WebApiOptions.Registration` does. Add the type that is the way in to `OptInTypes` in
+  `Jint.TrimmedExample/Program.cs`, which fails when the type is kept.
 
 ### Async entries, snapshots and jobs
 

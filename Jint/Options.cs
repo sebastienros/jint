@@ -648,9 +648,9 @@ public sealed partial class Options
         // The opt-in node: builtins are a decorator over whatever loader the host configured, applied here
         // rather than in UseNodeBuiltinModules so that the order of that call and UseModules cannot
         // matter, and so that options.Modules.ModuleLoader keeps reading back what the host set.
-        var moduleLoader = _nodeBuiltinModules is null
+        var moduleLoader = _addNodeBuiltinModules is null
             ? Modules.ModuleLoader
-            : NodeCompat.NodeBuiltinModuleLoader.Wrap(Modules.ModuleLoader, _nodeBuiltinModules);
+            : _addNodeBuiltinModules(Modules.ModuleLoader);
 
         engine.Modules = new Engine.ModuleOperations(engine, moduleLoader);
 
@@ -691,7 +691,7 @@ public sealed partial class Options
         // channel unhandled promise rejections are reported through.
         if (_webApi is not null && (_webApi.Features != WebApiFeatures.None || _webApi.Diagnostics.Sink is not null))
         {
-            Jint.WebApi.WebApiRegistration.Apply(this, engine);
+            _webApi.Registration!(this, engine);
         }
 #endif
 

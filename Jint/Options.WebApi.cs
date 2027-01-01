@@ -89,7 +89,29 @@ public sealed partial class Options
         /// <c>Engine.WebApi.Enable</c>. What a given engine actually has is
         /// <c>engine.WebApi.Features</c>.
         /// </remarks>
-        public WebApiFeatures Features { get; set { ThrowIfReadOnly(); field = value; } }
+        public WebApiFeatures Features
+        {
+            get;
+            set
+            {
+                ThrowIfReadOnly();
+                field = value;
+                _registration = Jint.WebApi.WebApiRegistration.Apply;
+            }
+        }
+
+        private Action<Options, Engine>? _registration;
+
+        /// <summary>
+        /// What installs the web APIs on an engine, or null when the host set neither <see cref="Features"/> nor
+        /// <see cref="DiagnosticsOptions.Sink"/>.
+        /// </summary>
+        /// <remarks>
+        /// Only those two setters name <c>WebApiRegistration</c>. It reaches every web API and .NET's HTTP and
+        /// cryptography with them, so a direct call from <c>Options.Apply</c> would keep all of it in a trimmed or
+        /// Native AOT application that enables none (<c>Jint.TrimmedExample</c> checks this).
+        /// </remarks>
+        internal Action<Options, Engine>? Registration => _registration ?? _diagnostics?._registration;
 
         /// <summary>
         /// Settings for the <c>console</c> object, installed when <see cref="Features"/> contains
@@ -1210,7 +1232,19 @@ public sealed partial class Options
         /// be done with the values a report carries.
         /// </para>
         /// </remarks>
-        public DiagnosticsSink? Sink { get; set { ThrowIfReadOnly(); field = value; } }
+        public DiagnosticsSink? Sink
+        {
+            get;
+            set
+            {
+                ThrowIfReadOnly();
+                field = value;
+                _registration = Jint.WebApi.WebApiRegistration.Apply;
+            }
+        }
+
+        /// <inheritdoc cref="WebApiOptions.Registration"/>
+        internal Action<Options, Engine>? _registration;
 
         internal DiagnosticsOptions Clone() => (DiagnosticsOptions) MemberwiseClone();
     }
