@@ -165,6 +165,7 @@ internal sealed class JsEventSource : JsEventTarget
         {
             AllowedSchemes = [.. _options.AllowedSchemes],
             UrlFilter = urlFilter,
+            BlockBadPorts = _options.BlockBadPorts,
             MaxResponseBytes = _options.MaxResponseBytes,
             MaxRedirects = _options.MaxRedirects,
             Origin = network.Origin,
@@ -178,7 +179,8 @@ internal sealed class JsEventSource : JsEventTarget
         // redirect hop is re-checked inside the transport, and every reconnect comes back through here.
         if (!policy.Allows(Url, out _))
         {
-            observation?.Failed("The fetch policy refused '" + Url.Serialize() + "'.", null);
+            var denial = policy.Refusal(Url);
+            observation?.Failed(denial.Message, denial);
             FailConnectionLater();
             return;
         }

@@ -2,7 +2,11 @@
 #nullable enable
 
 using System.Diagnostics;
+using System.Net;
+using System.Net.Http;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using Jint.Native;
 using Jint.Native.Object;
 using Jint.Runtime;
@@ -253,6 +257,22 @@ internal static class WptHarness
     private static readonly TimeSpan _fetchTimeout = TimeSpan.FromSeconds(30);
 
     /// <summary>
+    /// Every URL of this server-lane file names a port that the Fetch Standard blocks, and
+    /// <see cref="WptServer.Owns"/> admits one port, so the filter would pass the file whatever the engine did.
+    /// Its engine admits every loopback URL instead and answers it in process: only port blocking can fail a
+    /// request, and no socket is opened either way.
+    /// </summary>
+    private const string RequestBadPort = "fetch/api/request/request-bad-port.any.js";
+
+    private static readonly HttpClient _answersInProcess = new(new InProcessAnswer());
+
+    private sealed class InProcessAnswer : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+    }
+
+    /// <summary>
     /// The files that run against <see cref="WptServer"/> — a real <c>fetch</c>, over a real socket, to the
     /// driver's own loopback origin — rather than against the shim's reader over the vendored tree.
     /// </summary>
@@ -302,6 +322,7 @@ internal static class WptHarness
         // The whole of fetch/api/request/ builds its Requests from relative urls, so every file in it needs
         // the API base URL the lane supplies — see BuildEngine.
         "fetch/api/request/forbidden-method.any.js",
+        RequestBadPort,
         "fetch/api/request/request-clone-readable-stream-body.any.js",
         "fetch/api/request/request-constructor-init-body-override.any.js",
         "fetch/api/request/request-consume-empty.any.js",
@@ -846,6 +867,12 @@ internal static class WptHarness
                 options.WebApi.Fetch.Referrer = documentUrl;
                 options.WebApi.Fetch.Origin = WptServer.Instance.Origin;
                 options.WebApi.Fetch.CookieJar = new CookieContainerCookieJar();
+
+                if (string.Equals(sourceName, RequestBadPort, StringComparison.Ordinal))
+                {
+                    options.WebApi.Fetch.UrlFilter = static uri => uri.IsLoopback;
+                    options.WebApi.Fetch.HttpClient = _answersInProcess;
+                }
             }
 
             // What makes an exception escaping a timer callback, an event listener or a queueMicrotask

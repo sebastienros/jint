@@ -164,7 +164,10 @@ public abstract class WebSocketObserver
     /// </summary>
     /// <param name="id">The socket.</param>
     /// <param name="code">The close code the script will see.</param>
-    /// <param name="reason">The close reason, which may be empty.</param>
+    /// <param name="reason">
+    /// The close reason, which may be empty. For a socket refused because of its port it says so, although
+    /// script's close reason stays empty.
+    /// </param>
     /// <param name="wasClean">Whether the closing handshake completed.</param>
     public virtual void OnClosed(WebSocketId id, int code, string reason, bool wasClean)
     {

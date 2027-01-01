@@ -198,6 +198,10 @@ so that a Windows checkout cannot rewrite the bytes underneath either of those d
   lane is the only place in the driver that grants `WebApiFeatures.Fetch` and is therefore the boundary of
   the promise that no suite can open a socket. The engine's `Options.WebApi.Fetch.UrlFilter` is
   `WptServer.Owns`, re-run on every redirect hop, so even inside the lane nothing can reach the network.
+  One file differs: every URL of `fetch/api/request/request-bad-port.any.js` is on a port
+  [port blocking](https://fetch.spec.whatwg.org/#port-blocking) refuses, which `Owns` would refuse too, so
+  the file could not fail. Its engine admits every loopback URL and answers it in process
+  (`WptHarness.RequestBadPort`), which leaves the engine's own check as the only thing that can reject.
 * **The lane supplies the API base URL, and it is a setting rather than a shim.** Every file in the fetch
   corpus writes `fetch("../resources/status.py?…")` or `new Request("")`, and both are resolved "against the
   entry settings object's API base URL" — a document's URL. The driver sets
@@ -459,7 +463,6 @@ without revisiting the reason fails rather than quietly adding a red suite.
 | `html/webappapis/timers/evil-spec-example.any.js` | `setTimeout`'s string handler, which `TimerFunctions` documents declining: compiling the string is `eval` by another name and reachable even where a host disabled string compilation, so it is a `TypeError` here as it is in Node. The file's whole subject is that form, and it uses it at file scope. |
 | `dom/events/*.window.js`, `dom/abort/*.html` | For a browsing context, like every non-`.any.js` file. `dom/events/*.html` used to sit in this row and no longer does: those documents are vendored for [the browser lane](#the-browser-lane), which has a browsing context — the ones it still cannot run are named there, one reason each. |
 | `fetch/api/request/request-cache*` | An HTTP cache, and the `cache` init member `RequestConstructor` documents accepting and ignoring. |
-| `fetch/api/request/request-bad-port.any.js` | [Port blocking](https://fetch.spec.whatwg.org/#port-blocking), which this implementation does not enforce: the host's `UrlFilter` is where a destination is refused, and it sees the port. |
 | `fetch/api/request/request-headers.any.js` | The forbidden request-header names, which `HeadersGuard` documents declining to enforce — the same reason `fetch/api/basic/request-forbidden-headers.any.js` is out. |
 | `fetch/api/request/request-init-priority.any.js` | The `priority` init member, accepted and ignored like `mode` and `cache`. |
 | `fetch/api/request/request-keepalive*` | The `keepalive` init member, and `get-host-info` substitution at file scope. |
@@ -1575,12 +1578,12 @@ their exclusions without revisiting this table.
 | HTML — workers | `workers/` ×4 | 12 | 24 | 8 |
 | HTML — timers, microtasks, structured clone | `html/webappapis/` ×3 | 11 | 154 | 3 |
 | DOM | `dom/` ×2 | 13 | 76 | 0 |
-| Fetch | `fetch/api/` ×7 | 64 | 916 | 108 |
+| Fetch | `fetch/api/` ×7 | 65 | 999 | 108 |
 | XMLHttpRequest | `xhr/` | 44 | 289 | 8 |
 | Web Locks | `web-locks/` | 12 | 70 | 2 |
 | Console | `console/` | 6 | 23 | 0 |
 | Web IDL | `webidl/` | 1 | 2 | 1 |
-| **total** | **47** | **405** | **41,702** | **2,927** |
+| **total** | **47** | **406** | **41,785** | **2,927** |
 
 ### .NET 11 inventory
 
@@ -1603,12 +1606,12 @@ excluded.
 | HTML — workers | `workers/` ×4 | 12 | 24 | 8 |
 | HTML — timers, microtasks, structured clone | `html/webappapis/` ×3 | 11 | 154 | 3 |
 | DOM | `dom/` ×2 | 13 | 76 | 0 |
-| Fetch | `fetch/api/` ×7 | 64 | 916 | 108 |
+| Fetch | `fetch/api/` ×7 | 65 | 999 | 108 |
 | XMLHttpRequest | `xhr/` | 44 | 289 | 8 |
 | Web Locks | `web-locks/` | 12 | 70 | 2 |
 | Console | `console/` | 6 | 23 | 0 |
 | Web IDL | `webidl/` | 1 | 2 | 1 |
-| **total** | **47** | **405** | **41,702** | **2,921** |
+| **total** | **47** | **406** | **41,785** | **2,921** |
 
 ### Inventory history and platform differences
 
@@ -1756,7 +1759,7 @@ find . -type f \( $TYPES \) | sort | while read -r f; do
 done
 ```
 
-Silence is a clean corpus, and at this pin there are 1,137 files in 105 directories to be silent
+Silence is a clean corpus, and at this pin there are 1,138 files in 105 directories to be silent
 about — 561 of them the documents the browser lane navigates to, the rest the scripts, payloads and
 sidecars every lane reads.
 

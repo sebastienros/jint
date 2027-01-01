@@ -26,9 +26,18 @@ internal static class WorkerErrors
     /// script as: it is a policy decision rather than a fetch failure, and it is the shape a browser already
     /// throws synchronously from <c>new Worker()</c> for a script it will not run.
     /// </summary>
-    internal static void ThrowDomException(Engine engine, Realm realm, string name, string message)
+    /// <remarks>
+    /// <paramref name="cause"/> rides the error value for the host, which reads it with
+    /// <c>JintException.TryGetClrException</c>; script cannot see it.
+    /// </remarks>
+    internal static void ThrowDomException(Engine engine, Realm realm, string name, string message, Exception? cause = null)
     {
         var exception = realm.Intrinsics.DomException.CreateException(name, message);
+        if (cause is not null)
+        {
+            exception.SetClrException(cause);
+        }
+
         var location = engine._lastSyntaxElement?.Location ?? default;
         Throw.JavaScriptException(engine, exception, in location);
     }

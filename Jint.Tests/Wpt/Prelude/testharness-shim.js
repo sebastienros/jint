@@ -1046,8 +1046,12 @@
         toString: function () { return this.href; }
     };
 
+    // `fetch/api/request/request-bad-port.any.js` builds its URLs from `protocol` and `hostname`.
     try {
-        global.location.origin = new global.URL(global.location.href).origin;
+        var documentUrl = new global.URL(global.location.href);
+        global.location.origin = documentUrl.origin;
+        global.location.protocol = documentUrl.protocol;
+        global.location.hostname = documentUrl.hostname;
     } catch (e) {
         // `about:blank` has no tuple origin, which is what a file outside the server lane gets.
         global.location.origin = 'null';

@@ -26,6 +26,21 @@ Jint handles redirects so `AllowedSchemes` and `UrlFilter` are checked on every 
 observers may run on transport threads: they must be thread-safe, non-blocking, and must never touch the engine
 or a `JsValue`.
 
+Jint refuses the ports of the Fetch Standard's [port blocking](https://fetch.spec.whatwg.org/#port-blocking) list,
+such as ssh (22), smtp (25) and X11 (6000), for `fetch`, `XMLHttpRequest`, event streams, WebSockets and every
+redirect. The default ports 80 and 443 are not listed. The script sees the network error of the API it used. Your
+observer's `OnFailed` (`OnClosed` for a socket) names the port and the setting, and so does the exception behind a
+rejected `fetch`. As in the standard, the refusal comes before anything answers, so an observer or a route of
+`Jint.Browser` is not asked. To reach such a port:
+
+```csharp
+var engine = new Engine(options => options.UseFetch(fetch => fetch.BlockBadPorts = false));
+```
+
+`Jint.Browser` follows the same setting for a page's loads and workers: set it with `BrowserOptions.ConfigureEngine`.
+A page's `Errors` say why a load of its own was refused, and its `Requests` list a refused subresource. Its script is
+told only that the load failed.
+
 `blob:` and `data:` URLs never reach the transport: the engine answers them itself, so `AllowedSchemes`,
 `UrlFilter`, the concurrency cap and an observer never see them, and they work however the scheme list is
 narrowed. `MaxResponseBytes` still bounds a decoded `data:` body, and a redirect to either scheme is refused.

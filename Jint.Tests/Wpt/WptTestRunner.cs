@@ -275,10 +275,9 @@ public class WptTestRunner
         // request/ used to be out in its entirety, for one reason: every file in it builds its Request from a
         // *relative* url — "", "./", "../resources/…" — and there was no API base URL to resolve one against.
         // Options.WebApi.Fetch.BaseUrl is that URL, the driver hands every server-lane engine the one its own
-        // server really serves the file at, and eleven of the directory's files are now vendored. What is left
+        // server really serves the file at, and twelve of the directory's files are now vendored. What is left
         // is out for the feature each one is actually about.
         ("fetch/api/request/request-cache*", "an HTTP cache, and the `cache` init member RequestConstructor documents accepting and ignoring"),
-        ("fetch/api/request/request-bad-port.any.js", "https://fetch.spec.whatwg.org/#port-blocking, which this implementation does not enforce"),
         ("fetch/api/request/request-headers.any.js", "the forbidden request-header names, which HeadersGuard documents declining to enforce"),
         ("fetch/api/request/request-init-priority.any.js", "the `priority` init member, accepted and ignored like `mode` and `cache`"),
         ("fetch/api/request/request-keepalive*", "the `keepalive` init member, and get-host-info substitution at file scope"),
@@ -784,6 +783,7 @@ public class WptTestRunner
         ["fetch/api/response/response-headers-guard.any.js"] = 1,
 
         ["fetch/api/request/forbidden-method.any.js"] = 6,
+        ["fetch/api/request/request-bad-port.any.js"] = 83,
         ["fetch/api/request/request-clone-readable-stream-body.any.js"] = 1,
         ["fetch/api/request/request-constructor-init-body-override.any.js"] = 2,
         ["fetch/api/request/request-consume-empty.any.js"] = 14,

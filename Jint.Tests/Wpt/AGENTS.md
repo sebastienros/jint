@@ -28,8 +28,8 @@ for each file. `Vendor/README.md` has the commit, how to update, and the files t
 ### Network
 
 - **No file reaches the network.** Only the files that `WptHarness.IsServerBacked` names get `fetch`, and only to the local
-  `WptServer`. The files in `_localSchemeFiles` use `blob:` and `data:` URLs, and every other URL is refused for them. Tests check
-  both lists.
+  `WptServer` (`request-bad-port` is answered in process). The files in `_localSchemeFiles` use `blob:` and `data:` URLs, and every
+  other URL is refused for them. Tests check both lists.
 - **`WptServer` has one origin.** A test about a second origin would see the same one, so leave it out.
 - **What the server cannot resolve is a 500**, never the unchanged text. Otherwise a gap in the server looks like a fault of the
   engine.

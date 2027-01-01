@@ -67,6 +67,7 @@ internal sealed record FetchedSubresource(byte[] Bytes, string? ContentType, str
 /// <param name="MaxRedirects">How many hops the chain may follow.</param>
 /// <param name="Initiator">What the page's network log should call this request.</param>
 /// <param name="UserAgent">The user agent the page reports, which every resource it asks for carries.</param>
+/// <param name="BlockBadPorts">The page engine's <c>Options.WebApi.Fetch.BlockBadPorts</c>.</param>
 /// <param name="Kind">What the resource is for, which is what a protocol client filters requests on.</param>
 /// <param name="Timing">The engine-free recorder for the requesting document's performance timeline.</param>
 /// <param name="EnforceCors">
@@ -81,6 +82,7 @@ internal sealed record SubresourceRequest(
     int MaxRedirects,
     RequestInitiator Initiator,
     string UserAgent,
+    bool BlockBadPorts,
     PageRequestKind Kind = PageRequestKind.Other,
     FetchResourceTiming? Timing = null,
     bool EnforceCors = false);
@@ -135,6 +137,14 @@ internal static class SubresourceFetch
             throw new SubresourceFetchException(url, "'" + url + "' was refused by the browser context's URL filter.");
         }
 
+        // The transport refuses the port as well, but only after the log could have learned of the load.
+        if (PortRefusal(request.Url, request.BlockBadPorts) is { } refusal)
+        {
+            recorder?.RecordNotFetched(url, request.Initiator, request.Kind, refusal);
+            request.Timing?.Complete(0, failed: true);
+            throw new SubresourceFetchException(url, "'" + url + "' could not be loaded: " + refusal);
+        }
+
         var observation = recorder?.Observe(request.Initiator, request.Kind);
 
         var snapshot = new FetchRequestSnapshot
@@ -160,6 +170,7 @@ internal static class SubresourceFetch
             HttpCache = network.HttpCache,
             AllowedSchemes = ["https", "http"],
             UrlFilter = network.UrlFilter,
+            BlockBadPorts = request.BlockBadPorts,
             MaxResponseBytes = request.MaxResponseBytes,
             MaxRedirects = request.MaxRedirects,
             // Both are URL records the transport reads through SerializeOrigin(): one decides the Origin
@@ -233,6 +244,13 @@ internal static class SubresourceFetch
         }
     }
 #pragma warning restore JINT0002
+
+    /// <summary>
+    /// Why the first hop of a load of the page's own is refused for its port, or <see langword="null"/> when it is not:
+    /// https://fetch.spec.whatwg.org/#port-blocking. A redirect's port is the transport's to refuse.
+    /// </summary>
+    internal static string? PortRefusal(UrlRecord url, bool blockBadPorts)
+        => blockBadPorts && BadPorts.Blocks(url) ? BadPorts.Explain(url) : null;
 
     // https://www.rfc-editor.org/rfc/rfc6266#section-4.1. The typed header is null when a file name in it is not well formed.
     internal static bool IsAttachment(HttpResponseMessage response)

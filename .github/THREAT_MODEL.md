@@ -916,6 +916,10 @@ code between the script and the socket.
   never enables it; `UseFetch()` is the only call that does.
 - `Options.WebApi.Fetch.AllowedSchemes` defaults to `https` and `http`, checked before a
   socket is opened.
+- `Options.WebApi.Fetch.BlockBadPorts` is on by default: a request or WebSocket handshake to a port of the Fetch
+  Standard's [port blocking](https://fetch.spec.whatwg.org/#port-blocking) list, the ports of protocols such as ssh
+  and smtp, is refused on every hop, whatever `UrlFilter` answers, and before an observer or a `Jint.Browser` route
+  can answer.
 - `Options.WebApi.Fetch.UrlFilter` is the host's allow-list, and is **re-run on every
   redirect hop**: Jint drives redirects itself with `AllowAutoRedirect` off, so no hop
   escapes the check.
@@ -967,6 +971,8 @@ code between the script and the socket.
 
 - `UrlFilter` sees a URL, not a resolved IP. It cannot by itself stop DNS rebinding or a
   hostname that resolves to a link-local or private address.
+- Port blocking is not an allow-list: PostgreSQL (5432), Redis (6379) or a metadata endpoint on port 80 are not on
+  its list.
 - There is no per-request or per-engine byte, connection, or bandwidth budget beyond the
   per-response cap and the concurrency cap; a script may still issue many bounded requests in
   sequence.

@@ -171,6 +171,8 @@ internal sealed class ThreadPerWorkerProvider : WorkerProvider, IClassicWorkerPr
         var client = _network.ClientFor(sharedUrl is null ? request.Parent : null);
         options.WebApi.Fetch.HttpClient = client;
         options.WebApi.Fetch.UrlFilter = _network.UrlFilter;
+        // A host turns it off in ConfigureEngine, which configures page engines: a worker takes its page's answer.
+        options.WebApi.Fetch.BlockBadPorts = request.Parent.Options.WebApi.Fetch.BlockBadPorts;
         options.WebApi.Fetch.CookieJar = _network.CookieJar;
         options.WebApi.Fetch.HttpCache = _network.HttpCache;
         // A worker is the page making a request, and is held to the page's forbidden header lists.
@@ -207,7 +209,7 @@ internal sealed class ThreadPerWorkerProvider : WorkerProvider, IClassicWorkerPr
             options.WebApi.Fetch.Origin = baseUrl.GetLeftPart(UriPartial.Authority);
 
             options.Host.Factory = static _ => new ImportMetaHost();
-            options.Modules.ModuleLoader = new PageModuleLoader(
+            var pageLoader = new PageModuleLoader(
                 _network,
                 requests,
                 client,
@@ -220,6 +222,15 @@ internal sealed class ThreadPerWorkerProvider : WorkerProvider, IClassicWorkerPr
                 entryUrl,
                 documentUrl,
                 request.Parent.Options.WebApi.Fetch.ReferrerPolicy);
+            if (sharedUrl is null)
+            {
+                // A shared worker's failures go to every page that holds it, which SharedWorkerRun sees to.
+                // _page in this lambda would put the provider into the closure that a shared worker's request log keeps.
+                var report = PageErrorReporter();
+                var name = request.Name;
+                pageLoader.LoadFailed = exception => report(exception, name);
+            }
+            options.Modules.ModuleLoader = pageLoader;
         }
 
         if (sharedUrl is not null && options.Modules.ModuleLoader is PageModuleLoader loader)
@@ -256,18 +267,24 @@ internal sealed class ThreadPerWorkerProvider : WorkerProvider, IClassicWorkerPr
         StartPump(connection, ownerCancellation: PageRuntime.Find(connection.Parent)?.Cancellation?.Token ?? default);
     }
 
+    /// <summary>Records a worker's failure on the page, and does not keep the page alive.</summary>
+    private Action<Exception, string> PageErrorReporter()
+    {
+        var page = new WeakReference<Page>(_page);
+        return (exception, name) =>
+        {
+            if (page.TryGetTarget(out var target)) target.RecordWorkerError(exception, name);
+        };
+    }
+
     /// <summary>Uses the same pump for a context-owned worker, without enrolling it in page-wide termination.</summary>
     internal void StartPump(WorkerConnection connection, Action<Exception, string>? reportError = null,
         CancellationToken ownerCancellation = default)
     {
         // Snapshot only the wait and a weak diagnostics destination: the thread must not
         // keep this provider (and its page, engine and request log) alive.
-        var page = new WeakReference<Page>(_page);
         var idle = _pumpIdle;
-        reportError ??= (exception, name) =>
-        {
-            if (page.TryGetTarget(out var target)) target.RecordWorkerError(exception, name);
-        };
+        reportError ??= PageErrorReporter();
         var thread = new Thread(() => Pump(connection, idle, reportError, ownerCancellation))
         {
             IsBackground = true,

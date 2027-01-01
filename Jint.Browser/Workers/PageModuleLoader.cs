@@ -82,6 +82,12 @@ internal sealed class PageModuleLoader : ModuleLoader, IModuleReferrerSource
 
     internal void SetClient(HttpClient client) => _client = client;
 
+    /// <summary>
+    /// Tells the host why a script did not load: one <c>importScripts</c> names, whatever stopped it, or the worker's
+    /// own when the policy refused it. Script is told no more than that it did not load, so this is where the cause goes.
+    /// </summary>
+    internal Action<Exception>? LoadFailed { get; set; }
+
     /// <summary>https://html.spec.whatwg.org/multipage/workers.html#import-scripts-into-worker-global-scope</summary>
     internal JsValue ImportScripts(Engine engine, JsValue[] arguments)
     {
@@ -106,7 +112,11 @@ internal sealed class PageModuleLoader : ModuleLoader, IModuleReferrerSource
             }
             catch (Exception exception) when (!Throw.MustPropagateHostException(exception))
             {
-                WorkerErrors.ThrowDomException(engine, engine.Realm, DomExceptionNames.Network, exception.Message);
+                // The message of the cause can name where a redirect led and what the host's policy is, so script
+                // gets the URL it asked for and nothing else, as it does from a browser.
+                ReportLoadFailure(engine, "importScripts could not load '" + url.AbsoluteUri + "': " + exception.Message, exception);
+                WorkerErrors.ThrowDomException(engine, engine.Realm, DomExceptionNames.Network,
+                    "The script at '" + url.AbsoluteUri + "' failed to load.", exception);
                 return JsValue.Undefined;
             }
             engine.Execute(source, url.AbsoluteUri);
@@ -179,16 +189,47 @@ internal sealed class PageModuleLoader : ModuleLoader, IModuleReferrerSource
     internal string LoadScript(Engine engine, Uri uri, string credentials, bool classic = false, bool cors = false)
     {
         var isMainScript = !_mainScriptLoaded && _sharedWorkerUrl is not null && uri == _sharedWorkerUrl;
+        try
+        {
+            return Load(engine, uri, credentials, isMainScript, classic, cors);
+        }
+        catch (FetchFailureException exception) when (isMainScript && exception.Kind == FetchFailureKind.PolicyDenied)
+        {
+            // A script that is missing or wrong is the server's answer, and the worker's error event says enough.
+            ReportLoadFailure(engine, "The worker's script '" + uri.AbsoluteUri + "' could not be loaded: " + exception.Message, exception);
+            throw;
+        }
+    }
+
+    private void ReportLoadFailure(Engine engine, string message, Exception cause)
+    {
+        // A worker that is being terminated gives its loads up, and that is no failure to report.
+        if (engine.Constraints.Find<CancellationConstraint>()?.Token.IsCancellationRequested != true)
+        {
+            LoadFailed?.Invoke(new InvalidOperationException(message, cause));
+        }
+    }
+
+    private string Load(Engine engine, Uri uri, string credentials, bool isMainScript, bool classic, bool cors)
+    {
         bool Allowed(Uri target) => _network.UrlFilter(target)
             && (!isMainScript || PageUrl.OriginOf(target.AbsoluteUri) == PageUrl.OriginOf(_sharedWorkerUrl!.AbsoluteUri));
 
         if (!Allowed(uri))
         {
-            throw new InvalidOperationException("The page's URL filter refused '" + uri + "'.");
+            _requests.RecordNotFetched(uri.AbsoluteUri, RequestInitiator.Script, PageRequestKind.Script,
+                "the browser context's URL filter refused it");
+            throw new FetchFailureException(FetchFailureKind.PolicyDenied, "The page's URL filter refused '" + uri + "'.");
         }
 
         var url = Jint.WebApi.Url.Parsing.UrlParser.Parse(uri.AbsoluteUri)
             ?? throw new InvalidOperationException("'" + uri + "' is not a URL a page can load.");
+
+        if (SubresourceFetch.PortRefusal(url, engine.Options.WebApi.Fetch.BlockBadPorts) is { } refusal)
+        {
+            _requests.RecordNotFetched(uri.AbsoluteUri, RequestInitiator.Script, PageRequestKind.Script, refusal);
+            throw new FetchFailureException(FetchFailureKind.PolicyDenied, refusal);
+        }
 
         var request = new FetchRequestSnapshot
         {
@@ -214,6 +255,7 @@ internal sealed class PageModuleLoader : ModuleLoader, IModuleReferrerSource
             HttpCache = _network.HttpCache,
             AllowedSchemes = ["https", "http"],
             UrlFilter = Allowed,
+            BlockBadPorts = engine.Options.WebApi.Fetch.BlockBadPorts,
             MaxResponseBytes = _maxBytes,
             MaxRedirects = 20,
             Origin = origin,

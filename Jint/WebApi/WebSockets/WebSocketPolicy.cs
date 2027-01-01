@@ -1,4 +1,5 @@
 #if NET8_0_OR_GREATER
+using Jint.WebApi.Fetch;
 using Jint.WebApi.Url.Parsing;
 
 namespace Jint.WebApi.WebSockets;
@@ -26,18 +27,34 @@ namespace Jint.WebApi.WebSockets;
 /// sets the request's redirect mode to <c>error</c>, so the one URL the filter admitted is the only one the
 /// socket can reach.
 /// </para>
+/// <para>
+/// <see cref="BadPorts"/> is asked as for <c>fetch</c>, because the standard's handshake is one.
+/// </para>
 /// </remarks>
 internal static class WebSocketPolicy
 {
     /// <summary>
     /// Runs the whole check, and yields the <see cref="Uri"/> the transport should open.
     /// </summary>
-    internal static bool Allows(Options.FetchOptions options, UrlRecord url, out Uri uri)
+    /// <param name="options">The network settings, which are the fetch group's.</param>
+    /// <param name="url">The <c>ws:</c> or <c>wss:</c> URL asked for.</param>
+    /// <param name="uri">The same URL for the transport, when it could be made.</param>
+    /// <param name="cause">
+    /// What the host is told about a refusal when the standard's own rule made it, or <see langword="null"/>.
+    /// </param>
+    internal static bool Allows(Options.FetchOptions options, UrlRecord url, out Uri uri, out string? cause)
     {
         uri = null!;
+        cause = null;
 
         if (!IsSchemeAllowed(options.AllowedSchemes, url.Scheme))
         {
+            return false;
+        }
+
+        if (options.BlockBadPorts && BadPorts.Blocks(url))
+        {
+            cause = BadPorts.Explain(url);
             return false;
         }
 

@@ -66,7 +66,7 @@ internal sealed partial class ParserDriver
         var realm = ReferenceEquals(document, _runtime.Document)
             ? _runtime.Engine._mainRealm : FrameWindows.DocumentRealm(_runtime, document).OwningRealm;
         var request = new SubresourceRequest(target, documentUrl, documentUrl, _maxBytes, _maxRedirects,
-            RequestInitiator.Subresource, _runtime.Emulation.EffectiveUserAgent, kind,
+            RequestInitiator.Subresource, _runtime.Emulation.EffectiveUserAgent, _blockBadPorts, kind,
             Jint.WebApi.Performance.ResourceTiming.Start(_runtime.Engine, realm, target.Serialize(excludeFragment: true),
                 initiator, DomDocumentState.Of(document).Origin.Serialized, JsRequest.CredentialsSameOrigin));
         return RequestMediaTransportAsync(request, operationCancellation);

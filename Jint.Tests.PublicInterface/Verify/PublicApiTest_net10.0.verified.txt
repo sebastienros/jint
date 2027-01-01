@@ -328,6 +328,7 @@ namespace Jint
             public FetchOptions() { }
             public Jint.OptionsList<string> AllowedSchemes { get; }
             public System.Uri? BaseUrl { get; set; }
+            public bool BlockBadPorts { get; set; }
             public Jint.WebApi.Fetch.CookieJar? CookieJar { get; set; }
             public System.Net.Http.HttpClient? HttpClient { get; set; }
             public System.Func<Jint.Engine, System.Net.Http.HttpClient>? HttpClientFactory { get; set; }

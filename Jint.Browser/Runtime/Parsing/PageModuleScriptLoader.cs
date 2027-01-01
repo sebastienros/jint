@@ -326,6 +326,7 @@ internal sealed class PageModuleScriptLoader : AsyncModuleLoader, IAsyncModuleLo
                 MaxRedirects,
                 RequestInitiator.Subresource,
                 _emulation.EffectiveUserAgent,
+                engine.Options.WebApi.Fetch.BlockBadPorts,
                 PageRequestKind.Script,
                 Jint.WebApi.Performance.ResourceTiming.Start(engine, engine.Realm,
                     url.Serialize(excludeFragment: true), "script", referrer?.SerializeOrigin(), JsRequest.CredentialsSameOrigin),
