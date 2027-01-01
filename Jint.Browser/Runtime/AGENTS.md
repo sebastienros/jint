@@ -81,8 +81,9 @@ parser driver in [Parsing](Parsing/AGENTS.md), the box model in [box-model.md](.
 - A 204, a 205 or a download leaves the page as it is (`NavigationFailedException.KeepsDocument`): `NavigateAsync`,
   `ReloadAsync` and `SubmitFormAsync` throw, and a wait for a navigation ends with `false`. After a script or an input call
   (`NavigateByInputAsync`) nobody hears the exception, so a download is a page error there, and a 204 is not.
-- One navigation runs at a time. If one that a script started fails, it becomes a page error, or rejects the promise when
-  the Navigation API started it.
+- One navigation runs at a time, in the order in which they were asked for. `TakePlace` gives one its place before it goes
+  through the pool, where the order is lost. If one that a script started fails, it becomes a page error, or rejects the
+  promise when the Navigation API started it.
 - **The last navigation wins.** `Page.Start` gives up those that have not committed (`_ongoingNavigation`), that of the host and
   of another page too, and stops a document that still loads. Two navigations of the host wait for each other. An input call
   whose navigation was given up does not fail.
