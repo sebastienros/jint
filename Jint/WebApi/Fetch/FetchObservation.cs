@@ -1,4 +1,5 @@
 #if NET8_0_OR_GREATER
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Jint.Runtime;
@@ -33,7 +34,7 @@ internal sealed class FetchObservation
     {
         _observer = observer;
         Initiator = initiator;
-        Id = new FetchRequestId(Interlocked.Increment(ref _lastId));
+        Id = NextId();
 
         var preview = 0;
         try
@@ -55,6 +56,12 @@ internal sealed class FetchObservation
     /// </summary>
     internal static FetchObservation? Create(FetchObserver? observer, FetchInitiator initiator)
         => observer is null ? null : new FetchObservation(observer, initiator);
+
+    /// <summary>
+    /// The identifier of the next request. A log that also lists what was never requested numbers it from here, so that
+    /// the numbers follow the order of arrival.
+    /// </summary>
+    internal static FetchRequestId NextId() => new(Interlocked.Increment(ref _lastId));
 
     internal FetchRequestId Id { get; }
 
@@ -278,15 +285,15 @@ internal sealed class FetchObservation
     /// </summary>
     private static Exception? WithoutEngineValue(Exception? exception)
     {
-        for (var cause = exception; cause is not null; cause = cause.InnerException)
-        {
-            if (cause is JavaScriptException or PromiseRejectedException)
-            {
-                return null;
-            }
-        }
+        return CarriesOne(exception) ? null : exception;
 
-        return exception;
+        static bool CarriesOne(Exception? failure) => failure switch
+        {
+            null => false,
+            JavaScriptException or PromiseRejectedException => true,
+            AggregateException several => several.InnerExceptions.Any(CarriesOne),
+            _ => CarriesOne(failure.InnerException),
+        };
     }
 }
 #endif

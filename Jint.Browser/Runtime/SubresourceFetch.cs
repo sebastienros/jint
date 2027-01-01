@@ -226,8 +226,12 @@ internal static class SubresourceFetch
             return new FetchedSubresource(bytes, ContentTypeOf(response), final, exchange.Url.Fragment, status,
                 response.Content.Headers.LastModified, defaultStyle, isDownload);
         }
-        catch (SubresourceFetchException)
+        catch (SubresourceFetchException failure)
         {
+            // The body was too large, or the answer was an error. The second has ended the request above, and a second
+            // end of one is ignored.
+            request.Timing?.Complete(0, failed: true);
+            observation?.Failed(failure.Message, failure);
             throw;
         }
         catch (OperationCanceledException)

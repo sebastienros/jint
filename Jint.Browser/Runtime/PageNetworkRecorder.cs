@@ -67,7 +67,6 @@ internal sealed class PageNetworkRecorder : FetchObserver, IFetchResponseBodyBud
     private readonly Func<string> _loaderId;
     private readonly Func<string> _documentUrl;
 
-    private long _syntheticId;
     private long _capturedBytes;
     private long _reservedBytes;
     private volatile IPageNetworkListener? _listener;
@@ -205,7 +204,7 @@ internal sealed class PageNetworkRecorder : FetchObserver, IFetchResponseBodyBud
     /// URL a filter refused. <paramref name="refusal"/> is the failure a refused one ends in, when it has one.
     /// </summary>
     internal void RecordNotFetched(string url, RequestInitiator initiator, PageRequestKind kind, string reason, Exception? refusal = null)
-        => NotFetched(-System.Threading.Interlocked.Increment(ref _syntheticId), url, "GET", initiator, kind, reason, refusal);
+        => NotFetched(FetchObservation.NextId().Value, url, "GET", initiator, kind, reason, refusal);
 
     /// <summary>
     /// Records a request of the page's script that was refused before it was sent, as <see cref="RecordNotFetched"/>

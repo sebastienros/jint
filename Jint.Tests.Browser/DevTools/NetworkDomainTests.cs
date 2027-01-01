@@ -521,6 +521,23 @@ public class NetworkDomainTests
         (await fixture.Page.WaitForNetworkIdleAsync(TimeSpan.FromSeconds(30))).Should().BeTrue();
     }
 
+    /// <summary>A body over the limit is never read to its end, and the request has ended all the same.</summary>
+    [Test]
+    public async Task ASubresourceThatIsTooLargeEndsItsRequest()
+    {
+        using var server = new LoopbackServer();
+        server.MapHtml("/page", "<title>large</title><script src='/large.js'></script>");
+        server.Map("/large.js", _ => LoopbackResponse.Script("globalThis.ran = true; //" + new string('x', 5000)));
+
+        await using var fixture = await NetworkFixture.OpenAsync(server, new BrowserOptions { MaxSubresourceBytes = 1000 });
+        await fixture.NavigateAsync("/page");
+
+        await fixture.FailureOfAsync(server.Url("/large.js"));
+        fixture.Page.Requests.Single(request => request.Url == server.Url("/large.js")).Failed.Should().BeTrue();
+        (await fixture.Page.EvaluateAsync<string>("typeof ran")).Should().Be("undefined");
+        (await fixture.Page.WaitForNetworkIdleAsync(TimeSpan.FromSeconds(30))).Should().BeTrue();
+    }
+
     /// <summary>
     /// A port is refused with the same code wherever the request met it: on a redirect, and in a navigation. The reason
     /// names the URL, and what a URL says is not what went wrong.

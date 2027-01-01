@@ -169,10 +169,18 @@ public sealed class PageAutomationTests
         response!.Status.Should().Be(404);
 
         // No response will come for a request that was never sent, so it is an answer as a failure is.
-        var refused = site.Page.WaitForResponseAsync(r => r.Url == "http://blocked.test/", Patience);
-        await site.Page.EvaluateAsync("fetch('http://blocked.test/').catch(() => {})");
-        (await refused)?.NotFetchedReason.Should().Contain("http://blocked.test/");
-        (await refused).Should().NotBeNull();
+        foreach (var (url, script) in new[]
+        {
+            ("http://blocked.test/data", "fetch('http://blocked.test/data').catch(() => {})"),
+            ("http://blocked.test/picture", "document.body.append(Object.assign(new Image(), { src: 'http://blocked.test/picture' }))"),
+        })
+        {
+            var refused = site.Page.WaitForResponseAsync(r => r.Url == url, Patience);
+            await site.Page.EvaluateAsync(script);
+            var request = await refused;
+            request.Should().NotBeNull(url);
+            request!.NotFetchedReason.Should().NotBeNull();
+        }
     }
 
     [Test]

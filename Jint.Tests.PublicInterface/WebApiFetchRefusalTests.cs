@@ -24,7 +24,7 @@ public class WebApiFetchRefusalTests
     private const string SynchronousXhr = "var x = new XMLHttpRequest(); x.open('GET', url, false); x.setRequestHeader('X-Asked', 'yes'); try { x.send(); } catch {}";
     private const string EventSource = "new EventSource(url);";
 
-    public enum Refusal { Scheme, Filter, Port, Limit, NoClient, FailingFactory, ScriptInFactory, ScriptBehindFactory }
+    public enum Refusal { Scheme, Filter, Port, Limit, NoClient, FailingFactory, ScriptInFactory, ScriptBehindFactory, ScriptAmongFailures }
 
     private static IEnumerable<TestCaseData> EveryRefusal()
     {
@@ -66,14 +66,14 @@ public class WebApiFetchRefusalTests
             Refusal.Port => "BlockBadPorts",
             Refusal.Limit => "already has 0",
             Refusal.NoClient => "factory",
-            Refusal.FailingFactory or Refusal.ScriptBehindFactory => "no client today",
+            Refusal.FailingFactory or Refusal.ScriptBehindFactory or Refusal.ScriptAmongFailures => "no client today",
             Refusal.ScriptInFactory => "from script",
             _ => url,
         });
 
         // A callback may run on any thread, so a value of the engine must not come with it.
         (exception is InvalidOperationException).Should().Be(refusal is Refusal.FailingFactory);
-        (exception is null).Should().Be(refusal is Refusal.Limit or Refusal.NoClient or Refusal.ScriptInFactory or Refusal.ScriptBehindFactory);
+        (exception is null).Should().Be(refusal is Refusal.Limit or Refusal.NoClient or Refusal.ScriptInFactory or Refusal.ScriptBehindFactory or Refusal.ScriptAmongFailures);
 
         observer.Asked.Should().Be(0);
         observer.Failed.Should().BeEmpty("an override of OnRefused stands in for OnFailed");
@@ -104,6 +104,10 @@ public class WebApiFetchRefusalTests
             case Refusal.ScriptBehindFactory:
                 fetch.HttpClient = null;
                 fetch.HttpClientFactory = static engine => throw new InvalidOperationException("no client today", Thrown(engine));
+                break;
+            case Refusal.ScriptAmongFailures:
+                fetch.HttpClient = null;
+                fetch.HttpClientFactory = static engine => throw new AggregateException("no client today", new TimeoutException(), Thrown(engine));
                 break;
         }
     }
