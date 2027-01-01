@@ -8,9 +8,9 @@ namespace Jint.Benchmark;
 /// EmptyClosureCall = 0-param/0-var closures where FunctionDeclarationInstantiation should be a no-op;
 /// CapturedVarReadWrite = closures reading/writing captured variables (environment-chain resolution);
 /// ParamLocalCall = guard for the existing fixed-slot fast-FDI path;
-/// DefaultParameterUsed, DefaultParameterNotUsed and RestParameter = the function of ParamLocalCall with a parameter list
-/// that is not simple: a default that the call leaves to the function, a default that the call does not need, and a rest
-/// parameter;
+/// DefaultParameterUsed, DefaultParameterNotUsed and RestParameter = a function like that of ParamLocalCall, with the sum
+/// kept small, whose parameter list is not simple: a default that the call leaves to the function, a default that the call
+/// does not need, and a rest parameter;
 /// LoopVariableClosures = a closure that every round of a <c>for (let ...)</c> loop creates over its loop variable, so that
 /// every round needs a scope of its own;
 /// ManyLocalCall = a function with many locals (2 params + 18 vars = 20 bindings, the DrawLine shape from
