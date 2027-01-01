@@ -1,10 +1,30 @@
-﻿using Jint.Native.Iterator;
+﻿using System.Runtime.InteropServices;
+using Jint.Native.Iterator;
 using Jint.Native.Object;
 using Jint.Runtime;
 using Jint.Runtime.Environments;
 using Jint.Runtime.Interpreter;
 
 namespace Jint.Native.Generator;
+
+/// <summary>
+/// What one resumption of a generator answered: <paramref name="Value"/> and <paramref name="Done"/>, of which
+/// <c>next</c> makes a result object and a consumer that steps the generator itself does not.
+/// </summary>
+/// <param name="Value">The value yielded or returned.</param>
+/// <param name="Done">Whether the generator has completed.</param>
+/// <param name="DelegateResult">
+/// The result object of the iterator that a <c>yield*</c> delegates to. It takes the place of the other two, and nothing
+/// has read its <c>done</c> or its <c>value</c> for the consumer yet.
+/// </param>
+[StructLayout(LayoutKind.Auto)]
+internal readonly record struct GeneratorStep(JsValue Value, bool Done, ObjectInstance? DelegateResult = null)
+{
+    /// <summary>
+    /// The object that <c>next</c>, <c>return</c> and <c>throw</c> answer.
+    /// </summary>
+    internal ObjectInstance ToResult(Engine engine) => DelegateResult ?? new IteratorResult(engine, Value, JsBoolean.Create(Done));
+}
 
 /// <summary>
 /// https://tc39.es/ecma262/#sec-properties-of-generator-instances
@@ -156,26 +176,31 @@ internal sealed class GeneratorInstance : ObjectInstance, ISuspendable
     }
 
     /// <summary>
+    /// Whether <paramref name="next"/> is the built-in <c>next</c> of the realm this generator was made in, so that a
+    /// call to it does nothing but <see cref="GeneratorResume"/>.
+    /// </summary>
+    internal bool IsOriginalNext(ICallable? next)
+        => next is not null
+           && ReferenceEquals(next, _generatorContext.Realm.Intrinsics.GeneratorFunction.PrototypeObject.PrototypeObject._originalNextFunction);
+
+    /// <summary>
     /// https://tc39.es/ecma262/#sec-generatorresume
     /// </summary>
     /// <remarks>
     /// The body may resume another generator, and script can chain them to any depth without a call of a script function,
     /// so each resumption asks for stack. It does so before anything of the generator changes.
     /// </remarks>
-    public ObjectInstance GeneratorResume(JsValue? value, JsValue? generatorBrand)
+    public GeneratorStep GeneratorResume(JsValue value, JsValue? generatorBrand)
     {
         _engine._stackGuard.EnsureNativeStackHeadroom();
 
         var state = GeneratorValidate(generatorBrand);
         if (state == GeneratorState.Completed)
         {
-            return new IteratorResult(_engine, Undefined, JsBoolean.True);
+            return new GeneratorStep(Undefined, Done: true);
         }
 
         var genContext = _generatorContext;
-        var methodContext = _engine.ExecutionContext;
-
-        // 6. Suspend methodContext.
 
         _nextValue = value;
 
@@ -198,7 +223,7 @@ internal sealed class GeneratorInstance : ObjectInstance, ISuspendable
     /// https://tc39.es/ecma262/#sec-generatorresumeabrupt
     /// </summary>
     /// <remarks>Asks for stack as <see cref="GeneratorResume"/> does.</remarks>
-    public JsValue GeneratorResumeAbrupt(in Completion abruptCompletion, JsValue? generatorBrand)
+    public GeneratorStep GeneratorResumeAbrupt(in Completion abruptCompletion, JsValue? generatorBrand)
     {
         _engine._stackGuard.EnsureNativeStackHeadroom();
 
@@ -213,7 +238,7 @@ internal sealed class GeneratorInstance : ObjectInstance, ISuspendable
         {
             if (abruptCompletion.Type == CompletionType.Return)
             {
-                return new IteratorResult(_engine, abruptCompletion.Value, JsBoolean.True);
+                return new GeneratorStep(abruptCompletion.Value, Done: true);
             }
 
             Throw.JavaScriptException(_engine, abruptCompletion.Value, in AstExtensions.DefaultLocation);
@@ -242,7 +267,7 @@ internal sealed class GeneratorInstance : ObjectInstance, ISuspendable
         return ResumeExecution(in genContext, _engine._evaluationContext);
     }
 
-    private ObjectInstance ResumeExecution(in ExecutionContext genContext, EvaluationContext context)
+    private GeneratorStep ResumeExecution(in ExecutionContext genContext, EvaluationContext context)
     {
         _generatorState = GeneratorState.Executing;
         _engine.EnterExecutionContext(in genContext);
@@ -268,43 +293,30 @@ internal sealed class GeneratorInstance : ObjectInstance, ISuspendable
             result = genContext.LexicalEnvironment.DisposeResources(result, genContext.Realm);
         }
 
-        ObjectInstance? resultValue = null;
-        if (result.Type == CompletionType.Normal)
-        {
-            _generatorState = GeneratorState.Completed;
-            // Per spec 25.4.3.4 step 13.a: normal completion becomes return undefined
-            resultValue = IteratorResult.CreateValueIteratorPosition(_engine, JsValue.Undefined, done: JsBoolean.True);
-        }
-        else if (result.Type == CompletionType.Return)
-        {
-            if (_generatorState == GeneratorState.SuspendedYield)
-            {
-                // For yield* delegation, return the inner iterator's result directly
-                // to preserve its exact 'done' property state (including undefined)
-                if (_delegationInnerResult is not null)
-                {
-                    resultValue = _delegationInnerResult;
-                    _delegationInnerResult = null;
-                }
-                else
-                {
-                    resultValue = IteratorResult.CreateValueIteratorPosition(_engine, result.Value, done: JsBoolean.False);
-                }
-            }
-            else
-            {
-                _generatorState = GeneratorState.Completed;
-                resultValue = IteratorResult.CreateValueIteratorPosition(_engine, result.Value, done: JsBoolean.True);
-            }
-        }
-
         if (result.Type == CompletionType.Throw)
         {
             _generatorState = GeneratorState.Completed;
             Throw.JavaScriptException(_engine, result.Value, in result);
         }
 
-        return resultValue!;
+        if (result.Type == CompletionType.Return)
+        {
+            if (_generatorState == GeneratorState.SuspendedYield)
+            {
+                // For yield* delegation, return the inner iterator's result directly
+                // to preserve its exact 'done' property state (including undefined)
+                var delegateResult = _delegationInnerResult;
+                _delegationInnerResult = null;
+                return new GeneratorStep(result.Value ?? Undefined, Done: false, delegateResult);
+            }
+
+            _generatorState = GeneratorState.Completed;
+            return new GeneratorStep(result.Value ?? Undefined, Done: true);
+        }
+
+        // Per spec 25.4.3.4 step 13.a: normal completion becomes return undefined
+        _generatorState = GeneratorState.Completed;
+        return new GeneratorStep(Undefined, Done: true);
     }
 
     private GeneratorState GeneratorValidate(JsValue? generatorBrand)

@@ -593,11 +593,51 @@ internal abstract partial class IteratorInstance : ObjectInstance
         public override bool TryIteratorStep(out ObjectInstance result)
         {
             result = IteratorNextInternal(null);
+            return !IsDone(result);
+        }
 
+        /// <summary>https://tc39.es/ecma262/#sec-iteratorcomplete</summary>
+        private static bool IsDone(ObjectInstance result)
+        {
             var done = result.Get(CommonProperties.Done);
-            if (!done.IsUndefined() && TypeConverter.ToBoolean(done))
+            return !done.IsUndefined() && TypeConverter.ToBoolean(done);
+        }
+
+        /// <summary>
+        /// IteratorStep (https://tc39.es/ecma262/#sec-iteratorstep) for a consumer that does not hand the result object on.
+        /// A generator whose <c>next</c> was the built-in one when this record read it is resumed here, as that
+        /// <c>next</c> would do, and makes no result object. <paramref name="result"/> is the object that still has to be
+        /// asked for its <c>value</c>, or <see langword="null"/> when <paramref name="value"/> is already known.
+        /// </summary>
+        private bool TryStep(out JsValue value, out ObjectInstance? result)
+        {
+            if (_target is GeneratorInstance generator && generator.IsOriginalNext(_nextMethod))
             {
+                var step = generator.GeneratorResume(Undefined, generatorBrand: null);
+
+                // As after a call of next: what the consumer ran since the last step may have been native.
+                _engine.CheckAmortizedConstraintsAfterNativeStep();
+
+                value = step.Value;
+                result = step.DelegateResult;
+                return result is null ? !step.Done : !IsDone(result);
+            }
+
+            value = Undefined;
+            return TryIteratorStep(out result);
+        }
+
+        internal override bool TryStepValue([NotNullWhen(true)] out JsValue? value)
+        {
+            if (!TryStep(out value, out var result))
+            {
+                value = null;
                 return false;
+            }
+
+            if (result is not null)
+            {
+                value = result.Get(CommonProperties.Value);
             }
 
             return true;
@@ -608,7 +648,7 @@ internal abstract partial class IteratorInstance : ObjectInstance
         /// <c>value</c> read that follows them in IteratorStepValue. The result is the script's own object here, so
         /// the read is observable.
         /// </summary>
-        internal override bool TryStepWithoutValue() => TryIteratorStep(out _);
+        internal override bool TryStepWithoutValue() => TryStep(out _, out _);
 
         /// <summary>
         /// https://tc39.es/ecma262/#sec-iteratornext
