@@ -213,9 +213,9 @@ internal sealed class FetchBodyStream : IDisposable
     }
 
     /// <summary>
-    /// Ends the body because the evaluation cycle it belongs to has ended — see
-    /// <c>WebApiEngineState.ResetTransientState</c>. Runs on the engine thread, from
-    /// <c>RestoreGlobalSnapshot</c>.
+    /// Ends the body because the evaluation cycle it belongs to has ended, see
+    /// <c>WebApiEngineState.ResetTransientState</c>, or because the engine is being disposed, see
+    /// <c>WebApiEngineState.Dispose</c>. Engine thread.
     /// </summary>
     /// <remarks>
     /// The controller is <b>errored</b> rather than left pending: a host holding on to the response across a
@@ -223,7 +223,7 @@ internal sealed class FetchBodyStream : IDisposable
     /// reactions that erroring schedules carry the ending cycle's generation and are discarded when the
     /// restore bumps it, which is what keeps the previous cycle's continuations out of the restored engine.
     /// </remarks>
-    internal void Abandon()
+    internal void Abandon(bool disposing)
     {
         if (_finished)
         {
@@ -233,9 +233,10 @@ internal sealed class FetchBodyStream : IDisposable
         _finished = true;
         CancelTransport();
 
+        var why = disposing ? "the engine was disposed" : "the engine's globals were restored";
         ReadableByteStreamControllerOperations.Error(
             _stream.ByteController,
-            _realm.Intrinsics.TypeError.Construct("Failed to fetch: the engine's globals were restored while the response body was still streaming"));
+            _realm.Intrinsics.TypeError.Construct($"Failed to fetch: {why} while the response body was still streaming"));
 
         ResolvePull();
     }

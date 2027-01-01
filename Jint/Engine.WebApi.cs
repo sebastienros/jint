@@ -1265,7 +1265,7 @@ internal sealed class WebApiEngineState
             body.OnEngineReset(retiring);
         }
 
-        AbandonFetchBodies();
+        AbandonFetchBodies(disposing: false);
         AbandonEventSources();
         AbandonXhrOperations();
         AbandonWebSockets();
@@ -1549,7 +1549,7 @@ internal sealed class WebApiEngineState
         return taken;
     }
 
-    private void AbandonFetchBodies()
+    private void AbandonFetchBodies(bool disposing)
     {
         if (_fetchBodies is not { Count: > 0 } bodies)
         {
@@ -1561,7 +1561,7 @@ internal sealed class WebApiEngineState
 
         foreach (var body in pendingBodies)
         {
-            body.Abandon();
+            body.Abandon(disposing);
         }
     }
 
@@ -1585,6 +1585,14 @@ internal sealed class WebApiEngineState
     {
         var endedWorkers = EndWorkerConnections(WorkerEndReason.ParentDisposed, WorkerEndReason.WorkerDisposed);
 
+        // A host that waits for a chunk of a streamed answer hears that none will come, and a body that is still being
+        // downloaded gives its connection back: nothing is going to read the rest of it.
+        foreach (var body in TakeResponseBodies())
+        {
+            body.OnEngineDisposed();
+        }
+
+        AbandonFetchBodies(disposing: true);
         ReleaseHostAbortBridges();
         CloseBroadcastChannels();
         CloseMessagePorts();
