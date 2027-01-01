@@ -75,6 +75,10 @@ internal sealed partial class RequestPrototype : Prototype
     [JsAccessor("cache", Flags = PropertyFlag.Configurable | PropertyFlag.Enumerable)]
     private JsString CacheGet(JsValue thisObject) => JsString.Create(Brand(thisObject).Cache);
 
+    /// <summary>https://fetch.spec.whatwg.org/#dom-request-integrity</summary>
+    [JsAccessor("integrity", Flags = PropertyFlag.Configurable | PropertyFlag.Enumerable)]
+    private JsString IntegrityGet(JsValue thisObject) => JsString.Create(Brand(thisObject).Integrity);
+
     /// <summary>https://fetch.spec.whatwg.org/#dom-request-mode</summary>
     [JsAccessor("mode", Flags = PropertyFlag.Configurable | PropertyFlag.Enumerable)]
     private JsString ModeGet(JsValue thisObject) => JsString.Create(Brand(thisObject).Mode);
@@ -218,6 +222,7 @@ internal sealed partial class RequestPrototype : Prototype
             Redirect = request.Redirect,
             Cache = request.Cache,
             Mode = request.Mode,
+            Integrity = request.Integrity,
             Credentials = request.Credentials,
             ReferrerSource = request.ReferrerSource,
             ReferrerUrl = request.ReferrerUrl,

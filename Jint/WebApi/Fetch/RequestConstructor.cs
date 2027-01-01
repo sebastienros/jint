@@ -52,7 +52,7 @@ internal sealed class RequestConstructor : Constructor
     /// with neither has no document, and a relative URL then does not parse and is a <c>TypeError</c>.
     /// </para>
     /// <para>
-    /// The <c>RequestInit</c> members this implementation does not act on — <c>integrity</c>,
+    /// The <c>RequestInit</c> members this implementation does not act on —
     /// <c>keepalive</c>, <c>priority</c>, <c>window</c> — are neither read nor validated, so a
     /// getter among them is not invoked and a misspelled enumeration value is not refused. Accepting and
     /// ignoring them is the Node and workerd convention: a script written for a browser keeps working, and
@@ -81,6 +81,7 @@ internal sealed class RequestConstructor : Constructor
         var credentials = JsRequest.CredentialsSameOrigin;
         var cache = "default";
         var mode = "cors";
+        var integrity = "";
         var referrerSource = FetchReferrerSource.Client;
         UrlRecord? referrerUrl = null;
         ReferrerPolicy? referrerPolicy = null;
@@ -95,6 +96,7 @@ internal sealed class RequestConstructor : Constructor
             redirect = inputRequest.Redirect;
             cache = inputRequest.Cache;
             mode = inputRequest.Mode;
+            integrity = inputRequest.Integrity;
             credentials = inputRequest.Credentials;
             referrerSource = inputRequest.ReferrerSource;
             referrerUrl = inputRequest.ReferrerUrl;
@@ -130,14 +132,15 @@ internal sealed class RequestConstructor : Constructor
         }
 
         // WebIDL converts a dictionary's members in lexicographical order of their identifiers, so a bag whose
-        // members are getters observes body, cache, credentials, duplex, headers, method, mode, redirect, referrer,
-        // referrerPolicy, signal in that order.
+        // members are getters observes body, cache, credentials, duplex, headers, integrity, method, mode, redirect,
+        // referrer, referrerPolicy, signal in that order.
         var initObject = ToInit(init);
         var bodyInit = Member(initObject, "body");
         var cacheInit = Member(initObject, "cache");
         var credentialsInit = Member(initObject, "credentials");
         var duplexInit = Member(initObject, "duplex");
         var headersInit = Member(initObject, "headers");
+        var integrityInit = Member(initObject, "integrity");
         var methodInit = Member(initObject, "method");
         var modeInit = Member(initObject, "mode");
         var redirectInit = Member(initObject, "redirect");
@@ -159,6 +162,12 @@ internal sealed class RequestConstructor : Constructor
         }
         if (cache is "only-if-cached" && mode is not "same-origin")
             Throw.TypeError(_realm, "only-if-cached requires same-origin mode.");
+
+        // "If init["integrity"] exists, then set request's integrity metadata to it." It is a DOMString.
+        if (integrityInit is not null)
+        {
+            integrity = TypeConverter.ToString(integrityInit);
+        }
 
         if (methodInit is not null)
         {
@@ -296,6 +305,7 @@ internal sealed class RequestConstructor : Constructor
         request.Redirect = redirect;
         request.Cache = cache;
         request.Mode = mode;
+        request.Integrity = integrity;
         request.Credentials = credentials;
         request.ReferrerSource = referrerSource;
         request.ReferrerUrl = referrerUrl;

@@ -976,11 +976,14 @@ code between the script and the socket.
 - There is no per-request or per-engine byte, connection, or bandwidth budget beyond the
   per-response cap and the concurrency cap; a script may still issue many bounded requests in
   sequence.
-- `cache`, `mode`, `integrity` and `keepalive` are accepted and ignored, so a script cannot
-  rely on them for protection and neither can a host reading the request. `credentials`,
-  `referrer` and `referrerPolicy` are honoured, but only against what the host configured:
-  with no jar there are no cookies whatever the mode says, and with no `Referrer` there is no
-  `Referer` header whatever the policy says.
+- `mode: "same-origin"` is enforced everywhere, `"cors"` and `"no-cors"` only for a `Jint.Browser`
+  page. `cache` adds its request headers everywhere, but only `Jint.Browser` has a cache that honours
+  it (without one `only-if-cached` fails). `keepalive` is not read.
+- `integrity` is checked before a byte reaches the script, but it is the script's own claim about a
+  response: it constrains nothing for the host.
+- `credentials`, `referrer` and `referrerPolicy` are honoured, but only against what the host
+  configured: with no jar there are no cookies whatever the mode says, and with no `Referrer` there is
+  no `Referer` header whatever the policy says.
 - There is no public suffix list, so a jar cannot tell a registrable domain from a host, and
   `SameSite` is therefore not enforced at all. A deployment that needs it supplies a
   `CookieJar` of its own that knows its browsing context.

@@ -303,13 +303,14 @@ A file whose subject is a *second* origin therefore reads as same-origin here, w
 rather than merely different: it belongs in the exclusion table or in the table above when a lane brings it
 in, and never in a green run. Substitution is still faithful for the many files that only want *an* origin,
 and `common/get-host-info.sub.js` — which 68 files of the browser lane's suites include — is the reason this
-exists at all.
+exists at all. A `.sub.any.js` file of the server lane is substituted the same way before the driver runs it.
 
-**`?pipe=` is parsed and exactly one pipe is implemented.** wptserve has fourteen; only `sub` is needed to
-load an `.html` test, and an unknown one is a **500 naming itself** rather than a file served as though the
-query were not there. That is the difference between a server that says it cannot do something and a test that
-fails an assertion about the engine: `xhr/abort-after-timeout.any.js` is a not-vendored row precisely because
-it asks for `?pipe=trickle(d1)`, and with this it would say so on the wire.
+**`?pipe=` is parsed and two pipes are implemented.** wptserve has fourteen; `sub` is needed to load an
+`.html` test and `header(name,value)` by `fetch/api/basic/integrity.sub.any.js`, and an unknown one is a
+**500 naming itself** rather than a file served as though the query were not there. That is the difference
+between a server that says it cannot do something and a test that fails an assertion about the engine:
+`xhr/abort-after-timeout.any.js` is a not-vendored row precisely because it asks for `?pipe=trickle(d1)`, and
+with this it would say so on the wire.
 
 Three smaller things the browser lane needs and the `.any.js` lane never did. The query and the fragment take
 no part in finding a file — `filesystem_path` reads `url_parts.path` alone — and a percent-escape in the path
@@ -468,7 +469,7 @@ without revisiting the reason fails rather than quietly adding a red suite.
 | `fetch/api/request/request-keepalive*` | The `keepalive` init member, and `get-host-info` substitution at file scope. |
 | `fetch/api/request/destination/*`, `multi-globals/*`, `resources/*`, `*.html`, `*.sub.html` | The fetch destination, several realms with documents in them, and the handlers only those files use. |
 | `fetch/api/crashtests/*` | A crashtest — a regression reproduction rather than an assertion. |
-| `fetch/api/cors/*` | All 21 files are about the CORS request mode: `mode: "cors"`, a preflight, the `Access-Control-*` response headers, an opaque filtered response, and a second origin to be cross-origin *to*. `RequestConstructor` documents that this implementation neither reads nor validates `mode`, `credentials`, `integrity`, `referrer` or `referrerPolicy` — "nothing here pretends to honour a same-origin policy that does not exist" — so there is no origin model for these files to assert against, and [the server](#the-server-lane) would only let them fail more slowly. |
+| `fetch/api/cors/*` | All 21 files are about the CORS request mode: `mode: "cors"`, a preflight, the `Access-Control-*` response headers, an opaque filtered response, and a second origin to be cross-origin *to*. The engine of the server lane enforces CORS only for a browser host and has no origin of its own, and [the server](#the-server-lane) has one, so there is nothing for these files to assert against and a server would only let them fail more slowly. |
 | `fetch/api/credentials/*` | HTTP authentication, and `credentials.py`/`cookies.py` handlers this server does not reproduce. The `credentials` init member and a cookie jar are no longer the reason: `Options.WebApi.Fetch.CookieJar` exists, the driver gives every server-lane engine its own, and `Request.credentials` is read and validated. |
 | `fetch/api/policies/*` | Not one `.any.js` file: the directory is `.html` documents, their `.headers` sidecars and the `.js` they load. It is Content-Security-Policy and Referrer-Policy applied to a *document*. This row is the clearest example of how much the old "needs a wpt server" glob overstated itself — it was parking nothing runnable at all. |
 | `fetch/api/abort/general.any.js` | Opens by including `/common/get-host-info.sub.js` — wptserve's server-side substitution — at file scope, so it cannot register a test here at all. |
@@ -487,7 +488,7 @@ without revisiting the reason fails rather than quietly adding a red suite.
 | `fetch/api/body/textstream.any.js` | `Response.prototype.textStream`, a Fetch pull the standard has not merged. The directory's other two files are vendored: they build their own `Request` and `Response` and never ask for a URL, which is what made the old glob wrong about them. |
 | `fetch/api/redirect/redirect-back-to-original-origin.any.js`, `redirect-mode.any.js`, `redirect-origin.any.js` | A second origin, and for `redirect-mode` the opaque filtered response as well. |
 | `fetch/api/redirect/redirect-schemes.any.js` | Redirects to `blob:` and other schemes, and `get-host-info` substitution. |
-| `fetch/api/*/*.sub.any.js` | `.sub.` is wptserve rewriting `{{host}}` and `{{ports[…]}}` into a **second** origin before serving the file. `WptServer` substitutes now — see [serving a file](#serving-a-file-content-types-headers-sidecars-and-sub-substitution) — but it has one origin to substitute, so every one of these would read as same-origin and assert nothing. |
+| `fetch/api/basic/mode-no-cors.sub.any.js`, `response-url.sub.any.js`, `scheme-blob.sub.any.js`, `scheme-others.sub.any.js` | `.sub.` is wptserve rewriting `{{host}}` and `{{ports[…]}}` into a **second** origin before serving the file. `WptServer` substitutes now — see [serving a file](#serving-a-file-content-types-headers-sidecars-and-sub-substitution) — but it has one origin to substitute, so every one of these would read as same-origin and assert nothing. |
 | `fetch/api/*/*.h2.any.js` | Needs an HTTP/2 server. `WptServer` speaks HTTP/1.1 on a raw socket, which is what lets it trickle a body. |
 | `fetch/api/*/*keepalive*` | The `keepalive` init member, and a window creating iframes. |
 | `fetch/api/headers/headers-no-cors.any.js` | The `"no-cors"` request mode. The rest of that directory is vendored. |
@@ -1441,6 +1442,11 @@ group below, which is the reason its `fetch` sibling was already there.
 * **1 `NeedsBrowserRequestHeaders`.** `Accept-Language` is a browser reporting a user's language preferences,
   and there is no user here to have any.
 
+`basic/integrity.sub.any.js` came later, with `integrity`, and is not in the arithmetic above. Of its 18 rows one
+does not pass, a `NeedsWptServer` one: it fetches over `https`. Four assert less here than upstream, because
+there is one origin: the three CORS rows are same-origin requests, and the row that expects an opaque response to
+be refused is refused by the `UrlFilter` for its `https` URL.
+
 ## What the XMLHttpRequest corpus says about this engine
 
 Forty-four files, 289 assertions, eight of which do not pass — and the eight are decisions rather than
@@ -1578,12 +1584,12 @@ their exclusions without revisiting this table.
 | HTML — workers | `workers/` ×4 | 12 | 24 | 8 |
 | HTML — timers, microtasks, structured clone | `html/webappapis/` ×3 | 11 | 154 | 3 |
 | DOM | `dom/` ×2 | 13 | 76 | 0 |
-| Fetch | `fetch/api/` ×7 | 65 | 999 | 108 |
+| Fetch | `fetch/api/` ×7 | 66 | 1,017 | 108 |
 | XMLHttpRequest | `xhr/` | 44 | 289 | 8 |
 | Web Locks | `web-locks/` | 12 | 70 | 2 |
 | Console | `console/` | 6 | 23 | 0 |
 | Web IDL | `webidl/` | 1 | 2 | 1 |
-| **total** | **47** | **406** | **41,785** | **2,927** |
+| **total** | **47** | **407** | **41,803** | **2,927** |
 
 ### .NET 11 inventory
 
@@ -1606,12 +1612,12 @@ excluded.
 | HTML — workers | `workers/` ×4 | 12 | 24 | 8 |
 | HTML — timers, microtasks, structured clone | `html/webappapis/` ×3 | 11 | 154 | 3 |
 | DOM | `dom/` ×2 | 13 | 76 | 0 |
-| Fetch | `fetch/api/` ×7 | 65 | 999 | 108 |
+| Fetch | `fetch/api/` ×7 | 66 | 1,017 | 108 |
 | XMLHttpRequest | `xhr/` | 44 | 289 | 8 |
 | Web Locks | `web-locks/` | 12 | 70 | 2 |
 | Console | `console/` | 6 | 23 | 0 |
 | Web IDL | `webidl/` | 1 | 2 | 1 |
-| **total** | **47** | **406** | **41,785** | **2,921** |
+| **total** | **47** | **407** | **41,803** | **2,921** |
 
 ### Inventory history and platform differences
 
@@ -1759,7 +1765,7 @@ find . -type f \( $TYPES \) | sort | while read -r f; do
 done
 ```
 
-Silence is a clean corpus, and at this pin there are 1,138 files in 105 directories to be silent
+Silence is a clean corpus, and at this pin there are 1,139 files in 105 directories to be silent
 about — 561 of them the documents the browser lane navigates to, the rest the scripts, payloads and
 sidecars every lane reads.
 

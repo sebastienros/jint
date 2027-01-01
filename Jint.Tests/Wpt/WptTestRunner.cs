@@ -299,10 +299,9 @@ public class WptTestRunner
         // ---- whole directories, none of which a server would have helped
         // Every one of the 21 files in cors/ is about the CORS request mode: `mode: "cors"`, a preflight, the
         // Access-Control-* response headers, an opaque filtered response, and a second origin to be
-        // cross-origin *to*. RequestConstructor documents that this implementation neither reads nor validates
-        // `mode`, `credentials`, `integrity`, `referrer` or `referrerPolicy` — "nothing here pretends to
-        // honour a same-origin policy that does not exist" — so there is no origin model for these files to
-        // assert against and a server would only let them fail more slowly.
+        // cross-origin *to*. The engine of this lane enforces CORS only for a browser host and has no origin of
+        // its own, and the server has one, so there is nothing for these files to assert against and a server
+        // would only let them fail more slowly.
         ("fetch/api/cors/*", "the CORS request mode and a second origin, which this implementation has no model for"),
 
         // A cookie jar (SocketsHttpHandler's UseCookies is deliberately off — a jar shared by every engine in
@@ -362,7 +361,10 @@ public class WptTestRunner
         // file, and one origin is all this server has however faithfully it substitutes. `.h2.` needs an
         // HTTP/2 server, which this one is not — it speaks HTTP/1.1 on a raw socket, which is what lets it
         // trickle a body.
-        ("fetch/api/*/*.sub.any.js", "wptserve substitutes a second origin into the file before serving it"),
+        ("fetch/api/basic/mode-no-cors.sub.any.js", "wptserve substitutes a second origin into the file before serving it"),
+        ("fetch/api/basic/response-url.sub.any.js", "wptserve substitutes a second origin into the file before serving it"),
+        ("fetch/api/basic/scheme-blob.sub.any.js", "wptserve substitutes a second origin into the file before serving it"),
+        ("fetch/api/basic/scheme-others.sub.any.js", "wptserve substitutes a second origin into the file before serving it"),
         ("fetch/api/*/*.h2.any.js", "needs an HTTP/2 server"),
         ("fetch/api/*/*keepalive*", "the keepalive init member, and a window creating iframes"),
 
@@ -747,6 +749,7 @@ public class WptTestRunner
 
         ["fetch/api/basic/accept-header.any.js"] = 4,
         ["fetch/api/basic/historical.any.js"] = 3,
+        ["fetch/api/basic/integrity.sub.any.js"] = 18,
         ["fetch/api/basic/request-head.any.js"] = 1,
         ["fetch/api/basic/request-headers-nonascii.any.js"] = 1,
         ["fetch/api/basic/request-referrer.any.js"] = 2,
@@ -1268,7 +1271,6 @@ public class WptTestRunner
 
         // The remaining members of the browser request model this engine deliberately has not — see the category.
         new("fetch/api/request/request-structure.any.js", "Check destination attribute", WptDivergence.NeedsBrowserRequestModel),
-        new("fetch/api/request/request-structure.any.js", "Check integrity attribute", WptDivergence.NeedsBrowserRequestModel),
         new("fetch/api/request/request-structure.any.js", "Check isReloadNavigation attribute", WptDivergence.NeedsBrowserRequestModel),
         new("fetch/api/request/request-structure.any.js", "Check isHistoryNavigation attribute", WptDivergence.NeedsBrowserRequestModel),
         new("fetch/api/request/request-error.any.js", "RequestInit's window is not null", WptDivergence.NeedsBrowserRequestModel),
@@ -1325,6 +1327,11 @@ public class WptTestRunner
         new("fetch/api/headers/header-values.any.js", "XMLHttpRequest with all valid values", WptDivergence.NeedsPermissiveHeaderTransport),
         new("fetch/api/basic/request-headers-nonascii.any.js",
             "Non-ascii bytes in request headers", WptDivergence.NeedsPermissiveHeaderTransport),
+
+        // The one server has no TLS, and the row is an https fetch that has to succeed. Its neighbour, the one that
+        // expects a refusal, passes here only because that fetch is refused too: WebApiFetchIntegrityTests and
+        // CorsTests.IntegrityFailsForAnOpaqueResponse are what pin the opaque case.
+        new("fetch/api/basic/integrity.sub.any.js", "Empty string integrity for opaque response", WptDivergence.NeedsWptServer),
 
         // ---- webidl/ ----
 

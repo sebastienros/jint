@@ -708,7 +708,7 @@ internal sealed class XhrOperation : IDisposable
 
         if (hasBody && declaredLength is { } declared && declared > policy.MaxResponseBytes)
         {
-            throw TooLarge(policy);
+            throw FetchTransport.TooLarge(policy);
         }
 
         var head = new XhrResponseData
@@ -764,39 +764,23 @@ internal sealed class XhrOperation : IDisposable
             throw new FetchFailureException(FetchFailureKind.Network, $"Reading the response body of '{head.Url}' failed: {ex.Message}", ex);
         }
 
-        var buffer = new byte[ChunkSize];
         var collected = reportProgress ? null : new System.IO.MemoryStream();
-        long total = 0;
 
-        while (true)
+        // The debt every SendForStreamAsync caller owes its observer, the body half of it: this read is what pulls
+        // the bytes off the wire, so it is the only place OnData can be raised from.
+        var total = await FetchTransport.ReadToEndAsync(body, ChunkSize, policy, observation, chunk =>
         {
-            var read = await body.ReadAsync(buffer.AsMemory(), _cancellation.Token).ConfigureAwait(false);
-            if (read == 0)
-            {
-                break;
-            }
-
-            total += read;
-            if (total > policy.MaxResponseBytes)
-            {
-                throw TooLarge(policy);
-            }
-
-            // The debt every SendForStreamAsync caller owes its observer, the body half of it: this loop is
-            // what pulls the bytes off the wire, so it is the only place OnData can be raised from.
-            observation?.Data(buffer.AsSpan(0, read));
-
             // A copy per chunk, because the buffer is about to be reused and the engine thread has not read
             // it yet — for the synchronous path the copy goes straight into the collector instead.
             if (collected is not null)
             {
-                collected.Write(buffer, 0, read);
-                continue;
+                collected.Write(chunk.Span);
+                return;
             }
 
-            var chunk = buffer.AsSpan(0, read).ToArray();
-            Post(() => _xhr.ReceiveBodyChunk(chunk));
-        }
+            var copy = chunk.ToArray();
+            Post(() => _xhr.ReceiveBodyChunk(copy));
+        }, _cancellation.Token).ConfigureAwait(false);
 
         observation?.Completed(total);
         _resourceTiming?.Complete(total);
@@ -825,9 +809,6 @@ internal sealed class XhrOperation : IDisposable
 
         observation.FinalResponse(exchange, reported);
     }
-
-    private static FetchFailureException TooLarge(FetchPolicy policy)
-        => new(FetchFailureKind.ResponseTooLarge, $"The response body exceeded the {policy.MaxResponseBytes} byte limit set by Options.WebApi.Fetch.MaxResponseBytes.");
 
     /// <summary>
     /// Every value of every header becomes its own entry, so a response carrying several <c>Set-Cookie</c>

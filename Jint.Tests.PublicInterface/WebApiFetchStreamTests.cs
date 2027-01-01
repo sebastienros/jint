@@ -5,6 +5,7 @@
 using System.Net;
 using System.Net.Http;
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
@@ -141,10 +142,11 @@ public class WebApiFetchStreamTests
     }
 
     /// <summary>Fetches into <c>r</c>, with the signal of the controller <c>c</c>. The body is not touched.</summary>
-    private static void FetchResponse(Engine engine)
+    private static void FetchResponse(Engine engine, string integrity = "")
     {
+        engine.SetValue("integrity", integrity);
         engine.Execute("var c = new AbortController(); var r;");
-        engine.Evaluate("fetch('https://example.org/', { signal: c.signal }).then(x => { r = x; })")
+        engine.Evaluate("fetch('https://example.org/', { signal: c.signal, integrity }).then(x => { r = x; })")
             .UnwrapIfPromise(TransportSignalCeiling);
     }
 
@@ -384,14 +386,15 @@ public class WebApiFetchStreamTests
         engine.Evaluate("same").AsString().Should().Be("true");
     });
 
-    [Test]
-    public Task AnAbortAfterTheWholeBodyArrivedStillFailsIt() => DedicatedThread.RunAsync(() =>
+    [TestCase(false)]
+    [TestCase(true)]
+    public Task AnAbortAfterTheWholeBodyArrivedStillFailsIt(bool verified) => DedicatedThread.RunAsync(() =>
     {
         var handler = new GatedHandler();
-        handler.Body.Emit("retained");
+        handler.Body.Emit("partial");
         handler.Body.Complete();
         using var engine = WebEngine(handler);
-        FetchResponse(engine);
+        FetchResponse(engine, verified ? Integrity : "");
         TakeTheEndOfTheBody(engine, handler);
 
         engine.Execute("c.abort();");
@@ -612,8 +615,9 @@ public class WebApiFetchStreamTests
         Outcome(engine, "r.body.getReader().read()").Should().Be($"TimeoutError:{DeadlineMessage}");
     });
 
-    [Test]
-    public async Task ACancelledEngineSettlesNothingAboutTheBody()
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task ACancelledEngineSettlesNothingAboutTheBody(bool verified)
     {
         var handler = new GatedHandler();
         var observer = new EndObserver();
@@ -621,8 +625,9 @@ public class WebApiFetchStreamTests
         using var engine = WebEngine(handler, fetch => fetch.Observer = observer);
 
         // The token of the call goes on reaching the fetch it started, and its body.
+        engine.SetValue("integrity", verified ? Integrity : "");
         await engine.EvaluateAsync(
-            "var seen = 'pending'; fetch('https://example.org/').then(r => r.text()).then(() => seen = 'resolved', () => seen = 'rejected'); 'started'",
+            "var seen = 'pending'; fetch('https://example.org/', { integrity }).then(r => r.text()).then(() => seen = 'resolved', () => seen = 'rejected'); 'started'",
             cancellationToken: call.Token);
 
         await DedicatedThread.RunAsync(() =>
@@ -640,5 +645,142 @@ public class WebApiFetchStreamTests
             observer.Reason.Should().Be("The engine's execution was cancelled.");
         });
     }
+
+    // With integrity the body is read before fetch resolves (main fetch, "fully read response's body"), so what ends a
+    // streamed body ends the promise of fetch instead. The tests below start a download each way and say where it failed.
+
+    /// <summary>The integrity of "partial", which the verified downloads here are checked against.</summary>
+    private static readonly string Integrity = IntegrityOf("partial");
+
+    private static string IntegrityOf(string text) => "sha256-" + Convert.ToBase64String(SHA256.HashData(SystemEncoding.UTF8.GetBytes(text)));
+
+    /// <summary>
+    /// Starts a fetch into <c>p</c> with "part" already on the wire, and pumps until the transport waits for the rest.
+    /// <c>answered</c> says whether <c>fetch</c> itself has resolved.
+    /// </summary>
+    private static void StartDownload(Engine engine, GatedHandler handler, bool verified)
+    {
+        handler.Body.Emit("part");
+        engine.SetValue("integrity", verified ? Integrity : "");
+        engine.Execute("""
+            var c = new AbortController();
+            var answered = false;
+            var p = fetch('https://example.org/', { signal: c.signal, integrity }).then(
+                r => { answered = true; return r.text().then(text => 'text:' + text, e => 'body:' + e.name + ':' + e.message); },
+                e => 'fetch:' + e.name + ':' + e.message);
+            """);
+        SpinWait.SpinUntil(() =>
+        {
+            engine.Tasks.ProcessTasks();
+            return handler.Body.ReadCount >= 2;
+        }, TransportSignalCeiling).Should().BeTrue("the transport should wait for the rest of the body");
+    }
+
+    private static string Ending(Engine engine) => engine.Evaluate("p").UnwrapIfPromise(TransportSignalCeiling).AsString();
+
+    [TestCase(false, "body")]
+    [TestCase(true, "fetch")]
+    public Task AnAbortDuringTheDownloadEndsIt(bool verified, string where) => DedicatedThread.RunAsync(() =>
+    {
+        var handler = new GatedHandler();
+        var observer = new EndObserver();
+        using var engine = WebEngine(handler, fetch => fetch.Observer = observer);
+        StartDownload(engine, handler, verified);
+
+        engine.Execute("c.abort();");
+
+        Ending(engine).Should().Be($"{where}:AbortError:signal is aborted without reason");
+        handler.Body.Cancelled.Wait(TransportSignalCeiling).Should().BeTrue("the connection goes with the abort");
+        observer.Reason.Should().Be("The request was aborted.");
+    });
+
+    [TestCase(false, "body")]
+    [TestCase(true, "fetch")]
+    public Task ADeadlineDuringTheDownloadEndsIt(bool verified, string where) => DedicatedThread.RunAsync(() =>
+    {
+        var handler = new GatedHandler();
+        var observer = new EndObserver();
+        using var engine = WebEngine(handler, fetch =>
+        {
+            fetch.Timeout = Deadline;
+            fetch.Observer = observer;
+        });
+        StartDownload(engine, handler, verified);
+
+        Ending(engine).Should().Be($"{where}:TimeoutError:{DeadlineMessage}");
+        handler.Body.Cancelled.Wait(TransportSignalCeiling).Should().BeTrue("the connection goes with the deadline");
+        observer.Reason.Should().Be(DeadlineMessage);
+    });
+
+    [TestCase(false, "body")]
+    [TestCase(true, "fetch")]
+    public Task ADownloadOverTheSizeLimitEndsIt(bool verified, string where) => DedicatedThread.RunAsync(() =>
+    {
+        const string TooLarge = "The response body exceeded the 8 byte limit set by Options.WebApi.Fetch.MaxResponseBytes.";
+        var handler = new GatedHandler();
+        var observer = new EndObserver();
+        using var engine = WebEngine(handler, fetch =>
+        {
+            fetch.MaxResponseBytes = 8;
+            fetch.Observer = observer;
+        });
+        StartDownload(engine, handler, verified);
+
+        handler.Body.Emit("ial and much more");
+
+        Ending(engine).Should().Be($"{where}:TypeError:Failed to fetch: {TooLarge}");
+        handler.Body.Disposed.Wait(TransportSignalCeiling).Should().BeTrue("the connection goes with the refusal");
+        observer.Reason.Should().Be(TooLarge);
+    });
+
+    [TestCase("ial", "text:partial")]
+    [TestCase("iaL", "fetch:TypeError:Failed to fetch")]
+    public Task NoByteReachesScriptBeforeTheLastOneIsVerified(string rest, string ending) => DedicatedThread.RunAsync(() =>
+    {
+        var handler = new GatedHandler();
+        using var engine = WebEngine(handler);
+        StartDownload(engine, handler, verified: true);
+        engine.Evaluate("answered").AsBoolean().Should().BeFalse("fetch resolves only with a verified response");
+
+        handler.Body.Emit(rest);
+        handler.Body.Complete();
+
+        Ending(engine).Should().Be(ending);
+        handler.Body.Disposed.Wait(TransportSignalCeiling).Should().BeTrue("the connection is let go once the bytes are in");
+    });
+
+    [Test]
+    public Task ARestoreLetsGoOfAVerifiedDownload() => DedicatedThread.RunAsync(() =>
+    {
+        var handler = new GatedHandler();
+        using var engine = WebEngine(handler);
+        var snapshot = engine.Advanced.CaptureGlobalSnapshot();
+        StartDownload(engine, handler, verified: true);
+
+        engine.Advanced.RestoreGlobalSnapshot(snapshot);
+
+        handler.Body.Cancelled.Wait(TransportSignalCeiling).Should().BeTrue("a restore must cancel the download");
+    });
+
+    /// <summary>
+    /// A streamed body of this size waits to be read, with the deadline running. A verified one has arrived whole, so the
+    /// deadline is met.
+    /// </summary>
+    [Test]
+    public Task ADeadlineThatPassesAfterAVerifiedBodyArrivedChangesNothing() => DedicatedThread.RunAsync(() =>
+    {
+        // Two chunks: one of the transport's reads takes 64 KiB at most.
+        var half = new string('a', 60_000);
+        var handler = new GatedHandler();
+        handler.Body.Emit(half);
+        handler.Body.Emit(half);
+        handler.Body.Complete();
+        using var engine = WebEngine(handler, fetch => fetch.Timeout = Deadline);
+        FetchResponse(engine, IntegrityOf(half + half));
+
+        Thread.Sleep(Deadline + TimeSpan.FromSeconds(1));
+
+        engine.Evaluate("r.text().then(t => t.length)").UnwrapIfPromise(TransportSignalCeiling).AsNumber().Should().Be(120_000);
+    });
 }
 #endif

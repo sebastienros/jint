@@ -283,7 +283,8 @@ internal enum WptDivergence
     /// <c>redirect.py</c>. Those two reach the file's own <c>onerror</c> reject path — the worker's module
     /// loader refuses a specifier the vendored corpus does not hold, which the parent hears as an
     /// <c>error</c> event — so they fail as tests rather than stalling the file, which is what lets the other
-    /// seven run.
+    /// seven run. One more is the <c>https</c> row of <c>fetch/api/basic/integrity.sub.any.js</c>, which is in the
+    /// server lane and needs what that server has not: TLS.
     /// </summary>
     NeedsWptServer,
 
@@ -302,10 +303,10 @@ internal enum WptDivergence
     /// <para>
     /// The test names a <c>Request</c> member this engine deliberately does not have, or asks it to refuse a
     /// value for one. <c>JsRequest</c> states the rule the surface is chosen by — a member must describe
-    /// something the engine <i>has</i> — and these are the seven that describe a browser concept it has not:
+    /// something the engine <i>has</i> — and these are the six that describe a browser concept it has not:
     /// <c>destination</c> (there are no fetch destinations), <c>mode</c> and the <c>window</c> member (there
     /// is no same-origin policy and no CORS model, which is also why a redirect is never opaque-filtered),
-    /// <c>cache</c> (there is no HTTP cache), <c>integrity</c> (no subresource integrity),
+    /// <c>cache</c> (there is no HTTP cache),
     /// <c>isReloadNavigation</c> and <c>isHistoryNavigation</c> (there are no navigations).
     /// </para>
     /// <para>
