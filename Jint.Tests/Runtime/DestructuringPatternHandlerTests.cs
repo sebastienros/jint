@@ -163,4 +163,84 @@ public class DestructuringPatternHandlerTests
             log.join();
             """).AsString().Should().Be("close,at 0,close,at 1,close,at 2,close,6");
     }
+
+    /// <summary>
+    /// A parameter takes a collection of the host through its enumerator, and every other pattern through its indexer, so
+    /// they differ when a default adds to the list. A host sees both.
+    /// </summary>
+    [TestCase("(([{ q = (l.Add(9), 'd') }, b, c]) => [q, b, c])(l)", null)]
+    [TestCase("(({ n: [{ q = (l.Add(9), 'd') }, b, c] }) => [q, b, c])({ n: l })", null)]
+    [TestCase("(() => { const [{ q = (l.Add(9), 'd') }, b, c] = l; return [q, b, c]; })()", "d,2,9")]
+    [TestCase("(() => { let q, b, c; [{ q = (l.Add(9), 'd') }, b, c] = l; return [q, b, c]; })()", "d,2,9")]
+    public void AParameterReadsAHostCollectionThroughItsEnumerator(string code, string? expected)
+    {
+        var engine = new Engine().SetValue("l", new List<object> { new Dictionary<string, object>(), 2 });
+
+        if (expected is null)
+        {
+            Invoking(() => engine.Evaluate(code)).Should().ThrowExactly<InvalidOperationException>();
+        }
+        else
+        {
+            engine.Evaluate($"{code}.join()").AsString().Should().Be(expected);
+        }
+    }
+
+    /// <summary>A rest element runs no statement, so it checks the constraints itself while it collects.</summary>
+    [TestCase("(([...rest]) => rest.length)(endless)")]
+    [TestCase("(() => { const [...rest] = endless; return rest.length; })()")]
+    public void ARestElementStopsAtALimitWhileItCollects(string code)
+    {
+        const int Available = 100_000;
+        var read = 0;
+        using var cancellation = new CancellationTokenSource();
+        IEnumerable<int> Endless()
+        {
+            while (read < Available)
+            {
+                if (++read == 5)
+                {
+                    cancellation.Cancel();
+                }
+
+                yield return read;
+            }
+        }
+
+        var engine = new Engine(options => options.ObserveCancellation(cancellation.Token)).SetValue("endless", Endless());
+
+        Invoking(() => engine.Evaluate(code)).Should().ThrowExactly<ExecutionCanceledException>();
+        read.Should().BeLessThan(Available);
+    }
+
+    /// <summary>The steps of all parameter patterns count together, so many short ones are checked as one long one is.</summary>
+    [TestCase("([a, b]) => a", 4)]
+    [TestCase("([, b]) => b", 4)]
+    [TestCase("([...rest]) => 1", 8)]
+    public void TheStepsOfAParameterPatternCountTowardsTheNextCheck(string callback, int expected)
+    {
+        var constraint = new CountingConstraint();
+        var engine = new Engine(options => options.AddConstraint(constraint));
+        engine.Execute("var sets = Array.from({ length: 20000 }, () => new Set([1, 2, 3]));");
+
+        int ChecksOf(string code)
+        {
+            constraint.Checks = 0;
+            engine.Execute(code);
+            return constraint.Checks;
+        }
+
+        (ChecksOf($"sets.map({callback})") - ChecksOf("sets.map(x => 1)")).Should().Be(expected);
+    }
+
+    private sealed class CountingConstraint : Constraint
+    {
+        public int Checks { get; set; }
+
+        public override void Check() => Checks++;
+
+        public override void Reset()
+        {
+        }
+    }
 }
