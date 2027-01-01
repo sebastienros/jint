@@ -20,7 +20,7 @@ The hook comes in two parts: widths, merged as #5301, then heights. The second i
 | The hook, and widths | Contributor | Merged, #5301 |
 | `white-space` is expanded into `white-space-collapse` and `text-wrap-mode`, and follows from them | Maintainers | Merged, #5314 |
 | Heights | Contributor | Next |
-| A call back into `Page` from a measurer fails with a named exception | Maintainers | Next |
+| A call back into `Page` from a measurer fails with a named exception | Maintainers | In review, #5327 |
 | A definite `height` on ordinary blocks: its own change, not part of the hook | Maintainers | Independent |
 | Table rows; measurements kept between reads; canvas and SVG text | Agreed separately | Later |
 
@@ -113,8 +113,9 @@ default of its property, and must not throw for it.
   called from several threads at once.
 - **No ambient state.** A page's thread starts without the host's execution context, so `AsyncLocal` values are not
   there.
-- **No way back in.** It must not call `Page`, `Browser` or anything of the page, and must not block on one. A call back
-  into `Page` deadlocks. The maintainers will later make it fail with a named exception.
+- **No way back in.** It must not call the `Page` it measures for, nor close its context or browser: the page waits for
+  the measurer. Such a call fails with an `InvalidOperationException` (#5327). One made on another thread is not noticed,
+  and waiting for it never ends.
 - **Pure, with a fixed set of fonts.** The same arguments give the same size for as long as the browser lives. Jint
   caches answers. A font that the page loads is not passed to the measurer.
 - **Bounded by the host.** Jint cannot interrupt the call, and not every call runs inside a task's `MaxTaskDuration`.
