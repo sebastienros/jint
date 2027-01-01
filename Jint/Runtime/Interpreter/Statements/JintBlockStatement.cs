@@ -12,6 +12,9 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
     private readonly JintStatement? _singleStatement;
     private readonly BlockState _blockState;
 
+    // Whether a throw that only passes this block may go on as the exception it is; see JintStatementList.OnlyPasses.
+    private readonly bool _letsThrowsPass;
+
     // exposed so enclosing loop fast paths can reuse the exact handler instances of this block
     internal JintStatement? SingleStatement => _singleStatement;
     internal JintStatementList? StatementList => _statementList;
@@ -24,9 +27,14 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
     // like the engine, so no Interlocked or engine-identity check is needed.
     private DeclarativeEnvironment? _cachedEnv;
 
-    public JintBlockStatement(NestedBlockStatement blockStatement) : base(blockStatement)
+    /// <param name="blockStatement">The block.</param>
+    /// <param name="takesThrows">
+    /// Whether the statement around the block needs a throw out of it as a completion, as <c>try</c> does.
+    /// </param>
+    public JintBlockStatement(NestedBlockStatement blockStatement, bool takesThrows = false) : base(blockStatement)
     {
         _blockState = GetState(blockStatement);
+        _letsThrowsPass = !takesThrows && !_blockState.MaySuspend && !JintStatementList.DeclaresResource(in blockStatement.Body);
 
         if (blockStatement.Body.Count == 1)
         {
@@ -37,7 +45,7 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
         }
         else
         {
-            _statementList = new JintStatementList(blockStatement, blockStatement.Body, blockLevel: true);
+            _statementList = new JintStatementList(blockStatement, blockStatement.Body, blockLevel: true, letsThrowsPass: _letsThrowsPass);
         }
     }
 
@@ -145,7 +153,11 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
             return ResumeDispose(context, blockEnv, oldEnv, disposeResumeData, suspendable);
         }
 
-        if (_singleStatement is not null)
+        if (blockEnv is not null && _letsThrowsPass)
+        {
+            blockValue = ExecuteAndLeaveOnThrow(context, blockEnv, oldEnv!);
+        }
+        else if (_singleStatement is not null)
         {
             blockValue = ExecuteSingle(context);
         }
@@ -195,6 +207,29 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
         }
 
         return blockValue;
+    }
+
+    /// <summary>
+    /// Executes the block's contents, and leaves its environment when an exception passes: what takes the exception may be
+    /// in the same function, and goes on in the environment that is current then.
+    /// </summary>
+    private Completion ExecuteAndLeaveOnThrow(EvaluationContext context, DeclarativeEnvironment blockEnv, Environment oldEnv)
+    {
+        var unwinding = true;
+        try
+        {
+            var blockValue = ExecuteFlattenedContents(context);
+            unwinding = false;
+            return blockValue;
+        }
+        finally
+        {
+            if (unwinding)
+            {
+                context.Engine.UpdateLexicalEnvironment(oldEnv);
+                Park(context.Engine, blockEnv);
+            }
+        }
     }
 
     /// <summary>
@@ -333,7 +368,8 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
             blockValue = _singleStatement!.Execute(context);
         }
         // Keep in step with the catches in JintStatementList.Execute.
-        catch (Exception ex) when (JintStatementList.IsAbruptCompletion(ex, ref abrupt))
+        catch (Exception ex) when (!(_letsThrowsPass && JintStatementList.OnlyPasses(context, ex, ref abrupt))
+                                   && JintStatementList.IsAbruptCompletion(ex, ref abrupt))
         {
             blockValue = JintStatementList.HandleException(context, abrupt, _singleStatement);
         }
