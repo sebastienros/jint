@@ -83,8 +83,8 @@ internal sealed class PageModuleLoader : ModuleLoader, IModuleReferrerSource
     internal void SetClient(HttpClient client) => _client = client;
 
     /// <summary>
-    /// Tells the host why a script this loader was asked for did not load: the worker's own, or one
-    /// <c>importScripts</c> names. Script is told no more than that it did not, so this is where the cause goes.
+    /// Tells the host why a script did not load: one <c>importScripts</c> names, whatever stopped it, or the worker's
+    /// own when the policy refused it. Script is told no more than that it did not load, so this is where the cause goes.
     /// </summary>
     internal Action<Exception>? LoadFailed { get; set; }
 
@@ -192,8 +192,9 @@ internal sealed class PageModuleLoader : ModuleLoader, IModuleReferrerSource
         {
             return Load(engine, uri, credentials, isMainScript, classic, cors);
         }
-        catch (Exception exception) when (isMainScript && !Throw.MustPropagateHostException(exception))
+        catch (FetchFailureException exception) when (isMainScript && exception.Kind == FetchFailureKind.PolicyDenied)
         {
+            // A script that is missing or wrong is the server's answer, and the worker's error event says enough.
             ReportLoadFailure(engine, "The worker's script '" + uri.AbsoluteUri + "' could not be loaded: " + exception.Message, exception);
             throw;
         }
@@ -217,7 +218,7 @@ internal sealed class PageModuleLoader : ModuleLoader, IModuleReferrerSource
         {
             _requests.RecordNotFetched(uri.AbsoluteUri, RequestInitiator.Script, PageRequestKind.Script,
                 "the browser context's URL filter refused it");
-            throw new InvalidOperationException("The page's URL filter refused '" + uri + "'.");
+            throw new FetchFailureException(FetchFailureKind.PolicyDenied, "The page's URL filter refused '" + uri + "'.");
         }
 
         var url = Jint.WebApi.Url.Parsing.UrlParser.Parse(uri.AbsoluteUri)
@@ -226,7 +227,7 @@ internal sealed class PageModuleLoader : ModuleLoader, IModuleReferrerSource
         if (SubresourceFetch.PortRefusal(url, engine.Options.WebApi.Fetch.BlockBadPorts) is { } refusal)
         {
             _requests.RecordNotFetched(uri.AbsoluteUri, RequestInitiator.Script, PageRequestKind.Script, refusal);
-            throw new InvalidOperationException(refusal);
+            throw new FetchFailureException(FetchFailureKind.PolicyDenied, refusal);
         }
 
         var request = new FetchRequestSnapshot
