@@ -2,24 +2,25 @@
 
 Tracking: [discussion #4385](https://github.com/sebastienros/jint/discussions/4385).
 
-`BrowserOptions.TextMeasurer` is a planned hook. The host says how big a piece of text is when it is wrapped at a
-width. Jint.Browser uses the answer to size boxes. `FlatLayout` still owns the boxes, hit testing and the layout model.
+Through `BrowserOptions.TextMeasurer` the host says how big a piece of text is when it is wrapped at a width.
+Jint.Browser uses the answer to size boxes. `FlatLayout` still owns the boxes, hit testing and the layout model.
 
 A browser without a measurer keeps every box it has today.
 
-The hook comes in two pull requests: widths first, then heights. Both are reviewed against this page.
+The hook comes in two parts: widths, merged as #5301, then heights. The second is reviewed against this page.
 
 ## Who builds what
 
 | Change | Who | When |
 | --- | --- | --- |
 | Fonts in the cascade | Maintainers | Merged, #5219 |
-| Invalid declarations of the text and font properties a measurer reads are dropped | Maintainers | #5298 |
-| `getComputedStyle` answers the computed width and height of an inline box | Maintainers | #5299 |
-| A step at the end of a turn that throws no longer stops the page from answering | Maintainers | #5300 |
-| The hook, and widths | Contributor | First pull request |
-| Heights | Contributor | After the hook |
-| A call back into `Page` from a measurer fails with a named exception | Maintainers | After the hook |
+| Invalid declarations of the text and font properties a measurer reads are dropped | Maintainers | Merged, #5298 |
+| `getComputedStyle` answers the computed width and height of an inline box | Maintainers | Merged, #5299 |
+| A step at the end of a turn that throws no longer stops the page from answering | Maintainers | Merged, #5300 |
+| The hook, and widths | Contributor | Merged, #5301 |
+| `white-space` is expanded into `white-space-collapse` and `text-wrap-mode`, and follows from them | Maintainers | #5314 |
+| Heights | Contributor | Next |
+| A call back into `Page` from a measurer fails with a named exception | Maintainers | Next |
 | A definite `height` on ordinary blocks: its own change, not part of the hook | Maintainers | Independent |
 | Table rows; measurements kept between reads; canvas and SVG text | Agreed separately | Later |
 
@@ -92,7 +93,7 @@ strings, so the table says what each can hold. `TextStyleTests` pins every row a
 | `LineHeight` | `normal`, a number (a multiple of `FontSize`), or a length in `px` |
 | `LetterSpacing` | `normal`, or a length in `px` |
 | `WordSpacing` | A length in `px`, or a percentage |
-| `WhiteSpace` | `normal`, `nowrap`, `pre`, `pre-wrap`, `pre-line` or `break-spaces` |
+| `WhiteSpace` | `normal`, `nowrap`, `pre`, `pre-wrap`, `pre-line` or `break-spaces`; for a combination without a name the two longhands, such as `break-spaces nowrap` |
 | `TextTransform` | `none`, or the keywords as written |
 | `Direction` | `ltr` or `rtl` |
 
@@ -154,9 +155,9 @@ One test pins each row.
 
 ## One seam between the layout and the host
 
-`FlatLayout.SizeQuery` asks one internal class, kept by `PageLayout`, three questions about a box: its max-content
-width, its min-content width, and its text height at a width. That class collects the text, keeps the answers, calls
-the host and checks what comes back. Nothing else in the package calls `Measure`.
+`FlatLayout.SizeQuery` collects a box's text (`Layout/FlatLayout.Text.cs`) and asks `Layout/PageText.cs` for the size of
+each segment at a width. `PageText` is kept by `PageLayout`, one for each document. It calls the host, checks what comes
+back and keeps the answers. Nothing else in the package calls `Measure`.
 
 ```mermaid
 flowchart LR
@@ -173,8 +174,7 @@ flowchart LR
 **Every size query must reach this class.** Queries are created in two places: `PageLayout` (`CreateUnretainedSizes`,
 `CreateSizes`) and `NativeCssReadContext.MeasureSizes`, which `getComputedStyle` reads through. A measurer handed to
 only one of them makes `getComputedStyle(box).width` and `box.getBoundingClientRect().width` disagree for a shrunk
-inline-block. So the query finds the page's text class itself, the way it finds its viewport (`ViewportOf`). A test
-compares the two reads.
+inline-block. So both hand the query the `PageText` of the page. A test compares the two reads.
 
 **Without a measurer the field is null.** Each entry point tests it first: no style read, no walk over text.
 
@@ -214,7 +214,7 @@ The three answers are:
 
 ## Widths
 
-This is the first pull request.
+This part is merged: `Layout/FlatLayout.Text.cs` and `Layout/PageText.cs`.
 
 Only a box that **holds text, and nothing but text and inline boxes**, shrinks to fit. A box without text keeps its
 width. Otherwise `<button><i class="icon"></i></button>` would be zero wide, and no click could hit it.
@@ -252,7 +252,7 @@ no `width` (§10.3.1); in the flat model its box is as wide as its content, by t
 
 ## Heights
 
-This is the second pull request.
+This is the next pull request.
 
 Text rows apply to a box in normal flow. A flex row, a column and a grid keep their one own row.
 
@@ -330,7 +330,6 @@ Scripts see boxes closer to the ones the host draws, not equal to them.
   for the paragraph and one for each link.
 - **Canvas and SVG text keep their estimates.** `measureText` assumes half an em per character, and
   `getComputedTextLength` answers zero.
-- **`white-space-collapse` and `text-wrap-mode` do not feed `white-space`.** The cascade does not do that today.
 - **`dir="auto"` computes no direction.**
 
 ## What may come later, without breaking a host
