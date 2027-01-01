@@ -130,8 +130,7 @@ internal sealed class TimerFunctions
                 quota: _timers.RefusalQuota,
                 requested: _timers.RefusalRequested);
 
-            var location = _engine._lastSyntaxElement?.Location ?? default;
-            Throw.JavaScriptException(_engine, quotaExceeded, in location);
+            Throw.JavaScriptException(_engine, quotaExceeded);
         }
 
         // WebIDL types the timeout as `long`, so the coercion is ToInt32's: NaN and the infinities become 0,

@@ -73,8 +73,7 @@ internal static class LegacyEventCreation
                 DomExceptionNames.NotSupported,
                 "Failed to execute 'createEvent' on 'Document': the provided event type ('" + alias + "') is invalid.");
 
-            var location = dom.Engine._lastSyntaxElement?.Location ?? default;
-            Throw.JavaScriptException(dom.Engine, notSupported, in location);
+            Throw.JavaScriptException(dom.Engine, notSupported);
         }
 
         var events = BrowserEventRealm.Of(dom.Engine, realm);

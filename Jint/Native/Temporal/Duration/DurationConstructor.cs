@@ -215,11 +215,21 @@ internal sealed partial class DurationConstructor : Constructor
     /// </summary>
     internal JsDuration ToTemporalDuration(JsValue item)
     {
+        return item as JsDuration ?? Construct(ToDurationRecord(item));
+    }
+
+    /// <summary>
+    /// ToTemporalDuration without the object, for a caller that only reads the fields.
+    /// https://tc39.es/proposal-temporal/#sec-temporal-totemporalduration
+    /// </summary>
+    internal DurationRecord ToDurationRecord(JsValue item)
+    {
         if (item is JsDuration duration)
         {
-            return duration;
+            return duration.DurationRecord;
         }
 
+        DurationRecord record;
         if (item.IsString())
         {
             var parsed = TemporalHelpers.ParseDuration(item.ToString());
@@ -227,64 +237,63 @@ internal sealed partial class DurationConstructor : Constructor
             {
                 Throw.RangeError(_realm, "Invalid duration string");
             }
-            // Validate parsed duration is within valid range (years/months/weeks < 2^32, etc.)
-            if (!TemporalHelpers.IsValidDuration(parsed.Value))
-            {
-                Throw.RangeError(_realm, "Invalid duration");
-            }
-            return Construct(parsed.Value);
-        }
 
-        if (item.IsObject())
+            record = parsed.Value;
+        }
+        else if (item.IsObject())
         {
-            var obj = item.AsObject();
-            var record = ToDurationRecord(obj);
-            if (!TemporalHelpers.IsValidDuration(record))
+            record = MergePartialDuration(item.AsObject(), default, out var anyDefined);
+            if (!anyDefined)
             {
-                Throw.RangeError(_realm, "Invalid duration");
+                Throw.TypeError(_realm, "Duration object must have at least one temporal property");
             }
-            return Construct(record);
+        }
+        else
+        {
+            Throw.TypeError(_realm, "Invalid duration");
+            return default;
         }
 
-        Throw.TypeError(_realm, "Invalid duration");
-        return null!;
+        if (!TemporalHelpers.IsValidDuration(record))
+        {
+            Throw.RangeError(_realm, "Invalid duration");
+        }
+
+        return record;
     }
 
-    private DurationRecord ToDurationRecord(ObjectInstance obj)
+    /// <summary>
+    /// Reads the fields of a duration-like object, and takes those it does not define from <paramref name="fallback"/>.
+    /// The specification reads them in alphabetical order.
+    /// https://tc39.es/proposal-temporal/#sec-temporal-totemporalpartialdurationrecord
+    /// </summary>
+    internal DurationRecord MergePartialDuration(ObjectInstance obj, DurationRecord fallback, out bool anyDefined)
     {
-        // Properties must be read in alphabetical order per spec
-        // https://tc39.es/proposal-temporal/#sec-temporal-totemporalpartialdurationrecord
-        var hasAny = false;
-        var days = GetDurationProperty(obj, "days", ref hasAny);
-        var hours = GetDurationProperty(obj, "hours", ref hasAny);
-        var microseconds = GetDurationProperty(obj, "microseconds", ref hasAny);
-        var milliseconds = GetDurationProperty(obj, "milliseconds", ref hasAny);
-        var minutes = GetDurationProperty(obj, "minutes", ref hasAny);
-        var months = GetDurationProperty(obj, "months", ref hasAny);
-        var nanoseconds = GetDurationProperty(obj, "nanoseconds", ref hasAny);
-        var seconds = GetDurationProperty(obj, "seconds", ref hasAny);
-        var weeks = GetDurationProperty(obj, "weeks", ref hasAny);
-        var years = GetDurationProperty(obj, "years", ref hasAny);
-
-        // At least one property must be defined
-        if (!hasAny)
-        {
-            Throw.TypeError(_realm, "Duration object must have at least one temporal property");
-        }
+        anyDefined = false;
+        var days = GetDurationProperty(obj, "days", fallback.Days, ref anyDefined);
+        var hours = GetDurationProperty(obj, "hours", fallback.Hours, ref anyDefined);
+        var microseconds = GetDurationProperty(obj, "microseconds", fallback.Microseconds, ref anyDefined);
+        var milliseconds = GetDurationProperty(obj, "milliseconds", fallback.Milliseconds, ref anyDefined);
+        var minutes = GetDurationProperty(obj, "minutes", fallback.Minutes, ref anyDefined);
+        var months = GetDurationProperty(obj, "months", fallback.Months, ref anyDefined);
+        var nanoseconds = GetDurationProperty(obj, "nanoseconds", fallback.Nanoseconds, ref anyDefined);
+        var seconds = GetDurationProperty(obj, "seconds", fallback.Seconds, ref anyDefined);
+        var weeks = GetDurationProperty(obj, "weeks", fallback.Weeks, ref anyDefined);
+        var years = GetDurationProperty(obj, "years", fallback.Years, ref anyDefined);
 
         return new DurationRecord(years, months, weeks, days, hours, minutes, seconds, milliseconds, microseconds, nanoseconds);
     }
 
-    private double GetDurationProperty(ObjectInstance obj, string name, ref bool hasAny)
+    private double GetDurationProperty(ObjectInstance obj, string name, double fallback, ref bool anyDefined)
     {
         var value = obj.Get(name);
         if (value.IsUndefined())
-            return 0;
+        {
+            return fallback;
+        }
 
-        hasAny = true;
-
-        // Use ToIntegerIfIntegral to ensure proper valueOf access and validation
-        return TemporalHelpers.ToIntegerIfIntegral(_realm, value);
+        anyDefined = true;
+        return ToIntegerIfIntegral(value, name);
     }
 
     internal JsDuration Construct(DurationRecord duration, JsValue? newTarget = null)

@@ -212,32 +212,7 @@ internal sealed partial class DatePrototype : Prototype
     /// </summary>
     [JsFunction]
     private JsValue ToLocaleString(JsValue thisObject, JsCallArguments arguments)
-    {
-        var dateInstance = ThisTimeValue(thisObject);
-
-        if (dateInstance.IsNaN)
-        {
-            return "Invalid Date";
-        }
-
-        var locales = arguments.At(0);
-        var options = arguments.At(1);
-
-        // https://tc39.es/ecma402/#sup-date.prototype.tolocalestring: CreateDateTimeFormat(%Intl.DateTimeFormat%, locales, options, ...)
-        // with required=~any~, defaults=~all~. It canonicalizes locales first, then reads every option once, in order, and applies
-        // the defaults itself, so nothing of options is read here: pre-reading it (the ES2023 ToDateTimeOptions)
-        // ran every getter twice and ahead of locales. Date keeps the components of the other half of the date-time
-        // (a toLocaleDateString hour is formatted), where a Temporal type drops them.
-        var dateTimeFormat = _realm.Intrinsics.DateTimeFormat.CreateDateTimeFormat(
-            locales,
-            options,
-            required: DateTimeRequired.Any,
-            defaults: DateTimeDefaults.All,
-            keepUnrelatedComponents: true);
-
-        var dateTime = ToFormattableDateTime(dateInstance, out var originalYear);
-        return dateTimeFormat.Format(dateTime, originalYear);
-    }
+        => FormatForLocale(thisObject, arguments, DateTimeRequired.Any, DateTimeDefaults.All);
 
     /// <summary>
     /// https://tc39.es/ecma262/#sec-date.prototype.tolocaledatestring
@@ -247,29 +222,7 @@ internal sealed partial class DatePrototype : Prototype
     /// </summary>
     [JsFunction]
     private JsValue ToLocaleDateString(JsValue thisObject, JsCallArguments arguments)
-    {
-        var dateInstance = ThisTimeValue(thisObject);
-
-        if (dateInstance.IsNaN)
-        {
-            return "Invalid Date";
-        }
-
-        var locales = arguments.At(0);
-        var options = arguments.At(1);
-
-        // https://tc39.es/ecma402/#sup-date.prototype.tolocaledatestring: CreateDateTimeFormat with required=~date~,
-        // defaults=~date~; see ToLocaleString for why nothing of options is read here.
-        var dateTimeFormat = _realm.Intrinsics.DateTimeFormat.CreateDateTimeFormat(
-            locales,
-            options,
-            required: DateTimeRequired.Date,
-            defaults: DateTimeDefaults.Date,
-            keepUnrelatedComponents: true);
-
-        var dateTime = ToFormattableDateTime(dateInstance, out var originalYear);
-        return dateTimeFormat.Format(dateTime, originalYear);
-    }
+        => FormatForLocale(thisObject, arguments, DateTimeRequired.Date, DateTimeDefaults.Date);
 
     /// <summary>
     /// https://tc39.es/ecma262/#sec-date.prototype.tolocaletimestring
@@ -279,6 +232,12 @@ internal sealed partial class DatePrototype : Prototype
     /// </summary>
     [JsFunction]
     private JsValue ToLocaleTimeString(JsValue thisObject, JsCallArguments arguments)
+        => FormatForLocale(thisObject, arguments, DateTimeRequired.Time, DateTimeDefaults.Time);
+
+    /// <summary>
+    /// The three toLocale methods, which differ in the components they require and default to.
+    /// </summary>
+    private JsValue FormatForLocale(JsValue thisObject, JsCallArguments arguments, DateTimeRequired required, DateTimeDefaults defaults)
     {
         var dateInstance = ThisTimeValue(thisObject);
 
@@ -290,13 +249,15 @@ internal sealed partial class DatePrototype : Prototype
         var locales = arguments.At(0);
         var options = arguments.At(1);
 
-        // https://tc39.es/ecma402/#sup-date.prototype.tolocaletimestring: CreateDateTimeFormat with required=~time~,
-        // defaults=~time~; see ToLocaleString for why nothing of options is read here.
+        // CreateDateTimeFormat(%Intl.DateTimeFormat%, locales, options, required, defaults) canonicalizes locales first,
+        // then reads every option once, in order, and applies the defaults itself, so nothing of options is read here:
+        // pre-reading it (the ES2023 ToDateTimeOptions) ran every getter twice and ahead of locales. Date keeps the
+        // components of the other half of the date-time (a toLocaleDateString hour is formatted), where a Temporal type drops them.
         var dateTimeFormat = _realm.Intrinsics.DateTimeFormat.CreateDateTimeFormat(
             locales,
             options,
-            required: DateTimeRequired.Time,
-            defaults: DateTimeDefaults.Time,
+            required: required,
+            defaults: defaults,
             keepUnrelatedComponents: true);
 
         var dateTime = ToFormattableDateTime(dateInstance, out var originalYear);

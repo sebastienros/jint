@@ -99,19 +99,7 @@ internal static class TemporalHelpers
         // Convert days to date
         var date = DaysToIsoDate(days);
 
-        // Convert remaining nanoseconds to time
-        var hour = (int) (remaining / NanosecondsPerHour);
-        remaining %= NanosecondsPerHour;
-        var minute = (int) (remaining / NanosecondsPerMinute);
-        remaining %= NanosecondsPerMinute;
-        var second = (int) (remaining / NanosecondsPerSecond);
-        remaining %= NanosecondsPerSecond;
-        var millisecond = (int) (remaining / NanosecondsPerMillisecond);
-        remaining %= NanosecondsPerMillisecond;
-        var microsecond = (int) (remaining / NanosecondsPerMicrosecond);
-        var nanosecond = (int) (remaining % NanosecondsPerMicrosecond);
-
-        return new IsoDateTime(date, new IsoTime(hour, minute, second, millisecond, microsecond, nanosecond));
+        return new IsoDateTime(date, NanosecondsToTime(remaining));
     }
 
     // Regex patterns for ISO 8601 parsing.
@@ -2500,42 +2488,7 @@ internal static class TemporalHelpers
         if (increment == 0) increment = 1;
         var quotient = value / increment;
 
-        double rounded;
-        switch (roundingMode)
-        {
-            case "ceil":
-                rounded = System.Math.Ceiling(quotient);
-                break;
-            case "floor":
-                rounded = System.Math.Floor(quotient);
-                break;
-            case "trunc":
-                rounded = System.Math.Truncate(quotient);
-                break;
-            case "expand":
-                rounded = quotient >= 0 ? System.Math.Ceiling(quotient) : System.Math.Floor(quotient);
-                break;
-            case "halfExpand":
-                rounded = System.Math.Round(quotient, MidpointRounding.AwayFromZero);
-                break;
-            case "halfTrunc":
-                rounded = RoundHalfTowardZero(quotient);
-                break;
-            case "halfCeil":
-                rounded = RoundHalfCeil(quotient);
-                break;
-            case "halfFloor":
-                rounded = RoundHalfFloor(quotient);
-                break;
-            case "halfEven":
-                rounded = System.Math.Round(quotient, MidpointRounding.ToEven);
-                break;
-            default:
-                rounded = System.Math.Truncate(quotient);
-                break;
-        }
-
-        return rounded * increment;
+        return RoundQuotient(quotient, roundingMode) * increment;
     }
 
     public static long RoundNumberToIncrement(long value, long increment, string roundingMode)
@@ -2543,42 +2496,28 @@ internal static class TemporalHelpers
         if (increment == 0) increment = 1;
         var quotient = (double) value / increment;
 
-        double rounded;
-        switch (roundingMode)
-        {
-            case "ceil":
-                rounded = System.Math.Ceiling(quotient);
-                break;
-            case "floor":
-                rounded = System.Math.Floor(quotient);
-                break;
-            case "trunc":
-                rounded = System.Math.Truncate(quotient);
-                break;
-            case "expand":
-                rounded = quotient >= 0 ? System.Math.Ceiling(quotient) : System.Math.Floor(quotient);
-                break;
-            case "halfExpand":
-                rounded = System.Math.Round(quotient, MidpointRounding.AwayFromZero);
-                break;
-            case "halfTrunc":
-                rounded = RoundHalfTowardZero(quotient);
-                break;
-            case "halfCeil":
-                rounded = RoundHalfCeil(quotient);
-                break;
-            case "halfFloor":
-                rounded = RoundHalfFloor(quotient);
-                break;
-            case "halfEven":
-                rounded = System.Math.Round(quotient, MidpointRounding.ToEven);
-                break;
-            default:
-                rounded = System.Math.Truncate(quotient);
-                break;
-        }
+        return (long) RoundQuotient(quotient, roundingMode) * increment;
+    }
 
-        return (long) rounded * increment;
+    /// <summary>
+    /// The integer that <paramref name="roundingMode"/> rounds <paramref name="quotient"/> to.
+    /// https://tc39.es/proposal-temporal/#sec-temporal-roundnumbertoincrement
+    /// </summary>
+    private static double RoundQuotient(double quotient, string roundingMode)
+    {
+        return roundingMode switch
+        {
+            "ceil" => System.Math.Ceiling(quotient),
+            "floor" => System.Math.Floor(quotient),
+            "trunc" => System.Math.Truncate(quotient),
+            "expand" => quotient >= 0 ? System.Math.Ceiling(quotient) : System.Math.Floor(quotient),
+            "halfExpand" => System.Math.Round(quotient, MidpointRounding.AwayFromZero),
+            "halfTrunc" => RoundHalfTowardZero(quotient),
+            "halfCeil" => RoundHalfCeil(quotient),
+            "halfFloor" => RoundHalfFloor(quotient),
+            "halfEven" => System.Math.Round(quotient, MidpointRounding.ToEven),
+            _ => System.Math.Truncate(quotient)
+        };
     }
 
     public static double RoundNumberToIncrement(double value, double increment, string roundingMode)
@@ -2654,6 +2593,17 @@ internal static class TemporalHelpers
         return diff > 0.5 ? floor + 1.0 : floor;
     }
 
+    /// <summary>
+    /// The nanoseconds from the epoch to <paramref name="dateTime"/>, read as a time in UTC.
+    /// </summary>
+    public static BigInteger IsoDateTimeToNanoseconds(IsoDateTime dateTime)
+    {
+        BigInteger ns = IsoDateToDays(dateTime.Year, dateTime.Month, dateTime.Day);
+        ns *= NanosecondsPerDay;
+        ns += dateTime.Time.TotalNanoseconds();
+        return ns;
+    }
+
     public static long GetUnitNanoseconds(string unit)
     {
         return unit switch
@@ -2669,6 +2619,32 @@ internal static class TemporalHelpers
         };
     }
 
+    /// <summary>
+    /// GetTemporalShowCalendarNameOption ( options )
+    /// https://tc39.es/proposal-temporal/#sec-temporal-gettemporalshowcalendarnameoption
+    /// </summary>
+    public static string GetCalendarNameOption(Realm realm, ObjectInstance? options)
+    {
+        if (options is null)
+        {
+            return "auto";
+        }
+
+        var calendarName = options.Get("calendarName");
+        if (calendarName.IsUndefined())
+        {
+            return "auto";
+        }
+
+        var value = TypeConverter.ToString(calendarName);
+        if (!IsValidCalendarNameOption(value))
+        {
+            Throw.RangeError(realm, $"Invalid calendarName option: {value}");
+        }
+
+        return value;
+    }
+
     public static bool IsValidCalendarNameOption(string value)
     {
         return string.Equals(value, "auto", StringComparison.Ordinal) ||
@@ -2676,11 +2652,6 @@ internal static class TemporalHelpers
                string.Equals(value, "never", StringComparison.Ordinal) ||
                string.Equals(value, "critical", StringComparison.Ordinal);
     }
-
-    /// <summary>
-    /// Parses an ISO 8601 duration string (alias for ParseDuration).
-    /// </summary>
-    public static DurationRecord? ParseIsoDuration(string input) => ParseDuration(input);
 
     /// <summary>
     /// Returns the default largest unit of a duration (the largest non-zero field).
@@ -3077,12 +3048,10 @@ internal static class TemporalHelpers
     }
 
     /// <summary>
-    /// Formats an ISO date as a string.
+    /// Writes an ISO date, with the year of six digits and a sign when four digits do not hold it.
     /// </summary>
-    public static string FormatIsoDate(IsoDate date, string? calendarId = null)
+    public static void AppendIsoDate(ref ValueStringBuilder sb, IsoDate date)
     {
-        var sb = new ValueStringBuilder();
-
         if (date.Year < 0 || date.Year > 9999)
         {
             sb.Append(date.Year >= 0 ? '+' : '-');
@@ -3097,71 +3066,63 @@ internal static class TemporalHelpers
         sb.Append(date.Month.ToString("D2", CultureInfo.InvariantCulture));
         sb.Append('-');
         sb.Append(date.Day.ToString("D2", CultureInfo.InvariantCulture));
+    }
 
-        if (calendarId is not null && !string.Equals(calendarId, "iso8601", StringComparison.Ordinal))
-        {
-            sb.Append("[u-ca=");
-            sb.Append(calendarId);
-            sb.Append(']');
-        }
-
+    /// <summary>
+    /// Formats an ISO time as a string, with the seconds as <see cref="AppendIsoTime"/> writes them.
+    /// </summary>
+    public static string FormatIsoTime(IsoTime time, int precision)
+    {
+        var sb = new ValueStringBuilder();
+        AppendIsoTime(ref sb, time, precision);
         return sb.ToString();
     }
 
     /// <summary>
-    /// Formats an ISO time as a string.
+    /// Writes an ISO time. <paramref name="precision"/> is the number of fractional digits of the second, -1 for as many
+    /// as the time needs, or -2 for a time without seconds.
     /// </summary>
-    public static string FormatIsoTime(IsoTime time, string? precision = null)
+    public static void AppendIsoTime(ref ValueStringBuilder sb, IsoTime time, int precision)
     {
-        var sb = new ValueStringBuilder();
         sb.Append(time.Hour.ToString("D2", CultureInfo.InvariantCulture));
         sb.Append(':');
         sb.Append(time.Minute.ToString("D2", CultureInfo.InvariantCulture));
 
-        // precision = "-2" means minute precision (omit seconds)
-        // precision = "0" means second precision (no fractional seconds)
-        // precision = "1-9" means that many fractional second digits
-        // precision = null or "auto" means show all non-zero components
-
-        if (string.Equals(precision, "-2", StringComparison.Ordinal))
+        if (precision == -2)
         {
-            // Minute precision: omit seconds entirely
-            return sb.ToString();
+            return;
         }
 
         sb.Append(':');
         sb.Append(time.Second.ToString("D2", CultureInfo.InvariantCulture));
 
-        if (string.Equals(precision, "0", StringComparison.Ordinal))
+        var subSecond = time.Millisecond * NanosecondsPerMillisecond + time.Microsecond * NanosecondsPerMicrosecond + time.Nanosecond;
+        if (precision == 0 || (precision == -1 && subSecond == 0))
         {
-            // Second precision: no fractional seconds
-            return sb.ToString();
+            return;
         }
 
-        var subSecond = time.Millisecond * 1_000_000L + time.Microsecond * 1_000L + time.Nanosecond;
+        sb.Append('.');
+        var fraction = subSecond.ToString("D9", CultureInfo.InvariantCulture);
+        sb.Append(precision == -1 ? fraction.AsSpan().TrimEnd('0') : fraction.AsSpan(0, precision));
+    }
 
-        if (precision != null && int.TryParse(precision, NumberStyles.None, CultureInfo.InvariantCulture, out var digits) && digits > 0 && digits <= 9)
+    /// <summary>
+    /// Writes the calendar annotation that the calendarName option asks for.
+    /// https://tc39.es/proposal-temporal/#sec-temporal-formatcalendarannotation
+    /// </summary>
+    public static void AppendCalendarAnnotation(ref ValueStringBuilder sb, string calendar, string calendarName)
+    {
+        var critical = string.Equals(calendarName, "critical", StringComparison.Ordinal);
+        if (string.Equals(calendarName, "never", StringComparison.Ordinal)
+            || (!critical && !string.Equals(calendarName, "always", StringComparison.Ordinal) && string.Equals(calendar, "iso8601", StringComparison.Ordinal)))
         {
-            // Fixed precision: show exactly that many fractional digits
-            if (subSecond != 0 || digits > 0)
-            {
-                sb.Append('.');
-                var fraction = subSecond.ToString("D9", CultureInfo.InvariantCulture);
-                sb.Append(fraction.AsSpan(0, digits));
-            }
-        }
-        else
-        {
-            // Auto precision: show only non-zero fractional seconds, trimmed
-            if (subSecond != 0)
-            {
-                sb.Append('.');
-                var fraction = subSecond.ToString("D9", CultureInfo.InvariantCulture).TrimEnd('0');
-                sb.Append(fraction);
-            }
+            return;
         }
 
-        return sb.ToString();
+        sb.Append(critical ? "[!u-ca=" : "[u-ca=");
+        sb.Append(calendar);
+        sb.Append(']');
     }
 
     /// <summary>
@@ -4701,33 +4662,7 @@ internal static class TemporalHelpers
     {
         // Get the timezone offset
         var offsetNs = timeZoneProvider.GetOffsetNanosecondsFor(timeZone, epochNanoseconds);
-        var localNs = epochNanoseconds + offsetNs;
-
-        // Convert nanoseconds to date/time components
-        var days = (long) (localNs / NanosecondsPerDay);
-        var remaining = (long) (localNs % NanosecondsPerDay);
-        if (remaining < 0)
-        {
-            days--;
-            remaining += NanosecondsPerDay;
-        }
-
-        // Convert days to date
-        var date = DaysToIsoDate(days);
-
-        // Convert remaining nanoseconds to time
-        var hour = (int) (remaining / NanosecondsPerHour);
-        remaining %= NanosecondsPerHour;
-        var minute = (int) (remaining / NanosecondsPerMinute);
-        remaining %= NanosecondsPerMinute;
-        var second = (int) (remaining / NanosecondsPerSecond);
-        remaining %= NanosecondsPerSecond;
-        var millisecond = (int) (remaining / NanosecondsPerMillisecond);
-        remaining %= NanosecondsPerMillisecond;
-        var microsecond = (int) (remaining / NanosecondsPerMicrosecond);
-        var nanosecond = (int) (remaining % NanosecondsPerMicrosecond);
-
-        return new IsoDateTime(date, new IsoTime(hour, minute, second, millisecond, microsecond, nanosecond));
+        return EpochNanosecondsToIsoDateTime(epochNanoseconds + offsetNs);
     }
 
     /// <summary>

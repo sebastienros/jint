@@ -129,7 +129,7 @@ internal sealed partial class PlainMonthDayPrototype : Prototype
     {
         var md = ValidatePlainMonthDay(thisObject);
         var options = TemporalHelpers.GetOptionsObject(_realm, optionsValue);
-        var showCalendar = GetCalendarNameOption(options);
+        var showCalendar = TemporalHelpers.GetCalendarNameOption(_realm, options);
 
         // For non-ISO calendars, always include the year (month-day alone is ambiguous)
         // The year is needed regardless of calendarName option
@@ -234,23 +234,6 @@ internal sealed partial class PlainMonthDayPrototype : Prototype
         var date = fields.ToIsoDate(_engine, _realm, md.Calendar, "constrain");
 
         return _realm.Intrinsics.TemporalPlainDate.Construct(date, md.Calendar);
-    }
-
-    private string GetCalendarNameOption(ObjectInstance? options)
-    {
-        if (options is null)
-            return "auto";
-
-        var calendarName = options.Get("calendarName");
-        if (calendarName.IsUndefined())
-            return "auto";
-
-        var value = TypeConverter.ToString(calendarName);
-        if (!TemporalHelpers.IsValidCalendarNameOption(value))
-        {
-            Throw.RangeError(_realm, $"Invalid calendarName option: {value}");
-        }
-        return value;
     }
 
 }

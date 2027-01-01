@@ -532,7 +532,7 @@ internal sealed class WorkerLink
             return;
         }
 
-        WorkerErrors.ThrowQuotaExceededError(
+        WebApiErrors.ThrowQuotaExceededError(
             engine,
             realm,
             $"Failed to execute '{operation}': the connection already has {queued} messages waiting to be delivered, which is its Options.WebApi.Workers.MaxQueuedMessages limit.",

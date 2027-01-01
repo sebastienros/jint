@@ -96,8 +96,7 @@ internal sealed class JsTaskSignal : JsAbortSignal
                 DomExceptionNames.NotAllowed,
                 "Failed to execute 'setPriority' on 'TaskController': the signal's priority is already changing.");
 
-            var location = _engine._lastSyntaxElement?.Location ?? default;
-            Throw.JavaScriptException(_engine, exception, in location);
+            Throw.JavaScriptException(_engine, exception);
         }
 
         // Step 2: setting the priority a signal already has is not a change, so it fires nothing.

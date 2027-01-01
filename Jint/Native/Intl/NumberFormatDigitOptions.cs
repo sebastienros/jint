@@ -48,9 +48,9 @@ internal readonly record struct NumberFormatDigitOptions(
             Throw.RangeError(realm, $"Invalid roundingIncrement value: {roundingIncrement}");
         }
 
-        var roundingMode = GetStringOption(realm, options, "roundingMode", in RoundingModeValues, "halfExpand");
-        var roundingPriority = GetStringOption(realm, options, "roundingPriority", in RoundingPriorityValues, "auto");
-        var trailingZeroDisplay = GetStringOption(realm, options, "trailingZeroDisplay", in TrailingZeroDisplayValues, "auto");
+        var roundingMode = IntlUtilities.GetStringOption(realm, options, "roundingMode", in RoundingModeValues, "halfExpand");
+        var roundingPriority = IntlUtilities.GetStringOption(realm, options, "roundingPriority", in RoundingPriorityValues, "auto");
+        var trailingZeroDisplay = IntlUtilities.GetStringOption(realm, options, "trailingZeroDisplay", in TrailingZeroDisplayValues, "auto");
 
         // Nothing below reads from the options any more
         if (roundingIncrement != 1)
@@ -163,22 +163,5 @@ internal readonly record struct NumberFormatDigitOptions(
         }
 
         return (int) System.Math.Floor(number);
-    }
-
-    private static string GetStringOption(Realm realm, ObjectInstance options, string property, in StringSearchValues values, string fallback)
-    {
-        var value = options.Get(property);
-        if (value.IsUndefined())
-        {
-            return fallback;
-        }
-
-        var text = TypeConverter.ToString(value);
-        if (!values.Contains(text))
-        {
-            Throw.RangeError(realm, $"Invalid value '{text}' for option '{property}'");
-        }
-
-        return text;
     }
 }

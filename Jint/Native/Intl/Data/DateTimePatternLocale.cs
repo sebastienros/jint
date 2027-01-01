@@ -626,6 +626,65 @@ internal readonly struct DateTimePatternRecord
         RemovedIntervals = removedIntervals;
     }
 
+    /// <summary>
+    /// Reads a record as the generators of both resources write it: the slots, then the formats and the intervals, each
+    /// sorted and followed by those of the parent that the locale does not have.
+    /// </summary>
+    internal static DateTimePatternRecord Read(ref CldrDataReader reader, int slotCount)
+    {
+        var count = reader.ReadVarint();
+        var slotIndexes = new byte[count];
+        var slotValues = new string[count];
+        var slot = -1;
+        for (var j = 0; j < count; j++)
+        {
+            slot += reader.ReadVarint() + 1;
+            if (slot >= slotCount || slot > byte.MaxValue)
+            {
+                reader.ThrowCorrupt();
+            }
+
+            slotIndexes[j] = (byte) slot;
+            slotValues[j] = reader.ReadString();
+        }
+
+        var set = new DateTimeSkeletonPattern[reader.ReadVarint()];
+        for (var j = 0; j < set.Length; j++)
+        {
+            set[j] = new DateTimeSkeletonPattern(reader.ReadString(), reader.ReadString());
+            if (j > 0 && string.CompareOrdinal(set[j - 1].Skeleton, set[j].Skeleton) >= 0)
+            {
+                reader.ThrowCorrupt();
+            }
+        }
+
+        var removed = new string[reader.ReadVarint()];
+        for (var j = 0; j < removed.Length; j++)
+        {
+            removed[j] = reader.ReadString();
+        }
+
+        var setIntervals = new DateTimeIntervalPattern[reader.ReadVarint()];
+        for (var j = 0; j < setIntervals.Length; j++)
+        {
+            var skeleton = reader.ReadString();
+            setIntervals[j] = new DateTimeIntervalPattern(skeleton, reader.ReadField(), reader.ReadString());
+            if (j > 0 && DateTimeIntervalPattern.Compare(in setIntervals[j - 1], in setIntervals[j]) >= 0)
+            {
+                reader.ThrowCorrupt();
+            }
+        }
+
+        var removedIntervals = new DateTimeIntervalPattern[reader.ReadVarint()];
+        for (var j = 0; j < removedIntervals.Length; j++)
+        {
+            var skeleton = reader.ReadString();
+            removedIntervals[j] = new DateTimeIntervalPattern(skeleton, reader.ReadField(), "");
+        }
+
+        return new DateTimePatternRecord(slotIndexes, slotValues, set, removed, setIntervals, removedIntervals);
+    }
+
     internal byte[] SlotIndexes { get; }
 
     internal string[] SlotValues { get; }

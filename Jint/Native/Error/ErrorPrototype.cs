@@ -84,43 +84,17 @@ internal sealed partial class ErrorPrototype : ErrorInstance
         }
 
         // 4. Perform ? SetterThatIgnoresPrototypeProperties(this value, %Error.prototype%, "stack", v).
-        SetterThatIgnoresPrototypeProperties(thisObject, this, CommonProperties.Stack, value);
+        Native.Prototype.SetterThatIgnoresPrototypeProperties(
+            _realm,
+            thisObject,
+            this,
+            CommonProperties.Stack,
+            value,
+            notAnObject: "Error.prototype.stack setter called on non-object",
+            isHome: "Cannot set the \"stack\" property directly on %Error.prototype%");
 
         // 5. Return undefined.
         return Undefined;
-    }
-
-    /// <summary>
-    /// https://tc39.es/ecma262/#sec-SetterThatIgnoresPrototypeProperties
-    /// </summary>
-    private void SetterThatIgnoresPrototypeProperties(JsValue thisValue, ObjectInstance home, JsValue p, JsValue v)
-    {
-        // 1. If this is not an Object, throw a TypeError exception.
-        if (thisValue is not ObjectInstance objectInstance)
-        {
-            Throw.TypeError(_realm, "Error.prototype.stack setter called on non-object");
-            return;
-        }
-
-        // 2. If SameValue(this, home) is true, throw a TypeError exception.
-        if (SameValue(thisValue, home))
-        {
-            Throw.TypeError(_realm, "Cannot set the \"stack\" property directly on %Error.prototype%");
-            return;
-        }
-
-        // 3. Let desc be ? this.[[GetOwnProperty]](p).
-        // 4. If desc is undefined, perform ? CreateDataPropertyOrThrow(this, p, v).
-        // Whether the descriptor exists is all steps 3-5 ask of it, so probe instead of materializing.
-        if (!objectInstance.HasOwnProperty(p))
-        {
-            objectInstance.CreateDataPropertyOrThrow(p, v);
-        }
-        else
-        {
-            // 5. Else, perform ? Set(this, p, v, true).
-            objectInstance.Set(p, v, throwOnError: true);
-        }
     }
 
     /// <summary>

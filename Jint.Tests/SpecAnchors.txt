@@ -1034,6 +1034,7 @@ ecma402 sec-datetimeformat-range-pattern-record
 ecma402 sec-defaultlocale
 ecma402 sec-defaultnumberoption
 ecma402 sec-durationsign
+ecma402 sec-filterlocales
 ecma402 sec-formatdatetime
 ecma402 sec-formatdatetimepattern
 ecma402 sec-formatdatetimerange
@@ -1271,6 +1272,7 @@ proposal-temporal sec-applyunsignedroundingmode
 proposal-temporal sec-checkisodaysrange
 proposal-temporal sec-createdatetimeformat
 proposal-temporal sec-date.prototype.totemporalinstant
+proposal-temporal sec-getoption
 proposal-temporal sec-getunsignedroundingmode
 proposal-temporal sec-isvalidduration
 proposal-temporal sec-properties-of-the-temporal-duration-prototype-object
@@ -1315,6 +1317,7 @@ proposal-temporal sec-temporal-differencezoneddatetimewithrounding
 proposal-temporal sec-temporal-differencezoneddatetimewithtotal
 proposal-temporal sec-temporal-disambiguatepossibleepochnanoseconds
 proposal-temporal sec-temporal-duration-objects
+proposal-temporal sec-temporal-formatcalendarannotation
 proposal-temporal sec-temporal-formatoffsettimezoneidentifier
 proposal-temporal sec-temporal-getdifferencesettings
 proposal-temporal sec-temporal-getepochnanosecondsfor
@@ -1325,6 +1328,7 @@ proposal-temporal sec-temporal-getroundingmodeoption
 proposal-temporal sec-temporal-getstartofday
 proposal-temporal sec-temporal-gettemporalcalendarslotvaluewithisodefault
 proposal-temporal sec-temporal-gettemporalrelativetooption
+proposal-temporal sec-temporal-gettemporalshowcalendarnameoption
 proposal-temporal sec-temporal-gettemporalunitvaluedoption
 proposal-temporal sec-temporal-instant-objects
 proposal-temporal sec-temporal-internal-duration-records

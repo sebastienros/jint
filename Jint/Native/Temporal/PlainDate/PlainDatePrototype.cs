@@ -265,48 +265,19 @@ internal sealed partial class PlainDatePrototype : Prototype
     /// </summary>
     [JsFunction(Length = 1)]
     private JsDuration Until(JsValue thisObject, JsValue other, JsValue options)
-    {
-        var plainDate = ValidatePlainDate(thisObject);
-        var otherDate = _constructor.ToTemporalDate(other);
-
-        // Step 3: Calendar equality check (before reading options per spec)
-        if (!string.Equals(plainDate.Calendar, otherDate.Calendar, StringComparison.Ordinal))
-        {
-            Throw.RangeError(_realm, "Calendars must match for date difference operations");
-        }
-
-        // Date units for PlainDate operations (no time units allowed)
-        var dateUnits = new[] { "year", "month", "week", "day" };
-
-        // GetDifferenceSettings reads options in correct order per spec
-        var fallbackSmallestUnit = "day";
-        var fallbackLargestUnit = "auto"; // Will be resolved after reading smallestUnit
-
-        var settings = TemporalHelpers.GetDifferenceSettings(
-            _realm,
-            options,
-            "until",
-            fallbackSmallestUnit,
-            fallbackLargestUnit,
-            dateUnits);
-
-        // Resolve "auto" largestUnit to LargerOfTwoTemporalUnits(smallestUnit, "day")
-        var largestUnit = settings.LargestUnit;
-        if (string.Equals(largestUnit, "auto", StringComparison.Ordinal))
-        {
-            largestUnit = TemporalHelpers.LargerOfTwoTemporalUnits(settings.SmallestUnit, "day");
-        }
-
-        ValidateUnitRange(largestUnit, settings.SmallestUnit);
-
-        return DifferenceTemporalPlainDate(plainDate, otherDate, largestUnit, settings.SmallestUnit, settings.RoundingIncrement, settings.RoundingMode, negate: false);
-    }
+        => Difference(thisObject, other, options, isSince: false);
 
     /// <summary>
     /// https://tc39.es/proposal-temporal/#sec-temporal.plaindate.prototype.since
     /// </summary>
     [JsFunction(Length = 1)]
     private JsDuration Since(JsValue thisObject, JsValue other, JsValue options)
+        => Difference(thisObject, other, options, isSince: true);
+
+    /// <summary>
+    /// What until and since share: they differ in the sign of the result and in the direction it is rounded.
+    /// </summary>
+    private JsDuration Difference(JsValue thisObject, JsValue other, JsValue options, bool isSince)
     {
         var plainDate = ValidatePlainDate(thisObject);
         var otherDate = _constructor.ToTemporalDate(other);
@@ -321,16 +292,13 @@ internal sealed partial class PlainDatePrototype : Prototype
         var dateUnits = new[] { "year", "month", "week", "day" };
 
         // GetDifferenceSettings reads options in correct order per spec
-        // and negates rounding mode for "since" operation
-        var fallbackSmallestUnit = "day";
-        var fallbackLargestUnit = "auto"; // Will be resolved after reading smallestUnit
-
+        // and negates the rounding mode for "since"
         var settings = TemporalHelpers.GetDifferenceSettings(
             _realm,
             options,
-            "since",
-            fallbackSmallestUnit,
-            fallbackLargestUnit,
+            isSince ? "since" : "until",
+            "day",
+            "auto", // resolved below, once smallestUnit is known
             dateUnits);
 
         // Resolve "auto" largestUnit to LargerOfTwoTemporalUnits(smallestUnit, "day")
@@ -342,7 +310,7 @@ internal sealed partial class PlainDatePrototype : Prototype
 
         ValidateUnitRange(largestUnit, settings.SmallestUnit);
 
-        return DifferenceTemporalPlainDate(plainDate, otherDate, largestUnit, settings.SmallestUnit, settings.RoundingIncrement, settings.RoundingMode, negate: true);
+        return DifferenceTemporalPlainDate(plainDate, otherDate, largestUnit, settings.SmallestUnit, settings.RoundingIncrement, settings.RoundingMode, negate: isSince);
     }
 
     /// <summary>
@@ -637,63 +605,16 @@ internal sealed partial class PlainDatePrototype : Prototype
         return TemporalHelpers.GetEpochNanosecondsFor(_realm, _engine.Options.Temporal.TimeZoneProvider, timeZone, dateTime, disambiguation);
     }
 
-    private static System.Numerics.BigInteger IsoDateTimeToNanoseconds(IsoDateTime dateTime)
-    {
-        var days = TemporalHelpers.IsoDateToDays(dateTime.Year, dateTime.Month, dateTime.Day);
-        var timeNs = dateTime.Time.TotalNanoseconds();
-        return (System.Numerics.BigInteger) days * TemporalHelpers.NanosecondsPerDay + timeNs;
-    }
-
     private static string FormatDate(IsoDate date, string calendar, string calendarName = "auto")
     {
         var sb = new ValueStringBuilder();
-
-        if (date.Year < 0 || date.Year > 9999)
-        {
-            sb.Append(date.Year >= 0 ? '+' : '-');
-            sb.Append(System.Math.Abs(date.Year).ToString("D6", CultureInfo.InvariantCulture));
-        }
-        else
-        {
-            sb.Append(date.Year.ToString("D4", CultureInfo.InvariantCulture));
-        }
-
-        sb.Append('-');
-        sb.Append(date.Month.ToString("D2", CultureInfo.InvariantCulture));
-        sb.Append('-');
-        sb.Append(date.Day.ToString("D2", CultureInfo.InvariantCulture));
-
-        // Add calendar annotation based on calendarName option
-        var showCalendar = calendarName switch
-        {
-            "always" => true,
-            "never" => false,
-            "critical" => true,
-            "auto" => !string.Equals(calendar, "iso8601", StringComparison.Ordinal),
-            _ => !string.Equals(calendar, "iso8601", StringComparison.Ordinal)
-        };
-
-        if (showCalendar)
-        {
-            sb.Append('[');
-            if (string.Equals(calendarName, "critical", StringComparison.Ordinal))
-            {
-                sb.Append('!');
-            }
-
-            sb.Append("u-ca=");
-            sb.Append(calendar);
-            sb.Append(']');
-        }
-
+        TemporalHelpers.AppendIsoDate(ref sb, date);
+        TemporalHelpers.AppendCalendarAnnotation(ref sb, calendar, calendarName);
         return sb.ToString();
     }
 
     private DurationRecord ToTemporalDurationRecord(JsValue value)
-    {
-        var duration = _realm.Intrinsics.TemporalDuration.ToTemporalDuration(value);
-        return duration.DurationRecord;
-    }
+        => _realm.Intrinsics.TemporalDuration.ToDurationRecord(value);
 
     /// <summary>
     /// https://tc39.es/proposal-temporal/#sec-temporal-totemporalcalendaridentifier

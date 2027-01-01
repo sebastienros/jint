@@ -9,32 +9,8 @@ namespace Jint.WebApi.WebSockets;
 /// </summary>
 internal static class WebSocketValues
 {
-    private const double UnsignedShortRange = 65536d;
-
     /// <summary>The largest <c>unsigned short</c>, which is what <c>[Clamp]</c> saturates at.</summary>
     internal const int UnsignedShortMax = 65535;
-
-    /// <summary>
-    /// The plain <c>unsigned short</c> conversion, https://webidl.spec.whatwg.org/#js-unsigned-short: a value
-    /// that is not finite becomes zero, and anything else is truncated towards zero and wrapped modulo
-    /// 2<sup>16</sup> — so <c>{ code: 65536 }</c> is 0 and <c>{ code: -1 }</c> is 65535.
-    /// </summary>
-    internal static int ToUnsignedShort(JsValue value)
-    {
-        var number = TypeConverter.ToNumber(value);
-        if (!double.IsFinite(number))
-        {
-            return 0;
-        }
-
-        var wrapped = Math.Truncate(number) % UnsignedShortRange;
-        if (wrapped < 0)
-        {
-            wrapped += UnsignedShortRange;
-        }
-
-        return (int) wrapped;
-    }
 
     /// <summary>
     /// The <c>[Clamp] unsigned short</c> conversion, https://webidl.spec.whatwg.org/#Clamp — which is what
