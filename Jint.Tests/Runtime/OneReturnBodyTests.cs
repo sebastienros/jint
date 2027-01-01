@@ -75,11 +75,16 @@ public class OneReturnBodyTests
 
     private static string Outcome(string script, Action<Options>? configure = null)
     {
+        // Twice, for the second run to find the handlers and the caches of the first.
         var engine = CreateEngine(configure);
+        return Outcome(engine, script) + " then " + Outcome(engine, script);
+    }
+
+    private static string Outcome(Engine engine, string script)
+    {
         try
         {
-            // Twice, for the second run to find the handlers and the caches of the first.
-            return engine.Evaluate(script) + " then " + engine.Evaluate(script);
+            return engine.Evaluate(script).ToString();
         }
         catch (JavaScriptException e)
         {
