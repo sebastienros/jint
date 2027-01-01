@@ -159,7 +159,7 @@ await copy;
   the engine only after that: a later read of an unsent body throws `InvalidOperationException`.
 - The body can be read once, and only asynchronously. `ReadAsStream()` and `Read` throw `NotSupportedException`.
 - Dispose the response when you stop early. That cancels the stream, and an outbound `fetch` behind it. After
-  `InvokeFetchHandler`, and while the engine is running something else, this happens on the engine's next turn.
+  `InvokeFetchHandler`, or while another call is using the engine, this happens on the engine's next turn.
 - After `InvokeFetchHandlerAsync` each read has fresh [constraints](../constraints.md), and `PromiseTimeout` bounds its
   wait. After `InvokeFetchHandler` a read is a job of your pump, and jobs share one budget until the next call, so a
   long body can reach `LimitStatements`: call `engine.Constraints.Reset()` before `engine.Tasks.ProcessTasks()`.

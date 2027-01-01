@@ -1271,9 +1271,10 @@ returned value never sees it happen.
 - **A streamed answer is pulled by the host, and each read is bounded.** A `Response` whose body
   is a stream is handed over as content that takes one chunk for each read of the host, so
   `pull()` is called for a read, or to fill the queue up to its high water mark. `enqueue` does
-  not stop at that mark, so a script can still fill the queue, within its budget. After
-  `InvokeFetchHandlerAsync` each read is an entry of its own, with fresh constraints and
-  `PromiseTimeout` on its wait; after `InvokeFetchHandler` a read is a job of the host's pump.
+  not stop at that mark, so a script can still fill the queue, within the limits of each turn
+  that it runs in. After `InvokeFetchHandlerAsync` each read is an entry of its own, with fresh
+  constraints and `PromiseTimeout` on its wait; after `InvokeFetchHandler` a read is a job of the
+  host's pump.
   The number of reads is the script's to choose: a body has no end of its own. `LimitMemory`
   holds from one chunk the host takes to the next, so a script that keeps producing chunks
   allocates without bound in total, and can keep what it allocates. A host that needs a bound
