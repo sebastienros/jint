@@ -99,23 +99,30 @@ whose script gives a child the container's height, 416px, then 432px, without en
 | Intrinsic rows (`ContentRows`, `IntrinsicRows`) | The row rule's count, as if no height in the box were authored |
 | Used rows, own height | The larger of the height and the intrinsic rows. A height inside the box never adds to it |
 | Used rows, `auto` height (`GrownRows`) | The larger of the intrinsic rows and its in-flow children's used rows: what a child's height adds takes up the box's own row first |
-| Reported height (`ExactHeight`) | The exact pixels, unless the content needs more rows |
+| Height (`HeightOf`, `ExactHeight`) | The exact pixels, unless the content needs more rows |
+| Occupied height (`OccupiedHeight`) | The height. For a box as tall as the viewport, what its content needs when that is more |
+| Reported height (`ReportedHeight`) | The height. For the root and the body, the occupied height |
 | Where the children start (`StartOf`) | At the box's second row when they fit below it, else at its top |
 | Children without room (`Squeeze`) | Each keeps its intrinsic rows; what heights add is given in tree order while there is room |
 
-- **Boxes still nest**, which the hit test needs: a box always has room for the intrinsic rows inside it. The rectangle
+- **Boxes nest in what their parents occupy**, which the hit test needs: a box always has room for the intrinsic rows inside it. The rectangle
   of a squeezed box is what it has room for. `offsetHeight`, `clientHeight`, the computed `height` and a `ResizeObserver`
   answer the height it asks for, as in a browser, where it would overflow.
 - **An out-of-flow child adds its intrinsic rows alone**, and moves up as far as it must to end inside its parent.
-- **A height of the viewport is only a minimum** (`IsViewportSized`): that of the root, of the body, and a percentage whose
-  parents are percentages up to the body, as in `html, body, #root { height: 100% }`. What overflows them
-  [scrolls the viewport](https://drafts.csswg.org/css-overflow-3/#overflow-propagation), so four 400px sections in such a
-  root are 400px each. A `height: 400px` in such a body stays 400px.
+- **Content can stick out of a box as tall as the viewport** (`IsViewportSized`): one whose height is a percentage, or a
+  share of a definite flex container, all the way up to the body, as in `html, body, #root { height: 100% }` and a
+  `flex: 1` in that root. What overflows such a box
+  [scrolls the viewport](https://drafts.csswg.org/css-overflow-3/#overflow-propagation). So the box *reports* its height,
+  and a percentage in it is of that, but it *occupies* what its content needs: its next sibling starts below that, and the
+  document is that long. Four 400px sections in such a root are 400px each, in a root of 720px and a document of 1600px.
+  A `height: 400px` in such a body stays 400px and bounds what is in it. The body and the root report the document's height.
+- **The hit test passes over an element below what it occupies** (`ReachOf`) and hits it inside what it reports, so a click
+  on the fourth section hits that section, and one beside it the body.
 - **A box with its own height is not stretched** by a row or a grid. An item that a definite flex container sizes does not
   count the heights inside it when the space is shared, so a chart in it can shrink again.
 - **Growth without end that CSS does not have is left in two places**, both with a child set to its container's height
-  beside other content: an `auto` container whose other content is empty, because that has a row here, and a container
-  whose height is a percentage of the viewport, because that is a minimum here.
+  beside other content: an `auto` container whose other content is empty, because that has a row here, and the body itself,
+  because it reports the document's height.
 - **Boxes above a height move up**: an `auto` box gives up its own row when a height inside it needs it, a row for each
   level of nesting.
 

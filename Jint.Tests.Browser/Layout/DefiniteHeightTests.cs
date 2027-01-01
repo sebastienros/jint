@@ -65,21 +65,76 @@ public sealed class DefiniteHeightTests
 
     /// <summary>
     /// What overflows the body scrolls the viewport (https://drafts.csswg.org/css-overflow-3/#overflow-propagation), so a
-    /// height that is a percentage of the viewport all the way up is only a minimum.
+    /// height that is a percentage of the viewport all the way up, or a share of one, does not bound what is in it: the
+    /// sections keep their heights, and the document is as long as they are.
     /// </summary>
     [TestCase("html, body { height: 100% }", TestName = "{m}(html and body)")]
     [TestCase("html { height: 100% } body { min-height: 100% }", TestName = "{m}(html)")]
     [TestCase("html, body, #root { height: 100% }", TestName = "{m}(root)")]
     [TestCase("html, body, #root, #app { height: 100% }", TestName = "{m}(root and app)")]
     [TestCase("html, body { height: 100% } #root { height: calc(100% - 50px) }", TestName = "{m}(part of it)")]
+    [TestCase("html, body, #root { height: 100% } #root { display: flex; flex-direction: column } #app { flex: 1 }", TestName = "{m}(column)")]
+    [TestCase("html, body, #root { height: 100% } #root { display: flex; flex-direction: column } #app { flex: 1; height: 0; overflow: auto }", TestName = "{m}(column and no height)")]
+    [TestCase("html, body, #root { height: 100% } #root { display: flex } #app { flex: 1 }", TestName = "{m}(row)")]
+    [TestCase("html, body, #root { height: 100% } #root { display: flex; flex-wrap: wrap } #app { flex: 1 }", TestName = "{m}(wrapping row)")]
     public async Task ADocumentIsAsLongAsItsContentWhenItsHeightsAreTheViewports(string heights)
     {
         await using var browser = new global::Jint.Browser.Browser();
         var page = await PageAsync(browser, $"<style>{heights}</style><div id=root><div id=app>{Sections}</div></div><p id=after>after</p>");
         (await SectionHeightsAsync(page)).Should().Be("400,400,400,400");
-        (await HitAsync(page, "s3")).Should().Be("s3");
-        (await HitAsync(page, "after")).Should().Be("after");
-        await NestsAsync(page);
+        foreach (var id in new[] { "s0", "s1", "s2", "s3", "after" })
+        {
+            (await HitAsync(page, id)).Should().Be(id);
+            await PointsAgreeAsync(page);
+        }
+
+        (await page.EvaluateAsync<string>("scrollTo(0, 1e6); [after.getBoundingClientRect().bottom - innerHeight, s3.getBoundingClientRect().bottom - after.getBoundingClientRect().top, scrollY + innerHeight - document.documentElement.scrollHeight].join()")).Should().Be("0,0,0");
+        await page.EvaluateAsync("scrollTo(0, 0); window.clicked = ''; addEventListener('click', e => clicked += e.target.id); void 0");
+        (await page.ClickAsync("#s3")).Should().BeTrue();
+        (await page.EvaluateAsync<string>("clicked")).Should().Be("s3");
+        page.Errors.Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// A box whose height is the viewport's answers that height and not its content's, which sticks out of it as in CSS. A
+    /// click on what sticks out hits that, and one beside it what is under both.
+    /// </summary>
+    [TestCase("#root { height: 100% }", 720, 1600)]
+    [TestCase("#root { height: 100% } #app { height: 50% }", 720, 360)]
+    [TestCase("#root { height: 100%; display: flex; flex-direction: column } #app { flex: 1 }", 720, 704)]
+    [TestCase("#root { height: 100%; display: flex } #app { flex: 1 }", 720, 704)]
+    [TestCase("#root { height: 50%; display: flex; flex-direction: column } #app { flex: 1 } #inner { height: 100% }", 360, 344)]
+    public async Task ABoxAsTallAsTheViewportAnswersItsHeightAndNotItsContents(string heights, int root, int app)
+    {
+        await using var browser = new global::Jint.Browser.Browser();
+        var page = await PageAsync(browser, $$"""
+            <style>html, body { height: 100% } #app { width: 400px } {{heights}}</style>
+            <div id=root><div id=app><div id=inner>{{Sections}}</div></div></div>
+            <script>
+              window.observed = {};
+              const observer = new ResizeObserver(entries => entries.forEach(e => observed[e.target.id] = e.contentRect.height));
+              observer.observe(root); observer.observe(app);
+              window.heights = e => [e.getBoundingClientRect().height, e.clientHeight, e.offsetHeight, parseFloat(getComputedStyle(e).height), observed[e.id]].join();
+            </script>
+            """);
+        await IdleAsync(page);
+        (await page.EvaluateAsync<string>("heights(root)")).Should().Be(string.Join(",", Enumerable.Repeat(root, 5)));
+        (await page.EvaluateAsync<string>("heights(app)")).Should().Be(string.Join(",", Enumerable.Repeat(app, 5)));
+        (await page.EvaluateAsync<string>("[root.scrollHeight, document.body.offsetHeight, document.documentElement.scrollHeight].join()")).Should().Be("1600,1600,1600");
+        (await page.EvaluateAsync<string>("scrollTo(0, 800); document.elementFromPoint(10, 300).id")).Should().Be("s2");
+        (await page.EvaluateAsync<string>("document.elementsFromPoint(10, 300).map(e => e.id || e.tagName).join()"))
+            .Should().Be(await page.EvaluateAsync<string>("[s2, inner, app, root, document.body, document.documentElement].filter(e => e.getBoundingClientRect().bottom > 300).map(e => e.id || e.tagName).join()"));
+        await PointsAgreeAsync(page);
+    }
+
+    /// <summary>A box placed from the bottom of one as tall as the viewport, or laid over it, goes by the height that one answers.</summary>
+    [Test]
+    public async Task APositionedBoxGoesByTheHeightOfABoxAsTallAsTheViewport()
+    {
+        await using var browser = new global::Jint.Browser.Browser();
+        var page = await PageAsync(browser, $"<style>html, body, #root {{ height: 100% }} #root {{ position: relative }}</style><div id=root>{Sections}<i id=badge style='position:absolute;bottom:20px;right:0;width:50px'></i><div id=layer style='position:absolute;inset:0;pointer-events:none'></div></div>");
+        (await page.EvaluateAsync<string>("[badge.getBoundingClientRect().bottom, document.documentElement.scrollHeight].join()")).Should().Be("700,1600");
+        await PointsAgreeAsync(page);
     }
 
     [TestCase("#root { height: 400px }")]
@@ -171,6 +226,37 @@ public sealed class DefiniteHeightTests
         await SettlesAtAsync(page, size);
     }
 
+    /// <summary>
+    /// A chart as tall as a container that is as tall as the viewport, or as its share of it, follows the viewport both ways,
+    /// also beside a title, which makes the document longer than the viewport and the container no taller.
+    /// </summary>
+    [TestCase("Recharts", "height:100%", 0)]
+    [TestCase("AutoSizer", "height:100%", 0)]
+    [TestCase("Chart.js", "height:100%", 0)]
+    [TestCase("Recharts", "flex:1", 16)]
+    [TestCase("AutoSizer", "flex:1", 16)]
+    [TestCase("Chart.js", "flex:1", 16)]
+    [TestCase("Chart.js", "flex:1;height:0", 16)]
+    public async Task AChartFollowsTheViewport(string library, string container, int taken)
+    {
+        foreach (var beside in new[] { "", "<h2>title</h2>" })
+        {
+            await using var browser = new global::Jint.Browser.Browser(new BrowserOptions { Viewport = new Viewport(1280, 1080) });
+            var page = await PageAsync(browser, $"<style>html, body, #root {{ height: 100% }} #root {{ display: {(taken > 0 ? "flex" : "block")}; flex-direction: column }}</style><div id=root>{Chart(library, container, beside)}</div>");
+            foreach (var height in new[] { 1080, 700, 1080 })
+            {
+                await page.SetViewportSizeAsync(1280, height);
+                await page.EvaluateAsync("log.length = 0; void 0");
+                await IdleAsync(page);
+                (await page.EvaluateAsync<string>("[container.offsetHeight, chart.offsetHeight].join()")).Should().Be($"{height - taken},{height - taken}", $"{beside} {await page.EvaluateAsync<string>("log.join()")}");
+                (await page.EvaluateAsync<int>("log.length")).Should().BeLessThanOrEqualTo(1);
+                await PointsAgreeAsync(page);
+            }
+
+            page.Errors.Should().BeEmpty();
+        }
+    }
+
     /// <summary>Every SVG element is a box with a row, so a drawing with more of them than its height has rows is as tall as they are.</summary>
     [Test]
     public async Task AChartWithMoreElementsThanRowsSettlesAtItsRows()
@@ -217,16 +303,19 @@ public sealed class DefiniteHeightTests
     }
 
     /// <summary>
-    /// A chart as tall as a container that is as tall as its content, title included, grows without end in CSS too. The
-    /// other two do not: an empty box has a row here, and a percentage of the viewport is a minimum here.
+    /// A chart as tall as a container that is as tall as its content, title included, grows without end in CSS too. Beside
+    /// an empty box, or in a body as tall as the viewport, it does not in CSS. Here the empty box has a row, and the body
+    /// answers the height of the document.
     /// </summary>
     [TestCase("", "<h2>title</h2>")]
     [TestCase("", "<div></div>")]
-    [TestCase("height:100%", "<h2>title</h2>")]
+    [TestCase("body", "<h2>title</h2>")]
     public async Task AChartBesideOtherContentInAContainerThatGrowsDoesNotSettle(string container, string beside)
     {
         await using var browser = new global::Jint.Browser.Browser();
-        var page = await PageAsync(browser, "<style>html, body { height: 100% }</style>" + Chart("Chart.js", container, beside));
+        var page = await PageAsync(browser, "<style>html, body { height: 100% }</style>" + (container == "body"
+            ? Chart("Chart.js", "", beside).Replace("<div id=container", "<body id=container><div", StringComparison.Ordinal)
+            : Chart("Chart.js", container, beside)));
         await IdleAsync(page);
         (await page.EvaluateAsync<string>("[log.length, log[59] - log[58]].join()")).Should().Be("60,16");
     }
@@ -278,19 +367,7 @@ public sealed class DefiniteHeightTests
 
         await NestsAsync(page);
 
-        // Every point agrees with the complete layout's order: the last box, in tree order, that holds it.
-        (await page.EvaluateAsync<string>("""
-            (() => {
-              const boxes = [...document.querySelectorAll('html, body, body *')].map(e => [e, e.getBoundingClientRect()]);
-              const wrong = [];
-              for (let y = 2; y < 716; y += 7) for (const x of [5, 160, 700]) {
-                const hit = boxes.filter(([, r]) => x >= r.left && x < r.right && y >= r.top && y < r.bottom).pop();
-                const actual = document.elementFromPoint(x, y);
-                if ((hit ? hit[0] : null) !== actual) wrong.push(`${x},${y}: ${actual && actual.outerHTML.slice(0, 40)}`);
-              }
-              return wrong.slice(0, 5).join(' | ');
-            })()
-            """)).Should().BeEmpty();
+        await PointsAgreeAsync(page);
     }
 
     /// <summary>What a kept count says after a change is what a fresh one does.</summary>
@@ -304,6 +381,9 @@ public sealed class DefiniteHeightTests
     [TestCase("outer.style.height = ''")]
     [TestCase("outer.style.display = 'flex'")]
     [TestCase("document.documentElement.style.height = document.body.style.height = '100%'; outer.style.height = '100%'")]
+    [TestCase("document.documentElement.style.height = document.body.style.height = '100%'; column.style.height = '100%'")]
+    [TestCase("document.documentElement.style.height = document.body.style.height = '100%'; column.style.height = '100%'; snapshot(); column.style.height = '20px'")]
+    [TestCase("document.documentElement.style.height = document.body.style.height = '100%'; snapshot(); column.style.height = '100%'; column.lastElementChild.style.height = '0'; snapshot(); column.style.flexDirection = 'row'")]
     [TestCase("document.styleSheets[0].insertRule('#plain { height: 90px }', 0)")]
     [TestCase("item.style.minWidth = '300px'")]
     [TestCase("item.style.height = '90px'")]
@@ -338,7 +418,7 @@ public sealed class DefiniteHeightTests
             var actual = await page.EvaluateAsync<string>("snapshot()");
             if (customized) expected = actual;
             else actual.Should().Be(expected);
-            await NestsAsync(page);
+            await PointsAgreeAsync(page);
             page.Errors.Should().BeEmpty();
         }
     }
@@ -381,6 +461,26 @@ public sealed class DefiniteHeightTests
             })()
             """);
 
+    // Every point of the viewport hits the last box, in tree order, that holds it, by the rectangles script reads and by the
+    // complete layout.
+    private static async Task PointsAgreeAsync(Page page)
+    {
+        (await page.EvaluateAsync<string>("""
+            (() => {
+              const boxes = [...document.querySelectorAll('html, body, body *')].filter(e => getComputedStyle(e).pointerEvents !== 'none').map(e => [e, e.getBoundingClientRect()]);
+              const wrong = [];
+              for (let y = 2; y < innerHeight; y += 7) for (const x of [5, 160, 700, 1260]) {
+                const hit = boxes.filter(([, r]) => x >= r.left && x < r.right && y >= r.top && y < r.bottom).pop();
+                const actual = document.elementFromPoint(x, y);
+                if ((hit ? hit[0] : null) !== actual) wrong.push(`${x},${y}: ${actual && actual.outerHTML.slice(0, 40)}`);
+              }
+              return wrong.slice(0, 5).join(' | ');
+            })()
+            """)).Should().BeEmpty();
+        await PointHitTestTests.Compare(page);
+    }
+
+    // No box sticks out of its parent's. Not for a box as tall as the viewport, which its content can stick out of.
     private static async Task NestsAsync(Page page)
         => (await page.EvaluateAsync<string>("""
             [...document.querySelectorAll('body, body *')].filter(e => {

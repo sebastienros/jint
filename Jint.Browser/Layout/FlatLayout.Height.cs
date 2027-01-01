@@ -10,16 +10,23 @@ internal sealed partial class FlatLayout
 {
     internal sealed partial class SizeQuery
     {
-        // DefiniteOf's answer beside a number of pixels and NaN, which is indefinite: definite in a size only the layout
+        // What DefiniteOf answers beside a number of pixels and NaN, which is indefinite: definite in a size only the layout
         // knows, since a flex container gives it (https://drafts.csswg.org/css-flexbox/#definite-sizes).
         private const double Flexed = double.PositiveInfinity;
 
+        // OfViewport: the height is the viewport's or a share of it all the way down (IsViewportSized).
+        private readonly record struct DefiniteHeight(double Pixels, bool OfViewport);
+
         // Each allocated by the first authored height a query meets.
         private Dictionary<Element, string?>? _heightTexts;
-        private Dictionary<Element, double>? _definite;
+        private Dictionary<Element, DefiniteHeight>? _definite;
         private Dictionary<Element, double>? _childrenSizes;
+        private Dictionary<Element, double>? _placedSizes;
 
-        // The boxes placed shorter than HeightOf says, because what holds them has no room for the rest.
+        // The viewport-sized boxes that take up more than their height.
+        private Dictionary<Element, double>? _occupied;
+
+        // The boxes placed shorter than what they occupy, because what holds them has no room for the rest.
         private Dictionary<Element, double>? _fitted;
 
         // The lines of each wrapping row, or the rows of each grid, as its items are placed in them.
@@ -134,16 +141,19 @@ internal sealed partial class FlatLayout
         /// </summary>
         private double? OwnHeight(Element element)
             => HeightText(element) is not { } text || IsOutOfFlow(element, cascade) ? null
-                : PixelsOf(text) ?? (DefiniteOf(element) is var definite && double.IsFinite(definite) ? definite : null);
+                : PixelsOf(text) ?? (DefiniteOf(element).Pixels is var definite && double.IsFinite(definite) ? definite : null);
 
         // Whether an in-flow box has a height that does not behave as auto: a flex row or a grid does not stretch it.
         private bool HasOwnHeight(Element element) => OwnHeight(element) is not null || IsPercentageOfFlexed(element);
 
         private bool IsPercentageOfFlexed(Element element)
-            => HeightText(element) is { } text && PixelsOf(text) is null && !IsOutOfFlow(element, cascade) && double.IsPositiveInfinity(DefiniteOf(element));
+            => HeightText(element) is { } text && PixelsOf(text) is null && !IsOutOfFlow(element, cascade) && double.IsPositiveInfinity(DefiniteOf(element).Pixels);
 
         private double PercentageOfFlexed(Element element, double parentHeight)
-            => Math.Max(ResolvedLengths.NonNegativePixels(HeightText(element), parentHeight) ?? 0, IntrinsicRows(element) * RowHeight);
+        {
+            var pixels = ResolvedLengths.NonNegativePixels(HeightText(element), parentHeight) ?? 0;
+            return IsViewportSized(element) ? pixels : Math.Max(pixels, IntrinsicRows(element) * RowHeight);
+        }
 
         // A positioned flex column with a pixel height shares it with its growing items, so its rows cover it. Any other
         // positioned box keeps its content's rows, and Overlay gives it the height.
@@ -151,35 +161,63 @@ internal sealed partial class FlatLayout
             => HeightText(element) is { } text && IsOutOfFlow(element, cascade) && FlexRow.IsColumn(element, cascade) ? PixelsOf(text) : null;
 
         /// <summary>
-        /// Whether <paramref name="element"/>'s height is the viewport's or a part of it: the root, the body, or a box whose
-        /// height is a percentage, as that of every parent up to the body, such as an app's
-        /// <c>#root { height: 100% }</c>. The overflow of the body is the viewport's
-        /// (https://drafts.csswg.org/css-overflow-3/#overflow-propagation), so these heights bound nothing: the document is
-        /// as long as what is in it.
+        /// Whether <paramref name="element"/>'s height is the viewport's or a share of it: the root and the body with a
+        /// definite height, and a box whose height is a percentage of such a one or is given by it as a flex container, such
+        /// as an app's <c>#root { height: 100% }</c> and the <c>flex: 1</c> column in it. What overflows the body scrolls
+        /// the viewport (https://drafts.csswg.org/css-overflow-3/#overflow-propagation), so these heights do not bound their
+        /// content: it takes the room it needs (<see cref="OccupiedHeight"/>), and the document is as long as what is in it.
         /// </summary>
-        private bool IsViewportSized(Element element)
-        {
-            var body = document is null ? null : Dom.DomDocumentElements.Body(document);
-            for (var box = element; ; box = BoxParent(box)!)
-            {
-                Step();
-                if (ReferenceEquals(box, document?.DocumentElement) || ReferenceEquals(box, body))
-                {
-                    return true;
-                }
+        private bool IsViewportSized(Element element) => DefiniteOf(element).OfViewport;
 
-                if (HeightText(box) is not { } text || PixelsOf(text) is not null || IsOutOfFlow(box, cascade))
-                {
-                    return false;
-                }
+        private bool IsRootOrBody(Element element)
+            => document is not null && (ReferenceEquals(element, document.DocumentElement) || ReferenceEquals(element, Dom.DomDocumentElements.Body(document)));
+
+        /// <summary>
+        /// The height of the room <paramref name="element"/> takes up: where its next sibling starts, what its parent grows
+        /// to hold, how long the document is. It is <see cref="HeightOf"/>, except that a viewport-sized box takes up as much
+        /// as its content needs. Most boxes use no more rows than their height covers, which is asked first.
+        /// </summary>
+        internal double OccupiedHeight(Element element)
+        {
+            var height = HeightOf(element);
+            if (CountRows(element) * RowHeight <= height || !IsViewportSized(element))
+            {
+                return height;
             }
+
+            var known = _occupied ??= new(ReferenceEqualityComparer.Instance);
+            if (!known.TryGetValue(element, out var occupied))
+            {
+                occupied = Containing(element, height);
+                known.Add(element, occupied);
+            }
+
+            return occupied;
+        }
+
+        /// <summary>
+        /// The height <paramref name="element"/> answers to script and the protocol: <see cref="HeightOf"/>, which its content
+        /// can stick out of when it is viewport-sized. The root and the body answer the document's, which the viewport scrolls.
+        /// </summary>
+        private double ReportedHeight(Element element)
+        {
+            var (height, occupied) = (HeightOf(element), OccupiedHeight(element));
+            return occupied > height && IsRootOrBody(element) ? occupied : height;
+        }
+
+        // The height of parent that a child it stretches or grows shares in: a viewport-sized child shares the height parent
+        // has, and can itself take up more. Any other one is as tall as it says, so it shares what parent takes up.
+        private double SharedHeight(Element child, Element parent)
+        {
+            var (height, occupied) = (HeightOf(parent), OccupiedHeight(parent));
+            return occupied > height && !IsViewportSized(child) ? occupied : height;
         }
 
         /// <summary>
         /// What a percentage height inside <paramref name="target"/> is of: its height in pixels, <see cref="Flexed"/>, or
         /// <see cref="double.NaN"/> when it is not definite.
         /// </summary>
-        private double DefiniteOf(Element target)
+        private DefiniteHeight DefiniteOf(Element target)
         {
             var known = _definite ??= new(ReferenceEqualityComparer.Instance);
             if (known.TryGetValue(target, out var value))
@@ -210,9 +248,10 @@ internal sealed partial class FlatLayout
                     var element = ancestors[^1];
                     ancestors.RemoveAt(ancestors.Count - 1);
                     var text = HeightText(element);
-                    value = !double.IsNaN(value) && (text is null || double.IsPositiveInfinity(value) || GrowsInColumn(element, BoxParent(element)!))
-                        ? Flexed
-                        : ResolvedLengths.NonNegativePixels(text, value) ?? double.NaN;
+                    value = double.IsNaN(value.Pixels) ? OwnDefinite(element, PixelsOf(text))
+                        : text is null || double.IsPositiveInfinity(value.Pixels) || GrowsInColumn(element, BoxParent(element)!)
+                            ? value with { Pixels = Flexed }
+                            : value with { Pixels = ResolvedLengths.NonNegativePixels(text, value.Pixels) ?? double.NaN };
                     known.Add(element, value);
                 }
             }
@@ -224,22 +263,26 @@ internal sealed partial class FlatLayout
             return value;
         }
 
+        private DefiniteHeight OwnDefinite(Element element, double? pixels)
+            => pixels is { } height ? new(height, IsRootOrBody(element)) : new(double.NaN, OfViewport: false);
+
         private bool GrowsInColumn(Element element, Element parent)
             => FlexRow.IsColumn(parent, cascade) && FlexRow.Grow(element, cascade) > 0;
 
         // Whether element's style alone decides DefiniteOf: false when it takes its height, or the size its percentage is
         // of, from its parent.
-        private bool DefiniteWithoutParent(Element element, out double value)
+        private bool DefiniteWithoutParent(Element element, out DefiniteHeight value)
         {
             var text = HeightText(element);
-            if (BoxParent(element) is not { } parent)
+            var parent = BoxParent(element);
+
+            // The root is in the initial containing block.
+            var pixels = parent is null ? ResolvedLengths.NonNegativePixels(text, ViewportOf().Height) : PixelsOf(text);
+            value = OwnDefinite(element, pixels);
+            if (parent is null)
             {
-                // The root, in the initial containing block.
-                value = ResolvedLengths.NonNegativePixels(text, ViewportOf().Height) ?? double.NaN;
                 return true;
             }
-
-            value = PixelsOf(text) ?? double.NaN;
 
             // A percentage of a positioned box's containing block is left to the rows (Overlay), and one of a grid item is
             // of an area this model sizes from its items.
@@ -253,7 +296,7 @@ internal sealed partial class FlatLayout
                 FlexRow.Arrangement.Grid when GridOf(parent) is not null => true,
                 FlexRow.Arrangement.Column when FlexRow.Grow(element, cascade) > 0 => false,
                 FlexRow.Arrangement.Row when text is null && FlexRow.Alignment(element, parent, cascade) == "stretch" => false,
-                _ => text is null || !double.IsNaN(value),
+                _ => text is null || pixels is not null,
             };
         }
 
@@ -323,16 +366,16 @@ internal sealed partial class FlatLayout
             return size;
         }
 
-        // A height reported as it is and not rounded up to the rows it takes: an aspect ratio's or an authored one, unless
-        // the content is taller (for a ratio that is CSS Sizing 4's automatic minimum). Children whose heights need no more
-        // rows than it covers are not: rounding them up would make a box of 360px with a child of 360px 368px tall.
+        // A height that is as it says and not rounded up to the rows it takes: an aspect ratio's or an authored one, unless
+        // the content is taller (for a ratio that is CSS Sizing 4's automatic minimum).
         private double? ExactHeight(Element element)
-        {
-            if ((RatioHeight(element) ?? OwnHeight(element)) is not { } pixels)
-            {
-                return null;
-            }
+            => (RatioHeight(element) ?? OwnHeight(element)) is not { } pixels ? null
+                : IsViewportSized(element) ? pixels : Containing(element, pixels);
 
+        // pixels, or the rows of element's content when those are taller. Children whose heights need no more rows than
+        // pixels covers are not: rounding them up would make a box of 360px with a child of 360px 368px tall.
+        private double Containing(Element element, double pixels)
+        {
             var arrangement = FlexRow.ArrangementOf(element, cascade);
             var content = ContentRows(element, arrangement, out _);
             var grown = GrownRows(element, arrangement, content);
@@ -351,46 +394,54 @@ internal sealed partial class FlatLayout
             }
 
             return SizedByParent(child, parent, arrangement)
-                ? Math.Max((double.IsPositiveInfinity(DefiniteOf(child)) ? intrinsic : used) * RowHeight, OwnHeight(child) ?? 0)
+                ? Math.Max((double.IsPositiveInfinity(DefiniteOf(child).Pixels) ? intrinsic : used) * RowHeight, OwnHeight(child) ?? 0)
                 : HeightOf(child);
         }
 
         /// <summary>
-        /// Where the children of <paramref name="parent"/> start below its top when it is <paramref name="height"/> tall: at
-        /// its second row, or at its top when the heights inside it leave its own row no room.
+        /// Where the children of <paramref name="parent"/> start below its top when it shares out <paramref name="height"/>:
+        /// at its second row, or at its top when the heights inside it leave its own row no room.
         /// </summary>
         private double StartOf(Element parent, double height)
+            => DefiniteInside(parent) ? StartIn(height, (_childrenSizes ??= new(ReferenceEqualityComparer.Instance)).TryGetValue(parent, out var size) ? size : SizeToShare(parent)) : RowHeight;
+
+        // The same for children that have their heights and are placed.
+        private double PlacedStartOf(Element parent, double height)
+            => DefiniteInside(parent) ? StartIn(height, (_placedSizes ??= new(ReferenceEqualityComparer.Instance)).TryGetValue(parent, out var size) ? size : SizeToPlace(parent)) : RowHeight;
+
+        // Shares of a height can add up to a little more than it.
+        private static double StartIn(double height, double size) => RowHeight + size <= height + 0.01 ? RowHeight : 0;
+
+        private double SizeToShare(Element parent)
         {
-            if (!DefiniteInside(parent))
-            {
-                return RowHeight;
-            }
-
-            var known = _childrenSizes ??= new(ReferenceEqualityComparer.Instance);
-            if (!known.TryGetValue(parent, out var size))
-            {
-                var arrangement = FlexRow.ArrangementOf(parent, cascade);
-                size = ChildrenSize(parent, arrangement, child => BaseHeight(child, parent, arrangement));
-                known[parent] = size;
-            }
-
-            return RowHeight + size <= height ? RowHeight : 0;
+            var arrangement = FlexRow.ArrangementOf(parent, cascade);
+            return _childrenSizes![parent] = ChildrenSize(parent, arrangement, child => BaseHeight(child, parent, arrangement));
         }
 
-        // How far down a placed box reaches, before Overlay: its height, or what its parent had room for. Its children are
-        // placed in this and not in what Overlay adds, which later siblings of the box cover.
-        private double ExtentOf(Element element) => _fitted is not null && _fitted.TryGetValue(element, out var extent) ? extent : HeightOf(element);
+        private double SizeToPlace(Element parent)
+            => _placedSizes![parent] = ChildrenSize(parent, FlexRow.ArrangementOf(parent, cascade),
+                child => IsOutOfFlow(child, cascade) ? IntrinsicRows(child) * RowHeight : OccupiedHeight(child));
+
+        // How far down a placed box reaches, before Overlay: what it occupies, or what its parent had room for. Its children
+        // are placed in this and not in what Overlay adds, which later siblings of the box cover.
+        private double ExtentOf(Element element) => _fitted is not null && _fitted.TryGetValue(element, out var extent) ? extent : OccupiedHeight(element);
+
+        // How tall a placed box is, before Overlay.
+        private double PlacedHeight(Element element) => Math.Min(ReportedHeight(element), ExtentOf(element));
+
+        // Where nothing inside an element whose box is at box is any more: below the box when its content sticks out.
+        private double ReachOf(Element element, FlatBox box) => Math.Max(box.Bottom, box.Y + ExtentOf(element));
 
         // The extent a placed box's children have to fit in; without a height inside it they always do.
         private double RoomIn(Element parent) => DefiniteInside(parent) ? ExtentOf(parent) : double.PositiveInfinity;
 
         private void Fit(Element element, double room)
         {
-            if (HeightOf(element) > room) (_fitted ??= new(ReferenceEqualityComparer.Instance))[element] = Math.Max(0, room);
+            if (OccupiedHeight(element) > room) (_fitted ??= new(ReferenceEqualityComparer.Instance))[element] = Math.Max(0, room);
         }
 
         // What a box keeps in a parent without room for its height.
-        private double LeastHeight(Element element) => Math.Min(HeightOf(element), IntrinsicRows(element) * RowHeight);
+        private double LeastHeight(Element element) => Math.Min(OccupiedHeight(element), IntrinsicRows(element) * RowHeight);
 
         // Where an out-of-flow child starts in a box height tall: at top, or moved up as far as it must be to end inside it.
         private double PlaceOutOfFlow(Element child, double top, double height)
@@ -446,10 +497,10 @@ internal sealed partial class FlatLayout
             {
                 Step();
                 var rows = LeastHeight(children[i]);
-                (sizes[i], least[i]) = IsOutOfFlow(children[i], cascade) ? (rows, 0) : (HeightOf(children[i]), rows);
+                (sizes[i], least[i]) = IsOutOfFlow(children[i], cascade) ? (rows, 0) : (OccupiedHeight(children[i]), rows);
             }
 
-            var tops = Squeeze(sizes, least, StartOf(parent, height), height, reverse: false);
+            var tops = Squeeze(sizes, least, PlacedStartOf(parent, height), height, reverse: false);
             for (var i = 0; i < sizes.Length; i++)
             {
                 Step();
@@ -471,7 +522,7 @@ internal sealed partial class FlatLayout
                 var sizes = Array.ConvertAll(used, rows => rows * RowHeight);
                 var least = Array.ConvertAll(intrinsic, rows => rows * RowHeight);
                 var room = RoomIn(container);
-                bands = (Squeeze(sizes, least, StartOf(container, room), room, reverse), sizes);
+                bands = (Squeeze(sizes, least, PlacedStartOf(container, room), room, reverse), sizes);
                 known.Add(container, bands);
             }
 

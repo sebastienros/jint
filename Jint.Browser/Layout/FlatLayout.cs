@@ -256,7 +256,8 @@ internal sealed partial class FlatLayout
             => double.IsNaN(x) || double.IsNaN(y) || x < 0 || y < 0 || x >= width || y >= height
                 ? null : sizes.ElementFromPoint(x, y + scrollY);
 
-        internal bool HasBox(Element element) => sizes.HasBox(element);
+        /// <summary>Whether <paramref name="element"/> has a box that reaches over <paramref name="y"/>.</summary>
+        internal bool Covers(Element element, double y) => ClientBoxOf(element) is { } box && y >= box.Y && y < box.Bottom;
     }
 
     /// <summary>Whether <paramref name="element"/> is absolutely positioned, out of its parent's flow.</summary>
@@ -466,7 +467,7 @@ internal sealed partial class FlatLayout
                     if (frame.Visited)
                     {
                         var visitedBox = frame.Box;
-                        if (x >= visitedBox.X)
+                        if (x >= visitedBox.X && y < visitedBox.Bottom)
                         {
                             var right = double.IsNaN(visitedBox.Width)
                                 ? visitedBox.X + WidthOf(frame.Element)
@@ -481,8 +482,8 @@ internal sealed partial class FlatLayout
                         continue;
                     }
                     var position = PositionOf(frame.Element);
-                    // Overlay never shifts Y upward, and every descendant fits vertically inside its
-                    // ancestor in the flat model. Prune elements below y without measuring their subtrees.
+                    // Overlay never shifts Y upward, and every descendant fits vertically inside what its
+                    // ancestor occupies. Prune elements below y without measuring their subtrees.
                     if (y < position.Y) continue;
 
                     FlatBox box;
@@ -497,13 +498,13 @@ internal sealed partial class FlatLayout
                                 continue;
                             }
                         }
-                        // Defer WidthOf until (and only if) no descendant handles the point.
-                        box = new FlatBox(position.X, position.Y, double.NaN, 0);
+                        // Defer WidthOf until (and only if) no descendant handles the point, which is above the bottom.
+                        box = new FlatBox(position.X, position.Y, double.NaN, double.PositiveInfinity);
                     }
                     else
                     {
                         box = BoxAt(frame.Element, position);
-                        if (y >= box.Bottom) continue;
+                        if (y >= ReachOf(frame.Element, box)) continue;
                     }
                     pending.Add((frame.Element, true, box));
                     foreach (var child in Children(frame.Element))
@@ -564,8 +565,7 @@ internal sealed partial class FlatLayout
         // The box of an element placed at position.
         private FlatBox BoxAt(Element element, FlatBox position)
         {
-            var box = Measure(element) with { X = position.X, Y = position.Y };
-            return Overlay(element, _fitted is not null && _fitted.TryGetValue(element, out var extent) ? box with { Height = extent } : box);
+            return Overlay(element, new FlatBox(position.X, position.Y, Measure(element).Width, PlacedHeight(element)));
         }
 
         private FlatBox PositionOf(Element target)
@@ -636,7 +636,7 @@ internal sealed partial class FlatLayout
                             break;
                         }
 
-                        offset += HeightOf(child);
+                        offset += OccupiedHeight(child);
                     }
 
                     _childrenPlaced[parent] = (next, offset);
@@ -702,7 +702,7 @@ internal sealed partial class FlatLayout
                 return staticY;
             }
 
-            var blockHeight = ExtentOf(block);
+            var blockHeight = PlacedHeight(block);
             var height = ExtentOf(child);
             double y;
             if (OffsetOf(style, "top", blockHeight) is { } top)
@@ -719,7 +719,7 @@ internal sealed partial class FlatLayout
             }
 
             var parentBottom = parentBox.Y + ExtentOf(BoxParent(child)!);
-            return y >= blockBox.Y && y + height <= blockBox.Y + blockHeight && y >= parentBox.Y && y + height <= parentBottom
+            return y >= blockBox.Y && y + height <= blockBox.Y + ExtentOf(block) && y >= parentBox.Y && y + height <= parentBottom
                 ? y
                 : staticY;
         }
@@ -835,7 +835,7 @@ internal sealed partial class FlatLayout
                 return ChildAt(ListOf(target), 0) is not null ? box : box with { Height = pixels };
             }
 
-            var room = container.Bottom - bottom - box.Y;
+            var room = (double.IsFinite(pixels) ? ReachOf(parent, container) : container.Bottom - bottom) - box.Y;
             return room > box.Height ? box with { Height = Math.Min(pixels, room) } : box;
         }
 
@@ -843,7 +843,7 @@ internal sealed partial class FlatLayout
         {
             if (!_sizes.TryGetValue(target, out var size))
             {
-                size = HasBox(target) ? new FlatBox(0, 0, WidthOf(target), HeightOf(target)) : FlatBox.Empty;
+                size = HasBox(target) ? new FlatBox(0, 0, WidthOf(target), ReportedHeight(target)) : FlatBox.Empty;
                 _sizes.Add(target, size);
             }
 
@@ -856,7 +856,7 @@ internal sealed partial class FlatLayout
 
         // A positioned box's own height can differ from its rows (Overlay), which needs its place.
         internal double Height(Element target)
-            => !HasBox(target) ? 0 : IsOutOfFlow(target, cascade) ? Place(target).Height : HeightOf(target);
+            => !HasBox(target) ? 0 : IsOutOfFlow(target, cascade) ? Place(target).Height : ReportedHeight(target);
 
         internal bool HasBox(Element target) => KindOf(target) == BoxKind.Box;
 
@@ -1167,7 +1167,7 @@ internal sealed partial class FlatLayout
             var room = RoomIn(parent);
             if (index < 0)
             {
-                var below = PlaceOutOfFlow(element, StartOf(parent, room) + (grid.OutOfFlowStart(element) * RowHeight), room);
+                var below = PlaceOutOfFlow(element, PlacedStartOf(parent, room) + (grid.OutOfFlowStart(element) * RowHeight), room);
                 return new FlatBox(PlacedX(element, contentX), PlacedY(element, parentBox, parentBox.Y + below), 0, 0);
             }
 
@@ -1653,7 +1653,7 @@ internal sealed partial class FlatLayout
         {
             var contentX = parentBox.X + InsetOf(parent).Left;
             var room = RoomIn(parent);
-            var top = StartOf(parent, room);
+            var top = PlacedStartOf(parent, room);
             if (!IsItemOf(parent, element))
             {
                 var x = FlexRow.IsReversed(parent, cascade) ? ContentWidth(parent) - WidthOf(element) : 0;
@@ -1681,7 +1681,7 @@ internal sealed partial class FlatLayout
             var cross = 0d;
             if (alignment is "center" or "flex-end" or "end")
             {
-                var space = (lineHeight ?? HeightOf(parent) - RowHeight) - ExtentOf(element);
+                var space = (lineHeight ?? OccupiedHeight(parent) - RowHeight) - ExtentOf(element);
                 cross = alignment == "center" ? space / 2 : space;
             }
 
@@ -1978,7 +1978,8 @@ internal sealed partial class FlatLayout
                 return LineRows(lines).Used[lines.LineOf(_flexItems![element].Index)] * RowHeight;
             }
 
-            return _heights[parent] - StartOf(parent, _heights[parent]);
+            var height = SharedHeight(element, parent);
+            return height - StartOf(parent, height);
         }
 
         private double HeightOf(Element target)
@@ -2019,7 +2020,7 @@ internal sealed partial class FlatLayout
                     var arrangement = FlexRow.ArrangementOf(parent, cascade);
                     _heights.Add(element, !SizedByParent(element, parent, arrangement) ? PercentageOfFlexed(element, _heights[parent])
                         : arrangement is FlexRow.Arrangement.Row or FlexRow.Arrangement.Wrap ? StretchedInRow(element, parent, arrangement)
-                        : Grown(element, parent, _heights[parent]));
+                        : Grown(element, parent, SharedHeight(element, parent)));
                 }
             }
             finally
@@ -2224,7 +2225,7 @@ internal sealed partial class FlatLayout
                     {
                         // The intrinsic rows are never more than the box is tall, so they can prove the limit. Short of
                         // it, a box that authored heights make taller is as tall as it says.
-                        return result < required && Measurements.Intrinsic?.ContainsKey(target) == true ? HeightOf(target) : result * RowHeight;
+                        return result < required && Measurements.Intrinsic?.ContainsKey(target) == true ? OccupiedHeight(target) : result * RowHeight;
                     }
                 }
             }
