@@ -313,6 +313,10 @@ public class SuspensionAtEveryOperandTests
     [TestCase("const f = []; for (let i = 0; i < 2; i++) { try { throw «t(i)»; } catch (e) { f.push(() => e); r = (r ?? 0) + e; } try { null.x; } catch ({ name }) { r += name; } } r = [r, f.map(g => g())];")]
     [TestCase("for (let i = 0; i < 2; i++) { try { throw i; } catch (e) { r = (r ?? 0) + e; } finally { «t('f')»; } try { throw 5; } catch (e) { r += e + i; } }")]
     [TestCase("for (let i = 0; i < 3; i++) { try { throw i; } catch (e) { if («t(i === 1)») continue; r = (r ?? 0) + e; } }")]
+    // Functions whose body is one return statement
+    [TestCase("function f(a, b) { return a + b; } r = f(«t(1)», «t(2)») + f(«t(3)», 4);")]
+    [TestCase("function inner() { return t(1); } function outer() { return inner() + t(2); } r = [outer(), «t(3)», outer()];")]
+    [TestCase("r = [1, 2].map(function (x) { return x + 1; }).concat(«t(3)»).map(function () { return 0; });")]
     public void AnOperandThatSuspendsKeepsWhatIsAlreadyEvaluated(string body)
     {
         var engine = new Engine();

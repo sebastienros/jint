@@ -177,7 +177,7 @@ internal sealed class JintFunctionDefinition
 
             // https://tc39.es/ecma262/#sec-runtime-semantics-evaluatefunctionbody
             argumentsInstance = context.Engine.FunctionDeclarationInstantiation(context, functionObject, argumentsList, state);
-            result = (_bodyStatementList ?? BuildBodyStatementList(context)).Execute(context);
+            result = (_bodyStatementList ?? BuildBodyStatementList(context)).ExecuteFunctionBody(context);
         }
 
         // The argument is evaluated only when there is an arguments object to tell.
@@ -211,7 +211,7 @@ internal sealed class JintFunctionDefinition
 
         // https://tc39.es/ecma262/#sec-runtime-semantics-evaluatefunctionbody
         context.Engine.FunctionDeclarationInstantiationFast(state, in argumentsList);
-        return (_bodyStatementList ?? BuildBodyStatementList(context)).Execute(context);
+        return (_bodyStatementList ?? BuildBodyStatementList(context)).ExecuteFunctionBody(context);
     }
 
     /// <summary>
@@ -223,7 +223,7 @@ internal sealed class JintFunctionDefinition
     {
         System.Diagnostics.Debug.Assert(Function.Body is FunctionBody && !Function.Generator && !Function.Async);
         var list = _bodyStatementList ?? BuildBodyStatementList(context);
-        return list.Execute(context);
+        return list.ExecuteFunctionBody(context);
     }
 
     /// <summary>
