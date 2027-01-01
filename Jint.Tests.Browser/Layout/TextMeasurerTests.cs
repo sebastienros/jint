@@ -89,7 +89,8 @@ public sealed class TextMeasurerTests
     public async Task TheKeptAnswersAreBounded()
     {
         var measurer = new FixedTextMeasurer();
-        await using var browser = new global::Jint.Browser.Browser(new BrowserOptions { TextMeasurer = measurer });
+        // Some thousand measurements in one task, which takes a second alone and several beside the other tests.
+        await using var browser = new global::Jint.Browser.Browser(new BrowserOptions { TextMeasurer = measurer, MaxTaskDuration = TimeSpan.FromMinutes(1) });
         var page = await browser.NewPageAsync();
         await page.SetContentAsync("<span id=x>text</span>");
         await page.EvaluateAsync($"for (let i = 0; i < {PageText.MaxEntries + 10}; i++) {{ x.firstChild.data = 't' + i; x.offsetWidth; }}");
