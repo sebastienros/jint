@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Jint.Native;
 using Jint.Native.Promise;
 using Jint.Runtime;
+using Jint.WebApi.Abort;
 using Jint.WebApi.DomException;
 using Jint.WebApi.Streams;
 
@@ -52,6 +53,12 @@ internal sealed class FetchResponseBodyContent : HttpContent, IStreamLockHolder
     private volatile bool _disposed;
     private volatile bool _takenByEngine;
 
+    /// <summary>
+    /// What makes the host's token abort <c>request.signal</c>, which lasts as long as the body does. Released on the
+    /// engine's turn.
+    /// </summary>
+    private HostAbortSignalBridge? _abortBridge;
+
     // The host's own.
     private ReadOnlyMemory<byte> _rest;
     private int _taken;
@@ -71,6 +78,19 @@ internal sealed class FetchResponseBodyContent : HttpContent, IStreamLockHolder
         _reader = ReadableStreamOperations.AcquireDefaultReader(stream, holder: this);
 
         engine._webApi!.RegisterResponseBody(this);
+    }
+
+    /// <summary>
+    /// Hands the invocation's link from the host's token to <c>request.signal</c> to a streamed answer, which is still
+    /// being made when the invocation ends.
+    /// </summary>
+    internal static void TakeOverAbortBridge(HttpResponseMessage response, ref HostAbortSignalBridge? bridge)
+    {
+        if (response.Content is FetchResponseBodyContent body)
+        {
+            body._abortBridge = bridge;
+            bridge = null;
+        }
     }
 
     /// <summary>Whether the engine has nothing left to do for this body.</summary>
@@ -430,7 +450,10 @@ internal sealed class FetchResponseBodyContent : HttpContent, IStreamLockHolder
         }
 
         read?.Answer();
+        ReleaseAbortBridge();
     }
+
+    private void ReleaseAbortBridge() => Interlocked.Exchange(ref _abortBridge, null)?.Release();
 
     /// <summary>
     /// The engine's transient state is going, see <c>WebApiEngineState.ResetTransientState</c>. Engine thread.
@@ -494,6 +517,9 @@ internal sealed class FetchResponseBodyContent : HttpContent, IStreamLockHolder
         // A host that waits for its pump hears at once.
         read?.Signal();
 
+        // The job below may never run, so the token lets go of the engine here. The list entry goes with the job.
+        Volatile.Read(ref _abortBridge)?.Detach();
+
         if (!open || _engine.IsDisposed || _engine.IsRetired || _engine.HasCycleEnded(_registration.Generation))
         {
             return;
@@ -537,6 +563,7 @@ internal sealed class FetchResponseBodyContent : HttpContent, IStreamLockHolder
         finally
         {
             ReleaseReader();
+            ReleaseAbortBridge();
 
             // The read of an awaited host waits for this promise.
             waiting?.Promise?.Resolve(JsValue.Undefined);

@@ -696,13 +696,18 @@ public partial class Engine
                     (operations: this, route, request, body, signal),
                     static (_, state) => state.operations.InvokeRoute(in state.route, state.request, state.body, state.signal),
                     cancellationToken,
-                    complete: (_, settled) => response = FetchHandlerHosting.CreateResponse(settled, drivesEngine: true, cancellationToken)).ConfigureAwait(false);
+                    complete: (_, settled) =>
+                    {
+                        response = FetchHandlerHosting.CreateResponse(settled, drivesEngine: true, cancellationToken);
+                        FetchResponseBodyContent.TakeOverAbortBridge(response, ref bridge);
+                    }).ConfigureAwait(false);
 
                 return response!;
             }
             finally
             {
-                // However this call ends — answered, thrown, cancelled — the host's registration goes back.
+                // However this call ends — answered, thrown, cancelled — the host's registration goes back, unless a
+                // streamed answer took it over and gives it back when its body ends.
                 // An abort already enqueued is not chased; see HostAbortSignalBridge.Release.
                 bridge?.Release();
             }
