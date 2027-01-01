@@ -771,6 +771,13 @@ public class WebApiFetchHandlerStreamingTests
         var first = () => Finish(engine, polled, read);
         await first.Should().ThrowExactlyAsync<MemoryLimitExceededException>();
 
+        if (polled)
+        {
+            // The limit surfaced from the pump, and the read ends on another thread: the next one waits for it.
+            var waiting = () => read.WaitAsync(TestBudgets.WedgeCeiling);
+            await waiting.Should().ThrowAsync<InvalidOperationException>().WithMessage(Expected(Ending.LimitMemory));
+        }
+
         var later = () => ReadText(stream);
         await later.Should().ThrowAsync<InvalidOperationException>().WithMessage(Expected(Ending.LimitMemory));
     }
