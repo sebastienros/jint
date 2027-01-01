@@ -739,6 +739,45 @@ public class WebApiFetchHandlerStreamingTests
         }
     }
 
+    // Something stands between the producer and the host, so the chunk that the host takes is not the producer's. What the
+    // handler started goes on under the budget that the stream of the answer was made on, and so does what a read of the
+    // host starts: a generator that makes its source when it is first asked, and another one later.
+    [Test]
+    public async Task AProducerBehindAnotherStreamStartsOverToo(
+        [Values] bool polled,
+        [Values("", "type: 'bytes',")] string type,
+        [Values(
+            "const r = new Response(make()); const copy = r.clone(); r.body.cancel(); return copy;",
+            "const r = new Response(make()); r.clone().body.cancel(); return r;",
+            "const [a, b] = make().tee(); b.cancel(); return new Response(a);",
+            "const reader = make().getReader(); return new Response(new ReadableStream({ async pull(c) { c.enqueue((await reader.read()).value); } }));",
+            "let reader; return new Response(new ReadableStream({ type: 'bytes', async pull(c) { reader ??= make().getReader(); c.enqueue((await reader.read()).value); } }));",
+            "return new Response(ReadableStream.from((async function* () { for await (const chunk of make()) yield chunk; })()));",
+            "return new Response(ReadableStream.from((async function* () { let n = 0; for await (const chunk of make()) { yield chunk; if (++n === 8) break; } yield* make(); })()));")] string answer)
+    {
+        using var engine = Handler(
+            $$"""
+            let next = () => {};
+            const step = () => new Promise(resolve => { next = resolve; });
+            const make = () => new ReadableStream({
+                {{type}}
+                start(c) { (async () => { while (true) { c.enqueue(new Uint8Array(65536)); await step(); } })(); },
+            });
+            function handler() { {{answer}} }
+            """,
+            options => options.LimitMemory(4_000_000));
+        using var response = await Invoke(engine, polled);
+        var stream = await response.Content.ReadAsStreamAsync();
+        var buffer = new byte[65536];
+
+        for (var i = 0; i < 128; i++)
+        {
+            // One ahead of the read, so that each chunk waits in the queue of the source.
+            engine.Execute("next()");
+            (await Finish(engine, polled, stream.ReadAsync(buffer).AsTask())).Should().Be(buffer.Length);
+        }
+    }
+
     // The producer can be in the middle of a turn, which nothing has checked yet.
     [Test]
     public async Task AChunkThatWaitedDoesNotHideThatItsProducerWentOverTheLimit()
