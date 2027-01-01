@@ -11,8 +11,7 @@ namespace Jint.Benchmark;
 /// case for such rebuilds; the interleaved case pins cross-instance state isolation.
 /// <see cref="GeneratorCpuLoop"/> is about the body instead: the numeric loop of
 /// <see cref="AsyncAwaitBenchmark.PlainCpuLoop"/> in a generator that rarely yields. It runs on one warm
-/// engine, as that row does, so that the two can be compared. <see cref="LongGenerator_10000"/> is about the step:
-/// one generator with many yields and next to nothing between them.
+/// engine, as that row does, so that the two can be compared.
 /// </summary>
 [MemoryDiagnoser]
 public class GeneratorBenchmark
@@ -21,7 +20,6 @@ public class GeneratorBenchmark
     private Prepared<Script> _largeBodyGenerators;
     private Prepared<Script> _interleavedGenerators;
     private IsolatedScript _generatorCpuLoop;
-    private IsolatedScript _longGenerator;
 
     [GlobalSetup]
     public void Setup()
@@ -102,15 +100,6 @@ public class GeneratorBenchmark
                 return yields;
             })();
             """);
-
-        _longGenerator = IsolatedScript.Warm("""
-            function* g(n) { for (let i = 0; i < n; i++) yield i; }
-            (function () {
-                let sum = 0;
-                for (const v of g(10000)) sum += v;
-                return sum;
-            })();
-            """);
     }
 
     [Benchmark]
@@ -124,7 +113,4 @@ public class GeneratorBenchmark
 
     [Benchmark]
     public JsValue GeneratorCpuLoop() => _generatorCpuLoop.Run();
-
-    [Benchmark]
-    public JsValue LongGenerator_10000() => _longGenerator.Run();
 }
