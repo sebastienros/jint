@@ -74,10 +74,6 @@ internal readonly struct CryptoContext
 
     [DoesNotReturn]
     private void ThrowDomException(string name, string message)
-    {
-        var exception = Realm.Intrinsics.DomException.CreateException(name, message);
-        var location = Engine._lastSyntaxElement?.Location ?? default;
-        Throw.JavaScriptException(Engine, exception, in location);
-    }
+        => WebApiErrors.ThrowDomException(Engine, Realm, name, message);
 }
 #endif

@@ -35,9 +35,14 @@ public class ArgumentListMaxArraySizeTests
         function chain(links, perLink) { let f = rest; for (let i = 0; i < links; i++) f = f.bind(null, ...g(perLink)); return f; }
         """;
 
-    private static Engine EngineWith(uint maxArraySize)
+    private static Engine EngineWith(uint maxArraySize, bool debugger = false, bool coverage = false)
     {
-        var engine = new Engine(options => options.Constraints.MaxArraySize = maxArraySize);
+        var engine = new Engine(options =>
+        {
+            options.Constraints.MaxArraySize = maxArraySize;
+            options.Debugger.Enabled = debugger;
+            options.Coverage.Enabled = coverage;
+        });
         engine.Execute(Setup);
         return engine;
     }
@@ -167,16 +172,27 @@ public class ArgumentListMaxArraySizeTests
     /// <summary>
     /// A list written out in the source is as long as the source, which the host chose to run, so it costs no check:
     /// a call without a spread pays nothing for the bound. Only a list a run-time count can lengthen is counted.
+    /// The constructor that a derived class gets when it has none hands its arguments on and is no such list. With a
+    /// debugger or coverage its body runs.
     /// </summary>
     [TestCase("rest(0, 1, 2, 3, 4)", 5)]
     [TestCase("args(0, 1, 2, 3, 4)", 5)]
     [TestCase("new Ctor(0, 1, 2, 3, 4).n", 5)]
     [TestCase("[0, 1, 2, 3, 4].length", 5)]
+    [TestCase("new Implicit(0, 1, 2, 3, 4).n", 5)]
     public void AListWrittenOutInTheSourceIsNotCounted(string expression, double expected)
     {
-        var engine = EngineWith(Limit);
+        EngineWith(Limit).Evaluate(expression).AsNumber().Should().Be(expected);
+        EngineWith(Limit, debugger: true).Evaluate(expression).AsNumber().Should().Be(expected);
+        EngineWith(Limit, coverage: true).Evaluate(expression).AsNumber().Should().Be(expected);
+    }
 
-        engine.Evaluate(expression).AsNumber().Should().Be(expected);
+    [Test]
+    public void AListOfTheHostIsNotCountedByAnImplicitConstructor([Values] bool debugger, [Values] bool coverage)
+    {
+        var engine = EngineWith(Limit, debugger, coverage);
+
+        engine.Construct(engine.Evaluate("Implicit"), [0, 1, 2, 3, 4]).Get("n").AsNumber().Should().Be(5);
     }
 
     [TestCase("rest(...a4, ...a4, ...a4)", 12)]

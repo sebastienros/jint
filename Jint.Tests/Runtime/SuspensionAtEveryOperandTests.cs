@@ -326,7 +326,29 @@ public class SuspensionAtEveryOperandTests
     [TestCase("for (let i = 0; i < 3; i++) { try { throw i; } catch (e) { if («t(i === 1)») continue; r = (r ?? 0) + e; } }")]
     public void AnOperandThatSuspendsKeepsWhatIsAlreadyEvaluated(string body)
     {
-        var engine = new Engine();
+        AssertNoDifferences(new Engine(), body);
+    }
+
+    /// <summary>
+    /// A generator that the loop, the spread or the pattern resumes itself, without a call of its <c>next</c>, runs inside
+    /// every kind of frame that suspends. A statement limit makes the loops take other lanes.
+    /// </summary>
+    [TestCase("for (const a of (function* () { t('g'); yield 1; t('h'); yield 2; t('i'); })()) { r = (r ?? 0) + a * «t(a)»; }")]
+    [TestCase("const g = function* () { try { yield 1; yield 2; } finally { t('f'); } }; for (const a of g()) { if («t(a === 2)») break; r = a; } r = [r, «t(3)»];")]
+    [TestCase("const g = function* () { try { yield 1; yield 2; } catch (e) { t('never'); } finally { t('f'); } }; for (const a of g()) { for (const b of g()) { if («t(b)» === 2) return [a, b, r]; r = (r ?? 0) + b; } }")]
+    [TestCase("const g = function* () { const x = yield* list('s', [1, 2]); t(x); yield 3; }; for (const a of g()) r = [r, a, «t(a)»];")]
+    [TestCase("const g = function* (n) { if (n) { yield n; yield* g(n - 1); } }; for (const a of g(3)) { const f = () => a; r = [r, f(), «t(a)»]; }")]
+    [TestCase("const g = function* () { yield 1; throw t('bad'); }; try { for (const a of g()) r = «t(a)»; } catch (e) { r = [r, e, «t('c')»]; }")]
+    [TestCase("const g = function* () { yield [1]; yield [2, 3]; }; for (const [a, b = «t(9)»] of g()) r = [r, a, b, ...g(), «t(a)»];")]
+    [TestCase("const g = function* () { try { yield t(1); yield t(2); yield t(3); } finally { t('f'); } }; const [a, , b = «t(9)»] = g(); r = [a, b, «t(4)», ...g()];")]
+    public void AGeneratorThatIsSteppedInAFrameThatSuspendsRunsOnce(string body)
+    {
+        AssertNoDifferences(new Engine(), body);
+        AssertNoDifferences(new Engine(options => options.LimitStatements(10_000_000)), body);
+    }
+
+    private static void AssertNoDifferences(Engine engine, string body)
+    {
         engine.Modules.Add("nothing", "");
         engine.Execute(Harness);
         engine.SetValue("body", body);

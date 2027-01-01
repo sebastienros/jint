@@ -128,11 +128,7 @@ internal ref struct JsValueListBuilder
     {
         Debug.Assert(additionalCapacityBeyondPos > 0);
 
-        var newCapacity = (int) System.Math.Max(
-            (uint) (_pos + additionalCapacityBeyondPos),
-            System.Math.Min((uint) _array.Length * 2, ClrLimits.MaxArrayLength));
-
-        var newArray = ArrayPool<JsValue?>.Shared.Rent(newCapacity);
+        var newArray = ArrayPool<JsValue?>.Shared.Rent(ClrLimits.GrowCapacity(_array.Length, _pos + additionalCapacityBeyondPos));
         System.Array.Copy(_array, newArray, _pos);
 
         var toReturn = _array;

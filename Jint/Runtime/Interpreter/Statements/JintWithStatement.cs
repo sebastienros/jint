@@ -66,10 +66,6 @@ internal sealed class JintWithStatement : JintStatement<WithStatement>
         {
             c = _body.Execute(context);
         }
-        catch (JavaScriptException e)
-        {
-            c = new Completion(CompletionType.Throw, e.Error, _statement);
-        }
         finally
         {
             if (context.IsSuspended() && suspendable is not null)

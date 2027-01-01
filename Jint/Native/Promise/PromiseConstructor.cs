@@ -322,51 +322,18 @@ internal sealed partial class PromiseConstructor : Constructor
     // https://tc39.es/proposal-await-dictionary/#sec-promise.allkeyed
     [JsFunction(Length = 1)]
     private JsValue AllKeyed(JsValue thisObject, JsCallArguments arguments)
-    {
-        if (!thisObject.IsObject())
-        {
-            Throw.TypeError(_realm, "Promise.allKeyed called on non-object");
-        }
-
-        var capability = NewPromiseCapability(_engine, thisObject);
-
-        ICallable promiseResolve;
-        Exception? thrown = null;
-        try
-        {
-            promiseResolve = GetPromiseResolve(thisObject);
-        }
-        catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
-        {
-            capability.Reject(ThrowCompletion.ValueOf(thrown, _realm));
-            return capability.PromiseInstance;
-        }
-
-        try
-        {
-            var promises = arguments.At(0);
-            if (!promises.IsObject())
-            {
-                Throw.TypeError(_realm, "Promise.allKeyed requires an object argument");
-            }
-
-            PerformPromiseAllKeyed(allSettled: false, (ObjectInstance) promises, thisObject, capability, promiseResolve);
-        }
-        catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
-        {
-            capability.Reject(ThrowCompletion.ValueOf(thrown, _realm));
-        }
-
-        return capability.PromiseInstance;
-    }
+        => AllKeyed(thisObject, arguments, "allKeyed", allSettled: false);
 
     // https://tc39.es/proposal-await-dictionary/#sec-promise.allsettledkeyed
     [JsFunction(Length = 1)]
     private JsValue AllSettledKeyed(JsValue thisObject, JsCallArguments arguments)
+        => AllKeyed(thisObject, arguments, "allSettledKeyed", allSettled: true);
+
+    private JsValue AllKeyed(JsValue thisObject, JsCallArguments arguments, string name, bool allSettled)
     {
         if (!thisObject.IsObject())
         {
-            Throw.TypeError(_realm, "Promise.allSettledKeyed called on non-object");
+            Throw.TypeError(_realm, $"Promise.{name} called on non-object");
         }
 
         var capability = NewPromiseCapability(_engine, thisObject);
@@ -388,10 +355,10 @@ internal sealed partial class PromiseConstructor : Constructor
             var promises = arguments.At(0);
             if (!promises.IsObject())
             {
-                Throw.TypeError(_realm, "Promise.allSettledKeyed requires an object argument");
+                Throw.TypeError(_realm, $"Promise.{name} requires an object argument");
             }
 
-            PerformPromiseAllKeyed(allSettled: true, (ObjectInstance) promises, thisObject, capability, promiseResolve);
+            PerformPromiseAllKeyed(allSettled, (ObjectInstance) promises, thisObject, capability, promiseResolve);
         }
         catch (Exception e) when (ThrowCompletion.Is(e, ref thrown))
         {

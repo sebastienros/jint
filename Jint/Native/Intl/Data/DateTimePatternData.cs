@@ -1,6 +1,4 @@
-using System.IO.Compression;
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Threading;
 using Jint.Runtime;
 
@@ -33,6 +31,9 @@ namespace Jint.Native.Intl.Data;
 /// </remarks>
 internal sealed partial class DateTimePatternData
 {
+    /// <summary>What a failure calls this data.</summary>
+    private const string Description = "date/time pattern";
+
     /// <summary>
     /// The root locale, as cldr-json names it: what a locale no data covers falls back to.
     /// </summary>
@@ -273,66 +274,16 @@ internal sealed partial class DateTimePatternData
 
     private DateTimePatternRecord[] ReadBlock(in BlockEntry block)
     {
-        var reader = new ByteReader(Inflate(block.Offset, block.CompressedLength, block.RawLength));
+        var reader = new CldrDataReader(Inflate(block.Offset, block.CompressedLength, block.RawLength), Description);
         var records = new DateTimePatternRecord[block.LocaleCount];
         for (var i = 0; i < records.Length; i++)
         {
-            var slotCount = reader.ReadVarint();
-            var slotIndexes = new byte[slotCount];
-            var slotValues = new string[slotCount];
-            var slot = -1;
-            for (var j = 0; j < slotCount; j++)
-            {
-                slot += reader.ReadVarint() + 1;
-                if (slot >= DateTimePatternLocale.SlotCount)
-                {
-                    Throw.InvalidOperationException("The date/time pattern data is corrupt.");
-                }
-
-                slotIndexes[j] = (byte) slot;
-                slotValues[j] = reader.ReadString();
-            }
-
-            var set = new DateTimeSkeletonPattern[reader.ReadVarint()];
-            for (var j = 0; j < set.Length; j++)
-            {
-                set[j] = new DateTimeSkeletonPattern(reader.ReadString(), reader.ReadString());
-                if (j > 0 && string.CompareOrdinal(set[j - 1].Skeleton, set[j].Skeleton) >= 0)
-                {
-                    Throw.InvalidOperationException("The date/time pattern data is corrupt.");
-                }
-            }
-
-            var removed = new string[reader.ReadVarint()];
-            for (var j = 0; j < removed.Length; j++)
-            {
-                removed[j] = reader.ReadString();
-            }
-
-            var setIntervals = new DateTimeIntervalPattern[reader.ReadVarint()];
-            for (var j = 0; j < setIntervals.Length; j++)
-            {
-                var skeleton = reader.ReadString();
-                setIntervals[j] = new DateTimeIntervalPattern(skeleton, reader.ReadField(), reader.ReadString());
-                if (j > 0 && DateTimeIntervalPattern.Compare(in setIntervals[j - 1], in setIntervals[j]) >= 0)
-                {
-                    Throw.InvalidOperationException("The date/time pattern data is corrupt.");
-                }
-            }
-
-            var removedIntervals = new DateTimeIntervalPattern[reader.ReadVarint()];
-            for (var j = 0; j < removedIntervals.Length; j++)
-            {
-                var skeleton = reader.ReadString();
-                removedIntervals[j] = new DateTimeIntervalPattern(skeleton, reader.ReadField(), "");
-            }
-
-            records[i] = new DateTimePatternRecord(slotIndexes, slotValues, set, removed, setIntervals, removedIntervals);
+            records[i] = DateTimePatternRecord.Read(ref reader, DateTimePatternLocale.SlotCount);
         }
 
         if (!reader.AtEnd)
         {
-            Throw.InvalidOperationException("The date/time pattern data is corrupt.");
+            reader.ThrowCorrupt();
         }
 
         return records;
@@ -359,18 +310,18 @@ internal sealed partial class DateTimePatternData
         {
             if (stream.ReadByte() != 'J' || stream.ReadByte() != 'D' || stream.ReadByte() != 'T' || stream.ReadByte() != 'P' || stream.ReadByte() != FormatVersion)
             {
-                CldrDataSet.ThrowMismatch("date/time pattern", nameof(DateTimePatternData));
+                CldrDataSet.ThrowMismatch(Description, nameof(DateTimePatternData));
             }
 
-            rawLength = ReadVarint(stream);
-            compressedLength = ReadVarint(stream);
+            rawLength = CldrDataReader.ReadVarint(stream, Description);
+            compressedLength = CldrDataReader.ReadVarint(stream, Description);
             indexStart = stream.Position;
         }
 
-        var reader = new ByteReader(Inflate(indexStart, compressedLength, rawLength));
+        var reader = new CldrDataReader(Inflate(indexStart, compressedLength, rawLength), Description);
         if (!string.Equals(reader.ReadString(), CldrVersion, StringComparison.Ordinal))
         {
-            CldrDataSet.ThrowMismatch("date/time pattern", nameof(DateTimePatternData));
+            CldrDataSet.ThrowMismatch(Description, nameof(DateTimePatternData));
         }
 
         var slotNames = new string[reader.ReadVarint()];
@@ -409,7 +360,7 @@ internal sealed partial class DateTimePatternData
 
         if (!reader.AtEnd || localeIds.Count != LocaleCount || _english?.GetIndex().LocaleIds.AsSpan().SequenceEqual(localeIds.ToArray()) == false)
         {
-            CldrDataSet.ThrowMismatch("date/time pattern", nameof(DateTimePatternData));
+            CldrDataSet.ThrowMismatch(Description, nameof(DateTimePatternData));
         }
 
         return new Index(blocks, localeIds.ToArray(), localeBlocks.ToArray(), parents);
@@ -437,56 +388,14 @@ internal sealed partial class DateTimePatternData
             || !string.Equals(slotNames[DateTimePatternLocale.FlexibleDayPeriodsStart], "dayPeriods/format/abbreviated/noon", StringComparison.Ordinal)
             || !string.Equals(slotNames[DateTimePatternLocale.DayPeriodRulesSlot], "supplemental/dayPeriodRuleSet", StringComparison.Ordinal))
         {
-            CldrDataSet.ThrowMismatch("date/time pattern", nameof(DateTimePatternLocale));
+            CldrDataSet.ThrowMismatch(Description, nameof(DateTimePatternLocale));
         }
     }
 
     private byte[] Inflate(long offset, int compressedLength, int rawLength)
     {
         using var stream = _openResource();
-        if (offset + compressedLength > stream.Length)
-        {
-            Throw.InvalidOperationException("The embedded date/time pattern data is truncated.");
-        }
-
-        stream.Position = offset;
-        using var inflate = new DeflateStream(stream, CompressionMode.Decompress);
-        var raw = new byte[rawLength];
-        var read = 0;
-        while (read < raw.Length)
-        {
-            var count = inflate.Read(raw, read, raw.Length - read);
-            if (count == 0)
-            {
-                Throw.InvalidOperationException("The embedded date/time pattern data is truncated.");
-            }
-
-            read += count;
-        }
-
-        return raw;
-    }
-
-    private static int ReadVarint(Stream stream)
-    {
-        var result = 0;
-        for (var shift = 0; shift < 32; shift += 7)
-        {
-            var b = stream.ReadByte();
-            if (b < 0)
-            {
-                break;
-            }
-
-            result |= (b & 0x7F) << shift;
-            if (b < 0x80)
-            {
-                return result;
-            }
-        }
-
-        Throw.InvalidOperationException("The embedded date/time pattern data is corrupt.");
-        return 0;
+        return CldrDataReader.Inflate(stream, offset, compressedLength, rawLength, Description);
     }
 
     [StructLayout(LayoutKind.Auto)]
@@ -572,65 +481,6 @@ internal sealed partial class DateTimePatternData
 
             id = null!;
             return false;
-        }
-    }
-
-    private sealed class ByteReader
-    {
-        private readonly byte[] _bytes;
-        private int _position;
-
-        internal ByteReader(byte[] bytes)
-        {
-            _bytes = bytes;
-        }
-
-        internal bool AtEnd => _position == _bytes.Length;
-
-        internal int ReadVarint()
-        {
-            var result = 0;
-            for (var shift = 0; shift < 32; shift += 7)
-            {
-                if ((uint) _position >= (uint) _bytes.Length)
-                {
-                    break;
-                }
-
-                var b = _bytes[_position++];
-                result |= (b & 0x7F) << shift;
-                if (b < 0x80)
-                {
-                    return result;
-                }
-            }
-
-            Throw.InvalidOperationException("The embedded date/time pattern data is corrupt.");
-            return 0;
-        }
-
-        /// <summary>An interval pattern's field: one of <c>G y M d a h m</c>.</summary>
-        internal char ReadField()
-        {
-            if ((uint) _position >= (uint) _bytes.Length || "GyMdahm".IndexOf((char) _bytes[_position]) < 0)
-            {
-                Throw.InvalidOperationException("The date/time pattern data is corrupt.");
-            }
-
-            return (char) _bytes[_position++];
-        }
-
-        internal string ReadString()
-        {
-            var length = ReadVarint();
-            if (length > _bytes.Length - _position)
-            {
-                Throw.InvalidOperationException("The embedded date/time pattern data is corrupt.");
-            }
-
-            var value = Encoding.UTF8.GetString(_bytes, _position, length);
-            _position += length;
-            return value;
         }
     }
 }

@@ -182,6 +182,9 @@ public class WebApiFetchStreamTests
 
         private ManualResetEventSlim Failed { get; } = new(false);
 
+        /// <summary>The exception that came with <see cref="Reason"/>. Read that one first: it waits.</summary>
+        internal Exception? Exception { get; private set; }
+
         internal string? Reason
         {
             get
@@ -194,6 +197,7 @@ public class WebApiFetchStreamTests
         public override void OnFailed(FetchRequestId id, string reason, Exception? exception)
         {
             _reason = reason;
+            Exception = exception;
             Failed.Set();
         }
 
@@ -377,6 +381,7 @@ public class WebApiFetchStreamTests
         engine.Evaluate("seen.sort().join()").AsString().Should().Be("closed:AbortError,read:AbortError");
         handler.Body.Cancelled.Wait(TransportSignalCeiling).Should().BeTrue("the connection goes with the abort");
         observer.Reason.Should().Be("The request was aborted.");
+        observer.Exception.Should().BeAssignableTo<OperationCanceledException>("a reason is a sentence, and a host should not have to read it");
     });
 
     [Test]
@@ -472,6 +477,7 @@ public class WebApiFetchStreamTests
 
         Outcome(engine, "p").Should().Be("AbortError:signal is aborted without reason");
         observer.Reason.Should().Be("The request was aborted.");
+        observer.Exception.Should().BeAssignableTo<OperationCanceledException>("a reason is a sentence, and a host should not have to read it");
     });
 
     [Test]
@@ -709,7 +715,8 @@ public class WebApiFetchStreamTests
     private static string IntegrityOf(string text) => "sha256-" + Convert.ToBase64String(SHA256.HashData(SystemEncoding.UTF8.GetBytes(text)));
 
     /// <summary>
-    /// Starts a fetch into <c>p</c> with "part" already on the wire, and pumps until the transport waits for the rest.
+    /// Starts a fetch into <c>p</c> with "part" already on the wire, and pumps until the transport waits for the rest, or
+    /// has given up because a deadline passed first.
     /// <c>answered</c> says whether <c>fetch</c> itself has resolved.
     /// </summary>
     private static void StartDownload(Engine engine, GatedHandler handler, bool verified)
@@ -726,7 +733,7 @@ public class WebApiFetchStreamTests
         SpinWait.SpinUntil(() =>
         {
             engine.Tasks.ProcessTasks();
-            return handler.Body.ReadCount >= 2;
+            return handler.Body.ReadCount >= 2 || handler.Body.Disposed.IsSet;
         }, TransportSignalCeiling).Should().BeTrue("the transport should wait for the rest of the body");
     }
 
@@ -746,6 +753,7 @@ public class WebApiFetchStreamTests
         Ending(engine).Should().Be($"{where}:AbortError:signal is aborted without reason");
         handler.Body.Cancelled.Wait(TransportSignalCeiling).Should().BeTrue("the connection goes with the abort");
         observer.Reason.Should().Be("The request was aborted.");
+        observer.Exception.Should().BeAssignableTo<OperationCanceledException>("a reason is a sentence, and a host should not have to read it");
     });
 
     [TestCase(false, "body")]
@@ -762,7 +770,7 @@ public class WebApiFetchStreamTests
         StartDownload(engine, handler, verified);
 
         Ending(engine).Should().Be($"{where}:TimeoutError:{DeadlineMessage}");
-        handler.Body.Cancelled.Wait(TransportSignalCeiling).Should().BeTrue("the connection goes with the deadline");
+        handler.Body.Disposed.Wait(TransportSignalCeiling).Should().BeTrue("the connection goes with the deadline");
         observer.Reason.Should().Be(DeadlineMessage);
     });
 
@@ -862,6 +870,7 @@ public class WebApiFetchStreamTests
 
         Ending(engine).Should().Be("AbortError:signal is aborted without reason");
         observer.Reason.Should().Be("The request was aborted.");
+        observer.Exception.Should().BeAssignableTo<OperationCanceledException>("a reason is a sentence, and a host should not have to read it");
     });
 
     [Test]
@@ -881,6 +890,7 @@ public class WebApiFetchStreamTests
 
         Ending(engine).Should().Be("AbortError:signal is aborted without reason");
         observer.Reason.Should().Be("The request was aborted.");
+        observer.Exception.Should().BeAssignableTo<OperationCanceledException>("a reason is a sentence, and a host should not have to read it");
     });
 
     [TestCase("partial")]

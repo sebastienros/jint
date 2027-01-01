@@ -37,11 +37,11 @@ internal sealed class JintTryStatement : JintStatement<TryStatement>
 
     public JintTryStatement(TryStatement statement) : base(statement)
     {
-        _block = new JintBlockStatement(statement.Block);
+        _block = new JintBlockStatement(statement.Block, takesThrows: true);
         _handlesExceptions = statement.Handler is not null;
         if (statement.Finalizer != null)
         {
-            _finalizer = new JintBlockStatement(statement.Finalizer);
+            _finalizer = new JintBlockStatement(statement.Finalizer, takesThrows: true);
         }
 
         if (statement.Handler is { Param: Identifier catchIdentifier } handler
@@ -243,7 +243,7 @@ internal sealed class JintTryStatement : JintStatement<TryStatement>
             _catchPattern = DestructuringPatternHandler.Build(pattern);
         }
 
-        _catch = new JintBlockStatement(handler.Body);
+        _catch = new JintBlockStatement(handler.Body, takesThrows: true);
     }
 
     private Completion ExecuteCatch(EvaluationContext context, Completion b, Engine engine)

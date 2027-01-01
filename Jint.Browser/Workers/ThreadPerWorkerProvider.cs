@@ -93,7 +93,7 @@ internal sealed class ThreadPerWorkerProvider : WorkerProvider, IClassicWorkerPr
             var parsed = PageUrl.Parse(request.Specifier, runtime.BaseUri);
             if (parsed is null || PageUrl.ToUri(parsed) is not { } uri)
             {
-                WorkerErrors.ThrowDomException(request.Parent, request.Parent.Realm, DomExceptionNames.Syntax,
+                WebApiErrors.ThrowDomException(request.Parent, request.Parent.Realm, DomExceptionNames.Syntax,
                     "Failed to construct 'Worker': invalid script URL.");
                 return null;
             }
@@ -101,7 +101,7 @@ internal sealed class ThreadPerWorkerProvider : WorkerProvider, IClassicWorkerPr
             if (!PageUrl.IsNetworkScheme(parsed) || origin == PageUrl.OpaqueOrigin
                 || !string.Equals(PageUrl.OriginOf(uri.AbsoluteUri), origin, StringComparison.Ordinal))
             {
-                WorkerErrors.ThrowDomException(request.Parent, request.Parent.Realm, DomExceptionNames.Security,
+                WebApiErrors.ThrowDomException(request.Parent, request.Parent.Realm, DomExceptionNames.Security,
                     "Failed to construct 'Worker': classic worker scripts require a same-origin HTTP(S) URL.");
             }
             classicUrl = uri;

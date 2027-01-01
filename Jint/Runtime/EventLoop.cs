@@ -183,12 +183,28 @@ internal sealed record EventLoop
     // Do not peek into these queues. From the first look at an entry on, ConcurrentQueue leaves every entry of that segment
     // in place when it is dequeued, so a job that has run stays reachable with all it captured. An enumeration does so only
     // until the next job runs, because it also closes the segment. IsEmpty and Count are safe.
-    private readonly ConcurrentQueue<EventLoopJob> _events = new();
+    // Null until the first job: a queue allocates room for 32 at once, and many engines never get one.
+    // Volatile for those who look for work without taking _waitersLock.
+    private volatile ConcurrentQueue<EventLoopJob>? _events;
     private ConcurrentQueue<EventLoopJob>? _tasks;
     private IEventLoopTaskBudget? _taskBudget;
     private Action? _taskStart;
     private Action? _taskCleanup;
     private int _taskDrainDeferralDepth;
+
+    // The queue to add a job to. Any thread may add the first one, so read this only under _waitersLock.
+    private ConcurrentQueue<EventLoopJob> Events => _events ??= new ConcurrentQueue<EventLoopJob>();
+
+    private bool TryDequeueEvent(out EventLoopJob job)
+    {
+        if (_events is { } events)
+        {
+            return events.TryDequeue(out job);
+        }
+
+        job = default;
+        return false;
+    }
 
     /// <summary>
     /// The task at the head of the line that <see cref="RunMicrotaskCheckpoint"/> had to dequeue to see that it may not
@@ -248,7 +264,7 @@ internal sealed record EventLoop
 
             foreach (var job in pending)
             {
-                _events.Enqueue(job);
+                Events.Enqueue(job);
             }
             _tasks = tasks;
         }
@@ -303,7 +319,7 @@ internal sealed record EventLoop
     // Yielding to other tasks on the separate lane would let two feature pumps defer on each other forever.
     // The queue is read first: a checkpoint sets the flag before it dequeues, so a task on its way from one to the other
     // is always seen.
-    internal bool HasPendingCheckpointJobs => !_events.IsEmpty || _hasHeldTask;
+    internal bool HasPendingCheckpointJobs => _events is { IsEmpty: false } || _hasHeldTask;
 
     /// <summary>
     /// Tracks the thread ID of the thread that is currently waiting on a promise.
@@ -468,7 +484,7 @@ internal sealed record EventLoop
     /// A sample rather than a stable value: a background thread settling a promise enqueues from there, and another thread
     /// can read one too many during a checkpoint.
     /// </summary>
-    internal int QueueDepth => _events.Count + (_hasHeldTask ? 1 : 0) + (_tasks?.Count ?? 0);
+    internal int QueueDepth => (_events?.Count ?? 0) + (_hasHeldTask ? 1 : 0) + (_tasks?.Count ?? 0);
 
     public void Enqueue(Action continuation, EventLoopJobKind kind)
         => Enqueue(new EventLoopJob(continuation, Generation, memoryState: null, kind));
@@ -479,7 +495,7 @@ internal sealed record EventLoop
         lock (_waitersLock)
         {
             // Queue selection is atomic with a live feature enablement splitting the FIFO.
-            var queue = job.IsTask ? _tasks ?? _events : _events;
+            var queue = job.IsTask ? _tasks ?? Events : Events;
             queue.Enqueue(job);
             toSignal = TakeWaiters();
         }
@@ -670,7 +686,7 @@ internal sealed record EventLoop
     {
         if (!_hasHeldTask)
         {
-            return _events.TryDequeue(out job);
+            return TryDequeueEvent(out job);
         }
 
         job = _heldTask;
@@ -694,7 +710,7 @@ internal sealed record EventLoop
 
         // Before the dequeue, see HasPendingCheckpointJobs.
         _hasHeldTask = true;
-        var dequeued = _events.TryDequeue(out job);
+        var dequeued = TryDequeueEvent(out job);
         if (dequeued && !job.MayRunInMicrotaskCheckpoint)
         {
             _heldTask = job;
@@ -810,6 +826,9 @@ internal sealed record EventLoop
         }
         finally
         {
+            // A script can go on after the drain that it or its host asked for, so the end of its run may be far away.
+            // Once for the whole drain, because each job writes over the frames of the one before it.
+            engine.ReleaseUnusedFrames();
             Interlocked.Exchange(ref _isProcessing, 0);
             if (startedClock)
             {
@@ -825,7 +844,7 @@ internal sealed record EventLoop
 
         // Pending reactions belong to the surrounding script/mailbox request when there is one, not to
         // a new budget just because that script has returned to the pump.
-        if (!_events.IsEmpty || engine.HasPendingRejectionNotifications)
+        if (_events is { IsEmpty: false } || engine.HasPendingRejectionNotifications)
         {
             var entered = _taskBudget?.BeginTask(isTask: false) ?? false;
             try
@@ -943,7 +962,12 @@ internal sealed record EventLoop
     {
         // The held task is none of them: only a microtask resolves a promise with a thenable.
         var adoptions = new Dictionary<JsPromise, List<JsPromise>>();
-        foreach (var queued in _events)
+        if (_events is not { } events)
+        {
+            return adoptions;
+        }
+
+        foreach (var queued in events)
         {
             if (queued.ThenableJob is { Thenable: JsPromise adopted } job)
             {
@@ -969,7 +993,7 @@ internal sealed record EventLoop
             while (true)
             {
                 engine.SettleTimedOutAtomicsWaiters();
-                if (!_events.TryDequeue(out var job))
+                if (!TryDequeueEvent(out var job))
                 {
                     break;
                 }
@@ -1022,7 +1046,7 @@ internal sealed record EventLoop
         // The whole cost on the common path: one queue-emptiness read per callback that returns to an empty
         // stack. Nothing is allocated, and a dispatch with no reaction pending behaves exactly as before. Behind a
         // task that an earlier checkpoint stopped at, there is nothing for this one either.
-        if (_events.IsEmpty || _hasHeldTask)
+        if (_events is not { IsEmpty: false } || _hasHeldTask)
         {
             return;
         }

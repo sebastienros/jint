@@ -55,6 +55,8 @@ are in [`Jint.DevTools`](../../Jint.DevTools/AGENTS.md).
 - Compile a client's URL pattern on the loop, with `UrlPatternMatcher.TryCompile`, and match off it. The engine's `RegExp`
   cannot run on the transport thread. The two old glob forms (`BlockedUrlGlob`, `FetchUrlGlob`) differ. Keep both.
 - A navigation's request has its `loaderId` as identifier. Pass it in: the page's field still names the old document.
+- The `net::ERR_*` code of a failure comes from `PageNetworkErrors.CodeOf`, which reads the type and the kind of the exception.
+  Never read a code from a message: it names the URL, and a URL can hold any text.
 - Captured bodies and paused bodies share one limit, `MaxCapturedResponseBytes`. Charge before you copy. A new holder of
   response bytes uses `TryReserve` too.
 - While `getResponseBody` reads a paused response, `continueResponse`, `fulfillRequest` and `failRequest` are refused.

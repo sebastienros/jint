@@ -96,8 +96,7 @@ internal sealed class IdleCallbackFunctions
                 quota: _timers.RefusalQuota,
                 requested: _timers.RefusalRequested);
 
-            var location = _engine._lastSyntaxElement?.Location ?? default;
-            Throw.JavaScriptException(_engine, quotaExceeded, in location);
+            Throw.JavaScriptException(_engine, quotaExceeded);
         }
 
         return JsNumber.Create(_callbacks.Request(GlobalObject.RealmOfReceiver(thisObject, _realm), callback, timeout));

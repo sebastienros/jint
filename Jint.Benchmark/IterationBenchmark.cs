@@ -13,6 +13,15 @@ namespace Jint.Benchmark;
 /// collection is built with it. <see cref="MapIteration"/> also measures a new engine and the filling of its
 /// map. <see cref="MapEntriesDestructure"/> and <see cref="MapValuesIteration"/> are a pair: the gap is the
 /// entry array and its destructuring.</para>
+///
+/// <para><see cref="UserIteratorForOf"/> is the step that runs script: an iterator written by hand, whose
+/// <c>next</c> is called for every element, so a lane for a built-in step must not make it slower.
+/// <see cref="GeneratorSpread"/> and <see cref="GeneratorHelperChain"/> step a generator without a loop of
+/// script, the one into an array and the other through <c>map</c> and <c>toArray</c>.</para>
+///
+/// <para><see cref="SpreadIntoCall"/>, <see cref="SpreadTwoArrays"/> and <see cref="SpreadHoleyArray"/> are the other
+/// shapes of an array spread, each over 1,000 elements: into the arguments of a script function, two arrays in one
+/// literal, and an array with a hole at index 1, whose elements have to be read one by one (a guard).</para>
 /// </summary>
 [MemoryDiagnoser]
 public class IterationBenchmark
@@ -31,6 +40,12 @@ public class IterationBenchmark
     private IsolatedScript _mapEntriesNext;
     private IsolatedScript _typedArrayIteration;
     private IsolatedScript _setDestructure;
+    private IsolatedScript _userIteratorForOf;
+    private IsolatedScript _generatorSpread;
+    private IsolatedScript _generatorHelperChain;
+    private IsolatedScript _spreadIntoCall;
+    private IsolatedScript _spreadTwoArrays;
+    private IsolatedScript _spreadHoleyArray;
 
     public IterationBenchmark()
     {
@@ -62,6 +77,10 @@ public class IterationBenchmark
         """,
         () => new Engine().Execute(fixture));
 
+    /// <summary>Builds the row's engine with <paramref name="fixture"/>, and warms it with <paramref name="script"/>.</summary>
+    private static IsolatedScript WarmScript(string fixture, string script) =>
+        IsolatedScript.Warm(script, () => new Engine().Execute(fixture));
+
     [GlobalSetup]
     public void Setup()
     {
@@ -86,6 +105,76 @@ public class IterationBenchmark
         _typedArrayIteration = WarmLoop(
             "var typed = new Int32Array(1000); for (var i = 0; i < 1000; i++) { typed[i] = i; }",
             "const x of typed", "s += x;", expected: 499500);
+
+        _userIteratorForOf = WarmLoop(
+            """
+            var range = {
+                [Symbol.iterator]() {
+                    var i = 0;
+                    return { next() { return i < 1000 ? { value: i++, done: false } : { value: undefined, done: true }; } };
+                }
+            };
+            """,
+            "const x of range", "s += x;", expected: 499500);
+
+        const string GeneratorFixture = "function* g() { for (var i = 0; i < 1000; i++) { yield i; } }";
+
+        _generatorSpread = WarmScript(
+            GeneratorFixture,
+            """
+            (function () {
+                var a = [...g()];
+                if (a.length !== 1000 || a[999] !== 999) { throw new Error('wrong result: ' + a.length); }
+                return a;
+            })();
+            """);
+
+        _generatorHelperChain = WarmScript(
+            GeneratorFixture,
+            """
+            (function () {
+                var a = g().map(function (x) { return x + 1; }).toArray();
+                if (a.length !== 1000 || a[999] !== 1000) { throw new Error('wrong result: ' + a.length); }
+                return a;
+            })();
+            """);
+
+        const string ArrayFixture = """
+            var whole = [], low = [], high = [], holey = [];
+            for (var i = 0; i < 1000; i++) { whole.push(i); holey.push(i); (i < 500 ? low : high).push(i); }
+            delete holey[1];
+            function ends(first, second) { return first + second; }
+            """;
+
+        _spreadIntoCall = WarmScript(
+            ArrayFixture,
+            """
+            (function () {
+                var result = ends(...whole);
+                if (result !== 1) { throw new Error('wrong result: ' + result); }
+                return result;
+            })();
+            """);
+
+        _spreadTwoArrays = WarmScript(
+            ArrayFixture,
+            """
+            (function () {
+                var a = [...low, ...high];
+                if (a.length !== 1000 || a[999] !== 999) { throw new Error('wrong result: ' + a.length); }
+                return a;
+            })();
+            """);
+
+        _spreadHoleyArray = WarmScript(
+            ArrayFixture,
+            """
+            (function () {
+                var a = [...holey];
+                if (a.length !== 1000 || a[1] !== undefined || a[999] !== 999) { throw new Error('wrong result: ' + a.length); }
+                return a;
+            })();
+            """);
     }
 
     [Benchmark]
@@ -120,4 +209,22 @@ public class IterationBenchmark
 
     [Benchmark]
     public JsValue SetDestructure() => _setDestructure.Run();
+
+    [Benchmark]
+    public JsValue UserIteratorForOf() => _userIteratorForOf.Run();
+
+    [Benchmark]
+    public JsValue GeneratorSpread() => _generatorSpread.Run();
+
+    [Benchmark]
+    public JsValue GeneratorHelperChain() => _generatorHelperChain.Run();
+
+    [Benchmark]
+    public JsValue SpreadIntoCall() => _spreadIntoCall.Run();
+
+    [Benchmark]
+    public JsValue SpreadTwoArrays() => _spreadTwoArrays.Run();
+
+    [Benchmark]
+    public JsValue SpreadHoleyArray() => _spreadHoleyArray.Run();
 }

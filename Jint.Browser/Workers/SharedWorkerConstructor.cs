@@ -66,7 +66,7 @@ internal sealed class SharedWorkerConstructor : Constructor
         var url = PageUrl.Parse(specifier, _runtime.BaseUri);
         if (url is null || PageUrl.ToUri(url) is not { } uri)
         {
-            WorkerErrors.ThrowDomException(_engine, _realm, DomExceptionNames.Syntax,
+            WebApiErrors.ThrowDomException(_engine, _realm, DomExceptionNames.Syntax,
                 "Failed to construct 'SharedWorker': invalid script URL.");
             return null!;
         }
@@ -75,7 +75,7 @@ internal sealed class SharedWorkerConstructor : Constructor
         var origin = constructorOrigin.Serialized;
         if (url.Scheme != "data" && (origin == PageUrl.OpaqueOrigin || url.SerializeOrigin() != origin))
         {
-            WorkerErrors.ThrowDomException(_engine, _realm, DomExceptionNames.Security,
+            WebApiErrors.ThrowDomException(_engine, _realm, DomExceptionNames.Security,
                 "Failed to construct 'SharedWorker': the script URL must be same-origin.");
         }
 
@@ -101,7 +101,7 @@ internal sealed class SharedWorkerConstructor : Constructor
         {
             outer.Close();
             inner.Close();
-            WorkerErrors.ThrowQuotaExceededError(_engine, _realm,
+            WebApiErrors.ThrowQuotaExceededError(_engine, _realm,
                 "Failed to construct 'SharedWorker': Options.WebApi.Workers.MaxWorkers was reached.",
                 Math.Max(0, limits.MaxWorkers), Math.Max(0, limits.MaxWorkers) + 1d);
         }

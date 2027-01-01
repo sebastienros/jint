@@ -10,6 +10,8 @@ namespace Jint.Benchmark;
 /// one statement on top so the delta attributes cost to that construct. 100k iterations per op.
 /// <see cref="GuardContinueLoop"/> and <see cref="GuardIfElseLoop"/> are a pair: the same work, once with a
 /// guard that ends in <c>continue</c> and once with the inverted test around the rest of the body.
+/// <see cref="WhileConstBody"/> and <see cref="ForOfConstBody"/> are a <c>while</c> and a <c>for-of</c> loop whose body
+/// declares a <c>const</c>, so that every iteration has a scope of its own.
 ///
 /// <para><b>Engine isolation.</b> Every row gets its own engine, warmed with its own script and
 /// nothing else (see <see cref="IsolatedScript"/>). It used to be one engine warmed with all
@@ -42,6 +44,8 @@ public class LoopDispatchBenchmarks
     private IsolatedScript _stringLengthBound;
     private IsolatedScript _guardContinueLoop;
     private IsolatedScript _guardIfElseLoop;
+    private IsolatedScript _whileConstBody;
+    private IsolatedScript _forOfConstBody;
 
     /// <summary>
     /// The base64 decoder shape: a table of 128 numbers in which every fourth entry is -1 and is skipped.
@@ -162,6 +166,30 @@ public class LoopDispatchBenchmarks
 
         _guardContinueLoop = WarmGuardLoop("const c = t[i & 127]; if (c == -1) continue; acc += c;");
         _guardIfElseLoop = WarmGuardLoop("const c = t[i & 127]; if (c != -1) { acc += c; }");
+
+        _whileConstBody = IsolatedScript.Warm(Engine.PrepareScript("""
+            function f() {
+                var n = 0, i = 0;
+                while (i < 100000) { const x = i & 63; n += x; i++; }
+                if (n !== 3149488) { throw new Error('wrong result: ' + n); }
+                return n;
+            }
+            f();
+            """));
+
+        // 100 rounds over 1,000 elements
+        _forOfConstBody = IsolatedScript.Warm(Engine.PrepareScript("""
+            function f() {
+                var a = []; for (var k = 0; k < 1000; k++) { a[k] = k & 63; }
+                var n = 0;
+                for (var r = 0; r < 100; r++) {
+                    for (const v of a) { const x = v + 1; n += x; }
+                }
+                if (n !== 3202000) { throw new Error('wrong result: ' + n); }
+                return n;
+            }
+            f();
+            """));
     }
 
     [Benchmark(Baseline = true)]
@@ -211,4 +239,10 @@ public class LoopDispatchBenchmarks
 
     [Benchmark]
     public JsValue GuardIfElseLoop() => _guardIfElseLoop.Run();
+
+    [Benchmark]
+    public JsValue WhileConstBody() => _whileConstBody.Run();
+
+    [Benchmark]
+    public JsValue ForOfConstBody() => _forOfConstBody.Run();
 }

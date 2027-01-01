@@ -29,9 +29,8 @@ internal sealed class RecursiveEnvPool
             return null;
         }
 
-        var env = _pool[--_count];
-        _pool[_count] = null;
-        return env;
+        // It stays in its place, where the next return mostly finds it again.
+        return _pool[--_count];
     }
 
     internal void Return(FunctionEnvironment env)
@@ -39,7 +38,24 @@ internal sealed class RecursiveEnvPool
         // Drop when full so deep recursion (depth >> pool size) cannot retain unbounded environments.
         if (_count < PoolSize)
         {
-            _pool[_count++] = env;
+            ReferenceField.Set(ref _pool[_count++], env);
+        }
+    }
+
+    // for tests
+    internal bool Refers(FunctionEnvironment env) => System.Array.IndexOf(_pool, env) >= 0;
+
+    /// <summary>
+    /// Lets go of a rented environment that is not returned.
+    /// </summary>
+    internal void Abandon(FunctionEnvironment env)
+    {
+        for (var i = _count; i < PoolSize; i++)
+        {
+            if (ReferenceEquals(_pool[i], env))
+            {
+                _pool[i] = null;
+            }
         }
     }
 }

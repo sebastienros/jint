@@ -425,6 +425,17 @@ internal static class Throw
         throw new JavaScriptException(value).SetJavaScriptCallstack(engine, in location);
     }
 
+    /// <summary>
+    /// Throws <paramref name="value"/> at the place in the script the engine last saw, which for a call from script is
+    /// the call itself.
+    /// </summary>
+    [DoesNotReturn]
+    public static void JavaScriptException(Engine engine, JsValue value)
+    {
+        var location = engine._lastSyntaxElement?.Location ?? default;
+        JavaScriptException(engine, value, in location);
+    }
+
     [DoesNotReturn]
     public static void JavaScriptException(ErrorConstructor errorConstructor, string message)
     {

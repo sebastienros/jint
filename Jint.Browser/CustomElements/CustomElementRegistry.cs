@@ -448,8 +448,7 @@ internal sealed partial class CustomElementRegistry : ObjectInstance
             name,
             "Failed to execute '" + member + "' on 'CustomElementRegistry': " + detail);
 
-        var location = engine._lastSyntaxElement?.Location ?? default;
-        Throw.JavaScriptException(engine, exception, in location);
+        Throw.JavaScriptException(engine, exception);
     }
 
     private T ThrowDomExceptionAndReturn<T>(string detail)

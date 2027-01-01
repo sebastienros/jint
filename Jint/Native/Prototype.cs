@@ -22,6 +22,46 @@ public abstract class Prototype : ObjectInstance
     /// </summary>
     private protected ICallable GetCallable(JsValue source) => source.GetCallable(_realm);
 
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-SetterThatIgnoresPrototypeProperties
+    /// </summary>
+    /// <param name="realm">The realm of the setter.</param>
+    /// <param name="thisValue">What the setter was called on.</param>
+    /// <param name="home">The prototype that has the setter.</param>
+    /// <param name="p">The property.</param>
+    /// <param name="v">The value to set.</param>
+    /// <param name="notAnObject">The message when <paramref name="thisValue"/> is not an object.</param>
+    /// <param name="isHome">The message when <paramref name="thisValue"/> is <paramref name="home"/>.</param>
+    internal static void SetterThatIgnoresPrototypeProperties(Realm realm, JsValue thisValue, ObjectInstance home, JsValue p, JsValue v, string notAnObject, string isHome)
+    {
+        // 1. If this is not an Object, throw a TypeError exception.
+        if (thisValue is not ObjectInstance objectInstance)
+        {
+            Throw.TypeError(realm, notAnObject);
+            return;
+        }
+
+        // 2. If SameValue(this, home) is true, throw a TypeError exception.
+        if (SameValue(thisValue, home))
+        {
+            Throw.TypeError(realm, isHome);
+            return;
+        }
+
+        // 3. Let desc be ? this.[[GetOwnProperty]](p).
+        // 4. If desc is undefined, perform ? CreateDataPropertyOrThrow(this, p, v).
+        // Whether the descriptor exists is all steps 3-5 ask of it, so probe instead of materializing.
+        if (!objectInstance.HasOwnProperty(p))
+        {
+            objectInstance.CreateDataPropertyOrThrow(p, v);
+        }
+        else
+        {
+            // 5. Else, perform ? Set(this, p, v, true).
+            objectInstance.Set(p, v, throwOnError: true);
+        }
+    }
+
     private protected ObjectInstance AssertThisIsObjectInstance(JsValue value, string methodName)
     {
         var instance = value as ObjectInstance;

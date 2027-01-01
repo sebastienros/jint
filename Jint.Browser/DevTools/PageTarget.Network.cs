@@ -267,8 +267,8 @@ internal sealed partial class PageTarget : IPageNetworkListener
     /// <inheritdoc/>
     void IPageNetworkListener.NotFetched(PageNetworkRequest request, string errorText)
     {
-        // Chrome's network stack refuses a bad port itself, so nothing blocked that request.
-        var blockedReason = errorText == PageNetworkErrors.UnsafePort ? null : ProtocolBlockedReason.Other;
+        // Only this code says that somebody blocked the request. Chrome's network stack refuses a bad port itself.
+        var blockedReason = errorText == PageNetworkErrors.BlockedByClient ? ProtocolBlockedReason.Other : null;
 
         foreach (var domain in NetworkDomains())
         {

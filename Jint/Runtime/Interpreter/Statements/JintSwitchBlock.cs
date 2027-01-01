@@ -93,7 +93,7 @@ internal sealed class JintSwitchBlock
         }
         finally
         {
-            // A clause's statements hand a script error back as a completion, but its test throws.
+            // For a throw out of a test, and for one that only passes the statements of a clause.
             engine.UpdateLexicalEnvironment(oldEnv);
         }
     }
@@ -203,7 +203,7 @@ start:
         {
             // blockLevel: a CaseClause / DefaultClause StatementList carries Annex B B.3.2's
             // var-scope alias exactly as a Block's does.
-            Consequent = new JintStatementList(statement: null, switchCase.Consequent, CompletionValueObservability.Inherit, blockLevel: true);
+            Consequent = new JintStatementList(statement: null, switchCase.Consequent, CompletionValueObservability.Inherit, blockLevel: true, letsThrowsPass: !SuspensionPoints.MaySuspend(switchCase));
             LexicalDeclarations = DeclarationCacheBuilder.Build(switchCase);
             Range = switchCase.Range;
             TestRange = switchCase.Test?.Range;
