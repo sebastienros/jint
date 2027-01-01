@@ -367,7 +367,7 @@ internal sealed class AdditionChainSuspendData : SuspendData
 /// </summary>
 internal sealed class SpreadArgumentsSuspendData : SuspendData
 {
-    public List<JsValue> Target { get; set; } = new();
+    public SpreadListBuilder Target { get; set; } = null!;
 
     public int NextExpressionIndex { get; set; }
 }
