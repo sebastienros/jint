@@ -213,6 +213,7 @@ public sealed class ModuleLoadCompletion
             }
 
             Module module;
+            Exception? failure = null;
             try
             {
                 module = build();
@@ -236,13 +237,13 @@ public sealed class ModuleLoadCompletion
                 Fail(ex, ex.Error, ex.Message);
                 return;
             }
-            catch (Exception ex) when (Engine.EventLoop.IsRunningJob && !MustPropagate(ex))
+            catch (Exception ex) when (Engine.EventLoop.IsRunningJob && !MustPropagate(ex) && ExceptionFilter.Keep(ex, ref failure))
             {
                 // On a queued event-loop turn there is no caller left to throw to: escaping would erupt out
                 // of ProcessTasks with every waiter permanently pending. The failure becomes the load's
                 // failure instead — and carries the original exception, so a blocking importer driving the
                 // loop still catches what a synchronous stack would have thrown.
-                Fail(ex, error: null, ex.Message);
+                Fail(failure, error: null, failure.Message);
                 return;
             }
             catch
