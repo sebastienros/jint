@@ -374,7 +374,7 @@ internal sealed class ParameterListHandler
         {
             var parameter = parameters[i];
             var value = parameter.IsRest
-                ? new JsArray(context.Engine, arguments.AsSpan(System.Math.Min(i, arguments.Length)).ToArray())
+                ? new JsArray(context.Engine, Arguments.Slice(arguments, i))
                 : arguments.At(i);
 
             // The initializer runs in the current execution context. FunctionDeclarationInstantiation has set its
