@@ -18,7 +18,7 @@ The hook comes in two parts: widths, merged as #5301, then heights. The second i
 | `getComputedStyle` answers the computed width and height of an inline box | Maintainers | Merged, #5299 |
 | A step at the end of a turn that throws no longer stops the page from answering | Maintainers | Merged, #5300 |
 | The hook, and widths | Contributor | Merged, #5301 |
-| `white-space` is expanded into `white-space-collapse` and `text-wrap-mode`, and follows from them | Maintainers | #5314 |
+| `white-space` is expanded into `white-space-collapse` and `text-wrap-mode`, and follows from them | Maintainers | Merged, #5314 |
 | Heights | Contributor | Next |
 | A call back into `Page` from a measurer fails with a named exception | Maintainers | Next |
 | A definite `height` on ordinary blocks: its own change, not part of the hook | Maintainers | Independent |
