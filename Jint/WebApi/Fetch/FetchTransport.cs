@@ -16,6 +16,12 @@ internal enum FetchFailureKind
     /// <summary>The scheme list or the host's <c>UrlFilter</c> refused the URL — on the first hop or on a redirect.</summary>
     PolicyDenied,
 
+    /// <summary>The request's mode, or the CORS protocol, does not let the origin make the request or read its response.</summary>
+    Cors,
+
+    /// <summary>The observer failed the request or its response. The message is the reason it gave, and nothing else.</summary>
+    Intercepted,
+
     /// <summary>The port of the URL is one of <see cref="BadPorts"/> — on the first hop or on a redirect.</summary>
     BadPort,
 
@@ -568,7 +574,7 @@ internal static class FetchTransport
         if (interception.Kind == FetchInterceptionKind.Fail)
         {
             context.Discard();
-            throw new FetchFailureException(FetchFailureKind.PolicyDenied, interception.Reason ?? "A fetch observer failed the response.");
+            throw new FetchFailureException(FetchFailureKind.Intercepted, interception.Reason ?? "A fetch observer failed the response.");
         }
 
         if (interception.Kind == FetchInterceptionKind.Fulfill)
@@ -753,7 +759,7 @@ internal static class FetchTransport
                     {
                         if (!string.Equals(request.Redirect, JsRequest.RedirectFollow, StringComparison.Ordinal))
                         {
-                            var refusal = new FetchFailureException(FetchFailureKind.PolicyDenied, "A no-cors request that leaves its origin must follow redirects.");
+                            var refusal = new FetchFailureException(FetchFailureKind.Cors, "A no-cors request that leaves its origin must follow redirects.");
                             if (redirectCount == 0)
                             {
                                 observation?.Refused(request.Url, request.Method, request.Headers, body, body is not null || content is not null, refusal.Message, refusal);
@@ -790,7 +796,7 @@ internal static class FetchTransport
                 {
                     if (interception.Kind == FetchInterceptionKind.Fail)
                     {
-                        throw new FetchFailureException(FetchFailureKind.PolicyDenied, interception.Reason ?? "A fetch observer failed the request.");
+                        throw new FetchFailureException(FetchFailureKind.Intercepted, interception.Reason ?? "A fetch observer failed the request.");
                     }
 
                     if (interception.Kind == FetchInterceptionKind.Fulfill)
@@ -843,7 +849,7 @@ internal static class FetchTransport
             }
 
             if (request.Mode is "same-origin" && (policy.SameOriginReference is null || !IsSameOrigin(policy.SameOriginReference, url)))
-                throw new FetchFailureException(FetchFailureKind.PolicyDenied, "A same-origin request crossed origins.");
+                throw new FetchFailureException(FetchFailureKind.Cors, "A same-origin request crossed origins.");
             cancellationToken.ThrowIfCancellationRequested();
 
             // https://fetch.spec.whatwg.org/#concept-http-fetch step 4.1: a request a simple form could not have
@@ -912,7 +918,7 @@ internal static class FetchTransport
                 if (tainting == ResponseTainting.Cors && !FetchCors.Check(response, corsOrigin!, includeCredentials))
                 {
                     throw new FetchFailureException(
-                        FetchFailureKind.PolicyDenied,
+                        FetchFailureKind.Cors,
                         $"The response from '{uri}' did not pass the CORS check for origin '{corsOrigin}'.");
                 }
 
@@ -1052,7 +1058,7 @@ internal static class FetchTransport
                         && (tainting == ResponseTainting.Cors
                             || (string.Equals(request.Mode, "cors", StringComparison.Ordinal) && !IsRequestOrigin(policy, location))))
                     {
-                        throw new FetchFailureException(FetchFailureKind.PolicyDenied, $"'{uri}' redirected a CORS request to a URL that includes credentials.");
+                        throw new FetchFailureException(FetchFailureKind.Cors, $"'{uri}' redirected a CORS request to a URL that includes credentials.");
                     }
 
                     // https://fetch.spec.whatwg.org/#concept-main-fetch, the tainted origin flag: a hop that is
@@ -1656,7 +1662,7 @@ internal static class FetchTransport
             if (!FetchCors.PreflightAllows(response, corsOrigin, includeCredentials, method, unsafeNames))
             {
                 throw new FetchFailureException(
-                    FetchFailureKind.PolicyDenied,
+                    FetchFailureKind.Cors,
                     $"The CORS preflight to '{uri}' did not allow {method} from origin '{corsOrigin}'.");
             }
         }

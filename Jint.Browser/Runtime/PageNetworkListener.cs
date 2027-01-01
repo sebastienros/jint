@@ -443,7 +443,7 @@ internal interface IPageNetworkListener
     void WebSocketClosed(string socketId);
 
     /// <summary>
-    /// A reference the page saw and deliberately did not follow, or a request of its script that was refused.
+    /// A reference the page saw and deliberately did not follow, or a request of its script or a navigation that was refused.
     /// </summary>
     /// <param name="request">The request that was never sent.</param>
     /// <param name="errorText">The <c>net::ERR_*</c> string for what kept it from being sent.</param>

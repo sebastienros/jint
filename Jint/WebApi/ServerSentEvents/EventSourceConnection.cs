@@ -162,10 +162,10 @@ internal sealed class EventSourceConnection
             // token. None of them announces anything, and none of them reconnects — and to an observer a
             // stream nobody will read again is a request that ended without its answer, which is what an
             // abandoned fetch reports too.
-            _observation?.Failed("The event stream was closed.", null);
+            _observation?.Cancelled("The event stream was closed.");
             Finish(EventSourceOutcome.Abandoned);
         }
-        catch (FetchFailureException failure) when (failure.Kind is FetchFailureKind.ResponseTooLarge or FetchFailureKind.PolicyDenied or FetchFailureKind.BadPort or FetchFailureKind.RedirectLimit)
+        catch (FetchFailureException failure) when (failure.Kind is FetchFailureKind.ResponseTooLarge or FetchFailureKind.PolicyDenied or FetchFailureKind.Cors or FetchFailureKind.Intercepted or FetchFailureKind.BadPort or FetchFailureKind.RedirectLimit)
         {
             // The host's own limits, all of which a reconnect would run straight back into.
             _observation?.Failed(failure.Message, failure);

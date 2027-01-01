@@ -166,7 +166,7 @@ internal static class DocumentFetch
         }
         catch (OperationCanceledException)
         {
-            observation?.Failed("The navigation was cancelled.", null);
+            observation?.Cancelled("The navigation was cancelled.");
             throw;
         }
         catch (NavigationFailedException failure) when (failure.KeepsDocument)

@@ -194,7 +194,7 @@ internal sealed class PageModuleLoader : ModuleLoader, IModuleReferrerSource
         {
             return Load(engine, uri, credentials, isMainScript, classic, cors);
         }
-        catch (FetchFailureException exception) when (isMainScript && exception.Kind is FetchFailureKind.PolicyDenied or FetchFailureKind.BadPort)
+        catch (FetchFailureException exception) when (isMainScript && exception.Kind is FetchFailureKind.PolicyDenied or FetchFailureKind.Cors or FetchFailureKind.Intercepted or FetchFailureKind.BadPort)
         {
             // A script that is missing or wrong is the server's answer, and the worker's error event says enough.
             ReportLoadFailure(engine, "The worker's script '" + uri.AbsoluteUri + "' could not be loaded: " + exception.Message, exception);
