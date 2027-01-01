@@ -1,10 +1,11 @@
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using Jint.Runtime.Interpreter;
 
 namespace Jint.Runtime.Environments;
 
 /// <summary>
-/// The names of a scope whose bindings are in slots, and what those bindings are before they are initialized. Belongs to
+/// The names of a scope whose bindings are in slots, and what those bindings are when the scope is entered. Belongs to
 /// the code and no engine, so engines that run one prepared script may share it. Every environment made from it has the
 /// same <see cref="Environment._slotNames"/> array, by which a read site recognises the next one
 /// (<see cref="SlotLocationCache"/>).
@@ -13,7 +14,7 @@ internal sealed class SlotLayout
 {
     private readonly Binding[] _templates;
 
-    private SlotLayout(Key[] names, Binding[] templates)
+    internal SlotLayout(Key[] names, Binding[] templates)
     {
         Names = names;
         _templates = templates;
@@ -71,7 +72,7 @@ internal sealed class SlotLayout
     internal SlotLayout Append(SlotLayout other) => new([.. Names, .. other.Names], [.. _templates, .. other._templates]);
 
     /// <summary>
-    /// A new environment of this layout, with every binding in its temporal dead zone.
+    /// A new environment of this layout, with every binding as it is when the scope is entered.
     /// </summary>
     internal DeclarativeEnvironment CreateEnvironment(Engine engine, Environment outer) => CreateEnvironment(engine, outer, CreateSlots());
 
@@ -89,6 +90,8 @@ internal sealed class SlotLayout
     /// </summary>
     internal DeclarativeEnvironment CopyEnvironment(DeclarativeEnvironment source)
     {
+        Debug.Assert(ReferenceEquals(source._slotNames, Names));
+
         var values = source._slots!;
         var slots = new Binding[values.Length];
         for (var i = 0; i < slots.Length; i++)
@@ -107,13 +110,15 @@ internal sealed class SlotLayout
     }
 
     /// <summary>
-    /// Puts the bindings of <paramref name="environment"/>, which has this layout, back into their temporal dead zone: all,
-    /// or those from <paramref name="first"/> on. Hand-rolled for few names, which most scopes have: the JIT can unroll the
-    /// loop, and there is no span to make.
+    /// Puts the bindings of <paramref name="environment"/>, which has this layout, back to what they are when the scope is
+    /// entered: all, or those from <paramref name="first"/> on. Hand-rolled for few names, which most scopes have: the JIT
+    /// can unroll the loop, and there is no span to make.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void Reset(DeclarativeEnvironment environment, int first = 0)
     {
+        Debug.Assert(ReferenceEquals(environment._slotNames, Names));
+
         var slots = environment._slots!;
         var templates = _templates;
         var length = slots.Length;
