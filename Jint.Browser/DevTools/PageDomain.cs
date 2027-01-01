@@ -422,13 +422,18 @@ internal sealed partial class PageDomain : PageDomainBase, IDetachableDomain
     /// The <c>net::ERR_*</c> string a client parses, for a navigation that produced no document.
     /// </summary>
     /// <remarks>
-    /// Five of them, and each is a thing a client acts on differently: a name that did not resolve, a
-    /// connection that was refused, a URL the host's own filter blocked, a navigation that was abandoned, and
-    /// everything else. The failure's own message is not sent — a client parses this field and shows its own
-    /// wording — but it is what the page's error list carries.
+    /// Six of them, and each is a thing a client acts on differently: a name that did not resolve, a
+    /// connection that was refused, a URL the host's own filter blocked, a port no request is sent to, a
+    /// navigation that was abandoned, and everything else. The failure's own message is not sent — a client parses
+    /// this field and shows its own wording — but it is what the page's error list carries.
     /// </remarks>
     private static string NetworkError(NavigationFailedException failure)
     {
+        if (PageNetworkErrors.IsBadPort(failure))
+        {
+            return PageNetworkErrors.UnsafePort;
+        }
+
         if (failure.Message.Contains("net::ERR_", StringComparison.Ordinal))
         {
             // A client's own refusal — Network.emulateNetworkConditions(offline), setBlockedURLs, a
@@ -439,7 +444,7 @@ internal sealed partial class PageDomain : PageDomainBase, IDetachableDomain
 
         if (failure.Message.Contains("URL filter", StringComparison.Ordinal))
         {
-            return "net::ERR_BLOCKED_BY_CLIENT";
+            return PageNetworkErrors.BlockedByClient;
         }
 
         if (failure.TimedOut || failure.KeepsDocument)

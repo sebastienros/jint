@@ -1,3 +1,5 @@
+using Jint.WebApi.Fetch;
+
 namespace Jint.Browser.Runtime;
 
 /// <summary>
@@ -11,6 +13,15 @@ namespace Jint.Browser.Runtime;
 /// </remarks>
 internal static class PageNetworkErrors
 {
+    /// <summary>
+    /// Chrome's code for a port that https://fetch.spec.whatwg.org/#port-blocking lists. Neither client can fail a
+    /// request with it, so it is not in the table.
+    /// </summary>
+    internal const string UnsafePort = "net::ERR_UNSAFE_PORT";
+
+    /// <summary>Chrome's code for a request that the client itself refused.</summary>
+    internal const string BlockedByClient = "net::ERR_BLOCKED_BY_CLIENT";
+
     private static readonly Dictionary<string, string> s_reasons = new(StringComparer.OrdinalIgnoreCase)
     {
         ["Failed"] = "net::ERR_FAILED",
@@ -25,9 +36,23 @@ internal static class PageNetworkErrors
         ["NameNotResolved"] = "net::ERR_NAME_NOT_RESOLVED",
         ["InternetDisconnected"] = "net::ERR_INTERNET_DISCONNECTED",
         ["AddressUnreachable"] = "net::ERR_ADDRESS_UNREACHABLE",
-        ["BlockedByClient"] = "net::ERR_BLOCKED_BY_CLIENT",
+        ["BlockedByClient"] = BlockedByClient,
         ["BlockedByResponse"] = "net::ERR_BLOCKED_BY_RESPONSE",
     };
+
+    /// <summary>Whether a request ended because of its port, also when the failure is the cause of another one.</summary>
+    internal static bool IsBadPort(Exception? failure)
+    {
+        for (var cause = failure; cause is not null; cause = cause.InnerException)
+        {
+            if (cause is FetchFailureException { Kind: FetchFailureKind.BadPort })
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>The <c>net::ERR_*</c> string <paramref name="reason"/> stands for, when it is a known reason.</summary>
     internal static bool TryGet(string reason, out string error)

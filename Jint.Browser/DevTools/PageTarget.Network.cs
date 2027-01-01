@@ -1,4 +1,5 @@
 using Jint.Browser.Runtime;
+using Jint.WebApi.Fetch;
 
 namespace Jint.Browser.DevTools;
 
@@ -140,7 +141,7 @@ internal sealed partial class PageTarget : IPageNetworkListener
 
         if (policy.Blocks(effective.Url))
         {
-            return PageNetworkDecision.Fail("net::ERR_BLOCKED_BY_CLIENT", ProtocolBlockedReason.Inspector);
+            return PageNetworkDecision.Fail(PageNetworkErrors.BlockedByClient, ProtocolBlockedReason.Inspector);
         }
 
         if (_interceptor is { } interceptor && interceptor.Wants(effective))
@@ -264,12 +265,15 @@ internal sealed partial class PageTarget : IPageNetworkListener
     }
 
     /// <inheritdoc/>
-    void IPageNetworkListener.NotFetched(PageNetworkRequest request, string reason)
+    void IPageNetworkListener.NotFetched(PageNetworkRequest request, string errorText)
     {
+        // Chrome's network stack refuses a bad port itself, so nothing blocked that request.
+        var blockedReason = errorText == PageNetworkErrors.UnsafePort ? null : ProtocolBlockedReason.Other;
+
         foreach (var domain in NetworkDomains())
         {
             domain.RequestWillBeSent(request, FrameId);
-            domain.LoadingFailed(request.RequestId, request.Kind, "net::ERR_BLOCKED_BY_CLIENT", canceled: false, ProtocolBlockedReason.Other);
+            domain.LoadingFailed(request.RequestId, request.Kind, errorText, canceled: false, blockedReason);
         }
     }
 
@@ -279,8 +283,8 @@ internal sealed partial class PageTarget : IPageNetworkListener
 /// <summary>The protocol's blocked-reason strings this browser ever sends.</summary>
 /// <remarks>
 /// Two of the fourteen. <c>inspector</c> is what a client's own <c>setBlockedURLs</c> produces, which is
-/// exactly what Chrome sends for it, and <c>other</c> is the resource this browser declines to fetch because
-/// it renders nothing.
+/// exactly what Chrome sends for it, and <c>other</c> is what this browser does not fetch: a resource it has
+/// nothing to render with, and a request that the host refused.
 /// </remarks>
 internal static class ProtocolBlockedReason
 {

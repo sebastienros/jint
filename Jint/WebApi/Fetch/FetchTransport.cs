@@ -16,6 +16,9 @@ internal enum FetchFailureKind
     /// <summary>The scheme list or the host's <c>UrlFilter</c> refused the URL — on the first hop or on a redirect.</summary>
     PolicyDenied,
 
+    /// <summary>The port of the URL is one of <see cref="BadPorts"/> — on the first hop or on a redirect.</summary>
+    BadPort,
+
     /// <summary>More redirects than <c>Options.FetchOptions.MaxRedirects</c> allows.</summary>
     RedirectLimit,
 
@@ -182,13 +185,9 @@ internal sealed class FetchPolicy
 
     /// <summary>The failure a refused hop ends in. It says to the host, and only to the host, what refused it.</summary>
     internal FetchFailureException Refusal(UrlRecord url)
-    {
-        var message = BlockBadPorts && BadPorts.Blocks(url)
-            ? BadPorts.Explain(url)
-            : $"The fetch policy refused '{url.Serialize()}'.";
-
-        return new FetchFailureException(FetchFailureKind.PolicyDenied, message);
-    }
+        => BlockBadPorts && BadPorts.Blocks(url)
+            ? BadPorts.Refusal(url)
+            : new FetchFailureException(FetchFailureKind.PolicyDenied, $"The fetch policy refused '{url.Serialize()}'.");
 
     /// <summary>
     /// The half of <see cref="Allows"/> that has no side effect: the scheme list, the bad ports and the
@@ -754,7 +753,13 @@ internal static class FetchTransport
                     {
                         if (!string.Equals(request.Redirect, JsRequest.RedirectFollow, StringComparison.Ordinal))
                         {
-                            throw new FetchFailureException(FetchFailureKind.PolicyDenied, "A no-cors request that leaves its origin must follow redirects.");
+                            var refusal = new FetchFailureException(FetchFailureKind.PolicyDenied, "A no-cors request that leaves its origin must follow redirects.");
+                            if (redirectCount == 0)
+                            {
+                                observation?.Refused(request.Url, request.Method, request.Headers, body, body is not null || content is not null, refusal.Message, refusal);
+                            }
+
+                            throw refusal;
                         }
 
                         tainting = ResponseTainting.Opaque;
@@ -1375,26 +1380,7 @@ internal static class FetchTransport
         ObservedFetchResponse? redirectResponse,
         CancellationToken cancellationToken)
     {
-        var preview = ReadOnlyMemory<byte>.Empty;
-        if (body is { } bytes && observation.RequestBodyPreviewBytes > 0)
-        {
-            preview = bytes.Length <= observation.RequestBodyPreviewBytes
-                ? bytes.ToArray()
-                : bytes.Slice(0, observation.RequestBodyPreviewBytes).ToArray();
-        }
-
-        var snapshot = new ObservedFetchRequest
-        {
-            Id = observation.Id,
-            Initiator = observation.Initiator,
-            Url = uri,
-            Method = method,
-            Headers = ToFetchHeaders(headers),
-            HasBody = body is not null || content is not null,
-            BodyPreview = preview,
-            RedirectCount = redirectCount,
-            RedirectResponse = redirectResponse,
-        };
+        var snapshot = observation.Describe(uri, method, headers, body, body is not null || content is not null, redirectCount, redirectResponse);
 
         try
         {
@@ -1406,7 +1392,7 @@ internal static class FetchTransport
         }
     }
 
-    private static List<FetchHeader> ToFetchHeaders(List<HeaderEntry> headers)
+    internal static List<FetchHeader> ToFetchHeaders(List<HeaderEntry> headers)
     {
         var result = new List<FetchHeader>(headers.Count);
         foreach (var header in headers)

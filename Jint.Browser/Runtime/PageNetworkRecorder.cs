@@ -54,9 +54,9 @@ internal sealed class PageNetworkRecorder : FetchObserver, IFetchResponseBodyBud
     private const int MaxPostDataBytes = 64 * 1024;
 
     private readonly Queue<PageRequest> _requests = new();
-    private readonly Dictionary<long, PageRequest> _live = [];
+    // The requests that have not ended, whether or not _requests still lists them: a client waits for the end of each.
+    private readonly Dictionary<long, Entry> _live = [];
     private readonly Dictionary<long, Declaration> _declared = [];
-    private readonly Dictionary<long, Entry> _entries = [];
     private readonly Dictionary<string, Entry> _byRequestId = new(StringComparer.Ordinal);
     // Request-age history, including empty or disabled captures: eviction also retires the request-id
     // mapping and post data. Keep that order across disable/re-enable, not just entries holding bytes.
@@ -67,7 +67,6 @@ internal sealed class PageNetworkRecorder : FetchObserver, IFetchResponseBodyBud
     private readonly Func<string> _loaderId;
     private readonly Func<string> _documentUrl;
 
-    private long _syntheticId;
     private long _capturedBytes;
     private long _reservedBytes;
     private volatile IPageNetworkListener? _listener;
@@ -202,15 +201,41 @@ internal sealed class PageNetworkRecorder : FetchObserver, IFetchResponseBodyBud
 
     /// <summary>
     /// Records a reference the page saw and deliberately did not follow — an image, a frame's document, a
-    /// URL a filter refused.
+    /// URL a filter refused. <paramref name="refusal"/> is the failure a refused one ends in, when it has one.
     /// </summary>
-    internal void RecordNotFetched(string url, RequestInitiator initiator, PageRequestKind kind, string reason)
+    internal void RecordNotFetched(string url, RequestInitiator initiator, PageRequestKind kind, string reason, Exception? refusal = null)
+        => NotFetched(FetchObservation.NextId().Value, url, "GET", initiator, kind, reason, refusal);
+
+    /// <summary>
+    /// Records a request of the page's script that was refused before it was sent, as <see cref="RecordNotFetched"/>
+    /// does for a subresource.
+    /// </summary>
+    public override void OnRefused(ObservedFetchRequest request, string reason, Exception? exception)
     {
-        long id;
+        ArgumentNullException.ThrowIfNull(request);
+
+        var (initiator, kind) = Classify(request, Declared(request.Id.Value));
         lock (_gate)
         {
-            id = -System.Threading.Interlocked.Increment(ref _syntheticId);
-            _requests.Enqueue(new PageRequest(id, initiator, url, "GET", reason));
+            Retire(request.Id.Value);
+        }
+
+        NotFetched(request.Id.Value, request.Url.AbsoluteUri, request.Method, initiator, kind, reason, exception, request);
+    }
+
+    private void NotFetched(
+        long id,
+        string url,
+        string method,
+        RequestInitiator initiator,
+        PageRequestKind kind,
+        string reason,
+        Exception? refusal,
+        ObservedFetchRequest? refused = null)
+    {
+        lock (_gate)
+        {
+            _requests.Enqueue(new PageRequest(id, initiator, url, method, reason));
             Trim();
         }
 
@@ -226,14 +251,16 @@ internal sealed class PageNetworkRecorder : FetchObserver, IFetchResponseBodyBud
             LoaderId: _loaderId(),
             DocumentUrl: _documentUrl(),
             Url: url,
-            Method: "GET",
-            Headers: [],
+            Method: method,
+            Headers: refused is null ? [] : Headers(refused),
+            // Nothing slows down a script that repeats a refused request, so a client is told of the body and not sent it.
             PostData: null,
-            HasPostData: false,
+            HasPostData: refused is { HasBody: true },
             RedirectCount: 0,
             RedirectResponse: null);
 
-        Safely(() => listener.NotFetched(request, reason));
+        var errorText = PageNetworkErrors.IsBadPort(refusal) ? PageNetworkErrors.UnsafePort : PageNetworkErrors.BlockedByClient;
+        Safely(() => listener.NotFetched(request, errorText));
     }
 
     /// <summary>The captured body of one request, or <see langword="null"/> when none is held.</summary>
@@ -281,17 +308,7 @@ internal sealed class PageNetworkRecorder : FetchObserver, IFetchResponseBodyBud
     public override async ValueTask<FetchInterception?> OnRequestAsync(ObservedFetchRequest request, CancellationToken cancellationToken)
     {
         var declaration = Declared(request.Id.Value);
-        var initiator = declaration?.Initiator
-            ?? (request.Initiator == FetchInitiator.Host ? RequestInitiator.Document : RequestInitiator.Script);
-
-        var kind = declaration?.Kind ?? request.Initiator switch
-        {
-            FetchInitiator.XmlHttpRequest => PageRequestKind.Xhr,
-            FetchInitiator.EventSource => PageRequestKind.EventSource,
-            FetchInitiator.Host => PageRequestKind.Document,
-            _ => PageRequestKind.Fetch,
-        };
-
+        var (initiator, kind) = Classify(request, declaration);
         var entry = Hop(request.Id.Value, initiator, kind, declaration?.RequestId, request.Url, request.Method, request.RedirectCount);
 
         var listener = _listener;
@@ -302,12 +319,7 @@ internal sealed class PageNetworkRecorder : FetchObserver, IFetchResponseBodyBud
             return null;
         }
 
-        var headers = new PageHeader[request.Headers.Count];
-        for (var i = 0; i < headers.Length; i++)
-        {
-            headers[i] = new PageHeader(request.Headers[i].Name, request.Headers[i].Value);
-        }
-
+        var headers = Headers(request);
         var postData = Capture(entry, request);
 
         var hop = new PageNetworkRequest(
@@ -374,6 +386,34 @@ internal sealed class PageNetworkRecorder : FetchObserver, IFetchResponseBodyBud
         return Translate(entry, decision);
     }
 
+    /// <summary>Who asked for a request and what it is for: what the page declared, or what the engine says.</summary>
+    private static (RequestInitiator Initiator, PageRequestKind Kind) Classify(ObservedFetchRequest request, Declaration? declaration)
+    {
+        if (declaration is { } declared)
+        {
+            return (declared.Initiator, declared.Kind);
+        }
+
+        return request.Initiator switch
+        {
+            FetchInitiator.XmlHttpRequest => (RequestInitiator.Script, PageRequestKind.Xhr),
+            FetchInitiator.EventSource => (RequestInitiator.Script, PageRequestKind.EventSource),
+            FetchInitiator.Host => (RequestInitiator.Document, PageRequestKind.Document),
+            _ => (RequestInitiator.Script, PageRequestKind.Fetch),
+        };
+    }
+
+    private static PageHeader[] Headers(ObservedFetchRequest request)
+    {
+        var headers = new PageHeader[request.Headers.Count];
+        for (var i = 0; i < headers.Length; i++)
+        {
+            headers[i] = new PageHeader(request.Headers[i].Name, request.Headers[i].Value);
+        }
+
+        return headers;
+    }
+
     /// <summary>
     /// A route's answer over the listener's: a fulfil or a failure replaces it, and a continuation keeps
     /// whatever of the listener's rewrites the route did not name.
@@ -419,7 +459,7 @@ internal sealed class PageNetworkRecorder : FetchObserver, IFetchResponseBodyBud
 
         lock (_gate)
         {
-            if (!_entries.TryGetValue(response.Id.Value, out entry))
+            if (!_live.TryGetValue(response.Id.Value, out entry))
             {
                 return null;
             }
@@ -476,7 +516,7 @@ internal sealed class PageNetworkRecorder : FetchObserver, IFetchResponseBodyBud
         Entry? entry;
         lock (_gate)
         {
-            if (!_entries.TryGetValue(challenge.Id.Value, out entry))
+            if (!_live.TryGetValue(challenge.Id.Value, out entry))
             {
                 return null;
             }
@@ -577,18 +617,17 @@ internal sealed class PageNetworkRecorder : FetchObserver, IFetchResponseBodyBud
             headers[i] = new PageHeader(response.Headers[i].Name, response.Headers[i].Value);
         }
 
-        Find(response.Id.Value)?.Responded(response.Status, response.StatusText, headers, response.FromCache, response.Revalidated);
-
         Entry? entry;
         PageNetworkResponse described;
 
         lock (_gate)
         {
-            if (!_entries.TryGetValue(response.Id.Value, out entry))
+            if (!_live.TryGetValue(response.Id.Value, out entry))
             {
                 return;
             }
 
+            entry.Request.Responded(response.Status, response.StatusText, headers, response.FromCache, response.Revalidated);
             described = Describe(entry.RequestId, response)!;
             entry.MimeType = described.MimeType;
             entry.Charset = described.Charset;
@@ -697,7 +736,7 @@ internal sealed class PageNetworkRecorder : FetchObserver, IFetchResponseBodyBud
 
         lock (_gate)
         {
-            if (_entries.TryGetValue(id.Value, out var entry))
+            if (_live.TryGetValue(id.Value, out var entry))
             {
                 requestId = entry.RequestId;
 
@@ -718,60 +757,50 @@ internal sealed class PageNetworkRecorder : FetchObserver, IFetchResponseBodyBud
     /// <inheritdoc />
     public override void OnCompleted(FetchRequestId id, long bodyLength)
     {
-        var request = Find(id.Value);
-        request?.Completed(bodyLength);
-
-        string? requestId;
+        Entry? entry;
         lock (_gate)
         {
-            requestId = _entries.TryGetValue(id.Value, out var entry) ? entry.RequestId : null;
-            Seal(id.Value);
+            entry = Retire(id.Value);
+            if (entry is null)
+            {
+                return;
+            }
+
+            entry.Request.Completed(bodyLength);
+            Seal(entry);
         }
 
-        Retire(id.Value);
-
-        if (requestId is not null && _listener is { } listener)
+        if (_listener is { } listener)
         {
-            Safely(() => listener.LoadingFinished(requestId, bodyLength));
+            Safely(() => listener.LoadingFinished(entry.RequestId, bodyLength));
         }
     }
 
     /// <inheritdoc />
     public override void OnFailed(FetchRequestId id, string reason, Exception? exception)
     {
-        var request = Find(id.Value);
-        request?.Failure(reason);
-
-        string? requestId;
-        PageRequestKind kind;
+        Entry? entry;
         string errorText;
         string? blockedReason;
 
         lock (_gate)
         {
-            if (_entries.TryGetValue(id.Value, out var entry))
+            entry = Retire(id.Value);
+            if (entry is null)
             {
-                requestId = entry.RequestId;
-                kind = entry.Kind;
-                errorText = entry.ErrorText ?? NetworkError(reason, exception);
-                blockedReason = entry.BlockedReason;
-                DropCapture(entry);
+                return;
             }
-            else
-            {
-                requestId = null;
-                kind = PageRequestKind.Other;
-                errorText = "net::ERR_FAILED";
-                blockedReason = null;
-            }
+
+            entry.Request.Failure(reason);
+            errorText = entry.ErrorText ?? NetworkError(reason, exception);
+            blockedReason = entry.BlockedReason;
+            DropCapture(entry);
         }
 
-        Retire(id.Value);
-
-        if (requestId is not null && _listener is { } listener)
+        if (_listener is { } listener)
         {
             var canceled = exception is OperationCanceledException || errorText == "net::ERR_ABORTED";
-            Safely(() => listener.LoadingFailed(requestId, kind, errorText, canceled, blockedReason));
+            Safely(() => listener.LoadingFailed(entry.RequestId, entry.Kind, errorText, canceled, blockedReason));
         }
     }
 
@@ -780,11 +809,17 @@ internal sealed class PageNetworkRecorder : FetchObserver, IFetchResponseBodyBud
     /// </summary>
     /// <remarks>
     /// A reason a listener chose carries its own code and never reaches here; this is the transport's own
-    /// words, which are a sentence rather than a code. Four cases are told apart because a client acts on
+    /// words, which are a sentence rather than a code. Five cases are told apart because a client acts on
     /// each differently, and everything else is the generic failure.
     /// </remarks>
     internal static string NetworkError(string reason, Exception? exception)
     {
+        // First, because the reason names the URL, and a URL can hold any text.
+        if (PageNetworkErrors.IsBadPort(exception))
+        {
+            return PageNetworkErrors.UnsafePort;
+        }
+
         if (reason.Contains("net::ERR_", StringComparison.Ordinal))
         {
             var start = reason.IndexOf("net::ERR_", StringComparison.Ordinal);
@@ -821,7 +856,7 @@ internal sealed class PageNetworkRecorder : FetchObserver, IFetchResponseBodyBud
 
         if (reason.Contains("filter", StringComparison.OrdinalIgnoreCase))
         {
-            return "net::ERR_BLOCKED_BY_CLIENT";
+            return PageNetworkErrors.BlockedByClient;
         }
 
         return "net::ERR_FAILED";
@@ -948,22 +983,17 @@ internal sealed class PageNetworkRecorder : FetchObserver, IFetchResponseBodyBud
     {
         lock (_gate)
         {
-            if (_entries.TryGetValue(id, out var existing))
+            if (_live.TryGetValue(id, out var existing))
             {
-                if (_live.TryGetValue(id, out var live))
-                {
-                    live.Hop(url.AbsoluteUri, method, redirectCount);
-                }
-
+                existing.Request.Hop(url.AbsoluteUri, method, redirectCount);
                 return existing;
             }
 
             var request = new PageRequest(id, initiator, url.AbsoluteUri, method);
-            _live[id] = request;
             _lastChange = System.Diagnostics.Stopwatch.GetTimestamp();
             _requests.Enqueue(request);
 
-            var entry = new Entry(requestId ?? Identify(id), kind)
+            var entry = new Entry(request, requestId ?? Identify(id), kind)
             {
                 // A navigation names its own identifier, and that identifier *is* its loaderId — the
                 // document it is about to produce, not the one still showing, which is what the page's own
@@ -973,7 +1003,7 @@ internal sealed class PageNetworkRecorder : FetchObserver, IFetchResponseBodyBud
                 Truncated = !_captureBodies,
             };
 
-            _entries[id] = entry;
+            _live[id] = entry;
             _byRequestId[entry.RequestId] = entry;
             _captureOrder.Enqueue(entry);
 
@@ -997,19 +1027,12 @@ internal sealed class PageNetworkRecorder : FetchObserver, IFetchResponseBodyBud
         }
     }
 
-    /// <summary>Drops the oldest entries past the ring's bound. Called with the gate held.</summary>
+    /// <summary>Drops the oldest entries and captures past the ring's bound. Called with the gate held.</summary>
     private void Trim()
     {
         while (_requests.Count > _max)
         {
-            var dropped = _requests.Dequeue();
-            _live.Remove(dropped.Id);
-            _declared.Remove(dropped.Id);
-
-            if (_entries.Remove(dropped.Id, out var entry))
-            {
-                Forget(entry);
-            }
+            _requests.Dequeue();
         }
 
         while (_captureOrder.Count > _max)
@@ -1167,9 +1190,9 @@ internal sealed class PageNetworkRecorder : FetchObserver, IFetchResponseBodyBud
     }
 
     /// <summary>Publishes a finished capture without copying its already-accounted bytes. Gate held.</summary>
-    private void Seal(long id)
+    private static void Seal(Entry entry)
     {
-        if (!_entries.TryGetValue(id, out var entry) || entry.Buffer is not { } buffer)
+        if (entry.Buffer is not { } buffer)
         {
             return;
         }
@@ -1184,25 +1207,21 @@ internal sealed class PageNetworkRecorder : FetchObserver, IFetchResponseBodyBud
         lock (_gate) return _byRequestId.TryGetValue(requestId, out var entry) && entry.CachedBody;
     }
 
-    private PageRequest? Find(long id)
+    /// <summary>
+    /// Takes a request that has ended out of the running ones, or answers <see langword="null"/> when it was none. What
+    /// the end leaves in the log is written under the same hold of the gate, because "the network is quiet" follows from
+    /// this. Gate held.
+    /// </summary>
+    private Entry? Retire(long id)
     {
-        lock (_gate)
-        {
-            return _live.TryGetValue(id, out var request) ? request : null;
-        }
-    }
+        _declared.Remove(id);
 
-    private void Retire(long id)
-    {
-        lock (_gate)
+        if (_live.Remove(id, out var entry))
         {
-            if (_live.Remove(id))
-            {
-                _lastChange = System.Diagnostics.Stopwatch.GetTimestamp();
-            }
-
-            _declared.Remove(id);
+            _lastChange = System.Diagnostics.Stopwatch.GetTimestamp();
         }
+
+        return entry;
     }
 
     /// <summary>Tells the listener, swallowing whatever it got wrong.</summary>
@@ -1228,8 +1247,10 @@ internal sealed class PageNetworkRecorder : FetchObserver, IFetchResponseBodyBud
     /// <see cref="Page.Requests"/> and deliberately a summary; this is the identifier a client holds, the
     /// bytes it may ask for, and the failure it will be told about.
     /// </remarks>
-    private sealed class Entry(string requestId, PageRequestKind kind)
+    private sealed class Entry(PageRequest request, string requestId, PageRequestKind kind)
     {
+        internal PageRequest Request { get; } = request;
+
         internal string RequestId { get; } = requestId;
 
         internal PageRequestKind Kind { get; } = kind;

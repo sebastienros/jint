@@ -3167,6 +3167,7 @@ namespace Jint.WebApi.Fetch
         public virtual void OnData(Jint.WebApi.Fetch.FetchRequestId id, System.ReadOnlySpan<byte> chunk) { }
         public virtual void OnFailed(Jint.WebApi.Fetch.FetchRequestId id, string reason, System.Exception? exception) { }
         public virtual System.Threading.Tasks.ValueTask<Jint.WebApi.Fetch.FetchResponseInterception?> OnInterceptedResponseAsync(Jint.WebApi.Fetch.FetchResponseInterceptionContext context, System.Threading.CancellationToken cancellationToken) { }
+        public virtual void OnRefused(Jint.WebApi.Fetch.ObservedFetchRequest request, string reason, System.Exception? exception) { }
         public virtual System.Threading.Tasks.ValueTask<Jint.WebApi.Fetch.FetchInterception?> OnRequestAsync(Jint.WebApi.Fetch.ObservedFetchRequest request, System.Threading.CancellationToken cancellationToken) { }
         public virtual void OnResponse(Jint.WebApi.Fetch.ObservedFetchResponse response) { }
         public virtual System.Threading.Tasks.ValueTask<Jint.WebApi.Fetch.FetchResponseInterception?> OnResponseAsync(Jint.WebApi.Fetch.ObservedFetchResponse response, System.Threading.CancellationToken cancellationToken) { }

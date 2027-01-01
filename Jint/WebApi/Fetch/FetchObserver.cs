@@ -542,7 +542,8 @@ public sealed class FetchResponseInterception
 /// <c>OnResponse</c>(the redirect) and <c>OnRequest</c>(the next hop) in turn, then <c>OnResponseAsync</c>
 /// for the final response, then <c>OnData</c> per body chunk, then exactly one of <c>OnCompleted</c> and
 /// <c>OnFailed</c>. Two of those may answer rather than merely watch — <c>OnRequestAsync</c> decides a hop
-/// and <c>OnResponseAsync</c> decides the response that ends the chain.
+/// and <c>OnResponseAsync</c> decides the response that ends the chain. A request that is refused before its
+/// first hop has <c>OnRefused</c> and nothing else.
 /// </para>
 /// <para>
 /// <b>A notification that throws is ignored</b> — there is no engine thread to report it to and a transfer
@@ -731,13 +732,46 @@ public abstract class FetchObserver
     /// </summary>
     /// <param name="id">The request that failed.</param>
     /// <param name="reason">Why, in the host's own words; script sees only <c>Failed to fetch</c>.</param>
-    /// <param name="exception">The originating CLR exception, when there was one.</param>
+    /// <param name="exception">
+    /// The originating CLR exception, when there was one. One that carries a value of the engine is left out.
+    /// </param>
     /// <remarks>
     /// Reports a refused URL, a blown <c>MaxRedirects</c> or <c>MaxResponseBytes</c>, a timeout, an abort
-    /// and every transport failure — and an interception's own <see cref="FetchInterception.Fail"/>.
+    /// and every transport failure — and an interception's own <see cref="FetchInterception.Fail"/>. One that
+    /// fails before its first hop was never in <see cref="OnRequestAsync"/>; when it was refused,
+    /// <see cref="OnRefused"/> is called instead and says what it was.
     /// </remarks>
     public virtual void OnFailed(FetchRequestId id, string reason, Exception? exception)
     {
+    }
+
+    /// <summary>
+    /// Called once, instead of <see cref="OnFailed"/>, when a request is refused before its first hop: by
+    /// <c>AllowedSchemes</c>, <c>UrlFilter</c>, <c>BlockBadPorts</c> or <c>MaxConcurrentRequests</c>, or because
+    /// the engine has no network grant or no <c>HttpClient</c> to send it with.
+    /// </summary>
+    /// <param name="request">
+    /// The request as script made it. Its headers are the script's own: what the engine appends to a hop is not there.
+    /// </param>
+    /// <param name="reason">Why, in the host's own words; script sees only <c>Failed to fetch</c>.</param>
+    /// <param name="exception">
+    /// The originating CLR exception, when there was one. One that carries a value of the engine is left out.
+    /// </param>
+    /// <remarks>
+    /// <para>
+    /// <b>It reports and cannot answer.</b> No <see cref="OnRequestAsync"/> came before it, so this is the only
+    /// call that says which request it was. The default forwards to <see cref="OnFailed"/>, and an override
+    /// replaces that call.
+    /// </para>
+    /// <para>
+    /// A URL that <see cref="Uri"/> cannot represent, such as <c>http://a$b/</c>, is refused too. There is no
+    /// <see cref="ObservedFetchRequest.Url"/> for it, so it comes to <see cref="OnFailed"/>, whose reason names it.
+    /// </para>
+    /// </remarks>
+    public virtual void OnRefused(ObservedFetchRequest request, string reason, Exception? exception)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        OnFailed(request.Id, reason, exception);
     }
 }
 #endif
