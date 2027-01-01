@@ -1272,8 +1272,12 @@ returned value never sees it happen.
   is a stream is handed over as content that takes one chunk for each read of the host, so a
   script produces nothing the host has not asked for beyond the stream's own queue. After
   `InvokeFetchHandlerAsync` each read is an entry of its own, with fresh constraints and
-  `PromiseTimeout` on its wait. The number of reads is the script's to choose: a body has no end
-  of its own, so a host that needs one limits the bytes or the time it copies for.
+  `PromiseTimeout` on its wait; after `InvokeFetchHandler` a read is a job of the host's pump.
+  The number of reads is the script's to choose: a body has no end of its own. `LimitMemory`
+  holds from one chunk the host takes to the next, so a script that keeps producing chunks
+  allocates without bound in total, and can keep what it allocates. A host that needs a bound
+  over the body arms a `MemoryLimitConstraint` window around it, or limits the bytes or the
+  time it copies for.
 - **One constraint bracket covers the whole dispatch, and every listener in it spends from that
   one budget.** `DispatchFetchEvent` wraps `listeners.DispatchEvent` in a single
   `Engine.ExecuteWithConstraints` — which is literally what `Engine.Call` does for the handler

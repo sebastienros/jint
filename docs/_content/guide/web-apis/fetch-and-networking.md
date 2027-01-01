@@ -148,6 +148,7 @@ After `InvokeFetchHandler` a read does not run the engine, so pump until the cop
 var copy = operation.GetResult().Content.CopyToAsync(destination);
 while (!copy.IsCompleted)
 {
+    engine.Constraints.Reset(); // or a long body shares one budget between all its pumps
     engine.Tasks.ProcessTasks();
 }
 
@@ -159,8 +160,14 @@ await copy;
 - The body can be read once, and only asynchronously. `ReadAsStream()` and `Read` throw `NotSupportedException`.
 - Dispose the response when you stop early. That cancels the stream, and an outbound `fetch` behind it. After
   `InvokeFetchHandler`, and while the engine is running something else, this happens on the engine's next turn.
-- Each read has fresh [constraints](../constraints.md). `PromiseTimeout` bounds its wait, and `Fetch.Timeout` and
-  `MaxResponseBytes` still apply to a fetched body.
+- After `InvokeFetchHandlerAsync` each read has fresh [constraints](../constraints.md), and `PromiseTimeout` bounds its
+  wait. After `InvokeFetchHandler` a read is a job of your pump, and jobs share one budget until the next call, so a
+  long body can reach `LimitStatements`: call `engine.Constraints.Reset()` before `engine.Tasks.ProcessTasks()`.
+- `LimitMemory` holds from one chunk to the next, not over the whole body. For one budget over all of it, `Begin` and
+  `End` the `MemoryLimitConstraint` around it.
+- `Fetch.Timeout` and `MaxResponseBytes` still apply to a fetched body.
+- The token of `InvokeFetchHandlerAsync` covers the body too: once it fires, a read throws `OperationCanceledException`
+  with it, whatever token the read has. After `InvokeFetchHandler` a read ends only with its own token.
 - `request.signal` follows the host's token until the body ends.
 - A read throws `PromiseRejectedException` when the stream fails, or gives a chunk that is not a `Uint8Array`.
 - When a limit ends `pull()`, an awaited read throws the exception of the limit. In the polled shape it surfaces from
