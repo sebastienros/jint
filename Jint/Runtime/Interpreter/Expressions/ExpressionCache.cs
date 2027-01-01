@@ -295,6 +295,9 @@ internal sealed class ExpressionCache
 
         for (var j = (uint) present.Length; j < length; ++j)
         {
+            // A hole costs a script nothing to make, and no step crosses a statement boundary.
+            engine.CheckConstraintsPeriodically();
+
             // A present dense element is a plain value, and reading it runs no code. Anything else (a
             // hole read through the prototype chain, an accessor in sparse storage) may run a getter
             // that changes the length, which %ArrayIteratorPrototype%.next reads again on every step
