@@ -785,10 +785,10 @@ internal sealed class JintFunctionDefinition
         public bool EnvironmentIsReusable(Engine engine) => !EnvironmentMayEscape && !engine._isDebugMode;
 
         /// <summary>
-        /// Whether an activation has its names in slots. With a debugger only a simple parameter list does: a scope lists
-        /// every name of its layout, also the lexical ones, which a debugger finds in a scope of their own.
+        /// Whether an activation has its names in slots. Not with a debugger: the layout also holds the lexical names of the
+        /// body, which a debugger finds in a scope of their own, and a scope lists every name of its layout.
         /// </summary>
-        public bool EnvironmentHasSlots(Engine engine) => UseFixedSlots && (IsSimpleParameterList || !engine._isDebugMode);
+        public bool EnvironmentHasSlots(Engine engine) => UseFixedSlots && !engine._isDebugMode;
 
         /// <summary>
         /// Whether this is one of the two constructors Jint synthesizes for a class that declares none, which
