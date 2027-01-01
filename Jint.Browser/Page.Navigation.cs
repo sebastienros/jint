@@ -1081,6 +1081,12 @@ public sealed partial class Page
     /// </summary>
     private NavigationPlace TakePlace()
     {
+        // A page can measure while a navigation holds the gate, which the loop would not see: the wait is off the loop.
+        if (Layout.PageText.Measuring == this)
+        {
+            throw Layout.PageText.CalledBack();
+        }
+
         lock (_waitersGate)
         {
             var place = new NavigationPlace(_arrivals);
