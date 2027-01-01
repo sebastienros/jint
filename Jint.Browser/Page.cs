@@ -527,8 +527,17 @@ public sealed partial class Page : IAsyncDisposable
     /// </remarks>
     public Task CloseAsync()
     {
+        // Before anything is marked as closed, so that the page can still be closed after the refusal.
+        if (Layout.PageText.Measuring == this)
+        {
+            return Task.FromException(Layout.PageText.CalledBack());
+        }
+
         lock (_closeGate) return _closeTask ??= CloseCoreAsync();
     }
+
+    /// <summary>Whether <paramref name="loop"/> is this page's.</summary>
+    internal bool RunsOn(PageLoop loop) => _loop == loop;
 
     private async Task CloseCoreAsync()
     {

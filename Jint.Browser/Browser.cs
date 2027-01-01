@@ -99,6 +99,11 @@ public sealed class Browser : IAsyncDisposable
     /// <returns>A task that completes when the last page thread has ended.</returns>
     public async Task CloseAsync()
     {
+        if (Layout.PageText.Measuring?.Context.Browser == this)
+        {
+            throw Layout.PageText.CalledBack();
+        }
+
         BrowserContext[] contexts;
 
         lock (_gate)
