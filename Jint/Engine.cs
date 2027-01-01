@@ -4992,52 +4992,60 @@ public sealed partial class Engine : IDisposable
             Throw.JavaScriptException(Realm.Intrinsics.TypeError, "Can only invoke functions");
         }
 
-        JsValue DoInvoke()
+        return ExecuteWithConstraints(
+            Options.Strict,
+            default,
+            new InvokeState(this, callable, thisObj, arguments),
+            static (_, state) => state.Engine.InvokeConverted(state.Callable, state.ThisObject, state.Arguments));
+    }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
+    private readonly record struct InvokeState(Engine Engine, ICallable Callable, object? ThisObject, object?[] Arguments);
+
+    /// <summary>Converts the CLR arguments of <see cref="Invoke(JsValue, object, object[])"/> and makes the call.</summary>
+    private JsValue InvokeConverted(ICallable callable, object? thisObj, object?[] arguments)
+    {
+        var items = _jsValueArrayPool.RentArray(arguments.Length);
+        for (var i = 0; i < arguments.Length; ++i)
         {
-            var items = _jsValueArrayPool.RentArray(arguments.Length);
-            for (var i = 0; i < arguments.Length; ++i)
-            {
-                items[i] = JsValue.FromObject(this, arguments[i]);
-            }
-
-            // Ensure logic is in sync between Call, Construct, engine.Invoke and JintCallExpression: the
-            // call-stack frame and the pop in a finally, and the ScriptFunction-vs-native branch.
-            //
-            // NOT the native stack probe, which is asymmetric on purpose: only Engine.Call's and
-            // Engine.Construct's copies have one (Engine.CallNativeFunction). ClrFunction, HostFunction,
-            // DelegateWrapper and BindFunction probe at the top of their own Call, which is what covers this
-            // copy and the ~170 other sites that invoke ICallable.Call with no dispatcher above them, so a
-            // probe here would be the second one on every host method call and would guard nothing new. Do
-            // not restore the symmetry; Jint/Constraints/AGENTS.md carries the rule and what it guards.
-
-            JsValue result;
-            var thisObject = JsValue.FromObject(this, thisObj);
-            if (callable is Function functionInstance)
-            {
-                var callStack = CallStack;
-                callStack.Push(functionInstance, expression: null, ExecutionContext);
-                try
-                {
-                    result = functionInstance is ScriptFunction scriptFunction
-                        ? scriptFunction.CallWithStackFrame(thisObject, items)
-                        : functionInstance.Call(thisObject, items);
-                }
-                finally
-                {
-                    // if call stack was reset due to recursive call to engine or similar, we might not have it anymore
-                    callStack.TryPopAndDiscard();
-                }
-            }
-            else
-            {
-                result = callable.Call(thisObject, items);
-            }
-
-            _jsValueArrayPool.ReturnArray(items);
-            return result;
+            items[i] = JsValue.FromObject(this, arguments[i]);
         }
 
-        return ExecuteWithConstraints(Options.Strict, DoInvoke);
+        // Ensure logic is in sync between Call, Construct, engine.Invoke and JintCallExpression: the
+        // call-stack frame and the pop in a finally, and the ScriptFunction-vs-native branch.
+        //
+        // NOT the native stack probe, which is asymmetric on purpose: only Engine.Call's and
+        // Engine.Construct's copies have one (Engine.CallNativeFunction). ClrFunction, HostFunction,
+        // DelegateWrapper and BindFunction probe at the top of their own Call, which is what covers this
+        // copy and the ~170 other sites that invoke ICallable.Call with no dispatcher above them, so a
+        // probe here would be the second one on every host method call and would guard nothing new. Do
+        // not restore the symmetry; Jint/Constraints/AGENTS.md carries the rule and what it guards.
+
+        JsValue result;
+        var thisObject = JsValue.FromObject(this, thisObj);
+        if (callable is Function functionInstance)
+        {
+            var callStack = CallStack;
+            callStack.Push(functionInstance, expression: null, ExecutionContext);
+            try
+            {
+                result = functionInstance is ScriptFunction scriptFunction
+                    ? scriptFunction.CallWithStackFrame(thisObject, items)
+                    : functionInstance.Call(thisObject, items);
+            }
+            finally
+            {
+                // if call stack was reset due to recursive call to engine or similar, we might not have it anymore
+                callStack.TryPopAndDiscard();
+            }
+        }
+        else
+        {
+            result = callable.Call(thisObject, items);
+        }
+
+        _jsValueArrayPool.ReturnArray(items);
+        return result;
     }
 
     /// <summary>

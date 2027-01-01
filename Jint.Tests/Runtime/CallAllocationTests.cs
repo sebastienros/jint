@@ -34,6 +34,17 @@ public class CallAllocationTests
         positive.Should().BeGreaterThanOrEqualTo(1024 * 1000);
     }
 
+    [Test]
+    public void WarmEmptyInvokeDoesNotAllocate()
+    {
+        using var engine = new Engine();
+        var callable = engine.Evaluate("(function () {})");
+        Action invoke = () => engine.Invoke(callable);
+
+        Measure(invoke);
+        Measure(invoke).Should().Be(0);
+    }
+
     private static long Measure(Action action)
     {
         Collect();
@@ -74,6 +85,26 @@ public class CallAllocationTests
         engine.Call(inner).Should().Be(7);
         Invoking(() => engine.Call(JsValue.Null)).Should().Throw<ArgumentException>();
         engine.Call(inner).Should().Be(7);
+    }
+
+    [Test]
+    public void InvokeConvertsItsArgumentsInsideTheEntry()
+    {
+        using var engine = new Engine(options => options.AddObjectConverter(new ThrowingConverter()));
+        var callable = engine.Evaluate("(function (a, b) { return this.base + a + b; })");
+
+        engine.Invoke(callable, new Dictionary<string, object> { ["base"] = 10 }, [2, "x"]).Should().Be("12x");
+        Invoking(() => engine.Invoke(callable, Guid.Empty)).Should().ThrowExactly<NotSupportedException>();
+        engine.Invoke(callable, new Dictionary<string, object> { ["base"] = 1 }, [2, 3]).Should().Be(6);
+    }
+
+    private sealed class ThrowingConverter : Jint.Runtime.Interop.ObjectConverter
+    {
+        public override bool TryConvert(Engine engine, object value, out JsValue result)
+        {
+            result = null;
+            return value is Guid ? throw new NotSupportedException() : false;
+        }
     }
 
     [TestCase(false)]
