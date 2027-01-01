@@ -141,7 +141,7 @@ internal sealed partial class PageTarget : IPageNetworkListener
 
         if (policy.Blocks(effective.Url))
         {
-            return PageNetworkDecision.Fail("net::ERR_BLOCKED_BY_CLIENT", ProtocolBlockedReason.Inspector);
+            return PageNetworkDecision.Fail(PageNetworkErrors.BlockedByClient, ProtocolBlockedReason.Inspector);
         }
 
         if (_interceptor is { } interceptor && interceptor.Wants(effective))
@@ -265,12 +265,10 @@ internal sealed partial class PageTarget : IPageNetworkListener
     }
 
     /// <inheritdoc/>
-    void IPageNetworkListener.NotFetched(PageNetworkRequest request, string reason)
+    void IPageNetworkListener.NotFetched(PageNetworkRequest request, string errorText)
     {
-        // Chrome's network stack refuses a bad port itself, so a code names the port and nothing blocked the request.
-        var (errorText, blockedReason) = BadPorts.Explains(reason)
-            ? (PageNetworkErrors.UnsafePort, null)
-            : ("net::ERR_BLOCKED_BY_CLIENT", ProtocolBlockedReason.Other);
+        // Chrome's network stack refuses a bad port itself, so nothing blocked that request.
+        var blockedReason = errorText == PageNetworkErrors.UnsafePort ? null : ProtocolBlockedReason.Other;
 
         foreach (var domain in NetworkDomains())
         {

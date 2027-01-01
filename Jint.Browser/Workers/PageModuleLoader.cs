@@ -193,7 +193,7 @@ internal sealed class PageModuleLoader : ModuleLoader, IModuleReferrerSource
         {
             return Load(engine, uri, credentials, isMainScript, classic, cors);
         }
-        catch (FetchFailureException exception) when (isMainScript && exception.Kind == FetchFailureKind.PolicyDenied)
+        catch (FetchFailureException exception) when (isMainScript && exception.Kind is FetchFailureKind.PolicyDenied or FetchFailureKind.BadPort)
         {
             // A script that is missing or wrong is the server's answer, and the worker's error event says enough.
             ReportLoadFailure(engine, "The worker's script '" + uri.AbsoluteUri + "' could not be loaded: " + exception.Message, exception);
@@ -227,8 +227,8 @@ internal sealed class PageModuleLoader : ModuleLoader, IModuleReferrerSource
 
         if (SubresourceFetch.PortRefusal(url, engine.Options.WebApi.Fetch.BlockBadPorts) is { } refusal)
         {
-            _requests.RecordNotFetched(uri.AbsoluteUri, RequestInitiator.Script, PageRequestKind.Script, refusal);
-            throw new FetchFailureException(FetchFailureKind.PolicyDenied, refusal);
+            _requests.RecordNotFetched(uri.AbsoluteUri, RequestInitiator.Script, PageRequestKind.Script, refusal.Message, refusal);
+            throw refusal;
         }
 
         var request = new FetchRequestSnapshot

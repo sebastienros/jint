@@ -459,13 +459,19 @@ internal sealed class XhrOperation : IDisposable
             return false;
         }
 
+        var network = _state.FetchNetwork;
+
+        // The observer hears of a refusal before the transport, as it does for fetch. Script is told no more.
+        void Refused(string reason, Exception? exception = null)
+            => FetchObservation.Create(network.Observer, FetchInitiator.XmlHttpRequest)
+                ?.Refused(_url, _method, _xhr.AuthorRequestHeaders.Entries, _body, _body is not null, reason, exception);
+
         if (!HasNetworkGrant(_engine, options))
         {
+            Refused("This engine has no network grant.");
             failure = "The request failed: this engine has no network grant. Enable WebApiFeatures.Fetch, or set Options.WebApi.Fetch.HttpClient.";
             return false;
         }
-
-        var network = _state.FetchNetwork;
 
         policy = new FetchPolicy
         {
@@ -481,11 +487,6 @@ internal sealed class XhrOperation : IDisposable
             UserAgent = options.UserAgent,
             EnforceCors = network.EnforceCors,
         };
-
-        // The observer hears of a refusal before the transport, as it does for fetch. Script is told no more.
-        void Refused(string reason, Exception? exception = null)
-            => FetchObservation.Create(network.Observer, FetchInitiator.XmlHttpRequest)
-                ?.Refused(_url, _method, _xhr.AuthorRequestHeaders.Entries, _body, _body is not null, reason, exception);
 
         // The first hop's policy check runs here, on the engine thread, so a refused URL never reaches a
         // socket and never costs a task. Every redirect hop is re-checked inside the transport.

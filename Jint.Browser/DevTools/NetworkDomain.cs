@@ -378,7 +378,7 @@ internal sealed partial class NetworkDomain : NetworkDomainBase, IDetachableDoma
 
         return Throw.ServerError<ValueTask<GetRequestPostDataResponse>>(
             "No post data available for the request",
-            "the request carried no body, or the Network domain was not enabled when it was sent");
+            "the request carried no body or was never sent, or the Network domain was not enabled when it was sent");
     }
 
     /// <inheritdoc/>

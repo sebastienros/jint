@@ -257,8 +257,7 @@ internal sealed class FetchOperation
         }
         catch (JavaScriptException ex)
         {
-            // The exception carries a value of the engine, which an observer must not get.
-            Refused(ex.Message, null);
+            Refused(ex.Message, ex);
             capability.Reject(ex.Error);
             return capability.PromiseInstance;
         }

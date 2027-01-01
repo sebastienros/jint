@@ -43,7 +43,7 @@ await page.ClickAsync("#save");
 PageRequest? response = await saved; // null at the timeout
 ```
 
-A request counts when its headers have arrived, or when it failed.
+A request counts when its headers have arrived, when it failed, or when it was never sent.
 
 ## Routing requests
 

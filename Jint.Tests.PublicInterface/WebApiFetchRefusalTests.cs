@@ -8,6 +8,7 @@ using System.Net.Http;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Jint.Runtime;
 using Jint.WebApi.Fetch;
 
 namespace Jint.Tests.PublicInterface;
@@ -23,7 +24,7 @@ public class WebApiFetchRefusalTests
     private const string SynchronousXhr = "var x = new XMLHttpRequest(); x.open('GET', url, false); x.setRequestHeader('X-Asked', 'yes'); try { x.send(); } catch {}";
     private const string EventSource = "new EventSource(url);";
 
-    public enum Refusal { Scheme, Filter, Port, Limit, NoClient, FailingFactory }
+    public enum Refusal { Scheme, Filter, Port, Limit, NoClient, FailingFactory, ScriptInFactory, ScriptBehindFactory }
 
     private static IEnumerable<TestCaseData> EveryRefusal()
     {
@@ -51,7 +52,7 @@ public class WebApiFetchRefusalTests
         engine.SetValue("url", url);
         engine.Execute(script);
 
-        var (request, reason) = observer.Refused.Should().ContainSingle().Which;
+        var (request, reason, exception) = observer.Refused.Should().ContainSingle().Which;
         request.Url.Should().Be(new Uri(url));
         request.Method.Should().Be("GET");
         request.Initiator.Should().Be(initiator);
@@ -64,9 +65,15 @@ public class WebApiFetchRefusalTests
         {
             Refusal.Port => "BlockBadPorts",
             Refusal.Limit => "already has 0",
-            Refusal.NoClient or Refusal.FailingFactory => "factory",
+            Refusal.NoClient => "factory",
+            Refusal.FailingFactory or Refusal.ScriptBehindFactory => "no client today",
+            Refusal.ScriptInFactory => "from script",
             _ => url,
         });
+
+        // A callback may run on any thread, so a value of the engine must not come with it.
+        (exception is InvalidOperationException).Should().Be(refusal is Refusal.FailingFactory);
+        (exception is null).Should().Be(refusal is Refusal.Limit or Refusal.NoClient or Refusal.ScriptInFactory or Refusal.ScriptBehindFactory);
 
         observer.Asked.Should().Be(0);
         observer.Failed.Should().BeEmpty("an override of OnRefused stands in for OnFailed");
@@ -90,7 +97,48 @@ public class WebApiFetchRefusalTests
                 fetch.HttpClient = null;
                 fetch.HttpClientFactory = static _ => throw new InvalidOperationException("no client today");
                 break;
+            case Refusal.ScriptInFactory:
+                fetch.HttpClient = null;
+                fetch.HttpClientFactory = static engine => throw Thrown(engine);
+                break;
+            case Refusal.ScriptBehindFactory:
+                fetch.HttpClient = null;
+                fetch.HttpClientFactory = static engine => throw new InvalidOperationException("no client today", Thrown(engine));
+                break;
         }
+    }
+
+    private static JavaScriptException Thrown(Engine engine)
+    {
+        try
+        {
+            engine.Evaluate("throw new Error('from script')");
+            throw new InvalidOperationException("the script did not throw");
+        }
+        catch (JavaScriptException thrown)
+        {
+            return thrown;
+        }
+    }
+
+    /// <summary>
+    /// <c>XMLHttpRequest</c> alone opens no socket: the host grants the network with <c>fetch</c> or with a client.
+    /// </summary>
+    [TestCase(Xhr)]
+    [TestCase(SynchronousXhr)]
+    public void AnXmlHttpRequestWithoutANetworkGrantIsRefusedToo(string script)
+    {
+        var observer = new RefusalObserver();
+        var engine = new Engine(options =>
+        {
+            options.UseXmlHttpRequest();
+            options.WebApi.Fetch.Observer = observer;
+        });
+
+        engine.SetValue("url", "http://a.test/");
+        engine.Execute(script);
+
+        observer.Refused.Should().ContainSingle().Which.Reason.Should().Contain("no network grant");
     }
 
     [TestCase("fetch('http://a.test:25/', { method: 'PUT', body: 'twelve bytes' }).catch(() => {});")]
@@ -100,7 +148,7 @@ public class WebApiFetchRefusalTests
         var observer = new RefusalObserver { Preview = 6 };
         WebEngine(observer).Execute(script);
 
-        var (request, _) = observer.Refused.Should().ContainSingle().Which;
+        var (request, _, _) = observer.Refused.Should().ContainSingle().Which;
         request.Method.Should().Be("PUT");
         request.HasBody.Should().BeTrue();
         Encoding.UTF8.GetString(request.BodyPreview.Span).Should().Be("twelve");
@@ -114,7 +162,7 @@ public class WebApiFetchRefusalTests
         WebEngine(observer).Execute(
             "fetch('http://a.test:25/', { method: 'POST', duplex: 'half', body: new ReadableStream() }).catch(() => {});");
 
-        var (request, _) = observer.Refused.Should().ContainSingle().Which;
+        var (request, _, _) = observer.Refused.Should().ContainSingle().Which;
         request.HasBody.Should().BeTrue();
         request.BodyPreview.Length.Should().Be(0);
     }
@@ -211,7 +259,7 @@ public class WebApiFetchRefusalTests
 
     private sealed class RefusalObserver : FailureObserver
     {
-        internal ConcurrentQueue<(ObservedFetchRequest Request, string Reason)> Refused { get; } = new();
+        internal ConcurrentQueue<(ObservedFetchRequest Request, string Reason, Exception? Exception)> Refused { get; } = new();
 
         internal int Preview { get; init; }
 
@@ -221,7 +269,7 @@ public class WebApiFetchRefusalTests
 
         public override void OnRefused(ObservedFetchRequest request, string reason, Exception? exception)
         {
-            Refused.Enqueue((request, reason));
+            Refused.Enqueue((request, reason, exception));
             if (Throws)
             {
                 throw new InvalidOperationException("an observer that fails");

@@ -148,7 +148,8 @@ public sealed partial class Page
     /// </para>
     /// <para>
     /// It reads <see cref="Requests"/>, so a request is complete when its headers are in, not when its body
-    /// has been read, and a failed request — refused, aborted, timed out — completes it too.
+    /// has been read. One that failed — aborted, timed out — or was never sent completes it too; see
+    /// <see cref="PageRequest.NotFetchedReason"/>.
     /// </para>
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="predicate"/> is null.</exception>
@@ -169,7 +170,7 @@ public sealed partial class Page
         {
             foreach (var request in _requests.Requests)
             {
-                if (request.Id > after && (request.Status != 0 || request.Failed) && predicate(request))
+                if (request.Id > after && (request.Status != 0 || request.Failed || request.NotFetchedReason is not null) && predicate(request))
                 {
                     answer = request;
                     return true;

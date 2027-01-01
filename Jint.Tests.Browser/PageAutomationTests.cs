@@ -167,6 +167,12 @@ public sealed class PageAutomationTests
         var response = await missing;
         response.Should().NotBeNull();
         response!.Status.Should().Be(404);
+
+        // No response will come for a request that was never sent, so it is an answer as a failure is.
+        var refused = site.Page.WaitForResponseAsync(r => r.Url == "http://blocked.test/", Patience);
+        await site.Page.EvaluateAsync("fetch('http://blocked.test/').catch(() => {})");
+        (await refused)?.NotFetchedReason.Should().Contain("http://blocked.test/");
+        (await refused).Should().NotBeNull();
     }
 
     [Test]

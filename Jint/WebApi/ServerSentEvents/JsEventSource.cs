@@ -201,6 +201,7 @@ internal sealed class JsEventSource : JsEventTarget
         }
 
         HttpClient? client;
+        Exception? cause = null;
         try
         {
             client = FetchTransport.ResolveClient(_engine, _options);
@@ -211,11 +212,14 @@ internal sealed class JsEventSource : JsEventTarget
             // the promise the call returned — there is no caller to hand it to on a reconnect, so both the
             // first attempt and the later ones fail the connection.
             client = null;
+            cause = exception;
         }
 
         if (client is null)
         {
-            Refused("The host's HttpClient factory did not answer with a client.");
+            Refused(
+                cause is null ? "The host's HttpClient factory did not answer with a client." : "The HttpClient factory failed: " + cause.Message,
+                cause);
             FailConnectionLater();
             return;
         }

@@ -34,8 +34,9 @@ them.
 
 ### The observer
 
-- **A callback may run on any thread and gets no engine type** (`TheObserverSurfaceMentionsNoEngineType`). A refusal before the
-  transport is reported on the engine thread, the rest on a transport thread.
+- **A callback may run on any thread and gets no engine type** (`TheObserverSurfaceMentionsNoEngineType`). `FetchObservation`
+  leaves out an exception that carries a value of the engine. A refusal before the transport is reported on the engine
+  thread, the rest on a transport thread.
 - **`FetchObservation` makes sure that exactly one of `OnCompleted`, `OnFailed` and `OnRefused` fires.** Do not check it at the
   call sites.
 - **A notification that throws is ignored. A callback that decides and throws fails the request.**

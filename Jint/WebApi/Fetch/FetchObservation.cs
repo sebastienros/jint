@@ -1,6 +1,7 @@
 #if NET8_0_OR_GREATER
 using System.Threading;
 using System.Threading.Tasks;
+using Jint.Runtime;
 using Jint.WebApi.Url.Parsing;
 
 namespace Jint.WebApi.Fetch;
@@ -231,7 +232,7 @@ internal sealed class FetchObservation
 
         try
         {
-            _observer.OnFailed(Id, reason, exception);
+            _observer.OnFailed(Id, reason, WithoutEngineValue(exception));
         }
         catch (Exception)
         {
@@ -264,11 +265,28 @@ internal sealed class FetchObservation
 
         try
         {
-            _observer.OnRefused(Describe(uri, method, headers, body, hasBody), reason, exception);
+            _observer.OnRefused(Describe(uri, method, headers, body, hasBody), reason, WithoutEngineValue(exception));
         }
         catch (Exception)
         {
         }
+    }
+
+    /// <summary>
+    /// The exception, or <see langword="null"/> when it or a cause of it carries a value of the engine, which an
+    /// observer must not get. A host's <c>HttpClientFactory</c> that runs script can end in one.
+    /// </summary>
+    private static Exception? WithoutEngineValue(Exception? exception)
+    {
+        for (var cause = exception; cause is not null; cause = cause.InnerException)
+        {
+            if (cause is JavaScriptException or PromiseRejectedException)
+            {
+                return null;
+            }
+        }
+
+        return exception;
     }
 }
 #endif

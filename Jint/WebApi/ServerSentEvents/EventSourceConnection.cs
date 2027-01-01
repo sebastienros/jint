@@ -165,9 +165,9 @@ internal sealed class EventSourceConnection
             _observation?.Failed("The event stream was closed.", null);
             Finish(EventSourceOutcome.Abandoned);
         }
-        catch (FetchFailureException failure) when (failure.Kind is FetchFailureKind.ResponseTooLarge or FetchFailureKind.PolicyDenied or FetchFailureKind.RedirectLimit)
+        catch (FetchFailureException failure) when (failure.Kind is FetchFailureKind.ResponseTooLarge or FetchFailureKind.PolicyDenied or FetchFailureKind.BadPort or FetchFailureKind.RedirectLimit)
         {
-            // The host's own limits, all three of which a reconnect would run straight back into.
+            // The host's own limits, all of which a reconnect would run straight back into.
             _observation?.Failed(failure.Message, failure);
             Finish(EventSourceOutcome.Fail);
         }
