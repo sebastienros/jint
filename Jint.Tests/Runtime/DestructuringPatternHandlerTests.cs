@@ -1,5 +1,6 @@
 #nullable enable
 
+using Jint.Native;
 using Jint.Runtime;
 using Jint.Runtime.Debugger;
 
@@ -231,6 +232,21 @@ public class DestructuringPatternHandlerTests
         }
 
         (ChecksOf($"sets.map({callback})") - ChecksOf("sets.map(x => 1)")).Should().Be(expected);
+    }
+
+    /// <summary>
+    /// A host may pass an array of a narrower element type, of which there is no span of values.
+    /// </summary>
+    [TestCase("(...rest) => rest.join()", "a,b,c")]
+    [TestCase("(first, ...[second, third]) => first + third + second", "acb")]
+    [TestCase("(a, b, c, d, ...rest) => rest.length", "0")]
+    public void ARestParameterTakesTheArrayOfAHostAsItIs(string function, string expected)
+    {
+        JsValue[] arguments = new[] { new JsString("a"), new JsString("b"), new JsString("c") };
+
+        var engine = new Engine();
+
+        engine.Call(engine.Evaluate(function), arguments).ToString().Should().Be(expected);
     }
 
     private sealed class CountingConstraint : Constraint
