@@ -38,6 +38,11 @@ namespace Jint.WebApi.Fetch;
 /// </remarks>
 internal sealed class FetchOperation
 {
+    // What the host's observer is told, here before the headers and by FetchBodyStream after them.
+    internal const string AbortedReason = "The request was aborted.";
+    internal const string DiscardedReason = "The request was cancelled with its document.";
+    internal const string EngineCancelledReason = "The engine's execution was cancelled.";
+
     private readonly Engine _engine;
 
     /// <summary>
@@ -514,21 +519,21 @@ internal sealed class FetchOperation
             // bounded by the constraint, and the constraint is what must not become a rejection.
             if (_engineCancellation.IsCancellationRequested)
             {
-                _observation?.Failed("The engine's execution was cancelled.", null);
+                _observation?.Failed(EngineCancelledReason, null);
                 Enqueue(null);
                 return;
             }
 
             if (_signalToken.IsCancellationRequested)
             {
-                _observation?.Failed("The request was aborted.", null);
+                _observation?.Failed(AbortedReason, null);
                 Enqueue(RejectWithAbortReason);
                 return;
             }
 
             // Neither token fired, so either the deadline did or the engine abandoned the request at a
             // global-snapshot restore — and the restore's own generation fence discards the job below.
-            _observation?.Failed($"The request exceeded the {_timeout} timeout set by Options.WebApi.Fetch.Timeout.", null);
+            _observation?.Failed(TimeoutMessage(_timeout), null);
             Enqueue(RejectWithTimeout);
             return;
         }
@@ -602,6 +607,20 @@ internal sealed class FetchOperation
 
     private void ResolveWithResponse(FetchResponseSnapshot snapshot)
     {
+        // "Abort the fetch() call" rejects a promise that is not settled yet, and the signal can have aborted
+        // since the headers arrived, before this job ran.
+        if (_signal.Aborted)
+        {
+            if (Interlocked.Exchange(ref _pendingBody, null) is { } unread)
+            {
+                unread.ReportFailure(AbortedReason);
+                unread.Dispose();
+            }
+
+            RejectWithAbortReason();
+            return;
+        }
+
         var list = new HeaderList();
         list.Entries.AddRange(snapshot.Headers);
 
@@ -635,12 +654,9 @@ internal sealed class FetchOperation
         // same thing: a 204's bodyUsed must stay false however often the script reads it.
         if (Interlocked.Exchange(ref _pendingBody, null) is { } body)
         {
-            // The body gets a token source of its own rather than sharing the header phase's, which this
-            // settle job is about to dispose: an abort or an engine cancellation still reaches it, and the
-            // rest of the deadline is re-armed on it. It links the raw tokens captured at the start, never a
-            // source somebody else owns, so it cannot be handed one that was disposed under it.
-            var cancellation = _engineCancellation.CreateLinkedTokenSource(_signalToken);
-            response.SetStreamBody(body.Attach(_engine, _realm, cancellation, RemainingTimeout()));
+            // An abort and an engine cancellation go on reaching the body, and the rest of the deadline is
+            // re-armed on it.
+            response.SetStreamBody(body.Attach(_engine, _realm, _signal, _engineCancellation, _timeout, RemainingTimeout()));
         }
 
         _capability.Resolve(response);
@@ -679,10 +695,18 @@ internal sealed class FetchOperation
     /// </summary>
     private void RejectWithTimeout()
     {
-        _capability.Reject(_realm.Intrinsics.DomException.CreateException(
-            DomExceptionNames.Timeout,
-            $"The request exceeded the {_timeout} timeout set by Options.WebApi.Fetch.Timeout."));
+        _capability.Reject(TimeoutError(_realm, _timeout));
     }
+
+    /// <summary>
+    /// The error of a passed <c>Options.WebApi.Fetch.Timeout</c>, before the headers and in the body.
+    /// </summary>
+    internal static JsValue TimeoutError(Realm realm, TimeSpan timeout)
+        => realm.Intrinsics.DomException.CreateException(DomExceptionNames.Timeout, TimeoutMessage(timeout));
+
+    /// <summary>What says that <c>Options.WebApi.Fetch.Timeout</c> passed, to script and to the observer.</summary>
+    internal static string TimeoutMessage(TimeSpan timeout)
+        => $"The request exceeded the {timeout} timeout set by Options.WebApi.Fetch.Timeout.";
 
     private void RejectWithNetworkError(Exception failure)
     {
@@ -750,7 +774,7 @@ internal sealed class FetchOperation
     internal void Discard()
     {
         _discarded = true;
-        CancelUnsettled("The request was cancelled with its document.");
+        CancelUnsettled(DiscardedReason);
         _requestBody?.StopProducing();
     }
 

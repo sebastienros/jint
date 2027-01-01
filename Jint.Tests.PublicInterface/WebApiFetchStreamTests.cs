@@ -1,12 +1,15 @@
 #if NET8_0_OR_GREATER
 #nullable enable
+#pragma warning disable JINT0002 // the fetch observer is a preview
 
 using System.Net;
 using System.Net.Http;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
 using Jint;
+using Jint.WebApi.Fetch;
 using SystemEncoding = System.Text.Encoding;
 
 namespace Jint.Tests.PublicInterface;
@@ -58,6 +61,14 @@ public class WebApiFetchStreamTests
 
         internal ManualResetEventSlim Cancelled { get; } = new(false);
 
+        /// <summary>
+        /// Set once the transport lets go of the content, which is after it has posted what became of the body.
+        /// </summary>
+        internal ManualResetEventSlim Disposed { get; } = new(false);
+
+        /// <summary>What the read that finds the end throws instead of answering it.</summary>
+        internal Exception? Failure { get; set; }
+
         internal void Emit(string text) => _chunks.Writer.TryWrite(SystemEncoding.UTF8.GetBytes(text));
 
         internal void Complete() => _chunks.Writer.TryWrite(null);
@@ -80,11 +91,22 @@ public class WebApiFetchStreamTests
 
             if (chunk is null)
             {
+                if (Failure is { } failure)
+                {
+                    throw failure;
+                }
+
                 return 0;
             }
 
             chunk.CopyTo(buffer);
             return chunk.Length;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            Disposed.Set();
+            base.Dispose(disposing);
         }
 
         public override bool CanRead => true;
@@ -107,11 +129,70 @@ public class WebApiFetchStreamTests
             => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(Body) });
     }
 
-    private static Engine WebEngine(HttpMessageHandler handler)
+    private static Engine WebEngine(HttpMessageHandler handler, Action<Options.FetchOptions>? configure = null)
     {
-        var engine = new Engine(options => options.UseFetch(fetch => fetch.HttpClient = new HttpClient(handler)));
+        var engine = new Engine(options => options.UseFetch(fetch =>
+        {
+            fetch.HttpClient = new HttpClient(handler);
+            configure?.Invoke(fetch);
+        }));
         engine.Execute("function dec(u8) { return String.fromCharCode.apply(null, Array.from(u8)); }");
         return engine;
+    }
+
+    /// <summary>Fetches into <c>r</c>, with the signal of the controller <c>c</c>. The body is not touched.</summary>
+    private static void FetchResponse(Engine engine)
+    {
+        engine.Execute("var c = new AbortController(); var r;");
+        engine.Evaluate("fetch('https://example.org/', { signal: c.signal }).then(x => { r = x; })")
+            .UnwrapIfPromise(TransportSignalCeiling);
+    }
+
+    /// <summary>
+    /// Pumps until the transport is done with the body, and then once more for what it posted before that. The engine has
+    /// to turn while it waits, because the transport reads on only when the engine has taken the last chunk.
+    /// </summary>
+    private static void TakeTheEndOfTheBody(Engine engine, GatedHandler handler)
+    {
+        SpinWait.SpinUntil(() =>
+        {
+            engine.Tasks.ProcessTasks();
+            return handler.Body.Disposed.IsSet;
+        }, TransportSignalCeiling).Should().BeTrue("the transport should have let go of the body");
+        engine.Tasks.ProcessTasks();
+    }
+
+    /// <summary>
+    /// What <paramref name="promise"/> has become of once the engine's own jobs have run, without waiting for anything:
+    /// <c>pending</c>, <c>resolved:value</c> or <c>name:message</c> of the rejection.
+    /// </summary>
+    private static string Outcome(Engine engine, string promise)
+    {
+        engine.Execute($"var outcome = 'pending'; ({promise}).then(v => outcome = 'resolved:' + v, e => outcome = e.name + ':' + e.message);");
+        return engine.Evaluate("outcome").AsString();
+    }
+
+    /// <summary>What the host's observer is told when a request ends early.</summary>
+    private sealed class EndObserver : FetchObserver
+    {
+        private string? _reason;
+
+        private ManualResetEventSlim Failed { get; } = new(false);
+
+        internal string? Reason
+        {
+            get
+            {
+                Failed.Wait(TransportSignalCeiling).Should().BeTrue("the observer should have heard that the request failed");
+                return _reason;
+            }
+        }
+
+        public override void OnFailed(FetchRequestId id, string reason, Exception? exception)
+        {
+            _reason = reason;
+            Failed.Set();
+        }
     }
 
     [Test]
@@ -254,5 +335,310 @@ public class WebApiFetchStreamTests
                 return out;
             })()").UnwrapIfPromise(TransportSignalCeiling).AsString().Should().Be("ABCD");
     });
+
+    [TestCase("r.text()")]
+    [TestCase("r.arrayBuffer()")]
+    [TestCase("r.body.getReader().read()")]
+    public Task AnAbortBeforeTheBodyIsReadFailsIt(string read) => DedicatedThread.RunAsync(() =>
+    {
+        var handler = new GatedHandler();
+        using var engine = WebEngine(handler);
+        FetchResponse(engine);
+
+        engine.Execute("c.abort();");
+
+        Outcome(engine, read).Should().Be("AbortError:signal is aborted without reason");
+    });
+
+    [Test]
+    public Task AnAbortFailsAReadThatWaits() => DedicatedThread.RunAsync(() =>
+    {
+        var handler = new GatedHandler();
+        var observer = new EndObserver();
+        using var engine = WebEngine(handler, fetch => fetch.Observer = observer);
+        FetchResponse(engine);
+
+        engine.Execute(@"var reader = r.body.getReader(); var seen = [];
+            reader.read().then(() => seen.push('read'), e => seen.push('read:' + e.name));
+            reader.closed.then(() => seen.push('closed'), e => seen.push('closed:' + e.name));");
+        handler.Body.ReadStarted.Wait(TransportSignalCeiling).Should().BeTrue("the read should have reached the transport");
+
+        engine.Execute("c.abort();");
+
+        engine.Evaluate("seen.sort().join()").AsString().Should().Be("closed:AbortError,read:AbortError");
+        handler.Body.Cancelled.Wait(TransportSignalCeiling).Should().BeTrue("the connection goes with the abort");
+        observer.Reason.Should().Be("The request was aborted.");
+    });
+
+    [Test]
+    public Task AnAbortReasonIsWhatTheBodyFailsWith() => DedicatedThread.RunAsync(() =>
+    {
+        var handler = new GatedHandler();
+        handler.Body.Emit("partial");
+        using var engine = WebEngine(handler);
+        FetchResponse(engine);
+
+        engine.Execute("var reason = { mine: true }; var same = 'pending'; c.abort(reason);");
+        engine.Execute("r.text().then(() => same = 'resolved', e => same = String(e === reason));");
+
+        engine.Evaluate("same").AsString().Should().Be("true");
+    });
+
+    [Test]
+    public Task AnAbortAfterTheWholeBodyArrivedStillFailsIt() => DedicatedThread.RunAsync(() =>
+    {
+        var handler = new GatedHandler();
+        handler.Body.Emit("retained");
+        handler.Body.Complete();
+        using var engine = WebEngine(handler);
+        FetchResponse(engine);
+        TakeTheEndOfTheBody(engine, handler);
+
+        engine.Execute("c.abort();");
+
+        Outcome(engine, "r.text()").Should().Be("AbortError:signal is aborted without reason");
+    });
+
+    [Test]
+    public Task AnAbortFailsAClonedBodyToo() => DedicatedThread.RunAsync(() =>
+    {
+        var handler = new GatedHandler();
+        handler.Body.Emit("shared");
+        handler.Body.Complete();
+        using var engine = WebEngine(handler);
+        FetchResponse(engine);
+        TakeTheEndOfTheBody(engine, handler);
+
+        engine.Execute("var copy = r.clone(); c.abort();");
+
+        Outcome(engine, "r.text()").Should().Be("AbortError:signal is aborted without reason");
+        Outcome(engine, "copy.text()").Should().Be("AbortError:signal is aborted without reason");
+    });
+
+    [Test]
+    public Task AnAbortAfterTheBodyWasReadToItsEndChangesNothing() => DedicatedThread.RunAsync(() =>
+    {
+        var handler = new GatedHandler();
+        handler.Body.Emit("all of it");
+        handler.Body.Complete();
+        using var engine = WebEngine(handler);
+        FetchResponse(engine);
+
+        engine.Evaluate("var reader = r.body.getReader(); reader.read().then(() => reader.read()).then(x => x.done)")
+            .UnwrapIfPromise(TransportSignalCeiling).AsBoolean().Should().BeTrue();
+        engine.Execute("c.abort();");
+
+        Outcome(engine, "reader.read().then(x => x.done)").Should().Be("resolved:true");
+        Outcome(engine, "reader.closed").Should().Be("resolved:undefined");
+    });
+
+    /// <summary>
+    /// fetch/api/abort/general.any.js: "Stream will not error if body is empty. It's closed with an empty queue before it
+    /// errors."
+    /// </summary>
+    [Test]
+    public Task AnAbortDoesNotErrorAnEmptyBodyThatHasArrived() => DedicatedThread.RunAsync(() =>
+    {
+        var handler = new GatedHandler();
+        handler.Body.Complete();
+        using var engine = WebEngine(handler);
+        FetchResponse(engine);
+
+        engine.Evaluate("r.clone().text()").UnwrapIfPromise(TransportSignalCeiling).AsString().Should().BeEmpty();
+        engine.Execute("var reader = r.body.getReader(); c.abort();");
+
+        Outcome(engine, "reader.read().then(x => x.done)").Should().Be("resolved:true");
+    });
+
+    [Test]
+    public Task AnAbortBetweenTheHeadersAndTheResponseRejectsTheFetch() => DedicatedThread.RunAsync(() =>
+    {
+        var handler = new GatedHandler();
+        var observer = new EndObserver();
+        using var engine = WebEngine(handler, fetch => fetch.Observer = observer);
+
+        // This handler answers before fetch() returns, and the Response waits for the next turn of the engine.
+        engine.Execute("var c = new AbortController(); var p = fetch('https://example.org/', { signal: c.signal }); c.abort();");
+
+        Outcome(engine, "p").Should().Be("AbortError:signal is aborted without reason");
+        observer.Reason.Should().Be("The request was aborted.");
+    });
+
+    [Test]
+    public Task AnAbortBetweenTheHeadersAndTheResponseLeavesOneResourceEntry() => DedicatedThread.RunAsync(() =>
+    {
+        using var client = new HttpClient(new GatedHandler());
+        using var engine = new Engine(options => options
+            .UseWebApis(WebApiFeatures.Performance)
+            .UseFetch(fetch => fetch.HttpClient = client));
+
+        engine.Execute("var c = new AbortController(); var p = fetch('https://example.org/', { signal: c.signal }); c.abort();");
+
+        Outcome(engine, "p").Should().Be("AbortError:signal is aborted without reason");
+        engine.Tasks.ProcessTasks();
+        engine.Evaluate("performance.getEntriesByType('resource').length").AsNumber().Should().Be(1);
+    });
+
+    [Test]
+    public Task ABodyThatScriptDroppedIsNotKeptByItsSignal() => DedicatedThread.RunAsync(() =>
+    {
+        var handler = new GatedHandler();
+        handler.Body.Emit("never read");
+        handler.Body.Complete();
+        using var engine = WebEngine(handler);
+
+        var body = FetchAndDropTheBody(engine, handler);
+
+        // More than once if need be: the transport's thread can still be on its way out of the read loop, and its frame
+        // holds the body until then.
+        SpinWait.SpinUntil(() =>
+        {
+            Collect(engine);
+            return !body.IsAlive;
+        }, TransportSignalCeiling).Should().BeTrue("the controller lives on, and must not keep a body that nobody has");
+        engine.Evaluate("c.signal.aborted").AsBoolean().Should().BeFalse();
+    });
+
+    [TestCase("", "r.text()")]
+    [TestCase("var held = r.clone(); r = null;", "held.text()")]
+    [TestCase("var reader = r.body.getReader(); r = null;", "reader.read()")]
+    public Task AnAbortStillFailsABodyThatScriptHoldsAfterACollection(string hold, string read) => DedicatedThread.RunAsync(() =>
+    {
+        var handler = new GatedHandler();
+        handler.Body.Emit("held");
+        handler.Body.Complete();
+        using var engine = WebEngine(handler);
+        FetchResponse(engine);
+        TakeTheEndOfTheBody(engine, handler);
+
+        engine.Execute(hold);
+        Collect(engine);
+        engine.Execute("c.abort();");
+
+        Outcome(engine, read).Should().Be("AbortError:signal is aborted without reason");
+    });
+
+    [Test]
+    public Task ACancellationThatOnlyTheTransportKnowsOfIsANetworkError() => DedicatedThread.RunAsync(() =>
+    {
+        var handler = new GatedHandler();
+        handler.Body.Failure = new OperationCanceledException("the transport gave up");
+        handler.Body.Complete();
+        using var engine = WebEngine(handler);
+        FetchResponse(engine);
+        TakeTheEndOfTheBody(engine, handler);
+
+        Outcome(engine, "r.text()").Should().Be("TypeError:Failed to fetch");
+    });
+
+    /// <summary>A method of its own, so that no local of the test holds the body.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference FetchAndDropTheBody(Engine engine, GatedHandler handler)
+    {
+        FetchResponse(engine);
+        TakeTheEndOfTheBody(engine, handler);
+        var body = new WeakReference(engine.Evaluate("r.body"));
+        engine.Execute("r = null;");
+        return body;
+    }
+
+    private static void Collect(Engine engine)
+    {
+        // What a read of a member remembered would hold on to what script has just let go of.
+        engine.Advanced.DiscardInterpreterCaches();
+        GC.Collect(2, GCCollectionMode.Forced, blocking: true);
+        GC.WaitForPendingFinalizers();
+        GC.Collect(2, GCCollectionMode.Forced, blocking: true);
+    }
+
+    [Test]
+    public Task AnAbortAfterARestoreLeavesAnEarlierCyclesBodyAlone() => DedicatedThread.RunAsync(() =>
+    {
+        var handler = new GatedHandler();
+        handler.Body.Emit("retained");
+        handler.Body.Complete();
+        using var engine = WebEngine(handler);
+        var snapshot = engine.Advanced.CaptureGlobalSnapshot();
+        FetchResponse(engine);
+        TakeTheEndOfTheBody(engine, handler);
+        var controller = engine.Evaluate("c");
+        var stream = engine.Evaluate("r.body");
+
+        // The body has arrived and nothing waits for it, so its stream stays usable.
+        engine.Advanced.RestoreGlobalSnapshot(snapshot);
+        engine.SetValue("c", controller);
+        engine.SetValue("body", stream);
+        engine.Execute("c.abort();");
+
+        engine.Evaluate("new Response(body).text()").UnwrapIfPromise(TransportSignalCeiling).AsString().Should().Be("retained");
+    });
+
+    /// <summary>
+    /// A deadline long enough for the headers of a handler that answers at once. Should the runner stall for longer than
+    /// this before the response is built, the body fails all the same, so these tests do not depend on it.
+    /// </summary>
+    private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(2);
+
+    private static readonly string DeadlineMessage = $"The request exceeded the {Deadline} timeout set by Options.WebApi.Fetch.Timeout.";
+
+    [Test]
+    public Task ADeadlineFailsAReadThatWaits() => DedicatedThread.RunAsync(() =>
+    {
+        var handler = new GatedHandler();
+        var observer = new EndObserver();
+        using var engine = WebEngine(handler, fetch =>
+        {
+            fetch.Timeout = Deadline;
+            fetch.Observer = observer;
+        });
+        FetchResponse(engine);
+
+        engine.Execute("var seen = 'pending'; r.text().then(() => seen = 'resolved', e => seen = (e instanceof DOMException) + '|' + e.name + '|' + e.message);");
+        TakeTheEndOfTheBody(engine, handler);
+
+        engine.Evaluate("seen").AsString().Should().Be($"true|TimeoutError|{DeadlineMessage}");
+        observer.Reason.Should().Be(DeadlineMessage);
+    });
+
+    [Test]
+    public Task ADeadlineDropsWhatWasNotRead() => DedicatedThread.RunAsync(() =>
+    {
+        var handler = new GatedHandler();
+        handler.Body.Emit("queued");
+        using var engine = WebEngine(handler, fetch => fetch.Timeout = Deadline);
+        FetchResponse(engine);
+        TakeTheEndOfTheBody(engine, handler);
+
+        Outcome(engine, "r.body.getReader().read()").Should().Be($"TimeoutError:{DeadlineMessage}");
+    });
+
+    [Test]
+    public async Task ACancelledEngineSettlesNothingAboutTheBody()
+    {
+        var handler = new GatedHandler();
+        var observer = new EndObserver();
+        using var call = new CancellationTokenSource();
+        using var engine = WebEngine(handler, fetch => fetch.Observer = observer);
+
+        // The token of the call goes on reaching the fetch it started, and its body.
+        await engine.EvaluateAsync(
+            "var seen = 'pending'; fetch('https://example.org/').then(r => r.text()).then(() => seen = 'resolved', () => seen = 'rejected'); 'started'",
+            cancellationToken: call.Token);
+
+        await DedicatedThread.RunAsync(() =>
+        {
+            SpinWait.SpinUntil(() =>
+            {
+                engine.Tasks.ProcessTasks();
+                return handler.Body.ReadStarted.IsSet;
+            }, TransportSignalCeiling).Should().BeTrue("the body should be read");
+
+            call.Cancel();
+            TakeTheEndOfTheBody(engine, handler);
+
+            engine.Evaluate("seen").AsString().Should().Be("pending");
+            observer.Reason.Should().Be("The engine's execution was cancelled.");
+        });
+    }
 }
 #endif

@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Jint.Native;
 using Jint.Native.Promise;
 using Jint.Runtime;
+using Jint.WebApi.Abort;
 using Jint.WebApi.Streams;
 
 namespace Jint.WebApi.Fetch;
@@ -51,6 +52,14 @@ namespace Jint.WebApi.Fetch;
 /// <c>Content-Length</c> that already exceeds the cap is still refused before the promise settles, because
 /// that is known while the headers are being read.
 /// </para>
+/// <para>
+/// <b>What ends a body early, and who says so to the script.</b> <c>cancel()</c>, a restore and the abort of a
+/// document are the engine half's own. An aborted signal is too: an abort algorithm errors the stream with the
+/// signal's reason while the signal aborts, also after the last byte has arrived, for as long as the stream is
+/// readable (https://fetch.spec.whatwg.org/#abort-fetch). The deadline is noticed by the transport half, which
+/// posts the <c>TimeoutError</c> that <c>fetch</c> itself rejects with. An engine cancellation stops the
+/// download and settles nothing, as <see cref="FetchOperation"/> does before the headers.
+/// </para>
 /// </remarks>
 internal sealed class FetchBodyStream : IDisposable
 {
@@ -82,12 +91,25 @@ internal sealed class FetchBodyStream : IDisposable
 
     private long _total;
 
+    // ---- what can end the download early: set by Attach before the read loop starts, and read by both halves ----
+
+    private EngineCancellation _engineCancellation;
+    private CancellationToken _signalToken;
+    private TimeSpan _timeout;
+
     // ---- engine half: touched on the engine thread, never by the transport ----
 
     private Engine _engine = null!;
     private Realm _realm = null!;
     private EventLoopRegistration _registration;
     private JsReadableStream _stream = null!;
+    private JsAbortSignal _signal = null!;
+
+    /// <summary>
+    /// What the signal holds for this body, kept to take it from the signal again. It holds the body weakly: a signal
+    /// can outlive any number of them, and must not keep what script has dropped, with the bytes queued in it.
+    /// </summary>
+    private Action? _abortAlgorithm;
     private CancellationTokenSource _cancellation = null!;
     private PromiseCapability? _pull;
     private bool _finished;
@@ -104,8 +126,9 @@ internal sealed class FetchBodyStream : IDisposable
 
     /// <summary>
     /// Lets go of everything the transport half holds. Called for a body that will never be read — a response
-    /// whose settle job the generation fence discarded, or one abandoned before its stream existed — and
-    /// again from the read loop's own exit, which is why it must be safe to call twice.
+    /// whose settle job the generation fence discarded, one abandoned before its stream existed, or one whose
+    /// signal aborted before then — and again from the read loop's own exit, which is why it must be safe to
+    /// call twice.
     /// </summary>
     public void Dispose()
     {
@@ -119,10 +142,14 @@ internal sealed class FetchBodyStream : IDisposable
     /// </summary>
     /// <param name="engine">The engine whose event loop the chunks are delivered on.</param>
     /// <param name="realm">The realm the fetch started in, which owns the stream and its promises.</param>
-    /// <param name="cancellation">
-    /// The body's own token source, linked to the request's <c>AbortSignal</c> and to the engine's
-    /// cancellation constraint. Owned from here on: the read loop disposes it.
+    /// <param name="signal">
+    /// The request's signal, which has not aborted. Its sources hold it, so the stream does not have to for an
+    /// abort to arrive; it does to read the reason, and to stop observing it.
     /// </param>
+    /// <param name="engineCancellation">
+    /// The engine's own cancellation, as the fetch captured it when it started.
+    /// </param>
+    /// <param name="timeout">The whole of <c>Options.WebApi.Fetch.Timeout</c>, for the error that says it passed.</param>
     /// <param name="remainingTimeout">
     /// What is left of <c>Options.WebApi.Fetch.Timeout</c>, which the standard has no counterpart for and
     /// which is documented as covering the whole request "from the call to the last byte of the body". Kept
@@ -132,13 +159,23 @@ internal sealed class FetchBodyStream : IDisposable
     internal JsReadableStream Attach(
         Engine engine,
         Realm realm,
-        CancellationTokenSource cancellation,
+        JsAbortSignal signal,
+        EngineCancellation engineCancellation,
+        TimeSpan timeout,
         TimeSpan? remainingTimeout)
     {
         _engine = engine;
         _realm = realm;
         _registration = engine.CaptureEventLoopRegistration();
-        _cancellation = cancellation;
+        _signal = signal;
+        _signalToken = signal.CancellationToken;
+        _engineCancellation = engineCancellation;
+        _timeout = timeout;
+
+        // The body gets a token source of its own rather than sharing the header phase's, which the settle job
+        // is about to dispose. It links the raw tokens captured at the start, never a source somebody else owns,
+        // so it cannot be handed one that was disposed under it. The read loop disposes it.
+        _cancellation = engineCancellation.CreateLinkedTokenSource(_signalToken);
 
         if (remainingTimeout is { } remaining)
         {
@@ -159,6 +196,14 @@ internal sealed class FetchBodyStream : IDisposable
             engine, realm, static () => JsValue.Undefined, PullAlgorithm, CancelAlgorithm, highWaterMark: ChunkSize);
 
         engine._webApi?.RegisterBodyStream(this);
+
+        // "If response's body is non-null and is readable, then error response's body" — a body that has
+        // arrived completely is readable until it has been read, so this outlives the download. Until then the
+        // engine's list of bodies holds this object, and afterwards the stream does, through its algorithms and
+        // LeftReadable, so the signal need not.
+        _abortAlgorithm = AbortAlgorithmFor(new WeakReference<FetchBodyStream>(this));
+        signal.AddAbortAlgorithm(_abortAlgorithm);
+        _stream.LeftReadable = StopObservingSignal;
 
         // Task.Run rather than a bare call so the first read can never happen on the engine's thread, whatever
         // the demand count happens to be when this runs.
@@ -208,10 +253,47 @@ internal sealed class FetchBodyStream : IDisposable
 
         _finished = true;
         Volatile.Write(ref _discarded, true);
+        StopObservingSignal();
         CancelTransport();
     }
 
     private bool _discarded;
+
+    /// <summary>
+    /// The abort algorithm of the request's signal, https://fetch.spec.whatwg.org/#abort-fetch: errors the stream
+    /// with the signal's reason. What waits in the queue is dropped. The signal's token has cancelled the
+    /// download already.
+    /// </summary>
+    private void OnSignalAborted()
+    {
+        // No job, so no generation fence stands before it: the stream of an ended cycle stays as that end left it.
+        if (!_engine.HasCycleEnded(_registration.Generation))
+        {
+            Fail(_signal.Reason);
+        }
+    }
+
+    // Static, so that the delegate can capture nothing of the body but the weak reference.
+    private static Action AbortAlgorithmFor(WeakReference<FetchBodyStream> body)
+        => () =>
+        {
+            if (body.TryGetTarget(out var target))
+            {
+                target.OnSignalAborted();
+            }
+        };
+
+    private void StopObservingSignal() => _signal.RemoveAbortAlgorithm(_abortAlgorithm!);
+
+    /// <summary>
+    /// Tells the host's observer and the resource timing that the body ended early, both of which hear of the end of
+    /// a request from whoever holds its body by then. Any thread; only the first end of a request counts.
+    /// </summary>
+    internal void ReportFailure(string reason, Exception? exception = null)
+    {
+        _observation?.Failed(reason, exception);
+        _resourceTiming?.Complete(_total, failed: true);
+    }
 
     /// <summary>
     /// https://streams.spec.whatwg.org/#dictdef-underlyingsource — the pull algorithm. Its promise stays
@@ -272,11 +354,12 @@ internal sealed class FetchBodyStream : IDisposable
                 {
                     read = await _content.ReadAsync(buffer.AsMemory(0, ChunkSize), token).ConfigureAwait(false);
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                // A read that the token ended has not failed, whatever it threw; see below.
+                catch (Exception ex) when (!token.IsCancellationRequested)
                 {
-                    _observation?.Failed("Reading the response body failed: " + ex.Message, ex);
-                    _resourceTiming?.Complete(_total, failed: true);
-                    Post(null, new FetchFailureException(FetchFailureKind.Network, "Reading the response body failed: " + ex.Message, ex));
+                    var failed = "Reading the response body failed: " + ex.Message;
+                    ReportFailure(failed, ex);
+                    Post(null, new FetchFailureException(FetchFailureKind.Network, failed, ex));
                     return;
                 }
 
@@ -294,8 +377,7 @@ internal sealed class FetchBodyStream : IDisposable
                 if (_total > _maxBytes)
                 {
                     var message = $"The response body exceeded the {_maxBytes} byte limit set by Options.WebApi.Fetch.MaxResponseBytes.";
-                    _observation?.Failed(message, null);
-                    _resourceTiming?.Complete(_total, failed: true);
+                    ReportFailure(message);
                     Post(null, new FetchFailureException(FetchFailureKind.ResponseTooLarge, message));
                     return;
                 }
@@ -307,22 +389,59 @@ internal sealed class FetchBodyStream : IDisposable
                 Post(buffer.AsSpan(0, read).ToArray(), null);
             }
         }
-        catch (OperationCanceledException)
+        catch (Exception) when (token.IsCancellationRequested)
         {
-            // The stream was cancelled, the request aborted, the deadline blown or the engine's cycle ended.
-            // Each of those has already settled the engine half; there is nothing to report back — except to
-            // the observer, for which this is the only notice that the body ended early. The fetch promise
-            // resolved when the headers arrived, so nothing else is left to tell it.
-            _observation?.Failed(Volatile.Read(ref _discarded)
-                ? "The request was cancelled with its document."
-                : "The response body was not read to its end.", null);
-            _resourceTiming?.Complete(_total, failed: true);
+            EndCancelled();
         }
         finally
         {
             ArrayPool<byte>.Shared.Return(buffer);
             Dispose();
             _cancellation.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// The transport half of a cancelled download: works out what cancelled the token, tells the observer, and for
+    /// the deadline alone posts an outcome. Everything else has settled the engine half itself, or is an engine
+    /// cancellation, which settles nothing.
+    /// </summary>
+    private void EndCancelled()
+    {
+        var timedOut = false;
+        string reason;
+        if (Volatile.Read(ref _discarded))
+        {
+            reason = FetchOperation.DiscardedReason;
+        }
+        else if (_engineCancellation.IsCancellationRequested)
+        {
+            // Asked before the signal and the deadline, as in FetchOperation: a constraint that became an error
+            // of the script would no longer bound anything.
+            reason = FetchOperation.EngineCancelledReason;
+        }
+        else if (_signalToken.IsCancellationRequested)
+        {
+            reason = FetchOperation.AbortedReason;
+        }
+        else if (Volatile.Read(ref _finished))
+        {
+            // The engine half sets this before it cancels: cancel(), or the end of the evaluation cycle.
+            reason = "The response body was not read to its end.";
+        }
+        else
+        {
+            timedOut = true;
+            reason = FetchOperation.TimeoutMessage(_timeout);
+        }
+
+        // The fetch promise resolved when the headers arrived, so this is the observer's only notice that the
+        // body ended early.
+        ReportFailure(reason);
+
+        if (timedOut)
+        {
+            _engine.AddToEventLoop(TimeOut, _registration, EventLoopJobKind.Task);
         }
     }
 
@@ -343,10 +462,7 @@ internal sealed class FetchBodyStream : IDisposable
 
         if (failure is not null)
         {
-            _finished = true;
-            _engine._webApi?.UnregisterBodyStream(this);
-            ReadableByteStreamControllerOperations.Error(_stream.ByteController, FetchOperation.NetworkError(_realm, failure));
-            ResolvePull();
+            Fail(FetchOperation.NetworkError(_realm, failure));
             return;
         }
 
@@ -365,6 +481,26 @@ internal sealed class FetchBodyStream : IDisposable
 
         // Resolved after the enqueue, so the reaction that lets the controller pull again observes the chunk
         // already in the queue.
+        ResolvePull();
+    }
+
+    /// <summary>The engine-thread half of a passed deadline.</summary>
+    private void TimeOut()
+    {
+        if (!_finished)
+        {
+            Fail(FetchOperation.TimeoutError(_realm, _timeout));
+        }
+    }
+
+    /// <summary>
+    /// Errors the stream, if it is still readable, and takes nothing more from the transport.
+    /// </summary>
+    private void Fail(JsValue error)
+    {
+        _finished = true;
+        _engine._webApi?.UnregisterBodyStream(this);
+        ReadableByteStreamControllerOperations.Error(_stream.ByteController, error);
         ResolvePull();
     }
 

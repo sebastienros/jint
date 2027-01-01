@@ -653,6 +653,27 @@ public class CacheTests
         result.Should().EndWith("|TypeError");
     }
 
+    /// <summary>A body whose bytes never come: a read ends only when its token fires.</summary>
+    private sealed class StalledBody : Stream
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false);
+            return 0;
+        }
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
     private sealed class StubHandler : HttpMessageHandler
     {
         internal List<string> Requests { get; } = new();
@@ -710,6 +731,24 @@ public class CacheTests
             await cache.add('https://example.org/a');
             return await (await cache.match('https://example.org/a')).text();
             """)).AsString().Should().Be("body of https://example.org/a");
+    });
+
+    [Test]
+    public Task AddRejectsWhenTheFetchTimeoutPassesDuringTheBody() => DedicatedThread.RunAsync(() =>
+    {
+        var handler = new StubHandler
+        {
+            Responder = _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new StalledBody()) },
+        };
+
+        RunFetching(FetchingCacheEngine(handler, fetch => fetch.Timeout = TimeSpan.FromSeconds(2)), Async("""
+            const cache = await caches.open('v1');
+            let outcome = 'stored';
+            try { await cache.add('https://example.org/a'); }
+            catch (e) { outcome = e.name; }
+
+            return outcome + ':' + (await cache.keys()).length;
+            """)).AsString().Should().Be("TimeoutError:0");
     });
 
     [Test]
