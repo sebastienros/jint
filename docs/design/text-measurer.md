@@ -20,7 +20,7 @@ The hook comes in two parts: widths, merged as #5301, then heights. The second i
 | The hook, and widths | Contributor | Merged, #5301 |
 | `white-space` is expanded into `white-space-collapse` and `text-wrap-mode`, and follows from them | Maintainers | Merged, #5314 |
 | Heights | Contributor | Next |
-| A call back into `Page` from a measurer fails with a named exception | Maintainers | In review, #5327 |
+| A call back into `Page` from a measurer fails with a named exception | Maintainers | Merged, #5327 |
 | A definite `height` on ordinary blocks: its own change, not part of the hook | Maintainers | Independent |
 | Table rows; measurements kept between reads; canvas and SVG text | Agreed separately | Later |
 
