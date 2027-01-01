@@ -138,10 +138,17 @@ public class WebApiFetchStreamTests
             .UnwrapIfPromise(TransportSignalCeiling);
     }
 
-    /// <summary>Lets the engine take everything the transport has posted, once it is done with the body.</summary>
+    /// <summary>
+    /// Pumps until the transport is done with the body, and then once more for what it posted before that. The engine has
+    /// to turn while it waits, because the transport reads on only when the engine has taken the last chunk.
+    /// </summary>
     private static void TakeTheEndOfTheBody(Engine engine, GatedHandler handler)
     {
-        handler.Body.Disposed.Wait(TransportSignalCeiling).Should().BeTrue("the transport should have let go of the body");
+        SpinWait.SpinUntil(() =>
+        {
+            engine.Tasks.ProcessTasks();
+            return handler.Body.Disposed.IsSet;
+        }, TransportSignalCeiling).Should().BeTrue("the transport should have let go of the body");
         engine.Tasks.ProcessTasks();
     }
 

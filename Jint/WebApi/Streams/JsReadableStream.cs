@@ -47,7 +47,26 @@ internal sealed class JsReadableStream : JsStream
     }
 
     /// <summary>https://streams.spec.whatwg.org/#readablestream-state</summary>
-    internal ReadableStreamState State { get; set; } = ReadableStreamState.Readable;
+    internal ReadableStreamState State
+    {
+        get;
+        set
+        {
+            field = value;
+
+            if (value != ReadableStreamState.Readable && LeftReadable is { } left)
+            {
+                LeftReadable = null;
+                left();
+            }
+        }
+    } = ReadableStreamState.Readable;
+
+    /// <summary>
+    /// Run once, when the stream is closed or errored, for whoever feeds it from outside and then has something to
+    /// let go of: a fetched body stops observing its request's signal. It runs no script.
+    /// </summary>
+    internal Action? LeftReadable { get; set; }
 
     /// <summary>https://streams.spec.whatwg.org/#readablestream-storederror</summary>
     internal JsValue StoredError { get; set; } = Undefined;
