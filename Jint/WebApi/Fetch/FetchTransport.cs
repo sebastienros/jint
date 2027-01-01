@@ -1979,15 +1979,26 @@ internal static class FetchTransport
             {
                 total = await ReadToEndAsync(content, FetchBodyStream.ChunkSize, policy, observation, chunk => bytes.Write(chunk.Span), cancellationToken).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is not FetchFailureException)
+            catch (Exception ex)
             {
-                // A read that the token ended has not failed, whatever it threw.
+                // What the token ended has not failed: neither the read, whatever it threw, nor a body over the limit.
                 cancellationToken.ThrowIfCancellationRequested();
+                if (ex is FetchFailureException)
+                {
+                    throw;
+                }
+
                 throw new FetchFailureException(FetchFailureKind.Network, $"Reading the response body of '{url.Serialize()}' failed: {ex.Message}", ex);
             }
         }
 
-        if (SubresourceIntegrity.Check(integrity, bytes.GetBuffer().AsMemory(0, (int) bytes.Length), url) is { } mismatch)
+        var mismatch = SubresourceIntegrity.Check(integrity, bytes.GetBuffer().AsMemory(0, (int) bytes.Length), url);
+
+        // A stream that does not listen to the token is read to its end, and the hash takes its time. What has ended the
+        // request meanwhile, an abort, the engine's cancellation or the deadline, is what it ends with.
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (mismatch is not null)
         {
             throw mismatch;
         }

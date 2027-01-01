@@ -994,7 +994,8 @@ code between the script and the socket.
   shared by every engine that did not supply a client.
 - A response body is streamed until script reads it whole, and one of a request with `integrity`
   is held whole before `fetch` resolves and frees its concurrency slot. `MaxResponseBytes` bounds
-  each body, not their sum: that takes `LimitMemory`, which counts them.
+  each body, not their sum. `LimitMemory` counts them, but starts fresh with each host entry: bodies
+  kept across entries add up only in a `Begin`/`End` window.
 
 **Required host action.** Do not enable `UseFetch` for untrusted script unless the deployment
 needs it. When it is needed, set a `UrlFilter` that allow-lists destinations rather than

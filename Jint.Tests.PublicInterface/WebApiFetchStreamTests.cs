@@ -196,6 +196,12 @@ public class WebApiFetchStreamTests
             _reason = reason;
             Failed.Set();
         }
+
+        public override void OnCompleted(FetchRequestId id, long bodyLength)
+        {
+            _reason = "completed";
+            Failed.Set();
+        }
     }
 
     [Test]
@@ -673,6 +679,9 @@ public class WebApiFetchStreamTests
 
         internal void Release() => _released.TrySetResult();
 
+        /// <summary>So that the response declares no length, and the bytes have to be read to be counted.</summary>
+        public override bool CanSeek => false;
+
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
             ReadStarted.Set();
@@ -825,31 +834,146 @@ public class WebApiFetchStreamTests
         body.Threads.Should().NotBeEmpty().And.NotContain(Environment.CurrentManagedThreadId);
     });
 
+    /// <summary>Starts a verified fetch into <c>p</c> whose body waits to be released.</summary>
+    private static void StartDeafDownload(Engine engine, DeafBody body)
+    {
+        engine.SetValue("integrity", Integrity);
+        engine.Execute("""
+            var c = new AbortController();
+            var p = fetch('https://example.org/', { signal: c.signal, integrity }).then(r => 'delivered', e => e.name + ':' + e.message);
+            """);
+        body.ReadStarted.Wait(TransportSignalCeiling).Should().BeTrue("the download should have begun");
+    }
+
+    // A stream that does not listen to its token is read to its end, whatever has ended the request by then. The check
+    // has an answer, and the request still ends the way it was ended.
+
+    [TestCase("partial")]
+    [TestCase("not the text that was asked for")]
+    public Task AnAbortIsNotHiddenByTheCheck(string text) => DedicatedThread.RunAsync(() =>
+    {
+        var body = new DeafBody(text);
+        var observer = new EndObserver();
+        using var engine = WebEngine(new ContentHandler(body), fetch => fetch.Observer = observer);
+        StartDeafDownload(engine, body);
+
+        engine.Execute("c.abort();");
+        body.Release();
+
+        Ending(engine).Should().Be("AbortError:signal is aborted without reason");
+        observer.Reason.Should().Be("The request was aborted.");
+    });
+
+    [Test]
+    public Task AnAbortIsNotHiddenByTheSizeLimit() => DedicatedThread.RunAsync(() =>
+    {
+        var body = new DeafBody("more than the limit allows");
+        var observer = new EndObserver();
+        using var engine = WebEngine(new ContentHandler(body), fetch =>
+        {
+            fetch.MaxResponseBytes = 8;
+            fetch.Observer = observer;
+        });
+        StartDeafDownload(engine, body);
+
+        engine.Execute("c.abort();");
+        body.Release();
+
+        Ending(engine).Should().Be("AbortError:signal is aborted without reason");
+        observer.Reason.Should().Be("The request was aborted.");
+    });
+
+    [TestCase("partial")]
+    [TestCase("not the text that was asked for")]
+    public Task ADeadlineIsNotHiddenByTheCheck(string text) => DedicatedThread.RunAsync(() =>
+    {
+        var body = new DeafBody(text);
+        var observer = new EndObserver();
+        using var engine = WebEngine(new ContentHandler(body), fetch =>
+        {
+            fetch.Timeout = Deadline;
+            fetch.Observer = observer;
+        });
+        StartDeafDownload(engine, body);
+
+        Thread.Sleep(Deadline + TimeSpan.FromSeconds(1));
+        body.Release();
+
+        Ending(engine).Should().Be($"TimeoutError:{DeadlineMessage}");
+        observer.Reason.Should().Be(DeadlineMessage);
+    });
+
+    [TestCase("partial")]
+    [TestCase("not the text that was asked for")]
+    public async Task ACancelledEngineSettlesNothingWhateverTheCheckFinds(string text)
+    {
+        var body = new DeafBody(text);
+        var observer = new EndObserver();
+        using var call = new CancellationTokenSource();
+        using var engine = WebEngine(new ContentHandler(body), fetch => fetch.Observer = observer);
+
+        engine.SetValue("integrity", Integrity);
+        await engine.EvaluateAsync(
+            "var seen = 'pending'; fetch('https://example.org/', { integrity }).then(() => seen = 'resolved', () => seen = 'rejected'); 'started'",
+            cancellationToken: call.Token);
+
+        await DedicatedThread.RunAsync(() =>
+        {
+            body.ReadStarted.Wait(TransportSignalCeiling).Should().BeTrue("the download should have begun");
+
+            call.Cancel();
+            body.Release();
+
+            observer.Reason.Should().Be("The engine's execution was cancelled.");
+
+            // The job of the end is queued after the observer has heard of it. It settles nothing.
+            Thread.Sleep(100);
+            engine.Tasks.ProcessTasks();
+            engine.Evaluate("seen").AsString().Should().Be("pending");
+        });
+    }
+
+    /// <summary>Answers that the response fails, when the test says, without listening to the token.</summary>
+    private sealed class LateRefusal(string reason) : FetchObserver
+    {
+        private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        internal ManualResetEventSlim Asked { get; } = new(false);
+
+        internal void Release() => _released.TrySetResult();
+
+        public override async ValueTask<FetchResponseInterception?> OnResponseAsync(ObservedFetchResponse response, CancellationToken cancellationToken)
+        {
+            Asked.Set();
+            await _released.Task.ConfigureAwait(false);
+            return FetchResponseInterception.Fail(reason);
+        }
+    }
+
     /// <summary>
     /// A request that a restore has abandoned has nobody to answer. What became of it is still read, or the runtime
     /// reports it to the host as a failure that no one looked at.
     /// </summary>
     [Test]
-    public Task AMismatchAfterARestoreIsObserved() => DedicatedThread.RunAsync(() =>
+    public Task AFailureAfterARestoreIsObserved() => DedicatedThread.RunAsync(() =>
     {
-        const string Url = "https://example.org/mismatch-after-a-restore";
+        const string Reason = "refused-after-a-restore";
         var unobserved = new ConcurrentQueue<string>();
         void Record(object? sender, UnobservedTaskExceptionEventArgs e) => unobserved.Enqueue(e.Exception.ToString());
 
         TaskScheduler.UnobservedTaskException += Record;
         try
         {
-            var body = new DeafBody("not the text that was asked for");
-            using var engine = WebEngine(new ContentHandler(body));
+            var body = new DeafBody("refused");
+            var observer = new LateRefusal(Reason);
+            using var engine = WebEngine(new ContentHandler(body), fetch => fetch.Observer = observer);
             var snapshot = engine.Advanced.CaptureGlobalSnapshot();
-            engine.SetValue("url", Url);
-            engine.SetValue("integrity", Integrity);
-            engine.Execute("fetch(url, { integrity });");
-            body.ReadStarted.Wait(TransportSignalCeiling).Should().BeTrue("the download should have begun");
+            engine.Execute("fetch('https://example.org/');");
+            observer.Asked.Wait(TransportSignalCeiling).Should().BeTrue("the headers should have arrived");
 
             engine.Advanced.RestoreGlobalSnapshot(snapshot);
-            body.Release();
-            body.Disposed.Wait(TransportSignalCeiling).Should().BeTrue("the bytes are in");
+            observer.Release();
+            body.Disposed.Wait(TransportSignalCeiling).Should().BeTrue("the refusal lets go of the response");
 
             // The runtime raises the event from a finalizer, once nothing refers to the task.
             for (var i = 0; i < 20; i++)
@@ -859,7 +983,7 @@ public class WebApiFetchStreamTests
                 GC.WaitForPendingFinalizers();
             }
 
-            unobserved.Should().NotContain(failure => failure.Contains(Url));
+            unobserved.Should().NotContain(failure => failure.Contains(Reason));
         }
         finally
         {
