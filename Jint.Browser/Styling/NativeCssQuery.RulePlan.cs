@@ -585,6 +585,9 @@ internal enum RuleFlags : byte
 
     /// <summary>It declares a custom property, which a <c>var()</c> in any property can substitute.</summary>
     DeclaresCustom = 8,
+
+    /// <summary>It declares a height, whatever the value.</summary>
+    DeclaresHeight = 16,
 }
 
 /// <summary>The page interaction state a document's style rules can observe.</summary>

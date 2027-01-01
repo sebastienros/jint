@@ -1,5 +1,6 @@
 using Jint.Browser.Dom;
 using Jint.Browser.Dom.Views;
+using Jint.Browser.Runtime;
 using Jint.Browser.Styling;
 using Jint.HtmlParser;
 using Jint.HtmlParser.Css.Media;
@@ -247,5 +248,173 @@ public class CascadeRuleIndexTests
         (await second.EvaluateAsync<string>(
             "getComputedStyle(document.getElementById('d')).display + ',' + getComputedStyle(document.getElementById('b')).display + ',' + getComputedStyle(document.head).display"))
             .Should().Be("block,inline-block,none");
+    }
+
+    private static string MayHaveHeight(DomTestFixture fixture) => MayHaveHeight(fixture.Document);
+
+    private static string MayHaveHeight(Document document)
+    {
+        var traversal = CssCascade.Traversal.Current(document);
+        return string.Join(' ', Select(document, "[data-t]").Where(traversal.MayHaveAuthoredHeight).Select(element => element.GetAttribute("data-t")));
+    }
+
+    private static IReadOnlyList<Element> Select(Document document, string selector) =>
+        DomSelectors.QuerySelectorAll(NativeCssStyleSheets.RealmOf(document)!, document, selector);
+
+    [TestCase("", "")]
+    [TestCase(".a { width: 10px; line-height: 2; min-height: 5px; max-height: 9px }", "")]
+    [TestCase(".a::before { height: 10px }", "", TestName = "A pseudo-element's height is not its element's")]
+    [TestCase(".elsewhere .a { height: 10px }", "", TestName = "A rule that needs an ancestor the element lacks")]
+    [TestCase("#one { height: 10px }", "one")]
+    [TestCase(".a { height: 10px }", "one two")]
+    [TestCase("p { height: 10px }", "two")]
+    [TestCase("[title] { height: 10px }", "three")]
+    [TestCase("* { height: 10px }", "one two three four")]
+    [TestCase(":not(.a) { height: 10px }", "one two three four", TestName = "A rule without a key counts for every element")]
+    [TestCase("main > .a { height: 10px }", "one two")]
+    [TestCase("#one, [title] { height: 10px }", "one three")]
+    [TestCase(".a { height: var(--h) }", "one two")]
+    [TestCase(".a { HEIGHT: 50% !important }", "one two")]
+    [TestCase(".a { he\\69ght: 10px }", "one two")]
+    [TestCase(".a { block-size: 10px }", "one two")]
+    [TestCase(".a { height: inherit }", "one two")]
+    [TestCase("@media all { @layer x { .a { height: 10px } } }", "one two")]
+    [TestCase("main { & .a { height: 10px } }", "one two")]
+    [TestCase("@scope (main) { .a { height: 10px } }", "one two")]
+    public void OnlyElementsARuleMayGiveAHeightMayHaveOne(string css, string expected)
+    {
+        using var fixture = DomTestFixture.Create("<!doctype html><style>" + css + "</style><main><div id=one class=a data-t=one></div>"
+            + "<p class='b a' data-t=two></p><div title=t data-t=three></div><div data-t=four></div></main>");
+
+        MayHaveHeight(fixture).Should().Be(expected);
+    }
+
+    [TestCase("height: 10px", true)]
+    [TestCase("HEIGHT: 10px", true)]
+    [TestCase("color: red; height: var(--h)", true)]
+    [TestCase("he\\69ght: 10px", true)]
+    [TestCase("block-size: 10px", true)]
+    [TestCase("all: inherit", true)]
+    [TestCase("color: red", false)]
+    [TestCase("", false)]
+    public void AnInlineStyleMayGiveItsElementAHeight(string style, bool expected)
+    {
+        using var fixture = DomTestFixture.Create($"<!doctype html><p style='{style}' data-t=styled></p><p data-t=plain></p>");
+
+        MayHaveHeight(fixture).Should().Be(expected ? "styled" : "");
+    }
+
+    // An inline style the query has parsed is asked for its declarations, not for its text.
+    [Test]
+    public void AnInlineStyleThatWasReadAnswersFromItsDeclarations()
+    {
+        using var fixture = DomTestFixture.Create("<!doctype html><p style='he\\69ght: 10px' data-t=one></p><p style='line-height: 2' data-t=two></p>");
+        var traversal = CssCascade.Traversal.Current(fixture.Document);
+        foreach (var element in Select(fixture.Document, "p"))
+        {
+            traversal.Of(element).GetPropertyValue("display");
+        }
+
+        MayHaveHeight(fixture).Should().Be("one");
+    }
+
+    // No shorthand of CSS sets a height but `all`, which the parser drops (Jint.HtmlParser/CONTRIBUTING.md), so the
+    // cascade gives no height for it either. When the parser keeps it, this has to become "p", and
+    // RuleIndex.DeclaresHeight already names it.
+    [Test]
+    public void ARuleWithAllGivesNoHeightWhileTheParserDropsIt()
+    {
+        using var fixture = DomTestFixture.Create("<!doctype html><style>p { all: inherit }</style><div style='height:10px'><p data-t=p></p></div>");
+        var paragraph = Select(fixture.Document, "p").Single();
+
+        CssCascade.Traversal.Current(fixture.Document).Of(paragraph).GetProperty("height").Text.Should().Be("auto");
+        MayHaveHeight(fixture).Should().Be("");
+    }
+
+    [Test]
+    public async Task AHeightThatComesLaterIsSeen()
+    {
+        await using var browser = new global::Jint.Browser.Browser();
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync("<!doctype html><style>.a { color: red }</style><p class=a data-t=one></p><p id=two data-t=two></p><p data-t=three></p>");
+
+        async Task<string> After(string script)
+        {
+            await page.EvaluateAsync(script);
+            return await page.RunOnLoopAsync(engine => MayHaveHeight(PageRuntime.Find(engine)!.Document!));
+        }
+
+        (await After("")).Should().Be("");
+        (await After("document.styleSheets[0].insertRule('.a { height: 10px }', 0)")).Should().Be("one");
+        (await After("const s = document.createElement('style'); s.textContent = '#two { height: 10px }'; document.head.append(s)"))
+            .Should().Be("one two");
+        (await After("document.styleSheets[0].cssRules[0].style.removeProperty('height')")).Should().Be("two");
+        (await After("document.styleSheets[0].cssRules[1].style.height = '5px'")).Should().Be("one two");
+        (await After("document.querySelector('[data-t=three]').style.height = '1px'")).Should().Be("one two three");
+        page.Errors.Should().BeEmpty();
+    }
+
+    [Test]
+    public void OneHeightRuleCountsForNoOtherElementAndReadsNoStyle()
+    {
+        using var fixture = DomTestFixture.Create("<!doctype html><style>.icon { height: 20px }</style><main>"
+            + string.Concat(Enumerable.Repeat("<div class=row><span class=label>x</span><i class=icon></i></div>", 50)) + "</main>");
+        var diagnostics = new NativeCssQueryDiagnostics(captureDetails: true);
+        var traversal = CssCascade.Traversal.For(fixture.Document, CssCascade.StyleScope.Layout, diagnostics)!;
+        var elements = Select(fixture.Document, "*");
+
+        var found = elements.Where(traversal.MayHaveAuthoredHeight).ToArray();
+
+        elements.Should().HaveCountGreaterThan(150);
+        found.Should().HaveCount(50);
+        found.Should().OnlyContain(element => element.GetAttribute("class") == "icon");
+        diagnostics.Queries.Single().RuleAttempts.Should().Be(0, "the answer matches no rule");
+    }
+
+    // A no must be true: wherever the cascade finds a declaration of a height, the answer is yes.
+    [TestCase("<!doctype html>")]
+    [TestCase("", TestName = "In quirks mode, where ids and classes ignore case")]
+    public void NoElementWithADeclaredHeightAnswersNo(string doctype)
+    {
+        using var fixture = DomTestFixture.Create(doctype
+            + "<style>.Foo { height: 1px } SECTION { height: 1px } foreignObject { height: 1px } :is(.b, #c, em) { height: 1px }"
+            + " .card { &.on { height: 1px } & > :is(.u, .v) { height: 1px } } .x + .y { height: 1px } :where(.w) ~ i { height: 1px }"
+            + " [viewBox] { height: 1px } [*|href] { height: 1px } @scope (.card) to (.stop) { :scope { height: 1px } .t { height: 1px } }"
+            + " main:has(.x) .z { height: 1px }</style><main>"
+            + "<p class=foo></p><p class=Foo></p><section></section><p class=b></p><p id=c></p><p id=C></p><em></em>"
+            + "<div class='card on'><b class=u></b><b class=t></b><div class=stop><b class=t></b></div></div>"
+            + "<p class=x></p><p class=y></p><p class='w\tq'></p><i></i><p class=z></p><p popover></p><p style='height:1px'></p>"
+            + "<svg viewBox='0 0 1 1'><foreignObject></foreignObject><a xlink:href='#x'></a></svg></main>");
+        var traversal = CssCascade.Traversal.For(fixture.Document)!;
+        var answers = Select(fixture.Document, "*")
+            .Select(element => (Element: element, May: traversal.MayHaveAuthoredHeight(element))).ToArray();
+
+        var declared = answers.Where(answer => traversal.Of(answer.Element).GetProperty("height").Source is not null).ToArray();
+
+        declared.Length.Should().BeGreaterThan(15);
+        declared.Should().OnlyContain(answer => answer.May);
+    }
+
+    [Test]
+    public async Task HostAndShadowTreeRulesMayGiveAHeight()
+    {
+        await using var browser = new global::Jint.Browser.Browser();
+        var page = await browser.NewPageAsync();
+        await page.SetContentAsync("<!doctype html><div id=host><b></b></div><div id=other></div>");
+        await page.EvaluateAsync("document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML ="
+            + " '<style>:host { height: 1px } .inner { height: 1px }</style><p class=inner></p>'");
+
+        var result = await page.RunOnLoopAsync(engine =>
+        {
+            var document = PageRuntime.Find(engine)!.Document!;
+            var traversal = CssCascade.Traversal.Current(document);
+            var host = Select(document, "#host").Single();
+            var inner = host.AttachedShadowRoot!.ChildNodes.OfType<Element>().Single(element => element.LocalName == "p");
+            return (Host: traversal.MayHaveAuthoredHeight(host), Inner: traversal.MayHaveAuthoredHeight(inner),
+                HostHeight: traversal.Of(host).GetProperty("height").Text, InnerHeight: traversal.Of(inner).GetProperty("height").Text);
+        });
+
+        result.Should().Be((true, true, "1px", "1px"));
+        page.Errors.Should().BeEmpty();
     }
 }

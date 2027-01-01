@@ -403,13 +403,77 @@ internal sealed partial class NativeCssQuery
     internal bool MayHaveScrollOffset(Element element)
     {
         PrepareRules();
-        if (_index!.HasScrollOffsets || _inline.ContainsKey(element))
+        return _index!.HasScrollOffsets || HasInlineStyle(element, out _);
+    }
+
+    /// <summary>
+    /// Whether a rule that may match <paramref name="element"/>, or its inline style, may declare its height, without
+    /// matching a rule or reading its style. When <see langword="false"/>, its height is <c>auto</c>. A declaration
+    /// counts whatever its value, <c>auto</c> too.
+    /// </summary>
+    internal bool MayHaveAuthoredHeight(Element element)
+    {
+        PrepareRules();
+        if (HasInlineStyle(element, out var unread)
+            && (unread is null ? RuleIndex.DeclaresHeight(_inline[element].Block) : MayDeclareHeight(unread)))
         {
             return true;
         }
 
-        return _readInlineAttributes && element.AttributeCount > 0 && element.GetAttribute("style") is not null;
+        var candidates = _candidateBuffer ?? [];
+        _candidateBuffer = null;
+        _index!.CollectHeights(element, candidates, _seenCandidates!, ref _candidateGeneration, _work);
+        var found = false;
+        if (candidates.Count != 0)
+        {
+            var ancestors = AncestorsOf(element);
+            foreach (var position in candidates)
+            {
+                if (Admits(position, pseudo: false, ancestors))
+                {
+                    found = true;
+                    break;
+                }
+            }
+        }
+
+        _candidateBuffer = candidates;
+        return found;
     }
+
+    // Looks in the text of a style attribute for the names RuleIndex.DeclaresHeight knows, instead of parsing it. That
+    // says yes too often, as for line-height, and always for a text with an escape, which can spell any name.
+    private static bool MayDeclareHeight(string style) =>
+        style.Contains("height", StringComparison.OrdinalIgnoreCase)
+        || style.Contains("block-size", StringComparison.OrdinalIgnoreCase)
+        || style.Contains("all", StringComparison.OrdinalIgnoreCase)
+        || style.Contains('\\');
+
+    /// <summary>
+    /// Whether <paramref name="element"/> has an inline style; <paramref name="unread"/> is its text when this query has
+    /// not read its declarations yet.
+    /// </summary>
+    private bool HasInlineStyle(Element element, out string? unread)
+    {
+        unread = null;
+        if (_inline.ContainsKey(element))
+        {
+            return true;
+        }
+
+        if (_readInlineAttributes && element.AttributeCount > 0)
+        {
+            unread = element.GetAttribute("style");
+        }
+
+        return unread is not null;
+    }
+
+    // Whether the index lets the rule at a position be tried on an element with these ancestors. A scoped rule always
+    // is: its scoping root is matched apart from its selector.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private bool Admits(int position, bool pseudo, in AncestorFilter ancestors) =>
+        _scopeChains?.ContainsKey(_rules![position].Rule) == true || _index!.Admits(position, pseudo, ancestors);
 
     private State PseudoStateOf(Element element, SelectorPseudoElement pseudo, ref SelectorMatchWork matching, bool verifyEntry = true) =>
         StateOf(element, pseudo, ref matching, verifyEntry: verifyEntry);
@@ -480,7 +544,7 @@ internal sealed partial class NativeCssQuery
                 continue;
             }
 
-            if (_scopeChains?.ContainsKey(rule) != true && !_index.Admits(position, pseudo is not null, ancestors)) continue;
+            if (!Admits(position, pseudo is not null, ancestors)) continue;
             if (namespaceUri is not null && element.NamespaceUri != namespaceUri) continue;
             var scope = (rule.ParentStyleSheet?.Attachment.OwnerNode ??
                 rule.ParentStyleSheet?.EffectiveOwnerNode(_work))?.TreeShadowRoot;
