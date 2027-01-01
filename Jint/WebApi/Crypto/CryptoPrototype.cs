@@ -246,18 +246,10 @@ internal sealed partial class CryptoPrototype : Prototype
 
     [DoesNotReturn]
     private void ThrowDomException(string name, string message)
-    {
-        var exception = _realm.Intrinsics.DomException.CreateException(name, message);
-        var location = _engine._lastSyntaxElement?.Location ?? default;
-        Throw.JavaScriptException(_engine, exception, in location);
-    }
+        => WebApiErrors.ThrowDomException(_engine, _realm, name, message);
 
     [DoesNotReturn]
     private void ThrowQuotaExceededError(string message)
-    {
-        var exception = _realm.Intrinsics.QuotaExceededError.CreateException(message);
-        var location = _engine._lastSyntaxElement?.Location ?? default;
-        Throw.JavaScriptException(_engine, exception, in location);
-    }
+        => WebApiErrors.ThrowQuotaExceededError(_engine, _realm, message);
 }
 #endif

@@ -18,6 +18,13 @@ internal readonly record struct ParsedPath(string Root, string Dir, string Base,
 }
 
 /// <summary>
+/// The last segment of a path: where it starts, where it ends (-1 when the path has none) and where its extension starts
+/// (-1 when it has none).
+/// </summary>
+[StructLayout(LayoutKind.Auto)]
+internal readonly record struct LastSegment(int Start, int End, int Dot);
+
+/// <summary>
 /// The parts of Node's <c>node:path</c> that the POSIX and Windows flavours share: <c>normalizeString</c>,
 /// which resolves <c>.</c> and <c>..</c> segments, and <c>_format</c>.
 /// <para>
@@ -234,6 +241,67 @@ internal static class NodePathAlgorithms
         }
 
         return end <= start ? string.Empty : value.Substring(start, end - start);
+    }
+
+    /// <summary>
+    /// The scan that <c>extname</c> and <c>parse</c> share: from the end of <paramref name="path"/> back to
+    /// <paramref name="start"/>, to the last segment and the dot of its extension.
+    /// </summary>
+    internal static LastSegment ScanLastSegment(string path, int start, int startPart, bool windowsSeparators)
+    {
+        var startDot = -1;
+        var end = -1;
+        var matchedSlash = true;
+
+        // The state of the characters seen before the first dot and after any separator: 0 while nothing but
+        // dots has been seen, 1 once a second dot follows, -1 once an ordinary character precedes the dot.
+        var preDotState = 0;
+
+        for (var i = path.Length - 1; i >= start; --i)
+        {
+            var code = path[i];
+            if (IsSeparator(code, windowsSeparators))
+            {
+                if (!matchedSlash)
+                {
+                    startPart = i + 1;
+                    break;
+                }
+
+                continue;
+            }
+
+            if (end == -1)
+            {
+                matchedSlash = false;
+                end = i + 1;
+            }
+
+            if (code == '.')
+            {
+                if (startDot == -1)
+                {
+                    startDot = i;
+                }
+                else if (preDotState != 1)
+                {
+                    preDotState = 1;
+                }
+            }
+            else if (startDot != -1)
+            {
+                preDotState = -1;
+            }
+        }
+
+        // The last two disjuncts are the ones the prose describes: a non-dot character immediately before
+        // the dot, and a right-most trimmed component that is exactly "..".
+        var hasExtension = !(startDot == -1
+            || end == -1
+            || preDotState == 0
+            || (preDotState == 1 && startDot == end - 1 && startDot == startPart + 1));
+
+        return new LastSegment(startPart, end, hasExtension ? startDot : -1);
     }
 
     private static string FormatExtension(string ext)

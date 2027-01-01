@@ -15,7 +15,6 @@ namespace Jint.Native.Intl;
 internal sealed partial class CollatorConstructor : Constructor
 {
     private static readonly JsString _functionName = new("Collator");
-    private static readonly StringSearchValues LocaleMatcherValues = new(["lookup", "best fit"], StringComparison.Ordinal);
     private static readonly StringSearchValues UsageValues = new(["sort", "search"], StringComparison.Ordinal);
     private static readonly StringSearchValues SensitivityValues = new(["base", "accent", "case", "variant"], StringComparison.Ordinal);
     private static readonly StringSearchValues CaseFirstValues = new(["upper", "lower", "false"], StringComparison.Ordinal);
@@ -182,8 +181,8 @@ internal sealed partial class CollatorConstructor : Constructor
         // descriptors. The resolved localeMatcher is threaded through rather than re-read inside
         // ResolveLocale: the spec reads the option exactly once, so a second Get would run a user-supplied
         // getter a second time.
-        var usage = GetStringOption(optionsObj, "usage", in UsageValues, "sort");
-        var localeMatcher = GetStringOption(optionsObj, "localeMatcher", in LocaleMatcherValues, "best fit");
+        var usage = IntlUtilities.GetStringOption(_realm, optionsObj, "usage", in UsageValues, "sort");
+        var localeMatcher = IntlUtilities.GetLocaleMatcherOption(_realm, optionsObj);
 
         // Resolve locale
         var availableLocales = IntlUtilities.GetCultureLocales();
@@ -305,24 +304,6 @@ internal sealed partial class CollatorConstructor : Constructor
         // Sort extensions alphabetically (co, kf, kn order)
         extensions.Sort(StringComparer.Ordinal);
         return baseLocale + "-u-" + string.Join('-', extensions);
-    }
-
-    private string GetStringOption(ObjectInstance options, string property, in StringSearchValues values, string fallback)
-    {
-        var value = options.Get(property);
-        if (value.IsUndefined())
-        {
-            return fallback;
-        }
-
-        var stringValue = TypeConverter.ToString(value);
-
-        if (!values.Contains(stringValue))
-        {
-            Throw.RangeError(_realm, $"Invalid value '{stringValue}' for option '{property}'");
-        }
-
-        return stringValue;
     }
 
     private string GetSensitivity(ObjectInstance options)
@@ -547,25 +528,7 @@ internal sealed partial class CollatorConstructor : Constructor
     [JsFunction(Length = 1)]
     private JsArray SupportedLocalesOf(JsValue thisObject, JsValue locales, JsValue options)
     {
-
         var requestedLocales = IntlUtilities.CanonicalizeLocaleList(_engine, locales);
-        var availableLocales = IntlUtilities.GetCultureLocales();
-
-        // Validate localeMatcher option
-        var optionsObj = IntlUtilities.CoerceOptionsToObject(_engine, options);
-        GetStringOption(optionsObj, "localeMatcher", in LocaleMatcherValues, "best fit");
-
-        // For now, return all requested locales that are available
-        List<JsValue> supported = [];
-        foreach (var locale in requestedLocales)
-        {
-            var bestAvailable = IntlUtilities.BestAvailableLocale(availableLocales, locale);
-            if (bestAvailable != null)
-            {
-                supported.Add(locale);
-            }
-        }
-
-        return new JsArray(_realm.Intrinsics.Array, supported.ToArray());
+        return IntlUtilities.FilterLocales(_engine, _realm, IntlUtilities.GetCultureLocales(), requestedLocales, options);
     }
 }

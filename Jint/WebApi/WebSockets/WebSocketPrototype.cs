@@ -339,11 +339,7 @@ internal sealed partial class WebSocketPrototype : Prototype
     private long BufferedAmountLimit() => _engine._webApi?.FetchOptions?.MaxResponseBytes ?? long.MaxValue;
 
     private void ThrowDomException(string name, string message)
-    {
-        var exception = _realm.Intrinsics.DomException.CreateException(name, message);
-        var location = _engine._lastSyntaxElement?.Location ?? default;
-        Throw.JavaScriptException(_engine, exception, in location);
-    }
+        => WebApiErrors.ThrowDomException(_engine, _realm, name, message);
 
     private JsWebSocket Brand(JsValue thisObject)
     {

@@ -303,15 +303,7 @@ internal sealed partial class SchedulerPrototype : Prototype
     /// interface, carrying the cap and the count, rather than the bare name on a <c>DOMException</c>.
     /// </summary>
     private void ThrowQuotaExceededError(TimerQueue timers, string message)
-    {
-        var exception = _realm.Intrinsics.QuotaExceededError.CreateException(
-            message,
-            quota: timers.RefusalQuota,
-            requested: timers.RefusalRequested);
-
-        var location = _engine._lastSyntaxElement?.Location ?? default;
-        Throw.JavaScriptException(_engine, exception, in location);
-    }
+        => WebApiErrors.ThrowQuotaExceededError(_engine, _realm, message, timers.RefusalQuota, timers.RefusalRequested);
 
     /// <summary>
     /// The WebIDL brand check every member performs: a receiver that is not a platform object implementing the

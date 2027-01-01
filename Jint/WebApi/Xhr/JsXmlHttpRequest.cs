@@ -873,10 +873,6 @@ internal sealed class JsXmlHttpRequest : JsXmlHttpRequestEventTarget
     /// interface reports differs from <c>fetch</c>'s <c>TypeError</c>.
     /// </summary>
     internal void ThrowDomException(string name, string message)
-    {
-        var exception = _realm.Intrinsics.DomException.CreateException(name, message);
-        var location = _engine._lastSyntaxElement?.Location ?? default;
-        Throw.JavaScriptException(_engine, exception, in location);
-    }
+        => WebApiErrors.ThrowDomException(_engine, _realm, name, message);
 }
 #endif

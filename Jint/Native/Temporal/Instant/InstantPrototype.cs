@@ -51,19 +51,8 @@ internal sealed partial class InstantPrototype : Prototype
         var instant = ValidateInstant(thisObject);
         // Floor division for negative numbers (spec requires floor, not truncation)
         var ns = instant.EpochNanoseconds;
-        var milliseconds = FloorDivide(ns, 1_000_000);
+        var milliseconds = TemporalHelpers.FloorDivide(ns, 1_000_000);
         return JsNumber.Create((double) milliseconds);
-    }
-
-    private static BigInteger FloorDivide(BigInteger dividend, long divisor)
-    {
-        var result = dividend / divisor;
-        // Adjust for floor division: if remainder is non-zero and signs differ, subtract 1
-        if (dividend % divisor != 0 && (dividend < 0) != (divisor < 0))
-        {
-            result -= 1;
-        }
-        return result;
     }
 
     [JsAccessor("epochNanoseconds")]
@@ -268,7 +257,7 @@ internal sealed partial class InstantPrototype : Prototype
 
     private static BigInteger RoundTemporalDurationNanoseconds(BigInteger totalNs, string smallestUnit, int increment, string roundingMode)
     {
-        var unitNs = GetNanosecondsPerUnit(smallestUnit);
+        var unitNs = TemporalHelpers.GetUnitNanoseconds(smallestUnit);
         var roundingIncrement = unitNs * increment;
         if (roundingIncrement <= 1)
         {
@@ -381,7 +370,7 @@ internal sealed partial class InstantPrototype : Prototype
         }
 
         // Do the rounding using RoundNumberToIncrementAsIfPositive
-        var nsPerUnit = GetNanosecondsPerUnit(smallestUnit);
+        var nsPerUnit = TemporalHelpers.GetUnitNanoseconds(smallestUnit);
         var totalIncrement = nsPerUnit * roundingIncrement;
         var rounded = RoundToIncrementAsIfPositive(instant.EpochNanoseconds, totalIncrement, roundingMode);
 
@@ -401,21 +390,6 @@ internal sealed partial class InstantPrototype : Prototype
             "minute" or "second" => 60,
             "millisecond" or "microsecond" or "nanosecond" => 1000,
             _ => 0 // UNSET for year/month/week/day
-        };
-    }
-
-    private static long GetNanosecondsPerUnit(string unit)
-    {
-        return unit switch
-        {
-            "day" => 86_400_000_000_000L,
-            "hour" => 3_600_000_000_000L,
-            "minute" => 60_000_000_000L,
-            "second" => 1_000_000_000L,
-            "millisecond" => 1_000_000L,
-            "microsecond" => 1_000L,
-            "nanosecond" => 1L,
-            _ => 0
         };
     }
 
@@ -697,44 +671,9 @@ internal sealed partial class InstantPrototype : Prototype
 
         // Format the date-time
         var sb = new ValueStringBuilder();
-        FormatIsoYear(ref sb, dateTime.Year);
-        sb.Append('-');
-        sb.Append(dateTime.Month.ToString("D2", CultureInfo.InvariantCulture));
-        sb.Append('-');
-        sb.Append(dateTime.Day.ToString("D2", CultureInfo.InvariantCulture));
+        TemporalHelpers.AppendIsoDate(ref sb, dateTime.Date);
         sb.Append('T');
-        sb.Append(dateTime.Hour.ToString("D2", CultureInfo.InvariantCulture));
-        sb.Append(':');
-        sb.Append(dateTime.Minute.ToString("D2", CultureInfo.InvariantCulture));
-
-        // For minute precision, don't include seconds
-        if (fractionalSecondDigits != -2)
-        {
-            sb.Append(':');
-            sb.Append(dateTime.Second.ToString("D2", CultureInfo.InvariantCulture));
-
-            // Format fractional seconds
-            var subSecondNs = (long) dateTime.Millisecond * 1_000_000 +
-                              (long) dateTime.Microsecond * 1_000 +
-                              dateTime.Nanosecond;
-
-            if (fractionalSecondDigits == -1)
-            {
-                // Auto: show minimum needed
-                if (subSecondNs != 0)
-                {
-                    var fraction = subSecondNs.ToString("D9", CultureInfo.InvariantCulture).TrimEnd('0');
-                    sb.Append('.');
-                    sb.Append(fraction);
-                }
-            }
-            else if (fractionalSecondDigits > 0)
-            {
-                var fraction = subSecondNs.ToString("D9", CultureInfo.InvariantCulture);
-                sb.Append('.');
-                sb.Append(fraction.AsSpan(0, fractionalSecondDigits));
-            }
-        }
+        TemporalHelpers.AppendIsoTime(ref sb, dateTime.Time, fractionalSecondDigits);
 
         // Format offset
         // Use Z only when timeZone was not explicitly set and offset is 0
@@ -748,22 +687,6 @@ internal sealed partial class InstantPrototype : Prototype
         }
 
         return sb.ToString();
-    }
-
-    /// <summary>
-    /// Formats an ISO year. Negative years and years > 9999 use 6-digit expanded format with sign.
-    /// </summary>
-    private static void FormatIsoYear(ref ValueStringBuilder sb, int year)
-    {
-        if (year < 0 || year > 9999)
-        {
-            sb.Append(year < 0 ? '-' : '+');
-            sb.Append(System.Math.Abs(year).ToString("D6", CultureInfo.InvariantCulture));
-        }
-        else
-        {
-            sb.Append(year.ToString("D4", CultureInfo.InvariantCulture));
-        }
     }
 
     private static void FormatOffset(ref ValueStringBuilder sb, long offsetNs)

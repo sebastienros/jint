@@ -249,7 +249,7 @@ internal sealed partial class PlainDateTimePrototype : Prototype
     {
         var plainDateTime = ValidatePlainDateTime(thisObject);
         // Read duration fields first, then options (per spec order)
-        var duration = ToDurationRecord(temporalDurationLike);
+        var duration = _realm.Intrinsics.TemporalDuration.ToDurationRecord(temporalDurationLike);
         var overflow = TemporalHelpers.GetOverflowOption(_realm, options);
         return AddDurationToDateTime(plainDateTime, duration, overflow);
     }
@@ -262,7 +262,7 @@ internal sealed partial class PlainDateTimePrototype : Prototype
     {
         var plainDateTime = ValidatePlainDateTime(thisObject);
         // Read duration fields first, then options (per spec order)
-        var duration = ToDurationRecord(temporalDurationLike);
+        var duration = _realm.Intrinsics.TemporalDuration.ToDurationRecord(temporalDurationLike);
         var overflow = TemporalHelpers.GetOverflowOption(_realm, options);
 
         var negated = new DurationRecord(
@@ -307,46 +307,19 @@ internal sealed partial class PlainDateTimePrototype : Prototype
     /// </summary>
     [JsFunction(Length = 1)]
     private JsDuration Until(JsValue thisObject, JsValue other, JsValue options)
-    {
-        var plainDateTime = ValidatePlainDateTime(thisObject);
-        var otherDateTime = _constructor.ToTemporalDateTime(other);
-
-        // Calendar equality check (before reading options per spec)
-        if (!string.Equals(plainDateTime.Calendar, otherDateTime.Calendar, StringComparison.Ordinal))
-        {
-            Throw.RangeError(_realm, "Calendars must match for date-time difference operations");
-        }
-
-        // All temporal units allowed for PlainDateTime operations
-        var allUnits = new[] { "year", "month", "week", "day", "hour", "minute", "second", "millisecond", "microsecond", "nanosecond" };
-
-        // GetDifferenceSettings reads options in correct order per spec
-        var fallbackSmallestUnit = "nanosecond";
-        var fallbackLargestUnit = "auto"; // Will be resolved after reading smallestUnit
-
-        var settings = TemporalHelpers.GetDifferenceSettings(
-            _realm,
-            options,
-            "until",
-            fallbackSmallestUnit,
-            fallbackLargestUnit,
-            allUnits);
-
-        // Resolve "auto" largestUnit to LargerOfTwoTemporalUnits(smallestUnit, "day")
-        var largestUnit = settings.LargestUnit;
-        if (string.Equals(largestUnit, "auto", StringComparison.Ordinal))
-        {
-            largestUnit = TemporalHelpers.LargerOfTwoTemporalUnits(settings.SmallestUnit, "day");
-        }
-
-        return DifferenceTemporalPlainDateTime(plainDateTime, otherDateTime, largestUnit, settings.SmallestUnit, settings.RoundingIncrement, settings.RoundingMode, negate: false);
-    }
+        => Difference(thisObject, other, options, isSince: false);
 
     /// <summary>
     /// https://tc39.es/proposal-temporal/#sec-temporal.plaindatetime.prototype.since
     /// </summary>
     [JsFunction(Length = 1)]
     private JsDuration Since(JsValue thisObject, JsValue other, JsValue options)
+        => Difference(thisObject, other, options, isSince: true);
+
+    /// <summary>
+    /// What until and since share: they differ in the sign of the result and in the direction it is rounded.
+    /// </summary>
+    private JsDuration Difference(JsValue thisObject, JsValue other, JsValue options, bool isSince)
     {
         var plainDateTime = ValidatePlainDateTime(thisObject);
         var otherDateTime = _constructor.ToTemporalDateTime(other);
@@ -361,15 +334,13 @@ internal sealed partial class PlainDateTimePrototype : Prototype
         var allUnits = new[] { "year", "month", "week", "day", "hour", "minute", "second", "millisecond", "microsecond", "nanosecond" };
 
         // GetDifferenceSettings reads options in correct order per spec
-        var fallbackSmallestUnit = "nanosecond";
-        var fallbackLargestUnit = "auto"; // Will be resolved after reading smallestUnit
-
+        // and negates the rounding mode for "since"
         var settings = TemporalHelpers.GetDifferenceSettings(
             _realm,
             options,
-            "since",
-            fallbackSmallestUnit,
-            fallbackLargestUnit,
+            isSince ? "since" : "until",
+            "nanosecond",
+            "auto", // resolved below, once smallestUnit is known
             allUnits);
 
         // Resolve "auto" largestUnit to LargerOfTwoTemporalUnits(smallestUnit, "day")
@@ -379,7 +350,7 @@ internal sealed partial class PlainDateTimePrototype : Prototype
             largestUnit = TemporalHelpers.LargerOfTwoTemporalUnits(settings.SmallestUnit, "day");
         }
 
-        return DifferenceTemporalPlainDateTime(plainDateTime, otherDateTime, largestUnit, settings.SmallestUnit, settings.RoundingIncrement, settings.RoundingMode, negate: true);
+        return DifferenceTemporalPlainDateTime(plainDateTime, otherDateTime, largestUnit, settings.SmallestUnit, settings.RoundingIncrement, settings.RoundingMode, negate: isSince);
     }
 
     /// <summary>
@@ -856,177 +827,14 @@ internal sealed partial class PlainDateTimePrototype : Prototype
         return TemporalHelpers.GetEpochNanosecondsFor(_realm, _engine.Options.Temporal.TimeZoneProvider, timeZone, dateTime, disambiguation);
     }
 
-    private static System.Numerics.BigInteger IsoDateTimeToNanoseconds(IsoDateTime dateTime)
-    {
-        var days = TemporalHelpers.IsoDateToDays(dateTime.Year, dateTime.Month, dateTime.Day);
-        var timeNs = dateTime.Time.TotalNanoseconds();
-        return (System.Numerics.BigInteger) days * TemporalHelpers.NanosecondsPerDay + timeNs;
-    }
-
     private static string FormatDateTime(IsoDateTime dateTime, string calendar, string calendarName = "auto", int fractionalSecondDigits = -1)
     {
         var sb = new ValueStringBuilder();
-
-        // Format date
-        if (dateTime.Year < 0 || dateTime.Year > 9999)
-        {
-            sb.Append(dateTime.Year >= 0 ? '+' : '-');
-            sb.Append(System.Math.Abs(dateTime.Year).ToString("D6", CultureInfo.InvariantCulture));
-        }
-        else
-        {
-            sb.Append(dateTime.Year.ToString("D4", CultureInfo.InvariantCulture));
-        }
-
-        sb.Append('-');
-        sb.Append(dateTime.Month.ToString("D2", CultureInfo.InvariantCulture));
-        sb.Append('-');
-        sb.Append(dateTime.Day.ToString("D2", CultureInfo.InvariantCulture));
+        TemporalHelpers.AppendIsoDate(ref sb, dateTime.Date);
         sb.Append('T');
-
-        // Format time
-        sb.Append(dateTime.Hour.ToString("D2", CultureInfo.InvariantCulture));
-        sb.Append(':');
-        sb.Append(dateTime.Minute.ToString("D2", CultureInfo.InvariantCulture));
-
-        // Include seconds unless precision is -2 (minute precision)
-        if (fractionalSecondDigits != -2)
-        {
-            sb.Append(':');
-            sb.Append(dateTime.Second.ToString("D2", CultureInfo.InvariantCulture));
-
-            // Format fractional seconds
-            var subSecond = dateTime.Millisecond * 1_000_000L + dateTime.Microsecond * 1_000L + dateTime.Nanosecond;
-            if (fractionalSecondDigits == -1)
-            {
-                // Auto - include only if non-zero, trimming trailing zeros
-                if (subSecond != 0)
-                {
-                    sb.Append('.');
-                    var fraction = subSecond.ToString("D9", CultureInfo.InvariantCulture).TrimEnd('0');
-                    sb.Append(fraction);
-                }
-            }
-            else if (fractionalSecondDigits > 0)
-            {
-                sb.Append('.');
-                var fraction = subSecond.ToString("D9", CultureInfo.InvariantCulture);
-                sb.Append(fraction.AsSpan(0, fractionalSecondDigits));
-            }
-            // else fractionalSecondDigits == 0, don't include any fractional seconds
-        }
-
-        // Format calendar annotation based on calendarName option
-        var showCalendar = calendarName switch
-        {
-            "never" => false,
-            "always" => true,
-            "critical" => true,
-            _ => !string.Equals(calendar, "iso8601", StringComparison.Ordinal) // "auto"
-        };
-
-        if (showCalendar)
-        {
-            sb.Append('[');
-            if (string.Equals(calendarName, "critical", StringComparison.Ordinal))
-            {
-                sb.Append('!');
-            }
-
-            sb.Append("u-ca=");
-            sb.Append(calendar);
-            sb.Append(']');
-        }
-
+        TemporalHelpers.AppendIsoTime(ref sb, dateTime.Time, fractionalSecondDigits);
+        TemporalHelpers.AppendCalendarAnnotation(ref sb, calendar, calendarName);
         return sb.ToString();
-    }
-
-    private DurationRecord ToDurationRecord(JsValue value)
-    {
-        if (value is JsDuration duration)
-        {
-            return duration.DurationRecord;
-        }
-
-        if (value.IsString())
-        {
-            var parsed = TemporalHelpers.ParseDuration(value.ToString());
-            if (parsed is null)
-            {
-                Throw.RangeError(_realm, "Invalid duration string");
-            }
-
-            // Validate parsed duration is within valid range (years/months/weeks < 2^32, etc.)
-            if (!TemporalHelpers.IsValidDuration(parsed.Value))
-            {
-                Throw.RangeError(_realm, "Invalid duration");
-            }
-
-            return parsed.Value;
-        }
-
-        if (value.IsObject())
-        {
-            var obj = value.AsObject();
-            return GetDurationFromObject(obj);
-        }
-
-        Throw.TypeError(_realm, "Invalid duration");
-        return default;
-    }
-
-    private DurationRecord GetDurationFromObject(ObjectInstance obj)
-    {
-        // Read properties in alphabetical order per spec
-        var hasAny = false;
-        var days = GetDurationProperty(obj, "days", ref hasAny);
-        var hours = GetDurationProperty(obj, "hours", ref hasAny);
-        var microseconds = GetDurationProperty(obj, "microseconds", ref hasAny);
-        var milliseconds = GetDurationProperty(obj, "milliseconds", ref hasAny);
-        var minutes = GetDurationProperty(obj, "minutes", ref hasAny);
-        var months = GetDurationProperty(obj, "months", ref hasAny);
-        var nanoseconds = GetDurationProperty(obj, "nanoseconds", ref hasAny);
-        var seconds = GetDurationProperty(obj, "seconds", ref hasAny);
-        var weeks = GetDurationProperty(obj, "weeks", ref hasAny);
-        var years = GetDurationProperty(obj, "years", ref hasAny);
-
-        // At least one property must be defined
-        if (!hasAny)
-        {
-            Throw.TypeError(_realm, "Duration object must have at least one temporal property");
-        }
-
-        var record = new DurationRecord(years, months, weeks, days, hours, minutes, seconds, milliseconds, microseconds, nanoseconds);
-
-        if (!TemporalHelpers.IsValidDuration(record))
-        {
-            Throw.RangeError(_realm, "Invalid duration");
-        }
-
-        return record;
-    }
-
-    private double GetDurationProperty(ObjectInstance obj, string name, ref bool hasAny)
-    {
-        var value = obj.Get(name);
-        if (value.IsUndefined())
-            return 0;
-
-        hasAny = true;
-
-        var number = TypeConverter.ToNumber(value);
-        if (!double.IsFinite(number))
-        {
-            Throw.RangeError(_realm, $"Duration {name} must be a finite number");
-        }
-
-        // Duration properties must be integers
-        if (number != System.Math.Truncate(number))
-        {
-            Throw.RangeError(_realm, $"Duration {name} must be an integer");
-        }
-
-        return number;
     }
 
     private string GetLargestUnitOption(JsValue options, string defaultValue)
