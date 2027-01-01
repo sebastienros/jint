@@ -2,6 +2,7 @@
 
 using System.Diagnostics.CodeAnalysis;
 using Jint.Native;
+using Jint.Native.ShadowRealm;
 using Jint.Runtime;
 using Jint.Runtime.Interop;
 
@@ -203,5 +204,45 @@ public class ConfigureCallbackOrderingTests
         engine.Execute("var i = 0; i++;");
 
         engine.Diagnostics.GetCoverage().Should().NotBeNull();
+    }
+
+    [Test]
+    public void AConfigureCallbackCanEnterAndLeaveAnotherRealm()
+    {
+        ShadowRealm realm = null!;
+
+        var engine = new Engine(options => options.Configure(e =>
+        {
+            realm = e.Intrinsics.ShadowRealm.Construct();
+            realm.SetValue("a", 1);
+        }));
+
+        realm.Evaluate("a").AsNumber().Should().Be(1);
+        engine.Evaluate("typeof a").AsString().Should().Be("undefined");
+    }
+
+    [Test]
+    public void AHostCanEnterAndLeaveAnotherRealmWhileItIsInitialized()
+    {
+        var host = new RealmEnteringHost();
+
+        var engine = new Engine(options => options.UseHostFactory(_ => host));
+
+        host.EnteredRealm.Should().BeTrue();
+        engine.Evaluate("1 + 1").AsNumber().Should().Be(2);
+    }
+
+    private sealed class RealmEnteringHost : Host
+    {
+        internal bool EnteredRealm { get; private set; }
+
+        protected override void PostInitialize()
+        {
+            var realm = CreateRealm();
+            using (new RealmScope(Engine, realm))
+            {
+                EnteredRealm = ReferenceEquals(Engine.Realm, realm);
+            }
+        }
     }
 }

@@ -43,11 +43,11 @@ public class ConstructorEnvironmentReuseTests
     private static FunctionEnvironment ShouldBeParkedEmpty(ScriptFunction function)
     {
         var environment = function._envReuse.Should().BeOfType<FunctionEnvironment>().Which;
-        environment._slots.Should().BeNull("the array is parked in one place only");
+        environment._slots.Should().OnlyContain(slot => !slot.IsInitialized());
         environment.NewTarget.Should().BeNull();
         Invoking(() => environment.GetThisBinding()).Should().Throw<JavaScriptException>("a parked environment keeps no instance");
 
-        var slots = function._functionDefinition!._parkedSlots;
+        var slots = function._functionDefinition!.ParkedSlots;
         slots.Should().NotBeNull();
         slots!.Should().OnlyContain(slot => !slot.IsInitialized());
         return environment;
@@ -62,14 +62,14 @@ public class ConstructorEnvironmentReuseTests
         engine.Execute($"new {name}(1)");
         var function = FunctionOf(engine, name);
         var environment = ShouldBeParkedEmpty(function);
-        var slots = function._functionDefinition!._parkedSlots;
+        var slots = function._functionDefinition!.ParkedSlots;
 
         for (var i = 0; i < 4; i++)
         {
             engine.Evaluate($"new {name}().found").Should().Be(Fresh);
             engine.Evaluate($"new {name}().own ?? '{Fresh}'").Should().Be(Fresh);
             ShouldBeParkedEmpty(function).Should().BeSameAs(environment);
-            function._functionDefinition!._parkedSlots.Should().BeSameAs(slots);
+            function._functionDefinition!.ParkedSlots.Should().BeSameAs(slots);
         }
     }
 

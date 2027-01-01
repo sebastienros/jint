@@ -108,11 +108,11 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
                           || SuspensionPoints.MaySuspend(_leftNode)
                           || SuspensionPoints.MaySuspend(_forBody);
 
-        // Only a using or await using head registers resources, and only a body that is not a block can leave as an
-        // exception: see DisposingIterationBody. Every other loop runs its body as it always has.
+        // Only a using or await using head registers resources, which are disposed with the completion of the body. A block
+        // makes one of every throw when it is told to; for any other body see DisposingIterationBody.
         _body = _disposeHint != DisposeHint.Normal && _forBody is not NestedBlockStatement
             ? new ProbablyBlockStatement(new DisposingIterationBody(JintStatement.Build(_forBody)))
-            : new ProbablyBlockStatement(_forBody);
+            : new ProbablyBlockStatement(_forBody, takesThrows: _disposeHint != DisposeHint.Normal);
         _right = JintExpression.Build(_rightExpression);
 
         _canReuseIterationEnv = CanReuseIterationEnv();

@@ -260,6 +260,49 @@ public class InterpreterCacheDiscardTests
         return new WeakReference(services);
     }
 
+    /// <summary>
+    /// Not a handler tree either: the stacks of the engine keep the content of a frame that was left, until the run has
+    /// ended. A request that failed deep inside its functions leaves nothing for a pooled engine, or one that is
+    /// disposed while the host still refers to it.
+    /// </summary>
+    [Test]
+    public void TheFramesOfAFailedRequestReleaseItsServices([Values] bool dispose)
+    {
+        var engine = new Engine();
+        var snapshot = engine.Advanced.CaptureGlobalSnapshot();
+
+        var services = RunRequestThatFails(engine, snapshot, dispose);
+
+        CollectEverything();
+        services.IsAlive.Should().BeFalse("the entry that failed has ended");
+        GC.KeepAlive(engine);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference RunRequestThatFails(Engine engine, GlobalSnapshot snapshot, bool dispose)
+    {
+        var services = new RequestServices();
+        engine.SetValue("ctx", services);
+        Invoking(() => engine.Execute("""
+            (function outer(services) {
+                const captured = () => services;
+                (function inner() { throw new Error('failed'); })();
+            })(ctx);
+            """)).Should().Throw<JavaScriptException>();
+
+        if (dispose)
+        {
+            engine.SetValue("ctx", JsValue.Undefined);
+            engine.Dispose();
+        }
+        else
+        {
+            engine.Advanced.RestoreGlobalSnapshot(snapshot);
+        }
+
+        return new WeakReference(services);
+    }
+
     private static void AssertReleasedOnlyWhenDiscarded(Engine engine, WeakReference services, bool discard)
     {
         if (discard)
