@@ -14,7 +14,6 @@ namespace Jint.Native.Intl;
 internal sealed partial class DisplayNamesConstructor : Constructor
 {
     private static readonly JsString _functionName = new("DisplayNames");
-    private static readonly StringSearchValues LocaleMatcherValues = new(["lookup", "best fit"], StringComparison.Ordinal);
     private static readonly StringSearchValues TypeValues = new(["language", "region", "script", "currency", "calendar", "dateTimeField"], StringComparison.Ordinal);
     private static readonly StringSearchValues StyleValues = new(["long", "short", "narrow"], StringComparison.Ordinal);
     private static readonly StringSearchValues FallbackValues = new(["code", "none"], StringComparison.Ordinal);
@@ -72,10 +71,10 @@ internal sealed partial class DisplayNamesConstructor : Constructor
 
         // Per spec: Get options in the correct order
         // Step 8: localeMatcher
-        var localeMatcher = GetStringOption(optionsObj, "localeMatcher", in LocaleMatcherValues, "best fit");
+        var localeMatcher = IntlUtilities.GetLocaleMatcherOption(_realm, optionsObj);
 
         // Step 11: style (comes before type per spec)
-        var style = GetStringOption(optionsObj, "style", in StyleValues, "long");
+        var style = IntlUtilities.GetStringOption(_realm, optionsObj, "style", in StyleValues, "long");
 
         // Step 13: type (required)
         // GetStringOption reads the property once: reading it for the undefined check and again to validate it ran a
@@ -85,13 +84,13 @@ internal sealed partial class DisplayNamesConstructor : Constructor
         {
             Throw.TypeError(_realm, "Required option 'type' is undefined");
         }
-        var type = ValidateOption(typeValue, "type", in TypeValues);
+        var type = IntlUtilities.ToAllowedString(_realm, typeValue, "type", in TypeValues);
 
         // Step 15: fallback
-        var fallback = GetStringOption(optionsObj, "fallback", in FallbackValues, "code");
+        var fallback = IntlUtilities.GetStringOption(_realm, optionsObj, "fallback", in FallbackValues, "code");
 
         // Step 17: languageDisplay is always read and validated, and kept only for type "language"
-        var languageDisplayOption = GetStringOption(optionsObj, "languageDisplay", in LanguageDisplayValues, "dialect");
+        var languageDisplayOption = IntlUtilities.GetStringOption(_realm, optionsObj, "languageDisplay", in LanguageDisplayValues, "dialect");
         var languageDisplay = string.Equals(type, "language", StringComparison.Ordinal) ? languageDisplayOption : null;
 
         // Resolve locale
@@ -108,29 +107,6 @@ internal sealed partial class DisplayNamesConstructor : Constructor
             languageDisplay);
     }
 
-    private string GetStringOption(ObjectInstance options, string property, in StringSearchValues values, string fallback)
-    {
-        var value = options.Get(property);
-        if (value.IsUndefined())
-        {
-            return fallback;
-        }
-
-        return ValidateOption(value, property, in values);
-    }
-
-    private string ValidateOption(JsValue value, string property, in StringSearchValues values)
-    {
-        var stringValue = TypeConverter.ToString(value);
-
-        if (!values.Contains(stringValue))
-        {
-            Throw.RangeError(_realm, $"Invalid value '{stringValue}' for option '{property}'");
-        }
-
-        return stringValue;
-    }
-
     private static string ResolveDisplayNamesLocale(Engine engine, HashSet<string> availableLocales, List<string> requestedLocales, string localeMatcher)
     {
         var resolved = IntlUtilities.ResolveLocale(engine, availableLocales, requestedLocales, localeMatcher, []);
@@ -143,24 +119,7 @@ internal sealed partial class DisplayNamesConstructor : Constructor
     [JsFunction(Length = 1)]
     private JsArray SupportedLocalesOf(JsValue thisObject, JsValue locales, JsValue options)
     {
-
         var requestedLocales = IntlUtilities.CanonicalizeLocaleList(_engine, locales);
-        var availableLocales = IntlUtilities.GetAvailableLocales(_engine);
-
-        // Validate localeMatcher option
-        var optionsObj = IntlUtilities.CoerceOptionsToObject(_engine, options);
-        GetStringOption(optionsObj, "localeMatcher", in LocaleMatcherValues, "best fit");
-
-        List<JsValue> supported = [];
-        foreach (var locale in requestedLocales)
-        {
-            var bestAvailable = IntlUtilities.BestAvailableLocale(availableLocales, locale);
-            if (bestAvailable != null)
-            {
-                supported.Add(locale);
-            }
-        }
-
-        return new JsArray(_realm.Intrinsics.Array, supported.ToArray());
+        return IntlUtilities.FilterLocales(_engine, _realm, IntlUtilities.GetAvailableLocales(_engine), requestedLocales, options);
     }
 }

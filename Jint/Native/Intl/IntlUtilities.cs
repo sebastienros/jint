@@ -1,4 +1,6 @@
-﻿using System.Collections.Concurrent;
+﻿using System.Buffers;
+using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Threading;
 using System.Text.RegularExpressions;
@@ -1751,6 +1753,82 @@ internal static class IntlUtilities
         }
 
         return value;
+    }
+
+    /// <summary>
+    /// GetOption for a string option with a list of allowed values: the fallback when the option is undefined, and a
+    /// RangeError for a value the list does not have. https://tc39.es/proposal-temporal/#sec-getoption
+    /// </summary>
+    [return: NotNullIfNotNull(nameof(fallback))]
+    internal static string? GetStringOption(Realm realm, ObjectInstance options, string property, in StringSearchValues values, string? fallback)
+    {
+        var value = options.Get(property);
+        return value.IsUndefined() ? fallback : ToAllowedString(realm, value, property, in values);
+    }
+
+    /// <inheritdoc cref="GetStringOption(Realm, ObjectInstance, string, in StringSearchValues, string?)"/>
+    [return: NotNullIfNotNull(nameof(fallback))]
+    internal static string? GetStringOption(Realm realm, ObjectInstance options, string property, string[] values, string? fallback)
+    {
+        var value = options.Get(property);
+        if (value.IsUndefined())
+        {
+            return fallback;
+        }
+
+        var stringValue = TypeConverter.ToString(value);
+        if (System.Array.IndexOf(values, stringValue) < 0)
+        {
+            ThrowInvalidOption(realm, stringValue, property);
+        }
+
+        return stringValue;
+    }
+
+    /// <summary>
+    /// What GetOption does with a string option that is not undefined.
+    /// </summary>
+    internal static string ToAllowedString(Realm realm, JsValue value, string property, in StringSearchValues values)
+    {
+        var stringValue = TypeConverter.ToString(value);
+        if (!values.Contains(stringValue))
+        {
+            ThrowInvalidOption(realm, stringValue, property);
+        }
+
+        return stringValue;
+    }
+
+    private static void ThrowInvalidOption(Realm realm, string value, string property)
+        => Throw.RangeError(realm, $"Invalid value '{value}' for option '{property}'");
+
+    private static readonly StringSearchValues LocaleMatcherValues = new(["lookup", "best fit"], StringComparison.Ordinal);
+
+    /// <summary>
+    /// The <c>localeMatcher</c> option, which every service constructor and <c>supportedLocalesOf</c> reads.
+    /// </summary>
+    internal static string GetLocaleMatcherOption(Realm realm, ObjectInstance options)
+        => GetStringOption(realm, options, "localeMatcher", in LocaleMatcherValues, "best fit");
+
+    /// <summary>
+    /// What <c>supportedLocalesOf</c> answers: the requested locales that <paramref name="availableLocales"/> can serve.
+    /// https://tc39.es/ecma402/#sec-filterlocales
+    /// </summary>
+    internal static JsArray FilterLocales(Engine engine, Realm realm, HashSet<string> availableLocales, List<string> requestedLocales, JsValue options)
+    {
+        // Read for its check only: both matchers find the same locales.
+        GetLocaleMatcherOption(realm, CoerceOptionsToObject(engine, options));
+
+        List<JsValue> supported = [];
+        foreach (var locale in requestedLocales)
+        {
+            if (BestAvailableLocale(availableLocales, locale) is not null)
+            {
+                supported.Add(locale);
+            }
+        }
+
+        return new JsArray(realm.Intrinsics.Array, supported.ToArray());
     }
 
     /// <summary>

@@ -182,15 +182,18 @@ internal sealed class FetchOperation
         // like a blob URL, it is no request for a FetchObserver to be told about, not even as a refusal.
         var isDataUrl = DataUrl.Is(request.Url);
 
-        // Created before the first thing that can refuse the request, so that every refusal is reported — a
-        // request the transport never sees still reaches OnFailed, with no OnRequest before it.
+        // Created before the first thing that can end the request, so that every end is reported. The transport
+        // never sees a refused one, so OnRefused is the whole of what the observer hears of it.
         var observation = isDataUrl ? null : FetchObservation.Create(network.Observer, FetchInitiator.Script);
+
+        void Refused(string reason, Exception? exception)
+            => observation?.Refused(request.Url, request.Method, request.Headers.List.Entries, request.Source, request.HasBody, reason, exception);
 
         // Step 6: an already-aborted signal ends the fetch before anything is sent, with the signal's own
         // reason — https://fetch.spec.whatwg.org/#abort-fetch.
         if (request.Signal.Aborted)
         {
-            observation?.Failed("The request was aborted before it was sent.", null);
+            observation?.Cancelled("The request was aborted before it was sent.");
             capability.Reject(request.Signal.Reason);
             return capability.PromiseInstance;
         }
@@ -231,14 +234,14 @@ internal sealed class FetchOperation
         if (!policy.Allows(request.Url, out _))
         {
             var denial = policy.Refusal(request.Url);
-            observation?.Failed(denial.Message, denial);
+            Refused(denial.Message, denial);
             capability.Reject(NetworkError(realm, denial));
             return capability.PromiseInstance;
         }
 
         if (state.ActiveFetchCount >= options.MaxConcurrentRequests)
         {
-            observation?.Failed($"The engine already has {options.MaxConcurrentRequests} requests in flight.", null);
+            Refused($"The engine already has {options.MaxConcurrentRequests} requests in flight.", null);
             // Not a specified failure mode — the standard assumes a browser's connection manager — but an
             // engine embedded in a server cannot let a script hold sockets without bound. Rejecting rather
             // than queueing is the honest answer: a queue would turn a burst into an unbounded backlog.
@@ -254,6 +257,7 @@ internal sealed class FetchOperation
         }
         catch (JavaScriptException ex)
         {
+            Refused(ex.Message, ex);
             capability.Reject(ex.Error);
             return capability.PromiseInstance;
         }
@@ -261,7 +265,7 @@ internal sealed class FetchOperation
         {
             // A host HttpClientFactory that threw. Its failure belongs to the fetch, not to the statement
             // that happened to call it.
-            observation?.Failed("The HttpClient factory failed: " + ex.Message, ex);
+            Refused("The HttpClient factory failed: " + ex.Message, ex);
             capability.Reject(NetworkError(realm, ex));
             return capability.PromiseInstance;
         }
@@ -532,14 +536,14 @@ internal sealed class FetchOperation
             // bounded by the constraint, and the constraint is what must not become a rejection.
             if (_engineCancellation.IsCancellationRequested)
             {
-                _observation?.Failed(EngineCancelledReason, null);
+                _observation?.Cancelled(EngineCancelledReason);
                 Enqueue(null);
                 return;
             }
 
             if (_signalToken.IsCancellationRequested)
             {
-                _observation?.Failed(AbortedReason, null);
+                _observation?.Cancelled(AbortedReason);
                 Enqueue(RejectWithAbortReason);
                 return;
             }
@@ -626,7 +630,7 @@ internal sealed class FetchOperation
         {
             if (Interlocked.Exchange(ref _pendingBody, null) is { } unread)
             {
-                unread.ReportFailure(AbortedReason);
+                unread.ReportFailure(AbortedReason, new OperationCanceledException(AbortedReason));
                 unread.Dispose();
             }
 
@@ -803,7 +807,7 @@ internal sealed class FetchOperation
     {
         Interlocked.Exchange(ref _settled, 1);
 
-        _observation?.Failed(reason, null);
+        _observation?.Cancelled(reason);
 
         try
         {

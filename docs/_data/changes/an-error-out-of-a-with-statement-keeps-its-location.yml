@@ -1,0 +1,4 @@
+page: errors
+kind: fix
+title: "An error out of a `with` statement keeps its location"
+refs: [5336]

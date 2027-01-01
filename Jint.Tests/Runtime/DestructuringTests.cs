@@ -219,8 +219,7 @@ public class DestructuringTests
     ];
 
     /// <summary>
-    /// The five destructuring shapes that share
-    /// <c>DestructuringPatternAssignmentExpression.ProcessPatterns</c>. <c>#DEFAULT#</c> is the
+    /// Five places of a destructuring pattern, which share one handler. <c>#DEFAULT#</c> is the
     /// element carrying the initializer, <c>#VALUE#</c> the value the pattern is fed.
     /// </summary>
     public static TestCases<string> PatternShapes() =>

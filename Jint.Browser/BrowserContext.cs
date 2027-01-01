@@ -364,6 +364,12 @@ public sealed class BrowserContext : IAsyncDisposable
     /// <returns>A task that completes when every page's thread has ended.</returns>
     public async Task CloseAsync()
     {
+        // Before the pages are forgotten, so that they can still be closed after the refusal.
+        if (Layout.PageText.Measuring?.Context == this)
+        {
+            throw Layout.PageText.CalledBack();
+        }
+
         Page[] pages;
         Task[] opening;
 

@@ -1175,6 +1175,28 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
     }
 
     /// <summary>
+    /// The elements from index 0 up to the first one that is not a plain value in the dense store: a hole, the end of the
+    /// store or the length. Each read of one of them is the value and runs no script, whatever the prototypes hold, so a
+    /// reader by index may copy them in one pass. It reads the rest one by one.
+    /// </summary>
+    internal ReadOnlySpan<JsValue> GetPresentElements()
+    {
+        if (_dense is not { } dense)
+        {
+            return default;
+        }
+
+        var elements = dense.AsSpan(0, (int) System.Math.Min((uint) dense.Length, GetLength()));
+        var count = 0;
+        while (count < elements.Length && elements[count] is not null)
+        {
+            count++;
+        }
+
+        return elements.Slice(0, count)!;
+    }
+
+    /// <summary>
     /// Stores <paramref name="value"/> into <paramref name="dense"/> without the CLR array-covariance
     /// check that a plain <c>dense[index] = value</c> pays on every write (<c>stelem.ref</c> →
     /// <c>CastHelpers.StelemRef_Helper</c>) because <see cref="JsValue"/> is not sealed. Sound only because

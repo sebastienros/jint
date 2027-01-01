@@ -1,4 +1,5 @@
 #if NET8_0_OR_GREATER
+using Jint.Constraints;
 using Jint.Native;
 using Jint.Native.Promise;
 using Jint.Runtime;
@@ -44,7 +45,14 @@ internal sealed class JsReadableStream : JsStream
     /// </summary>
     internal JsReadableStream(Engine engine, Realm realm) : base(engine, realm)
     {
+        Maker = engine._memoryLimitConstraint?.CaptureProducer();
     }
+
+    /// <summary>
+    /// The operation that made the stream, which what feeds it goes on under as a rule. See
+    /// <see cref="MemoryLimitConstraint.JoinForRead"/>.
+    /// </summary>
+    internal MemoryLimitConstraint.OperationState? Maker { get; }
 
     /// <summary>https://streams.spec.whatwg.org/#readablestream-state</summary>
     internal ReadableStreamState State

@@ -59,7 +59,7 @@ internal sealed class JintArrayExpression : JintExpression
             return new JsArray(engine, values);
         }
 
-        var array = _arguments.ArgumentListEvaluationWithSpreadsResumable(context, this);
+        var array = _arguments.ArgumentListEvaluationWithSpreads(context, this);
 
         // If generator suspended during argument evaluation, the partial target
         // is preserved in suspend data; on resume we continue from there.
@@ -68,7 +68,7 @@ internal sealed class JintArrayExpression : JintExpression
             return JsValue.Undefined;
         }
 
-        return new JsArray(engine, array.ToArray());
+        return new JsArray(engine, array);
     }
 
     internal sealed class JintEmptyArrayExpression : JintExpression

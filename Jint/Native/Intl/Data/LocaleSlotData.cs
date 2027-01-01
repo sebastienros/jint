@@ -1,6 +1,4 @@
-using System.IO.Compression;
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Threading;
 using Jint.Runtime;
 
@@ -135,7 +133,7 @@ internal sealed class LocaleSlotData<TView> where TView : class
 
     private Record[] ReadRecords(byte[] bytes, int localeCount)
     {
-        var reader = new ByteReader(bytes, this);
+        var reader = new CldrDataReader(bytes, _description);
         var records = new Record[localeCount];
         for (var locale = 0; locale < records.Length; locale++)
         {
@@ -148,7 +146,7 @@ internal sealed class LocaleSlotData<TView> where TView : class
                 slot += reader.ReadVarint() + 1;
                 if (slot >= _slotCount)
                 {
-                    ThrowCorrupt();
+                    reader.ThrowCorrupt();
                 }
 
                 slots[j] = slot;
@@ -160,7 +158,7 @@ internal sealed class LocaleSlotData<TView> where TView : class
 
         if (!reader.AtEnd)
         {
-            ThrowCorrupt();
+            reader.ThrowCorrupt();
         }
 
         return records;
@@ -198,12 +196,12 @@ internal sealed class LocaleSlotData<TView> where TView : class
                 ThrowMismatch();
             }
 
-            rawLength = ReadVarint(stream);
-            compressedLength = ReadVarint(stream);
+            rawLength = CldrDataReader.ReadVarint(stream, _description);
+            compressedLength = CldrDataReader.ReadVarint(stream, _description);
             indexStart = stream.Position;
         }
 
-        var reader = new ByteReader(Inflate(indexStart, compressedLength, rawLength), this);
+        var reader = new CldrDataReader(Inflate(indexStart, compressedLength, rawLength), _description);
         if (!string.Equals(reader.ReadString(), _cldrVersion, StringComparison.Ordinal)
             || !string.Equals(_cldrVersion, DateTimePatternData.CldrVersion, StringComparison.Ordinal))
         {
@@ -259,54 +257,8 @@ internal sealed class LocaleSlotData<TView> where TView : class
     private byte[] Inflate(long offset, int compressedLength, int rawLength)
     {
         using var stream = _openResource();
-        if (offset + compressedLength > stream.Length)
-        {
-            ThrowTruncated();
-        }
-
-        stream.Position = offset;
-        using var inflate = new DeflateStream(stream, CompressionMode.Decompress);
-        var raw = new byte[rawLength];
-        var read = 0;
-        while (read < raw.Length)
-        {
-            var count = inflate.Read(raw, read, raw.Length - read);
-            if (count == 0)
-            {
-                ThrowTruncated();
-            }
-
-            read += count;
-        }
-
-        return raw;
+        return CldrDataReader.Inflate(stream, offset, compressedLength, rawLength, _description);
     }
-
-    private int ReadVarint(Stream stream)
-    {
-        var result = 0;
-        for (var shift = 0; shift < 32; shift += 7)
-        {
-            var b = stream.ReadByte();
-            if (b < 0)
-            {
-                break;
-            }
-
-            result |= (b & 0x7F) << shift;
-            if (b < 0x80)
-            {
-                return result;
-            }
-        }
-
-        ThrowCorrupt();
-        return 0;
-    }
-
-    private void ThrowCorrupt() => Throw.InvalidOperationException($"The embedded {_description} data is corrupt.");
-
-    private void ThrowTruncated() => Throw.InvalidOperationException($"The embedded {_description} data is truncated.");
 
     private void ThrowMismatch()
         => CldrDataSet.ThrowMismatch(_description, _owner);
@@ -397,56 +349,5 @@ internal sealed class LocaleSlotData<TView> where TView : class
 
         /// <summary>Each locale's slots and view, once built.</summary>
         internal readonly Level?[] Levels;
-    }
-
-    private struct ByteReader
-    {
-        private readonly byte[] _bytes;
-        private readonly LocaleSlotData<TView> _owner;
-        private int _position;
-
-        internal ByteReader(byte[] bytes, LocaleSlotData<TView> owner)
-        {
-            _bytes = bytes;
-            _owner = owner;
-            _position = 0;
-        }
-
-        internal readonly bool AtEnd => _position == _bytes.Length;
-
-        internal int ReadVarint()
-        {
-            var result = 0;
-            for (var shift = 0; shift < 32; shift += 7)
-            {
-                if ((uint) _position >= (uint) _bytes.Length)
-                {
-                    break;
-                }
-
-                var b = _bytes[_position++];
-                result |= (b & 0x7F) << shift;
-                if (b < 0x80)
-                {
-                    return result;
-                }
-            }
-
-            _owner.ThrowCorrupt();
-            return 0;
-        }
-
-        internal string ReadString()
-        {
-            var length = ReadVarint();
-            if (length > _bytes.Length - _position)
-            {
-                _owner.ThrowCorrupt();
-            }
-
-            var value = Encoding.UTF8.GetString(_bytes, _position, length);
-            _position += length;
-            return value;
-        }
     }
 }

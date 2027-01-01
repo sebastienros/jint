@@ -266,8 +266,7 @@ internal sealed partial class PerformanceObserverPrototype : Prototype
     private void ThrowInvalidModification(string message)
     {
         var exception = _realm.Intrinsics.DomException.CreateException(DomExceptionNames.InvalidModification, message);
-        var location = _engine._lastSyntaxElement?.Location ?? default;
-        Throw.JavaScriptException(_engine, exception, in location);
+        Throw.JavaScriptException(_engine, exception);
     }
 
     /// <summary>

@@ -1,6 +1,9 @@
 #if NET8_0_OR_GREATER
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Jint.Runtime;
+using Jint.WebApi.Url.Parsing;
 
 namespace Jint.WebApi.Fetch;
 
@@ -16,8 +19,8 @@ namespace Jint.WebApi.Fetch;
 /// <para>
 /// <b>Terminality is enforced here rather than trusted to the call sites.</b> A request can fail in the
 /// redirect loop, in the body stream and in the operation's own classification, and more than one of those
-/// can happen for one request; the compare-and-swap is what makes <c>OnCompleted</c>/<c>OnFailed</c> fire
-/// exactly once between them.
+/// can happen for one request; the compare-and-swap is what makes <c>OnCompleted</c>, <c>OnFailed</c> and
+/// <c>OnRefused</c> fire exactly once between them.
 /// </para>
 /// </remarks>
 internal sealed class FetchObservation
@@ -31,7 +34,7 @@ internal sealed class FetchObservation
     {
         _observer = observer;
         Initiator = initiator;
-        Id = new FetchRequestId(Interlocked.Increment(ref _lastId));
+        Id = NextId();
 
         var preview = 0;
         try
@@ -54,11 +57,47 @@ internal sealed class FetchObservation
     internal static FetchObservation? Create(FetchObserver? observer, FetchInitiator initiator)
         => observer is null ? null : new FetchObservation(observer, initiator);
 
+    /// <summary>
+    /// The identifier of the next request. A log that also lists what was never requested numbers it from here, so that
+    /// the numbers follow the order of arrival.
+    /// </summary>
+    internal static FetchRequestId NextId() => new(Interlocked.Increment(ref _lastId));
+
     internal FetchRequestId Id { get; }
 
     internal FetchInitiator Initiator { get; }
 
     internal int RequestBodyPreviewBytes { get; }
+
+    /// <summary>One request as plain CLR data, for a hop that goes out and for a request that never does.</summary>
+    internal ObservedFetchRequest Describe(
+        Uri url,
+        string method,
+        List<HeaderEntry> headers,
+        ReadOnlyMemory<byte>? body,
+        bool hasBody,
+        int redirectCount = 0,
+        ObservedFetchResponse? redirectResponse = null)
+    {
+        var preview = ReadOnlyMemory<byte>.Empty;
+        if (body is { } bytes && RequestBodyPreviewBytes > 0)
+        {
+            preview = bytes.Slice(0, Math.Min(bytes.Length, RequestBodyPreviewBytes)).ToArray();
+        }
+
+        return new ObservedFetchRequest
+        {
+            Id = Id,
+            Initiator = Initiator,
+            Url = url,
+            Method = method,
+            Headers = FetchTransport.ToFetchHeaders(headers),
+            HasBody = hasBody,
+            BodyPreview = preview,
+            RedirectCount = redirectCount,
+            RedirectResponse = redirectResponse,
+        };
+    }
 
     /// <summary>
     /// Asks the observer what to do with one hop. Unlike every other callback here, a throw is <b>not</b>
@@ -200,11 +239,66 @@ internal sealed class FetchObservation
 
         try
         {
-            _observer.OnFailed(Id, reason, exception);
+            _observer.OnFailed(Id, reason, WithoutEngineValue(exception));
         }
         catch (Exception)
         {
         }
+    }
+
+    /// <summary>
+    /// The end of a request that somebody gave up. The exception says so, because a reason is a sentence for people.
+    /// </summary>
+    internal void Cancelled(string reason) => Failed(reason, new OperationCanceledException(reason));
+
+    /// <summary>
+    /// The end of a request that was refused before its first hop. The observer was never asked about it, so this
+    /// is where it learns which request it was.
+    /// </summary>
+    internal void Refused(
+        UrlRecord url,
+        string method,
+        List<HeaderEntry> headers,
+        ReadOnlyMemory<byte>? body,
+        bool hasBody,
+        string reason,
+        Exception? exception)
+    {
+        if (!Uri.TryCreate(url.Serialize(), UriKind.Absolute, out var uri))
+        {
+            Failed(reason, exception);
+            return;
+        }
+
+        if (Interlocked.Exchange(ref _terminated, 1) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            _observer.OnRefused(Describe(uri, method, headers, body, hasBody), reason, WithoutEngineValue(exception));
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    /// <summary>
+    /// The exception, or <see langword="null"/> when it or a cause of it carries a value of the engine, which an
+    /// observer must not get. A host's <c>HttpClientFactory</c> that runs script can end in one.
+    /// </summary>
+    private static Exception? WithoutEngineValue(Exception? exception)
+    {
+        return CarriesOne(exception) ? null : exception;
+
+        static bool CarriesOne(Exception? failure) => failure switch
+        {
+            null => false,
+            JavaScriptException or PromiseRejectedException => true,
+            AggregateException several => several.InnerExceptions.Any(CarriesOne),
+            _ => CarriesOne(failure.InnerException),
+        };
     }
 }
 #endif

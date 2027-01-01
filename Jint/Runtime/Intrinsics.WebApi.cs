@@ -39,43 +39,123 @@ namespace Jint.Runtime;
 // the netstandard and net472 assemblies, which is what PublicApiDocumentationTest's cross-target-framework
 // check exists to notice. The type's summary is on the ungated part in Intrinsics.cs.
 //
-// Reaching one of these fields is what creates it, and nothing but the global installed by
+// Reaching one of these accessors is what creates it, and nothing but the global installed by
 // Jint.WebApi.WebApiRegistration reaches them - which is itself a lazy property descriptor. So an engine that
 // enabled a feature whose global the script never mentions has still built nothing, and a ShadowRealm's
 // intrinsics are simply never asked.
 public sealed partial class Intrinsics
 {
-    private DomExceptionConstructor? _domException;
-    private QuotaExceededErrorConstructor? _quotaExceededError;
-    private ConsoleInstance? _console;
-    private TimerFunctions? _timers;
-    private TextEncoderConstructor? _textEncoder;
-    private TextDecoderConstructor? _textDecoder;
-    private Base64Function? _atob;
-    private Base64Function? _btoa;
-    private StructuredCloneFunction? _structuredClone;
-    private UrlConstructor? _webApiUrl;
-    private UrlSearchParamsConstructor? _webApiUrlSearchParams;
-    private UrlPatternConstructor? _webApiUrlPattern;
-    private CryptoConstructor? _crypto;
-    private JsCrypto? _cryptoObject;
-    private SubtleCryptoConstructor? _subtleCrypto;
-    private JsSubtleCrypto? _subtleCryptoObject;
-    private CryptoKeyConstructor? _cryptoKey;
-    private PerformanceConstructor? _performance;
-    private JsPerformance? _performanceObject;
-    private PerformanceEntryConstructor? _performanceEntry;
-    private PerformanceResourceTimingConstructor? _performanceResourceTiming;
-    private PerformanceNavigationTimingConstructor? _performanceNavigationTiming;
-    private PerformanceMarkConstructor? _performanceMark;
-    private PerformanceMeasureConstructor? _performanceMeasure;
-    private PerformanceObserverConstructor? _performanceObserver;
-    private PerformanceObserverEntryListConstructor? _performanceObserverEntryList;
-    private NavigatorConstructor? _navigator;
-    private JsNavigator? _navigatorObject;
+    private WebIntrinsics? _web;
+
+    /// <summary>
+    /// What the accessors below have created, in an object of its own: most engines enable no web API, and about a hundred
+    /// empty fields would double the size of the intrinsics of each of them.
+    /// </summary>
+    private WebIntrinsics Web => _web ??= new WebIntrinsics();
+
+    private sealed class WebIntrinsics
+    {
+        internal DomExceptionConstructor? DomException;
+        internal QuotaExceededErrorConstructor? QuotaExceededError;
+        internal ConsoleInstance? Console;
+        internal TimerFunctions? Timers;
+        internal TextEncoderConstructor? TextEncoder;
+        internal TextDecoderConstructor? TextDecoder;
+        internal Base64Function? Atob;
+        internal Base64Function? Btoa;
+        internal StructuredCloneFunction? StructuredClone;
+        internal UrlConstructor? WebApiUrl;
+        internal UrlSearchParamsConstructor? WebApiUrlSearchParams;
+        internal UrlPatternConstructor? WebApiUrlPattern;
+        internal CryptoConstructor? Crypto;
+        internal JsCrypto? CryptoObject;
+        internal SubtleCryptoConstructor? SubtleCrypto;
+        internal JsSubtleCrypto? SubtleCryptoObject;
+        internal CryptoKeyConstructor? CryptoKey;
+        internal PerformanceConstructor? Performance;
+        internal JsPerformance? PerformanceObject;
+        internal PerformanceEntryConstructor? PerformanceEntry;
+        internal PerformanceResourceTimingConstructor? PerformanceResourceTiming;
+        internal PerformanceNavigationTimingConstructor? PerformanceNavigationTiming;
+        internal PerformanceMarkConstructor? PerformanceMark;
+        internal PerformanceMeasureConstructor? PerformanceMeasure;
+        internal PerformanceObserverConstructor? PerformanceObserver;
+        internal PerformanceObserverEntryListConstructor? PerformanceObserverEntryList;
+        internal NavigatorConstructor? Navigator;
+        internal JsNavigator? NavigatorObject;
+        internal BlobConstructor? Blob;
+        internal FileConstructor? File;
+        internal FormDataConstructor? FormData;
+        internal FormDataIteratorPrototype? FormDataIteratorPrototype;
+        internal FileReaderConstructor? FileReader;
+        internal EventConstructor? Event;
+        internal CustomEventConstructor? CustomEvent;
+        internal EventTargetConstructor? EventTarget;
+        internal AbortSignalConstructor? AbortSignal;
+        internal AbortControllerConstructor? AbortController;
+        internal ProgressEventConstructor? ProgressEvent;
+        internal XmlHttpRequestEventTargetConstructor? XmlHttpRequestEventTarget;
+        internal XmlHttpRequestUploadConstructor? XmlHttpRequestUpload;
+        internal XmlHttpRequestConstructor? XmlHttpRequest;
+        internal EventSourceConstructor? EventSource;
+        internal WebSocketConstructor? WebSocket;
+        internal CloseEventConstructor? CloseEvent;
+        internal HeadersConstructor? Headers;
+        internal RequestConstructor? Request;
+        internal ResponseConstructor? Response;
+        internal FetchFunction? Fetch;
+        internal MessagePortConstructor? MessagePort;
+        internal MessageChannelConstructor? MessageChannel;
+        internal MessageEventConstructor? MessageEvent;
+        internal BroadcastChannelConstructor? BroadcastChannel;
+        internal CacheConstructor? Cache;
+        internal CacheStorageConstructor? CacheStorage;
+        internal JsCacheStorage? Caches;
+        internal IndexedDbInterfaces? IndexedDb;
+        internal DomStringListConstructor? DomStringList;
+        internal LockManagerConstructor? LockManager;
+        internal JsLockManager? LockManagerObject;
+        internal LockConstructor? Lock;
+        internal ReadableStreamConstructor? ReadableStream;
+        internal ReadableStreamDefaultReaderConstructor? ReadableStreamDefaultReader;
+        internal ReadableStreamDefaultControllerConstructor? ReadableStreamDefaultController;
+        internal ReadableStreamBYOBReaderConstructor? ReadableStreamBYOBReader;
+        internal ReadableByteStreamControllerConstructor? ReadableByteStreamController;
+        internal ReadableStreamBYOBRequestConstructor? ReadableStreamBYOBRequest;
+        internal ReadableStreamAsyncIteratorPrototype? ReadableStreamAsyncIteratorPrototype;
+        internal WritableStreamConstructor? WritableStream;
+        internal WritableStreamDefaultWriterConstructor? WritableStreamDefaultWriter;
+        internal WritableStreamDefaultControllerConstructor? WritableStreamDefaultController;
+        internal TransformStreamConstructor? TransformStream;
+        internal TransformStreamDefaultControllerConstructor? TransformStreamDefaultController;
+        internal CountQueuingStrategyConstructor? CountQueuingStrategy;
+        internal ByteLengthQueuingStrategyConstructor? ByteLengthQueuingStrategy;
+        internal SchedulerConstructor? Scheduler;
+        internal JsScheduler? SchedulerObject;
+        internal TaskSignalConstructor? TaskSignal;
+        internal TaskControllerConstructor? TaskController;
+        internal TaskPriorityChangeEventConstructor? TaskPriorityChangeEvent;
+        internal ReportErrorFunction? ReportError;
+        internal ErrorEventConstructor? ErrorEvent;
+        internal PromiseRejectionEventConstructor? PromiseRejectionEvent;
+        internal GlobalEventFunctions? GlobalEventFunctions;
+        internal WorkerConstructor? Worker;
+        internal WorkerGlobalScopeConstructor? WorkerGlobalScope;
+        internal DedicatedWorkerGlobalScopeConstructor? DedicatedWorkerGlobalScope;
+        internal FetchEventConstructor? FetchEvent;
+        internal StorageConstructor? Storage;
+        internal JsStorage? LocalStorage;
+        internal JsStorage? SessionStorage;
+        internal TextEncoderStreamConstructor? TextEncoderStream;
+        internal TextDecoderStreamConstructor? TextDecoderStream;
+        internal CompressionStreamConstructor? CompressionStream;
+        internal DecompressionStreamConstructor? DecompressionStream;
+        internal IdleCallbackFunctions? IdleCallbacks;
+        internal IdleDeadlineConstructor? IdleDeadline;
+    }
 
     internal DomExceptionConstructor DomException =>
-        _domException ??= new DomExceptionConstructor(_engine, _realm, Function.PrototypeObject, Error.PrototypeObject);
+        Web.DomException ??= new DomExceptionConstructor(_engine, _realm, Function.PrototypeObject, Error.PrototypeObject);
 
     /// <summary>
     /// <c>QuotaExceededError</c> inherits from <c>DOMException</c>, so reaching it builds <c>DOMException</c>
@@ -84,49 +164,44 @@ public sealed partial class Intrinsics
     /// script has ever named it or not.
     /// </summary>
     internal QuotaExceededErrorConstructor QuotaExceededError =>
-        _quotaExceededError ??= new QuotaExceededErrorConstructor(_engine, _realm, DomException);
+        Web.QuotaExceededError ??= new QuotaExceededErrorConstructor(_engine, _realm, DomException);
 
     internal ConsoleInstance Console =>
-        _console ??= new ConsoleInstance(_engine, _realm, Object.PrototypeObject);
+        Web.Console ??= new ConsoleInstance(_engine, _realm, Object.PrototypeObject);
 
     /// <summary>
     /// The timer globals, which are five ordinary functions rather than one object — this holder exists only
     /// so that a realm builds one of each, and each of the five is itself built on first access.
     /// </summary>
     internal TimerFunctions Timers =>
-        _timers ??= TimerFunctions.Create(_engine, _realm);
+        Web.Timers ??= TimerFunctions.Create(_engine, _realm);
 
     internal TextEncoderConstructor TextEncoder =>
-        _textEncoder ??= new TextEncoderConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
+        Web.TextEncoder ??= new TextEncoderConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
 
     internal TextDecoderConstructor TextDecoder =>
-        _textDecoder ??= new TextDecoderConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
+        Web.TextDecoder ??= new TextDecoderConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
 
     internal Base64Function Atob =>
-        _atob ??= new Base64Function(_engine, _realm, Function.PrototypeObject, isAtob: true);
+        Web.Atob ??= new Base64Function(_engine, _realm, Function.PrototypeObject, isAtob: true);
 
     internal Base64Function Btoa =>
-        _btoa ??= new Base64Function(_engine, _realm, Function.PrototypeObject, isAtob: false);
+        Web.Btoa ??= new Base64Function(_engine, _realm, Function.PrototypeObject, isAtob: false);
 
     internal StructuredCloneFunction StructuredClone =>
-        _structuredClone ??= new StructuredCloneFunction(_engine, _realm, Function.PrototypeObject);
-    private BlobConstructor? _blob;
-    private FileConstructor? _file;
-    private FormDataConstructor? _formData;
-    private FormDataIteratorPrototype? _formDataIteratorPrototype;
-    private FileReaderConstructor? _fileReader;
+        Web.StructuredClone ??= new StructuredCloneFunction(_engine, _realm, Function.PrototypeObject);
 
     internal BlobConstructor Blob =>
-        _blob ??= new BlobConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
+        Web.Blob ??= new BlobConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
 
     internal FileConstructor File =>
-        _file ??= new FileConstructor(_engine, _realm, Blob);
+        Web.File ??= new FileConstructor(_engine, _realm, Blob);
 
     internal FormDataConstructor FormData =>
-        _formData ??= new FormDataConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
+        Web.FormData ??= new FormDataConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
 
     internal FormDataIteratorPrototype FormDataIteratorPrototype =>
-        _formDataIteratorPrototype ??= new FormDataIteratorPrototype(_engine, _realm, IteratorPrototype);
+        Web.FormDataIteratorPrototype ??= new FormDataIteratorPrototype(_engine, _realm, IteratorPrototype);
 
     /// <summary>
     /// The <c>FileReader</c> interface object. It inherits from <c>EventTarget</c>, so reaching it builds
@@ -134,142 +209,110 @@ public sealed partial class Intrinsics
     /// touched.
     /// </summary>
     internal FileReaderConstructor FileReader =>
-        _fileReader ??= new FileReaderConstructor(_engine, _realm, EventTarget);
+        Web.FileReader ??= new FileReaderConstructor(_engine, _realm, EventTarget);
 
     internal UrlConstructor WebApiUrl =>
-        _webApiUrl ??= new UrlConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
+        Web.WebApiUrl ??= new UrlConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
 
     internal UrlSearchParamsConstructor WebApiUrlSearchParams =>
-        _webApiUrlSearchParams ??= new UrlSearchParamsConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
+        Web.WebApiUrlSearchParams ??= new UrlSearchParamsConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
 
     internal UrlPatternConstructor WebApiUrlPattern =>
-        _webApiUrlPattern ??= new UrlPatternConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
-
-    private EventConstructor? _event;
-    private CustomEventConstructor? _customEvent;
-    private EventTargetConstructor? _eventTarget;
-    private AbortSignalConstructor? _abortSignal;
-    private AbortControllerConstructor? _abortController;
+        Web.WebApiUrlPattern ??= new UrlPatternConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
 
     internal EventConstructor Event =>
-        _event ??= new EventConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
+        Web.Event ??= new EventConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
 
     /// <summary>
     /// <c>CustomEvent</c> inherits from <c>Event</c>, so reaching it builds <c>Event</c> too — which is what
     /// makes <c>Object.getPrototypeOf(CustomEvent) === Event</c> hold however the two were first touched.
     /// </summary>
     internal CustomEventConstructor CustomEvent =>
-        _customEvent ??= new CustomEventConstructor(_engine, _realm, Event);
+        Web.CustomEvent ??= new CustomEventConstructor(_engine, _realm, Event);
 
     internal EventTargetConstructor EventTarget =>
-        _eventTarget ??= new EventTargetConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
+        Web.EventTarget ??= new EventTargetConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
 
     /// <summary><c>AbortSignal</c> inherits from <c>EventTarget</c>.</summary>
     internal AbortSignalConstructor AbortSignal =>
-        _abortSignal ??= new AbortSignalConstructor(_engine, _realm, EventTarget);
+        Web.AbortSignal ??= new AbortSignalConstructor(_engine, _realm, EventTarget);
 
     internal AbortControllerConstructor AbortController =>
-        _abortController ??= new AbortControllerConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject, AbortSignal);
-
-    private ProgressEventConstructor? _progressEvent;
-    private XmlHttpRequestEventTargetConstructor? _xmlHttpRequestEventTarget;
-    private XmlHttpRequestUploadConstructor? _xmlHttpRequestUpload;
-    private XmlHttpRequestConstructor? _xmlHttpRequest;
+        Web.AbortController ??= new AbortControllerConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject, AbortSignal);
 
     /// <summary><c>ProgressEvent</c> inherits from <c>Event</c>.</summary>
     internal ProgressEventConstructor ProgressEvent =>
-        _progressEvent ??= new ProgressEventConstructor(_engine, _realm, Event);
+        Web.ProgressEvent ??= new ProgressEventConstructor(_engine, _realm, Event);
 
     /// <summary><c>XMLHttpRequestEventTarget</c> inherits from <c>EventTarget</c>.</summary>
     internal XmlHttpRequestEventTargetConstructor XmlHttpRequestEventTarget =>
-        _xmlHttpRequestEventTarget ??= new XmlHttpRequestEventTargetConstructor(_engine, _realm, EventTarget);
+        Web.XmlHttpRequestEventTarget ??= new XmlHttpRequestEventTargetConstructor(_engine, _realm, EventTarget);
 
     /// <summary><c>XMLHttpRequestUpload</c> inherits from <c>XMLHttpRequestEventTarget</c>.</summary>
     internal XmlHttpRequestUploadConstructor XmlHttpRequestUpload =>
-        _xmlHttpRequestUpload ??= new XmlHttpRequestUploadConstructor(_engine, _realm, XmlHttpRequestEventTarget);
+        Web.XmlHttpRequestUpload ??= new XmlHttpRequestUploadConstructor(_engine, _realm, XmlHttpRequestEventTarget);
 
     /// <summary><c>XMLHttpRequest</c> inherits from <c>XMLHttpRequestEventTarget</c>.</summary>
     internal XmlHttpRequestConstructor XmlHttpRequest =>
-        _xmlHttpRequest ??= new XmlHttpRequestConstructor(_engine, _realm, XmlHttpRequestEventTarget);
-
-    private EventSourceConstructor? _eventSource;
+        Web.XmlHttpRequest ??= new XmlHttpRequestConstructor(_engine, _realm, XmlHttpRequestEventTarget);
 
     /// <summary><c>EventSource</c> inherits from <c>EventTarget</c>.</summary>
     internal EventSourceConstructor EventSource =>
-        _eventSource ??= new EventSourceConstructor(_engine, _realm, EventTarget);
-
-
-    private WebSocketConstructor? _webSocket;
-    private CloseEventConstructor? _closeEvent;
+        Web.EventSource ??= new EventSourceConstructor(_engine, _realm, EventTarget);
 
     /// <summary><c>CloseEvent</c> inherits from <c>Event</c>.</summary>
     internal CloseEventConstructor CloseEvent =>
-        _closeEvent ??= new CloseEventConstructor(_engine, _realm, Event);
+        Web.CloseEvent ??= new CloseEventConstructor(_engine, _realm, Event);
 
     /// <summary><c>WebSocket</c> inherits from <c>EventTarget</c>.</summary>
     internal WebSocketConstructor WebSocket =>
-        _webSocket ??= new WebSocketConstructor(_engine, _realm, EventTarget);
-    private HeadersConstructor? _headers;
-    private RequestConstructor? _request;
-    private ResponseConstructor? _response;
-    private FetchFunction? _fetch;
+        Web.WebSocket ??= new WebSocketConstructor(_engine, _realm, EventTarget);
 
     /// <summary>
     /// The global <c>fetch</c> function — one per realm, built on first access like every intrinsic beside it.
     /// </summary>
     internal FetchFunction Fetch =>
-        _fetch ??= FetchFunction.Create(_engine, _realm, Function.PrototypeObject);
+        Web.Fetch ??= FetchFunction.Create(_engine, _realm, Function.PrototypeObject);
 
     internal HeadersConstructor Headers =>
-        _headers ??= new HeadersConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
+        Web.Headers ??= new HeadersConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
 
     internal RequestConstructor Request =>
-        _request ??= new RequestConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
+        Web.Request ??= new RequestConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
 
     internal ResponseConstructor Response =>
-        _response ??= new ResponseConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
-
-    private MessagePortConstructor? _messagePort;
-    private MessageChannelConstructor? _messageChannel;
-    private MessageEventConstructor? _messageEvent;
-    private BroadcastChannelConstructor? _broadcastChannel;
+        Web.Response ??= new ResponseConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
 
     /// <summary><c>MessagePort</c> inherits from <c>EventTarget</c>.</summary>
     internal MessagePortConstructor MessagePort =>
-        _messagePort ??= new MessagePortConstructor(_engine, _realm, EventTarget);
+        Web.MessagePort ??= new MessagePortConstructor(_engine, _realm, EventTarget);
 
     internal MessageChannelConstructor MessageChannel =>
-        _messageChannel ??= new MessageChannelConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
+        Web.MessageChannel ??= new MessageChannelConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
 
     /// <summary><c>MessageEvent</c> inherits from <c>Event</c>.</summary>
     internal MessageEventConstructor MessageEvent =>
-        _messageEvent ??= new MessageEventConstructor(_engine, _realm, Event);
+        Web.MessageEvent ??= new MessageEventConstructor(_engine, _realm, Event);
 
     /// <summary><c>BroadcastChannel</c> inherits from <c>EventTarget</c>.</summary>
     internal BroadcastChannelConstructor BroadcastChannel =>
-        _broadcastChannel ??= new BroadcastChannelConstructor(_engine, _realm, EventTarget);
+        Web.BroadcastChannel ??= new BroadcastChannelConstructor(_engine, _realm, EventTarget);
 
-    private CacheConstructor? _cache;
-    private CacheStorageConstructor? _cacheStorage;
-    private JsCacheStorage? _caches;
-    private IndexedDbInterfaces? _indexedDb;
-    private DomStringListConstructor? _domStringList;
-
-    internal IndexedDbInterfaces IndexedDb => _indexedDb ??= new IndexedDbInterfaces(_engine, _realm);
-    internal DomStringListConstructor DomStringList => _domStringList ??= new DomStringListConstructor(_engine, _realm);
+    internal IndexedDbInterfaces IndexedDb => Web.IndexedDb ??= new IndexedDbInterfaces(_engine, _realm);
+    internal DomStringListConstructor DomStringList => Web.DomStringList ??= new DomStringListConstructor(_engine, _realm);
 
     internal CacheConstructor Cache =>
-        _cache ??= new CacheConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
+        Web.Cache ??= new CacheConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
 
     internal CacheStorageConstructor CacheStorage =>
-        _cacheStorage ??= new CacheStorageConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
+        Web.CacheStorage ??= new CacheStorageConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
 
     /// <summary>
     /// The <c>caches</c> object, which reads the engine's cache storage provider and therefore needs the
     /// web-API state <c>WebApiRegistration</c> created alongside the global.
     /// </summary>
     internal JsCacheStorage Caches =>
-        _caches ??= JsCacheStorage.Create(_engine, _realm);
+        Web.Caches ??= JsCacheStorage.Create(_engine, _realm);
 
     /// <summary>
     /// The <c>Crypto</c> interface object. Reaching it builds <c>Crypto.prototype</c>, which is what the
@@ -277,17 +320,17 @@ public sealed partial class Intrinsics
     /// first touched.
     /// </summary>
     internal CryptoConstructor Crypto =>
-        _crypto ??= new CryptoConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
+        Web.Crypto ??= new CryptoConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
 
     /// <summary>The <c>crypto</c> global — one per realm, and the brand every member of the interface checks.</summary>
-    internal JsCrypto CryptoObject => _cryptoObject ??= JsCrypto.Create(_engine, _realm);
+    internal JsCrypto CryptoObject => Web.CryptoObject ??= JsCrypto.Create(_engine, _realm);
 
     /// <summary>
     /// The <c>SubtleCrypto</c> interface object. A browser exposes it only in a secure context, which an
     /// embedded engine has no way to be; see <c>SubtleCryptoConstructor</c>.
     /// </summary>
     internal SubtleCryptoConstructor SubtleCrypto =>
-        _subtleCrypto ??= new SubtleCryptoConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
+        Web.SubtleCrypto ??= new SubtleCryptoConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
 
     /// <summary>
     /// The object <c>crypto.subtle</c> answers with. It has no global of its own — the only way to reach it
@@ -295,7 +338,7 @@ public sealed partial class Intrinsics
     /// <c>crypto.subtle === crypto.subtle</c> hold.
     /// </summary>
     internal JsSubtleCrypto SubtleCryptoObject =>
-        _subtleCryptoObject ??= JsSubtleCrypto.Create(_engine, _realm);
+        Web.SubtleCryptoObject ??= JsSubtleCrypto.Create(_engine, _realm);
 
     /// <summary>
     /// The <c>CryptoKey</c> interface object. It is reached both from the global of an engine with the crypto
@@ -303,7 +346,7 @@ public sealed partial class Intrinsics
     /// <c>CryptoKey</c> still has that very object's <c>prototype</c> as its <c>[[Prototype]]</c>.
     /// </summary>
     internal CryptoKeyConstructor CryptoKey =>
-        _cryptoKey ??= new CryptoKeyConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
+        Web.CryptoKey ??= new CryptoKeyConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
 
     /// <summary>
     /// The <c>Performance</c> interface object. Reaching it builds <c>Performance.prototype</c>, which is what
@@ -314,23 +357,23 @@ public sealed partial class Intrinsics
     /// makes <c>performance instanceof EventTarget</c> hold however the two were first touched.
     /// </remarks>
     internal PerformanceConstructor Performance =>
-        _performance ??= new PerformanceConstructor(_engine, _realm, EventTarget);
+        Web.Performance ??= new PerformanceConstructor(_engine, _realm, EventTarget);
 
     /// <summary>
     /// The <c>performance</c> object, which reads the engine's time origin and therefore needs the web-API
     /// state <c>WebApiRegistration</c> created alongside the global.
     /// </summary>
     internal JsPerformance PerformanceObject =>
-        _performanceObject ??= JsPerformance.Create(_engine, _realm);
+        Web.PerformanceObject ??= JsPerformance.Create(_engine, _realm);
 
     internal PerformanceEntryConstructor PerformanceEntry =>
-        _performanceEntry ??= new PerformanceEntryConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
+        Web.PerformanceEntry ??= new PerformanceEntryConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
 
     internal PerformanceResourceTimingConstructor PerformanceResourceTiming =>
-        _performanceResourceTiming ??= new PerformanceResourceTimingConstructor(_engine, _realm, PerformanceEntry);
+        Web.PerformanceResourceTiming ??= new PerformanceResourceTimingConstructor(_engine, _realm, PerformanceEntry);
 
     internal PerformanceNavigationTimingConstructor PerformanceNavigationTiming =>
-        _performanceNavigationTiming ??= new PerformanceNavigationTimingConstructor(_engine, _realm, PerformanceResourceTiming);
+        Web.PerformanceNavigationTiming ??= new PerformanceNavigationTimingConstructor(_engine, _realm, PerformanceResourceTiming);
 
     /// <summary>
     /// <c>PerformanceMark</c> inherits from <c>PerformanceEntry</c>, so reaching it builds
@@ -339,72 +382,53 @@ public sealed partial class Intrinsics
     /// touched.
     /// </summary>
     internal PerformanceMarkConstructor PerformanceMark =>
-        _performanceMark ??= new PerformanceMarkConstructor(_engine, _realm, PerformanceEntry);
+        Web.PerformanceMark ??= new PerformanceMarkConstructor(_engine, _realm, PerformanceEntry);
 
     /// <summary><c>PerformanceMeasure</c> inherits from <c>PerformanceEntry</c>.</summary>
     internal PerformanceMeasureConstructor PerformanceMeasure =>
-        _performanceMeasure ??= new PerformanceMeasureConstructor(_engine, _realm, PerformanceEntry);
+        Web.PerformanceMeasure ??= new PerformanceMeasureConstructor(_engine, _realm, PerformanceEntry);
 
     /// <summary>The <c>PerformanceObserver</c> interface object, and the holder of its one static member.</summary>
     internal PerformanceObserverConstructor PerformanceObserver =>
-        _performanceObserver ??= new PerformanceObserverConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
+        Web.PerformanceObserver ??= new PerformanceObserverConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
 
     /// <summary>The <c>PerformanceObserverEntryList</c> interface object, of what a callback is handed.</summary>
     internal PerformanceObserverEntryListConstructor PerformanceObserverEntryList =>
-        _performanceObserverEntryList ??= new PerformanceObserverEntryListConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
+        Web.PerformanceObserverEntryList ??= new PerformanceObserverEntryListConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
 
     /// <summary>
     /// The <c>Navigator</c> interface object. Reaching it builds <c>Navigator.prototype</c>, which is what the
     /// <c>navigator</c> object inherits from and where its one member lives.
     /// </summary>
     internal NavigatorConstructor Navigator =>
-        _navigator ??= new NavigatorConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
+        Web.Navigator ??= new NavigatorConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
 
     /// <summary>
     /// The <c>navigator</c> object — the realm's one instance, carrying no state and no own properties.
     /// </summary>
     internal JsNavigator NavigatorObject =>
-        _navigatorObject ??= JsNavigator.Create(_engine, _realm);
-
-    private LockManagerConstructor? _lockManager;
-    private JsLockManager? _lockManagerObject;
-    private LockConstructor? _lock;
+        Web.NavigatorObject ??= JsNavigator.Create(_engine, _realm);
 
     /// <summary>
     /// The <c>LockManager</c> interface object. Reaching it builds <c>LockManager.prototype</c>, which is
     /// what <c>navigator.locks</c> inherits from and where both of its operations live.
     /// </summary>
     internal LockManagerConstructor LockManager =>
-        _lockManager ??= new LockManagerConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
+        Web.LockManager ??= new LockManagerConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
 
     /// <summary>
     /// The <c>navigator.locks</c> object. <c>locks</c> is a <c>[SameObject]</c> attribute, so this memo is
     /// what makes two reads answer with one object.
     /// </summary>
     internal JsLockManager LockManagerObject =>
-        _lockManagerObject ??= JsLockManager.Create(_engine, _realm);
+        Web.LockManagerObject ??= JsLockManager.Create(_engine, _realm);
 
     /// <summary>The <c>Lock</c> interface object, of what a granted callback is handed.</summary>
     internal LockConstructor Lock =>
-        _lock ??= new LockConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
-
-    private ReadableStreamConstructor? _readableStream;
-    private ReadableStreamDefaultReaderConstructor? _readableStreamDefaultReader;
-    private ReadableStreamDefaultControllerConstructor? _readableStreamDefaultController;
-    private ReadableStreamBYOBReaderConstructor? _readableStreamBYOBReader;
-    private ReadableByteStreamControllerConstructor? _readableByteStreamController;
-    private ReadableStreamBYOBRequestConstructor? _readableStreamBYOBRequest;
-    private ReadableStreamAsyncIteratorPrototype? _readableStreamAsyncIteratorPrototype;
-    private WritableStreamConstructor? _writableStream;
-    private WritableStreamDefaultWriterConstructor? _writableStreamDefaultWriter;
-    private WritableStreamDefaultControllerConstructor? _writableStreamDefaultController;
-    private TransformStreamConstructor? _transformStream;
-    private TransformStreamDefaultControllerConstructor? _transformStreamDefaultController;
-    private CountQueuingStrategyConstructor? _countQueuingStrategy;
-    private ByteLengthQueuingStrategyConstructor? _byteLengthQueuingStrategy;
+        Web.Lock ??= new LockConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
 
     internal ReadableStreamConstructor ReadableStream =>
-        _readableStream ??= new ReadableStreamConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
+        Web.ReadableStream ??= new ReadableStreamConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
 
     /// <summary>
     /// <c>ReadableStreamDefaultReader</c>, <c>ReadableStreamDefaultController</c> and the writable and
@@ -415,10 +439,10 @@ public sealed partial class Intrinsics
     /// <c>instanceof</c> is answered by the prototype chain rather than by a brand shim.
     /// </summary>
     internal ReadableStreamDefaultReaderConstructor ReadableStreamDefaultReader =>
-        _readableStreamDefaultReader ??= new ReadableStreamDefaultReaderConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
+        Web.ReadableStreamDefaultReader ??= new ReadableStreamDefaultReaderConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
 
     internal ReadableStreamDefaultControllerConstructor ReadableStreamDefaultController =>
-        _readableStreamDefaultController ??= new ReadableStreamDefaultControllerConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
+        Web.ReadableStreamDefaultController ??= new ReadableStreamDefaultControllerConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
 
     /// <summary>
     /// The three byte-stream interfaces, which follow the same rule: globals, and the objects their instances
@@ -428,13 +452,13 @@ public sealed partial class Intrinsics
     /// with.
     /// </summary>
     internal ReadableStreamBYOBReaderConstructor ReadableStreamBYOBReader =>
-        _readableStreamBYOBReader ??= new ReadableStreamBYOBReaderConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
+        Web.ReadableStreamBYOBReader ??= new ReadableStreamBYOBReaderConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
 
     internal ReadableByteStreamControllerConstructor ReadableByteStreamController =>
-        _readableByteStreamController ??= new ReadableByteStreamControllerConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
+        Web.ReadableByteStreamController ??= new ReadableByteStreamControllerConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
 
     internal ReadableStreamBYOBRequestConstructor ReadableStreamBYOBRequest =>
-        _readableStreamBYOBRequest ??= new ReadableStreamBYOBRequestConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
+        Web.ReadableStreamBYOBRequest ??= new ReadableStreamBYOBRequestConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
 
     /// <summary>
     /// <c>%ReadableStreamAsyncIteratorPrototype%</c>, whose <c>[[Prototype]]</c> is
@@ -442,80 +466,68 @@ public sealed partial class Intrinsics
     /// iterator helpers.
     /// </summary>
     internal ReadableStreamAsyncIteratorPrototype ReadableStreamAsyncIteratorPrototype =>
-        _readableStreamAsyncIteratorPrototype ??= new ReadableStreamAsyncIteratorPrototype(_engine, _realm, AsyncIteratorPrototype);
+        Web.ReadableStreamAsyncIteratorPrototype ??= new ReadableStreamAsyncIteratorPrototype(_engine, _realm, AsyncIteratorPrototype);
 
     internal WritableStreamConstructor WritableStream =>
-        _writableStream ??= new WritableStreamConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
+        Web.WritableStream ??= new WritableStreamConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
 
     internal WritableStreamDefaultWriterConstructor WritableStreamDefaultWriter =>
-        _writableStreamDefaultWriter ??= new WritableStreamDefaultWriterConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
+        Web.WritableStreamDefaultWriter ??= new WritableStreamDefaultWriterConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
 
     internal WritableStreamDefaultControllerConstructor WritableStreamDefaultController =>
-        _writableStreamDefaultController ??= new WritableStreamDefaultControllerConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
+        Web.WritableStreamDefaultController ??= new WritableStreamDefaultControllerConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
 
     internal TransformStreamConstructor TransformStream =>
-        _transformStream ??= new TransformStreamConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
+        Web.TransformStream ??= new TransformStreamConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
 
     internal TransformStreamDefaultControllerConstructor TransformStreamDefaultController =>
-        _transformStreamDefaultController ??= new TransformStreamDefaultControllerConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
+        Web.TransformStreamDefaultController ??= new TransformStreamDefaultControllerConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
 
     internal CountQueuingStrategyConstructor CountQueuingStrategy =>
-        _countQueuingStrategy ??= new CountQueuingStrategyConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
+        Web.CountQueuingStrategy ??= new CountQueuingStrategyConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
 
     internal ByteLengthQueuingStrategyConstructor ByteLengthQueuingStrategy =>
-        _byteLengthQueuingStrategy ??= new ByteLengthQueuingStrategyConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
-
-    private SchedulerConstructor? _scheduler;
-    private JsScheduler? _schedulerObject;
-    private TaskSignalConstructor? _taskSignal;
-    private TaskControllerConstructor? _taskController;
-    private TaskPriorityChangeEventConstructor? _taskPriorityChangeEvent;
+        Web.ByteLengthQueuingStrategy ??= new ByteLengthQueuingStrategyConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
 
     /// <summary>
     /// The <c>Scheduler</c> interface object. Reaching it builds <c>Scheduler.prototype</c>, which is what the
     /// <c>scheduler</c> object inherits from and where both of its operations live.
     /// </summary>
     internal SchedulerConstructor Scheduler =>
-        _scheduler ??= new SchedulerConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
+        Web.Scheduler ??= new SchedulerConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
 
     /// <summary>
     /// The <c>scheduler</c> object, which reaches the engine's prioritized task queues and the timer queue a
     /// delayed <c>postTask</c> waits on — both created by <c>WebApiRegistration</c> alongside the global.
     /// </summary>
     internal JsScheduler SchedulerObject =>
-        _schedulerObject ??= JsScheduler.Create(_engine, _realm);
+        Web.SchedulerObject ??= JsScheduler.Create(_engine, _realm);
 
     /// <summary>
     /// <c>TaskSignal</c> inherits from <c>AbortSignal</c>, so reaching it builds <c>AbortSignal</c> — and
     /// therefore <c>EventTarget</c> — too, whether or not the events feature installed their globals.
     /// </summary>
     internal TaskSignalConstructor TaskSignal =>
-        _taskSignal ??= new TaskSignalConstructor(_engine, _realm, AbortSignal);
+        Web.TaskSignal ??= new TaskSignalConstructor(_engine, _realm, AbortSignal);
 
     /// <summary><c>TaskController</c> inherits from <c>AbortController</c>.</summary>
     internal TaskControllerConstructor TaskController =>
-        _taskController ??= new TaskControllerConstructor(_engine, _realm, AbortController, TaskSignal);
+        Web.TaskController ??= new TaskControllerConstructor(_engine, _realm, AbortController, TaskSignal);
 
     /// <summary><c>TaskPriorityChangeEvent</c> inherits from <c>Event</c>.</summary>
     internal TaskPriorityChangeEventConstructor TaskPriorityChangeEvent =>
-        _taskPriorityChangeEvent ??= new TaskPriorityChangeEventConstructor(_engine, _realm, Event);
-
-    private ReportErrorFunction? _reportError;
+        Web.TaskPriorityChangeEvent ??= new TaskPriorityChangeEventConstructor(_engine, _realm, Event);
 
     internal ReportErrorFunction ReportError =>
-        _reportError ??= new ReportErrorFunction(_engine, _realm, Function.PrototypeObject);
-
-    private ErrorEventConstructor? _errorEvent;
-    private PromiseRejectionEventConstructor? _promiseRejectionEvent;
-    private GlobalEventFunctions? _globalEventFunctions;
+        Web.ReportError ??= new ReportErrorFunction(_engine, _realm, Function.PrototypeObject);
 
     /// <summary><c>ErrorEvent</c> inherits from <c>Event</c>.</summary>
     internal ErrorEventConstructor ErrorEvent =>
-        _errorEvent ??= new ErrorEventConstructor(_engine, _realm, Event);
+        Web.ErrorEvent ??= new ErrorEventConstructor(_engine, _realm, Event);
 
     /// <summary><c>PromiseRejectionEvent</c> inherits from <c>Event</c>.</summary>
     internal PromiseRejectionEventConstructor PromiseRejectionEvent =>
-        _promiseRejectionEvent ??= new PromiseRejectionEventConstructor(_engine, _realm, Event);
+        Web.PromiseRejectionEvent ??= new PromiseRejectionEventConstructor(_engine, _realm, Event);
 
     /// <summary>
     /// The three global event-target operations, which are ordinary functions rather than one object — this
@@ -523,15 +535,11 @@ public sealed partial class Intrinsics
     /// access.
     /// </summary>
     internal GlobalEventFunctions GlobalEventFunctions =>
-        _globalEventFunctions ??= Jint.WebApi.GlobalEvents.GlobalEventFunctions.Create(_engine, _realm);
-
-    private WorkerConstructor? _worker;
-    private WorkerGlobalScopeConstructor? _workerGlobalScope;
-    private DedicatedWorkerGlobalScopeConstructor? _dedicatedWorkerGlobalScope;
+        Web.GlobalEventFunctions ??= Jint.WebApi.GlobalEvents.GlobalEventFunctions.Create(_engine, _realm);
 
     /// <summary><c>Worker</c> inherits from <c>EventTarget</c>.</summary>
     internal WorkerConstructor Worker =>
-        _worker ??= new WorkerConstructor(_engine, _realm, EventTarget);
+        Web.Worker ??= new WorkerConstructor(_engine, _realm, EventTarget);
 
     /// <summary>
     /// The <c>WorkerGlobalScope</c> interface object. Reached only from <c>WorkerGlobalScope.Install</c>, on a
@@ -539,7 +547,7 @@ public sealed partial class Intrinsics
     /// is not one.
     /// </summary>
     internal WorkerGlobalScopeConstructor WorkerGlobalScope =>
-        _workerGlobalScope ??= new WorkerGlobalScopeConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
+        Web.WorkerGlobalScope ??= new WorkerGlobalScopeConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
 
     /// <summary>
     /// The <c>DedicatedWorkerGlobalScope</c> interface object, which inherits from the one above — so reaching
@@ -547,23 +555,17 @@ public sealed partial class Intrinsics
     /// however the two were first touched.
     /// </summary>
     internal DedicatedWorkerGlobalScopeConstructor DedicatedWorkerGlobalScope =>
-        _dedicatedWorkerGlobalScope ??= new DedicatedWorkerGlobalScopeConstructor(_engine, _realm, WorkerGlobalScope);
-
-    private FetchEventConstructor? _fetchEvent;
+        Web.DedicatedWorkerGlobalScope ??= new DedicatedWorkerGlobalScopeConstructor(_engine, _realm, WorkerGlobalScope);
 
     /// <summary>
     /// <c>FetchEvent</c> inherits from <c>ExtendableEvent</c> in the IDL and from <c>Event</c> here, which is
     /// the whole of the flat-shape reduction — <c>Jint.WebApi.FetchEvents.JsFetchEvent</c> argues it.
     /// </summary>
     internal FetchEventConstructor FetchEvent =>
-        _fetchEvent ??= new FetchEventConstructor(_engine, _realm, Event);
-
-    private StorageConstructor? _storage;
-    private JsStorage? _localStorage;
-    private JsStorage? _sessionStorage;
+        Web.FetchEvent ??= new FetchEventConstructor(_engine, _realm, Event);
 
     internal StorageConstructor Storage =>
-        _storage ??= new StorageConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
+        Web.Storage ??= new StorageConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
 
     /// <summary>
     /// The one <c>localStorage</c> object of this realm. Built on first access and then kept, so
@@ -571,16 +573,11 @@ public sealed partial class Intrinsics
     /// object in the document's "local storage holder".
     /// </summary>
     internal JsStorage LocalStorage =>
-        _localStorage ??= JsStorage.Create(_engine, _realm, Storage, StorageKind.Local);
+        Web.LocalStorage ??= JsStorage.Create(_engine, _realm, Storage, StorageKind.Local);
 
     /// <inheritdoc cref="LocalStorage" />
     internal JsStorage SessionStorage =>
-        _sessionStorage ??= JsStorage.Create(_engine, _realm, Storage, StorageKind.Session);
-
-    private TextEncoderStreamConstructor? _textEncoderStream;
-    private TextDecoderStreamConstructor? _textDecoderStream;
-    private CompressionStreamConstructor? _compressionStream;
-    private DecompressionStreamConstructor? _decompressionStream;
+        Web.SessionStorage ??= JsStorage.Create(_engine, _realm, Storage, StorageKind.Session);
 
     /// <summary>
     /// The four transform streams other standards define. Each is an interface of its own rather than a
@@ -588,28 +585,25 @@ public sealed partial class Intrinsics
     /// — but each owns one, which is why reaching any of these builds the streams intrinsics too.
     /// </summary>
     internal TextEncoderStreamConstructor TextEncoderStream =>
-        _textEncoderStream ??= new TextEncoderStreamConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
+        Web.TextEncoderStream ??= new TextEncoderStreamConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
 
     internal TextDecoderStreamConstructor TextDecoderStream =>
-        _textDecoderStream ??= new TextDecoderStreamConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
+        Web.TextDecoderStream ??= new TextDecoderStreamConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
 
     internal CompressionStreamConstructor CompressionStream =>
-        _compressionStream ??= new CompressionStreamConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
+        Web.CompressionStream ??= new CompressionStreamConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
 
     internal DecompressionStreamConstructor DecompressionStream =>
-        _decompressionStream ??= new DecompressionStreamConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
-
-    private IdleCallbackFunctions? _idleCallbacks;
-    private IdleDeadlineConstructor? _idleDeadline;
+        Web.DecompressionStream ??= new DecompressionStreamConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
 
     /// <summary>
     /// The two idle-callback globals, which are ordinary functions rather than one object — this holder exists
     /// only so that a realm builds one of each, and each of the two is itself built on first access.
     /// </summary>
     internal IdleCallbackFunctions IdleCallbacks =>
-        _idleCallbacks ??= IdleCallbackFunctions.Create(_engine, _realm);
+        Web.IdleCallbacks ??= IdleCallbackFunctions.Create(_engine, _realm);
 
     internal IdleDeadlineConstructor IdleDeadline =>
-        _idleDeadline ??= new IdleDeadlineConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
+        Web.IdleDeadline ??= new IdleDeadlineConstructor(_engine, _realm, Function.PrototypeObject, Object.PrototypeObject);
 }
 #endif

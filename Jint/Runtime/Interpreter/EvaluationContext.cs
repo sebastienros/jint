@@ -169,7 +169,8 @@ internal sealed class EvaluationContext
     /// True at eval/module top level, and at script top level under <c>Engine.Evaluate</c>, where the value is
     /// the result; false at script top level under <c>Engine.Execute</c>, which discards it, and inside function
     /// bodies, where the spec only surfaces Return/Throw completions - letting expression statements skip
-    /// materializing their value.
+    /// materializing their value. A function body that is one return statement keeps the value of its caller, because it
+    /// has no such statement.
     /// Set by <c>Engine.ScriptEvaluation</c> for a script and by <see cref="JintStatementList.Execute"/> for the
     /// lists that do not inherit it, both with save/restore semantics.
     /// </summary>

@@ -70,6 +70,9 @@ that runs twice; usually nothing throws.
   `JobCallbacks` hook misses it.
 - **Re-raise a throw completion with `Throw.JavaScriptException(engine, value, in completion)`.** It marks the exception. Without the
   mark the debugger reports one throw once per frame.
+- **Once it has the mark, a throw passes function bodies and blocks as an exception**, unless a debugger is attached
+  (`JintStatementList.OnlyPasses`). So a statement that runs a block and has to do something after a throw either does it in a
+  `finally`, or builds the block with `takesThrows` and gets a completion. `PassingThrowTests` has the statements; add yours.
 - **`ReferencedGlobals` works the scopes out by itself, before the script runs.** When you change where a name is found, change
   `Jint/ReferencedGlobalsCollector.cs` as well, or a host that installs only the listed globals leaves one out.
 - **A new cache of handler trees resets at `HandlerTreeCacheCeiling` and is emptied by `DiscardInterpreterCaches`**, unless a suspended
