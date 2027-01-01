@@ -54,16 +54,25 @@ public class ArraySpreadCopyTests
     [TestCase("collect(...a, 4)", "4:1,2,3,4")]
     [TestCase("collect(0, ...a, ...a, 4)", "8:0,1,2,3,1,2,3,4")]
     [TestCase("collect([...a], ...[, 2])", "3:1,2,3,undefined,2")]
+    [TestCase("[...a, a.push(1)]", "4:1,2,3,4")]
+    [TestCase("[...a, a.push(1), ...a]", "8:1,2,3,4,1,2,3,1")]
+    [TestCase("collect(...a, a.pop())", "4:1,2,3,3")]
+    [TestCase("collect(...a, a.pop(), ...a)", "6:1,2,3,3,1,2")]
     [TestCase("(() => { const b = [1, 2, 3, 4]; b.length = 2; b.push(5); b.pop(); return [...b]; })()", "2:1,2")]
     [TestCase("(() => { const b = [1, 2]; b[100000] = 9; b.length = 3; return [...b, 4]; })()", "4:1,2,undefined,4")]
     public void TheValuesArrive(string expression, string expected)
     {
-        var engine = new Engine();
-        engine.Execute(Harness);
-        engine.Evaluate($"show({expression})").AsString().Should().Be(expected);
+        Evaluate($"show({expression})").Should().Be(expected);
 
         // The literal is an array of its own, so this spreads the same values into an argument list.
-        engine.Evaluate($"show(collect(...{expression}))").AsString().Should().Be(expected);
+        Evaluate($"show(collect(...{expression}))").Should().Be(expected);
+
+        static string Evaluate(string script)
+        {
+            var engine = new Engine();
+            engine.Execute(Harness);
+            return engine.Evaluate(script).AsString();
+        }
     }
 
     /// <summary>
@@ -124,14 +133,21 @@ public class ArraySpreadCopyTests
 
     /// <summary>
     /// A C# <c>null</c> of the host is a hole in the store of an array. It reads as <c>undefined</c>, and what follows it is
-    /// not lost, also for the arguments that a constructor nobody wrote hands on.
+    /// not lost, also for the arguments that a constructor nobody wrote hands on. Its body, which spreads them, runs only
+    /// with a debugger or coverage.
     /// </summary>
     [TestCase("show([...[1, hostNull(), 3]])")]
     [TestCase("show(collect(...[1, hostNull(), 3]))")]
     [TestCase("show(new Derived(1, hostNull(), 3).list)")]
     public void ANullOfTheHostIsUndefined(string expression)
     {
-        var engine = new Engine();
+        ANullOfTheHostIsUndefined(expression, new Engine());
+        ANullOfTheHostIsUndefined(expression, new Engine(static options => options.Debugger.Enabled = true));
+        ANullOfTheHostIsUndefined(expression, new Engine(static options => options.Coverage.Enabled = true));
+    }
+
+    private static void ANullOfTheHostIsUndefined(string expression, Engine engine)
+    {
         engine.Execute(Harness);
         engine.SetValue("hostNull", new ClrFunction(engine, "hostNull", static (_, _) => null!));
         engine.Execute("class Base { constructor(...list) { this.list = list; } } class Derived extends Base { }");

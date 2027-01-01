@@ -189,8 +189,9 @@ internal sealed class ExpressionCache
 
         var spreadExpression = (JintSpreadExpression) _expressions[0]!;
         var array = (JsArray) spreadExpression._argument.GetValue(context);
+        // The list is as long as the one the constructor was called with, which was counted where it was built, if at all.
         var target = new SpreadListBuilder(expressionCount: 1);
-        AddArrayElements(context.Engine, target, array, remaining: 0);
+        AddArrayElements(context.Engine, target, array, remaining: 0, limited: false);
         return target.ToArray();
     }
 
@@ -241,7 +242,7 @@ internal sealed class ExpressionCache
                 JsValue? iteratorMethod = null;
                 if (argument is JsArray ai && ai.HasOriginalIterator(out iteratorMethod))
                 {
-                    AddArrayElements(engine, target, ai, expressions.Length - i - 1);
+                    AddArrayElements(engine, target, ai, expressions.Length - i - 1, limited);
                 }
                 else
                 {
@@ -278,11 +279,10 @@ internal sealed class ExpressionCache
 
     /// <summary>
     /// Adds what the built-in iterator of <paramref name="array"/> would yield, before <paramref name="remaining"/> further
-    /// expressions are evaluated.
+    /// expressions are evaluated. Only a <paramref name="limited"/> list is held to <c>MaxArraySize</c>.
     /// </summary>
-    private static void AddArrayElements(Engine engine, SpreadListBuilder target, JsArray array, int remaining)
+    private static void AddArrayElements(Engine engine, SpreadListBuilder target, JsArray array, int remaining, bool limited)
     {
-        var limited = engine._hasMaxArraySize;
         var baseCount = (uint) target.Count;
         var length = array.GetLength();
         if (limited)
@@ -445,7 +445,7 @@ internal sealed class SpreadListBuilder
         var count = Count;
         if (count == _items.Length)
         {
-            System.Array.Resize(ref _items, count == 0 ? _expressionCount : System.Math.Max(4, count * 2));
+            System.Array.Resize(ref _items, count == 0 ? _expressionCount : ClrLimits.GrowCapacity(count, count + 1));
         }
 
         Arguments.WriteNoTypeCheck(_items, count, value);
@@ -462,7 +462,7 @@ internal sealed class SpreadListBuilder
         var needed = count + values.Length + remaining;
         if (needed > _items.Length)
         {
-            System.Array.Resize(ref _items, remaining == 0 ? needed : System.Math.Max(needed, _items.Length * 2));
+            System.Array.Resize(ref _items, remaining == 0 ? needed : ClrLimits.GrowCapacity(_items.Length, needed));
         }
 
         values.CopyTo(_items.AsSpan(count));
