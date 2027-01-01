@@ -19,6 +19,34 @@
   </Target>
 
   <!--
+    A package documents the members that its users can see. The compiler writes the others into the documentation file too, which
+    was four fifths of Jint's. The file in the build output stays as the compiler wrote it. The reference is for the build order
+    only, as that of the generator in Jint.csproj.
+  -->
+  <PropertyGroup Condition="'$(IsPackable)' == 'true' and '$(GenerateDocumentationFile)' == 'true'">
+    <_PackageDocsProject>$(MSBuildThisFileDirectory)tools/package-docs/Jint.PackageDocs/Jint.PackageDocs.csproj</_PackageDocsProject>
+    <TargetsForTfmSpecificBuildOutput>$(TargetsForTfmSpecificBuildOutput);PackPublicDocumentation</TargetsForTfmSpecificBuildOutput>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(_PackageDocsProject)' != ''">
+    <ProjectReference Include="$(_PackageDocsProject)" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" UndefineProperties="TargetFramework;RuntimeIdentifier;SelfContained;PublishAot" PrivateAssets="all" />
+  </ItemGroup>
+
+  <Target Name="PackPublicDocumentation" DependsOnTargets="DocumentationProjectOutputGroup">
+    <MSBuild Projects="$(_PackageDocsProject)" Targets="GetTargetPath" Properties="Configuration=$(Configuration)" RemoveProperties="TargetFramework;RuntimeIdentifier;SelfContained;PublishAot">
+      <Output TaskParameter="TargetOutputs" PropertyName="_PackageDocsAssembly" />
+    </MSBuild>
+    <PropertyGroup>
+      <_PackageDocumentationFile>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'package', '$(AssemblyName).xml'))</_PackageDocumentationFile>
+    </PropertyGroup>
+    <MakeDir Directories="$([System.IO.Path]::GetDirectoryName('$(_PackageDocumentationFile)'))" />
+    <Exec Command="&quot;$(DOTNET_HOST_PATH)&quot; &quot;$(_PackageDocsAssembly)&quot; &quot;@(IntermediateAssembly->'%(FullPath)')&quot; &quot;@(DocFileItem->'%(FullPath)')&quot; &quot;$(_PackageDocumentationFile)&quot;" />
+    <ItemGroup>
+      <DocumentationProjectOutputGroupOutput Update="@(DocumentationProjectOutputGroupOutput)" FinalOutputPath="$(_PackageDocumentationFile)" />
+    </ItemGroup>
+  </Target>
+
+  <!--
     Every run of a test project, also of its executable, reads nunit.runsettings unless it names other settings. The runner
     takes a relative path from the current directory, so the file has the full one. The item of the runner for this,
     TestingPlatformCommandLineOptionDefault, does not reach the NUnit adapter (Microsoft.Testing.Platform 2.5.3).

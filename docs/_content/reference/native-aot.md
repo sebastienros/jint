@@ -48,6 +48,12 @@ interface implementation, and an object passed as `object` keeps nothing.
 - Warnings that point at files of Jint are expected. Set `IlcTreatWarningsAsErrors` to `false`. Fix those that point at
   your own files.
 
+### Leave out what you do not enable
+
+The [web APIs](../guide/web-apis.md) and the `node:` modules are removed from an application that never enables them, and
+with the web APIs .NET's HTTP and cryptography code. Enabling one web API keeps all of them: about 7 MB in a Native AOT
+application.
+
 ### Remove reflection
 
 If scripts get only `JsValue`, `ClrFunction` and your own `ObjectConverter`s, a trimmed application can leave out the

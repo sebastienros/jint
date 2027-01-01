@@ -46,4 +46,5 @@
   <Project Path="tools/cldr-dates/Jint.CldrDates.Generator/Jint.CldrDates.Generator.csproj" />
   <Project Path="tools/devtools-protocol/Jint.DevTools.ProtocolGenerator/Jint.DevTools.ProtocolGenerator.csproj" />
   <Project Path="tools/dom-bindings/Jint.Browser.BindingGenerator/Jint.Browser.BindingGenerator.csproj" />
+  <Project Path="tools/package-docs/Jint.PackageDocs/Jint.PackageDocs.csproj" />
 </Solution>
