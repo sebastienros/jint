@@ -8,6 +8,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Jint;
+using Jint.Constraints;
 using Jint.Runtime;
 using Jint.WebApi;
 
@@ -480,12 +481,310 @@ public class WebApiFetchHandlerStreamingTests
         (await ReadText(stream)).Should().Be("late", "the request that timed out is still the one the stream answers");
     }
 
+    // The token of the invocation covers the body too: the client it was for has gone, whatever token a read has.
+    [Test]
+    public async Task TheTokenOfTheInvocationEndsAWaitingRead()
+    {
+        var engine = Handler(AnswerWithAStream, options => options.Constraints.PromiseTimeout = TimeSpan.FromHours(1));
+        using var client = new CancellationTokenSource();
+        using var response = await Invoke(engine, polled: false, client.Token);
+        var stream = await response.Content.ReadAsStreamAsync();
+
+        var read = ReadText(stream);
+        client.Cancel();
+
+        var waiting = () => read.WaitAsync(TestBudgets.WedgeCeiling);
+        (await waiting.Should().ThrowAsync<OperationCanceledException>()).Which.CancellationToken.Should().Be(client.Token);
+    }
+
+    [Test]
+    public async Task AReadAfterTheTokenOfTheInvocationHasFiredIsCanceled()
+    {
+        var engine = Handler(AnswerWithAStream);
+        using var client = new CancellationTokenSource();
+        using var response = await Invoke(engine, polled: false, client.Token);
+        var stream = await response.Content.ReadAsStreamAsync();
+        engine.Execute("source.enqueue(enc.encode('ready'))");
+        (await ReadText(stream, size: 2)).Should().Be("re");
+        client.Cancel();
+
+        // Also for what an earlier read left over.
+        var read = () => ReadText(stream);
+        (await read.Should().ThrowAsync<OperationCanceledException>()).Which.CancellationToken.Should().Be(client.Token);
+    }
+
+    [Test]
+    public async Task AReadWithATokenOfItsOwnEndsWithEitherAndSaysWhich()
+    {
+        var engine = Handler(AnswerWithAStream, options => options.Constraints.PromiseTimeout = TimeSpan.FromHours(1));
+        using var client = new CancellationTokenSource();
+        using var first = new CancellationTokenSource();
+        using var second = new CancellationTokenSource();
+        using var response = await Invoke(engine, polled: false, client.Token);
+        var stream = await response.Content.ReadAsStreamAsync();
+
+        var read = ReadText(stream, first.Token);
+        first.Cancel();
+        var waiting = () => read.WaitAsync(TestBudgets.WedgeCeiling);
+        (await waiting.Should().ThrowAsync<OperationCanceledException>()).Which.CancellationToken.Should().Be(first.Token);
+
+        read = ReadText(stream, second.Token);
+        client.Cancel();
+        (await waiting.Should().ThrowAsync<OperationCanceledException>()).Which.CancellationToken.Should().Be(client.Token);
+    }
+
+    /// <summary>A destination that behaves as the response of a client that has left: it takes writes and drops them.</summary>
+    private sealed class ClientThatLeaves(CancellationTokenSource client) : MemoryStream
+    {
+        private int _writes;
+
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (++_writes == 10)
+            {
+                client.Cancel();
+            }
+
+            return default;
+        }
+    }
+
+    [Test]
+    public async Task ACopyThatWasNotGivenTheTokenEndsWhenTheInvocationsFires()
+    {
+        var engine = Handler("""
+            function handler() {
+                let n = 0;
+                return new Response(new ReadableStream({ pull(c) { c.enqueue(enc.encode('x')); if (++n === 2000) c.close(); } }));
+            }
+            """);
+        using var client = new CancellationTokenSource();
+        using var response = await Invoke(engine, polled: false, client.Token);
+
+        var copy = () => response.Content.CopyToAsync(new ClientThatLeaves(client));
+        (await copy.Should().ThrowAsync<OperationCanceledException>()).Which.CancellationToken.Should().Be(client.Token);
+    }
+
+    private static async Task<long> ReadToEnd(HttpResponseMessage response)
+    {
+        var stream = await response.Content.ReadAsStreamAsync();
+        var buffer = new byte[64 * 1024];
+        long total = 0;
+        int count;
+        while ((count = await stream.ReadAsync(buffer)) > 0)
+        {
+            total += count;
+        }
+
+        return total;
+    }
+
+    /// <summary>A response body of many chunks, none of which is there when it is asked for.</summary>
+    private sealed class ChunkedBody(int chunks, int size) : Stream
+    {
+        private int _left = chunks;
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Yield();
+            if (_left == 0)
+            {
+                return 0;
+            }
+
+            _left--;
+            var count = System.Math.Min(size, buffer.Length);
+            buffer.Span.Slice(0, count).Clear();
+            return count;
+        }
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    private const int BodyLength = 16 * 1024 * 1024;
+
+    /// <summary>An engine that may allocate a quarter of <see cref="BodyLength"/> at a time.</summary>
+    private static Engine Limited(HttpClient client, string handler) => Handler(handler, options =>
+    {
+        options.LimitMemory(BodyLength / 4);
+        options.UseFetch(fetch => fetch.HttpClient = client);
+    });
+
+    private static HttpClient Large() => new(new Upstream(_ => new HttpResponseMessage(HttpStatusCode.OK)
+    {
+        Content = new StreamContent(new ChunkedBody(BodyLength / (16 * 1024), 16 * 1024)),
+    }));
+
+    [TestCase(false, "return new Response(new ReadableStream({ pull(c) { c.enqueue(new Uint8Array(65536)); if (++n === 256) c.close(); } }));")]
+    [TestCase(true, "return new Response(new ReadableStream({ pull(c) { c.enqueue(new Uint8Array(65536)); if (++n === 256) c.close(); } }));")]
+    [TestCase(false, "return new Response(new ReadableStream({ async pull(c) { await new Promise(r => setTimeout(r, 0)); c.enqueue(new Uint8Array(65536)); if (++n === 256) c.close(); } }));")]
+    [TestCase(true, "return new Response(new ReadableStream({ async pull(c) { await new Promise(r => setTimeout(r, 0)); c.enqueue(new Uint8Array(65536)); if (++n === 256) c.close(); } }));")]
+    [TestCase(false, "return fetch('https://example.com');")]
+    [TestCase(true, "return fetch('https://example.com');")]
+    [TestCase(false, "return fetch('https://example.com').then(r => new Response(r.body.pipeThrough(new TransformStream())));")]
+    [TestCase(true, "return fetch('https://example.com').then(r => new Response(r.body.pipeThrough(new TransformStream())));")]
+    public Task ABodyMayBeLargerThanTheMemoryLimit(bool polled, string handler) => DedicatedThread.RunAsync(() =>
+    {
+        using var client = Large();
+        using var engine = Limited(client, "let n = 0; function handler() { " + handler + " }");
+
+        using var response = Invoke(engine, polled).GetAwaiter().GetResult();
+
+        Finish(engine, polled, ReadToEnd(response)).GetAwaiter().GetResult().Should().Be(BodyLength);
+    });
+
+    // What the handler allocated is not carried into a read: each has a budget of its own.
+    [Test]
+    public async Task AReadDoesNotInheritWhatTheHandlerAllocated([Values] bool polled)
+    {
+        var engine = Handler(
+            """
+            let kept;
+            function handler() {
+                kept = new Uint8Array(3_000_000);
+                return new Response(new ReadableStream({
+                    pull(c) { kept = new Uint8Array(3_000_000); c.enqueue(enc.encode('x')); c.close(); },
+                }, { highWaterMark: 0 }));
+            }
+            """,
+            options => options.LimitMemory(4_000_000));
+        using var response = await Invoke(engine, polled);
+
+        (await Finish(engine, polled, response.Content.ReadAsStringAsync())).Should().Be("x");
+    }
+
+    // A host that wants one budget for the whole body arms it, and no chunk starts it over.
+    [Test]
+    public async Task AWindowTheHostArmedBoundsTheWholeBody([Values] bool polled)
+    {
+        var engine = Handler(
+            "function handler() { let n = 0; return new Response(new ReadableStream({ pull(c) { c.enqueue(new Uint8Array(65536)); if (++n === 256) c.close(); } })); }",
+            options => options.LimitMemory(4_000_000));
+        var window = engine.Constraints.Find<MemoryLimitConstraint>()!;
+
+        window.Begin();
+        try
+        {
+            var send = async () =>
+            {
+                using var response = await Invoke(engine, polled);
+                await Finish(engine, polled, ReadToEnd(response));
+            };
+
+            await send.Should().ThrowAsync<MemoryLimitExceededException>();
+        }
+        finally
+        {
+            window.End();
+        }
+    }
+
+    // What the script reads in one call is its own to pay for.
+    [TestCase(false, "await r.arrayBuffer();")]
+    [TestCase(true, "await r.arrayBuffer();")]
+    [TestCase(false, "const all = []; for await (const chunk of r.body) { all.push(chunk.slice()); }")]
+    [TestCase(true, "const all = []; for await (const chunk of r.body) { all.push(chunk.slice()); }")]
+    public Task ABodyThatTheScriptReadsWholeIsChargedToIt(bool polled, string read) => DedicatedThread.RunAsync(() =>
+    {
+        using var client = Large();
+        using var engine = Limited(client, "async function handler() { const r = await fetch('https://example.com'); " + read + " return new Response('read'); }");
+
+        var invoke = () => Invoke(engine, polled).GetAwaiter().GetResult();
+
+        invoke.Should().Throw<MemoryLimitExceededException>();
+    });
+
+    // A read is a job of the host's pump, and those share one budget of statements until the next call, or a reset.
+    [Test]
+    public async Task APolledHostResetsTheLimitsForALongBody([Values] bool reset)
+    {
+        var engine = Handler(
+            """
+            function handler() {
+                let n = 0;
+                return new Response(new ReadableStream({
+                    pull(c) { for (let i = 0; i < 100; i++) {} c.enqueue(enc.encode('x')); if (++n === 100) c.close(); },
+                }, { highWaterMark: 0 }));
+            }
+            """,
+            options => options.LimitStatements(2000));
+        using var response = await Invoke(engine, polled: true);
+        var stream = await response.Content.ReadAsStreamAsync();
+
+        var chunks = 0;
+        Action readAll = () =>
+        {
+            while (true)
+            {
+                var read = ReadText(stream);
+                while (!read.IsCompleted)
+                {
+                    if (reset)
+                    {
+                        engine.Constraints.Reset();
+                    }
+
+                    engine.Tasks.ProcessTasks();
+                }
+
+                if (read.GetAwaiter().GetResult() is null)
+                {
+                    return;
+                }
+
+                chunks++;
+            }
+        };
+
+        if (reset)
+        {
+            readAll.Should().NotThrow();
+            chunks.Should().Be(100);
+        }
+        else
+        {
+            readAll.Should().ThrowExactly<StatementsCountOverflowException>();
+            chunks.Should().BeInRange(1, 99);
+        }
+    }
+
+    // The limit ends the cycle, and the body with it, whether the script or another call of the host reached it.
+    [Test]
+    public async Task AMemoryLimitThatPullReachesLaterEndsTheBody([Values] bool polled)
+    {
+        var engine = Handler(
+            "function handler() { return new Response(streamed({ async pull() { await new Promise(r => setTimeout(r, 10)); const big = []; for (;;) big.push(new Array(10000)); } })); }",
+            options => options.LimitMemory(4_000_000));
+        using var response = await Invoke(engine, polled);
+        var stream = await response.Content.ReadAsStreamAsync();
+
+        var read = ReadText(stream);
+        var first = () => Finish(engine, polled, read);
+        await first.Should().ThrowExactlyAsync<MemoryLimitExceededException>();
+
+        var later = () => ReadText(stream);
+        await later.Should().ThrowAsync<InvalidOperationException>().WithMessage(Expected(Ending.LimitMemory));
+    }
+
     public enum Ending
     {
         Restore,
         Retire,
         Dispose,
+        LimitMemory,
     }
+
+    private static string Expected(Ending ending)
+        => ending == Ending.LimitMemory ? "*limited to*abort the response*" : "*Send the body first*";
 
     private static void End(Engine engine, GlobalSnapshot snapshot, Ending ending)
     {
@@ -497,6 +796,10 @@ public class WebApiFetchHandlerStreamingTests
             case Ending.Retire:
                 engine.Advanced.Retire();
                 break;
+            case Ending.LimitMemory:
+                var hog = () => engine.Execute("const big = []; for (;;) big.push(new Array(10000));");
+                hog.Should().Throw<MemoryLimitExceededException>();
+                break;
             default:
                 engine.Dispose();
                 break;
@@ -506,7 +809,7 @@ public class WebApiFetchHandlerStreamingTests
     [Test]
     public async Task ABodyThatWasNotSentCannotBeReadAfterTheEngineLetItGo([Values] bool polled, [Values] Ending ending)
     {
-        var engine = Handler(AnswerWithAStream);
+        var engine = Handler(AnswerWithAStream, options => options.LimitMemory(4_000_000));
         var snapshot = engine.Advanced.CaptureGlobalSnapshot();
         using var response = await Invoke(engine, polled);
         var stream = await response.Content.ReadAsStreamAsync();
@@ -514,17 +817,18 @@ public class WebApiFetchHandlerStreamingTests
         End(engine, snapshot, ending);
 
         var read = () => ReadText(stream);
-        await read.Should().ThrowAsync<InvalidOperationException>().WithMessage("*Send the body first*");
+        await read.Should().ThrowAsync<InvalidOperationException>().WithMessage(Expected(ending));
     }
 
     // Restore and Dispose are refused while an awaited read has the engine, so only the polled shape meets them there.
     [TestCase(true, Ending.Restore)]
     [TestCase(true, Ending.Retire)]
     [TestCase(true, Ending.Dispose)]
+    [TestCase(true, Ending.LimitMemory)]
     [TestCase(false, Ending.Retire)]
     public async Task AWaitingReadHearsThatTheEngineLetTheBodyGo(bool polled, Ending ending)
     {
-        var engine = Handler(AnswerWithAStream);
+        var engine = Handler(AnswerWithAStream, options => options.LimitMemory(4_000_000));
         var snapshot = engine.Advanced.CaptureGlobalSnapshot();
         using var response = await Invoke(engine, polled);
         var stream = await response.Content.ReadAsStreamAsync();
@@ -538,10 +842,10 @@ public class WebApiFetchHandlerStreamingTests
         End(engine, snapshot, ending);
 
         var waiting = () => read.WaitAsync(TestBudgets.WedgeCeiling);
-        await waiting.Should().ThrowAsync<InvalidOperationException>().WithMessage("*Send the body first*");
+        await waiting.Should().ThrowAsync<InvalidOperationException>().WithMessage(Expected(ending));
 
         var later = () => ReadText(stream);
-        await later.Should().ThrowAsync<InvalidOperationException>().WithMessage("*Send the body first*");
+        await later.Should().ThrowAsync<InvalidOperationException>().WithMessage(Expected(ending));
     }
 
     [Test]
