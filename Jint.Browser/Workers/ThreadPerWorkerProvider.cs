@@ -226,8 +226,10 @@ internal sealed class ThreadPerWorkerProvider : WorkerProvider, IClassicWorkerPr
             if (sharedUrl is null)
             {
                 // A shared worker's failures go to every page that holds it, which SharedWorkerRun sees to.
+                // _page in this lambda would put the provider into the closure that a shared worker's request log keeps.
+                var report = PageErrorReporter();
                 var name = request.Name;
-                pageLoader.LoadFailed = exception => _page.RecordWorkerError(exception, name);
+                pageLoader.LoadFailed = exception => report(exception, name);
             }
             options.Modules.ModuleLoader = pageLoader;
         }
@@ -266,18 +268,24 @@ internal sealed class ThreadPerWorkerProvider : WorkerProvider, IClassicWorkerPr
         StartPump(connection, ownerCancellation: PageRuntime.Find(connection.Parent)?.Cancellation?.Token ?? default);
     }
 
+    /// <summary>Records a worker's failure on the page, and does not keep the page alive.</summary>
+    private Action<Exception, string> PageErrorReporter()
+    {
+        var page = new WeakReference<Page>(_page);
+        return (exception, name) =>
+        {
+            if (page.TryGetTarget(out var target)) target.RecordWorkerError(exception, name);
+        };
+    }
+
     /// <summary>Uses the same pump for a context-owned worker, without enrolling it in page-wide termination.</summary>
     internal void StartPump(WorkerConnection connection, Action<Exception, string>? reportError = null,
         CancellationToken ownerCancellation = default)
     {
         // Snapshot only the wait and a weak diagnostics destination: the thread must not
         // keep this provider (and its page, engine and request log) alive.
-        var page = new WeakReference<Page>(_page);
         var idle = _pumpIdle;
-        reportError ??= (exception, name) =>
-        {
-            if (page.TryGetTarget(out var target)) target.RecordWorkerError(exception, name);
-        };
+        reportError ??= PageErrorReporter();
         var thread = new Thread(() => Pump(connection, idle, reportError, ownerCancellation))
         {
             IsBackground = true,
