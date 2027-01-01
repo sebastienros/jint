@@ -4972,10 +4972,19 @@ public sealed partial class Engine : IDisposable
     /// Invokes the value as a function.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// This is the CLR-argument form: <paramref name="thisObj"/> and every element of
     /// <paramref name="arguments"/> are converted with <see cref="JsValue.FromObject"/>.
     /// <see cref="Call(JsValue, JsValue, JsValue[])"/> is the <see cref="JsValue"/>-argument form, which
-    /// passes them through untouched. The two differ in nothing else.
+    /// passes them through untouched. They also differ in this:
+    /// </para>
+    /// <list type="bullet">
+    /// <item><description>Without a this value, <c>Invoke</c> passes <c>null</c> and <c>Call</c> passes <c>undefined</c>.</description></item>
+    /// <item><description>For a value that is not callable, <c>Invoke</c> throws a <see cref="JavaScriptException"/> with a
+    /// <c>TypeError</c>, and <c>Call</c> throws an <see cref="ArgumentException"/>.</description></item>
+    /// <item><description>Only <c>Call</c> checks the recursion limit for the call it makes. Calls that the script makes from
+    /// there are checked in both cases.</description></item>
+    /// </list>
     /// </remarks>
     /// <param name="value">The function to call.</param>
     /// <param name="thisObj">The this value inside the function call.</param>
@@ -6286,8 +6295,8 @@ public sealed partial class Engine : IDisposable
     /// <remarks>
     /// This is the <see cref="JsValue"/>-argument form: the arguments are already engine values and are
     /// passed through untouched. <see cref="Invoke(JsValue, object[])"/> is the CLR-argument form, which
-    /// converts each argument through <see cref="JsValue.FromObject"/> first. The two differ in nothing
-    /// else.
+    /// converts each argument through <see cref="JsValue.FromObject"/> first. Its remarks list what else
+    /// differs.
     /// </remarks>
     /// <param name="callable">The callable.</param>
     /// <param name="arguments">The arguments of the call.</param>
