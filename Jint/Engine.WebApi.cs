@@ -1265,7 +1265,7 @@ internal sealed class WebApiEngineState
             body.OnEngineReset(retiring);
         }
 
-        AbandonFetchBodies(disposing: false);
+        AbandonFetchBodies(retiring ? "the engine was retired" : "the engine's globals were restored");
         AbandonEventSources();
         AbandonXhrOperations();
         AbandonWebSockets();
@@ -1549,7 +1549,7 @@ internal sealed class WebApiEngineState
         return taken;
     }
 
-    private void AbandonFetchBodies(bool disposing)
+    private void AbandonFetchBodies(string why)
     {
         if (_fetchBodies is not { Count: > 0 } bodies)
         {
@@ -1561,7 +1561,7 @@ internal sealed class WebApiEngineState
 
         foreach (var body in pendingBodies)
         {
-            body.Abandon(disposing);
+            body.Abandon(why);
         }
     }
 
@@ -1592,7 +1592,7 @@ internal sealed class WebApiEngineState
             body.OnEngineDisposed();
         }
 
-        AbandonFetchBodies(disposing: true);
+        AbandonFetchBodies("the engine was disposed");
         ReleaseHostAbortBridges();
         CloseBroadcastChannels();
         CloseMessagePorts();

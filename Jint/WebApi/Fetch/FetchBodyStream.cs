@@ -223,7 +223,7 @@ internal sealed class FetchBodyStream : IDisposable
     /// reactions that erroring schedules carry the ending cycle's generation and are discarded when the
     /// restore bumps it, which is what keeps the previous cycle's continuations out of the restored engine.
     /// </remarks>
-    internal void Abandon(bool disposing)
+    internal void Abandon(string why)
     {
         if (_finished)
         {
@@ -233,7 +233,6 @@ internal sealed class FetchBodyStream : IDisposable
         _finished = true;
         CancelTransport();
 
-        var why = disposing ? "the engine was disposed" : "the engine's globals were restored";
         ReadableByteStreamControllerOperations.Error(
             _stream.ByteController,
             _realm.Intrinsics.TypeError.Construct($"Failed to fetch: {why} while the response body was still streaming"));

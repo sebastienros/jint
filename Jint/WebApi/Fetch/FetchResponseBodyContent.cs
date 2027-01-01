@@ -34,7 +34,9 @@ internal sealed class FetchResponseBodyContent : HttpContent, IStreamLockHolder
 {
     private readonly Engine _engine;
     private readonly JsReadableStreamDefaultReader _reader;
-    private readonly EventLoopRegistration _registration;
+
+    // The cycle the stream belongs to. No memory budget goes with it: each read has one of its own.
+    private readonly int _generation;
     private readonly bool _drivesEngine;
     private readonly CancellationToken _invocationToken;
 
@@ -72,7 +74,7 @@ internal sealed class FetchResponseBodyContent : HttpContent, IStreamLockHolder
         _engine = engine;
         _drivesEngine = drivesEngine;
         _invocationToken = invocationToken;
-        _registration = engine.CaptureEventLoopRegistration();
+        _generation = engine.EventLoopGeneration;
 
         // From here on the script cannot read the body it answered with.
         _reader = ReadableStreamOperations.AcquireDefaultReader(stream, holder: this);
@@ -162,17 +164,21 @@ internal sealed class FetchResponseBodyContent : HttpContent, IStreamLockHolder
 
         try
         {
+            ReadOnlyMemory<byte> rest;
             lock (_gate)
             {
                 ThrowIfFailed();
+
+                // Under the gate, because a dispose on another thread clears it.
+                rest = _rest;
             }
 
+            ThrowIfCanceled(cancellationToken);
             if (buffer.IsEmpty)
             {
                 return 0;
             }
 
-            var rest = _rest;
             if (rest.IsEmpty)
             {
                 if (await NextChunkAsync(cancellationToken).ConfigureAwait(false) is not { } chunk)
@@ -197,7 +203,7 @@ internal sealed class FetchResponseBodyContent : HttpContent, IStreamLockHolder
     /// <summary>The next chunk of the stream, or <see langword="null"/> at its end.</summary>
     private async ValueTask<byte[]?> NextChunkAsync(CancellationToken cancellationToken)
     {
-        cancellationToken.ThrowIfCancellationRequested();
+        ThrowIfCanceled(cancellationToken);
 
         ChunkRead read;
         lock (_gate)
@@ -238,6 +244,16 @@ internal sealed class FetchResponseBodyContent : HttpContent, IStreamLockHolder
         }
     }
 
+    /// <summary>
+    /// A read ends with its own token and, for an awaited body, with that of the invocation: the client it was for has
+    /// gone. The polled shape has no token of the invocation here, and tells the script with <c>request.signal</c>.
+    /// </summary>
+    private void ThrowIfCanceled(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        _invocationToken.ThrowIfCancellationRequested();
+    }
+
     private void ThrowIfFailed()
     {
         ObjectDisposedException.ThrowIf(_disposed, typeof(HttpContent));
@@ -255,17 +271,36 @@ internal sealed class FetchResponseBodyContent : HttpContent, IStreamLockHolder
 
     private async Task PullAsEntryAsync(ChunkRead read, CancellationToken cancellationToken)
     {
+        // Either token ends the wait.
+        CancellationTokenSource? either = null;
+        var wait = cancellationToken;
+        if (!wait.CanBeCanceled)
+        {
+            wait = _invocationToken;
+        }
+        else if (_invocationToken.CanBeCanceled && wait != _invocationToken)
+        {
+            either = CancellationTokenSource.CreateLinkedTokenSource(wait, _invocationToken);
+            wait = either.Token;
+        }
+
         try
         {
             // The reservation carries the token of the invocation, so pull() runs under what the handler ran under. The
-            // token of the read only ends the wait: it must not stop pull() half way.
+            // token of the read does not stop pull() half way.
             var owner = _engine.ReserveAsyncHostOperation(entryToken: _invocationToken);
             await _engine.RunOnReservationAsync(
                 owner,
                 (body: this, read),
                 static (_, state) => state.body.PullAsEntry(state.read),
-                cancellationToken,
-                generation: _registration.Generation).ConfigureAwait(false);
+                wait,
+                generation: _generation).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (either is { IsCancellationRequested: true })
+        {
+            // Said with the token that fired, not with the one made here.
+            ThrowIfCanceled(cancellationToken);
+            throw;
         }
         catch (InvalidOperationException) when (_takenByEngine)
         {
@@ -276,6 +311,10 @@ internal sealed class FetchResponseBodyContent : HttpContent, IStreamLockHolder
             }
 
             throw;
+        }
+        finally
+        {
+            either?.Dispose();
         }
     }
 
@@ -296,6 +335,9 @@ internal sealed class FetchResponseBodyContent : HttpContent, IStreamLockHolder
             // An entry of its own, so the limits are fresh for each read.
             _engine.ExecuteWithConstraints(_engine.Options.Strict, () =>
             {
+                // What the invocation left to run, such as the reaction to a stream's start(), goes first. It runs on the
+                // invocation's budget, and a pull() that it began for this read would too.
+                _engine.RunAvailableContinuations();
                 Issue(read);
                 return true;
             });
@@ -309,7 +351,7 @@ internal sealed class FetchResponseBodyContent : HttpContent, IStreamLockHolder
         if (!read.Posted)
         {
             read.Posted = true;
-            _engine.AddToEventLoop(() => Issue(read), _registration, EventLoopJobKind.Task);
+            _engine.AddToEventLoop(() => Issue(read), _generation, EventLoopJobKind.Task);
         }
 
         return read.Answered.WaitAsync(cancellationToken);
@@ -380,6 +422,10 @@ internal sealed class FetchResponseBodyContent : HttpContent, IStreamLockHolder
         if (!bytes.IsEmpty)
         {
             read.Chunk = bytes.ToArray();
+
+            // Here and not at the read: a pipe or a pull() that keeps itself going runs under the budget it began with,
+            // whoever asks, and its chunks arrive under that one.
+            _engine._memoryLimitConstraint?.RestartBudget();
             read.Answer();
         }
         else if (read.Pulling)
@@ -478,11 +524,14 @@ internal sealed class FetchResponseBodyContent : HttpContent, IStreamLockHolder
     /// <inheritdoc />
     public void EndWithCycle(JsValue error)
     {
+        // A limit ends a cycle too, and then there is no order of the host's calls that would have helped.
         var why = _engine.DescribeAbandonment(
-            _registration.Generation,
+            _generation,
             "The response body",
             onRetirement: "Send the body first, then retire the engine.",
-            onCycleEnd: "Send the body first, then restore the engine.");
+            onCycleEnd: _engine.EventLoop.LastCycleEnd is { ByHost: true }
+                ? "Send the body first, then restore the engine."
+                : "The rest of the body cannot be produced, so abort the response.");
 
         End(new InvalidOperationException(why), byEngine: true);
 
@@ -520,7 +569,7 @@ internal sealed class FetchResponseBodyContent : HttpContent, IStreamLockHolder
         // The job below may never run, so the token lets go of the engine here. The list entry goes with the job.
         Volatile.Read(ref _abortBridge)?.Detach();
 
-        if (!open || _engine.IsDisposed || _engine.IsRetired || _engine.HasCycleEnded(_registration.Generation))
+        if (!open || _engine.IsDisposed || _engine.IsRetired || _engine.HasCycleEnded(_generation))
         {
             return;
         }
@@ -548,7 +597,7 @@ internal sealed class FetchResponseBodyContent : HttpContent, IStreamLockHolder
         }
         else
         {
-            _engine.AddToEventLoop(() => Cancel(read), _registration, EventLoopJobKind.Task);
+            _engine.AddToEventLoop(() => Cancel(read), _generation, EventLoopJobKind.Task);
         }
     }
 

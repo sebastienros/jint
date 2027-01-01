@@ -461,9 +461,10 @@ public partial class Engine
         /// <para>
         /// <b>An answer whose body is a stream is streamed.</b> The content of such a response has no length,
         /// and each read of it takes one chunk from the script's stream. A read only queues its work, so the
-        /// host pumps until the read has finished, as it does for the operation. The body can be read once,
-        /// asynchronously. Send it before restoring, retiring or disposing the engine: a read after that
-        /// fails. Disposing the response cancels the stream on a later turn.
+        /// host pumps until the read has finished, as it does for the operation. Those pumps share one budget of
+        /// constraints until the next call, so for a long body call <c>Constraints.Reset()</c> before each. The
+        /// body can be read once, asynchronously. Send it before restoring, retiring or disposing the engine: a
+        /// read after that fails. Disposing the response cancels the stream on a later turn.
         /// </para>
         /// <para>
         /// <b>Every failure of the invocation arrives through the operation</b>, even the ones that happen
@@ -645,10 +646,11 @@ public partial class Engine
         /// <b>An answer whose body is a stream is streamed.</b> The content of such a response has no length,
         /// and each read of it is an entry into the engine that takes one chunk from the script's stream, with
         /// fresh constraints and <c>PromiseTimeout</c> on its wait. The token of a read only ends that wait: the
-        /// next read gets the chunk. The engine works for this request until the body has ended. The body can
-        /// be read once, asynchronously; send it before restoring, retiring or disposing the engine, and
-        /// dispose the response to cancel the stream early. <c>request.signal</c> follows
-        /// <paramref name="cancellationToken"/> until the body ends.
+        /// next read gets the chunk. <paramref name="cancellationToken"/> covers the body too: once it fires, a
+        /// read throws <see cref="OperationCanceledException"/> carrying it. The engine works for this request
+        /// until the body has ended. The body can be read once, asynchronously; send it before restoring,
+        /// retiring or disposing the engine, and dispose the response to cancel the stream early.
+        /// <c>request.signal</c> follows <paramref name="cancellationToken"/> until the body ends.
         /// </para>
         /// </remarks>
         /// <param name="request">

@@ -264,6 +264,23 @@ public sealed class MemoryLimitConstraint : Constraint
     internal bool HasExceeded => _activeState is { Exceeded: true };
 
     /// <summary>
+    /// Starts the budget of the operation in progress over, because a part of its work has left the engine: a chunk of a
+    /// streamed answer that the host has taken. Such a body has no end of its own, so the limit holds from one chunk to
+    /// the next. An armed <see cref="Begin"/> window belongs to the host and is left alone, as is an operation that has
+    /// gone over the limit already.
+    /// </summary>
+    internal void RestartBudget()
+    {
+        if (_activeState is not { Exceeded: false } state || ReferenceEquals(state, _explicitOperation))
+        {
+            return;
+        }
+
+        state.AllocatedBytes = 0;
+        StartSegment();
+    }
+
+    /// <summary>
     /// Charges the active operation for a concatenation that defers its copy instead of making it
     /// (<see cref="Native.JsString.Concat"/>), as if the characters had been allocated where the copy would
     /// have been (sebastienros/jint#4162).
