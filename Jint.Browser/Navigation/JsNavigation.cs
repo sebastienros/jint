@@ -413,9 +413,13 @@ internal sealed class JsNavigation : JsEventTarget
         }
     }
 
-    internal void Failed(long id, string message)
+    /// <remarks>
+    /// Script is told that the navigation failed and no more: why can name where a redirect led and what the host's
+    /// policy is, and the page's errors have that.
+    /// </remarks>
+    internal void Failed(long id)
     {
-        if (_ongoing is { } operation && operation.Id == id) Abort(operation, Error(DomExceptionNames.Network, message));
+        if (_ongoing is { } operation && operation.Id == id) Abort(operation, Error(DomExceptionNames.Network, "The navigation failed."));
     }
 
     /// <summary>https://html.spec.whatwg.org/multipage/nav-history-apis.html#inform-the-navigation-api-about-aborting-navigation.</summary>

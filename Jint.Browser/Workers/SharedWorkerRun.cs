@@ -55,6 +55,12 @@ internal sealed class SharedWorkerRun
         var run = new SharedWorkerRun(registry, entry, engine, termination);
         try
         {
+            if (engine.Options.Modules.ModuleLoader is PageModuleLoader loader)
+            {
+                // The worker's own request log is no page's to read, so its pages' errors are where the cause goes.
+                loader.LoadFailed = exception => registry.ReportError(entry, exception, entry.Settings.Name);
+            }
+
             engine._webApi!.OwningSharedWorker = run.Connection;
             WorkerGlobalScope.InstallShared(run.Connection, run.Close, run.ImportScripts);
             engine.AddToEventLoop(run.StartScript, run._generation, EventLoopJobKind.Task);
@@ -159,33 +165,7 @@ internal sealed class SharedWorkerRun
         {
             Throw.TypeError(_engine.Realm, "Module scripts don't support importScripts().");
         }
-        var urls = new Uri[arguments.Length];
-        for (var i = 0; i < urls.Length; i++)
-        {
-            var parsed = PageUrl.Parse(TypeConverter.ToString(arguments[i]), _entry.Key.Url);
-            if (parsed is null || PageUrl.ToUri(parsed) is not { } uri)
-            {
-                WorkerErrors.ThrowDomException(_engine, _engine.Realm, DomExceptionNames.Syntax,
-                    "Invalid importScripts URL.");
-                return JsValue.Undefined;
-            }
-            urls[i] = uri;
-        }
-        foreach (var url in urls)
-        {
-            string source;
-            try
-            {
-                source = Loader.LoadScript(_engine, url, "same-origin");
-            }
-            catch (Exception exception) when (!Throw.MustPropagateHostException(exception))
-            {
-                WorkerErrors.ThrowDomException(_engine, _engine.Realm, DomExceptionNames.Network, exception.Message);
-                return JsValue.Undefined;
-            }
-            _engine.Execute(source, url.AbsoluteUri);
-        }
-        return JsValue.Undefined;
+        return Loader.ImportScripts(_engine, arguments, _entry.Key.Url);
     }
 
     private void Close()

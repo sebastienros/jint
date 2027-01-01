@@ -118,7 +118,8 @@ internal sealed class ThreadPerWorkerProvider : WorkerProvider, IClassicWorkerPr
     }
 
     JsValue IClassicWorkerProvider.ImportScripts(Engine worker, JsValue[] arguments)
-        => ((PageModuleLoader) worker.Options.Modules.ModuleLoader).ImportScripts(worker, arguments);
+        => ((PageModuleLoader) worker.Options.Modules.ModuleLoader)
+            .ImportScripts(worker, arguments, worker.Options.WebApi.Fetch.BaseUrl!.AbsoluteUri);
 
     internal Engine? CreateSharedWorkerEngine(WorkerRequest request, Uri url, string credentials)
         => CreateEngine(request, url, credentials);
@@ -209,7 +210,7 @@ internal sealed class ThreadPerWorkerProvider : WorkerProvider, IClassicWorkerPr
             options.WebApi.Fetch.Origin = baseUrl.GetLeftPart(UriPartial.Authority);
 
             options.Host.Factory = static _ => new ImportMetaHost();
-            options.Modules.ModuleLoader = new PageModuleLoader(
+            var pageLoader = new PageModuleLoader(
                 _network,
                 requests,
                 client,
@@ -222,6 +223,13 @@ internal sealed class ThreadPerWorkerProvider : WorkerProvider, IClassicWorkerPr
                 entryUrl,
                 documentUrl,
                 request.Parent.Options.WebApi.Fetch.ReferrerPolicy);
+            if (sharedUrl is null)
+            {
+                // A shared worker's failures go to every page that holds it, which SharedWorkerRun sees to.
+                var name = request.Name;
+                pageLoader.LoadFailed = exception => _page.RecordWorkerError(exception, name);
+            }
+            options.Modules.ModuleLoader = pageLoader;
         }
 
         if (sharedUrl is not null && options.Modules.ModuleLoader is PageModuleLoader loader)

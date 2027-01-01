@@ -841,7 +841,7 @@ public sealed partial class Page
     private void RejectBeforeStart(NavigationRequest request, Exception failure)
     {
         if (request.NavigationId != 0)
-            PageRuntime.Find(_loop.CurrentEngine!)?.Dom.ExistingNavigation?.Failed(request.NavigationId, failure.Message);
+            PageRuntime.Find(_loop.CurrentEngine!)?.Dom.ExistingNavigation?.Failed(request.NavigationId);
         if (_capturingNavigation)
         {
             _capturedNavigation = request with { PreflightFailure = failure };
@@ -851,19 +851,22 @@ public sealed partial class Page
         _recorder.Add(PageErrorKind.ReportedError, failure.Message, "Navigation");
     }
 
+    /// <summary>Reports the failure of a navigation that no caller of the host is waiting for.</summary>
     private async Task ReportNavigationFailureAsync(NavigationRequest request, string message)
     {
-        if (request.NavigationId == 0)
-        {
-            _recorder.Add(PageErrorKind.ReportedError, message, "Navigation");
-            return;
-        }
+        _recorder.Add(PageErrorKind.ReportedError, message, "Navigation");
+        if (request.NavigationId != 0) await FailScriptNavigationAsync(request).ConfigureAwait(false);
+    }
+
+    /// <summary>Rejects what the Navigation API handed script for this navigation.</summary>
+    private async Task FailScriptNavigationAsync(NavigationRequest request)
+    {
         try
         {
             await _loop.PostAsync(engine =>
             {
                 if (_history.CurrentDocumentId == request.SourceDocumentId)
-                    PageRuntime.Find(engine)?.Dom.ExistingNavigation?.Failed(request.NavigationId, message);
+                    PageRuntime.Find(engine)?.Dom.ExistingNavigation?.Failed(request.NavigationId);
                 return true;
             }).ConfigureAwait(false);
         }
@@ -1047,9 +1050,11 @@ public sealed partial class Page
             FailPendingNavigationWaiters();
             throw;
         }
-        catch (NavigationFailedException exception) when (request.NavigationId != 0)
+        catch (NavigationFailedException) when (request.NavigationId != 0)
         {
-            await ReportNavigationFailureAsync(request, exception.Message).ConfigureAwait(false);
+            // Script hears of it while this navigation still has the gate. The cause goes with the exception, to the
+            // host that called or to Start, which records it.
+            await FailScriptNavigationAsync(request).ConfigureAwait(false);
             throw;
         }
         catch (ObjectDisposedException) when (closing.IsCancellationRequested)

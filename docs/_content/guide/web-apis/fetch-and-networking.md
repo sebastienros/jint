@@ -38,6 +38,7 @@ var engine = new Engine(options => options.UseFetch(fetch => fetch.BlockBadPorts
 ```
 
 `Jint.Browser` follows the same setting for a page's loads and workers: set it with `BrowserOptions.ConfigureEngine`.
+A page's `Errors` and `Requests` say why a load of its own was refused. Its script is told only that it failed.
 
 `blob:` and `data:` URLs never reach the transport: the engine answers them itself, so `AllowedSchemes`,
 `UrlFilter`, the concurrency cap and an observer never see them, and they work however the scheme list is

@@ -383,6 +383,27 @@ public sealed class SharedWorkerTests
         fixture.Page.Errors.Should().BeEmpty();
     }
 
+    /// <summary>
+    /// A dedicated worker's <c>importScripts</c> always asked for a JavaScript MIME type and a shared one did not:
+    /// https://html.spec.whatwg.org/multipage/webappapis.html#fetch-a-classic-worker-imported-script.
+    /// </summary>
+    [Test]
+    public async Task ImportScriptsRefusesAScriptWithoutAJavaScriptMimeType()
+    {
+        await using var fixture = await LoopbackPage.CreateAsync(server => server
+            .MapHtml("/index.html", "")
+            .Map("/data.txt", _ => LoopbackResponse.Text("outcome = 'ran';"))
+            .Map("/worker.js", _ => LoopbackResponse.Bytes(
+                "var outcome; try { importScripts('data.txt'); } catch (e) { outcome = e.name; }"
+                + "onconnect = e => e.ports[0].postMessage(outcome);", "text/javascript")));
+        await fixture.Page.NavigateAsync(fixture.Url("/index.html"));
+        await fixture.Page.EvaluateAsync(
+            "globalThis.reply = ''; const w = new SharedWorker('/worker.js'); w.port.onmessage = e => reply = e.data;");
+        await fixture.Page.WaitForAsync("reply !== ''", _wait);
+
+        (await fixture.Page.EvaluateAsync<string>("reply")).Should().Be("NetworkError");
+    }
+
     [TestCase("classic")]
     [TestCase("module")]
     public async Task SyntaxErrorsFailStartup(string type)

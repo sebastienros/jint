@@ -918,7 +918,8 @@ code between the script and the socket.
   socket is opened.
 - `Options.WebApi.Fetch.BlockBadPorts` is on by default: a request or WebSocket handshake to a port of the Fetch
   Standard's [port blocking](https://fetch.spec.whatwg.org/#port-blocking) list, the ports of protocols such as ssh
-  and smtp, is refused on every hop, before `UrlFilter` and any observer.
+  and smtp, is refused on every hop, whatever `UrlFilter` answers, and before an observer or a `Jint.Browser` route
+  can answer.
 - `Options.WebApi.Fetch.UrlFilter` is the host's allow-list, and is **re-run on every
   redirect hop**: Jint drives redirects itself with `AllowAutoRedirect` off, so no hop
   escapes the check.
