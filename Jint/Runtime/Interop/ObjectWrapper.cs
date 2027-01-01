@@ -8,6 +8,7 @@ using Jint.Native;
 using Jint.Native.Array;
 using Jint.Native.Iterator;
 using Jint.Native.Object;
+using Jint.Native.Promise;
 using Jint.Native.Symbol;
 using Jint.Runtime.Descriptors;
 using Jint.Runtime.Descriptors.Specialized;
@@ -1771,7 +1772,7 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
         /// sequence's own <c>foreach</c> has disposed it by then. Once only: a close through a CreateAsyncFromSyncIterator
         /// wrapper can reach it from the wrapper's <c>return</c> and from the loop's close both.
         /// </summary>
-        private protected override void CloseNativeState(CompletionType completion)
+        private protected override void CloseNativeState(CompletionType completion, Exception? interruption)
         {
             if (_released)
             {
@@ -1783,7 +1784,7 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
             {
                 _enumerator.Dispose();
             }
-            catch (Exception e) when (completion == CompletionType.Throw && !Throw.MustPropagateHostException(e))
+            catch (Exception e) when (CloseDiscards(completion, interruption, e))
             {
                 // IteratorClose step 5: the throw that is closing the iterator wins over the host's.
             }
@@ -1792,6 +1793,7 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
         public override bool TryIteratorStep(out ObjectInstance nextItem)
         {
             var completed = false;
+            Exception? interruption = null;
             try
             {
                 var hasNext = _enumerator.MoveNext();
@@ -1806,6 +1808,10 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
 
                 completed = true;
             }
+            catch (Exception e) when (Interruption.Note(e, out interruption))
+            {
+                throw;
+            }
             finally
             {
                 // A step that throws completes IteratorStepValue abruptly, which marks the record done, so no
@@ -1814,7 +1820,7 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
                 // The native close, never IteratorClose: no `return` is read or called for a step that failed.
                 if (!completed)
                 {
-                    CloseNativeState(CompletionType.Throw);
+                    CloseNativeState(CompletionType.Throw, interruption);
                 }
             }
 
@@ -1836,22 +1842,23 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
 
         // The native close IteratorClose reaches when the iterator is left early, after a `return` or in place of one
         // (sebastienros/jint#4406). Release disposes once, however often this is reached.
-        private protected override void CloseNativeState(CompletionType completion)
+        private protected override void CloseNativeState(CompletionType completion, Exception? interruption)
         {
             try
             {
                 Release();
             }
-            catch (Exception e) when (completion == CompletionType.Throw && !Throw.MustPropagateHostException(e))
+            catch (Exception e) when (CloseDiscards(completion, interruption, e))
             {
                 // IteratorClose step 5: under a throw completion the script's error wins over what the host's Dispose
-                // raises - but not over an exception that ends the run, a constraint that tripped inside it.
+                // raises - but not over an exception that ends the run, unless another one is leaving already.
             }
         }
 
         public override bool TryIteratorStep(out ObjectInstance nextItem)
         {
             var completed = false;
+            Exception? interruption = null;
             try
             {
                 var hasNext = _enumerator.MoveNext();
@@ -1865,6 +1872,10 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
 
                 completed = true;
             }
+            catch (Exception e) when (Interruption.Note(e, out interruption))
+            {
+                throw;
+            }
             finally
             {
                 // A step that throws - the host's MoveNext or Current, the conversion, a constraint - completes
@@ -1873,7 +1884,7 @@ public class ObjectWrapper : ObjectInstance, IObjectWrapper, IEquatable<ObjectWr
                 // close, never IteratorClose: no `return` is read or called for a step that failed.
                 if (!completed)
                 {
-                    CloseNativeState(CompletionType.Throw);
+                    CloseNativeState(CompletionType.Throw, interruption);
                 }
             }
 

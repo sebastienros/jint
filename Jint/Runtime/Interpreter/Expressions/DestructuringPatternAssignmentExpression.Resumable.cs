@@ -154,6 +154,7 @@ internal sealed partial class DestructuringPatternAssignmentExpression
         // "If iteratorRecord.[[Done]] is false, return ? IteratorClose(iteratorRecord, result)": a normal completion
         // and an abrupt one both close the iterator, a suspension does not, since the pattern is not over.
         var completionType = CompletionType.Normal;
+        Exception? interruption = null;
         var close = true;
         try
         {
@@ -278,7 +279,7 @@ internal sealed partial class DestructuringPatternAssignmentExpression
             // in its place that a function called here catches.
             completionType = CompletionType.Normal;
         }
-        catch (Exception exception) when (JintForInForOfStatement.LeavingOnException(exception, out completionType))
+        catch (Exception exception) when (JintForInForOfStatement.LeavingOnException(exception, out completionType, out interruption))
         {
             // Unreachable: the filter always declines.
             throw;
@@ -287,7 +288,7 @@ internal sealed partial class DestructuringPatternAssignmentExpression
         {
             if (close && !done)
             {
-                iterator.Close(completionType);
+                iterator.Close(completionType, interruption);
             }
         }
 

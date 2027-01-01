@@ -182,6 +182,19 @@ public class HostInterruptionStackTests
         Shape.Of("spread, step", "[...steps(n)];"),
         Shape.Of("call with a spread, step", "Math.max(...steps(n));"),
 
+        Shape.Of("for-of, closed", "for (const f of closes(() => descend(n - 1))) f();"),
+        Shape.Of("for-of in a generator, closed", "(function* () { for (const f of closes(() => descend(n - 1))) f(); })().next();"),
+        Shape.Of("Array.from, closed", "Array.from(closes(1), () => descend(n - 1));"),
+        Shape.Of("Set, closed", "new S(closes(() => descend(n - 1)));", "class S extends Set { add(value) { value(); } }"),
+        Shape.Of("array pattern, closed", "const [x = descend(n - 1)] = closes(undefined);"),
+        Shape.Of("array pattern in a generator, closed", "(function* () { let x; [x = descend(n - 1)] = closes(undefined); })().next();"),
+        Shape.Of("array pattern of a parameter, closed", "(([x = descend(n - 1)]) => { })(closes(undefined));"),
+        Shape.Of("map, closed", "Iterator.from(closes(1)).map(() => descend(n - 1)).next();"),
+        Shape.Of("forEach of an iterator, closed", "Iterator.from(closes(1)).forEach(() => descend(n - 1));"),
+        Shape.Of("take, limit, closed", "Iterator.prototype.take.call(closes(1), { valueOf() { descend(n - 1); return 1; } });"),
+        Shape.Of("Iterator.zip, closed", "Iterator.zip([closes(1), steps(n)]).next();"),
+        Shape.Of("Iterator.zip, opening an iterable, closed", "Iterator.zip([closes(1), { [Symbol.iterator]() { descend(n - 1); return [].values(); } }]);"),
+
         Shape.Of("array pattern, step", "const [x] = steps(n);"),
         Shape.Of("array pattern, step of an elision", "const [,] = steps(n);"),
         Shape.Of("array pattern, step of a rest", "const [...x] = steps(n);"),
@@ -261,6 +274,9 @@ public class HostInterruptionStackTests
         Shape.Of("dictionary, set with a number as the key", "numberedEntries('Item', once(() => descend(n - 1)))[1] = null;"),
         Shape.Of("dictionary, delete", "delete entries('Remove', once(() => descend(n - 1))).x;"),
         Shape.Of("dictionary, keys", "Object.keys(entries('Keys', once(() => descend(n - 1))));"),
+        Shape.Of("for-of, closed by an enumerator", "for (const x of enumerable(() => stop())) descend(n - 1);"),
+        Shape.Of("Array.from, closed by an enumerator", "Array.from(enumerable(() => stop()), () => descend(n - 1));"),
+        Shape.Of("array pattern, closed by an enumerator", "const [{ x = descend(n - 1) }] = enumerable(() => stop());"),
         Shape.Of("proxy handler", "host.Callback = () => descend(n - 1); trapped.x;"),
         Shape.Of("function of the host", "hostFunction(() => descend(n - 1));"),
         Shape.Of("script that the host runs", "globalThis.next = () => descend(n - 1); evaluate('next();');"),
@@ -387,6 +403,10 @@ public class HostInterruptionStackTests
             function iterator(n) { return { __proto__: Iterator.prototype, next() { descend(n - 1); return { done: true }; } }; }
             function endless(methods) { return { [Symbol.iterator]() { return this; }, next() { return { done: false }; }, ...methods }; }
             function* delegates(methods) { yield* endless(methods); }
+            function closes(value) {
+                let left = 1;
+                return { [Symbol.iterator]() { return this; }, next() { return { value, done: left-- === 0 }; }, return() { stop(); return { }; } };
+            }
 
             // The engine can call a member of the host more than once for one operation.
             function once(f) { return () => { const g = f; f = () => { }; g(); }; }
@@ -397,6 +417,7 @@ public class HostInterruptionStackTests
         }
 
         engine.SetValue("numbers", new Func<Action, IEnumerable<int>>(Numbers));
+        engine.SetValue("enumerable", new Func<Action, IEnumerable<object>>(OneValue));
         engine.SetValue("evaluate", new Action<string>(script => engine.Execute(script)));
         engine.SetValue("run", new Action<Action>(static x => x()));
         engine.SetValue("run2", new Action<int, Action>(static (_, x) => x()));
@@ -459,6 +480,19 @@ public class HostInterruptionStackTests
     {
         before();
         yield return 1;
+    }
+
+    /// <summary>One value, from an enumerator that calls <paramref name="disposed"/> when it is disposed.</summary>
+    private static IEnumerable<object> OneValue(Action disposed)
+    {
+        try
+        {
+            yield return new Counted(static () => { });
+        }
+        finally
+        {
+            disposed();
+        }
     }
 
     /// <summary>The engine cannot compile a call with a type that only this class sees.</summary>

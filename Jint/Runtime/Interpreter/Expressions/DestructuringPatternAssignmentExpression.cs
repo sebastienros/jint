@@ -3,6 +3,7 @@ using Jint.Native;
 using Jint.Native.Array;
 using Jint.Native.Iterator;
 using Jint.Native.Object;
+using Jint.Native.Promise;
 using Environment = Jint.Runtime.Environments.Environment;
 
 namespace Jint.Runtime.Interpreter.Expressions;
@@ -350,6 +351,7 @@ internal sealed partial class DestructuringPatternAssignmentExpression : JintExp
         // (DestructuringAssignmentEvaluation / BindingInitialization: "If iteratorRecord.[[Done]] is false, return
         // ? IteratorClose(iteratorRecord, result)").
         var completionType = CompletionType.Throw;
+        Exception? interruption = null;
         var done = false;
         uint i = 0;
         try
@@ -460,12 +462,17 @@ internal sealed partial class DestructuringPatternAssignmentExpression : JintExp
             }
 
             completionType = CompletionType.Normal;
+            interruption = null;
+        }
+        catch (Exception e) when (Interruption.Note(e, out interruption))
+        {
+            throw;
         }
         finally
         {
             if (!done && iterator is not null)
             {
-                iterator.Close(completionType);
+                iterator.Close(completionType, interruption);
             }
         }
 
