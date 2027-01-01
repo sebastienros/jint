@@ -34,9 +34,13 @@ public class HandlerOwnershipTests
             for (let i = 0; i < 3; i++) { { const y = i * 2; sum += inner(y); } }
             for (const v of [1, 2]) { sum += v; }
             for (const k in { a: 1, b: 2 }) { sum += k.length; }
+            for (const { p = tag, q: [r = p] = [] } of [{}, { p: 1 }]) { sum += p + r; }
             try { throw tag; } catch (e) { sum += e; }
+            try { throw { tag }; } catch ({ tag: e, f = e + tag }) { sum += f; }
+            sum += pattern({ a: tag });
             return sum;
         }
+        function pattern({ a, b = a + tag }, [c = tag, ...d] = [], ...[e = tag]) { ({ a, b = tag } = { a: c }); [d.x = tag] = []; return a + b + d.x + e; }
         function constant() { return 42; }
         function empty() { return [{}, []].length + -1 + (2 + 3); }
         var Base = class { #p = tag; field = tag + 1; static s = tag; static { this.t = tag; } get p() { return this.#p; } ['c' + 1]() { return tag; } };
@@ -157,7 +161,7 @@ public class HandlerOwnershipTests
     private static List<Type> TypesOf(IEnumerable<object> objects) => objects.Select(x => x.GetType()).Distinct().ToList();
 
     private static bool IsHandler(object candidate)
-        => candidate is JintExpression or JintStatement or JintStatementList or JintFunctionDefinition or ClassDefinition;
+        => candidate is JintExpression or JintStatement or JintStatementList or JintFunctionDefinition or ClassDefinition or DestructuringPatternHandler or ParameterListHandler;
 
     private static bool BelongsToAnEngine(object candidate) => candidate is Engine or Environment or ObjectInstance;
 

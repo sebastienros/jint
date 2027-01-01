@@ -1499,56 +1499,36 @@ public sealed partial class Engine : IDisposable
     }
 
     // Per-engine cache of the interpreter handler built for a property key expression that has to be
-    // evaluated — every computed key (`{ [k]: v }`, `class { [k]() {} }`, `({ [k]: v } = o)`) plus the
-    // literal keys of a destructuring pattern — and for the defaults and member targets of a destructuring
-    // pattern that may suspend, which static code walks with no handler tree of its own to hang them on
-    // (DestructuringPatternAssignmentExpression.Resumable.cs). Keyed on the stable AST node and engine-owned
-    // for the same lifetime reasons as _functionDefinitions above: a handler tree accumulates engine-affine
-    // per-node inline caches, so it must not be published to the AST's UserData and shared across engines.
+    // evaluated and has no handler around it to hang on: the computed keys of object literals and classes
+    // (`{ [k]: v }`, `class { [k]() {} }`). Keyed on the stable AST node and engine-owned for the same lifetime
+    // reasons as _functionDefinitions above: a handler tree accumulates engine-affine per-node inline caches, so it
+    // must not be published to the AST's UserData and shared across engines.
     //
     // Identity is what makes this correct, not merely cheaper. Everything a suspension parks for its
     // replay — LeftOperandSuspendData, AdditionChainSuspendData, the argument buffers — is keyed on the
     // handler instance that parked it, so a key expression rebuilt on every evaluation can never find its
     // own parked state. Building it afresh made `{ [f() + await g()]: 1 }` replay the whole key subtree
-    // and call f twice (issue #3142), and `[a = side() + await p] = []` call side twice (issue #4313).
+    // and call f twice (issue #3142).
     // The ceiling can empty the cache while a frame is suspended in such a handler, so that frame parks the
     // handler itself (KeyHandlerSuspendData).
     private Dictionary<Expression, JintExpression>? _propertyKeyExpressions;
 
     /// <summary>
-    /// Evaluates an expression that has no handler of its own in the tree around it, through the cache above: to its
-    /// value, to a function or class called <paramref name="functionName"/> when that is given, or, for
-    /// <paramref name="asReference"/>, to what <see cref="JintExpression.Evaluate"/> answers.
+    /// Evaluates an expression that has no handler of its own in the tree around it, through the cache above.
     /// </summary>
     /// <remarks>
     /// When the frame suspends inside, it keeps the handler, and the resume takes it from there. The frame and not the
     /// cache, which can be emptied before the resume, and not a weak table keyed by the node, which would keep the
     /// engine alive as long as a prepared script that engines share.
     /// </remarks>
-    internal object EvaluatePropertyKeyExpression(
-        EvaluationContext context,
-        Expression expression,
-        string? functionName = null,
-        bool asReference = false)
+    internal JsValue EvaluatePropertyKeyExpression(EvaluationContext context, Expression expression)
     {
         var suspendable = ExecutionContext.Suspendable;
         var handler = suspendable is { IsResuming: true } && suspendable.Data.TryTake(expression, out KeyHandlerSuspendData? parked)
             ? parked.Handler
             : GetOrBuildPropertyKeyExpression(expression);
 
-        object result;
-        if (asReference)
-        {
-            result = handler.Evaluate(context);
-        }
-        else if (functionName is not null)
-        {
-            result = handler.EvaluateNamed(context, functionName);
-        }
-        else
-        {
-            result = handler.GetValue(context);
-        }
+        var result = handler.GetValue(context);
 
         if (suspendable is not null && suspendable.IsSuspended)
         {
@@ -4891,7 +4871,7 @@ public sealed partial class Engine : IDisposable
             // binding does. A host that substituted its own global through Host.CreateGlobalObject
             // has no such binding storage to mark and just takes the [[Set]]. The cast is the
             // reference's own invariant: an unresolvable reference is only ever built for an
-            // identifier that resolved on no environment — GetIdentifierReference below and the two
+            // identifier that resolved on no environment — ResolveBinding below and the two
             // JintIdentifierExpression sites — and all three carry the name as a JsString, the
             // former through JsString.Create and the latter two through Environment.BindingName.Value.
             if (Realm.GlobalObject is GlobalObject globalObject)
@@ -5439,43 +5419,29 @@ public sealed partial class Engine : IDisposable
     }
 
     /// <summary>
-    /// https://tc39.es/ecma262/#sec-resolvebinding
+    /// https://tc39.es/ecma262/#sec-resolvebinding in the current lexical environment. The reference is rented: who has
+    /// written through it returns it to the pool.
     /// </summary>
-    internal Reference ResolveBinding(string name, Environment? env = null)
+    internal Reference ResolveBinding(Environment.BindingName name)
     {
-        env ??= ExecutionContext.LexicalEnvironment;
-        return GetIdentifierReference(env, name, ExecutionContext.Strict);
-    }
-
-    private static Reference GetIdentifierReference(Environment? env, string name, bool strict)
-    {
-        Key key = name;
-
-        // Every exit from this loop hands the name to a Reference as a JsString, so build it once up
-        // front rather than at each return. The global environment — always the last link of the chain
-        // walked here — then gets it for free on the probe that needs a JsValue key: its own-property
-        // miss falls through to [[HasProperty]] on the global's prototype chain, and a name that lives
-        // there (an inherited accessor or non-writable data property, which assignment never shadows)
-        // is probed again on every single evaluation.
-        var nameValue = JsString.Create(name);
-        while (true)
+        ref readonly var executionContext = ref ExecutionContext;
+        for (Environment? env = executionContext.LexicalEnvironment; env is not null; env = env._outerEnv)
         {
-            if (env is null)
-            {
-                return new Reference(Reference.Unresolvable, nameValue, strict);
-            }
-
+            // The global environment, always the last link of the chain walked here, takes the JsValue key as well: its
+            // own-property miss falls through to [[HasProperty]] on the global's prototype chain, and a name that lives
+            // there (an inherited accessor or non-writable data property, which assignment never shadows) is probed again
+            // on every single evaluation.
             var found = env is GlobalEnvironment globalEnvironment
-                ? globalEnvironment.HasBinding(key, nameValue)
-                : env.HasBinding(key);
+                ? globalEnvironment.HasBinding(name.Key, name.Value)
+                : env.HasBinding(name.Key);
 
             if (found)
             {
-                return new Reference(env, nameValue, strict);
+                return _referencePool.Rent(env, name.Value, executionContext.Strict, thisValue: null);
             }
-
-            env = env._outerEnv;
         }
+
+        return _referencePool.Rent(Reference.Unresolvable, name.Value, executionContext.Strict, thisValue: null);
     }
 
     /// <summary>
@@ -5876,7 +5842,7 @@ public sealed partial class Engine : IDisposable
             // At this point, if hasParameterExpressions:
             // - VariableEnvironment = paramEnv (for eval vars during param init)
             // - LexicalEnvironment = paramEnv (for closures to capture)
-            env.AddFunctionParameters(context, func.Function, argumentsList);
+            func.GetParameterList(context).Bind(context, argumentsList, env);
         }
 
         // After parameter initialization, switch VariableEnvironment to varEnv for body vars

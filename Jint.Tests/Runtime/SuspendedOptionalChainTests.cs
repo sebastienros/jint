@@ -247,7 +247,7 @@ public class SuspendedOptionalChainTests
     }
 
     /// <summary>
-    /// Every array-pattern branch of <c>ProcessPatterns</c> already checked for suspension after resolving
+    /// Every branch for array patterns already checked for suspension after resolving
     /// a member target; the two object-pattern branches did not.
     /// </summary>
     [Test]

@@ -23,14 +23,7 @@ internal sealed class JintVariableDeclaration : JintStatement<VariableDeclaratio
     private sealed class ResolvedDeclaration
     {
         internal JintExpression? Left;
-        internal DestructuringPattern? LeftPattern;
-
-        /// <summary>
-        /// Whether <see cref="LeftPattern"/> contains an <c>await</c> or a <c>yield</c> of the enclosing frame, so
-        /// that it takes the destructuring's resumable lane.
-        /// </summary>
-        internal bool PatternMaySuspend;
-
+        internal DestructuringPatternHandler? LeftPattern;
         internal JintExpression? Init;
         internal JintIdentifierExpression? LeftIdentifierExpression;
         internal bool EvalOrArguments;
@@ -38,24 +31,6 @@ internal sealed class JintVariableDeclaration : JintStatement<VariableDeclaratio
         internal bool CanUseVarSlotLane;
         internal SlotLane? Lane;
         internal SlotLocationCache VarSlotCache;
-    }
-
-    /// <summary>
-    /// Monomorphic cache mapping a slotted environment's layout (by <see cref="Key"/>-array
-    /// identity, stable across engines for shared prepared scripts) to the declared name's slot
-    /// index, so repeated lexical initialization skips the Reference rent/return and name scan.
-    /// Index -1 records "no slot in this layout" so misses don't rescan.
-    /// </summary>
-    private sealed class SlotLane
-    {
-        internal readonly Key[] SlotNames;
-        internal readonly int Index;
-
-        internal SlotLane(Key[] slotNames, int index)
-        {
-            SlotNames = slotNames;
-            Index = index;
-        }
     }
 
     public JintVariableDeclaration(VariableDeclaration statement) : base(statement)
@@ -67,11 +42,11 @@ internal sealed class JintVariableDeclaration : JintStatement<VariableDeclaratio
 
             JintExpression? left = null;
             JintExpression? init = null;
-            DestructuringPattern? pattern = null;
+            DestructuringPatternHandler? pattern = null;
 
             if (declaration.Id is DestructuringPattern bp)
             {
-                pattern = bp;
+                pattern = DestructuringPatternHandler.Build(bp);
             }
             else
             {
@@ -109,7 +84,6 @@ internal sealed class JintVariableDeclaration : JintStatement<VariableDeclaratio
             {
                 Left = left,
                 LeftPattern = pattern,
-                PatternMaySuspend = pattern is not null && SuspensionPoints.MaySuspend(pattern),
                 LeftIdentifierExpression = leftIdentifier,
                 EvalOrArguments = leftIdentifier?.HasEvalOrArguments == true,
                 Init = init,
@@ -210,15 +184,8 @@ internal sealed class JintVariableDeclaration : JintStatement<VariableDeclaratio
                     && engine.ExecutionContext.LexicalEnvironment is DeclarativeEnvironment denv
                     && denv._slotNames is not null)
                 {
-                    var lane = declaration.Lane;
-                    if (lane is null || !ReferenceEquals(lane.SlotNames, denv._slotNames))
-                    {
-                        declaration.Lane = lane = new SlotLane(
-                            denv._slotNames,
-                            denv.FindSlotIndex(declaration.LeftIdentifierExpression!.Identifier.Key));
-                    }
-
-                    if (lane.Index >= 0)
+                    var slot = SlotLane.Find(ref declaration.Lane, denv, declaration.LeftIdentifierExpression!.Identifier.Key);
+                    if (slot >= 0)
                     {
                         JsValue laneValue;
                         if (declaration.Init is null)
@@ -236,7 +203,7 @@ internal sealed class JintVariableDeclaration : JintStatement<VariableDeclaratio
                             }
                         }
 
-                        denv.InitializeSlotBinding(lane.Index, laneValue);
+                        denv.InitializeSlotBinding(slot, laneValue);
                         continue;
                     }
                 }
@@ -256,43 +223,20 @@ internal sealed class JintVariableDeclaration : JintStatement<VariableDeclaratio
                         ? engine.ExecutionContext.LexicalEnvironment
                         : null;
 
-                    if (declaration.PatternMaySuspend)
+                    // A resume inside the pattern finds the initializer's value parked with it; evaluating the
+                    // initializer again would repeat its side effects (sebastienros/jint#4313).
+                    if (!declaration.LeftPattern.TryGetResumedArgument(context, out var value))
                     {
-                        // A resume inside the pattern finds the initializer's value parked with it; evaluating the
-                        // initializer again would repeat its side effects (sebastienros/jint#4313).
-                        if (!DestructuringPatternAssignmentExpression.TryGetResumedArgument(context, declaration.LeftPattern, out var resumedValue))
-                        {
-                            resumedValue = declaration.Init.GetValue(context);
-                            if (context.IsSuspended())
-                            {
-                                return Suspended(suspendable, i, resumedValue);
-                            }
-                        }
-
-                        DestructuringPatternAssignmentExpression.ProcessResumablePattern(
-                            context,
-                            declaration.LeftPattern,
-                            resumedValue,
-                            environment,
-                            checkPatternPropertyReference: _statement.Kind != VariableDeclarationKind.Var);
-                    }
-                    else
-                    {
-                        var value = declaration.Init.GetValue(context);
+                        value = declaration.Init.GetValue(context);
 
                         // Check for generator suspension after evaluating initializer
                         if (context.IsSuspended())
                         {
                             return Suspended(suspendable, i, value);
                         }
-
-                        DestructuringPatternAssignmentExpression.ProcessPatterns(
-                            context,
-                            declaration.LeftPattern,
-                            value,
-                            environment,
-                            checkPatternPropertyReference: _statement.Kind != VariableDeclarationKind.Var);
                     }
+
+                    declaration.LeftPattern.Bind(context, value, environment);
 
                     // Check for async/generator suspension after processing patterns
                     if (context.IsSuspended())
@@ -418,20 +362,12 @@ internal sealed class JintVariableDeclaration : JintStatement<VariableDeclaratio
         DeclarativeEnvironment targetEnv;
         int slotIndex;
 
-        if (env is DeclarativeEnvironment denv && denv._slotNames is { } slotNames)
+        if (env is DeclarativeEnvironment denv && denv._slotNames is not null)
         {
-            var lane = declaration.Lane;
-            if (lane is null || !ReferenceEquals(lane.SlotNames, slotNames))
-            {
-                declaration.Lane = lane = new SlotLane(
-                    slotNames,
-                    denv.FindSlotIndex(declaration.LeftIdentifierExpression!.Identifier.Key));
-            }
-
-            if (lane.Index >= 0)
+            slotIndex = SlotLane.Find(ref declaration.Lane, denv, declaration.LeftIdentifierExpression!.Identifier.Key);
+            if (slotIndex >= 0)
             {
                 targetEnv = denv;
-                slotIndex = lane.Index;
             }
             else if (!declaration.VarSlotCache.TryResolve(engine, env, declaration.LeftIdentifierExpression!.Identifier, out targetEnv, out slotIndex))
             {

@@ -15,7 +15,7 @@ public class DestructuringIteratorProtocolTests
     /// <summary>
     /// A logging iterable. Every <c>next()</c> call, every <c>done</c> / <c>value</c> read of the
     /// result object and every <c>return()</c> close is appended to <c>log</c>. It is deliberately
-    /// not an array, so <c>HandleArrayPattern</c>'s <c>ArrayOperations</c> fast path is bypassed and
+    /// not an array, so the lane of an array pattern that reads by index is bypassed and
     /// the real iterator protocol runs.
     /// </summary>
     private const string Prelude = """

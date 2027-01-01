@@ -7,8 +7,8 @@ namespace Jint.Tests.Runtime;
 /// <c>[a] = await p</c> — must leave the frame the way every other consumer of the suspension placeholder
 /// does, so that the resume continues at that statement instead of replaying the body.
 /// <para>
-/// <c>DestructuringPatternAssignmentExpression.EvaluateInternal</c> hands whatever the suspended right-hand
-/// side returned to <c>ProcessPatterns</c> as though it were the awaited value. An <c>await</c> suspends by
+/// <c>DestructuringPatternAssignmentExpression.EvaluateInternal</c> once handed whatever the suspended right-hand
+/// side returned to the pattern as though it were the awaited value. An <c>await</c> suspends by
 /// returning a plain <see cref="Jint.Native.JsValue.Undefined"/>, and both pattern lanes open with
 /// <c>ToObject</c>, which raises a <c>TypeError</c> while the frame is suspended. In an async function
 /// <c>AsyncBlockStart</c> swallows the throw — the state is still <c>SuspendedAwait</c> — but it unwinds
@@ -193,7 +193,7 @@ public class SuspendedDestructuringAssignmentTests
 
     /// <summary>
     /// The suspension is inside the pattern rather than on the right-hand side: the default-value branch
-    /// of <c>ProcessPatterns</c> already carries its check. Control.
+    /// of the pattern already carries its check. Control.
     /// </summary>
     [Test]
     public void AnAwaitInAPatternDefaultIsAControl()

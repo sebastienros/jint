@@ -29,11 +29,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
 
     private readonly ProbablyBlockStatement _body;
     private readonly JintExpression? _expr;
-    private readonly DestructuringPattern? _assignmentPattern;
-
-    // Whether the head's pattern contains an await or a yield of the enclosing frame, so that it takes the
-    // destructuring's resumable lane and a suspension inside it parks the iteration it belongs to.
-    private readonly bool _patternMaySuspend;
+    private readonly DestructuringPatternHandler? _assignmentPattern;
 
     // Whether the frame can suspend while the loop runs, so that an iteration has to be kept for the resume: in the
     // head's target, in the body, or by the loop itself. The right-hand side is over by then.
@@ -81,7 +77,6 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
         _forBody = statement.Body;
         _iterationKind = IterationKind.Enumerate;
         InitializeLhs(out _lhsKind, out _disposeHint, out _tdzNames, out _destructuring, out _assignmentPattern, out _expr);
-        _patternMaySuspend = _assignmentPattern is not null && SuspensionPoints.MaySuspend(_assignmentPattern);
         _loopMaySuspend = SuspensionPoints.MaySuspend(_leftNode) || SuspensionPoints.MaySuspend(_forBody);
         _body = new ProbablyBlockStatement(_forBody);
         _right = JintExpression.Build(_rightExpression);
@@ -107,7 +102,6 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
         _forBody = statement.Body;
         _iterationKind = statement.Await ? IterationKind.AsyncIterate : IterationKind.Iterate;
         InitializeLhs(out _lhsKind, out _disposeHint, out _tdzNames, out _destructuring, out _assignmentPattern, out _expr);
-        _patternMaySuspend = _assignmentPattern is not null && SuspensionPoints.MaySuspend(_assignmentPattern);
         _loopMaySuspend = statement.Await
                           || _disposeHint == DisposeHint.Async
                           || SuspensionPoints.MaySuspend(_leftNode)
@@ -178,7 +172,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
         out DisposeHint disposeHint,
         out List<Key>? tdzNames,
         out bool destructuring,
-        out DestructuringPattern? assignmentPattern,
+        out DestructuringPatternHandler? assignmentPattern,
         out JintExpression? expr)
     {
         lhsKind = LhsKind.Assignment;
@@ -208,7 +202,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
                     if (id is DestructuringPattern pattern)
                     {
                         destructuring = true;
-                        assignmentPattern = pattern;
+                        assignmentPattern = DestructuringPatternHandler.Build(pattern);
                     }
                     else
                     {
@@ -220,7 +214,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
                 }
             case DestructuringPattern pattern:
                 destructuring = true;
-                assignmentPattern = pattern;
+                assignmentPattern = DestructuringPatternHandler.Build(pattern);
                 break;
             case MemberExpression memberExpression:
                 expr = JintMemberExpression.Build(memberExpression);
@@ -516,7 +510,6 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
         // Restore accumulated value if resuming
         var v = suspendData?.AccumulatedValue ?? JsValue.Undefined;
         var destructuring = _destructuring;
-        string? lhsName = null;
 
         // What the finally closes the iterator with. An exception leaves the completion as it is, and the filter notes an
         // interruption; every other way out that closes sets both.
@@ -744,9 +737,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
 
                         if (!destructuring)
                         {
-                            var identifier = (Identifier) ((VariableDeclaration) _leftNode).Declarations[0].Id;
-                            lhsName ??= identifier.Name;
-                            lhsRef = engine.ResolveBinding(lhsName);
+                            lhsRef = engine.ResolveBinding(((JintIdentifierExpression) lhs!).Identifier);
                         }
                     }
 
@@ -805,19 +796,8 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
                     }
                     else
                     {
-                        nextValue = _patternMaySuspend
-                            ? DestructuringPatternAssignmentExpression.ProcessResumablePattern(
-                                context,
-                                _assignmentPattern!,
-                                valueForResume,
-                                iterationEnv,
-                                checkPatternPropertyReference: _lhsKind != LhsKind.VarBinding)
-                            : DestructuringPatternAssignmentExpression.ProcessPatterns(
-                                context,
-                                _assignmentPattern!,
-                                valueForResume,
-                                iterationEnv,
-                                checkPatternPropertyReference: _lhsKind != LhsKind.VarBinding);
+                        _assignmentPattern!.Bind(context, valueForResume, iterationEnv);
+                        nextValue = JsValue.Undefined;
 
                         // Check for suspension after destructuring (yield inside pattern)
                         if (context.IsSuspended())
