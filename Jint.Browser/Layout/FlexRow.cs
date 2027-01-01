@@ -80,7 +80,6 @@ internal static class FlexRow
         => cascade?.LayoutOf(element) is { } style && CssCascade.ValueOf(style, "flex-wrap") == "wrap-reverse";
 
     /// <summary>Whether <paramref name="element"/> is a flex container laying its items out in a column.</summary>
-    // Not ArrangementOf: a row would go on to read its wrapping, and DefiniteRows asks this of every element.
     internal static bool IsColumn(Element element, CssCascade.Traversal? cascade)
         => cascade?.Of(element) is { } style
             && CssCascade.ValueOf(style, "display") is "flex" or "inline-flex"
@@ -488,11 +487,8 @@ internal static class FlexRow
         /// <summary>The line the item at <paramref name="index"/> is in.</summary>
         internal int LineOf(int index) => _lineOf?[index] ?? 0;
 
-        /// <summary>The rows each line takes, its tallest item's, once a layout has counted them.</summary>
-        internal int[]? Rows { get; set; }
-
-        /// <summary>How far below the container's own row each line starts, in pixels, once a layout has counted them.</summary>
-        internal double[]? Tops { get; set; }
+        /// <summary>The rows each line takes, its tallest item's, with and without authored heights, once a layout has counted them.</summary>
+        internal (int[] Used, int[] Intrinsic)? Rows { get; set; }
     }
 
     // Whether an item has anything for its content-based minimum to keep: an element, or text that is not blank.

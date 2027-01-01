@@ -32,8 +32,6 @@ internal sealed class GridPlacement
     private readonly string _columnTemplate;
     private readonly string _columnGap;
     private readonly bool _rightToLeft;
-    private int[]? _rowStarts;
-    private int[]? _outOfFlowStarts;
     private double[]? _tracks;
     private double _gap;
 
@@ -59,37 +57,48 @@ internal sealed class GridPlacement
     internal int IndexOf(Element item) => _index.TryGetValue(item, out var index) ? index : -1;
 
     /// <summary>Whether the rows have been sized in this query.</summary>
-    internal bool HasRows => _rowStarts is not null;
+    internal bool HasRows => Used is not null;
 
-    /// <summary>
-    /// The flat rows each grid row starts at, from the content box's top; the last entry is where the grid's rows
-    /// end and its out-of-flow children start.
-    /// </summary>
-    internal int RowStart(int row) => _rowStarts![row];
+    /// <summary>The rows with what authored heights add to the items, which places them.</summary>
+    internal GridRows Used { get; private set; } = null!;
 
-    /// <summary>How many flat rows the grid's content takes: its rows, then its out-of-flow children, stacked.</summary>
-    internal int ContentRows { get; private set; }
+    /// <summary>The rows without any authored height, which the container's intrinsic count takes.</summary>
+    internal GridRows Intrinsic { get; private set; } = null!;
 
     /// <summary>The flat rows an out-of-flow child starts at, below the grid's rows.</summary>
     internal int OutOfFlowStart(Element child)
     {
         for (var i = 0; i < _outOfFlow.Length; i++)
         {
-            if (ReferenceEquals(_outOfFlow[i], child)) return _outOfFlowStarts![i];
+            if (ReferenceEquals(_outOfFlow[i], child)) return Used.OutOfFlowStarts[i];
         }
 
-        return _rowStarts![_rows];
+        return Used.InFlow;
     }
 
     /// <summary>How many flat rows <paramref name="area"/> spans.</summary>
-    internal int AreaRows(GridArea area) => _rowStarts![area.Row + area.RowSpan] - _rowStarts[area.Row];
+    internal int AreaRows(GridArea area)
+    {
+        var rows = 0L;
+        for (var row = area.Row; row < area.Row + area.RowSpan; row++) rows += Used.Heights[row];
+        return Clamp(rows);
+    }
+
+    private static int Clamp(long rows) => (int) Math.Min(int.MaxValue / 2, rows);
+
+    /// <summary>Sizes the rows, twice when <paramref name="intrinsicOf"/> says that an item takes fewer rows without authored heights.</summary>
+    internal void SizeRows(Func<Element, int> usedOf, Func<Element, int>? intrinsicOf, Action step)
+    {
+        Used = SizeRows(usedOf, step);
+        Intrinsic = intrinsicOf is null ? Used : SizeRows(intrinsicOf, step);
+    }
 
     /// <summary>
     /// Sizes the rows from the items' own rows: a row is as tall as its tallest single-row item, and an item spanning
     /// rows that are together shorter than it grows the last of them (smallest spans first, as §12.5's track sizing
     /// does), so a sidebar spanning a header row and a content row leaves the header row its own height.
     /// </summary>
-    internal void SizeRows(Func<Element, int> rowsOf, Action step)
+    private GridRows SizeRows(Func<Element, int> rowsOf, Action step)
     {
         var heights = new long[_rows];
         var spanning = new List<int>();
@@ -124,15 +133,9 @@ internal sealed class GridPlacement
             if (need > sum) heights[area.Row + area.RowSpan - 1] += need - sum;
         }
 
-        var starts = new int[_rows + 1];
         var total = 0L;
-        for (var row = 0; row < _rows; row++)
-        {
-            starts[row] = Clamp(total);
-            total += heights[row];
-        }
-
-        starts[_rows] = Clamp(total);
+        foreach (var height in heights) total += height;
+        var inFlow = Clamp(total);
         var outOfFlow = new int[_outOfFlow.Length];
         for (var i = 0; i < _outOfFlow.Length; i++)
         {
@@ -141,11 +144,7 @@ internal sealed class GridPlacement
             total += rowsOf(_outOfFlow[i]);
         }
 
-        _rowStarts = starts;
-        _outOfFlowStarts = outOfFlow;
-        ContentRows = Clamp(total);
-
-        static int Clamp(long rows) => (int) Math.Min(int.MaxValue / 2, rows);
+        return new GridRows(Array.ConvertAll(heights, Clamp), outOfFlow, inFlow, Clamp(total));
     }
 
     /// <summary>
@@ -474,6 +473,13 @@ internal sealed class GridPlacement
 
 /// <summary>A grid area in 0-based tracks: its first row and column, and how many of each it spans.</summary>
 internal readonly record struct GridArea(int Row, int RowSpan, int Column, int ColumnSpan);
+
+/// <summary>The sizes of a grid's rows, in flat rows.</summary>
+/// <param name="Heights">How many each grid row takes.</param>
+/// <param name="OutOfFlowStarts">Where each out-of-flow child starts, from the content box's top.</param>
+/// <param name="InFlow">How many the grid's own rows take together, where its out-of-flow children start.</param>
+/// <param name="Content">How many its content takes: its rows, then its out-of-flow children, stacked.</param>
+internal sealed record GridRows(int[] Heights, int[] OutOfFlowStarts, int InFlow, int Content);
 
 internal enum GridLineKind : byte { Auto, Line, Span }
 
