@@ -179,9 +179,8 @@ internal sealed class GeneratorInstance : ObjectInstance, ISuspendable
     /// Whether <paramref name="next"/> is the built-in <c>next</c> of the realm this generator was made in, so that a
     /// call to it does nothing but <see cref="GeneratorResume"/>.
     /// </summary>
-    internal bool IsOriginalNext(ICallable? next)
-        => next is not null
-           && ReferenceEquals(next, _generatorContext.Realm.Intrinsics.GeneratorFunction.PrototypeObject.PrototypeObject._originalNextFunction);
+    internal bool IsOriginalNext(ICallable next)
+        => ReferenceEquals(next, _generatorContext.Realm.Intrinsics.GeneratorFunction.PrototypeObject.PrototypeObject._originalNextFunction);
 
     /// <summary>
     /// https://tc39.es/ecma262/#sec-generatorresume

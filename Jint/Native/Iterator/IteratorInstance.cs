@@ -562,6 +562,10 @@ internal abstract partial class IteratorInstance : ObjectInstance
         private readonly ObjectInstance _target;
         private readonly ICallable? _nextMethod;
 
+        // Whether _target is a generator and _nextMethod its built-in next, so that TryStep may resume it. One byte beside
+        // the inherited _brand, where it makes no iterator larger.
+        private readonly bool _resumesTarget;
+
         public override ObjectInstance Instance => _target;
         public override ICallable? NextMethod => _nextMethod;
 
@@ -573,6 +577,7 @@ internal abstract partial class IteratorInstance : ObjectInstance
             if (target.Get(CommonProperties.Next) is ICallable callable)
             {
                 _nextMethod = callable;
+                _resumesTarget = target is GeneratorInstance generator && generator.IsOriginalNext(callable);
             }
         }
 
@@ -611,9 +616,9 @@ internal abstract partial class IteratorInstance : ObjectInstance
         /// </summary>
         private bool TryStep(out JsValue value, out ObjectInstance? result)
         {
-            if (_target is GeneratorInstance generator && generator.IsOriginalNext(_nextMethod))
+            if (_resumesTarget)
             {
-                var step = generator.GeneratorResume(Undefined, generatorBrand: null);
+                var step = ((GeneratorInstance) _target).GeneratorResume(Undefined, generatorBrand: null);
 
                 // As after a call of next: what the consumer ran since the last step may have been native.
                 _engine.CheckAmortizedConstraintsAfterNativeStep();
