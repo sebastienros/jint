@@ -15,7 +15,8 @@ namespace Jint.Runtime.Environments;
 /// </summary>
 internal sealed class FunctionEnvironment : DeclarativeEnvironment
 {
-    private enum ThisBindingStatus
+    // a byte, so that _inUse needs no more memory
+    private enum ThisBindingStatus : byte
     {
         Lexical,
         Initialized,
@@ -46,15 +47,26 @@ internal sealed class FunctionEnvironment : DeclarativeEnvironment
     }
 
     /// <summary>
+    /// Whether an activation has this environment while its function keeps it for the next call. Only
+    /// <c>ScriptFunction._envReuse</c> is asked; the pools count instead.
+    /// </summary>
+    internal bool _inUse;
+
+    /// <summary>
     /// Re-initialize a pooled FunctionEnvironment for a new call. Leaves slot/dictionary handling
     /// to the caller — they may either clear in place or replace with fresh storage.
     /// </summary>
     internal void Reset(Function functionObject, JsValue newTarget, Environment? outerEnv)
     {
-        _functionObject = functionObject;
-        NewTarget = newTarget;
-        _outerEnv = outerEnv;
-        _thisValue = null;
+        ReferenceField.Set(ref _functionObject, functionObject);
+        if (!ReferenceEquals(NewTarget, newTarget))
+        {
+            NewTarget = newTarget;
+        }
+
+        // The last `this` stays until the next one is bound: most calls of a function have the same, and nothing reads
+        // it while the status says that there is none.
+        ReferenceField.Set(ref _outerEnv, outerEnv);
         _thisBindingStatus = functionObject._functionDefinition?.Function.Type is NodeType.ArrowFunctionExpression
             ? ThisBindingStatus.Lexical
             : ThisBindingStatus.Uninitialized;
@@ -88,7 +100,7 @@ internal sealed class FunctionEnvironment : DeclarativeEnvironment
     {
         if (_thisBindingStatus != ThisBindingStatus.Initialized)
         {
-            _thisValue = value;
+            ReferenceField.Set(ref _thisValue, value);
             _thisBindingStatus = ThisBindingStatus.Initialized;
             return value;
         }

@@ -230,7 +230,7 @@ public class RecursionAccountingTests
             functions.Add((Function) function);
         }
 
-        var stack = new JintCallStack(trackRecursionDepth: true);
+        var stack = new JintCallStack(engine.ExecutionContexts, trackRecursionDepth: true);
         var frames = new List<Function>();
         var retained = new List<Function>();
         var counts = new Dictionary<object, int>();
