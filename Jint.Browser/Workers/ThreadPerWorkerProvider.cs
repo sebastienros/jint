@@ -118,8 +118,7 @@ internal sealed class ThreadPerWorkerProvider : WorkerProvider, IClassicWorkerPr
     }
 
     JsValue IClassicWorkerProvider.ImportScripts(Engine worker, JsValue[] arguments)
-        => ((PageModuleLoader) worker.Options.Modules.ModuleLoader)
-            .ImportScripts(worker, arguments, worker.Options.WebApi.Fetch.BaseUrl!.AbsoluteUri);
+        => ((PageModuleLoader) worker.Options.Modules.ModuleLoader).ImportScripts(worker, arguments);
 
     internal Engine? CreateSharedWorkerEngine(WorkerRequest request, Uri url, string credentials)
         => CreateEngine(request, url, credentials);

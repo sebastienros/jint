@@ -404,6 +404,28 @@ public sealed class SharedWorkerTests
         (await fixture.Page.EvaluateAsync<string>("reply")).Should().Be("NetworkError");
     }
 
+    /// <summary>
+    /// The URL of a worker, which its relative ones resolve against, is that of the response:
+    /// https://html.spec.whatwg.org/multipage/workers.html#run-a-worker.
+    /// </summary>
+    [Test]
+    public async Task ImportScriptsResolvesAgainstWhereARedirectLed()
+    {
+        await using var fixture = await LoopbackPage.CreateAsync(server => server
+            .MapHtml("/index.html", "")
+            .Map("/a/worker.js", _ => LoopbackResponse.Redirect(302, "/b/worker.js"))
+            .Map("/a/lib.js", _ => LoopbackResponse.Script("outcome = 'from a';"))
+            .Map("/b/lib.js", _ => LoopbackResponse.Script("outcome = 'from b';"))
+            .Map("/b/worker.js", _ => LoopbackResponse.Script(
+                "var outcome; importScripts('lib.js'); onconnect = e => e.ports[0].postMessage(outcome);")));
+        await fixture.Page.NavigateAsync(fixture.Url("/index.html"));
+        await fixture.Page.EvaluateAsync(
+            "globalThis.reply = ''; const w = new SharedWorker('/a/worker.js'); w.port.onmessage = e => reply = e.data;");
+        await fixture.Page.WaitForAsync("reply !== ''", _wait);
+
+        (await fixture.Page.EvaluateAsync<string>("reply")).Should().Be("from b");
+    }
+
     [TestCase("classic")]
     [TestCase("module")]
     public async Task SyntaxErrorsFailStartup(string type)

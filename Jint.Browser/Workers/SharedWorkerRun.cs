@@ -165,7 +165,7 @@ internal sealed class SharedWorkerRun
         {
             Throw.TypeError(_engine.Realm, "Module scripts don't support importScripts().");
         }
-        return Loader.ImportScripts(_engine, arguments, _entry.Key.Url);
+        return Loader.ImportScripts(_engine, arguments);
     }
 
     private void Close()

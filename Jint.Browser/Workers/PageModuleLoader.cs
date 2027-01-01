@@ -89,12 +89,13 @@ internal sealed class PageModuleLoader : ModuleLoader, IModuleReferrerSource
     internal Action<Exception>? LoadFailed { get; set; }
 
     /// <summary>https://html.spec.whatwg.org/multipage/workers.html#import-scripts-into-worker-global-scope</summary>
-    internal JsValue ImportScripts(Engine engine, JsValue[] arguments, string baseUrl)
+    internal JsValue ImportScripts(Engine engine, JsValue[] arguments)
     {
         var urls = new Uri[arguments.Length];
         for (var i = 0; i < urls.Length; i++)
         {
-            var parsed = PageUrl.Parse(TypeConverter.ToString(arguments[i]), baseUrl);
+            var parsed = PageUrl.Parse(TypeConverter.ToString(arguments[i]),
+                engine.Options.WebApi.Fetch.BaseUrl!.AbsoluteUri);
             if (parsed is null || PageUrl.ToUri(parsed) is not { } uri)
             {
                 WorkerErrors.ThrowDomException(engine, engine.Realm, DomExceptionNames.Syntax, "Invalid importScripts URL.");
