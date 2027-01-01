@@ -184,6 +184,7 @@ internal sealed record EventLoop
     // in place when it is dequeued, so a job that has run stays reachable with all it captured. An enumeration does so only
     // until the next job runs, because it also closes the segment. IsEmpty and Count are safe.
     // Null until the first job: a queue allocates room for 32 at once, and many engines never get one.
+    // Volatile for those who look for work without taking _waitersLock.
     private volatile ConcurrentQueue<EventLoopJob>? _events;
     private ConcurrentQueue<EventLoopJob>? _tasks;
     private IEventLoopTaskBudget? _taskBudget;
@@ -191,19 +192,8 @@ internal sealed record EventLoop
     private Action? _taskCleanup;
     private int _taskDrainDeferralDepth;
 
-    /// <summary>The queue to add a job to. Any thread may add the first one.</summary>
-    private ConcurrentQueue<EventLoopJob> Events
-    {
-        get
-        {
-            if (_events is null)
-            {
-                Interlocked.CompareExchange(ref _events, new ConcurrentQueue<EventLoopJob>(), null);
-            }
-
-            return _events;
-        }
-    }
+    // The queue to add a job to. Any thread may add the first one, so read this only under _waitersLock.
+    private ConcurrentQueue<EventLoopJob> Events => _events ??= new ConcurrentQueue<EventLoopJob>();
 
     private bool TryDequeueEvent(out EventLoopJob job)
     {

@@ -32,6 +32,7 @@ public class EngineSizeTests
     }
 #endif
 
+    /// <summary>Checks <see cref="EventLoop.Enqueue(in EventLoopJob)"/> as a whole, which creates the queue under its lock.</summary>
     [Test]
     public void ThreadsThatAddTheFirstJobTogetherLoseNone()
     {
