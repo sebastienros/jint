@@ -2,6 +2,7 @@
 #nullable enable
 #pragma warning disable JINT0002 // the fetch observer is a preview
 
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http;
 using System.Runtime.CompilerServices;
@@ -649,6 +650,50 @@ public class WebApiFetchStreamTests
     // With integrity the body is read before fetch resolves (main fetch, "fully read response's body"), so what ends a
     // streamed body ends the promise of fetch instead. The tests below start a download each way and say where it failed.
 
+    /// <summary>A body that is there already, which says on which threads it was read.</summary>
+    private sealed class ReadingThreadBody(string text) : MemoryStream(SystemEncoding.UTF8.GetBytes(text))
+    {
+        internal ConcurrentQueue<int> Threads { get; } = new();
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            Threads.Enqueue(Environment.CurrentManagedThreadId);
+            return new(Read(buffer.Span));
+        }
+    }
+
+    /// <summary>A body whose read does not listen to the token: it answers when the test says.</summary>
+    private sealed class DeafBody(string text) : MemoryStream(SystemEncoding.UTF8.GetBytes(text))
+    {
+        private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        internal ManualResetEventSlim ReadStarted { get; } = new(false);
+
+        internal ManualResetEventSlim Disposed { get; } = new(false);
+
+        internal void Release() => _released.TrySetResult();
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            ReadStarted.Set();
+            await _released.Task.ConfigureAwait(false);
+            return Read(buffer.Span);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            Disposed.Set();
+            base.Dispose(disposing);
+        }
+    }
+
+    /// <summary>Answers at once with <paramref name="body"/>.</summary>
+    private sealed class ContentHandler(Stream body) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(body) });
+    }
+
     /// <summary>The integrity of "partial", which the verified downloads here are checked against.</summary>
     private static readonly string Integrity = IntegrityOf("partial");
 
@@ -760,6 +805,66 @@ public class WebApiFetchStreamTests
         engine.Advanced.RestoreGlobalSnapshot(snapshot);
 
         handler.Body.Cancelled.Wait(TransportSignalCeiling).Should().BeTrue("a restore must cancel the download");
+    });
+
+    /// <summary>
+    /// A handler that answers at once, with a body that is there already, leaves nothing to wait for. The body is still
+    /// not read and hashed inside script's call of <c>fetch</c>, where no constraint could interrupt it.
+    /// </summary>
+    [Test]
+    public Task AVerifiedBodyIsNotReadOnTheThreadOfTheEngine() => DedicatedThread.RunAsync(() =>
+    {
+        var body = new ReadingThreadBody("partial");
+        using var engine = WebEngine(new ContentHandler(body));
+        engine.SetValue("integrity", Integrity);
+
+        engine.Evaluate("fetch('https://example.org/', { integrity }).then(r => r.text())")
+            .UnwrapIfPromise(TransportSignalCeiling)
+            .AsString().Should().Be("partial");
+
+        body.Threads.Should().NotBeEmpty().And.NotContain(Environment.CurrentManagedThreadId);
+    });
+
+    /// <summary>
+    /// A request that a restore has abandoned has nobody to answer. What became of it is still read, or the runtime
+    /// reports it to the host as a failure that no one looked at.
+    /// </summary>
+    [Test]
+    public Task AMismatchAfterARestoreIsObserved() => DedicatedThread.RunAsync(() =>
+    {
+        const string Url = "https://example.org/mismatch-after-a-restore";
+        var unobserved = new ConcurrentQueue<string>();
+        void Record(object? sender, UnobservedTaskExceptionEventArgs e) => unobserved.Enqueue(e.Exception.ToString());
+
+        TaskScheduler.UnobservedTaskException += Record;
+        try
+        {
+            var body = new DeafBody("not the text that was asked for");
+            using var engine = WebEngine(new ContentHandler(body));
+            var snapshot = engine.Advanced.CaptureGlobalSnapshot();
+            engine.SetValue("url", Url);
+            engine.SetValue("integrity", Integrity);
+            engine.Execute("fetch(url, { integrity });");
+            body.ReadStarted.Wait(TransportSignalCeiling).Should().BeTrue("the download should have begun");
+
+            engine.Advanced.RestoreGlobalSnapshot(snapshot);
+            body.Release();
+            body.Disposed.Wait(TransportSignalCeiling).Should().BeTrue("the bytes are in");
+
+            // The runtime raises the event from a finalizer, once nothing refers to the task.
+            for (var i = 0; i < 20; i++)
+            {
+                Thread.Sleep(10);
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+            }
+
+            unobserved.Should().NotContain(failure => failure.Contains(Url));
+        }
+        finally
+        {
+            TaskScheduler.UnobservedTaskException -= Record;
+        }
     });
 
     /// <summary>

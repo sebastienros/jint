@@ -8,6 +8,7 @@ using System.Net.Http;
 using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
+using Jint.Constraints;
 using Jint.Runtime;
 using Jint.WebApi.Fetch;
 using SystemEncoding = System.Text.Encoding;
@@ -203,6 +204,95 @@ public class WebApiFetchIntegrityTests
             .Should().Be("ok:substitute");
     });
 
+    /// <summary>The size of a body that a few of are too many for <see cref="LimitedEngine"/>.</summary>
+    private const int LargeBody = 4 * 1024 * 1024;
+
+    /// <summary>
+    /// A verified body is held whole, and the engine's thread allocates none of it, so it is charged to the operation.
+    /// </summary>
+    [Test]
+    public Task VerifiedBodiesCountTowardTheMemoryLimit() => DedicatedThread.RunAsync(() =>
+    {
+        var engine = LimitedEngine();
+
+        var keepAll = () => engine.Evaluate("""
+            (async () => {
+                const kept = [];
+                for (let i = 0; i < 16; i++) kept.push(await fetch('https://example.org/', { integrity: 'md5-x' }));
+            })()
+            """).UnwrapIfPromise(TestBudgets.WedgeCeiling);
+
+        keepAll.Should().Throw<MemoryLimitExceededException>();
+    });
+
+    [Test]
+    public Task AVerifiedBodyWithinTheMemoryLimitIsDelivered() => DedicatedThread.RunAsync(() =>
+    {
+        var engine = LimitedEngine();
+        var memory = engine.Constraints.Find<MemoryLimitConstraint>()!;
+        engine.SetValue("allocated", () => memory.AllocatedBytes);
+
+        engine.Evaluate("fetch('https://example.org/', { integrity: 'md5-x' }).then(r => r.ok ? allocated() : -1)")
+            .UnwrapIfPromise(TestBudgets.WedgeCeiling)
+            .AsNumber().Should().BeGreaterThanOrEqualTo(LargeBody);
+    });
+
+    /// <summary>Each entry alone stays within the limit; one window around them adds them up.</summary>
+    [Test]
+    public Task VerifiedBodiesCountTowardTheMemoryLimitOfAWindow() => DedicatedThread.RunAsync(() =>
+    {
+        var engine = LimitedEngine();
+        var memory = engine.Constraints.Find<MemoryLimitConstraint>()!;
+        engine.Execute("var kept = [];");
+        memory.Begin();
+        var delivered = 0;
+
+        var keepAll = () =>
+        {
+            for (; delivered < 16; delivered++)
+            {
+                engine.Evaluate("fetch('https://example.org/', { integrity: 'md5-x' }).then(r => { kept.push(r); })")
+                    .UnwrapIfPromise(TestBudgets.WedgeCeiling);
+            }
+        };
+
+        keepAll.Should().Throw<MemoryLimitExceededException>();
+        delivered.Should().BeInRange(1, 7);
+        memory.End();
+    });
+
+    /// <summary>
+    /// The metadata is the script's, as long as it likes. A <c>data:</c> URL is checked inside the call of
+    /// <c>fetch</c>, so what the check allocates is counted on this thread, and does not grow with the hashes.
+    /// </summary>
+    [TestCase("a ", "ok")]
+    [TestCase("sha256-a ", "TypeError")]
+    public Task LongMetadataIsNotCopiedPieceByPiece(string item, string ending) => DedicatedThread.RunAsync(() =>
+    {
+        var engine = WebEngine(new StubHandler());
+        engine.Execute("function start(integrity) { return fetch('data:,abc', { integrity }).then(() => 'ok', e => e.name); }");
+        var integrity = string.Concat(Enumerable.Repeat(item, 500_000));
+
+        // The first call pays for what is made once.
+        engine.Invoke("start", item).UnwrapIfPromise(TestBudgets.WedgeCeiling).AsString().Should().Be(ending);
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var result = engine.Invoke("start", integrity).UnwrapIfPromise(TestBudgets.WedgeCeiling);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        result.AsString().Should().Be(ending);
+        allocated.Should().BeLessThan(256 * 1024);
+    });
+
+    private static Engine LimitedEngine()
+    {
+        // Later, so that the body arrives on another thread, whose allocations are nobody's operation.
+        var handler = new StubHandler { Bytes = new byte[LargeBody], Later = true };
+        return new Engine(options => options
+            .LimitMemory(32 * 1024 * 1024)
+            .UseFetch(fetch => fetch.HttpClient = new HttpClient(handler)));
+    }
+
     private static string FetchData(string integrity)
         => Fetch(WebEngine(new StubHandler()), "data:text/javascript;base64," + Convert.ToBase64String(BodyBytes), integrity);
 
@@ -229,20 +319,30 @@ public class WebApiFetchIntegrityTests
     {
         internal HttpStatusCode Status { get; init; } = HttpStatusCode.OK;
 
+        internal byte[] Bytes { get; init; } = BodyBytes;
+
+        /// <summary>Whether the answer comes later, as one from a network does.</summary>
+        internal bool Later { get; init; }
+
         /// <summary>A URL that is answered with a redirect, whose body is not <see cref="Body"/>.</summary>
         internal string? RedirectFrom { get; init; }
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            if (Later)
+            {
+                await Task.Delay(20, cancellationToken).ConfigureAwait(false);
+            }
+
             if (string.Equals(request.RequestUri!.ToString(), RedirectFrom, StringComparison.Ordinal))
             {
                 var redirect = new HttpResponseMessage(HttpStatusCode.Found) { Content = new StringContent("moved") };
                 redirect.Headers.TryAddWithoutValidation("location", "https://example.org/new");
-                return Task.FromResult(redirect);
+                return redirect;
             }
 
             var empty = (int) Status is 204 or 205 or 304 || request.Method == HttpMethod.Head;
-            return Task.FromResult(new HttpResponseMessage(Status) { Content = new ByteArrayContent(empty ? [] : BodyBytes) });
+            return new HttpResponseMessage(Status) { Content = new ByteArrayContent(empty ? [] : Bytes) };
         }
     }
 

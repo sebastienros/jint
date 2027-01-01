@@ -992,8 +992,9 @@ code between the script and the socket.
   holds a request open for as long as it blocks.
 - The default shared `HttpClient` is process-wide and never disposed; its connection pool is
   shared by every engine that did not supply a client.
-- Response bodies are buffered in memory, so `MaxResponseBytes` is also the per-request heap
-  cost.
+- A response body is streamed until script reads it whole, and one of a request with `integrity`
+  is held whole before `fetch` resolves and frees its concurrency slot. `MaxResponseBytes` bounds
+  each body, not their sum: that takes `LimitMemory`, which counts them.
 
 **Required host action.** Do not enable `UseFetch` for untrusted script unless the deployment
 needs it. When it is needed, set a `UrlFilter` that allow-lists destinations rather than

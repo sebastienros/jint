@@ -322,10 +322,11 @@ internal sealed class FetchResponseSnapshot
     internal required FetchBodyStream? Body { get; init; }
 
     /// <summary>
-    /// <see cref="Body"/> has been read to its end and checked against the request's integrity metadata, so it holds the
-    /// bytes and no connection, and no deadline is left for it to miss.
+    /// The length of a <see cref="Body"/> that has been read to its end and checked against the request's integrity
+    /// metadata: it holds the bytes and no connection, and no deadline is left for it to miss.
+    /// <see langword="null"/> for a body that is still coming.
     /// </summary>
-    internal bool BodyHasArrived { get; init; }
+    internal long? HeldBodyLength { get; init; }
 
     /// <summary>The last URL the request reached, serialized without its fragment.</summary>
     internal required string Url { get; init; }
@@ -1901,6 +1902,7 @@ internal static class FetchTransport
         }
 
         FetchBodyStream? body = null;
+        long? heldBodyLength = null;
         if (hasBody)
         {
             Stream content;
@@ -1915,9 +1917,20 @@ internal static class FetchTransport
 
             // From here the connection belongs to the body stream: the caller sees a non-null body and stops
             // disposing the message underneath it.
-            body = integrity.Length == 0
-                ? new FetchBodyStream(response, content, policy.MaxResponseBytes, observation, resourceTiming)
-                : await ReadAndVerifyAsync(response, content, integrity, url, policy, observation, resourceTiming, cancellationToken).ConfigureAwait(false);
+            if (integrity.Length == 0)
+            {
+                body = new FetchBodyStream(response, content, policy.MaxResponseBytes, observation, resourceTiming);
+            }
+            else
+            {
+                // On the pool, whatever the handler does: one that answers at once, with a body that is there already,
+                // would otherwise have it read and hashed inside script's fetch(), where no constraint interrupts.
+                var verified = await Task.Run(
+                    () => ReadAndVerifyAsync(content, integrity, url, policy, observation, resourceTiming, cancellationToken),
+                    CancellationToken.None).ConfigureAwait(false);
+                heldBodyLength = verified.Length;
+                body = new FetchBodyStream(response, verified, policy.MaxResponseBytes);
+            }
         }
         else
         {
@@ -1938,7 +1951,7 @@ internal static class FetchTransport
             StatusText = response.ReasonPhrase ?? string.Empty,
             Headers = headers,
             Body = body,
-            BodyHasArrived = body is not null && integrity.Length != 0,
+            HeldBodyLength = heldBodyLength,
             Url = url.Serialize(excludeFragment: true),
             Redirected = exchange.Redirected,
             Tainting = exchange.Tainting,
@@ -1946,11 +1959,10 @@ internal static class FetchTransport
     }
 
     /// <summary>
-    /// Reads the whole body of a request with integrity metadata, and answers a body stream over the bytes only when
-    /// they pass. The observer hears of the chunks as they arrive, and of the failure from <c>FetchOperation</c>.
+    /// Reads the whole body of a request with integrity metadata, and answers the bytes only when they pass. The
+    /// observer hears of the chunks as they arrive, and of the failure from <c>FetchOperation</c>.
     /// </summary>
-    private static async Task<FetchBodyStream> ReadAndVerifyAsync(
-        HttpResponseMessage response,
+    private static async Task<MemoryStream> ReadAndVerifyAsync(
         Stream content,
         string integrity,
         UrlRecord url,
@@ -1983,9 +1995,9 @@ internal static class FetchTransport
         observation?.Completed(total);
         resourceTiming?.Complete(total);
 
-        // The observation and the timing have ended, so the stream gets neither.
+        // The observation and the timing have ended, so whatever reads the bytes gets neither.
         bytes.Position = 0;
-        return new FetchBodyStream(response, bytes, policy.MaxResponseBytes);
+        return bytes;
     }
 
     /// <summary>

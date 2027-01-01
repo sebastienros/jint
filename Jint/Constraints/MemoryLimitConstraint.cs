@@ -37,7 +37,9 @@ public enum MemoryLimitAccuracy
 /// This is an allocation budget, not a retained-memory or process-memory limit. It includes managed
 /// allocations made by synchronous host callbacks invoked by script, because those callbacks are part of
 /// the engine operation. It cannot include unmanaged memory, allocations made by worker threads a host
-/// callback starts, or work an asynchronous producer performs before handing its result back to Jint.
+/// callback starts, or work an asynchronous producer performs before handing its result back to Jint. One
+/// such result is counted all the same: a <c>fetch</c> response with <c>integrity</c> is read whole on another
+/// thread and then held, so its length is charged to the operation that fetched it.
 /// </para>
 /// <para>
 /// By default the budget is reset for every top-level engine entry. Use <see cref="Begin"/> and
@@ -82,7 +84,8 @@ public sealed class MemoryLimitConstraint : Constraint
     /// the engine is idle.
     /// </summary>
     /// <remarks>
-    /// Includes characters a deferred string concatenation has been charged for that nothing has allocated yet.
+    /// Includes what was charged and not allocated on the engine's thread: characters of a deferred string
+    /// concatenation that nothing has allocated yet, and a <c>fetch</c> body read whole for its <c>integrity</c>.
     /// </remarks>
     public long AllocatedBytes
     {
@@ -283,6 +286,19 @@ public sealed class MemoryLimitConstraint : Constraint
     }
 
     /// <summary>
+    /// Adds <paramref name="bytes"/> to what the active operation has used, for memory that the counter of the
+    /// engine's thread does not see. It only adds: the next exact check sees the sum.
+    /// </summary>
+    internal void Charge(long bytes)
+    {
+        // Without an operation there is nothing to charge: the host called in from outside a run.
+        if (_activeState is { } state)
+        {
+            state.AllocatedBytes = SaturatingAdd(state.AllocatedBytes, bytes);
+        }
+    }
+
+    /// <summary>
     /// Charges the active operation for a concatenation that defers its copy instead of making it
     /// (<see cref="Native.JsString.Concat"/>), as if the characters had been allocated where the copy would
     /// have been (sebastienros/jint#4162).
@@ -307,22 +323,15 @@ public sealed class MemoryLimitConstraint : Constraint
     /// </remarks>
     internal void ChargeDeferredConcatenation(int leftLength, int rightLength)
     {
-        var state = _activeState;
-        if (state is null)
-        {
-            // No operation is armed, so there is nothing to charge: the host called in from outside a run.
-            return;
-        }
-
         var length = (long) leftLength + rightLength;
         if (length * sizeof(char) <= _memoryLimit)
         {
             // Seen by the next exact check — the statement's own, or the one closing the entry.
-            state.AllocatedBytes = SaturatingAdd(state.AllocatedBytes, Math.Min(leftLength, rightLength) * (long) sizeof(char));
+            Charge(Math.Min(leftLength, rightLength) * (long) sizeof(char));
             return;
         }
 
-        state.AllocatedBytes = SaturatingAdd(state.AllocatedBytes, length * sizeof(char));
+        Charge(length * sizeof(char));
         Check();
     }
 
@@ -351,7 +360,7 @@ public sealed class MemoryLimitConstraint : Constraint
             return;
         }
 
-        state.AllocatedBytes = SaturatingAdd(state.AllocatedBytes, bytes);
+        Charge(bytes);
         Check();
     }
 
