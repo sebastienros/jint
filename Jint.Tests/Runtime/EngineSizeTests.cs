@@ -1,0 +1,70 @@
+#nullable enable
+
+using System.Threading;
+using Jint.Runtime;
+
+namespace Jint.Tests.Runtime;
+
+public class EngineSizeTests
+{
+#if NET
+    /// <summary>
+    /// Hosts create an engine per request, so what only some engines need is created when it is first used: the intrinsics of
+    /// the web APIs and the queue of jobs.
+    /// </summary>
+    [Test]
+    public void AnEngineAllocatesOnlyWhatEveryEngineNeeds()
+    {
+        const int Count = 100;
+        for (var i = 0; i < Count; i++)
+        {
+            _ = new Engine();
+        }
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < Count; i++)
+        {
+            _ = new Engine();
+        }
+
+        var perEngine = (GC.GetAllocatedBytesForCurrentThread() - before) / Count;
+        perEngine.Should().BeLessThan(8500);
+    }
+#endif
+
+    [Test]
+    public void ThreadsThatAddTheFirstJobTogetherLoseNone()
+    {
+        const int Threads = 4;
+        const int Rounds = 200;
+        using var engine = new Engine();
+        var loops = new EventLoop[Rounds];
+        for (var i = 0; i < Rounds; i++)
+        {
+            loops[i] = new EventLoop();
+            loops[i].IsEmpty.Should().BeTrue();
+            loops[i].QueueDepth.Should().Be(0);
+        }
+
+        var ran = 0;
+        using var barrier = new Barrier(Threads);
+        var producers = Enumerable.Range(0, Threads).Select(_ => DedicatedThread.RunAsync(() =>
+        {
+            foreach (var loop in loops)
+            {
+                barrier.SignalAndWait();
+                loop.Enqueue(() => ran++, EventLoopJobKind.Task);
+            }
+        })).ToArray();
+        Task.WaitAll(producers, TestBudgets.WedgeCeiling).Should().BeTrue();
+
+        foreach (var loop in loops)
+        {
+            loop.QueueDepth.Should().Be(Threads);
+            loop.RunAvailableContinuations(engine);
+            loop.IsEmpty.Should().BeTrue();
+        }
+
+        ran.Should().Be(Threads * Rounds);
+    }
+}
