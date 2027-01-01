@@ -1,4 +1,5 @@
 using Jint.Browser;
+using Jint.Browser.Runtime;
 using Jint.Runtime;
 using Jint.Tests.Browser.Navigation;
 
@@ -98,6 +99,44 @@ public sealed class LoadListenerBudgetTests
         (await page.WaitForAsync($"document.title === '{title}' && document.readyState === 'complete'", TimeSpan.FromSeconds(30))).Should().BeTrue();
         fixture.Server.Received.Should().Contain(request => request.Path == target);
         page.Url.Should().Be(fixture.Url(target == "/next" ? "/next" : "/"));
+    }
+
+    // A job that arrives while the parser still waits is refused before it runs. That is no second error of the page.
+    [Test]
+    public async Task AJobThatArrivesAfterTheMemoryLimitIsNoErrorOfItsOwn()
+    {
+        using var refused = new ManualResetEventSlim();
+        var observer = new LateJobObserver(refused);
+        await using var fixture = await LoopbackPage.CreateAsync(server => server
+                .MapHtml("/", $"<!doctype html><script>{Exhaust} setTimeout(exhaust, 50)</script><script src=/slow></script>")
+                .Map("/slow", _ =>
+                {
+                    // The parser waits until the job has been there.
+                    refused.Wait(Jint.Tests.TestBudgets.WedgeCeiling);
+                    return new LoopbackResponse();
+                }),
+            configureBrowser: static options => options.MemoryLimit = 32_000_000);
+        fixture.Page.Observe(observer);
+
+        await Caught.ExceptionAsync(() => fixture.Page.NavigateAsync(fixture.Url("/")).WaitAsync(TimeSpan.FromSeconds(30)));
+
+        observer.Stops.Should().BeGreaterThan(1, "the job arrived in the turn that was stopped");
+        fixture.Page.Errors.Should().ContainSingle().Which.Kind.Should().Be(PageErrorKind.BudgetExceeded);
+    }
+
+    private sealed class LateJobObserver(ManualResetEventSlim refused) : IPageObserver
+    {
+        private Engine? _engine;
+
+        public int Stops { get; private set; }
+
+        public void DocumentCreated(PageRuntime runtime, string loaderId) => _engine = runtime.Engine;
+
+        public void TaskStopped(Exception exception)
+        {
+            if (++Stops == 1) _engine!.Tasks.Post(static () => { });
+            else refused.Set();
+        }
     }
 
     private const string WaitingModule = "<script>const module = document.createElement('script'); module.type = 'module'; "

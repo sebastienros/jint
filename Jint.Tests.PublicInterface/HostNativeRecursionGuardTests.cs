@@ -515,23 +515,18 @@ public class HostNativeRecursionGuardTests
                 } catch (error) { outcome = error.name + ':' + error.message; }
                 String(outcome);
                 """).AsString();
-#if NETFRAMEWORK
-            // Same carve-out as the trapless proxy *call* above, and for the same reason: the .NET Framework
-            // JIT turns `return target.Get(property, receiver)` into a tail call, so this one route can
-            // consume no stack and legitimately answer the read. Modern runtimes keep the forwarding frames,
-            // and a trap in the way is a real call on every target framework.
-            if (route == "trapless read")
+            // A trapless hop ends in `return target.HasProperty(property)`, which the JIT can turn into a tail call once it has
+            // optimized the method. Such a hop takes no stack, and the chain then answers what its last target does. A trap
+            // in the way is a real call.
+            const string Overflow = "RangeError:Maximum call stack size exceeded";
+            string[] allowed = route switch
             {
-                outcome.Should().BeOneOf("undefined", "RangeError:Maximum call stack size exceeded");
-            }
-            else
-            {
-                outcome.Should().Be("RangeError:Maximum call stack size exceeded");
-            }
-#else
-            _ = route;
-            outcome.Should().Be("RangeError:Maximum call stack size exceeded");
-#endif
+                "trapless read" => [Overflow, "undefined"],
+                "trapless write" => [Overflow, "written"],
+                "trapless has" => [Overflow, "false"],
+                _ => [Overflow],
+            };
+            outcome.Should().BeOneOf(allowed);
 
             engine.Evaluate("6 * 7").AsNumber().Should().Be(42);
         }, maxStackSize: 1024 * 1024);
@@ -549,9 +544,8 @@ public class HostNativeRecursionGuardTests
     /// Two hundred thousand links, because the species route first asks <c>GetFunctionRealm</c>
     /// (https://tc39.es/ecma262/#sec-getfunctionrealm), which recursed once per <c>[[ProxyTarget]]</c> with no
     /// probe until #4165 made it a walk, so the depth is also what says it still is: a recursion there ends the
-    /// host before the read begins. What the read itself answers is the <c>RangeError</c> on runtimes that
-    /// keep the forwarding frames, and the value on .NET Framework, whose JIT makes the trapless forward a
-    /// tail call — the same carve-out as the trapless read above.
+    /// host before the read begins. What the read itself answers is the <c>RangeError</c>, or the value
+    /// where the JIT has made the trapless forward a tail call, as for the trapless routes above.
     /// </para>
     /// </summary>
     public static TestCases<string, string, string> DeepTraplessProxyConstructorChains => new()
@@ -569,7 +563,7 @@ public class HostNativeRecursionGuardTests
     };
 
     [TestCaseSource(nameof(DeepTraplessProxyConstructorChains))]
-    public void ADeepTraplessProxyChainReadAsAConstructorRaisesACatchableError(string route, string operation, string frameworkAnswer)
+    public void ADeepTraplessProxyChainReadAsAConstructorRaisesACatchableError(string route, string operation, string answer)
     {
         _ = route;
         DedicatedThread.Run(() =>
@@ -585,12 +579,7 @@ public class HostNativeRecursionGuardTests
                 } catch (error) { outcome = error.name + ':' + error.message; }
                 String(outcome);
                 """).AsString();
-#if NETFRAMEWORK
-            outcome.Should().BeOneOf(frameworkAnswer, "RangeError:Maximum call stack size exceeded");
-#else
-            _ = frameworkAnswer;
-            outcome.Should().Be("RangeError:Maximum call stack size exceeded");
-#endif
+            outcome.Should().BeOneOf(answer, "RangeError:Maximum call stack size exceeded");
 
             engine.Evaluate("6 * 7").AsNumber().Should().Be(42);
         }, maxStackSize: 1024 * 1024);

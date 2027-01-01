@@ -60,6 +60,7 @@ internal sealed class PageBudget : IEventLoopTaskBudget
     private readonly long _memoryLimit;
     private int _depth;
     private int _cycle;
+    private int _stoppedCycle = -1;
 
     // What the tasks at the end of the entries of the open turn have taken of it, in real time: a clock of the host can stand
     // still, and a page whose tasks never end would then never give its thread back.
@@ -132,6 +133,23 @@ internal sealed class PageBudget : IEventLoopTaskBudget
     /// work of the engine. <c>MaxArraySize</c> throws the same exception and does not. It answers until the next turn begins.
     /// </summary>
     internal bool CycleEnded => _engine.HasCycleEnded(_cycle);
+
+    /// <summary>
+    /// Whether <paramref name="exception"/> is the memory limit of a turn that this has been asked about already. What a turn
+    /// has allocated does not go down, so after the first stop every job that still arrives in it is refused before it runs:
+    /// those are no failures of their own.
+    /// </summary>
+    internal bool RepeatsMemoryStop(Exception exception)
+    {
+        if (exception is not MemoryLimitExceededException || !CycleEnded)
+        {
+            return false;
+        }
+
+        var repeated = _stoppedCycle == _cycle;
+        _stoppedCycle = _cycle;
+        return repeated;
+    }
 
     /// <summary>Fails a wait of the turn with what ended the cycle (<see cref="CycleEnded"/>).</summary>
     internal void ThrowIfCycleEnded() => _engine.EventLoop.ThrowIfCycleEnded(_cycle);

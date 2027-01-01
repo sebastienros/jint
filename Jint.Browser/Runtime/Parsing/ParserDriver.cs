@@ -1816,7 +1816,10 @@ internal sealed partial class ParserDriver : IDisposable
     private void OnPumpError(Exception exception)
     {
         var budget = PageBudget.IsBudgetFailure(exception);
-        Report(budget ? PageErrorKind.BudgetExceeded : PageErrorKind.UncaughtCallbackError, exception.Message, "ParserDriver");
+        if (!_runtime.Budget.RepeatsMemoryStop(exception))
+        {
+            Report(budget ? PageErrorKind.BudgetExceeded : PageErrorKind.UncaughtCallbackError, exception.Message, "ParserDriver");
+        }
 
         if (budget)
         {
