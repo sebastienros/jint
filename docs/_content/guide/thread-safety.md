@@ -12,7 +12,8 @@ pool.Return(engine); // only after the operation has completed
 
 Keep one engine exclusively assigned to one request or operation. Await `EvaluateAsync`, `ExecuteAsync`,
 `InvokeAsync`, `Modules.ImportAsync`, and `UnwrapIfPromiseAsync` before returning the engine to a pool or
-disposing it. `Dispose` also fails while an operation owns the engine.
+disposing it. `Dispose` also fails while an operation owns the engine. It has then released nothing, so call it again
+when the operation has completed.
 
 Same-thread synchronous re-entry from a host callback is supported. Starting an async engine API from inside an
 active engine call is not; the callback must return before ownership can transfer.

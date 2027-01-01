@@ -93,6 +93,57 @@ public class HostEngineDisposalTests
     }
 
     /// <summary>
+    /// A call that has the engine refuses <see cref="Engine.Dispose"/>. The engine is then not disposed: nobody was
+    /// told so, it goes on working, and the next <see cref="Engine.Dispose"/> is the one that counts.
+    /// </summary>
+    [Test]
+    public async Task ADisposeThatIsRefusedChangesNothingAndCanBeRepeated()
+    {
+        var engine = new Engine(options => options.Constraints.PromiseTimeout = TestBudgets.WedgeCeiling);
+        var raised = 0;
+        engine.Disposed += (_, _) => raised++;
+        var gate = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        engine.SetValue("hostWork", new Func<Task<int>>(() => gate.Task));
+        var pending = engine.EvaluateAsync("(async () => await hostWork())()");
+
+        Invoking(engine.Dispose).Should().Throw<InvalidOperationException>().WithMessage("*already in use*");
+
+        engine.IsDisposed.Should().BeFalse();
+        raised.Should().Be(0);
+        Invoking(() => engine.Tasks.Post(() => { })).Should().NotThrow();
+
+        gate.SetResult(42);
+        (await pending).AsNumber().Should().Be(42);
+        engine.Evaluate("1 + 1").AsNumber().Should().Be(2);
+
+        engine.Dispose();
+        engine.Dispose();
+
+        engine.IsDisposed.Should().BeTrue();
+        raised.Should().Be(1);
+    }
+
+    /// <summary>
+    /// A handler can hand its work to another thread and wait for it, also when that thread disposes or retires
+    /// the same engine: both have nothing left to do, so neither waits for the handler nor is refused.
+    /// </summary>
+    [Test]
+    public void AHandlerCanWaitForAnotherThreadThatDisposesOrRetiresTheEngine()
+    {
+        var engine = new Engine();
+        var finished = false;
+        engine.Disposed += (_, _) => finished = Task.Run(() =>
+        {
+            engine.Dispose();
+            engine.Advanced.Retire();
+        }).Wait(TestBudgets.WedgeCeiling);
+
+        engine.Dispose();
+
+        finished.Should().BeTrue();
+    }
+
+    /// <summary>
     /// The event runs on the disposing thread rather than on the one that last ran script, which is what a
     /// handler needing the engine's thread has to marshal for itself.
     /// </summary>

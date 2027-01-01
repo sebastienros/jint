@@ -267,6 +267,28 @@ public class WebApiSchedulingSurfaceTests
     }
 
     /// <summary>
+    /// The same for an engine whose first <see cref="Engine.Dispose"/> was refused because an async call had it.
+    /// </summary>
+    [Test]
+    public async Task ARepeatedDisposeReleasesTheHostTokenThatARefusedOneLeft()
+    {
+        var (engine, _) = WebEngine();
+        using var hostToken = new CancellationTokenSource();
+        using var stop = new CancellationTokenSource();
+        engine.SetValue("hostSignal", engine.WebApi.CreateAbortSignal(hostToken.Token));
+
+        var pending = engine.EvaluateAsync("new Promise(() => {})", cancellationToken: stop.Token);
+        Invoking(engine.Dispose).Should().Throw<InvalidOperationException>();
+        stop.Cancel();
+        await Awaiting(() => pending).Should().ThrowAsync<OperationCanceledException>();
+
+        engine.Dispose();
+        hostToken.Cancel();
+
+        engine.Tasks.TimeUntilNextScheduledWork.Should().BeNull();
+    }
+
+    /// <summary>
     /// The idle-callback globals are behind their own flag, and a default engine has none of them.
     /// </summary>
     [Test]
