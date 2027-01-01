@@ -142,8 +142,11 @@ internal static class DataUrl
         return true;
     }
 
-    /// <summary>https://infra.spec.whatwg.org/#ascii-whitespace, as the trim set step 6 uses.</summary>
-    private static readonly char[] AsciiWhitespace = ['\t', '\n', '\f', '\r', ' '];
+    /// <summary>
+    /// https://infra.spec.whatwg.org/#ascii-whitespace, as the trim set step 6 uses and what separates the hashes of
+    /// <see cref="SubresourceIntegrity"/>.
+    /// </summary>
+    internal static readonly char[] AsciiWhitespace = ['\t', '\n', '\f', '\r', ' '];
 
     /// <summary>
     /// The length step 11 leaves the MIME type at when it ends with the base64 marker — the "base64", the

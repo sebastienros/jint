@@ -742,7 +742,9 @@ public sealed partial class Options
         /// exceeds the cap is refused while the headers are being read, so the <c>fetch</c> promise itself
         /// rejects. A body that only breaks the cap later cannot reject that promise, because it has already
         /// resolved with the response — as the standard prescribes and as a browser does — so it <i>errors the
-        /// response's body stream</i> instead, and every consumer of that body reports it.
+        /// response's body stream</i> instead, and every consumer of that body reports it. A request with
+        /// <c>integrity</c> is the exception: its body is read and checked before the promise settles, so the promise
+        /// rejects.
         /// </para>
         /// <para>
         /// <b>A response with no body to read is never refused for its length</b> — a <c>HEAD</c>, or one of

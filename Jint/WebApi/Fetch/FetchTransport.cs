@@ -27,6 +27,9 @@ internal enum FetchFailureKind
 
     /// <summary>DNS, connection, TLS, protocol — anything the transport itself reported.</summary>
     Network,
+
+    /// <summary>The response did not pass the request's integrity metadata, see <see cref="SubresourceIntegrity"/>.</summary>
+    Integrity,
 }
 
 /// <summary>
@@ -62,6 +65,12 @@ internal sealed class FetchRequestSnapshot
     internal string Cache { get; init; } = "default";
 
     internal string Mode { get; init; } = "cors";
+
+    /// <summary>
+    /// https://fetch.spec.whatwg.org/#concept-request-integrity-metadata. When it is not empty, the transport reads the
+    /// whole body and checks it before the response is handed over, see <see cref="SubresourceIntegrity"/>.
+    /// </summary>
+    internal string Integrity { get; init; } = "";
 
     /// <summary>
     /// https://fetch.spec.whatwg.org/#use-cors-preflight-flag — preflight a CORS request even when a simple
@@ -312,6 +321,13 @@ internal sealed class FetchResponseSnapshot
     /// </summary>
     internal required FetchBodyStream? Body { get; init; }
 
+    /// <summary>
+    /// The length of a <see cref="Body"/> that has been read to its end and checked against the request's integrity
+    /// metadata: it holds the bytes and no connection, and no deadline is left for it to miss.
+    /// <see langword="null"/> for a body that is still coming.
+    /// </summary>
+    internal long? HeldBodyLength { get; init; }
+
     /// <summary>The last URL the request reached, serialized without its fragment.</summary>
     internal required string Url { get; init; }
 
@@ -347,7 +363,8 @@ internal sealed class FetchResponseSnapshot
 /// <b>The final response's body is not read here.</b> Only its headers are: the snapshot carries a
 /// <see cref="FetchBodyStream"/> that still owns the open <see cref="HttpResponseMessage"/>, and the engine
 /// thread turns it into a <c>ReadableStream</c> whose <c>pull</c> drives the reading. Every response the loop
-/// walks <i>past</i> — a redirect — is disposed here as before.
+/// walks <i>past</i> — a redirect — is disposed here as before. A request with integrity metadata is the
+/// exception: its body is read here and checked, and the stream then reads the bytes that passed.
 /// </para>
 /// </remarks>
 internal static class FetchTransport
@@ -433,7 +450,7 @@ internal static class FetchTransport
         var handedOver = false;
         try
         {
-            var snapshot = await BeginResponseAsync(exchange, policy, observation, request.ResourceTiming, cancellationToken).ConfigureAwait(false);
+            var snapshot = await BeginResponseAsync(exchange, policy, observation, request.ResourceTiming, request.Integrity, cancellationToken).ConfigureAwait(false);
             handedOver = snapshot.Body is not null;
             return snapshot;
         }
@@ -1790,12 +1807,19 @@ internal static class FetchTransport
     /// anything here sees the stream — so the cap bounds what the process actually spends rather than what
     /// the server sent, and a compression bomb is refused at the number the host chose.
     /// </para>
+    /// <para>
+    /// With <paramref name="integrity"/> metadata the response is not begun until its body has arrived and passed:
+    /// https://fetch.spec.whatwg.org/#concept-main-fetch fully reads the body first, so that no byte reaches script
+    /// unchecked. The cap, the request's signal and the deadline end that read as they end a streamed one, and reject
+    /// <c>fetch</c> itself.
+    /// </para>
     /// </remarks>
     private static async Task<FetchResponseSnapshot> BeginResponseAsync(
         FetchExchange exchange,
         FetchPolicy policy,
         FetchObservation? observation,
         FetchResourceTiming? resourceTiming,
+        string integrity,
         CancellationToken cancellationToken)
     {
         var response = exchange.Response;
@@ -1834,6 +1858,12 @@ internal static class FetchTransport
         // but learns nothing from it. Its bytes are never read: the connection closes with them unread.
         if (exchange.Tainting == ResponseTainting.Opaque)
         {
+            // Its body is null to the page, which no integrity metadata accepts.
+            if (SubresourceIntegrity.Check(integrity, null, url) is { } opaque)
+            {
+                throw opaque;
+            }
+
             observation?.Completed(0);
             resourceTiming?.Complete(0);
             return new FetchResponseSnapshot
@@ -1872,6 +1902,7 @@ internal static class FetchTransport
         }
 
         FetchBodyStream? body = null;
+        long? heldBodyLength = null;
         if (hasBody)
         {
             Stream content;
@@ -1886,10 +1917,28 @@ internal static class FetchTransport
 
             // From here the connection belongs to the body stream: the caller sees a non-null body and stops
             // disposing the message underneath it.
-            body = new FetchBodyStream(response, content, policy.MaxResponseBytes, observation, resourceTiming);
+            if (integrity.Length == 0)
+            {
+                body = new FetchBodyStream(response, content, policy.MaxResponseBytes, observation, resourceTiming);
+            }
+            else
+            {
+                // On the pool, whatever the handler does: one that answers at once, with a body that is there already,
+                // would otherwise have it read and hashed inside script's fetch(), where no constraint interrupts.
+                var verified = await Task.Run(
+                    () => ReadAndVerifyAsync(content, integrity, url, policy, observation, resourceTiming, cancellationToken),
+                    CancellationToken.None).ConfigureAwait(false);
+                heldBodyLength = verified.Length;
+                body = new FetchBodyStream(response, verified, policy.MaxResponseBytes);
+            }
         }
         else
         {
+            if (SubresourceIntegrity.Check(integrity, null, url) is { } bodyless)
+            {
+                throw bodyless;
+            }
+
             // Nothing will ever be read, so the request is over here: a 204 and a HEAD complete with a body
             // length of zero rather than waiting for bytes that are not coming.
             observation?.Completed(0);
@@ -1902,13 +1951,101 @@ internal static class FetchTransport
             StatusText = response.ReasonPhrase ?? string.Empty,
             Headers = headers,
             Body = body,
+            HeldBodyLength = heldBodyLength,
             Url = url.Serialize(excludeFragment: true),
             Redirected = exchange.Redirected,
             Tainting = exchange.Tainting,
         };
     }
 
-    private static FetchFailureException TooLarge(FetchPolicy policy)
+    /// <summary>
+    /// Reads the whole body of a request with integrity metadata, and answers the bytes only when they pass. The
+    /// observer hears of the chunks as they arrive, and of the failure from <c>FetchOperation</c>.
+    /// </summary>
+    private static async Task<MemoryStream> ReadAndVerifyAsync(
+        Stream content,
+        string integrity,
+        UrlRecord url,
+        FetchPolicy policy,
+        FetchObservation? observation,
+        FetchResourceTiming? resourceTiming,
+        CancellationToken cancellationToken)
+    {
+        var bytes = new MemoryStream();
+        long total;
+        await using (content.ConfigureAwait(false))
+        {
+            try
+            {
+                total = await ReadToEndAsync(content, FetchBodyStream.ChunkSize, policy, observation, chunk => bytes.Write(chunk.Span), cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                // What the token ended has not failed: neither the read, whatever it threw, nor a body over the limit.
+                cancellationToken.ThrowIfCancellationRequested();
+                if (ex is FetchFailureException)
+                {
+                    throw;
+                }
+
+                throw new FetchFailureException(FetchFailureKind.Network, $"Reading the response body of '{url.Serialize()}' failed: {ex.Message}", ex);
+            }
+        }
+
+        var mismatch = SubresourceIntegrity.Check(integrity, bytes.GetBuffer().AsMemory(0, (int) bytes.Length), url);
+
+        // A stream that does not listen to the token is read to its end, and the hash takes its time. What has ended the
+        // request meanwhile, an abort, the engine's cancellation or the deadline, is what it ends with.
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (mismatch is not null)
+        {
+            throw mismatch;
+        }
+
+        observation?.Completed(total);
+        resourceTiming?.Complete(total);
+
+        // The observation and the timing have ended, so whatever reads the bytes gets neither.
+        bytes.Position = 0;
+        return bytes;
+    }
+
+    /// <summary>
+    /// Reads a response body to its end within <c>MaxResponseBytes</c>, for whoever takes a body whole. Each chunk goes
+    /// to the observer and then to <paramref name="take"/>, which must copy what it keeps.
+    /// </summary>
+    /// <returns>The number of bytes read.</returns>
+    internal static async Task<long> ReadToEndAsync(
+        Stream content,
+        int chunkSize,
+        FetchPolicy policy,
+        FetchObservation? observation,
+        Action<ReadOnlyMemory<byte>> take,
+        CancellationToken cancellationToken)
+    {
+        var buffer = new byte[chunkSize];
+        long total = 0;
+        while (true)
+        {
+            var read = await content.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false);
+            if (read == 0)
+            {
+                return total;
+            }
+
+            total += read;
+            if (total > policy.MaxResponseBytes)
+            {
+                throw TooLarge(policy);
+            }
+
+            observation?.Data(buffer.AsSpan(0, read));
+            take(buffer.AsMemory(0, read));
+        }
+    }
+
+    internal static FetchFailureException TooLarge(FetchPolicy policy)
         => new(FetchFailureKind.ResponseTooLarge, $"The response body exceeded the {policy.MaxResponseBytes} byte limit set by Options.WebApi.Fetch.MaxResponseBytes.");
 
     /// <summary>

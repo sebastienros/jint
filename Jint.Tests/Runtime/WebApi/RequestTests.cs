@@ -289,16 +289,32 @@ public class RequestTests
     public void ReadsInitMembersInLexicographicalOrder()
     {
         // WebIDL converts a dictionary's members in lexicographical order of their identifiers, which is
-        // observable when they are getters: body, headers, method, redirect, signal.
+        // observable when they are getters: body, headers, integrity, method, redirect, signal.
         Eval(@"(() => {
                 const seen = [];
                 const init = {};
-                for (const name of ['signal', 'redirect', 'mode', 'method', 'headers', 'credentials', 'cache', 'body']) {
+                for (const name of ['signal', 'redirect', 'mode', 'method', 'integrity', 'headers', 'credentials', 'cache', 'body']) {
                     Object.defineProperty(init, name, { get() { seen.push(name); return undefined; }, enumerable: true });
                 }
                 new Request('https://example.org', init);
                 return seen.join(',');
-            })()").AsString().Should().Be("body,cache,credentials,headers,method,mode,redirect,signal");
+            })()").AsString().Should().Be("body,cache,credentials,headers,integrity,method,mode,redirect,signal");
+    }
+
+    [Test]
+    public void ReadsCopiesAndClonesTheIntegrityMetadata()
+    {
+        // https://fetch.spec.whatwg.org/#dom-request-integrity
+        const string From = "new Request('https://example.org', { integrity: 'sha256-abc' })";
+
+        Eval("new Request('https://example.org').integrity").AsString().Should().Be("");
+        Eval(From + ".integrity").AsString().Should().Be("sha256-abc");
+        Eval($"new Request({From}).integrity").AsString().Should().Be("sha256-abc");
+        Eval(From + ".clone().integrity").AsString().Should().Be("sha256-abc");
+        Eval($"new Request({From}, {{ integrity: '' }}).integrity").AsString().Should().Be("");
+
+        // A DOMString, converted and not validated: what it means is read when the response arrives.
+        Eval("new Request('https://example.org', { integrity: 12 }).integrity").AsString().Should().Be("12");
     }
 
     [Test]

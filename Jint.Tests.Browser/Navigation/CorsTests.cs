@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+
 namespace Jint.Tests.Browser.Navigation;
 
 /// <summary>
@@ -95,6 +97,28 @@ public sealed class CorsTests
             """);
 
         seen.Should().Be("star|refused|creds");
+    }
+
+    /// <summary>
+    /// An opaque response has no body anybody may read, so integrity metadata of any kind can only fail:
+    /// https://fetch.spec.whatwg.org/#concept-main-fetch.
+    /// </summary>
+    [Test]
+    public async Task IntegrityFailsForAnOpaqueResponse()
+    {
+        var (fixture, other) = await CreateAsync(server => server.Map("/data", _ => LoopbackResponse.Text("private")));
+        await using var _ = fixture;
+        using var __ = other;
+        var digest = Convert.ToBase64String(SHA256.HashData("private"u8));
+
+        var seen = await Run(fixture, $$"""
+            (async () => {
+              const read = integrity => fetch('{{other.Url("/data")}}', { mode: 'no-cors', integrity }).then(r => r.type, e => e.name);
+              return [await read(''), await read('sha256-{{digest}}'), await read('md5-x')].join('|');
+            })()
+            """);
+
+        seen.Should().Be("opaque|TypeError|TypeError");
     }
 
     [Test]

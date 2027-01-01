@@ -71,7 +71,7 @@ internal static class WptBrowserExclusions
         ("*-manual.html", "a manual test: it asks a human to do something"),
 
         // One origin, so a `.sub.` document reads as same-origin and asserts nothing. The engine lane's table
-        // says the same about `fetch/api/*/*.sub.any.js`, and Vendor/README.md's serving section argues it.
+        // says the same about the `.sub.` files of `fetch/api/basic/`, and Vendor/README.md's serving section argues it.
         ("dom/events/*.sub.html", "wptserve substitution into a *second* origin, which this server does not have"),
 
         // ------------------------------------------------------------ not vendored, and the cause has gone

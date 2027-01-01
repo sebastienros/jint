@@ -283,6 +283,7 @@ internal sealed class FetchOperation
             Method = request.Method,
             Cache = request.Cache,
             Mode = request.Mode,
+            Integrity = request.Integrity,
             Url = request.Url,
             Headers = new List<HeaderEntry>(request.Headers.List.Entries),
             Body = body,
@@ -386,6 +387,13 @@ internal sealed class FetchOperation
     /// </summary>
     private static void ResolveWithLocalResponse(Realm realm, JsRequest request, PromiseCapability capability, in LocalSchemeResponse built)
     {
+        // Main fetch checks these too; their bytes are here, so nothing has to be read first.
+        if (SubresourceIntegrity.Check(request.Integrity, built.Body, request.Url) is { } refusal)
+        {
+            capability.Reject(NetworkError(realm, refusal));
+            return;
+        }
+
         var list = new HeaderList();
         list.Entries.AddRange(built.Headers);
 
@@ -505,6 +513,10 @@ internal sealed class FetchOperation
             // Abandoned while the headers were in flight. The connection has nobody left to read it, and the
             // settle job that would have taken ownership of it will never run.
             body?.Dispose();
+
+            // A failure, such as a mismatch of the integrity, is read too, or the runtime reports it to the host
+            // as one that nobody looked at.
+            _ = task.Exception;
             return;
         }
 
@@ -656,8 +668,16 @@ internal sealed class FetchOperation
         if (Interlocked.Exchange(ref _pendingBody, null) is { } body)
         {
             // An abort and an engine cancellation go on reaching the body, and the rest of the deadline is
-            // re-armed on it.
-            response.SetStreamBody(body.Attach(_engine, _realm, _signal, _engineCancellation, _timeout, RemainingTimeout()));
+            // re-armed on it, unless the body has arrived already.
+            var remaining = snapshot.HeldBodyLength is null ? RemainingTimeout() : null;
+            response.SetStreamBody(body.Attach(_engine, _realm, _signal, _engineCancellation, _timeout, remaining));
+
+            // Read whole on another thread, so nothing has counted it. The next check does, and by then the
+            // teardown finds the body.
+            if (snapshot.HeldBodyLength is { } held)
+            {
+                _engine._memoryLimitConstraint?.Charge(held);
+            }
         }
 
         _capability.Resolve(response);

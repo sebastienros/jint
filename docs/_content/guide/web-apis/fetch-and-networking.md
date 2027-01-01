@@ -53,6 +53,13 @@ Network response bodies permit bounded read-ahead: up to a 64 KiB queue plus at 
 A small body can therefore finish before script reads it; a larger unread body backpressures the transport.
 Read-ahead neither locks the stream nor marks `bodyUsed`, and the consumer still receives every byte.
 
+A request with `integrity` is checked as [Subresource Integrity](https://w3c.github.io/webappsec-subresource-integrity/)
+says, with SHA-256, SHA-384 and SHA-512. Its response is not streamed from the network: Jint reads the whole body,
+within `MaxResponseBytes` and `Timeout`, before `fetch` resolves, so no byte reaches the script unchecked. A body
+that does not match, and a response without a body, is the `TypeError` of a network error. Your observer's `OnFailed`
+and the exception behind the rejection say why. Such a body is held whole, and its length counts toward
+`LimitMemory`.
+
 ## Set the headers and cookies of requests
 
 These options of `Options.WebApi` apply to `fetch`, `XMLHttpRequest` and event streams:

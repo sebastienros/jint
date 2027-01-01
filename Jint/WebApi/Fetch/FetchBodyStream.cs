@@ -50,7 +50,8 @@ namespace Jint.WebApi.Fetch;
 /// reject the <c>fetch</c> promise itself: by the time a single byte of the body has been read, the promise
 /// has resolved with the response — which is what the standard prescribes and what a browser does. A
 /// <c>Content-Length</c> that already exceeds the cap is still refused before the promise settles, because
-/// that is known while the headers are being read.
+/// that is known while the headers are being read. So is every end of the body of a request with integrity
+/// metadata, which the transport has read and checked before it makes this stream over the bytes.
 /// </para>
 /// <para>
 /// <b>What ends a body early, and who says so to the script.</b> <c>cancel()</c>, a restore and the abort of a
@@ -67,7 +68,7 @@ internal sealed class FetchBodyStream : IDisposable
     /// The most bytes one read takes, and therefore the largest chunk a script sees. 64 KiB is what one pull
     /// answers with when the socket has that much ready; a slower server simply produces smaller chunks.
     /// </summary>
-    private const int ChunkSize = 64 * 1024;
+    internal const int ChunkSize = 64 * 1024;
 
     // ---- transport half: touched on the thread pool, never by the engine ----
 

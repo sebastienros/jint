@@ -300,6 +300,7 @@ internal static class WptHarness
         "fetch/api/abort/request.any.js",
 
         "fetch/api/basic/accept-header.any.js",
+        "fetch/api/basic/integrity.sub.any.js",
         "fetch/api/basic/request-head.any.js",
         "fetch/api/basic/request-headers-nonascii.any.js",
         "fetch/api/basic/request-referrer.any.js",
@@ -385,13 +386,25 @@ internal static class WptHarness
         var directory = WptCorpus.DirectoryOf(testFilePath);
         var outcome = RunsInAWorker(testFilePath)
             ? RunInWorker(testFilePath, directory)
-            : Execute(directory, MetaScripts(testFilePath, directory), WptCorpus.Read(testFilePath), testFilePath);
+            : Execute(directory, MetaScripts(testFilePath, directory), Source(testFilePath), testFilePath);
 
         // The corpus inventory in Vendor/README.md is tallied from the run rather than maintained by hand, and
         // this is the one place every vendored file's outcome comes back through. Recording it here rather
         // than in the theory keeps the census out of the driver's own rules entirely — see WptCensus.
         WptCensus.Record(testFilePath, outcome);
         return outcome;
+    }
+
+    /// <summary>
+    /// A file's own text, with what wptserve substitutes into a <c>.sub.</c> file before it serves it. There is
+    /// one server and one port, so a second origin reads as the first.
+    /// </summary>
+    private static string Source(string testFilePath)
+    {
+        var source = WptCorpus.Read(testFilePath);
+        return WptServerFiles.WantsSubstitution(testFilePath)
+            ? WptServerFiles.Substitute(new WptSubstitutionContext(WptServer.Instance.Port, null), source, escapeAsHtml: false)
+            : source;
     }
 
     /// <summary>

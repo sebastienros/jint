@@ -2,9 +2,11 @@
 #nullable enable
 #pragma warning disable JINT0002 // the fetch observer is a preview
 
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http;
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
@@ -141,10 +143,11 @@ public class WebApiFetchStreamTests
     }
 
     /// <summary>Fetches into <c>r</c>, with the signal of the controller <c>c</c>. The body is not touched.</summary>
-    private static void FetchResponse(Engine engine)
+    private static void FetchResponse(Engine engine, string integrity = "")
     {
+        engine.SetValue("integrity", integrity);
         engine.Execute("var c = new AbortController(); var r;");
-        engine.Evaluate("fetch('https://example.org/', { signal: c.signal }).then(x => { r = x; })")
+        engine.Evaluate("fetch('https://example.org/', { signal: c.signal, integrity }).then(x => { r = x; })")
             .UnwrapIfPromise(TransportSignalCeiling);
     }
 
@@ -191,6 +194,12 @@ public class WebApiFetchStreamTests
         public override void OnFailed(FetchRequestId id, string reason, Exception? exception)
         {
             _reason = reason;
+            Failed.Set();
+        }
+
+        public override void OnCompleted(FetchRequestId id, long bodyLength)
+        {
+            _reason = "completed";
             Failed.Set();
         }
     }
@@ -384,14 +393,15 @@ public class WebApiFetchStreamTests
         engine.Evaluate("same").AsString().Should().Be("true");
     });
 
-    [Test]
-    public Task AnAbortAfterTheWholeBodyArrivedStillFailsIt() => DedicatedThread.RunAsync(() =>
+    [TestCase(false)]
+    [TestCase(true)]
+    public Task AnAbortAfterTheWholeBodyArrivedStillFailsIt(bool verified) => DedicatedThread.RunAsync(() =>
     {
         var handler = new GatedHandler();
-        handler.Body.Emit("retained");
+        handler.Body.Emit("partial");
         handler.Body.Complete();
         using var engine = WebEngine(handler);
-        FetchResponse(engine);
+        FetchResponse(engine, verified ? Integrity : "");
         TakeTheEndOfTheBody(engine, handler);
 
         engine.Execute("c.abort();");
@@ -612,8 +622,9 @@ public class WebApiFetchStreamTests
         Outcome(engine, "r.body.getReader().read()").Should().Be($"TimeoutError:{DeadlineMessage}");
     });
 
-    [Test]
-    public async Task ACancelledEngineSettlesNothingAboutTheBody()
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task ACancelledEngineSettlesNothingAboutTheBody(bool verified)
     {
         var handler = new GatedHandler();
         var observer = new EndObserver();
@@ -621,8 +632,9 @@ public class WebApiFetchStreamTests
         using var engine = WebEngine(handler, fetch => fetch.Observer = observer);
 
         // The token of the call goes on reaching the fetch it started, and its body.
+        engine.SetValue("integrity", verified ? Integrity : "");
         await engine.EvaluateAsync(
-            "var seen = 'pending'; fetch('https://example.org/').then(r => r.text()).then(() => seen = 'resolved', () => seen = 'rejected'); 'started'",
+            "var seen = 'pending'; fetch('https://example.org/', { integrity }).then(r => r.text()).then(() => seen = 'resolved', () => seen = 'rejected'); 'started'",
             cancellationToken: call.Token);
 
         await DedicatedThread.RunAsync(() =>
@@ -640,5 +652,364 @@ public class WebApiFetchStreamTests
             observer.Reason.Should().Be("The engine's execution was cancelled.");
         });
     }
+
+    // With integrity the body is read before fetch resolves (main fetch, "fully read response's body"), so what ends a
+    // streamed body ends the promise of fetch instead. The tests below start a download each way and say where it failed.
+
+    /// <summary>A body that is there already, which says on which threads it was read.</summary>
+    private sealed class ReadingThreadBody(string text) : MemoryStream(SystemEncoding.UTF8.GetBytes(text))
+    {
+        internal ConcurrentQueue<int> Threads { get; } = new();
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            Threads.Enqueue(Environment.CurrentManagedThreadId);
+            return new(Read(buffer.Span));
+        }
+    }
+
+    /// <summary>A body whose read does not listen to the token: it answers when the test says.</summary>
+    private sealed class DeafBody(string text) : MemoryStream(SystemEncoding.UTF8.GetBytes(text))
+    {
+        private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        internal ManualResetEventSlim ReadStarted { get; } = new(false);
+
+        internal ManualResetEventSlim Disposed { get; } = new(false);
+
+        internal void Release() => _released.TrySetResult();
+
+        /// <summary>So that the response declares no length, and the bytes have to be read to be counted.</summary>
+        public override bool CanSeek => false;
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            ReadStarted.Set();
+            await _released.Task.ConfigureAwait(false);
+            return Read(buffer.Span);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            Disposed.Set();
+            base.Dispose(disposing);
+        }
+    }
+
+    /// <summary>Answers at once with <paramref name="body"/>.</summary>
+    private sealed class ContentHandler(Stream body) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(body) });
+    }
+
+    /// <summary>The integrity of "partial", which the verified downloads here are checked against.</summary>
+    private static readonly string Integrity = IntegrityOf("partial");
+
+    private static string IntegrityOf(string text) => "sha256-" + Convert.ToBase64String(SHA256.HashData(SystemEncoding.UTF8.GetBytes(text)));
+
+    /// <summary>
+    /// Starts a fetch into <c>p</c> with "part" already on the wire, and pumps until the transport waits for the rest.
+    /// <c>answered</c> says whether <c>fetch</c> itself has resolved.
+    /// </summary>
+    private static void StartDownload(Engine engine, GatedHandler handler, bool verified)
+    {
+        handler.Body.Emit("part");
+        engine.SetValue("integrity", verified ? Integrity : "");
+        engine.Execute("""
+            var c = new AbortController();
+            var answered = false;
+            var p = fetch('https://example.org/', { signal: c.signal, integrity }).then(
+                r => { answered = true; return r.text().then(text => 'text:' + text, e => 'body:' + e.name + ':' + e.message); },
+                e => 'fetch:' + e.name + ':' + e.message);
+            """);
+        SpinWait.SpinUntil(() =>
+        {
+            engine.Tasks.ProcessTasks();
+            return handler.Body.ReadCount >= 2;
+        }, TransportSignalCeiling).Should().BeTrue("the transport should wait for the rest of the body");
+    }
+
+    private static string Ending(Engine engine) => engine.Evaluate("p").UnwrapIfPromise(TransportSignalCeiling).AsString();
+
+    [TestCase(false, "body")]
+    [TestCase(true, "fetch")]
+    public Task AnAbortDuringTheDownloadEndsIt(bool verified, string where) => DedicatedThread.RunAsync(() =>
+    {
+        var handler = new GatedHandler();
+        var observer = new EndObserver();
+        using var engine = WebEngine(handler, fetch => fetch.Observer = observer);
+        StartDownload(engine, handler, verified);
+
+        engine.Execute("c.abort();");
+
+        Ending(engine).Should().Be($"{where}:AbortError:signal is aborted without reason");
+        handler.Body.Cancelled.Wait(TransportSignalCeiling).Should().BeTrue("the connection goes with the abort");
+        observer.Reason.Should().Be("The request was aborted.");
+    });
+
+    [TestCase(false, "body")]
+    [TestCase(true, "fetch")]
+    public Task ADeadlineDuringTheDownloadEndsIt(bool verified, string where) => DedicatedThread.RunAsync(() =>
+    {
+        var handler = new GatedHandler();
+        var observer = new EndObserver();
+        using var engine = WebEngine(handler, fetch =>
+        {
+            fetch.Timeout = Deadline;
+            fetch.Observer = observer;
+        });
+        StartDownload(engine, handler, verified);
+
+        Ending(engine).Should().Be($"{where}:TimeoutError:{DeadlineMessage}");
+        handler.Body.Cancelled.Wait(TransportSignalCeiling).Should().BeTrue("the connection goes with the deadline");
+        observer.Reason.Should().Be(DeadlineMessage);
+    });
+
+    [TestCase(false, "body")]
+    [TestCase(true, "fetch")]
+    public Task ADownloadOverTheSizeLimitEndsIt(bool verified, string where) => DedicatedThread.RunAsync(() =>
+    {
+        const string TooLarge = "The response body exceeded the 8 byte limit set by Options.WebApi.Fetch.MaxResponseBytes.";
+        var handler = new GatedHandler();
+        var observer = new EndObserver();
+        using var engine = WebEngine(handler, fetch =>
+        {
+            fetch.MaxResponseBytes = 8;
+            fetch.Observer = observer;
+        });
+        StartDownload(engine, handler, verified);
+
+        handler.Body.Emit("ial and much more");
+
+        Ending(engine).Should().Be($"{where}:TypeError:Failed to fetch: {TooLarge}");
+        handler.Body.Disposed.Wait(TransportSignalCeiling).Should().BeTrue("the connection goes with the refusal");
+        observer.Reason.Should().Be(TooLarge);
+    });
+
+    [TestCase("ial", "text:partial")]
+    [TestCase("iaL", "fetch:TypeError:Failed to fetch")]
+    public Task NoByteReachesScriptBeforeTheLastOneIsVerified(string rest, string ending) => DedicatedThread.RunAsync(() =>
+    {
+        var handler = new GatedHandler();
+        using var engine = WebEngine(handler);
+        StartDownload(engine, handler, verified: true);
+        engine.Evaluate("answered").AsBoolean().Should().BeFalse("fetch resolves only with a verified response");
+
+        handler.Body.Emit(rest);
+        handler.Body.Complete();
+
+        Ending(engine).Should().Be(ending);
+        handler.Body.Disposed.Wait(TransportSignalCeiling).Should().BeTrue("the connection is let go once the bytes are in");
+    });
+
+    [Test]
+    public Task ARestoreLetsGoOfAVerifiedDownload() => DedicatedThread.RunAsync(() =>
+    {
+        var handler = new GatedHandler();
+        using var engine = WebEngine(handler);
+        var snapshot = engine.Advanced.CaptureGlobalSnapshot();
+        StartDownload(engine, handler, verified: true);
+
+        engine.Advanced.RestoreGlobalSnapshot(snapshot);
+
+        handler.Body.Cancelled.Wait(TransportSignalCeiling).Should().BeTrue("a restore must cancel the download");
+    });
+
+    /// <summary>
+    /// A handler that answers at once, with a body that is there already, leaves nothing to wait for. The body is still
+    /// not read and hashed inside script's call of <c>fetch</c>, where no constraint could interrupt it.
+    /// </summary>
+    [Test]
+    public Task AVerifiedBodyIsNotReadOnTheThreadOfTheEngine() => DedicatedThread.RunAsync(() =>
+    {
+        var body = new ReadingThreadBody("partial");
+        using var engine = WebEngine(new ContentHandler(body));
+        engine.SetValue("integrity", Integrity);
+
+        engine.Evaluate("fetch('https://example.org/', { integrity }).then(r => r.text())")
+            .UnwrapIfPromise(TransportSignalCeiling)
+            .AsString().Should().Be("partial");
+
+        body.Threads.Should().NotBeEmpty().And.NotContain(Environment.CurrentManagedThreadId);
+    });
+
+    /// <summary>Starts a verified fetch into <c>p</c> whose body waits to be released.</summary>
+    private static void StartDeafDownload(Engine engine, DeafBody body)
+    {
+        engine.SetValue("integrity", Integrity);
+        engine.Execute("""
+            var c = new AbortController();
+            var p = fetch('https://example.org/', { signal: c.signal, integrity }).then(r => 'delivered', e => e.name + ':' + e.message);
+            """);
+        body.ReadStarted.Wait(TransportSignalCeiling).Should().BeTrue("the download should have begun");
+    }
+
+    // A stream that does not listen to its token is read to its end, whatever has ended the request by then. The check
+    // has an answer, and the request still ends the way it was ended.
+
+    [TestCase("partial")]
+    [TestCase("not the text that was asked for")]
+    public Task AnAbortIsNotHiddenByTheCheck(string text) => DedicatedThread.RunAsync(() =>
+    {
+        var body = new DeafBody(text);
+        var observer = new EndObserver();
+        using var engine = WebEngine(new ContentHandler(body), fetch => fetch.Observer = observer);
+        StartDeafDownload(engine, body);
+
+        engine.Execute("c.abort();");
+        body.Release();
+
+        Ending(engine).Should().Be("AbortError:signal is aborted without reason");
+        observer.Reason.Should().Be("The request was aborted.");
+    });
+
+    [Test]
+    public Task AnAbortIsNotHiddenByTheSizeLimit() => DedicatedThread.RunAsync(() =>
+    {
+        var body = new DeafBody("more than the limit allows");
+        var observer = new EndObserver();
+        using var engine = WebEngine(new ContentHandler(body), fetch =>
+        {
+            fetch.MaxResponseBytes = 8;
+            fetch.Observer = observer;
+        });
+        StartDeafDownload(engine, body);
+
+        engine.Execute("c.abort();");
+        body.Release();
+
+        Ending(engine).Should().Be("AbortError:signal is aborted without reason");
+        observer.Reason.Should().Be("The request was aborted.");
+    });
+
+    [TestCase("partial")]
+    [TestCase("not the text that was asked for")]
+    public Task ADeadlineIsNotHiddenByTheCheck(string text) => DedicatedThread.RunAsync(() =>
+    {
+        var body = new DeafBody(text);
+        var observer = new EndObserver();
+        using var engine = WebEngine(new ContentHandler(body), fetch =>
+        {
+            fetch.Timeout = Deadline;
+            fetch.Observer = observer;
+        });
+        StartDeafDownload(engine, body);
+
+        Thread.Sleep(Deadline + TimeSpan.FromSeconds(1));
+        body.Release();
+
+        Ending(engine).Should().Be($"TimeoutError:{DeadlineMessage}");
+        observer.Reason.Should().Be(DeadlineMessage);
+    });
+
+    [TestCase("partial")]
+    [TestCase("not the text that was asked for")]
+    public async Task ACancelledEngineSettlesNothingWhateverTheCheckFinds(string text)
+    {
+        var body = new DeafBody(text);
+        var observer = new EndObserver();
+        using var call = new CancellationTokenSource();
+        using var engine = WebEngine(new ContentHandler(body), fetch => fetch.Observer = observer);
+
+        engine.SetValue("integrity", Integrity);
+        await engine.EvaluateAsync(
+            "var seen = 'pending'; fetch('https://example.org/', { integrity }).then(() => seen = 'resolved', () => seen = 'rejected'); 'started'",
+            cancellationToken: call.Token);
+
+        await DedicatedThread.RunAsync(() =>
+        {
+            body.ReadStarted.Wait(TransportSignalCeiling).Should().BeTrue("the download should have begun");
+
+            call.Cancel();
+            body.Release();
+
+            observer.Reason.Should().Be("The engine's execution was cancelled.");
+
+            // The job of the end is queued after the observer has heard of it. It settles nothing.
+            Thread.Sleep(100);
+            engine.Tasks.ProcessTasks();
+            engine.Evaluate("seen").AsString().Should().Be("pending");
+        });
+    }
+
+    /// <summary>Answers that the response fails, when the test says, without listening to the token.</summary>
+    private sealed class LateRefusal(string reason) : FetchObserver
+    {
+        private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        internal ManualResetEventSlim Asked { get; } = new(false);
+
+        internal void Release() => _released.TrySetResult();
+
+        public override async ValueTask<FetchResponseInterception?> OnResponseAsync(ObservedFetchResponse response, CancellationToken cancellationToken)
+        {
+            Asked.Set();
+            await _released.Task.ConfigureAwait(false);
+            return FetchResponseInterception.Fail(reason);
+        }
+    }
+
+    /// <summary>
+    /// A request that a restore has abandoned has nobody to answer. What became of it is still read, or the runtime
+    /// reports it to the host as a failure that no one looked at.
+    /// </summary>
+    [Test]
+    public Task AFailureAfterARestoreIsObserved() => DedicatedThread.RunAsync(() =>
+    {
+        const string Reason = "refused-after-a-restore";
+        var unobserved = new ConcurrentQueue<string>();
+        void Record(object? sender, UnobservedTaskExceptionEventArgs e) => unobserved.Enqueue(e.Exception.ToString());
+
+        TaskScheduler.UnobservedTaskException += Record;
+        try
+        {
+            var body = new DeafBody("refused");
+            var observer = new LateRefusal(Reason);
+            using var engine = WebEngine(new ContentHandler(body), fetch => fetch.Observer = observer);
+            var snapshot = engine.Advanced.CaptureGlobalSnapshot();
+            engine.Execute("fetch('https://example.org/');");
+            observer.Asked.Wait(TransportSignalCeiling).Should().BeTrue("the headers should have arrived");
+
+            engine.Advanced.RestoreGlobalSnapshot(snapshot);
+            observer.Release();
+            body.Disposed.Wait(TransportSignalCeiling).Should().BeTrue("the refusal lets go of the response");
+
+            // The runtime raises the event from a finalizer, once nothing refers to the task.
+            for (var i = 0; i < 20; i++)
+            {
+                Thread.Sleep(10);
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+            }
+
+            unobserved.Should().NotContain(failure => failure.Contains(Reason));
+        }
+        finally
+        {
+            TaskScheduler.UnobservedTaskException -= Record;
+        }
+    });
+
+    /// <summary>
+    /// A streamed body of this size waits to be read, with the deadline running. A verified one has arrived whole, so the
+    /// deadline is met.
+    /// </summary>
+    [Test]
+    public Task ADeadlineThatPassesAfterAVerifiedBodyArrivedChangesNothing() => DedicatedThread.RunAsync(() =>
+    {
+        // Two chunks: one of the transport's reads takes 64 KiB at most.
+        var half = new string('a', 60_000);
+        var handler = new GatedHandler();
+        handler.Body.Emit(half);
+        handler.Body.Emit(half);
+        handler.Body.Complete();
+        using var engine = WebEngine(handler, fetch => fetch.Timeout = Deadline);
+        FetchResponse(engine, IntegrityOf(half + half));
+
+        Thread.Sleep(Deadline + TimeSpan.FromSeconds(1));
+
+        engine.Evaluate("r.text().then(t => t.length)").UnwrapIfPromise(TransportSignalCeiling).AsNumber().Should().Be(120_000);
+    });
 }
 #endif

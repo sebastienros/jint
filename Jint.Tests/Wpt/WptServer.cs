@@ -694,7 +694,7 @@ internal sealed class WptServer : IDisposable
             content = WptServerFiles.Substitute(context, content, WptServerFiles.EscapesAsHtml(request.Path));
         }
 
-        content = ApplyQueryPipes(request, context, content);
+        content = ApplyQueryPipes(request, context, content, headers);
 
         return new WptServerResponse(200, "OK", headers, Encoding.UTF8.GetBytes(content));
     }
@@ -742,11 +742,11 @@ internal sealed class WptServer : IDisposable
         }
 
         return new WptServerResponse(200, "OK", headers,
-            Encoding.UTF8.GetBytes(ApplyQueryPipes(request, context, document)));
+            Encoding.UTF8.GetBytes(ApplyQueryPipes(request, context, document, headers)));
     }
 
     /// <summary>
-    /// The <c>?pipe=</c> half of <c>wrap_pipeline</c>, of which one pipe is implemented and every other one
+    /// The <c>?pipe=</c> half of <c>wrap_pipeline</c>, of which two pipes are implemented and every other one
     /// is refused out loud.
     /// </summary>
     /// <remarks>
@@ -758,12 +758,15 @@ internal sealed class WptServer : IDisposable
     /// unknown pipe is a 500 naming itself, which is the same shape as an unknown substitution.
     /// </para>
     /// <para>
-    /// Nothing in the vendored corpus passes <c>?pipe=</c> today. This exists because the browser lane's
-    /// suites do, and because the decision of what happens when they do should not be made by whichever
-    /// file gets there first.
+    /// <c>sub</c> is there for the browser lane's suites, and <c>header(name,value)</c>, which sets one response
+    /// header, for <c>fetch/api/basic/integrity.sub.any.js</c>.
     /// </para>
     /// </remarks>
-    private static string ApplyQueryPipes(WptServerRequest request, in WptSubstitutionContext context, string content)
+    private static string ApplyQueryPipes(
+        WptServerRequest request,
+        in WptSubstitutionContext context,
+        string content,
+        List<(string Name, string Value)> headers)
     {
         if (!request.TryGetLastQuery("pipe", out var pipes) || pipes.Length == 0)
         {
@@ -777,6 +780,13 @@ internal sealed class WptServer : IDisposable
             var arguments = open < 0
                 ? ""
                 : pipe.Substring(open + 1).TrimEnd().TrimEnd(')');
+
+            // pipes.py's header(name, value, append=False). The third argument is not ported.
+            if (string.Equals(name, "header", StringComparison.Ordinal) && arguments.Split(',') is [var headerName, var headerValue])
+            {
+                WptServerFiles.Set(headers, headerName.Trim(), headerValue.Trim());
+                continue;
+            }
 
             if (!string.Equals(name, "sub", StringComparison.Ordinal))
             {

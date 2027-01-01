@@ -863,8 +863,8 @@ public class WptServerTests
     /// the query were not there.
     /// </summary>
     /// <remarks>
-    /// wptserve has fourteen pipes. Only <c>sub</c> is ported, because only <c>sub</c> is needed to load an
-    /// <c>.html</c> test — but a file asking for <c>?pipe=status(404)</c> and getting a 200 would fail an
+    /// wptserve has fourteen pipes. Only <c>sub</c> and <c>header</c> are ported, because only those are needed —
+    /// but a file asking for <c>?pipe=status(404)</c> and getting a 200 would fail an
     /// assertion about the engine, and one asking for <c>?pipe=trickle(d1)</c> is why
     /// <c>xhr/abort-after-timeout.any.js</c> is a not-vendored row. Both should say so.
     /// </remarks>
@@ -878,6 +878,17 @@ public class WptServerTests
 
         using var supported = await GetAsync("/common/utils.js?pipe=sub(none)");
         ((int) supported.StatusCode).Should().Be(200);
+    }
+
+    /// <summary><c>?pipe=header(name,value)</c> sets one response header, <c>pipes.py</c>'s <c>header</c>.</summary>
+    [Test]
+    public async Task TheHeaderPipeSetsAResponseHeader()
+    {
+        using var response = await GetAsync("/common/utils.js?pipe=header(Access-Control-Allow-Origin,*)");
+
+        ((int) response.StatusCode).Should().Be(200);
+        response.Headers.GetValues("Access-Control-Allow-Origin").Should().Equal("*");
+        (await response.Content.ReadAsStringAsync()).Should().Be(WptCorpus.Read("common/utils.js"));
     }
 
     /// <summary>
