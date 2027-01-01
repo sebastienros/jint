@@ -84,8 +84,7 @@ internal sealed class ExpressionCache
 
         if (HasSpreads)
         {
-            var args = ArgumentListEvaluationWithSpreadsResumable(context, key);
-            return args.ToArray();
+            return ArgumentListEvaluationWithSpreads(context, key);
         }
 
         var suspendable = context.Engine.ExecutionContext.Suspendable;
@@ -190,15 +189,9 @@ internal sealed class ExpressionCache
 
         var spreadExpression = (JintSpreadExpression) _expressions[0]!;
         var array = (JsArray) spreadExpression._argument.GetValue(context);
-        var length = array.GetLength();
-        var args = new List<JsValue>((int) length);
-        for (uint j = 0; j < length; ++j)
-        {
-            array.TryGetValue(j, out var value);
-            args.Add(value);
-        }
-
-        return args.ToArray();
+        var target = new SpreadListBuilder(expressionCount: 1);
+        AddArrayElements(context.Engine, target, array, remaining: 0);
+        return target.ToArray();
     }
 
     /// <summary>
@@ -209,6 +202,10 @@ internal sealed class ExpressionCache
     /// - The <c>_argument</c> of a spread (e.g. <c>...(await fn())</c>) — captured before iteration starts.
     /// - A non-spread element's <c>GetValue</c> — captured before <c>target.Add</c>.
     /// <para>
+    /// The elements of an array up to its first hole are copied in one pass, into a list that then has room for exactly
+    /// what is left, so an array spread once is copied once.
+    /// </para>
+    /// <para>
     /// A spread makes the list as long as a run-time count, so the whole list, the arguments written beside the
     /// spreads included, is held to <c>Options.Constraints.MaxArraySize</c> like an array built from a count
     /// (sebastienros/jint#4505): an array's spread before any of it is copied, an iterator's at the element that would
@@ -218,7 +215,7 @@ internal sealed class ExpressionCache
     /// counts): that list is as long as its source, so only the finished-list compare runs, and the literal bounds itself.
     /// </para>
     /// </summary>
-    internal int BuildArgumentsWithSpreads(EvaluationContext context, List<JsValue> target, int startIndex = 0)
+    internal int BuildArgumentsWithSpreads(EvaluationContext context, SpreadListBuilder target, int startIndex = 0)
     {
         var engine = context.Engine;
         var limited = engine._hasMaxArraySize;
@@ -244,29 +241,7 @@ internal sealed class ExpressionCache
                 JsValue? iteratorMethod = null;
                 if (argument is JsArray ai && ai.HasOriginalIterator(out iteratorMethod))
                 {
-                    var baseCount = (uint) target.Count;
-                    var length = ai.GetLength();
-                    if (limited)
-                    {
-                        ArrayInstance.ValidateListLength(engine, (ulong) baseCount + length);
-                    }
-
-                    for (uint j = 0; j < length; ++j)
-                    {
-                        // A present dense element is a plain value, and reading it runs no code. Anything else (a
-                        // hole read through the prototype chain, an accessor in sparse storage) may run a getter
-                        // that changes the length, which %ArrayIteratorPrototype%.next reads again on every step
-                        // (https://tc39.es/ecma262/#sec-%arrayiteratorprototype%.next, sebastienros/jint#4761).
-                        if (ai.TryGetValueFast(j, out var value))
-                        {
-                            target.Add(value);
-                        }
-                        else
-                        {
-                            target.Add(ai.GetElement(j));
-                            length = LengthAfterElementRead(engine, ai, baseCount, length, limited);
-                        }
-                    }
+                    AddArrayElements(engine, target, ai, expressions.Length - i - 1);
                 }
                 else
                 {
@@ -302,6 +277,41 @@ internal sealed class ExpressionCache
     }
 
     /// <summary>
+    /// Adds what the built-in iterator of <paramref name="array"/> would yield, before <paramref name="remaining"/> further
+    /// expressions are evaluated.
+    /// </summary>
+    private static void AddArrayElements(Engine engine, SpreadListBuilder target, JsArray array, int remaining)
+    {
+        var limited = engine._hasMaxArraySize;
+        var baseCount = (uint) target.Count;
+        var length = array.GetLength();
+        if (limited)
+        {
+            ArrayInstance.ValidateListLength(engine, (ulong) baseCount + length);
+        }
+
+        var present = array.GetPresentElements();
+        target.AddRange(present, remaining);
+
+        for (var j = (uint) present.Length; j < length; ++j)
+        {
+            // A present dense element is a plain value, and reading it runs no code. Anything else (a
+            // hole read through the prototype chain, an accessor in sparse storage) may run a getter
+            // that changes the length, which %ArrayIteratorPrototype%.next reads again on every step
+            // (https://tc39.es/ecma262/#sec-%arrayiteratorprototype%.next, sebastienros/jint#4761).
+            if (array.TryGetValueFast(j, out var value))
+            {
+                target.Add(value);
+            }
+            else
+            {
+                target.Add(array.GetElement(j));
+                length = LengthAfterElementRead(engine, array, baseCount, length, limited);
+            }
+        }
+    }
+
+    /// <summary>
     /// The length an array spread walks to after a read that may have run a getter: the array's length now, as the
     /// next step of its iterator would read it. A spread that grows past <c>MaxArraySize</c> is refused as the list
     /// that would hold it is (sebastienros/jint#4505).
@@ -323,11 +333,12 @@ internal sealed class ExpressionCache
     /// that build an argument list with possible spread elements. The buffer list and
     /// next-expression index are preserved across suspension in
     /// <see cref="SpreadArgumentsSuspendData"/> keyed by <paramref name="key"/>.
+    /// Answers the finished list, which the caller owns, and an empty one while suspended.
     /// </summary>
-    internal List<JsValue> ArgumentListEvaluationWithSpreadsResumable(EvaluationContext context, object key)
+    internal JsValue[] ArgumentListEvaluationWithSpreads(EvaluationContext context, object key)
     {
         var suspendable = context.Engine.ExecutionContext.Suspendable;
-        List<JsValue> target;
+        SpreadListBuilder target;
         int startIndex;
         if (suspendable is { IsResuming: true }
             && suspendable.Data.TryTake(key, out SpreadArgumentsSuspendData? suspendData))
@@ -337,7 +348,7 @@ internal sealed class ExpressionCache
         }
         else
         {
-            target = new List<JsValue>(_expressions.Length);
+            target = new SpreadListBuilder(_expressions.Length);
             startIndex = 0;
         }
 
@@ -351,18 +362,20 @@ internal sealed class ExpressionCache
                 data.Target = target;
                 data.NextExpressionIndex = nextIndex;
             }
+
+            return [];
         }
 
-        return target;
+        return target.ToArray();
     }
 
     private sealed class ArraySpreadProtocol : IteratorProtocol
     {
-        private readonly List<JsValue> _instance;
+        private readonly SpreadListBuilder _instance;
 
         public ArraySpreadProtocol(
             Engine engine,
-            List<JsValue> instance,
+            SpreadListBuilder instance,
             IteratorRecord iterator) : base(engine, iterator, 0)
         {
             _instance = instance;
@@ -383,12 +396,12 @@ internal sealed class ExpressionCache
     private sealed class BoundedArraySpreadProtocol : IteratorProtocol
     {
         private readonly Engine _engine;
-        private readonly List<JsValue> _instance;
+        private readonly SpreadListBuilder _instance;
         private readonly uint _maxArraySize;
 
         public BoundedArraySpreadProtocol(
             Engine engine,
-            List<JsValue> instance,
+            SpreadListBuilder instance,
             IteratorRecord iterator) : base(engine, iterator, 0)
         {
             _engine = engine;
@@ -407,4 +420,57 @@ internal sealed class ExpressionCache
             _instance.Add(currentValue);
         }
     }
+}
+
+/// <summary>
+/// The values of an argument list or an array literal with a spread, whose count only its evaluation tells. It differs from
+/// a <see cref="List{T}"/> in that <see cref="ToArray"/> hands out the store itself when that is full, and in that
+/// <see cref="AddRange"/> makes the store so that it will be.
+/// </summary>
+internal sealed class SpreadListBuilder
+{
+    // always exactly a JsValue[], as Arguments.WriteNoTypeCheck requires
+    private JsValue[] _items = [];
+    private readonly int _expressionCount;
+
+    internal SpreadListBuilder(int expressionCount)
+    {
+        _expressionCount = expressionCount;
+    }
+
+    internal int Count { get; private set; }
+
+    internal void Add(JsValue value)
+    {
+        var count = Count;
+        if (count == _items.Length)
+        {
+            System.Array.Resize(ref _items, count == 0 ? _expressionCount : System.Math.Max(4, count * 2));
+        }
+
+        Arguments.WriteNoTypeCheck(_items, count, value);
+        Count = count + 1;
+    }
+
+    /// <summary>
+    /// Adds <paramref name="values"/>, before <paramref name="remaining"/> further expressions are evaluated. The store gets
+    /// room for one value of each, or doubles when it has grown before and may grow again.
+    /// </summary>
+    internal void AddRange(ReadOnlySpan<JsValue> values, int remaining)
+    {
+        var count = Count;
+        var needed = count + values.Length + remaining;
+        if (needed > _items.Length)
+        {
+            System.Array.Resize(ref _items, remaining == 0 ? needed : System.Math.Max(needed, _items.Length * 2));
+        }
+
+        values.CopyTo(_items.AsSpan(count));
+        Count = count + values.Length;
+    }
+
+    /// <summary>
+    /// The values, in an array of their exact number that the caller owns. Nothing may be added afterwards.
+    /// </summary>
+    internal JsValue[] ToArray() => Count == _items.Length ? _items : _items.AsSpan(0, Count).ToArray();
 }
