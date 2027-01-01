@@ -240,6 +240,52 @@ public class GarbageCollectionTests
     }
 
     /// <summary>
+    /// An application can run inside one call of the host and pump its event loop there, so what a job left above the
+    /// tops of the stacks must not wait for the end of that call.
+    /// </summary>
+    [Test]
+    public void AFinishedJobKeepsNothingAliveWhileTheRunThatPumpedItGoesOn([Values] bool separateTasks)
+    {
+        var engine = new Engine();
+        if (separateTasks)
+        {
+            engine.EventLoop.ConfigureTaskCleanup(() => { });
+        }
+
+        var observed = new List<WeakReference>();
+        var aliveInTheRun = -1;
+        engine.SetValue("make", new Func<JsValue>(() => MakeObserved(engine, observed)));
+        engine.SetValue("pump", new Action(() => engine.Tasks.ProcessTasks()));
+        engine.SetValue("collect", new Action(() =>
+        {
+            Collect();
+            aliveInTheRun = observed.Count(reference => reference.IsAlive);
+        }));
+
+        // hold evaluates no identifier, whose cache would keep the environment too.
+        engine.Execute("""
+            function hold(o) { return () => o; }
+            function job() { (() => { hold(make()); })(); }
+            (() => {
+                Promise.resolve().then(job);
+                pump();
+                collect();
+            })();
+            """);
+
+        observed.Should().ContainSingle();
+        aliveInTheRun.Should().Be(0, "the job has ended, although the run that pumped it has not");
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static JsValue MakeObserved(Engine engine, List<WeakReference> observed)
+        {
+            var o = new JsObject(engine);
+            observed.Add(new WeakReference(o));
+            return o;
+        }
+    }
+
+    /// <summary>
     /// Lets go of what may outlive a run: the last environment of an identifier and the last content of the pooled
     /// argument arrays. It uses no more than the first place of each stack.
     /// </summary>

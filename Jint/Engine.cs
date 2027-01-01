@@ -2857,13 +2857,17 @@ public sealed partial class Engine : IDisposable
     /// <summary>
     /// Lets go of what the finished run left above the tops of the two stacks. All script runs in a context above the
     /// base one, so this is the end of every outermost run, whoever started it and however it ended: an entry of the
-    /// host, a job, the resumption of a generator or async function, or a getter that the host read.
+    /// host, a job, the resumption of a generator or async function, or a getter that the host read. The event loop calls
+    /// it too, because a drain can be part of a run that goes on for long.
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private void ReleaseUnusedFrames()
+    internal void ReleaseUnusedFrames()
     {
         _executionContexts.ClearUnused();
-        CallStack.ClearUnused();
+
+        // The host and the Configure callbacks can enter and leave a realm while the engine is being built. There is no
+        // call stack yet then: whether it counts recursion is an option that such a callback may still set.
+        CallStack?.ClearUnused();
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
