@@ -6495,7 +6495,8 @@ public sealed partial class Engine : IDisposable
     /// <para>
     /// It runs before any of the engine's own release, and on the disposing thread rather than on the one
     /// that last ran script, so a handler that needs the engine's thread has to marshal for itself. The
-    /// disposing thread has the engine meanwhile, and a call into it from another thread is refused.
+    /// disposing thread has the engine meanwhile. A call into it from another thread is refused or waits, so a
+    /// handler must not wait for one.
     /// </para>
     /// <para>
     /// Raised exactly once: a second <see cref="Dispose"/> raises nothing, and neither does one that is
@@ -6543,8 +6544,13 @@ public sealed partial class Engine : IDisposable
                 return;
             }
 
-            // Before the mark, because this is what refuses a busy engine, and a refused call must be repeatable.
-            ownership = EnterHostCall();
+            // Before the mark, because this is what refuses a busy engine, and a refused call must be repeatable. It
+            // never waits, unlike EnterHostCall.
+            if (!TryEnterHostCall(out ownership))
+            {
+                Throw.InvalidOperationException(ConcurrentUseMessage);
+            }
+
             Volatile.Write(ref _disposed, 1);
         }
 
