@@ -1499,56 +1499,36 @@ public sealed partial class Engine : IDisposable
     }
 
     // Per-engine cache of the interpreter handler built for a property key expression that has to be
-    // evaluated — every computed key (`{ [k]: v }`, `class { [k]() {} }`, `({ [k]: v } = o)`) plus the
-    // literal keys of a destructuring pattern — and for the defaults and member targets of a destructuring
-    // pattern that may suspend, which static code walks with no handler tree of its own to hang them on
-    // (DestructuringPatternAssignmentExpression.Resumable.cs). Keyed on the stable AST node and engine-owned
-    // for the same lifetime reasons as _functionDefinitions above: a handler tree accumulates engine-affine
-    // per-node inline caches, so it must not be published to the AST's UserData and shared across engines.
+    // evaluated and has no handler around it to hang on: the computed keys of object literals and classes
+    // (`{ [k]: v }`, `class { [k]() {} }`). Keyed on the stable AST node and engine-owned for the same lifetime
+    // reasons as _functionDefinitions above: a handler tree accumulates engine-affine per-node inline caches, so it
+    // must not be published to the AST's UserData and shared across engines.
     //
     // Identity is what makes this correct, not merely cheaper. Everything a suspension parks for its
     // replay — LeftOperandSuspendData, AdditionChainSuspendData, the argument buffers — is keyed on the
     // handler instance that parked it, so a key expression rebuilt on every evaluation can never find its
     // own parked state. Building it afresh made `{ [f() + await g()]: 1 }` replay the whole key subtree
-    // and call f twice (issue #3142), and `[a = side() + await p] = []` call side twice (issue #4313).
+    // and call f twice (issue #3142).
     // The ceiling can empty the cache while a frame is suspended in such a handler, so that frame parks the
     // handler itself (KeyHandlerSuspendData).
     private Dictionary<Expression, JintExpression>? _propertyKeyExpressions;
 
     /// <summary>
-    /// Evaluates an expression that has no handler of its own in the tree around it, through the cache above: to its
-    /// value, to a function or class called <paramref name="functionName"/> when that is given, or, for
-    /// <paramref name="asReference"/>, to what <see cref="JintExpression.Evaluate"/> answers.
+    /// Evaluates an expression that has no handler of its own in the tree around it, through the cache above.
     /// </summary>
     /// <remarks>
     /// When the frame suspends inside, it keeps the handler, and the resume takes it from there. The frame and not the
     /// cache, which can be emptied before the resume, and not a weak table keyed by the node, which would keep the
     /// engine alive as long as a prepared script that engines share.
     /// </remarks>
-    internal object EvaluatePropertyKeyExpression(
-        EvaluationContext context,
-        Expression expression,
-        string? functionName = null,
-        bool asReference = false)
+    internal JsValue EvaluatePropertyKeyExpression(EvaluationContext context, Expression expression)
     {
         var suspendable = ExecutionContext.Suspendable;
         var handler = suspendable is { IsResuming: true } && suspendable.Data.TryTake(expression, out KeyHandlerSuspendData? parked)
             ? parked.Handler
             : GetOrBuildPropertyKeyExpression(expression);
 
-        object result;
-        if (asReference)
-        {
-            result = handler.Evaluate(context);
-        }
-        else if (functionName is not null)
-        {
-            result = handler.EvaluateNamed(context, functionName);
-        }
-        else
-        {
-            result = handler.GetValue(context);
-        }
+        var result = handler.GetValue(context);
 
         if (suspendable is not null && suspendable.IsSuspended)
         {
@@ -2177,7 +2157,7 @@ public sealed partial class Engine : IDisposable
             Options.Interop.ObjectWrapperReportedMethodBindingFlags,
             _extensionMethods);
 
-        CallStack = new JintCallStack(_maxRecursionDepth >= 0);
+        CallStack = new JintCallStack(_executionContexts, _maxRecursionDepth >= 0);
         _stackGuard = new StackGuard(this);
 
         var scriptParsingDefaults = Options.RetainFunctionSourceText
@@ -2841,7 +2821,33 @@ public sealed partial class Engine : IDisposable
             return;
         }
 
+        PopExecutionContext();
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void PopExecutionContext()
+    {
         _executionContexts.Pop();
+        if (_executionContexts.Count <= 1)
+        {
+            ReleaseUnusedFrames();
+        }
+    }
+
+    /// <summary>
+    /// Lets go of what the finished run left above the tops of the two stacks. All script runs in a context above the
+    /// base one, so this is the end of every outermost run, whoever started it and however it ended: an entry of the
+    /// host, a job, the resumption of a generator or async function, or a getter that the host read. The event loop calls
+    /// it too, because a drain can be part of a run that goes on for long.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal void ReleaseUnusedFrames()
+    {
+        _executionContexts.ClearUnused();
+
+        // The host and the Configure callbacks can enter and leave a realm while the engine is being built. There is no
+        // call stack yet then: whether it counts recursion is an option that such a callback may still set.
+        CallStack?.ClearUnused();
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -2863,7 +2869,7 @@ public sealed partial class Engine : IDisposable
                 StopExecutionClock();
             }
 
-            _executionContexts.Pop();
+            PopExecutionContext();
         }
     }
 
@@ -2908,7 +2914,7 @@ public sealed partial class Engine : IDisposable
             }
             catch
             {
-                _executionContexts.Pop();
+                PopExecutionContext();
                 throw;
             }
         }
@@ -4865,7 +4871,7 @@ public sealed partial class Engine : IDisposable
             // binding does. A host that substituted its own global through Host.CreateGlobalObject
             // has no such binding storage to mark and just takes the [[Set]]. The cast is the
             // reference's own invariant: an unresolvable reference is only ever built for an
-            // identifier that resolved on no environment — GetIdentifierReference below and the two
+            // identifier that resolved on no environment — ResolveBinding below and the two
             // JintIdentifierExpression sites — and all three carry the name as a JsString, the
             // former through JsString.Create and the latter two through Environment.BindingName.Value.
             if (Realm.GlobalObject is GlobalObject globalObject)
@@ -4972,10 +4978,19 @@ public sealed partial class Engine : IDisposable
     /// Invokes the value as a function.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// This is the CLR-argument form: <paramref name="thisObj"/> and every element of
     /// <paramref name="arguments"/> are converted with <see cref="JsValue.FromObject"/>.
     /// <see cref="Call(JsValue, JsValue, JsValue[])"/> is the <see cref="JsValue"/>-argument form, which
-    /// passes them through untouched. The two differ in nothing else.
+    /// passes them through untouched. They also differ in this:
+    /// </para>
+    /// <list type="bullet">
+    /// <item><description>Without a this value, <c>Invoke</c> passes <c>null</c> and <c>Call</c> passes <c>undefined</c>.</description></item>
+    /// <item><description>For a value that is not callable, <c>Invoke</c> throws a <see cref="JavaScriptException"/> with a
+    /// <c>TypeError</c>, and <c>Call</c> throws an <see cref="ArgumentException"/>.</description></item>
+    /// <item><description>Only <c>Call</c> checks the recursion limit for the call it makes. Calls that the script makes from
+    /// there are checked in both cases.</description></item>
+    /// </list>
     /// </remarks>
     /// <param name="value">The function to call.</param>
     /// <param name="thisObj">The this value inside the function call.</param>
@@ -4992,52 +5007,60 @@ public sealed partial class Engine : IDisposable
             Throw.JavaScriptException(Realm.Intrinsics.TypeError, "Can only invoke functions");
         }
 
-        JsValue DoInvoke()
+        return ExecuteWithConstraints(
+            Options.Strict,
+            default,
+            new InvokeState(this, callable, thisObj, arguments),
+            static (_, state) => state.Engine.InvokeConverted(state.Callable, state.ThisObject, state.Arguments));
+    }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
+    private readonly record struct InvokeState(Engine Engine, ICallable Callable, object? ThisObject, object?[] Arguments);
+
+    /// <summary>Converts the CLR arguments of <see cref="Invoke(JsValue, object, object[])"/> and makes the call.</summary>
+    private JsValue InvokeConverted(ICallable callable, object? thisObj, object?[] arguments)
+    {
+        var items = _jsValueArrayPool.RentArray(arguments.Length);
+        for (var i = 0; i < arguments.Length; ++i)
         {
-            var items = _jsValueArrayPool.RentArray(arguments.Length);
-            for (var i = 0; i < arguments.Length; ++i)
-            {
-                items[i] = JsValue.FromObject(this, arguments[i]);
-            }
-
-            // Ensure logic is in sync between Call, Construct, engine.Invoke and JintCallExpression: the
-            // call-stack frame and the pop in a finally, and the ScriptFunction-vs-native branch.
-            //
-            // NOT the native stack probe, which is asymmetric on purpose: only Engine.Call's and
-            // Engine.Construct's copies have one (Engine.CallNativeFunction). ClrFunction, HostFunction,
-            // DelegateWrapper and BindFunction probe at the top of their own Call, which is what covers this
-            // copy and the ~170 other sites that invoke ICallable.Call with no dispatcher above them, so a
-            // probe here would be the second one on every host method call and would guard nothing new. Do
-            // not restore the symmetry; Jint/Constraints/AGENTS.md carries the rule and what it guards.
-
-            JsValue result;
-            var thisObject = JsValue.FromObject(this, thisObj);
-            if (callable is Function functionInstance)
-            {
-                var callStack = CallStack;
-                callStack.Push(functionInstance, expression: null, ExecutionContext);
-                try
-                {
-                    result = functionInstance is ScriptFunction scriptFunction
-                        ? scriptFunction.CallWithStackFrame(thisObject, items)
-                        : functionInstance.Call(thisObject, items);
-                }
-                finally
-                {
-                    // if call stack was reset due to recursive call to engine or similar, we might not have it anymore
-                    callStack.TryPopAndDiscard();
-                }
-            }
-            else
-            {
-                result = callable.Call(thisObject, items);
-            }
-
-            _jsValueArrayPool.ReturnArray(items);
-            return result;
+            items[i] = JsValue.FromObject(this, arguments[i]);
         }
 
-        return ExecuteWithConstraints(Options.Strict, DoInvoke);
+        // Ensure logic is in sync between Call, Construct, engine.Invoke and JintCallExpression: the
+        // call-stack frame and the pop in a finally, and the ScriptFunction-vs-native branch.
+        //
+        // NOT the native stack probe, which is asymmetric on purpose: only Engine.Call's and
+        // Engine.Construct's copies have one (Engine.CallNativeFunction). ClrFunction, HostFunction,
+        // DelegateWrapper and BindFunction probe at the top of their own Call, which is what covers this
+        // copy and the ~170 other sites that invoke ICallable.Call with no dispatcher above them, so a
+        // probe here would be the second one on every host method call and would guard nothing new. Do
+        // not restore the symmetry; Jint/Constraints/AGENTS.md carries the rule and what it guards.
+
+        JsValue result;
+        var thisObject = JsValue.FromObject(this, thisObj);
+        if (callable is Function functionInstance)
+        {
+            var callStack = CallStack;
+            callStack.Push(functionInstance, expression: null, ExecutionContext);
+            try
+            {
+                result = functionInstance is ScriptFunction scriptFunction
+                    ? scriptFunction.CallWithStackFrame(thisObject, items)
+                    : functionInstance.Call(thisObject, items);
+            }
+            finally
+            {
+                // if call stack was reset due to recursive call to engine or similar, we might not have it anymore
+                callStack.TryPopAndDiscard();
+            }
+        }
+        else
+        {
+            result = callable.Call(thisObject, items);
+        }
+
+        _jsValueArrayPool.ReturnArray(items);
+        return result;
     }
 
     /// <summary>
@@ -5396,43 +5419,29 @@ public sealed partial class Engine : IDisposable
     }
 
     /// <summary>
-    /// https://tc39.es/ecma262/#sec-resolvebinding
+    /// https://tc39.es/ecma262/#sec-resolvebinding in the current lexical environment. The reference is rented: who has
+    /// written through it returns it to the pool.
     /// </summary>
-    internal Reference ResolveBinding(string name, Environment? env = null)
+    internal Reference ResolveBinding(Environment.BindingName name)
     {
-        env ??= ExecutionContext.LexicalEnvironment;
-        return GetIdentifierReference(env, name, ExecutionContext.Strict);
-    }
-
-    private static Reference GetIdentifierReference(Environment? env, string name, bool strict)
-    {
-        Key key = name;
-
-        // Every exit from this loop hands the name to a Reference as a JsString, so build it once up
-        // front rather than at each return. The global environment — always the last link of the chain
-        // walked here — then gets it for free on the probe that needs a JsValue key: its own-property
-        // miss falls through to [[HasProperty]] on the global's prototype chain, and a name that lives
-        // there (an inherited accessor or non-writable data property, which assignment never shadows)
-        // is probed again on every single evaluation.
-        var nameValue = JsString.Create(name);
-        while (true)
+        ref readonly var executionContext = ref ExecutionContext;
+        for (Environment? env = executionContext.LexicalEnvironment; env is not null; env = env._outerEnv)
         {
-            if (env is null)
-            {
-                return new Reference(Reference.Unresolvable, nameValue, strict);
-            }
-
+            // The global environment, always the last link of the chain walked here, takes the JsValue key as well: its
+            // own-property miss falls through to [[HasProperty]] on the global's prototype chain, and a name that lives
+            // there (an inherited accessor or non-writable data property, which assignment never shadows) is probed again
+            // on every single evaluation.
             var found = env is GlobalEnvironment globalEnvironment
-                ? globalEnvironment.HasBinding(key, nameValue)
-                : env.HasBinding(key);
+                ? globalEnvironment.HasBinding(name.Key, name.Value)
+                : env.HasBinding(name.Key);
 
             if (found)
             {
-                return new Reference(env, nameValue, strict);
+                return _referencePool.Rent(env, name.Value, executionContext.Strict, thisValue: null);
             }
-
-            env = env._outerEnv;
         }
+
+        return _referencePool.Rent(Reference.Unresolvable, name.Value, executionContext.Strict, thisValue: null);
     }
 
     /// <summary>
@@ -5833,7 +5842,7 @@ public sealed partial class Engine : IDisposable
             // At this point, if hasParameterExpressions:
             // - VariableEnvironment = paramEnv (for eval vars during param init)
             // - LexicalEnvironment = paramEnv (for closures to capture)
-            env.AddFunctionParameters(context, func.Function, argumentsList);
+            func.GetParameterList(context).Bind(context, argumentsList, env);
         }
 
         // After parameter initialization, switch VariableEnvironment to varEnv for body vars
@@ -6278,8 +6287,8 @@ public sealed partial class Engine : IDisposable
     /// <remarks>
     /// This is the <see cref="JsValue"/>-argument form: the arguments are already engine values and are
     /// passed through untouched. <see cref="Invoke(JsValue, object[])"/> is the CLR-argument form, which
-    /// converts each argument through <see cref="JsValue.FromObject"/> first. The two differ in nothing
-    /// else.
+    /// converts each argument through <see cref="JsValue.FromObject"/> first. Its remarks list what else
+    /// differs.
     /// </remarks>
     /// <param name="callable">The callable.</param>
     /// <param name="arguments">The arguments of the call.</param>

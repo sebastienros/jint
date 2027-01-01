@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+using Jint.Collections;
 using Jint.Native.AsyncFunction;
 using Jint.Native.AsyncGenerator;
 using Jint.Native.Function;
@@ -5,7 +7,7 @@ using Jint.Native.Generator;
 
 namespace Jint.Runtime.Environments;
 
-internal readonly struct ExecutionContext
+internal readonly struct ExecutionContext : IRefStackElement
 {
     internal ExecutionContext(
         IScriptOrModule? scriptOrModule,
@@ -52,6 +54,30 @@ internal readonly struct ExecutionContext
     /// the whole struct, this survives suspend/resume automatically.
     /// </summary>
     public readonly bool Strict;
+
+    public bool IsVacant => Realm is null;
+
+    /// <summary>
+    /// Makes the context at <paramref name="target"/>, a place in the array of a stack, equal to this one.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void WriteTo(ref ExecutionContext target)
+    {
+        ReferenceField.SetReadOnly(in target.ScriptOrModule, ScriptOrModule);
+        ReferenceField.SetReadOnly(in target.LexicalEnvironment, LexicalEnvironment);
+        ReferenceField.SetReadOnly(in target.VariableEnvironment, VariableEnvironment);
+        ReferenceField.SetReadOnly(in target.PrivateEnvironment, PrivateEnvironment);
+        ReferenceField.SetReadOnly(in target.Realm, Realm);
+        ReferenceField.SetReadOnly(in target.Function, Function);
+        ReferenceField.SetReadOnly(in target.Generator, Generator);
+        ReferenceField.SetReadOnly(in target.ParserOptions, ParserOptions);
+        ReferenceField.SetReadOnly(in target.AsyncFunction, AsyncFunction);
+        ReferenceField.SetReadOnly(in target.AsyncGenerator, AsyncGenerator);
+        // MA0168: see ExecutionContextStack.ReplaceTopStrict.
+#pragma warning disable MA0168
+        Unsafe.AsRef(in target.Strict) = Strict;
+#pragma warning restore MA0168
+    }
 
     public bool Suspended => Generator?._generatorState == GeneratorState.SuspendedYield;
 

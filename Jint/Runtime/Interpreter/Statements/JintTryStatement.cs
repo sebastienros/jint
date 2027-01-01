@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using Jint.Native;
 using Jint.Runtime.Environments;
@@ -30,10 +31,9 @@ internal sealed class JintTryStatement : JintStatement<TryStatement>
     private readonly bool _handlesExceptions;
 
     /// <summary>
-    /// Whether the <c>catch</c> parameter is a pattern containing an <c>await</c> or a <c>yield</c> of the
-    /// enclosing frame (<c>catch ({ message = await fallback() })</c>), so that binding it can suspend.
+    /// The handler of a <c>catch</c> parameter that is a pattern, built with the block when the clause is first entered.
     /// </summary>
-    private readonly bool _catchParameterMaySuspend;
+    private DestructuringPatternHandler? _catchPattern;
 
     public JintTryStatement(TryStatement statement) : base(statement)
     {
@@ -51,9 +51,6 @@ internal sealed class JintTryStatement : JintStatement<TryStatement>
             _catchSlotNames = new Key[] { catchIdentifier.Name };
             _canPoolCatchEnv = true;
         }
-
-        _catchParameterMaySuspend = statement.Handler?.Param is DestructuringPattern catchPattern
-                                    && SuspensionPoints.MaySuspend(catchPattern);
     }
 
     protected override Completion ExecuteInternal(EvaluationContext context)
@@ -137,7 +134,7 @@ internal sealed class JintTryStatement : JintStatement<TryStatement>
         // Initialize catch block if needed
         if (_catch is null && _statement.Handler is not null)
         {
-            _catch = new JintBlockStatement(_statement.Handler.Body, takesThrows: true);
+            InitializeCatch(_statement.Handler);
         }
 
         if (_catch is null)
@@ -155,20 +152,15 @@ internal sealed class JintTryStatement : JintStatement<TryStatement>
 
         // The frame suspended while binding the parameter, before the block had started: the binding resumes at
         // the element that suspended, over the thrown value it parked, and the block runs once it is complete.
-        if (_catchParameterMaySuspend && IsNodeInsideRange(suspensionNode, _statement.Handler!.Param!.Range))
+        if (_catchPattern is { MaySuspend: true } && IsNodeInsideRange(suspensionNode, _statement.Handler!.Param!.Range))
         {
-            var catchPattern = (DestructuringPattern) _statement.Handler.Param;
-            DestructuringPatternAssignmentExpression.TryGetResumedArgument(context, catchPattern, out var thrownValue);
+            _catchPattern.TryGetResumedArgument(context, out var thrownValue);
 
             Completion? bindingCompletion = null;
             Exception? abruptBinding = null;
             try
             {
-                DestructuringPatternAssignmentExpression.ProcessResumablePattern(
-                    context,
-                    catchPattern,
-                    thrownValue ?? JsValue.Undefined,
-                    engine.ExecutionContext.LexicalEnvironment);
+                _catchPattern.Bind(context, thrownValue ?? JsValue.Undefined, engine.ExecutionContext.LexicalEnvironment);
             }
             catch (Exception ex) when (!context.IsSuspended() && JintStatementList.IsAbruptCompletion(ex, ref abruptBinding))
             {
@@ -242,6 +234,18 @@ internal sealed class JintTryStatement : JintStatement<TryStatement>
         return f.UpdateEmpty(JsValue.Undefined);
     }
 
+    [MemberNotNull(nameof(_catch))]
+    private void InitializeCatch(CatchClause handler)
+    {
+        // The pattern first: a build that fails must not leave a clause behind that binds nothing.
+        if (handler.Param is DestructuringPattern pattern)
+        {
+            _catchPattern = DestructuringPatternHandler.Build(pattern);
+        }
+
+        _catch = new JintBlockStatement(handler.Body, takesThrows: true);
+    }
+
     private Completion ExecuteCatch(EvaluationContext context, Completion b, Engine engine)
     {
         // execute catch
@@ -250,7 +254,7 @@ internal sealed class JintTryStatement : JintStatement<TryStatement>
             // initialize lazily
             if (_catch is null)
             {
-                _catch = new JintBlockStatement(_statement.Handler.Body, takesThrows: true);
+                InitializeCatch(_statement.Handler);
             }
 
             // https://tc39.es/ecma262/#sec-runtime-semantics-catchclauseevaluation
@@ -307,13 +311,12 @@ internal sealed class JintTryStatement : JintStatement<TryStatement>
 
                 engine.UpdateLexicalEnvironment(catchEnv);
 
-                var catchParam = _statement.Handler?.Param;
                 Exception? abruptBinding = null;
                 try
                 {
-                    if (_catchParameterMaySuspend)
+                    if (_catchPattern is not null)
                     {
-                        DestructuringPatternAssignmentExpression.ProcessResumablePattern(context, (DestructuringPattern) catchParam!, thrownValue, catchEnv);
+                        _catchPattern.Bind(context, thrownValue, catchEnv);
 
                         // Suspended inside the parameter: the block must not run yet. The resume comes back through
                         // ExecuteCatchResume, which finds the catch environment here and finishes the binding first.
@@ -326,9 +329,9 @@ internal sealed class JintTryStatement : JintStatement<TryStatement>
                             return new Completion(CompletionType.Normal, JsValue.Undefined, _statement);
                         }
                     }
-                    else
+                    else if (_statement.Handler.Param is Identifier identifier)
                     {
-                        catchParam.BindingInitialization(context, thrownValue, catchEnv);
+                        catchEnv.CreateMutableBindingAndInitialize(identifier.Name, canBeDeleted: false, thrownValue, DisposeHint.Normal);
                     }
                 }
                 catch (Exception ex) when (!context.IsSuspended() && JintStatementList.IsAbruptCompletion(ex, ref abruptBinding))

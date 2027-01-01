@@ -28,7 +28,7 @@ foreach (var request in page.Requests)
 ```
 
 - `BrowserOptions.MaxRecordedEvents` limits the list to 1,000 entries by default.
-- `Status` is `0` while a request runs. `NotFetchedReason` explains an address that is never loaded, such as a video.
+- `Status` is `0` while a request runs. `NotFetchedReason` explains a request that was never sent, such as one for a video or one that `UrlFilter` refused.
 - `FromCache`, `Revalidated` and `TransferredBodyLength` show what came from the [HTTP cache](#http-caching).
 - Bodies and request headers are not kept. Use a route to record them.
 
@@ -43,7 +43,7 @@ await page.ClickAsync("#save");
 PageRequest? response = await saved; // null at the timeout
 ```
 
-A request counts when its headers have arrived, or when it failed.
+A request counts when its headers have arrived, when it failed, or when it was never sent.
 
 ## Routing requests
 

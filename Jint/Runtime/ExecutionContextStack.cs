@@ -96,10 +96,15 @@ internal sealed class ExecutionContextStack
     public ref readonly ExecutionContext Peek(int fromTop) => ref _stack.Peek(fromTop);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void Push(in ExecutionContext context) => _stack.Push(in context);
+    public void Push(in ExecutionContext context) => context.WriteTo(ref _stack.Push());
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void Pop() => _stack.PopAndDiscard();
+    public void Pop() => _stack.Pop();
+
+    /// <summary>
+    /// Lets go of what the contexts that were popped refer to.
+    /// </summary>
+    public void ClearUnused() => _stack.ClearUnused();
 
     public IScriptOrModule? GetActiveScriptOrModule()
     {

@@ -136,6 +136,37 @@ public class InterpreterCacheDiscardTests
     }
 
     /// <summary>
+    /// The patterns of a function's parameters have handlers of their own, outside its body.
+    /// </summary>
+    [TestCase(false)]
+    [TestCase(true)]
+    public void ParameterPatternsReleaseWhatTheirDefaultsCached(bool discard)
+    {
+        var engine = new Engine();
+        engine.Execute("function read({ name = ctx.Name } = {}, [label = suffix()] = []) { return name + label; }");
+        var snapshot = engine.Advanced.CaptureGlobalSnapshot();
+        var script = Engine.PrepareScript("read()");
+
+        RunRequestThroughParameterDefaults(engine, snapshot, script);
+        var services = RunRequestThroughParameterDefaults(engine, snapshot, script);
+
+        AssertReleasedOnlyWhenDiscarded(engine, services, discard);
+
+        RunRequestThroughParameterDefaults(engine, snapshot, script);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference RunRequestThroughParameterDefaults(Engine engine, GlobalSnapshot snapshot, Prepared<Script> script)
+    {
+        var services = new RequestServices();
+        engine.SetValue("ctx", services);
+        engine.SetValue("suffix", new Func<string>(() => "/" + services.Name));
+        engine.Evaluate(script).AsString().Should().Be("services/services");
+        engine.Advanced.RestoreGlobalSnapshot(snapshot);
+        return new WeakReference(services);
+    }
+
+    /// <summary>
     /// Functions the evaluated script itself declared, nested ones included: their definitions are the ones
     /// the engine caches by AST node, and a nested declaration's is cached from its very first instantiation.
     /// </summary>
@@ -226,6 +257,49 @@ public class InterpreterCacheDiscardTests
         // write itself is refused by the default interop configuration, the Reference is resolved regardless
         engine.Evaluate("ctx.Label = 'unused'; ctx.Name").AsString().Should().Be("services");
         engine.Advanced.RestoreGlobalSnapshot(snapshot);
+        return new WeakReference(services);
+    }
+
+    /// <summary>
+    /// Not a handler tree either: the stacks of the engine keep the content of a frame that was left, until the run has
+    /// ended. A request that failed deep inside its functions leaves nothing for a pooled engine, or one that is
+    /// disposed while the host still refers to it.
+    /// </summary>
+    [Test]
+    public void TheFramesOfAFailedRequestReleaseItsServices([Values] bool dispose)
+    {
+        var engine = new Engine();
+        var snapshot = engine.Advanced.CaptureGlobalSnapshot();
+
+        var services = RunRequestThatFails(engine, snapshot, dispose);
+
+        CollectEverything();
+        services.IsAlive.Should().BeFalse("the entry that failed has ended");
+        GC.KeepAlive(engine);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference RunRequestThatFails(Engine engine, GlobalSnapshot snapshot, bool dispose)
+    {
+        var services = new RequestServices();
+        engine.SetValue("ctx", services);
+        Invoking(() => engine.Execute("""
+            (function outer(services) {
+                const captured = () => services;
+                (function inner() { throw new Error('failed'); })();
+            })(ctx);
+            """)).Should().Throw<JavaScriptException>();
+
+        if (dispose)
+        {
+            engine.SetValue("ctx", JsValue.Undefined);
+            engine.Dispose();
+        }
+        else
+        {
+            engine.Advanced.RestoreGlobalSnapshot(snapshot);
+        }
+
         return new WeakReference(services);
     }
 

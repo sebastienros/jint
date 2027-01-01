@@ -189,10 +189,10 @@ internal static class JintEnvironment
         // return what they rent (ScriptFunction.ReturnEnvironment).
         if (state is { EnvironmentMayEscape: false, IsDirectRecursive: false })
         {
-            if ((ScriptFunction) f is { _envReuse: { } envReuse } scriptFunction)
+            if (((ScriptFunction) f)._envReuse is FunctionEnvironment { _inUse: false } envReuse)
             {
-                scriptFunction._envReuse = null;
-                env = (FunctionEnvironment) envReuse;
+                env = envReuse;
+                env._inUse = true;
                 env.Reset(f, newTarget, f._environment);
             }
             else if (f._functionDefinition!.IsDynamic
@@ -222,22 +222,11 @@ internal static class JintEnvironment
 
         if (state is { UseFixedSlots: true })
         {
-            env._slotNames = state.SlotNames;
             // Take the cleared array that the previous call or construction of any instance of this definition
             // parked. Direct-recursive functions never reach here (handled by NewRecursiveFunctionEnvironment), and
             // for a function whose environment may escape there is never one: its calls keep their arrays.
-            var definition = f._functionDefinition!;
-            var slots = definition._parkedSlots;
-            if (slots is null)
-            {
-                slots = new Binding[state.SlotNames!.Length];
-            }
-            else
-            {
-                definition._parkedSlots = null;
-            }
-
-            env._slots = slots;
+            ReferenceField.Set(ref env._slotNames, state.SlotNames);
+            ReferenceField.Set(ref env._slots, f._functionDefinition!.TakeParkedSlots() ?? new Binding[state.SlotNames!.Length]);
         }
 
         return env;

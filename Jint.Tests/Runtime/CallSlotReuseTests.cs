@@ -9,8 +9,8 @@ namespace Jint.Tests.Runtime;
 
 /// <summary>
 /// Where the slot array of a call goes when the call returns, and what the next call finds in it. Every return parks the
-/// array on <c>JintFunctionDefinition._parkedSlots</c>, which the instances of one definition share, so closures that are
-/// created again and again pass one array on. The definition belongs to one engine. The array is parked once, and empty.
+/// array on <c>JintFunctionDefinition.ParkedSlots</c>, which the instances of one definition share, so closures that are
+/// created again and again pass one array on. The definition belongs to one engine. The array is parked empty.
 /// </summary>
 public class CallSlotReuseTests
 {
@@ -49,13 +49,13 @@ public class CallSlotReuseTests
     }
 
     /// <summary>
-    /// The array is parked on the definition and holds nothing of an earlier call. It is not on the parked environment
-    /// as well, where two calls would write to it.
+    /// The array is parked on the definition and holds nothing of an earlier call, nor does the one that the parked
+    /// environment refers to, which may be another.
     /// </summary>
     private static void ShouldBeParkedEmpty(ScriptFunction function)
     {
-        ParkedEnvironmentOf(function)._slots.Should().BeNull();
-        ShouldBeEmpty(function._functionDefinition!._parkedSlots);
+        ShouldBeEmpty(ParkedEnvironmentOf(function)._slots);
+        ShouldBeEmpty(function._functionDefinition!.ParkedSlots);
     }
 
     [Test]
@@ -270,6 +270,46 @@ public class CallSlotReuseTests
         FunctionOf(engine, "later")._envReuse.Should().BeNull("a suspended activation still needs its environment");
     }
 
+    /// <summary>
+    /// An activation with an arguments object that a host exception ends does not give its environment back, because
+    /// the object may still read from it. The function, or the pool of a recursive one, lets go of it all the same.
+    /// </summary>
+    [TestCase("function use(o) { var n = arguments.length; stop(); }", "use({})", false)]
+    [TestCase("function use(o) { var n = arguments.length; stop(); }", "new use({})", false)]
+    [TestCase("function use(o, again) { var n = arguments.length; if (again) { use({}, false); } stop(); }", "use({}, true)", true)]
+    public void AnInterruptedActivationWithAnArgumentsObjectLeavesNoEnvironmentBehind(string function, string call, bool recursive)
+    {
+        var engine = new Engine();
+        engine.Execute(function);
+        var use = FunctionOf(engine, "use");
+        StateOf(use).IsDirectRecursive.Should().Be(recursive);
+
+        // The activation that is interrupted has to take an environment that an earlier one left.
+        engine.SetValue("stop", new Action(() => { }));
+        engine.Execute($"{call}; {call};");
+
+        FunctionEnvironment? interrupted = null;
+        engine.SetValue("stop", new Action(() =>
+        {
+            interrupted = (FunctionEnvironment) engine.ExecutionContext.LexicalEnvironment;
+            throw new InvalidOperationException("host");
+        }));
+        Invoking(() => engine.Execute(call)).Should().Throw<InvalidOperationException>();
+
+        interrupted.Should().NotBeNull();
+        if (recursive)
+        {
+            use._envReuse.Should().BeOfType<RecursiveEnvPool>().Which.Refers(interrupted!).Should().BeFalse();
+        }
+        else
+        {
+            use._envReuse.Should().BeNull();
+        }
+
+        engine.SetValue("stop", new Action(() => { }));
+        engine.Execute($"{call}; {call};");
+    }
+
     [Test]
     public void AFunctionWhoseParkedEnvironmentWasDiscardedStartsOver()
     {
@@ -307,8 +347,8 @@ public class CallSlotReuseTests
         var state = StateOf(function);
         function._envReuse.Should().BeNull("the environment is parked on the definition");
         state._dynamicCachedEnv.Should().NotBeNull();
-        state._dynamicCachedEnv!._slots.Should().BeNull();
-        ShouldBeEmpty(function._functionDefinition!._parkedSlots);
+        ShouldBeEmpty(state._dynamicCachedEnv!._slots);
+        ShouldBeEmpty(function._functionDefinition!.ParkedSlots);
     }
 
     [Test]
@@ -336,17 +376,16 @@ public class CallSlotReuseTests
         var probe = FunctionOf(engine, "probe");
         var definition = probe._functionDefinition!;
 
-        definition._parkedSlots.Should().BeNull();
+        definition.ParkedSlots.Should().BeNull();
         engine.Execute("probe(1, 2)");
-        var array = definition._parkedSlots;
+        var array = definition.ParkedSlots;
         ShouldBeEmpty(array);
 
         for (var i = 0; i < 3; i++)
         {
             engine.Execute("probe(1, 2)");
-            definition._parkedSlots.Should().BeSameAs(array);
+            definition.ParkedSlots.Should().BeSameAs(array);
             ShouldBeEmpty(array);
-            ParkedEnvironmentOf(probe)._slots.Should().BeNull("the array is parked in one place only");
         }
     }
 
@@ -363,13 +402,13 @@ public class CallSlotReuseTests
         var definition = FunctionOf(engine, "sample")._functionDefinition!;
 
         engine.Evaluate($"run({callsPerClosure})").Should().Be(callsPerClosure);
-        var array = definition._parkedSlots;
+        var array = definition.ParkedSlots;
         array.Should().NotBeNull();
 
         for (var i = 0; i < 5; i++)
         {
             engine.Evaluate($"run({callsPerClosure})").Should().Be(callsPerClosure);
-            definition._parkedSlots.Should().BeSameAs(array, "a closure of a known definition allocates no slot array");
+            definition.ParkedSlots.Should().BeSameAs(array, "a closure of a known definition allocates no slot array");
         }
     }
 
@@ -385,14 +424,14 @@ public class CallSlotReuseTests
 
         engine.SetValue("park", new Action(() => { }));
         engine.Execute("visit(0)");
-        var outermost = definition._parkedSlots;
+        var outermost = definition.ParkedSlots;
 
         var whileRunning = new List<bool>();
-        engine.SetValue("park", new Action(() => whileRunning.Add(definition._parkedSlots is null)));
+        engine.SetValue("park", new Action(() => whileRunning.Add(definition.ParkedSlots is null)));
         engine.Execute("visit(2)");
 
         whileRunning.Should().Equal(true);
-        definition._parkedSlots.Should().BeSameAs(outermost, "the outermost activation took it first and returned last");
+        definition.ParkedSlots.Should().BeSameAs(outermost, "the outermost activation took it first and returned last");
         ShouldBeEmpty(outermost);
     }
 
@@ -404,7 +443,7 @@ public class CallSlotReuseTests
 
         var make = FunctionOf(engine, "make");
         StateOf(make).EnvironmentMayEscape.Should().BeTrue();
-        make._functionDefinition!._parkedSlots.Should().BeNull();
+        make._functionDefinition!.ParkedSlots.Should().BeNull();
         engine.Evaluate("[one(), two(), three()].join()").Should().Be("1,2,3");
     }
 
@@ -424,9 +463,9 @@ public class CallSlotReuseTests
             var secondDefinition = FunctionOf(second, "f")._functionDefinition!;
             firstDefinition.Initialize().Should().BeSameAs(secondDefinition.Initialize());
             firstDefinition.Should().NotBeSameAs(secondDefinition);
-            ShouldBeEmpty(firstDefinition._parkedSlots);
-            ShouldBeEmpty(secondDefinition._parkedSlots);
-            firstDefinition._parkedSlots.Should().NotBeSameAs(secondDefinition._parkedSlots);
+            ShouldBeEmpty(firstDefinition.ParkedSlots);
+            ShouldBeEmpty(secondDefinition.ParkedSlots);
+            firstDefinition.ParkedSlots.Should().NotBeSameAs(secondDefinition.ParkedSlots);
         }
     }
 }

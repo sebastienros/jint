@@ -265,6 +265,68 @@ public sealed class TextMeasurerTests
         page.Errors.Should().ContainSingle();
     }
 
+    /// <summary>
+    /// A measurer that waits for its own page would wait for ever, so the call fails, and the page goes on after it. The wait
+    /// of ten seconds ends the test when a call is not refused.
+    /// </summary>
+    [TestCase("evaluate")]
+    [TestCase("wait")]
+    [TestCase("navigate")]
+    [TestCase("reload")]
+    [TestCase("content")]
+    [TestCase("close")]
+    [TestCase("close context")]
+    [TestCase("close browser")]
+    public async Task ACallIntoThePageFails(string member)
+    {
+        var measurer = new FixedTextMeasurer();
+        await using var browser = new global::Jint.Browser.Browser(new BrowserOptions { TextMeasurer = measurer });
+        var context = await browser.NewContextAsync();
+        var page = await context.NewPageAsync();
+        Func<Task> call = member switch
+        {
+            "evaluate" => () => page.EvaluateAsync("1"),
+            "wait" => () => page.WaitForAsync("true", TimeSpan.FromSeconds(10)),
+            "navigate" => () => page.NavigateAsync("about:blank"),
+            "reload" => () => page.ReloadAsync(),
+            "content" => () => page.SetContentAsync("other"),
+            "close" => page.CloseAsync,
+            "close context" => context.CloseAsync,
+            _ => browser.CloseAsync,
+        };
+        measurer.Answer = () =>
+        {
+            call().WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
+            return new TextSize(1, 1);
+        };
+
+        // The script measures while the navigation that loads it is under way, and the read below while none is.
+        await page.SetContentAsync("<span id=x>text</span><script>x.offsetWidth</script>");
+        page.Errors.Should().ContainSingle().Which.Message.Should().Match(CalledBack);
+        var read = () => page.EvaluateAsync<double>("x.offsetWidth");
+        (await read.Should().ThrowAsync<InvalidOperationException>()).WithMessage(CalledBack)
+            .Which.InnerException.Should().BeOfType<InvalidOperationException>();
+
+        measurer.Answer = null;
+        (await read()).Should().Be(32);
+        await browser.CloseAsync();
+        await read.Should().ThrowAsync<ObjectDisposedException>();
+    }
+
+    /// <summary>Another page has a thread of its own, so a measurer can ask it.</summary>
+    [Test]
+    public async Task AMeasurerCanCallAnotherPage()
+    {
+        var measurer = new FixedTextMeasurer();
+        await using var browser = new global::Jint.Browser.Browser(new BrowserOptions { TextMeasurer = measurer });
+        var page = await browser.NewPageAsync();
+        var other = await browser.NewPageAsync();
+        await page.SetContentAsync("<span id=x>text</span>");
+        measurer.Answer = () => new TextSize(other.EvaluateAsync<double>("6 * 7").WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult(), 1);
+        (await page.EvaluateAsync<double>("x.offsetWidth")).Should().Be(42);
+        page.Errors.Should().BeEmpty();
+    }
+
     /// <summary>The option is off by default, and a page without a measurer has nothing that would call one.</summary>
     [Test]
     public async Task ThereIsNoMeasurerByDefault()
@@ -277,4 +339,6 @@ public sealed class TextMeasurerTests
     }
 
     private const string Failure = "The text measurer *FixedTextMeasurer failed: no font";
+
+    private const string CalledBack = "The text measurer *FixedTextMeasurer failed: A text measurer cannot call the page it measures for*";
 }

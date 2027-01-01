@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Threading.Channels;
+using Jint.Browser.Layout;
 using Jint.Runtime;
 
 namespace Jint.Browser.Runtime;
@@ -197,9 +198,9 @@ internal sealed class PageLoop : IDisposable
     internal Task<T> PostReentrantAsync<T>(Func<Engine, T> work)
     {
         var completion = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
-        if (_closed)
+        if (Refusal() is { } refusal)
         {
-            return Task.FromException<T>(Disposed());
+            return Task.FromException<T>(refusal);
         }
 
         _reentrant.Enqueue(engine =>
@@ -300,7 +301,12 @@ internal sealed class PageLoop : IDisposable
             }
         }
 
-        if (_closed || !_mailbox.Writer.TryWrite(new LoopRequest(Request, bracketed, NeedsEngine: true)))
+        if (Refusal() is { } refusal)
+        {
+            return Task.FromException<T>(refusal);
+        }
+
+        if (!_mailbox.Writer.TryWrite(new LoopRequest(Request, bracketed, NeedsEngine: true)))
         {
             return Task.FromException<T>(Disposed());
         }
@@ -344,7 +350,12 @@ internal sealed class PageLoop : IDisposable
             }
         }
 
-        if (_closed || !_mailbox.Writer.TryWrite(new LoopRequest(Request, bracketed, NeedsEngine: false)))
+        if (Refusal() is { } refusal)
+        {
+            return Task.FromException<T>(refusal);
+        }
+
+        if (!_mailbox.Writer.TryWrite(new LoopRequest(Request, bracketed, NeedsEngine: false)))
         {
             return Task.FromException<T>(Disposed());
         }
@@ -396,6 +407,17 @@ internal sealed class PageLoop : IDisposable
         _noEngineWake.Dispose();
         _documentClosing.Dispose();
         _closing.Dispose();
+    }
+
+    /// <summary>Why no request can be posted now, or <see langword="null"/>.</summary>
+    private InvalidOperationException? Refusal()
+    {
+        if (_closed)
+        {
+            return Disposed();
+        }
+
+        return PageText.Measuring is { } page && page.RunsOn(this) ? PageText.CalledBack() : null;
     }
 
     private static ObjectDisposedException Disposed()

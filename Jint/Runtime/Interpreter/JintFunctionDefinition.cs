@@ -25,6 +25,7 @@ internal sealed class JintFunctionDefinition
 
     private JintExpression? _bodyExpression;
     private JintStatementList? _bodyStatementList;
+    private ParameterListHandler? _parameterList;
 
     public readonly string? Name;
     public readonly IFunction Function;
@@ -41,11 +42,33 @@ internal sealed class JintFunctionDefinition
     public bool IsDynamic;
 
     // Cleared fixed-slot Binding[] that the last call or construction returned, for the next one of any function instance
-    // with this definition: closures that are created again and again pass one array on. Null while an activation has it,
-    // so one that starts meanwhile allocates its own, and the last one to return is the one that stays. A definition
-    // belongs to one engine and an engine runs on one thread at a time, so taking and returning it needs no
-    // synchronization, unlike anything on the State, which every engine that runs a prepared script shares.
-    internal Binding[]? _parkedSlots;
+    // with this definition: closures that are created again and again pass one array on. It stays here, marked as taken,
+    // while an activation has it, so one that starts meanwhile allocates its own, and the last one to return is the one
+    // that stays. A definition belongs to one engine and an engine runs on one thread at a time, so taking and returning
+    // it needs no synchronization, unlike anything on the State, which every engine that runs a prepared script shares.
+    private Binding[]? _parkedSlots;
+    private bool _parkedSlotsTaken;
+
+    /// <summary>
+    /// The array that the next activation takes, or <see langword="null"/> when that one has to allocate.
+    /// </summary>
+    internal Binding[]? ParkedSlots => _parkedSlotsTaken ? null : _parkedSlots;
+
+    internal Binding[]? TakeParkedSlots()
+    {
+        var slots = ParkedSlots;
+        _parkedSlotsTaken = true;
+        return slots;
+    }
+
+    /// <summary>
+    /// Keeps the array of an activation that has ended for the next one. The caller has cleared it.
+    /// </summary>
+    internal void ParkSlots(Binding[] slots)
+    {
+        ReferenceField.Set(ref _parkedSlots, slots);
+        _parkedSlotsTaken = false;
+    }
 
     // The activations of all functions with this definition, for Options.Constraints.MaxRecursionDepth. Only
     // RecursionCounts reads and writes them; like _parkedSlots they rely on a definition belonging to one engine.
@@ -81,14 +104,15 @@ internal sealed class JintFunctionDefinition
         : this(function, function) { }
 
     /// <summary>
-    /// Releases the body handler tree, and with it every inline cache inside it, so that the next call builds
-    /// the body afresh. Only for <see cref="Engine.DiscardInterpreterCaches"/>, which runs with no evaluation in
+    /// Releases the handler trees of the body and the parameters, and with them every inline cache inside, so that the
+    /// next call builds them afresh. Only for <see cref="Engine.DiscardInterpreterCaches"/>, which runs with no evaluation in
     /// progress: a generator or a suspended async body keeps the tree it started with, so neither notices.
     /// </summary>
     internal void DiscardBody()
     {
         _bodyExpression = null;
         _bodyStatementList = null;
+        _parameterList = null;
 
         // A Function-constructor definition parks the last call environment on its State; see
         // State._dynamicCachedEnv. Read without Initialize, which would build a State nobody asked for.
@@ -507,6 +531,12 @@ internal sealed class JintFunctionDefinition
     private JintExpression BuildBodyExpression(EvaluationContext context)
         => _bodyExpression = BuildBody(context, static function => JintExpression.Build((Expression) function.Body));
 
+    /// <summary>
+    /// The handler that binds the parameters of a list that is not simple, built by the first call like the body.
+    /// </summary>
+    internal ParameterListHandler GetParameterList(EvaluationContext context)
+        => _parameterList ??= BuildBody(context, static function => new ParameterListHandler(function));
+
     private T BuildBody<T>(EvaluationContext context, Func<IFunction, T> build)
     {
         VerifyMarked();
@@ -761,7 +791,7 @@ internal sealed class JintFunctionDefinition
         // NOTE: call ENVIRONMENTS are cached on the ScriptFunction instance (_envReuse), not on this
         // State. A prepared script's State is shared across engines, and an environment roots its creating
         // engine, so pooling environments here kept the last engine that ran each function alive (issue
-        // #2560). The cleared slot array is parked on the definition (_parkedSlots), which belongs to one engine.
+        // #2560). The cleared slot array is parked on the definition (ParkSlots), which belongs to one engine.
         public bool IsDirectRecursive;
 
         /// <summary>
@@ -1129,7 +1159,7 @@ internal sealed class JintFunctionDefinition
         // Empty-FDI: instantiation is a complete no-op. Common for tiny closure methods like
         // `this.start = function () { ... }` that only touch captured or global state.
         // IsSimpleParameterList is required because a pattern can bind no name (`function ({}) {}`):
-        // ParameterNames is empty then, but AddFunctionParameters still has to run the pattern, which
+        // ParameterNames is empty then, but ParameterListHandler still has to run the pattern, which
         // throws for undefined and can evaluate a default or a computed key.
         state.CanUseEmptyFDI = state.IsSimpleParameterList
             && state.ParameterNames.Length == 0

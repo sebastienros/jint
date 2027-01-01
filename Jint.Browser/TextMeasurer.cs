@@ -7,8 +7,12 @@ namespace Jint.Browser;
 /// command or a <c>ResizeObserver</c>. Each page has a thread, so one measurer is called from several threads at once.
 /// </para>
 /// <para>
-/// It must not call a <see cref="Page"/> or a <see cref="Browser"/>, nor wait for something that does. An exception it
-/// throws reaches whoever reads the geometry as the inner exception of an <see cref="InvalidOperationException"/>, which
+/// It must not call the <see cref="Page"/> it measures for, close its context or browser, or wait for something that does:
+/// the page waits for the measurer. Such a call on the measurer's own thread fails with an
+/// <see cref="InvalidOperationException"/>. One made on another thread is not noticed, and waiting for it never ends.
+/// </para>
+/// <para>
+/// An exception it throws reaches whoever reads the geometry as the inner exception of an <see cref="InvalidOperationException"/>, which
 /// a script cannot catch.
 /// </para>
 /// <para>

@@ -102,7 +102,7 @@ A page can write a value that is not resolved, such as `calc(1px + 2%)`. Use the
 ## Rules
 
 - **Expect several threads.** Each page calls the measurer on its own thread. `AsyncLocal` values of your code are not there.
-- **Do not call the page.** A call to `Page` or `Browser` from `Measure`, or a wait for one, never returns.
+- **Do not call the page you measure for**, and do not close its context or browser: the page waits for `Measure`. Such a call fails with an `InvalidOperationException`. A wait for another thread that makes one never returns.
 - **Give the same answer each time.** A document keeps the answers. A font that the page loads is not passed on.
 - **Limit your own work.** The text comes from the page, and `MaxTaskDuration` cannot interrupt `Measure`.
 

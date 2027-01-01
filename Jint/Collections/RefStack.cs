@@ -6,9 +6,20 @@ using Jint.Runtime;
 namespace Jint.Collections;
 
 /// <summary>
-/// Stack for struct types.
+/// An element of a <see cref="RefStack{T}"/>.
 /// </summary>
-internal sealed class RefStack<T> : IEnumerable<T> where T : struct
+internal interface IRefStackElement
+{
+    /// <summary>
+    /// Whether this is the default value, which no element on the stack is.
+    /// </summary>
+    bool IsVacant { get; }
+}
+
+/// <summary>
+/// Stack for struct types. Popping only moves the top, so that pushing what was there before writes nothing.
+/// </summary>
+internal sealed class RefStack<T> : IEnumerable<T> where T : struct, IRefStackElement
 {
     internal T[] _array;
     internal int _size;
@@ -50,57 +61,48 @@ internal sealed class RefStack<T> : IEnumerable<T> where T : struct
     }
 
     /// <summary>
-    /// Returns the last added item from the stack and decreases the stack size by one.
+    /// Adds an element and returns its place, which may still hold what an earlier element left there. The caller
+    /// writes every field, with <see cref="ReferenceField.Set{T}"/> where it can.
     /// </summary>
-    /// <exception cref="InvalidOperationException">Is thrown if the stack is empty.</exception>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public T Pop()
-    {
-        if (_size == 0)
-        {
-            Throw.InvalidOperationException("stack is empty");
-        }
-
-        _size--;
-        // Create a copy of the value because it will get overridden
-        // in the statement.
-        var result = _array[_size];
-        // Ensure that the item can get garbage collected if possible.
-        _array[_size] = default;
-        return result;
-    }
-
-    /// <summary>
-    /// Same as <see cref="Pop"/> but without copying the value.
-    /// </summary>
-    /// <remarks>
-    /// Use this method when the return value is not used and
-    /// <typeparamref name="T"/> is a value type. In that case, this methods
-    /// avoids one value type copy compared to <see cref="Pop"/>.
-    /// </remarks>
-    /// <exception cref="InvalidOperationException">Is thrown if the stack is empty.</exception>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void PopAndDiscard()
-    {
-        if (_size == 0)
-        {
-            Throw.InvalidOperationException("stack is empty");
-        }
-
-        _size--;
-        // Ensure that the item can get garbage collected if possible.
-        _array[_size] = default;
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void Push(in T item)
+    public ref T Push()
     {
         if (_size == _array.Length)
         {
             EnsureCapacity(_size + 1);
         }
 
-        _array[_size++] = item;
+        return ref _array[_size++];
+    }
+
+    /// <summary>
+    /// Takes the top element off and leaves its content in the array, for the next element at this depth to find.
+    /// <see cref="ClearUnused"/> lets go of it.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">Is thrown if the stack is empty.</exception>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void Pop()
+    {
+        if (_size == 0)
+        {
+            Throw.InvalidOperationException("stack is empty");
+        }
+
+        _size--;
+    }
+
+    /// <summary>
+    /// Clears what popped elements left above the top. It costs in proportion to how deep the stack was since the last
+    /// time, because elements are added one after the other: the first vacant place ends what there is to clear.
+    /// </summary>
+    public void ClearUnused()
+    {
+        // One by one: after the call of a small function by the host there is one element, or none.
+        var array = _array;
+        for (var i = _size; (uint) i < (uint) array.Length && !array[i].IsVacant; i++)
+        {
+            array[i] = default;
+        }
     }
 
     private void EnsureCapacity(int min)
@@ -144,13 +146,8 @@ internal sealed class RefStack<T> : IEnumerable<T> where T : struct
 
     public void Clear()
     {
-        if (_size > 0)
-        {
-            // Array.Clear zeroes the elements (== default(T) for the struct T) and is a JIT intrinsic on
-            // every target framework, so it beats both the manual loop (old targets) and Array.Fill(default).
-            Array.Clear(_array, 0, _size);
-            _size = 0;
-        }
+        _size = 0;
+        ClearUnused();
     }
 
     public Enumerator GetEnumerator()

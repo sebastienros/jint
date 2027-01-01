@@ -186,54 +186,14 @@ internal sealed partial class IteratorConstructor : Constructor
             return Undefined;
         }
 
-        // 2. Set options to ? GetOptionsObject(options).
-        var optionsObj = GetOptionsObject(options);
-
-        // 3. Let mode be ? Get(options, "mode").
-        var modeValue = optionsObj?.Get(CommonProperties.Mode) ?? Undefined;
-
-        // 4. If mode is undefined, set mode to "shortest".
-        ZipMode mode;
-        if (modeValue.IsUndefined())
+        // 2-7. Read the mode and, when it is "longest", the padding, which is used once the iterators are collected.
+        if (!TryReadZipOptions(options, out var mode, out var paddingObj))
         {
-            mode = ZipMode.Shortest;
-        }
-        else if (modeValue.IsString())
-        {
-            var modeStr = modeValue.ToString();
-            mode = modeStr switch
-            {
-                "shortest" => ZipMode.Shortest,
-                "longest" => ZipMode.Longest,
-                "strict" => ZipMode.Strict,
-                _ => throw new JavaScriptException(
-                    _realm.Intrinsics.TypeError,
-                    $"Invalid mode: {modeStr}")
-            };
-        }
-        else
-        {
-            Throw.TypeError(_realm, "mode must be a string");
             return Undefined;
         }
 
-        // 6-7. If mode is "longest", get padding option (done later, after collecting iters)
         JsValue[]? paddingValues = null;
         IteratorInstance? paddingIterator = null;
-        ObjectInstance? paddingObj = null;
-        if (mode == ZipMode.Longest)
-        {
-            var paddingOption = optionsObj?.Get(CommonProperties.Padding) ?? Undefined;
-            if (!paddingOption.IsUndefined())
-            {
-                if (paddingOption is not ObjectInstance pObj)
-                {
-                    Throw.TypeError(_realm, "padding must be an object");
-                    return Undefined;
-                }
-                paddingObj = pObj;
-            }
-        }
 
         // 8-14. Create iterators from the iterables array
         // Per spec: iterate and call GetIteratorFlattenable for each element immediately
@@ -327,54 +287,14 @@ internal sealed partial class IteratorConstructor : Constructor
             return Undefined;
         }
 
-        // 2. Set options to ? GetOptionsObject(options).
-        var optionsObj = GetOptionsObject(options);
-
-        // 3. Let mode be ? Get(options, "mode").
-        var modeValue = optionsObj?.Get(CommonProperties.Mode) ?? Undefined;
-
-        // 4. If mode is undefined, set mode to "shortest".
-        ZipMode mode;
-        if (modeValue.IsUndefined())
+        // 2-7. Read the mode and, when it is "longest", the padding, which is used once the iterators are collected.
+        if (!TryReadZipOptions(options, out var mode, out var paddingObj))
         {
-            mode = ZipMode.Shortest;
-        }
-        else if (modeValue.IsString())
-        {
-            var modeStr = modeValue.ToString();
-            mode = modeStr switch
-            {
-                "shortest" => ZipMode.Shortest,
-                "longest" => ZipMode.Longest,
-                "strict" => ZipMode.Strict,
-                _ => throw new JavaScriptException(
-                    _realm.Intrinsics.TypeError,
-                    $"Invalid mode: {modeStr}")
-            };
-        }
-        else
-        {
-            Throw.TypeError(_realm, "mode must be a string");
             return Undefined;
         }
 
-        // 6-7. If mode is "longest", get padding option
         JsValue[]? paddingValues = null;
         IteratorInstance? paddingIterator = null;
-        ObjectInstance? paddingObj = null;
-        if (mode == ZipMode.Longest)
-        {
-            var paddingOption = optionsObj?.Get(CommonProperties.Padding) ?? Undefined;
-            if (!paddingOption.IsUndefined())
-            {
-                if (paddingOption is not ObjectInstance pObj)
-                {
-                    Throw.TypeError(_realm, "padding must be an object");
-                    return Undefined;
-                }
-                paddingObj = pObj;
-            }
-        }
 
         // Get own enumerable string-keyed properties of iterables
         // Per spec, for each key: GetOwnProperty, Get, GetIteratorFlattenable in order
@@ -449,6 +369,66 @@ internal sealed partial class IteratorConstructor : Constructor
             }
             return obj;
         }
+    }
+
+    /// <summary>
+    /// The options of Iterator.zip (https://tc39.es/ecma262/#sec-iterator.zip steps 2-7), which Iterator.zipKeyed reads in
+    /// the same way.
+    /// </summary>
+    private bool TryReadZipOptions(JsValue options, out ZipMode mode, out ObjectInstance? paddingObj)
+    {
+        mode = ZipMode.Shortest;
+        paddingObj = null;
+
+        // 2. Set options to ? GetOptionsObject(options).
+        var optionsObj = GetOptionsObject(options);
+
+        // 3. Let mode be ? Get(options, "mode").
+        var modeValue = optionsObj?.Get(CommonProperties.Mode) ?? Undefined;
+
+        // 4. If mode is undefined, set mode to "shortest".
+        if (!modeValue.IsUndefined())
+        {
+            if (!modeValue.IsString())
+            {
+                Throw.TypeError(_realm, "mode must be a string");
+                return false;
+            }
+
+            // 5. If mode is not one of "shortest", "longest", or "strict", throw a TypeError exception.
+            var modeStr = modeValue.ToString();
+            switch (modeStr)
+            {
+                case "shortest":
+                    break;
+                case "longest":
+                    mode = ZipMode.Longest;
+                    break;
+                case "strict":
+                    mode = ZipMode.Strict;
+                    break;
+                default:
+                    Throw.TypeError(_realm, $"Invalid mode: {modeStr}");
+                    return false;
+            }
+        }
+
+        // 6-7. If mode is "longest", get padding option
+        if (mode == ZipMode.Longest)
+        {
+            var paddingOption = optionsObj?.Get(CommonProperties.Padding) ?? Undefined;
+            if (!paddingOption.IsUndefined())
+            {
+                if (paddingOption is not ObjectInstance pObj)
+                {
+                    Throw.TypeError(_realm, "padding must be an object");
+                    return false;
+                }
+                paddingObj = pObj;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>

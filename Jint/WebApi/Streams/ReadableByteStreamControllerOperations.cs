@@ -897,8 +897,7 @@ internal static class ReadableByteStreamControllerOperations
     [DoesNotReturn]
     private static void ThrowValue(Engine engine, JsValue error)
     {
-        var location = engine._lastSyntaxElement?.Location ?? default;
-        Throw.JavaScriptException(engine, error, in location);
+        Throw.JavaScriptException(engine, error);
     }
 }
 #endif

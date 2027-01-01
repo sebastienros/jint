@@ -14,7 +14,6 @@ namespace Jint.Native.Intl;
 internal sealed partial class SegmenterConstructor : Constructor
 {
     private static readonly JsString _functionName = new("Segmenter");
-    private static readonly string[] LocaleMatcherValues = ["lookup", "best fit"];
     private static readonly string[] GranularityValues = ["grapheme", "word", "sentence"];
 
     public SegmenterConstructor(
@@ -58,10 +57,10 @@ internal sealed partial class SegmenterConstructor : Constructor
         var optionsObj = IntlUtilities.GetOptionsObject(_engine, options);
 
         // ResolveOptions step 4: localeMatcher
-        var localeMatcher = GetStringOption(optionsObj, "localeMatcher", LocaleMatcherValues, "best fit");
+        var localeMatcher = IntlUtilities.GetLocaleMatcherOption(_realm, optionsObj);
 
         // Step 11: granularity
-        var granularity = GetStringOption(optionsObj, "granularity", GranularityValues, "grapheme");
+        var granularity = IntlUtilities.GetStringOption(_realm, optionsObj, "granularity", GranularityValues, "grapheme");
 
         // Resolve locale (don't re-read localeMatcher from options)
         var availableLocales = IntlUtilities.GetAllLocales(_engine);
@@ -78,61 +77,13 @@ internal sealed partial class SegmenterConstructor : Constructor
             culture);
     }
 
-    private string GetStringOption(ObjectInstance options, string property, string[]? values, string fallback)
-    {
-        var value = options.Get(property);
-        if (value.IsUndefined())
-        {
-            return fallback;
-        }
-
-        var stringValue = TypeConverter.ToString(value);
-
-        if (values != null && values.Length > 0)
-        {
-            var found = false;
-            foreach (var allowed in values)
-            {
-                if (string.Equals(stringValue, allowed, StringComparison.Ordinal))
-                {
-                    found = true;
-                    break;
-                }
-            }
-
-            if (!found)
-            {
-                Throw.RangeError(_realm, $"Invalid value '{stringValue}' for option '{property}'");
-            }
-        }
-
-        return stringValue;
-    }
-
     /// <summary>
     /// https://tc39.es/ecma402/#sec-intl.segmenter.supportedlocalesof
     /// </summary>
     [JsFunction(Length = 1)]
     private JsArray SupportedLocalesOf(JsValue thisObject, JsValue locales, JsValue options)
     {
-
         var requestedLocales = IntlUtilities.CanonicalizeLocaleList(_engine, locales);
-        var availableLocales = IntlUtilities.GetAllLocales(_engine);
-
-        // Validate localeMatcher option
-        var optionsObj = IntlUtilities.CoerceOptionsToObject(_engine, options);
-        GetStringOption(optionsObj, "localeMatcher", LocaleMatcherValues, "best fit");
-
-        var supported = new List<JsValue>();
-        foreach (var locale in requestedLocales)
-        {
-            var bestAvailable = IntlUtilities.BestAvailableLocale(availableLocales, locale);
-            if (bestAvailable != null)
-            {
-                supported.Add(locale);
-            }
-        }
-
-        return new JsArray(_realm.Intrinsics.Array, supported.ToArray());
+        return IntlUtilities.FilterLocales(_engine, _realm, IntlUtilities.GetAllLocales(_engine), requestedLocales, options);
     }
 }

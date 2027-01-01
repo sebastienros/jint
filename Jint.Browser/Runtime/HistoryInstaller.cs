@@ -184,7 +184,6 @@ internal static class HistoryInstaller
             DomExceptionNames.Security,
             "Failed to execute '" + member + "' on 'History': " + detail);
 
-        var location = engine._lastSyntaxElement?.Location ?? default;
-        Throw.JavaScriptException(engine, exception, in location);
+        Throw.JavaScriptException(engine, exception);
     }
 }

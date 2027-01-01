@@ -1,35 +1,35 @@
 #if NET8_0_OR_GREATER
+using System.Diagnostics.CodeAnalysis;
 using Jint.Runtime;
 using Jint.WebApi.DomException;
 
-namespace Jint.WebApi.Workers;
+namespace Jint.WebApi;
 
 /// <summary>
-/// The two refusals this feature raises at script.
+/// The errors the web APIs raise at the script that called them.
 /// </summary>
-internal static class WorkerErrors
+internal static class WebApiErrors
 {
     /// <summary>
     /// https://webidl.spec.whatwg.org/#quotaexceedederror, with the ceiling and the count the refused
     /// operation would have reached — the same shape the timer queue and the socket ceiling already refuse
     /// with, so <c>e.constructor === QuotaExceededError</c> and <c>e.quota</c> answer as a script expects.
     /// </summary>
-    internal static void ThrowQuotaExceededError(Engine engine, Realm realm, string message, double quota, double requested)
+    [DoesNotReturn]
+    internal static void ThrowQuotaExceededError(Engine engine, Realm realm, string message, double? quota = null, double? requested = null)
     {
         var exception = realm.Intrinsics.QuotaExceededError.CreateException(message, quota, requested);
-        var location = engine._lastSyntaxElement?.Location ?? default;
-        Throw.JavaScriptException(engine, exception, in location);
+        Throw.JavaScriptException(engine, exception);
     }
 
     /// <summary>
-    /// A <c>DOMException</c> of the named kind. <c>SecurityError</c> is what a provider's refusal reaches the
-    /// script as: it is a policy decision rather than a fetch failure, and it is the shape a browser already
-    /// throws synchronously from <c>new Worker()</c> for a script it will not run.
+    /// A <c>DOMException</c> of the named kind (https://webidl.spec.whatwg.org/#dfn-error-names-table).
     /// </summary>
     /// <remarks>
     /// <paramref name="cause"/> rides the error value for the host, which reads it with
     /// <c>JintException.TryGetClrException</c>; script cannot see it.
     /// </remarks>
+    [DoesNotReturn]
     internal static void ThrowDomException(Engine engine, Realm realm, string name, string message, Exception? cause = null)
     {
         var exception = realm.Intrinsics.DomException.CreateException(name, message);
@@ -38,8 +38,7 @@ internal static class WorkerErrors
             exception.SetClrException(cause);
         }
 
-        var location = engine._lastSyntaxElement?.Location ?? default;
-        Throw.JavaScriptException(engine, exception, in location);
+        Throw.JavaScriptException(engine, exception);
     }
 }
 #endif

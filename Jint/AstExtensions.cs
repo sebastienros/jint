@@ -48,16 +48,12 @@ internal static class AstExtensions
 
     internal static JsValue TryGetKey<T>(this T expression, Engine engine, bool resolveComputed) where T : Expression
     {
-        JsValue key;
-        if (expression is Literal literal && (!resolveComputed || CanSkipComputedKeyEvaluation(literal)))
+        if (expression.TryGetStaticKey(resolveComputed) is { } key)
         {
-            key = literal.Kind == TokenKind.NullLiteral ? JsValue.Null : LiteralKeyToString(literal);
+            return key;
         }
-        else if (!resolveComputed && expression is Identifier identifier)
-        {
-            key = identifier.Name;
-        }
-        else if (expression is PrivateIdentifier privateIdentifier)
+
+        if (expression is PrivateIdentifier privateIdentifier)
         {
             key = engine.ExecutionContext.PrivateEnvironment!.Names[privateIdentifier];
         }
@@ -70,6 +66,24 @@ internal static class AstExtensions
             key = JsValue.Undefined;
         }
         return key;
+    }
+
+    /// <summary>
+    /// The key that the source itself spells out, or <see langword="null"/> for one that has to be evaluated.
+    /// </summary>
+    internal static JsValue? TryGetStaticKey(this Expression expression, bool computed)
+    {
+        if (expression is Literal literal && (!computed || CanSkipComputedKeyEvaluation(literal)))
+        {
+            return literal.Kind == TokenKind.NullLiteral ? JsValue.Null : LiteralKeyToString(literal);
+        }
+
+        if (!computed && expression is Identifier identifier)
+        {
+            return identifier.Name;
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -112,7 +126,7 @@ internal static class AstExtensions
         // replay state of the key expression is parked under the handler instance that parked it, so a fresh
         // instance per evaluation would lose it and re-run the whole key subtree on resume.
         var context = engine._evaluationContext;
-        var result = (JsValue) engine.EvaluatePropertyKeyExpression(context, expression);
+        var result = engine.EvaluatePropertyKeyExpression(context, expression);
 
         // If the expression suspended the generator (e.g., yield in computed property name),
         // return the value. The caller should check ExecutionContext.Suspended.
@@ -421,27 +435,6 @@ internal static class AstExtensions
                 var element = elements[i];
                 PrivateBoundIdentifiers(element, target);
             }
-        }
-    }
-
-    /// <summary>
-    /// BindingInitialization of a <c>catch</c> parameter that cannot suspend. A pattern with an <c>await</c> or a
-    /// <c>yield</c> in it takes the destructuring's resumable lane instead, from <c>JintTryStatement</c>.
-    /// </summary>
-    internal static void BindingInitialization(
-        this Node? expression,
-        EvaluationContext context,
-        JsValue value,
-        Environment env)
-    {
-        if (expression is Identifier identifier)
-        {
-            var catchEnvRecord = (DeclarativeEnvironment) env;
-            catchEnvRecord.CreateMutableBindingAndInitialize(identifier.Name, canBeDeleted: false, value, DisposeHint.Normal);
-        }
-        else if (expression is DestructuringPattern pattern)
-        {
-            DestructuringPatternAssignmentExpression.ProcessPatterns(context, pattern, value, env);
         }
     }
 

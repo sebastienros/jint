@@ -54,6 +54,9 @@ internal sealed class JintCallStack
 {
     private readonly RefStack<CallStackElement> _stack = new();
 
+    // Tells whether script is still running when the last call returns.
+    private readonly ExecutionContextStack _contexts;
+
     // Null unless Options.Constraints.MaxRecursionDepth is set, so an engine without the limit pays one null test per
     // push and per pop.
     private readonly RecursionCounts? _recursionCounts;
@@ -74,8 +77,9 @@ internal sealed class JintCallStack
     // Internal for use by DebugHandler
     internal RefStack<CallStackElement> Stack => _stack;
 
-    public JintCallStack(bool trackRecursionDepth)
+    public JintCallStack(ExecutionContextStack contexts, bool trackRecursionDepth)
     {
+        _contexts = contexts;
         if (trackRecursionDepth)
         {
             _recursionCounts = new RecursionCounts();
@@ -88,25 +92,49 @@ internal sealed class JintCallStack
         // missing frame is observable in any stack trace taken below this point.
         Native.Function.LeafCallGuard.AssertNotInLeafCall("a nested call (JintCallStack.Push)");
 
-        var item = new CallStackElement(function, expression, new CallStackExecutionContext(in executionContext));
-        return Push(in item);
+        return Push(function, expression, executionContext.LexicalEnvironment, executionContext.ScriptOrModule);
     }
 
-    private int Push(in CallStackElement item)
+    private int Push(Function function, JintExpression? expression, Environment lexicalEnvironment, IScriptOrModule? scriptOrModule)
     {
-        _stack.Push(in item);
-        _profiler?.RecordEnter(item.Function);
-        return _recursionCounts is not null ? _recursionCounts.Enter(item.Function) : -1;
+        ref var top = ref _stack.Push();
+        ReferenceField.SetReadOnly(in top.Function, function);
+        ReferenceField.SetReadOnly(in top.Expression, expression);
+        ReferenceField.SetReadOnly(in top.CallingExecutionContext.LexicalEnvironment, lexicalEnvironment);
+        ReferenceField.SetReadOnly(in top.CallingExecutionContext.ScriptOrModule, scriptOrModule);
+
+        _profiler?.RecordEnter(function);
+        return _recursionCounts is not null ? _recursionCounts.Enter(function) : -1;
     }
 
     internal void RestoreTop(in CallStackElement item)
     {
-        Push(in item);
+        Push(item.Function, item.Expression, item.CallingExecutionContext.LexicalEnvironment, item.CallingExecutionContext.ScriptOrModule);
     }
+
+    /// <summary>
+    /// Takes the top frame off. When it was the last one and no script is running, this lets go of what the frames
+    /// referred to; otherwise <c>Engine.LeaveExecutionContext</c> does, when the outermost script ends.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void DropTop()
+    {
+        _stack.Pop();
+        if (_stack._size == 0 && _contexts.Count <= 1)
+        {
+            _stack.ClearUnused();
+        }
+    }
+
+    /// <summary>
+    /// Lets go of what the frames that were popped refer to.
+    /// </summary>
+    internal void ClearUnused() => _stack.ClearUnused();
 
     public CallStackElement Pop()
     {
-        var item = _stack.Pop();
+        var item = _stack.Peek();
+        DropTop();
         _profiler?.RecordExit();
         _recursionCounts?.Leave(item.Function, count: 1);
         return item;
@@ -121,9 +149,8 @@ internal sealed class JintCallStack
     /// <remarks>
     /// <see cref="Pop"/> copies a 32-byte <see cref="CallStackElement"/> out of the array, which nobody reads
     /// here. Only the recursion counts need its function, and those are kept only when
-    /// <c>Options.Constraints.MaxRecursionDepth</c> is set. Both arms zero the vacated slot and record the
-    /// profiler's exit in the same place, so the array retains nothing and a profile's enter/exit stream stays
-    /// balanced by construction.
+    /// <c>Options.Constraints.MaxRecursionDepth</c> is set. Both arms record the profiler's exit in the same
+    /// place, so a profile's enter/exit stream stays balanced by construction.
     /// </remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void TryPopAndDiscard()
@@ -139,7 +166,7 @@ internal sealed class JintCallStack
             return;
         }
 
-        _stack.PopAndDiscard();
+        DropTop();
         _profiler?.RecordExit();
     }
 
@@ -151,7 +178,7 @@ internal sealed class JintCallStack
     private void PopCounted()
     {
         var function = _stack._array[_stack._size - 1].Function;
-        _stack.PopAndDiscard();
+        DropTop();
         _profiler?.RecordExit();
         _recursionCounts!.Leave(function, count: 1);
     }

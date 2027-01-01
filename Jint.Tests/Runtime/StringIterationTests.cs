@@ -56,7 +56,7 @@ public class StringIterationTests
 
     /// <summary>
     /// Array destructuring reaches the same single read with the same receiver. It used to see a wrapper:
-    /// <c>HandleArrayPattern</c> performs <c>ToObject</c> for its array fast path and for the null/undefined
+    /// the pattern performed <c>ToObject</c> for its array fast path and for the null/undefined
     /// throw, and then asked <em>that</em> for an iterator, where ArrayBindingPattern's step is
     /// <c>GetIterator(value, sync)</c> over the value itself
     /// (https://tc39.es/ecma262/#sec-runtime-semantics-bindinginitialization). node reports <c>this</c> as

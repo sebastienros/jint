@@ -36,42 +36,7 @@ internal sealed class JsZonedDateTime : ObjectInstance
         if (_cachedIsoDateTime.HasValue)
             return _cachedIsoDateTime.Value;
 
-        var offsetNs = OffsetNanoseconds;
-        var localNs = EpochNanoseconds + offsetNs;
-
-        // Convert nanoseconds to date/time components
-        const long nsPerDay = 86_400_000_000_000L;
-        const long nsPerHour = 3_600_000_000_000L;
-        const long nsPerMinute = 60_000_000_000L;
-        const long nsPerSecond = 1_000_000_000L;
-        const long nsPerMs = 1_000_000L;
-        const long nsPerUs = 1_000L;
-
-        // Days since Unix epoch
-        var days = (long) (localNs / nsPerDay);
-        var remaining = (long) (localNs % nsPerDay);
-        if (remaining < 0)
-        {
-            days--;
-            remaining += nsPerDay;
-        }
-
-        // Convert days to date
-        var date = TemporalHelpers.DaysToIsoDate(days);
-
-        // Convert remaining nanoseconds to time
-        var hour = (int) (remaining / nsPerHour);
-        remaining %= nsPerHour;
-        var minute = (int) (remaining / nsPerMinute);
-        remaining %= nsPerMinute;
-        var second = (int) (remaining / nsPerSecond);
-        remaining %= nsPerSecond;
-        var millisecond = (int) (remaining / nsPerMs);
-        remaining %= nsPerMs;
-        var microsecond = (int) (remaining / nsPerUs);
-        var nanosecond = (int) (remaining % nsPerUs);
-
-        _cachedIsoDateTime = new IsoDateTime(date, new IsoTime(hour, minute, second, millisecond, microsecond, nanosecond));
+        _cachedIsoDateTime = TemporalHelpers.EpochNanosecondsToIsoDateTime(EpochNanoseconds + OffsetNanoseconds);
         return _cachedIsoDateTime.Value;
     }
 

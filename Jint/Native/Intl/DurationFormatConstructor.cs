@@ -13,7 +13,6 @@ namespace Jint.Native.Intl;
 internal sealed partial class DurationFormatConstructor : Constructor
 {
     private static readonly JsString _functionName = new("DurationFormat");
-    private static readonly string[] LocaleMatcherValues = ["lookup", "best fit"];
     private static readonly string[] StyleValues = ["long", "short", "narrow", "digital"];
     private static readonly string[] UnitStyleValues = ["long", "short", "narrow"];
     private static readonly string[] UnitStyleWithNumericValues = ["long", "short", "narrow", "numeric", "2-digit"];
@@ -62,13 +61,13 @@ internal sealed partial class DurationFormatConstructor : Constructor
         var optionsObj = IntlUtilities.GetOptionsObject(_engine, options);
 
         // ResolveOptions step 4: localeMatcher, then the numberingSystem descriptor
-        var localeMatcher = GetStringOption(optionsObj, "localeMatcher", LocaleMatcherValues, "best fit");
+        var localeMatcher = IntlUtilities.GetLocaleMatcherOption(_realm, optionsObj);
 
         // Step 6: numberingSystem option (must be read before style)
         var numberingSystemOption = GetNumberingSystemOption(optionsObj);
 
         // Step 13: style (must be read after localeMatcher and numberingSystem, before unit options)
-        var style = GetStringOption(optionsObj, "style", StyleValues, "short");
+        var style = IntlUtilities.GetStringOption(_realm, optionsObj, "style", StyleValues, "short");
 
         // Resolve locale (don't re-read localeMatcher from options)
         var availableLocales = IntlUtilities.GetAvailableLocales(_engine);
@@ -122,11 +121,9 @@ internal sealed partial class DurationFormatConstructor : Constructor
         // to "auto", and cannot be "always".
         DurationUnitOptions GetUnitOptions(string unit, string displayField, string[] stylesList, string defaultStyle, string? prevStyle)
         {
-            var styleGiven = TryGetStringOption(optionsObj, unit, stylesList, out var unitStyle);
-            if (!styleGiven)
-            {
-                unitStyle = defaultStyle;
-            }
+            var givenStyle = IntlUtilities.GetStringOption(_realm, optionsObj, unit, stylesList, fallback: null);
+            var styleGiven = givenStyle is not null;
+            var unitStyle = givenStyle ?? defaultStyle;
 
             var isMinutesOrSeconds = unit is "minutes" or "seconds";
             var isFractional = unit is "milliseconds" or "microseconds" or "nanoseconds"
@@ -154,7 +151,7 @@ internal sealed partial class DurationFormatConstructor : Constructor
                 displayDefault = "auto";
             }
 
-            var display = GetStringOption(optionsObj, displayField, DisplayValues, displayDefault);
+            var display = IntlUtilities.GetStringOption(_realm, optionsObj, displayField, DisplayValues, displayDefault);
             if (isFractional && string.Equals(display, "always", StringComparison.Ordinal))
             {
                 Throw.RangeError(_realm, $"{displayField} cannot be 'always' when {unit} uses the numeric style");
@@ -250,44 +247,6 @@ internal sealed partial class DurationFormatConstructor : Constructor
             fractionalDigits);
     }
 
-    private string GetStringOption(ObjectInstance options, string property, string[]? values, string fallback)
-    {
-        return TryGetStringOption(options, property, values, out var value) ? value : fallback;
-    }
-
-    private bool TryGetStringOption(ObjectInstance options, string property, string[]? values, out string result)
-    {
-        var value = options.Get(property);
-        if (value.IsUndefined())
-        {
-            result = string.Empty;
-            return false;
-        }
-
-        var stringValue = TypeConverter.ToString(value);
-
-        if (values != null && values.Length > 0)
-        {
-            var found = false;
-            foreach (var allowed in values)
-            {
-                if (string.Equals(stringValue, allowed, StringComparison.Ordinal))
-                {
-                    found = true;
-                    break;
-                }
-            }
-
-            if (!found)
-            {
-                Throw.RangeError(_realm, $"Invalid value '{stringValue}' for option '{property}'");
-            }
-        }
-
-        result = stringValue;
-        return true;
-    }
-
     private string? GetNumberingSystemOption(ObjectInstance options)
     {
         var value = options.Get("numberingSystem");
@@ -342,24 +301,7 @@ internal sealed partial class DurationFormatConstructor : Constructor
     [JsFunction(Length = 1)]
     private JsArray SupportedLocalesOf(JsValue thisObject, JsValue locales, JsValue options)
     {
-
         var requestedLocales = IntlUtilities.CanonicalizeLocaleList(_engine, locales);
-        var availableLocales = IntlUtilities.GetAvailableLocales(_engine);
-
-        // Validate localeMatcher option
-        var optionsObj = IntlUtilities.CoerceOptionsToObject(_engine, options);
-        GetStringOption(optionsObj, "localeMatcher", LocaleMatcherValues, "best fit");
-
-        var supported = new List<JsValue>();
-        foreach (var locale in requestedLocales)
-        {
-            var bestAvailable = IntlUtilities.BestAvailableLocale(availableLocales, locale);
-            if (bestAvailable != null)
-            {
-                supported.Add(locale);
-            }
-        }
-
-        return new JsArray(_realm.Intrinsics.Array, supported.ToArray());
+        return IntlUtilities.FilterLocales(_engine, _realm, IntlUtilities.GetAvailableLocales(_engine), requestedLocales, options);
     }
 }

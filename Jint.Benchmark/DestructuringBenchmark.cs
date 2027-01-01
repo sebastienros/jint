@@ -1,4 +1,5 @@
 using BenchmarkDotNet.Attributes;
+using Jint.Native;
 
 namespace Jint.Benchmark;
 
@@ -14,6 +15,8 @@ public class DestructuringBenchmark
     private Prepared<Script> _parameterDestructuring;
     private Prepared<Script> _computedKeyDestructuring;
     private Prepared<Script> _mixedNested;
+    private IsolatedScript _constObjectInFunction;
+    private IsolatedScript _swapLocals;
 
     [GlobalSetup]
     public void Setup()
@@ -87,6 +90,33 @@ public class DestructuringBenchmark
                 var {a, items: [x, y]} = obj;
             }
             """);
+
+        // The rows above bind globals at the top level of a script, on a new engine. These two bind the locals of a
+        // function, on a warm one: 100,000 calls that each take two names out of the argument.
+        _constObjectInFunction = IsolatedScript.Warm("""
+            (function () {
+                function f(o) { const { a, b } = o; return a + b; }
+                var o = { a: 1, b: 2 };
+                var s = 0;
+                for (var i = 0; i < 100000; i++) { s += f(o); }
+                if (s !== 300000) { throw new Error('wrong result: ' + s); }
+                return s;
+            })();
+            """);
+
+        // 100,001 swaps of two locals, an odd number so that the result shows that they happened.
+        _swapLocals = IsolatedScript.Warm("""
+            (function () {
+                function swap(n) {
+                    var a = 1, b = 2;
+                    for (var i = 0; i < n; i++) { [a, b] = [b, a]; }
+                    return a * 10 + b;
+                }
+                var result = swap(100001);
+                if (result !== 21) { throw new Error('wrong result: ' + result); }
+                return result;
+            })();
+            """);
     }
 
     [Benchmark]
@@ -115,4 +145,10 @@ public class DestructuringBenchmark
 
     [Benchmark]
     public void MixedNested() => new Engine().Execute(_mixedNested);
+
+    [Benchmark]
+    public JsValue ConstObjectInFunction() => _constObjectInFunction.Run();
+
+    [Benchmark]
+    public JsValue SwapLocals() => _swapLocals.Run();
 }

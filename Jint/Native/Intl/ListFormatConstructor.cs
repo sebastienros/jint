@@ -15,7 +15,6 @@ namespace Jint.Native.Intl;
 internal sealed partial class ListFormatConstructor : Constructor
 {
     private static readonly JsString _functionName = new("ListFormat");
-    private static readonly StringSearchValues LocaleMatcherValues = new(["lookup", "best fit"], StringComparison.Ordinal);
     private static readonly StringSearchValues TypeValues = new(["conjunction", "disjunction", "unit"], StringComparison.Ordinal);
     private static readonly StringSearchValues StyleValues = new(["long", "short", "narrow"], StringComparison.Ordinal);
 
@@ -60,13 +59,13 @@ internal sealed partial class ListFormatConstructor : Constructor
         var optionsObj = IntlUtilities.GetOptionsObject(_engine, options);
 
         // ResolveOptions step 4: localeMatcher
-        var localeMatcher = GetStringOption(optionsObj, "localeMatcher", in LocaleMatcherValues, "best fit");
+        var localeMatcher = IntlUtilities.GetLocaleMatcherOption(_realm, optionsObj);
 
         // Step 10: type
-        var type = GetStringOption(optionsObj, "type", in TypeValues, "conjunction");
+        var type = IntlUtilities.GetStringOption(_realm, optionsObj, "type", in TypeValues, "conjunction");
 
         // Step 12: style
-        var style = GetStringOption(optionsObj, "style", in StyleValues, "long");
+        var style = IntlUtilities.GetStringOption(_realm, optionsObj, "style", in StyleValues, "long");
 
         // Resolve locale (don't re-read localeMatcher from options)
         var availableLocales = IntlUtilities.GetAvailableLocales(_engine);
@@ -84,24 +83,6 @@ internal sealed partial class ListFormatConstructor : Constructor
             culture);
     }
 
-    private string GetStringOption(ObjectInstance options, string property, in StringSearchValues values, string fallback)
-    {
-        var value = options.Get(property);
-        if (value.IsUndefined())
-        {
-            return fallback;
-        }
-
-        var stringValue = TypeConverter.ToString(value);
-
-        if (!values.Contains(stringValue))
-        {
-            Throw.RangeError(_realm, $"Invalid value '{stringValue}' for option '{property}'");
-        }
-
-        return stringValue;
-    }
-
     private static string ResolveListFormatLocale(Engine engine, HashSet<string> availableLocales, List<string> requestedLocales, string localeMatcher)
     {
         var resolved = IntlUtilities.ResolveLocale(engine, availableLocales, requestedLocales, localeMatcher, []);
@@ -114,24 +95,7 @@ internal sealed partial class ListFormatConstructor : Constructor
     [JsFunction(Length = 1)]
     private JsArray SupportedLocalesOf(JsValue thisObject, JsValue locales, JsValue options)
     {
-
         var requestedLocales = IntlUtilities.CanonicalizeLocaleList(_engine, locales);
-        var availableLocales = IntlUtilities.GetAvailableLocales(_engine);
-
-        // Validate localeMatcher option
-        var optionsObj = IntlUtilities.CoerceOptionsToObject(_engine, options);
-        GetStringOption(optionsObj, "localeMatcher", in LocaleMatcherValues, "best fit");
-
-        List<JsValue> supported = [];
-        foreach (var locale in requestedLocales)
-        {
-            var bestAvailable = IntlUtilities.BestAvailableLocale(availableLocales, locale);
-            if (bestAvailable != null)
-            {
-                supported.Add(locale);
-            }
-        }
-
-        return new JsArray(_realm.Intrinsics.Array, supported.ToArray());
+        return IntlUtilities.FilterLocales(_engine, _realm, IntlUtilities.GetAvailableLocales(_engine), requestedLocales, options);
     }
 }

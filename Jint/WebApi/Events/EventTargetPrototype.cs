@@ -195,8 +195,7 @@ internal static class EventTargetArguments
                     ? "Failed to execute 'dispatchEvent' on 'EventTarget': the event is already being dispatched."
                     : "Failed to execute 'dispatchEvent' on 'EventTarget': the event has not been initialized.");
 
-            var location = engine._lastSyntaxElement?.Location ?? default;
-            Throw.JavaScriptException(engine, invalidState, in location);
+            Throw.JavaScriptException(engine, invalidState);
         }
 
         // Step 2: an event a script dispatches is never trusted, whoever created it.
