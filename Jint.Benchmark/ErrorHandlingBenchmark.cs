@@ -13,6 +13,9 @@ namespace Jint.Benchmark;
 /// body the throw left, which made d frames cost O(d^2) (issue #4461); an <c>Error</c> carries its own, so
 /// <see cref="DeepStackThrow"/> is the pairing, and <see cref="TryNoThrow"/>, which never throws, the control.</para>
 ///
+/// <para><see cref="DeepStackThrowArguments"/> is <see cref="DeepStackThrow"/> through functions that read
+/// <c>arguments</c>, so that every frame the throw passes has an arguments object.</para>
+///
 /// <para><see cref="ThrowCatchInGenerator"/> is <see cref="ThrowCatchLoop"/> in the body of a generator that has been
 /// resumed: its stack trace has a frame that no call on the stack stands for.</para>
 ///
@@ -38,6 +41,7 @@ public class ErrorHandlingBenchmark
     private IsolatedScript _errorStackAccess;
     private IsolatedScript _deepStackThrow;
     private IsolatedScript _deepStackThrowPrimitive;
+    private IsolatedScript _deepStackThrowArguments;
 
     internal const string TryNoThrowSource = """
         function f() {
@@ -148,6 +152,22 @@ public class ErrorHandlingBenchmark
             f();
             """), CreateEngine);
 
+        // the same through functions that use their arguments object
+        _deepStackThrowArguments = IsolatedScript.Warm(Engine.PrepareScript("""
+            function d(n) {
+                if (arguments[0] === 0) { throw new Error('deep'); }
+                return d(arguments[0] - 1);
+            }
+            function f() {
+                var s = 0;
+                for (var i = 0; i < 2000; i++) {
+                    try { d(50); } catch (e) { s++; }
+                }
+                return s;
+            }
+            f();
+            """), CreateEngine);
+
         // the same, throwing a primitive
         _deepStackThrowPrimitive = IsolatedScript.Warm(Engine.PrepareScript("""
             function d(n) {
@@ -188,4 +208,7 @@ public class ErrorHandlingBenchmark
 
     [Benchmark]
     public JsValue DeepStackThrowPrimitive() => _deepStackThrowPrimitive.Run();
+
+    [Benchmark]
+    public JsValue DeepStackThrowArguments() => _deepStackThrowArguments.Run();
 }

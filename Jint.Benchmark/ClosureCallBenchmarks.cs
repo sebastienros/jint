@@ -20,6 +20,8 @@ namespace Jint.Benchmark;
 /// LargeNestingCall = NestedDeclCall with 40 bindings, so it shows what each binding adds to the set-up of a call;
 /// ManyBindingsOuter = a function with 30 bindings that runs a numeric loop;
 /// OuterWithClass = a function that declares a class and runs a numeric loop over its other locals.
+/// BlockConstCall = a function like that of ParamLocalCall whose sum is a <c>const</c> of a block in its body, so that every
+/// call enters a scope of its own and leaves it.
 /// RecreatedClosureCalls and RecreatedCallbackMap = the allocation guard for whatever a function keeps from one call
 /// to the next: a closure that is created again and again and called a few times each time, by a call expression and by
 /// Array.prototype.map. What such a closure sets up for itself is paid once per closure and never earned back.
@@ -43,6 +45,7 @@ public class ClosureCallBenchmarks
     private IsolatedScript _emptyClosureCall;
     private IsolatedScript _capturedVarReadWrite;
     private IsolatedScript _paramLocalCall;
+    private IsolatedScript _blockConstCall;
     private IsolatedScript _manyLocalCall;
     private IsolatedScript _sloppyEmptyClosureCall;
     private IsolatedScript _sloppyCapturedVarReadWrite;
@@ -110,6 +113,27 @@ public class ClosureCallBenchmarks
                     acc = add(acc, 2);
                     acc = add(acc, 3);
                 }
+                return acc;
+            })();
+            """, strict: true), CreateStrictEngine);
+
+        // 300,000 calls, as ParamLocalCall makes. The sum stays in the small-integer cache.
+        _blockConstCall = IsolatedScript.Warm(Engine.PrepareScript("""
+            (function() {
+                function add(a, b) {
+                    if (b > 0) {
+                        const sum = (a + b) & 1023;
+                        a = sum;
+                    }
+                    return a;
+                }
+                var acc = 0;
+                for (var i = 0; i < 100000; i++) {
+                    acc = add(acc, 1);
+                    acc = add(acc, 2);
+                    acc = add(acc, 3);
+                }
+                if (acc !== 960) { throw new Error('wrong result: ' + acc); }
                 return acc;
             })();
             """, strict: true), CreateStrictEngine);
@@ -379,6 +403,9 @@ public class ClosureCallBenchmarks
 
     [Benchmark]
     public JsValue ParamLocalCall() => _paramLocalCall.Run();
+
+    [Benchmark]
+    public JsValue BlockConstCall() => _blockConstCall.Run();
 
     [Benchmark]
     public JsValue ManyLocalCall() => _manyLocalCall.Run();
