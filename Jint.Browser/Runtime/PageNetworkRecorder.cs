@@ -269,7 +269,8 @@ internal sealed class PageNetworkRecorder : FetchObserver, IFetchResponseBodyBud
             RedirectCount: 0,
             RedirectResponse: null);
 
-        var errorText = PageNetworkErrors.CodeOf(refusal) == PageNetworkErrors.UnsafePort ? PageNetworkErrors.UnsafePort : PageNetworkErrors.BlockedByClient;
+        // What the page left out on purpose, and a limit of the host, come without a failure.
+        var errorText = refusal is null ? PageNetworkErrors.BlockedByClient : PageNetworkErrors.CodeOf(refusal);
         Safely(() => listener.NotFetched(request, errorText));
     }
 

@@ -715,7 +715,8 @@ public class WebApiFetchStreamTests
     private static string IntegrityOf(string text) => "sha256-" + Convert.ToBase64String(SHA256.HashData(SystemEncoding.UTF8.GetBytes(text)));
 
     /// <summary>
-    /// Starts a fetch into <c>p</c> with "part" already on the wire, and pumps until the transport waits for the rest.
+    /// Starts a fetch into <c>p</c> with "part" already on the wire, and pumps until the transport waits for the rest, or
+    /// has given up because a deadline passed first.
     /// <c>answered</c> says whether <c>fetch</c> itself has resolved.
     /// </summary>
     private static void StartDownload(Engine engine, GatedHandler handler, bool verified)
@@ -732,7 +733,7 @@ public class WebApiFetchStreamTests
         SpinWait.SpinUntil(() =>
         {
             engine.Tasks.ProcessTasks();
-            return handler.Body.ReadCount >= 2;
+            return handler.Body.ReadCount >= 2 || handler.Body.Disposed.IsSet;
         }, TransportSignalCeiling).Should().BeTrue("the transport should wait for the rest of the body");
     }
 
@@ -769,7 +770,7 @@ public class WebApiFetchStreamTests
         StartDownload(engine, handler, verified);
 
         Ending(engine).Should().Be($"{where}:TimeoutError:{DeadlineMessage}");
-        handler.Body.Cancelled.Wait(TransportSignalCeiling).Should().BeTrue("the connection goes with the deadline");
+        handler.Body.Disposed.Wait(TransportSignalCeiling).Should().BeTrue("the connection goes with the deadline");
         observer.Reason.Should().Be(DeadlineMessage);
     });
 

@@ -480,7 +480,9 @@ public class NetworkDomainTests
         (await fixture.Page.EvaluateAndAwaitAsync<string>(
             $"fetch('{other.Url("/asked")}', {{ mode: 'no-cors', redirect: 'error', cache: 'no-store' }}).then(() => 'went', e => e.name)")).Should().Be("TypeError");
 
-        await fixture.FailureOfAsync(other.Url("/asked"));
+        var failed = await fixture.FailureOfAsync(other.Url("/asked"));
+        failed.GetProperty("errorText").GetString().Should().Be("net::ERR_FAILED", "the rules of CORS refused it, and nobody blocked it");
+        failed.TryGetProperty("blockedReason", out _).Should().BeFalse();
         fixture.Session.EventsOf("Network.requestWillBeSent", fixture.Attachment)
             .Select(entry => entry.GetProperty("params").GetProperty("request"))
             .Single(request => request.GetProperty("url").GetString() == other.Url("/asked"))
@@ -667,6 +669,37 @@ public class NetworkDomainTests
 
         var reply = await fixture.Session.ResultAsync("Page.navigate", $$"""{"url":"{{url}}"}""", fixture.Attachment);
         reply.GetProperty("errorText").GetString().Should().Be(errorText);
+    }
+
+    /// <summary>
+    /// A cancellation behind a failure says how an attempt of the host's client ended, as with a handler that retries or
+    /// has a timeout of its own. Nobody gave the request up, and a client takes a cancelled one for deliberate.
+    /// </summary>
+    [Test]
+    public async Task ACancellationBehindAFailureIsNoCancelledRequest()
+    {
+        using var server = new LoopbackServer();
+        server.MapHtml("/page", "<title>retries</title>");
+        using var client = new HttpClient(new GivesUpHandler { InnerHandler = new SocketsHttpHandler { AllowAutoRedirect = false } });
+
+        await using var fixture = await NetworkFixture.OpenAsync(server, configureContext: options => options.HttpClient = client);
+        await fixture.NavigateAsync("/page");
+        await fixture.Page.EvaluateAsync("fetch('/fails').catch(() => {}); void 0");
+
+        var failed = await fixture.FailureOfAsync(server.Url("/fails"));
+        failed.GetProperty("errorText").GetString().Should().Be("net::ERR_FAILED");
+        failed.GetProperty("canceled").GetBoolean().Should().BeFalse();
+
+        var reply = await fixture.Session.ResultAsync("Page.navigate", $$"""{"url":"{{server.Url("/fails")}}"}""", fixture.Attachment);
+        reply.GetProperty("errorText").GetString().Should().Be("net::ERR_FAILED");
+    }
+
+    private sealed class GivesUpHandler : DelegatingHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => request.RequestUri!.AbsolutePath == "/fails"
+                ? throw new HttpRequestException("Every attempt failed.", new TaskCanceledException("The attempt took too long."))
+                : base.SendAsync(request, cancellationToken);
     }
 
     /// <summary>The origin that does not share its answer refused nothing for the client, whatever its URL says.</summary>

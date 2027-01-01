@@ -53,16 +53,21 @@ internal static class PageNetworkErrors
     /// </summary>
     /// <remarks>
     /// The outermost cause that has a code of its own decides. The type and the kind of a failure say what happened. Its
-    /// message does not: it names the URL, and a URL can hold any text.
+    /// message does not: it names the URL, and a URL can hold any text. A cancellation counts only as the failure itself:
+    /// as a cause, it says how an attempt of the host's <c>HttpClient</c> ended, and nobody gave the request up.
     /// </remarks>
     internal static string CodeOf(Exception? failure)
     {
+        if (failure is OperationCanceledException)
+        {
+            return Aborted;
+        }
+
         for (var cause = failure; cause is not null; cause = cause.InnerException)
         {
             var code = cause switch
             {
                 NavigationFailedException { TimedOut: true } or NavigationFailedException { KeepsDocument: true } => Aborted,
-                OperationCanceledException => Aborted,
                 FetchFailureException { Kind: FetchFailureKind.BadPort } => UnsafePort,
                 FetchFailureException { Kind: FetchFailureKind.PolicyDenied } => BlockedByClient,
 

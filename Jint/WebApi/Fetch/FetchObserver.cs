@@ -734,7 +734,7 @@ public abstract class FetchObserver
     /// <param name="reason">Why, in the host's own words; script sees only <c>Failed to fetch</c>.</param>
     /// <param name="exception">
     /// The originating CLR exception, when there was one: an <see cref="OperationCanceledException"/> for a request that was
-    /// aborted or given up. One that carries a value of the engine is left out.
+    /// aborted or given up, and for an <c>XMLHttpRequest</c> that ran out of time. One that carries a value of the engine is left out.
     /// </param>
     /// <remarks>
     /// Reports a refused URL, a blown <c>MaxRedirects</c> or <c>MaxResponseBytes</c>, a timeout, an abort
