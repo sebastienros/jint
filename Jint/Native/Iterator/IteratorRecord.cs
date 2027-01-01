@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using Jint.Native.Promise;
 using Jint.Runtime;
 
 namespace Jint.Native.Iterator;
@@ -45,9 +46,15 @@ internal struct IteratorRecord
     /// on failure should step through this and close through <see cref="CloseIfNotDone"/>, so that
     /// "abrupt while stepping" and "abrupt while processing" cannot be confused — and so that the
     /// distinction is re-established on every iteration rather than only on the first.
+    /// <para>
+    /// A native step calls no function that asks for a limit, and the callback a consumer ran since the last step may be
+    /// native too, so the step asks. It does that before anything else: a limit then closes the iterator.
+    /// </para>
     /// </summary>
     internal bool TryIteratorStepValue([NotNullWhen(true)] out JsValue? value)
     {
+        Iterator.Engine.CheckAmortizedConstraintsAfterNativeStep();
+
         // Done until the step has answered a value, so it stays so for a step that throws and for one that reports done
         // (IteratorStep step 5.a).
         Done = true;
@@ -70,6 +77,8 @@ internal struct IteratorRecord
     /// </summary>
     internal bool TryIteratorStepWithoutValue()
     {
+        Iterator.Engine.CheckAmortizedConstraintsAfterNativeStep();
+
         Done = true;
         if (!Iterator.TryStepWithoutValue())
         {
@@ -89,14 +98,17 @@ internal struct IteratorRecord
     /// A loop over the record closes it from a <c>finally</c>, with a throw completion. It needs no other sign that it
     /// failed: when it has run to its end, or left early after a <see cref="Close"/>, the record is done. From a
     /// <c>catch</c> that throws again it would keep every frame below on the stack, and a limit or a host exception on
-    /// its way out of a recursion through such loops would overflow it.
+    /// its way out of a recursion through such loops would overflow it. The filter <see cref="Interruption.Note"/> beside the
+    /// <c>finally</c> tells it the <paramref name="interruption"/> that is leaving, if it is one
+    /// (<see cref="IteratorInstance.CloseDiscards"/>). What the filter noted for an exception that was replaced further in
+    /// and never came here does no harm: without an exception, the loop leaves the record done.
     /// </para>
     /// </summary>
-    internal void CloseIfNotDone(CompletionType completion)
+    internal void CloseIfNotDone(CompletionType completion, Exception? interruption)
     {
         if (!Done)
         {
-            Close(completion);
+            Close(completion, interruption);
         }
     }
 
@@ -104,9 +116,9 @@ internal struct IteratorRecord
     /// IteratorClose for a consumer that knows the record is not done: it is processing a value it was just given. The
     /// record is done from here on, also when <c>return</c> throws, so nothing closes it twice.
     /// </summary>
-    internal void Close(CompletionType completion)
+    internal void Close(CompletionType completion, Exception? interruption = null)
     {
         Done = true;
-        Iterator.Close(completion);
+        Iterator.Close(completion, interruption);
     }
 }

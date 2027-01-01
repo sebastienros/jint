@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using Jint.Native.Number;
 using Jint.Native.Object;
+using Jint.Native.Promise;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
 
@@ -1010,6 +1011,7 @@ internal sealed partial class MathInstance : BuiltinShapeObject
         List<double> sum = [];
         long count = 0;
         const double Finite = 1;
+        Exception? interruption = null;
         try
         {
             // IteratorStepValue: a step that throws, and the one that reports done, leave the record done, so neither is
@@ -1065,11 +1067,15 @@ internal sealed partial class MathInstance : BuiltinShapeObject
                 }
             }
         }
+        catch (Exception e) when (Interruption.Note(e, out interruption))
+        {
+            throw;
+        }
         finally
         {
             // "Return ? IteratorClose(iteratorRecord, error)". An iterator that ran out is not closed, which a script's
             // `return` on %ArrayIteratorPrototype% would otherwise see (sebastienros/jint#4406).
-            iteratorRecord.CloseIfNotDone(CompletionType.Throw);
+            iteratorRecord.CloseIfNotDone(CompletionType.Throw, interruption);
         }
 
         if (state != Finite)

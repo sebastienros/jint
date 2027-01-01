@@ -1,5 +1,6 @@
 using Jint.Native.Function;
 using Jint.Native.Object;
+using Jint.Native.Promise;
 using Jint.Native.Symbol;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
@@ -87,7 +88,8 @@ internal sealed partial class IteratorConstructor : Constructor
         // 1. If O is a String, set O to ! ToObject(O).
 
         // 2. Let iteratorRecord be ? GetIteratorFlattenable(O, iterate-strings).
-        var iteratorRecord = GetIteratorFlattenable(o, StringHandlingType.IterateStrings, out var underlyingIterator);
+        var underlyingIterator = GetFlattenableIterator(o, StringHandlingType.IterateStrings);
+        var iteratorRecord = new IteratorInstance.ObjectIterator(underlyingIterator);
 
         // 3. Let hasInstance be ? OrdinaryHasInstance(%Iterator%, iteratorRecord.[[Iterator]]).
         var hasInstance = _realm.Intrinsics.Iterator.OrdinaryHasInstance(underlyingIterator);
@@ -106,9 +108,10 @@ internal sealed partial class IteratorConstructor : Constructor
     }
 
     /// <summary>
-    /// https://tc39.es/ecma262/#sec-getiteratorflattenable
+    /// https://tc39.es/ecma262/#sec-getiteratorflattenable up to step 4. Step 5, GetIteratorDirect, is the caller's: it reads
+    /// <c>next</c>, and the callers keep different records.
     /// </summary>
-    private IteratorInstance.ObjectIterator GetIteratorFlattenable(JsValue obj, StringHandlingType stringHandling, out ObjectInstance iterator)
+    private ObjectInstance GetFlattenableIterator(JsValue obj, StringHandlingType stringHandling)
     {
         // 1. If obj is not an Object, then
         if (obj is not ObjectInstance objInstance)
@@ -125,7 +128,6 @@ internal sealed partial class IteratorConstructor : Constructor
             if (stringMethod is null)
             {
                 Throw.TypeError(_realm, "Object is not iterable");
-                iterator = null!;
                 return null!;
             }
 
@@ -134,12 +136,10 @@ internal sealed partial class IteratorConstructor : Constructor
             if (stringIteratorResult is not ObjectInstance stringIterator)
             {
                 Throw.TypeError(_realm, "Iterator result is not an object");
-                iterator = null!;
                 return null!;
             }
 
-            iterator = stringIterator;
-            return new IteratorInstance.ObjectIterator(stringIterator);
+            return stringIterator;
         }
 
         // 2. Let method be ? GetMethod(obj, %Symbol.iterator%).
@@ -149,31 +149,20 @@ internal sealed partial class IteratorConstructor : Constructor
         if (method is null)
         {
             // a. Let iterator be obj.
-            iterator = objInstance;
-        }
-        else
-        {
-            // b. Else,
-            // i. Let iterator be ? Call(method, obj).
-            var result = method.Call(objInstance);
-            if (result is not ObjectInstance iteratorObj)
-            {
-                Throw.TypeError(_realm, "Iterator result is not an object");
-                iterator = null!;
-                return null!;
-            }
-            iterator = iteratorObj;
+            return objInstance;
         }
 
+        // b. Else,
+        // i. Let iterator be ? Call(method, obj).
         // 4. If iterator is not an Object, throw a TypeError exception.
-        // (Already checked above)
+        var result = method.Call(objInstance);
+        if (result is not ObjectInstance iterator)
+        {
+            Throw.TypeError(_realm, "Iterator result is not an object");
+            return null!;
+        }
 
-        // 5. Let nextMethod be ? Get(iterator, "next").
-        // 6. Let iteratorRecord be the Iterator Record { [[Iterator]]: iterator, [[NextMethod]]: nextMethod, [[Done]]: false }.
-        var iteratorRecord = new IteratorInstance.ObjectIterator(iterator);
-
-        // 7. Return iteratorRecord.
-        return iteratorRecord;
+        return iterator;
     }
 
     private enum StringHandlingType
@@ -228,7 +217,7 @@ internal sealed partial class IteratorConstructor : Constructor
 
         // 6-7. If mode is "longest", get padding option (done later, after collecting iters)
         JsValue[]? paddingValues = null;
-        IteratorInstance.ObjectIterator? paddingIterator = null;
+        IteratorInstance? paddingIterator = null;
         ObjectInstance? paddingObj = null;
         if (mode == ZipMode.Longest)
         {
@@ -246,16 +235,17 @@ internal sealed partial class IteratorConstructor : Constructor
 
         // 8-14. Create iterators from the iterables array
         // Per spec: iterate and call GetIteratorFlattenable for each element immediately
-        var iters = new List<IteratorInstance.ObjectIterator>();
+        var iters = new List<IteratorInstance>();
         var iterablesIterator = iterablesObj.GetIterator(_realm);
 
         ZipIterator? result = null;
+        Exception? interruption = null;
         try
         {
             while (iterablesIterator.TryIteratorStepValue(out var value))
             {
-                // GetIteratorFlattenable handles non-objects by throwing TypeError
-                iters.Add(GetIteratorFlattenable(value, StringHandlingType.RejectStrings, out _));
+                // GetFlattenableIterator handles non-objects by throwing TypeError
+                iters.Add(IteratorInstance.GetIteratorDirect(GetFlattenableIterator(value, StringHandlingType.RejectStrings)));
             }
 
             // Get padding iterator now that we have all iters collected: GetIterator(paddingOption, sync), whose every abrupt
@@ -275,7 +265,7 @@ internal sealed partial class IteratorConstructor : Constructor
                     Throw.TypeError(_realm, "Iterator result is not an object");
                     return Undefined;
                 }
-                paddingIterator = new IteratorInstance.ObjectIterator(iterObj);
+                paddingIterator = IteratorInstance.GetIteratorDirect(iterObj);
 
                 // Per spec: read exactly iters.Count values, then close if not exhausted
                 paddingValues = new JsValue[iters.Count];
@@ -288,21 +278,24 @@ internal sealed partial class IteratorConstructor : Constructor
                 }
 
                 // If padding iterator wasn't exhausted, close it
-                paddingRecord.CloseIfNotDone(CompletionType.Normal);
+                paddingRecord.CloseIfNotDone(CompletionType.Normal, interruption: null);
             }
 
             // 16. Return IteratorZip(iters, mode, padding, finishResults).
             result = new ZipIterator(_engine, iters, mode, paddingIterator, paddingValues, FinishResults);
             return result;
         }
+        catch (Exception e) when (Interruption.Note(e, out interruption))
+        {
+            throw;
+        }
         finally
         {
             if (result is null)
             {
-                // IfAbruptCloseIterators over [inputIter, ...iters], in reverse. A step of inputIter that threw left it
-                // done, and so did the one that reported its end.
-                CloseIteratorsReverse(iters);
-                iterablesIterator.CloseIfNotDone(CompletionType.Throw);
+                // IfAbruptCloseIterators over [inputIter, ...iters]. A step of inputIter that threw left it done, and so did
+                // the one that reported its end.
+                IteratorInstance.CloseAll([iterablesIterator.Done ? null : iterablesIterator.Iterator, .. iters], CompletionType.Throw, interruption);
             }
         }
 
@@ -365,7 +358,7 @@ internal sealed partial class IteratorConstructor : Constructor
 
         // 6-7. If mode is "longest", get padding option
         JsValue[]? paddingValues = null;
-        IteratorInstance.ObjectIterator? paddingIterator = null;
+        IteratorInstance? paddingIterator = null;
         ObjectInstance? paddingObj = null;
         if (mode == ZipMode.Longest)
         {
@@ -385,10 +378,11 @@ internal sealed partial class IteratorConstructor : Constructor
         // Per spec, for each key: GetOwnProperty, Get, GetIteratorFlattenable in order
         // If any step throws, close already-collected iterators
         var ownKeys = iterablesObj.GetOwnPropertyKeys();
-        var iters = new List<IteratorInstance.ObjectIterator>();
+        var iters = new List<IteratorInstance>();
         var keysList = new List<JsValue>();
 
         ZipIterator? result = null;
+        Exception? interruption = null;
         try
         {
             foreach (var key in ownKeys)
@@ -408,7 +402,7 @@ internal sealed partial class IteratorConstructor : Constructor
                     continue;
                 }
 
-                iters.Add(GetIteratorFlattenable(value, StringHandlingType.RejectStrings, out _));
+                iters.Add(IteratorInstance.GetIteratorDirect(GetFlattenableIterator(value, StringHandlingType.RejectStrings)));
                 keysList.Add(key);
             }
 
@@ -427,12 +421,16 @@ internal sealed partial class IteratorConstructor : Constructor
             result = new ZipIterator(_engine, iters, mode, paddingIterator, paddingValues, values => FinishResults(capturedKeys, values));
             return result;
         }
+        catch (Exception e) when (Interruption.Note(e, out interruption))
+        {
+            throw;
+        }
         finally
         {
             if (result is null)
             {
                 // Every step above is IfAbruptCloseIterators over the iterators collected so far.
-                CloseIteratorsReverse(iters);
+                IteratorInstance.CloseAll([.. iters], CompletionType.Throw, interruption);
             }
         }
 
@@ -469,19 +467,5 @@ internal sealed partial class IteratorConstructor : Constructor
         // 3. Throw a TypeError exception.
         Throw.TypeError(_realm, "options must be an object or undefined");
         return null;
-    }
-
-    /// <summary>
-    /// https://tc39.es/ecma262/#sec-ifabruptcloseiterators: IteratorCloseAll(<paramref name="iters"/>, completion) for
-    /// the throw completion every caller is leaving with, so each IteratorClose discards what its <c>return</c> raises
-    /// (https://tc39.es/ecma262/#sec-iteratorclose step 5) and the throw stands. What a close still propagates ends the
-    /// run, a constraint that tripped inside <c>return</c> among them, and is not caught here.
-    /// </summary>
-    private static void CloseIteratorsReverse(List<IteratorInstance.ObjectIterator> iters)
-    {
-        for (var i = iters.Count - 1; i >= 0; i--)
-        {
-            iters[i].Close(CompletionType.Throw);
-        }
     }
 }

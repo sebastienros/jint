@@ -174,6 +174,7 @@ public partial class Engine
             }
 
             ResolvedSpecifier moduleResolution;
+            Exception? refusal = null;
             try
             {
                 moduleResolution = ModuleLoader.Resolve(referrerLocation, request);
@@ -183,7 +184,9 @@ public partial class Engine
                 Finish(module: null, ex.Error, ex);
                 return;
             }
-            catch (Exception ex) when (_engine._eventLoop.IsRunningJob && !ModuleLoadCompletion.MustPropagate(ex))
+            catch (Exception ex) when (_engine._eventLoop.IsRunningJob
+                                       && !ModuleLoadCompletion.MustPropagate(ex)
+                                       && ExceptionFilter.Keep(ex, ref refusal))
             {
                 // A loader signals refusal with whatever exception it likes — DefaultModuleLoader throws
                 // ModuleResolutionException, a sibling of JavaScriptException that the catch above does not
@@ -192,7 +195,7 @@ public partial class Engine
                 // left: escaping would erupt out of ProcessTasks with the graph state's pending count never
                 // decremented, stranding the import promise forever. The refusal becomes the load's failure,
                 // and the original exception travels along for the blocking importer to rethrow.
-                Finish(module: null, _engine.Realm.Intrinsics.Error.Construct(ex.Message), ex);
+                Finish(module: null, _engine.Realm.Intrinsics.Error.Construct(refusal.Message), refusal);
                 return;
             }
 
@@ -233,10 +236,11 @@ public partial class Engine
                     builderError = ex.Error;
                     builderException = ex;
                 }
-                catch (Exception ex) when (_engine._eventLoop.IsRunningJob && !ModuleLoadCompletion.MustPropagate(ex))
+                catch (Exception ex) when (_engine._eventLoop.IsRunningJob
+                                           && !ModuleLoadCompletion.MustPropagate(ex)
+                                           && ExceptionFilter.Keep(ex, ref builderException))
                 {
-                    builderError = _engine.Realm.Intrinsics.Error.Construct(ex.Message);
-                    builderException = ex;
+                    builderError = _engine.Realm.Intrinsics.Error.Construct(builderException.Message);
                 }
 
                 Finish(builderModule, builderError, builderException);
@@ -256,23 +260,24 @@ public partial class Engine
                     completion.OpenInlineSettleWindow();
                     AsyncModuleLoader.LoadModuleAsync(_engine, moduleResolution, completion);
                 }
-                catch (Exception ex) when (!completion.IsCompleted)
+                catch (Exception ex) when (!completion.IsCompleted
+                                           && !ModuleLoadCompletion.MustPropagate(ex)
+                                           && ExceptionFilter.Keep(ex, ref refusal))
                 {
                     // A loader that throws instead of reporting through the completion still has to end up as
                     // a rejection rather than an exception on whatever thread happened to be evaluating. The
                     // filter is what keeps an exception thrown *after* an inline settle propagating: SetError
                     // on a settled completion is a no-op, and Build deliberately rethrows non-module failures.
-                    if (ModuleLoadCompletion.MustPropagate(ex))
-                    {
-                        // A constraint that becomes a rejection no longer bounds anything: the same cancelled
-                        // engine with a synchronous loader surfaces ExecutionCanceledException, and a host's
-                        // shutdown handling is written against exactly that. The unsettled completion must
-                        // not stay registered, or a later import of the specifier would wait on it forever.
-                        RemovePendingLoad(cacheKey);
-                        throw;
-                    }
-
-                    completion.SetError(ex);
+                    completion.SetError(refusal);
+                }
+                catch when (!completion.IsCompleted)
+                {
+                    // A constraint that becomes a rejection no longer bounds anything: the same cancelled
+                    // engine with a synchronous loader surfaces ExecutionCanceledException, and a host's
+                    // shutdown handling is written against exactly that. The unsettled completion must
+                    // not stay registered, or a later import of the specifier would wait on it forever.
+                    RemovePendingLoad(cacheKey);
+                    throw;
                 }
                 finally
                 {
@@ -754,6 +759,7 @@ public partial class Engine
             var capability = PromiseConstructor.NewPromiseCapability(_engine, _engine.Realm.Intrinsics.Promise);
             var payload = new DynamicImportPayload(_engine, request, capability);
 
+            Exception? refusal = null;
             try
             {
                 _engine._host.LoadImportedModule(referrer: null, referencingModuleLocation, request, payload);
@@ -762,14 +768,14 @@ public partial class Engine
             {
                 capability.Reject(ex.Error);
             }
-            catch (Exception ex) when (!ModuleLoadCompletion.MustPropagate(ex))
+            catch (Exception ex) when (!ModuleLoadCompletion.MustPropagate(ex) && ExceptionFilter.Keep(ex, ref refusal))
             {
                 // Resolution refusals arrive as ModuleResolutionException — not JavaScriptException — and the
                 // same failure delivered through the loader's asynchronous settle would arrive as the
                 // operation's Error. One failure must not have two delivery channels depending on where it
                 // happened, and host code written to the poll-then-GetResult pattern must not crash at the
                 // start call.
-                capability.Reject(_engine.Realm.Intrinsics.Error.Construct(ex.Message));
+                capability.Reject(_engine.Realm.Intrinsics.Error.Construct(refusal.Message));
             }
 
             var operation = new ModuleImportOperation(_engine, capability.PromiseInstance);

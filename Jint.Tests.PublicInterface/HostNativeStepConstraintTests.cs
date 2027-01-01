@@ -59,6 +59,8 @@ public class HostNativeStepConstraintTests
     [InlineData("[1, 2, 3, 4, 5, 6].values().reduce(step, 0)")]
     [InlineData("[1, 2, 3, 4, 5, 6].values().filter(step).toArray()")]
     [InlineData("[1, 2, 3, 4, 5, 6].values().map(step).toArray()")]
+    [InlineData("[1, 2, 3, 4, 5, 6].values().flatMap(list).toArray()")]
+    [InlineData("Iterator.concat(...Array(6).fill({ [Symbol.iterator]: open })).toArray()")]
     [InlineData("JSON.stringify([1, 2, 3, 4, 5, 6], echo)")]
     [InlineData("JSON.parse('[1, 2, 3, 4, 5, 6]', step)")]
     [InlineData("'aaaaaa'.replaceAll('a', step)")]
@@ -74,6 +76,32 @@ public class HostNativeStepConstraintTests
         Invoking(() => engine.Evaluate(script)).Should().ThrowExactly<ExecutionCanceledException>();
 
         calls().Should().Be(PassesTheLimitAt);
+    }
+
+    /// <summary>
+    /// An iterator helper steps the iterator of an array-like without a call, and the length of that is up to the script.
+    /// </summary>
+    [Theory]
+    [InlineData("endless.drop(Infinity).next()")]
+    [InlineData("endless.filter(Boolean).next()")]
+    [InlineData("endless.includes(1)")]
+    [InlineData("endless.join('')")]
+    [InlineData("endless.toArray()")]
+    [InlineData("endless.chunks(2 ** 32 - 1).next()")]
+    [InlineData("endless.windows(2 ** 32 - 1).next()")]
+    [InlineData("endless.some(Boolean)")]
+    [InlineData("endless.reduce(Boolean)")]
+    [InlineData("endless.flatMap(Array.prototype.values.bind([])).next()")]
+    [InlineData("Iterator.zip([endless]).drop(Infinity).next()")]
+    public void ACancellationStopsAHelperThatOnlySteps(string script)
+    {
+        using var cancellation = new CancellationTokenSource();
+        var engine = new Engine(options => options.CancellationToken(cancellation.Token));
+        engine.Execute("const endless = Array.prototype.values.call({ length: 2 ** 40 });");
+
+        cancellation.CancelAfter(50);
+
+        Invoking(() => engine.Evaluate(script)).Should().ThrowExactly<ExecutionCanceledException>();
     }
 
     /// <summary>The same loop with no script on the stack at all: the host calls the built-in itself.</summary>
@@ -328,6 +356,10 @@ public class HostNativeStepConstraintTests
         engine.SetValue("step", Callback("step", static _ => JsNumber.Create(0)));
         engine.SetValue("pass", Callback("pass", static _ => JsBoolean.True));
         engine.SetValue("echo", Callback("echo", static arguments => arguments[1]));
+        var list = engine.Evaluate("[]");
+        engine.SetValue("list", Callback("list", _ => list));
+        var iterator = engine.Evaluate("[].values()");
+        engine.SetValue("open", Callback("open", _ => iterator));
         return () => calls;
 
         ClrFunction Callback(string name, Func<JsValue[], JsValue> answer) => new(engine, name, (_, arguments) =>

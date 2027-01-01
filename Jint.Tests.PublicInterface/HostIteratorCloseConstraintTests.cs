@@ -2,6 +2,7 @@
 
 using Jint.Constraints;
 using Jint.Runtime;
+using Jint.Runtime.Interop;
 
 namespace Jint.Tests.PublicInterface;
 
@@ -317,6 +318,170 @@ public class HostIteratorCloseConstraintTests
             """).Should().Be("body");
     }
 
+    /// <summary>A limit does not take the place of another one that is leaving, so a recursion raises only one.</summary>
+    [Theory]
+    [InlineData("for (const x of iterable) { fail(); }")]
+    [InlineData("(function* () { for (const x of iterable) { fail(); } })().next();")]
+    [InlineData("const [a = fail()] = iterable;")]
+    [InlineData("(function* () { let a; [a = fail()] = iterable; })().next();")]
+    [InlineData("(function ([a = fail()]) { })(iterable);")]
+    [InlineData("Array.from(iterable, fail);")]
+    [InlineData("class S extends Set { add() { fail(); } } new S(iterable);")]
+    [InlineData("class S extends WeakSet { add() { fail(); } } new S(iterable);")]
+    [InlineData("class M extends Map { set() { fail(); } } new M(entries);")]
+    [InlineData("Iterator.from(iterable).map(fail).next();")]
+    [InlineData("Iterator.from(iterable).forEach(fail);")]
+    [InlineData("Iterator.from(iterable).some(fail);")]
+    [InlineData("Iterator.from(iterable).every(fail);")]
+    [InlineData("Iterator.from(iterable).find(fail);")]
+    [InlineData("Iterator.from(iterable).reduce(fail, 0);")]
+    [InlineData("Iterator.prototype.take.call(makeIterator(() => undefined), { valueOf: () => fail() });")]
+    [InlineData("Iterator.concat(makeIterable(() => undefined)).map(fail).next();")]
+    [InlineData("Iterator.zip([iterable, { get [Symbol.iterator]() { return fail(); } }]);")]
+    [InlineData("Iterator.zip([iterable, { [Symbol.iterator]() { return { next: fail }; } }]).next();")]
+    [InlineData("Iterator.zipKeyed({ a: iterable, get b() { return fail(); } });")]
+    public void ALimitReachedInReturnDoesNotReplaceAnotherLimit(string statements)
+    {
+        using var harness = new Harness("TwoLimits");
+
+        var thrown = Record.Exception(() => harness.Engine.Evaluate(harness.Script("fail = () => deep(1000); " + statements)));
+
+        thrown.Should().BeOfType<RecursionDepthOverflowException>();
+        harness.ReturnCalls.Should().Be(1);
+    }
+
+    /// <summary>A limit reached in <c>return</c> does take the place of a host exception, so no limit is ever lost.</summary>
+    [Fact]
+    public void ALimitReachedInReturnReplacesAHostException()
+    {
+        using var harness = new Harness("TwoLimits");
+
+        var thrown = Record.Exception(() => harness.Engine.Evaluate(harness.Script("for (const x of iterable) { stop(); }")));
+
+        thrown.Should().BeOfType<MemoryLimitExceededException>();
+        harness.ReturnCalls.Should().Be(1);
+    }
+
+    /// <summary>
+    /// A limit that every <c>return</c> of a long list reaches ends the close at the second one, which is closed for the
+    /// first. So the list cannot make the engine recurse once for each of its iterators.
+    /// </summary>
+    [Theory]
+    [InlineData("Iterator.zip(list).return();", 2)]
+    [InlineData("Iterator.zip([...list, { get [Symbol.iterator]() { return fail(); } }]);", 2)]
+    [InlineData("Iterator.zip([iterable, ...list, { get [Symbol.iterator]() { return deep(1000); } }]);", 1)]
+    public void ALimitInEveryReturnOfALongListEndsTheClose(string statements, int returnCalls)
+    {
+        using var harness = new Harness("MaxRecursionDepth");
+
+        var thrown = Record.Exception(() => harness.Engine.Evaluate(harness.Script(
+            "const list = Array.from({ length: 500 }, () => iterable); " + statements)));
+
+        thrown.Should().BeOfType<RecursionDepthOverflowException>();
+        harness.ReturnCalls.Should().Be(returnCalls);
+    }
+
+    public static MatrixTheoryData<string, string, string> DisposingRows() => new(
+        [
+            "for (const x of items) { fail(); }",
+            "const [{ x = fail() }] = items;",
+            "Array.from(items, fail);",
+            "Iterator.from(items).forEach(fail);",
+            "Iterator.prototype.take.call(started(items), { valueOf: () => fail() });",
+        ],
+        ["a limit", "a host exception", "an error"],
+        ["a limit", "a host exception"]);
+
+    /// <summary>
+    /// What the <c>Dispose</c> of a host enumerator raises takes the place of what closes the iterator only as what
+    /// <c>return</c> raises does: a limit, unless another one is leaving. A host exception from it is dropped.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(DisposingRows))]
+    public void OnlyTheFirstLimitTakesThePlaceOfWhatDisposesAnEnumerator(string statements, string leaving, string raised)
+    {
+        using var harness = new Harness("TwoLimits");
+        harness.Engine.SetValue("disposing", new Func<Action, IEnumerable<int>>(Disposing));
+
+        var fail = leaving switch { "a limit" => "() => deep(1000)", "a host exception" => "stopFirst", _ => "() => { throw new Error('body'); }" };
+        var dispose = raised == "a limit" ? "new Array(5000)" : "stop()";
+        var thrown = Record.Exception(() => harness.Engine.Evaluate(harness.Script($$"""
+            function started(items) { const i = items[Symbol.iterator](); i.next(); return i; }
+            fail = {{fail}};
+            const items = disposing(() => { reached(); {{dispose}}; });
+            {{statements}}
+            """)));
+
+        harness.ReturnCalls.Should().Be(1);
+        switch (leaving, raised)
+        {
+            case ("a limit", _):
+                thrown.Should().BeOfType<RecursionDepthOverflowException>();
+                break;
+            case (_, "a limit"):
+                thrown.Should().BeOfType<MemoryLimitExceededException>();
+                break;
+            case ("a host exception", _):
+                thrown.Should().BeOfType<InvalidOperationException>().Which.Message.Should().Be("the first");
+                break;
+            default:
+                thrown.Should().BeOfType<JavaScriptException>().Which.Message.Should().Be("body");
+                break;
+        }
+    }
+
+    /// <summary>
+    /// An exception in <c>return</c> that the clean-up of a host function replaced is not leaving: what <c>Dispose</c> raises
+    /// after it is judged by what does leave.
+    /// </summary>
+    [Theory]
+    [InlineData("throw new Error('body')", "deep(1000)", typeof(MemoryLimitExceededException))]
+    [InlineData("stopFirst()", "deep(1000)", typeof(MemoryLimitExceededException))]
+    [InlineData("deep(1000)", "stop()", typeof(RecursionDepthOverflowException))]
+    public void AReplacedExceptionInReturnDoesNotDecideWhatDisposeMayRaise(string leaving, string replaced, Type expected)
+    {
+        using var harness = new Harness("TwoLimits");
+        var engine = harness.Engine;
+        engine.SetValue("disposing", new Func<Action, IEnumerable<int>>(Disposing));
+        engine.SetValue("cleansUp", new ClrFunction(engine, "cleansUp", (_, arguments) =>
+        {
+            try
+            {
+                return engine.Call(arguments[0]);
+            }
+            finally
+            {
+                throw new JavaScriptException(engine.Intrinsics.Error, "clean-up failed");
+            }
+        }));
+
+        var thrown = Record.Exception(() => engine.Evaluate(harness.Script($$"""
+            const items = disposing(() => { reached(); new Array(5000); });
+            Object.getPrototypeOf(items[Symbol.iterator]()).return = () => {
+                reached();
+                try { cleansUp(() => { {{replaced}}; }); } catch { }
+                return {};
+            };
+            for (const x of items) { {{leaving}}; }
+            """)));
+
+        thrown.Should().BeOfType(expected);
+        harness.ReturnCalls.Should().Be(2);
+    }
+
+    private static IEnumerable<int> Disposing(Action dispose)
+    {
+        try
+        {
+            yield return 1;
+            yield return 2;
+        }
+        finally
+        {
+            dispose();
+        }
+    }
+
     /// <summary>
     /// The site in its context, inside a <c>try</c> whose <c>catch</c> runs <paramref name="handler"/>, or with no
     /// <c>try</c> at all for a <see langword="null"/> one.
@@ -374,6 +539,15 @@ public class HostIteratorCloseConstraintTests
                     Expected = typeof(MemoryLimitExceededException);
                     break;
 #endif
+                case "TwoLimits":
+                    configure = options =>
+                    {
+                        options.Constraints.MaxRecursionDepth = 32;
+                        options.MaxArraySize(1_000);
+                    };
+                    _trip = "new Array(5000);";
+                    Expected = typeof(MemoryLimitExceededException);
+                    break;
                 case "throw":
                     _trip = "throw new Error('from return');";
                     break;
@@ -389,6 +563,8 @@ public class HostIteratorCloseConstraintTests
             Engine = configure is null ? new Engine() : new Engine(configure);
             Engine.SetValue("reached", new Action(() => ReturnCalls++));
             Engine.SetValue("cancel", new Action(_cancellation.Cancel));
+            Engine.SetValue("stopFirst", new Action(() => throw new InvalidOperationException("the first")));
+            Engine.SetValue("stop", new Action(() => throw new InvalidOperationException("the host's own")));
             Engine.SetValue("armTheDeadline", new Action(() => _deadline.Begin(TimeSpan.FromTicks(1))));
         }
 
