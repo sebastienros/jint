@@ -10,6 +10,31 @@ internal sealed class SizeMeasurements
     internal readonly Dictionary<Element, BoxKind> Boxes = new(ReferenceEqualityComparer.Instance);
     internal readonly Dictionary<Element, int> Rows = new(ReferenceEqualityComparer.Instance);
 
+    // The rows of the boxes that an authored height, their own or one inside them, makes taller than their content: what
+    // they take without any. Rows has the same number for every other box. Allocated by the first one.
+    internal Dictionary<Element, int>? Intrinsic;
+
+    // Whether an element or anything inside it has an authored height (SizeQuery.DefiniteInside). It follows from the styles
+    // of the element's subtree, as its rows do, and is dropped when they are.
+    internal readonly Dictionary<Element, AuthoredHeights> Heights = new(ReferenceEqualityComparer.Instance);
+
+    internal void SetRows(Element element, int used, int intrinsic)
+    {
+        Rows[element] = used;
+        if (used != intrinsic) (Intrinsic ??= new(ReferenceEqualityComparer.Instance))[element] = intrinsic;
+        else Intrinsic?.Remove(element);
+    }
+
+    /// <summary>What <paramref name="element"/>, counted at <paramref name="rows"/>, takes without any authored height.</summary>
+    internal int IntrinsicOf(Element element, int rows)
+        => Intrinsic is not null && Intrinsic.TryGetValue(element, out var intrinsic) ? intrinsic : rows;
+
+    private void RemoveRows(Element element)
+    {
+        Rows.Remove(element);
+        Intrinsic?.Remove(element);
+    }
+
     // The rows whose retained count took a width — a wrapping row's from its lines, a box's with an aspect ratio from its
     // height — and that are coupled somewhere above them, each with the widths the count followed from and its couplings
     // (SizeQuery.WidthCouplings). One with no coupling is not kept here: no change outside its subtree can move it.
@@ -31,7 +56,7 @@ internal sealed class SizeMeasurements
     /// the row itself may have changed. Internal so that a count can test it inline and a page with nothing kept pays
     /// no call.
     /// </summary>
-    internal Dictionary<Element, (int Rows, WidthBasis Basis, WidthCoupling[] Couplings)>? WidthChecked;
+    internal Dictionary<Element, (int Rows, int Intrinsic, WidthBasis Basis, WidthCoupling[] Couplings)>? WidthChecked;
 
     /// <summary>
     /// The flex row items changes reached since the last query, each with its container: the next query checks each
@@ -155,15 +180,15 @@ internal sealed class SizeMeasurements
     /// Takes back the count an invalidation dropped from coupled row <paramref name="element"/> without touching its
     /// subtree, with the widths it was taken at and its couplings; the caller keeps it only if neither has moved.
     /// </summary>
-    internal bool TryTakeWidthChecked(Element element, out int rows, out WidthBasis basis, out WidthCoupling[] couplings)
+    internal bool TryTakeWidthChecked(Element element, out int rows, out int intrinsic, out WidthBasis basis, out WidthCoupling[] couplings)
     {
         if (WidthChecked is not null && WidthChecked.Remove(element, out var known))
         {
-            (rows, basis, couplings) = known;
+            (rows, intrinsic, basis, couplings) = known;
             return true;
         }
 
-        (rows, basis, couplings) = (0, default, []);
+        (rows, intrinsic, basis, couplings) = (0, 0, default, []);
         return false;
     }
 
@@ -192,7 +217,7 @@ internal sealed class SizeMeasurements
             if ((++work & 255) == 0) { token.ThrowIfCancellationRequested(); checkpoint(); }
             if (Rows.TryGetValue(row, out var count) && _widthDependent!.TryGetValue(row, out var entry))
             {
-                (WidthChecked ??= new(ReferenceEqualityComparer.Instance))[row] = (count, entry.Basis, entry.Couplings);
+                (WidthChecked ??= new(ReferenceEqualityComparer.Instance))[row] = (count, IntrinsicOf(row, count), entry.Basis, entry.Couplings);
             }
         }
 
@@ -206,7 +231,7 @@ internal sealed class SizeMeasurements
             for (Element? ancestor = row; ancestor is not null; ancestor = ancestor.ParentNode as Element)
             {
                 if ((++work & 255) == 0) { token.ThrowIfCancellationRequested(); checkpoint(); }
-                Rows.Remove(ancestor);
+                RemoveRows(ancestor);
                 if (outside) WidthChecked?.Remove(ancestor);
                 outside |= ReferenceEquals(ancestor, positioned);
                 if (ReferenceEquals(ancestor, point)) break;
@@ -324,7 +349,8 @@ internal sealed class SizeMeasurements
                 holds = IsContents(ancestor);
             }
 
-            Rows.Remove(ancestor);
+            RemoveRows(ancestor);
+            Heights.Remove(ancestor);
             WidthChecked?.Remove(ancestor);
         }
     }
@@ -352,7 +378,8 @@ internal sealed class SizeMeasurements
                 if (child is Element next) pending.Push(next);
             }
             Boxes.Remove(element);
-            Rows.Remove(element);
+            RemoveRows(element);
+            Heights.Remove(element);
             WidthChecked?.Remove(element);
             Forget(element);
             _couplings?.Remove(element);
@@ -381,6 +408,20 @@ internal enum BoxKind : byte
 
     /// <summary>No box of its own: <c>display: contents</c> puts its children in its place in the box around it.</summary>
     Contents,
+}
+
+/// <summary>Where an element's subtree has an authored height that is not <c>auto</c>.</summary>
+[Flags]
+internal enum AuthoredHeights : byte
+{
+    /// <summary>Nowhere: its boxes are as tall as their rows.</summary>
+    None = 0,
+
+    /// <summary>On the element itself.</summary>
+    Own = 1,
+
+    /// <summary>On something inside it.</summary>
+    Inside = 2,
 }
 
 /// <summary>

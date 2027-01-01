@@ -22,7 +22,8 @@ The [divergence register](https://github.com/sebastienros/jint/blob/main/Jint.Br
 ## Layout and style
 
 - Each element is a row in document order. Only flex rows and grid containers place elements side by side.
-- Text is one row high, and a box around it is as wide as its parent. Set [`BrowserOptions.TextMeasurer`](text-measuring.md) to give text a width: links, labels, flex items and popups are then as wide as their text. Heights stay rows of 16 pixels, and nothing is placed inside a line.
+- Text is one row high, and a box around it is as wide as its parent. Set [`BrowserOptions.TextMeasurer`](text-measuring.md) to give text a width: links, labels, flex items and popups are then as wide as their text. The height of text stays a row of 16 pixels, and nothing is placed inside a line.
+- A box with a `height` is that tall, so a chart can size itself from its container. Content that needs more rows makes the box taller instead of overflowing it, because only the page scrolls. A box as tall as the viewport, such as `#root { height: 100% }`, keeps its height, and the page is as long as its content. `min-height`, `max-height` and vertical padding have no effect, and each SVG element takes a row.
 - Clicks, scrolling, `IntersectionObserver` and `ResizeObserver` use these boxes. `IntersectionObserver` reports an element once, as fully visible.
 - An open popover does not cover the page, and CSS anchor positioning is not computed. `popover="hint"` works as `auto`. `command` buttons do nothing.
 - Web Animations run, but never change the computed style. Style sheets start no animations or transitions.

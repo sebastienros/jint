@@ -195,7 +195,8 @@ internal static class LayoutMembers
     /// <summary>https://drafts.csswg.org/cssom-view/#dom-element-scrollheight.</summary>
     internal static JsValue ScrollHeight(DomRealm realm, Element element)
     {
-        var height = Extent(realm, element, horizontal: false);
+        // What sticks out below the box is overflow to scroll to.
+        var height = PageOf(realm, element)?.Layout.MeasureSizes() is { } sizes && sizes.HasBox(element) ? sizes.OccupiedHeight(element) : 0;
         return JsNumber.Create(Round(IsScrollingElement(element) ? Math.Max(height, Viewport(realm, element).Height) : height));
     }
 
@@ -350,7 +351,8 @@ internal static class LayoutMembers
             {
                 for (Element? element = hit; element is not null; element = (element.ParentNode as Element))
                 {
-                    if (point.HasBox(element))
+                    // What sticks out of an ancestor's box is not in it.
+                    if (point.Covers(element, Coordinate(arguments, 1)))
                     {
                         hits.Add(element);
                     }

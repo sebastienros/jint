@@ -57,7 +57,12 @@ Subtrees follow old child snapshots as well as current links, and ancestor row t
 When selectors prove a child-list edit local, unaffected siblings retain rendering and exact row
 measurements; membership and changed subtrees do not. Text-control state is explicit native evidence,
 not an attribute mutation, and semantic selector dependencies retain their global fallback.
-Only what each element adds to the box tree, exact row counts and the children of each box are retained. A change to an
+Only what each element adds to the box tree, exact row counts, the children of each box and whether an element or anything
+inside it has an authored height (`SizeMeasurements.Heights`) are retained. A box that a height makes taller has two row
+counts, with and without it, which are kept and dropped together. A count with a height follows from the styles of the box,
+its subtree and its ancestors, which a percentage is of, and a change to an ancestor's style invalidates the subtree. The
+retained answer about heights follows from the element's subtree, as its rows do, and is dropped with them, except that a
+moved width leaves it. A change to an
 element or its child list drops the children of the box around it, which is above a `display: contents` parent
 (`SizeMeasurements.InvalidateHolders`). The row count of a wrapping flex row, and of a
 box whose height comes from its `aspect-ratio`, depends on
@@ -73,7 +78,7 @@ values substitute, and its content, then if those moved by its size — and only
 followed from (`SizeQuery.WidthBasis`: its parent's content width, or the row's own and its content's), and the next count takes it back only while they are unchanged; an invalidation of the
 row's subtree or of an ancestor discards it, and so does dropping a count that follows from an absolutely positioned box
 inside the row, whose width its containing block decides. Cascade/work/token ownership,
-widths, stretched heights, complete sizes and placement are always fresh after a write. See
+widths, definite and stretched heights, complete sizes and placement are always fresh after a write. See
 [`Layout/box-model.md`](https://github.com/sebastienros/jint/blob/main/Jint.Browser/Layout/box-model.md) for the dependency boundaries.
 
 The binding generator emits `DomFailures.GuardMutation` for every setter and for operations outside an

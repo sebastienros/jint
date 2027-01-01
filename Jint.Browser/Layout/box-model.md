@@ -10,7 +10,7 @@
 `Layout/FlatLayout` is the whole of what stands in for a layout engine, and its rule is one sentence: **every
 rendered element gets an ordinal in tree order and owns the row `[i·R, (i+1)·R)`, with `R = 16`**. Its box
 starts at that row and is `R × (1 + rendered descendants)` tall and the viewport wide, so boxes nest exactly
-as the tree does and never straddle. Design doc §8 is the statement of intent; this is what was built.
+as the tree does and never straddle. An authored `height` adds to that ([below](#a-definite-height)). Design doc §8 is the statement of intent; this is what was built.
 
 **One model answers both sides, and that is the point.** `Element.getBoundingClientRect`,
 `document.elementFromPoint`, `DOM.getBoxModel`, `DOM.getContentQuads`, `DOM.getNodeForLocation` and
@@ -67,11 +67,10 @@ says its padding box starts — then moved by a transform made of one translatio
 it stays where the flow puts it. A menu Popper aligns to the end of a toggle at the viewport's edge opens back
 into the viewport, as in a browser. Vertically it keeps its row.
 
-**A column flex container with a pixel height shares it with its growing items.** Its own `height` (resolved
-as `getComputedStyle` does, so `calc(100vh - 5rem)` is pixels) is at least that many rows, and the height its
+**A column flex container with a definite height shares it with its growing items.** The height its
 items' rows leave is shared between the items with a `flex-grow`, in proportion, as is a stretched row item's:
-a designer's canvas fills the column a full-height layout gives it. Only a column: an ordinary block sized from
-its content keeps its rows, since an editor that sizes its layers from its container would otherwise feed back.
+a designer's canvas fills the column a full-height layout gives it. A positioned column takes the rows its pixel height
+covers; any other positioned box keeps its content's rows, and its height is laid over them as above.
 An absolute box with both `top` and `bottom` set and an `auto` height covers its parent's box.
 
 **A block-level or inline-block box takes its own width.** Its `width`, else its containing block's, clamped by
@@ -82,6 +81,56 @@ than a browser lays out (2²⁵px). A percentage padding is of the containing bl
 (CSS 2 §8.4): of a grid item's area, and of the positioned ancestor's padding box for an absolutely positioned box.
 The box's margins are not applied, so it stays at its parent's left edge. An inline box keeps its parent's width, unless its text is measured (below): `width` does not apply
 to it, and there is no inline flow to place it in.
+
+#### A definite height
+
+**An in-flow box is as tall as its [`height`](https://www.w3.org/TR/CSS2/visudet.html#the-height-property) says, or as
+its content's rows when those are taller.** The code is in `Layout/FlatLayout.Height.cs`. A height is definite when it
+resolves to pixels as `getComputedStyle` resolves it, or is a percentage of a parent whose height is definite; an item
+that a definite column grows, or a definite one-line row stretches, is definite as well
+([Flexbox §9.8](https://drafts.csswg.org/css-flexbox/#definite-sizes)). An inline box has none, and a percentage of a
+positioned box's containing block or of a grid area is `auto`.
+
+A box is always a row taller than its children. So a height that only raised the rows would make a container of 400px,
+whose script gives a child the container's height, 416px, then 432px, without end. Each box has two counts instead:
+
+| | What it is |
+| --- | --- |
+| Intrinsic rows (`ContentRows`, `IntrinsicRows`) | The row rule's count, as if no height in the box were authored |
+| Used rows, own height | The larger of the height and the intrinsic rows. A height inside the box never adds to it |
+| Used rows, `auto` height (`GrownRows`) | The larger of the intrinsic rows and its in-flow children's used rows: what a child's height adds takes up the box's own row first |
+| Height (`HeightOf`, `ExactHeight`) | The exact pixels, unless the content needs more rows |
+| Occupied height (`OccupiedHeight`) | The height. For a box as tall as the viewport, what its content needs when that is more |
+| Reported height (`ReportedHeight`) | The height. For the root and the body, the occupied height |
+| Where the children start (`StartOf`) | At the box's second row when they fit below it, else at its top |
+| Children without room (`Squeeze`) | Each keeps its intrinsic rows; what heights add is given in tree order while there is room |
+
+- **Boxes nest in what their parents occupy**, which the hit test needs: a box always has room for the intrinsic rows inside it. The rectangle
+  of a squeezed box is what it has room for. `offsetHeight`, `clientHeight`, the computed `height` and a `ResizeObserver`
+  answer the height it asks for, as in a browser, where it would overflow.
+- **An out-of-flow child adds its intrinsic rows alone**, and moves up as far as it must to end inside its parent.
+- **Content can stick out of a box as tall as the viewport** (`IsViewportSized`): one whose height is a percentage, or a
+  share of a definite flex container, all the way up to the body, as in `html, body, #root { height: 100% }` and a
+  `flex: 1` in that root. What overflows such a box
+  [scrolls the viewport](https://drafts.csswg.org/css-overflow-3/#overflow-propagation). So the box *reports* its height,
+  and a percentage in it is of that, but it *occupies* what its content needs: its next sibling starts below that, and the
+  document is that long. Four 400px sections in such a root are 400px each, in a root of 720px and a document of 1600px.
+  A `height: 400px` in such a body stays 400px and bounds what is in it. The body and the root report the document's height.
+- **The hit test passes over an element below what it occupies** (`ReachOf`) and hits it inside what it reports, so a click
+  on the fourth section hits that section, and one beside it the body.
+- **A box with its own height is not stretched** by a row or a grid. An item that a definite flex container sizes does not
+  count the heights inside it when the space is shared, so a chart in it can shrink again.
+- **Growth without end that CSS does not have is left in two places**, both with a child set to its container's height
+  beside other content: an `auto` container whose other content is empty, because that has a row here, and the body itself,
+  because it reports the document's height.
+- **Boxes above a height move up**: an `auto` box gives up its own row when a height inside it needs it, a row for each
+  level of nesting.
+
+Whether anything inside a box has a height decides where its children start. That walks the elements below it up to the first
+height (`DefiniteInside`), once, and asks the cascade for each whether a rule or an inline style can give it one
+(`MayHaveAuthoredHeight`); only those have their style read. Without a height every box takes the path of the row rule.
+Not modelled: `min-height`, `max-height`, vertical padding, `block-size`, the heights of table rows and cells as minima, and
+SVG geometry, whose elements own rows like any other.
 
 **Text has a width when the host measures it.** `BrowserOptions.TextMeasurer` answers how large a paragraph is at a
 width; `PageText`, one for each document, calls it and nothing else does. `Layout/FlatLayout.Text.cs` collects the text
@@ -211,7 +260,8 @@ Mouse input uses `PageLayout.ReadPoint` over the same `SizeQuery.Place` rectangl
 constructing every document box. It visits intersecting vertical branches in reverse tree order;
 horizontal bounds never prune a subtree because nonshrinking flex children can overflow. A branch not yet measured is
 pruned when counting its rows proves it ends above the point, except a box taller than its rows: an absolutely
-positioned one, one sized by its parent, one with an aspect ratio, and a grid item stretched to its area.
+positioned one, one sized by its parent, one with an aspect ratio, a grid item stretched to its area, and one with a
+height of its own or inside it.
 The query clamps scroll by the same document extent and is read before the first listener only.
 Each mouse phase and the native click's initial target guard start a current read, so focus, press,
 CSSOM and handler mutations keep their normal invalidation. Full layout remains the reference for
@@ -333,7 +383,8 @@ Native text editing brackets the atomic value/caret commit, not the completed `b
 listener dispatch. Reentrant reads during a native write stay fresh; listeners after the commit can
 reuse proven-unaffected measurements. Event order, trust and cancellation are unchanged.
 
-Only child snapshots, rendered flags and exact row counts cross query boundaries, a count that follows from a width among them
+Only child snapshots, rendered flags, whether a height is authored inside an element, and exact row counts, used and
+intrinsic, cross query boundaries, a count that follows from a width among them
 until an invalidation reaches one of its couplings, and after one only while the width it followed from is unchanged. Widths, stretched heights, sizes, flex lines and placement remain query-owned: flex
 siblings and following-sibling positions are recomputed. Every new query has a fresh cascade, verification callback and budget/token; the retained
 data contains none of those. This is dependency-aware reuse of the flat model, not incremental CSS or
