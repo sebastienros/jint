@@ -257,8 +257,8 @@ public sealed class MemoryLimitConstraint : Constraint
     internal OperationState? CurrentOperationState => _activeState;
 
     /// <summary>
-    /// The operation in progress, for a chunk that it puts into the queue of a stream: what <see cref="RestartBudget"/>
-    /// needs when the host takes the chunk under another one. A chunk is no work, so it registers nothing.
+    /// The operation in progress, for a stream that it makes or a chunk that it puts into the queue of one: what
+    /// <see cref="RestartBudget"/> needs when the host takes the chunk later. Neither is work, so it registers nothing.
     /// </summary>
     internal OperationState? CaptureProducer()
     {
@@ -285,11 +285,14 @@ public sealed class MemoryLimitConstraint : Constraint
     /// the next. The limit is checked first, so an operation that is over it fails here. Nothing starts over while a
     /// <see cref="Begin"/> window is armed, whichever operation is in progress, nor for one that has failed already.
     /// </summary>
-    /// <param name="producer">
-    /// The operation that made the chunk, when it waited in a queue until the one in progress took it. It may go on for as
-    /// long as the body does without ever being the one that hands over, so it starts over too.
+    /// <param name="reads">
+    /// The operation of the body's reads (<see cref="JoinForRead"/>), which need not be what hands the chunk over.
     /// </param>
-    internal void RestartBudget(OperationState? producer = null)
+    /// <param name="producer">
+    /// The operation that made the chunk, when it waited in a queue until the one in progress took it. That can be a third
+    /// one: a loop of another host call that feeds the stream.
+    /// </param>
+    internal void RestartBudget(OperationState? reads, OperationState? producer)
     {
         if (_explicitOperation is not null || _activeState is not { Exceeded: false } state)
         {
@@ -301,11 +304,43 @@ public sealed class MemoryLimitConstraint : Constraint
         state.AllocatedBytes = 0;
         StartSegment();
 
+        StartOver(reads);
+        StartOver(producer);
+    }
+
+    /// <summary>
+    /// The operation that a read of a streamed answer runs under, one for all reads of the body: the one that made the
+    /// stream, a fetch handler as a rule. The first read starts it over, because the call it was for has ended.
+    /// </summary>
+    /// <param name="reads">What the reads of this body share. <see langword="null"/> before the first one.</param>
+    /// <param name="maker">The operation that made the stream, if there was one.</param>
+    /// <remarks>
+    /// While a <see cref="Begin"/> window is armed, a read runs in the window, as every entry does. A maker that has failed
+    /// takes no read, and nor does an operation whose window has ended: the one in progress stands in for it.
+    /// </remarks>
+    internal OperationState? JoinForRead(ref OperationState? reads, OperationState? maker)
+    {
+        if (_explicitOperation is not null)
+        {
+            return _activeState;
+        }
+
+        if (reads is not { Enabled: true })
+        {
+            StartOver(maker);
+            reads = maker is { Enabled: true, Exceeded: false } ? maker : CaptureProducer();
+        }
+
+        return reads;
+    }
+
+    private void StartOver(OperationState? other)
+    {
         // Its last turn ended with a check, unless it is in the middle of one and this is a call from there. Then it can be
         // over the limit, which is left for its own check to find.
-        if (producer is { Exceeded: false } && producer.AllocatedBytes <= _memoryLimit)
+        if (other is { Exceeded: false } && other.AllocatedBytes <= _memoryLimit)
         {
-            producer.AllocatedBytes = 0;
+            other.AllocatedBytes = 0;
         }
     }
 

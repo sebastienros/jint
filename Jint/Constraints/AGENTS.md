@@ -8,8 +8,9 @@ a host sets limits is in [the guide](../../docs/_content/guide/constraints.md).
 - **One host entry is one budget.** `Engine.ExecuteWithConstraints` resets it on the way in and out. A nested entry shares the outer
   budget; otherwise `while (true) hostCallback()` would never end.
 - **A chunk of a streamed answer that the host takes starts the memory budget over** (`RestartBudget`): the body has no
-  end, and a `pull()` or a pipe keeps the budget it began with. A chunk that waited in the queue carries the operation
-  that made it, which starts over as well. It checks the limit first, and does nothing while a window is armed. Nothing
+  end, and a `pull()` or a pipe keeps the budget it began with. So all reads of a body run under the operation that made
+  its stream (`JoinForRead`). The first read starts it over, and so does each chunk, with the operation in progress and the
+  one that made a chunk which waited. The limit is checked first, and nothing starts over while a window is armed. Nothing
   that script consumes may call it.
 - **A new public entry that runs script goes through `ExecuteWithConstraints`.** Without it the clock stands still and no memory
   operation is open, so neither limit works.
