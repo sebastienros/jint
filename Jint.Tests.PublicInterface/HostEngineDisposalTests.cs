@@ -144,6 +144,50 @@ public class HostEngineDisposalTests
     }
 
     /// <summary>
+    /// A host function that was given a callback waits for the engine while the callback runs on another thread. It can
+    /// do so in <see cref="Engine.Dispose"/>, and the callback can end the engine itself meanwhile.
+    /// </summary>
+    [Test]
+    public async Task ACallbackCanEndTheEngineWhileItsHostFunctionWaitsToDispose([Values] bool retire)
+    {
+        var engine = new Engine();
+        using var called = new ManualResetEventSlim();
+        var disposing = false;
+        Thread? hostThread = null;
+        engine.SetValue("end", new Action(() =>
+        {
+            called.Set();
+            SpinWait.SpinUntil(
+                () => Volatile.Read(ref disposing) && (hostThread!.ThreadState & ThreadState.WaitSleepJoin) != 0,
+                TestBudgets.WedgeCeiling).Should().BeTrue("the host function waits for the engine, which this callback has");
+
+            if (retire)
+            {
+                engine.Advanced.Retire();
+            }
+            else
+            {
+                engine.Dispose();
+            }
+        }));
+        engine.SetValue("host", new Action<Action>(callback =>
+        {
+            hostThread = Thread.CurrentThread;
+            var running = Task.Run(callback);
+            called.Wait(TestBudgets.WedgeCeiling).Should().BeTrue();
+            Volatile.Write(ref disposing, true);
+            engine.Dispose();
+            running.Wait(TestBudgets.WedgeCeiling).Should().BeTrue();
+        }));
+
+        var run = DedicatedThread.RunAsync(() => engine.Execute("host(() => end());"));
+
+        (await Task.WhenAny(run, Task.Delay(TestBudgets.WedgeCeiling))).Should().BeSameAs(run, "neither thread waits for the other");
+        await run;
+        engine.IsDisposed.Should().BeTrue();
+    }
+
+    /// <summary>
     /// The event runs on the disposing thread rather than on the one that last ran script, which is what a
     /// handler needing the engine's thread has to marshal for itself.
     /// </summary>

@@ -6494,7 +6494,8 @@ public sealed partial class Engine : IDisposable
     /// </para>
     /// <para>
     /// It runs before any of the engine's own release, and on the disposing thread rather than on the one
-    /// that last ran script, so a handler that needs the engine's thread has to marshal for itself.
+    /// that last ran script, so a handler that needs the engine's thread has to marshal for itself. The
+    /// disposing thread has the engine meanwhile, and a call into it from another thread is refused.
     /// </para>
     /// <para>
     /// Raised exactly once: a second <see cref="Dispose"/> raises nothing, and neither does one that is
@@ -6524,6 +6525,14 @@ public sealed partial class Engine : IDisposable
     /// <exception cref="InvalidOperationException">Another thread or an <c>*Async</c> call has the engine.</exception>
     public void Dispose()
     {
+        if (IsDisposed)
+        {
+            return;
+        }
+
+        // A host call that gave the engine to a callback is not refused but waits for it. It must not do so with the
+        // lock, which the callback takes when it disposes or retires the engine.
+        using HostCallScope? inside = IsInsideEngine() ? EnterHostCall() : null;
         HostCallScope ownership;
 
         // A concurrent Retire can briefly claim an idle engine to release its transient state.
