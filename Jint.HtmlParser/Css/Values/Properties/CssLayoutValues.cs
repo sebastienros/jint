@@ -90,7 +90,7 @@ internal static class CssLayoutValues
             if (pending is null || !pending.TryPop(out list!)) break;
         }
         if (name == "display") return Display(items);
-        if (name == "white-space") return WhiteSpace(items);
+        if (name == "white-space") return CssWhiteSpaceShorthand.Expand(items.ConvertAll(Keyword)) is not null;
         if (name == "text-transform") return TextTransform(items);
         if (name == "font-style") return FontStyle(items, work);
         if (name.StartsWith("align-", StringComparison.Ordinal) || name.StartsWith("justify-", StringComparison.Ordinal))
@@ -137,8 +137,8 @@ internal static class CssLayoutValues
                 "box-sizing" => keyword is "content-box" or "border-box",
                 "direction" => keyword is "ltr" or "rtl",
                 "writing-mode" => keyword is "horizontal-tb" or "vertical-rl" or "vertical-lr" or "sideways-rl" or "sideways-lr",
-                "white-space-collapse" => keyword is "collapse" or "preserve" or "preserve-breaks" or "preserve-spaces" or "break-spaces" or "discard",
-                "text-wrap-mode" => keyword is "wrap" or "nowrap",
+                "white-space-collapse" => CssWhiteSpaceShorthand.IsCollapse(keyword),
+                "text-wrap-mode" => CssWhiteSpaceShorthand.IsWrapMode(keyword),
                 "flex-direction" => Direction(item),
                 "flex-wrap" => Wrap(item),
                 "flex-grow" or "flex-shrink" => Number(item, work),
@@ -177,26 +177,6 @@ internal static class CssLayoutValues
             }
         }
         return !list || items.All(static item => Keyword(item) is "list-item" or "block" or "inline" or "run-in" or "flow" or "flow-root");
-    }
-
-    private static bool WhiteSpace(List<CssComponentValue> items)
-    {
-        if (items.Count == 1 && Keyword(items[0]) is "normal" or "pre" or "pre-wrap" or "pre-line" or "nowrap" or "break-spaces") return true;
-        var collapse = false;
-        var wrap = false;
-        var trim = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var item in items)
-        {
-            var keyword = Keyword(item);
-            switch (keyword)
-            {
-                case "collapse" or "preserve" or "preserve-breaks" or "preserve-spaces" or "break-spaces" or "discard" when !collapse: collapse = true; break;
-                case "wrap" or "nowrap" when !wrap: wrap = true; break;
-                case "none" or "discard-before" or "discard-after" or "discard-inner" when trim.Add(keyword): break;
-                default: return false;
-            }
-        }
-        return !trim.Contains("none") || trim.Count == 1;
     }
 
     // CSS Text 4 §2.1 (https://drafts.csswg.org/css-text-4/#text-transform-property):

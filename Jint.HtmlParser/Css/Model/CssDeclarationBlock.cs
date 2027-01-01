@@ -353,6 +353,7 @@ internal sealed class CssDeclarationBlock
         if (CssBoxShorthands.Handles(name)) return CssBoxShorthands.Expand(name, text, work);
         if (CssMotionShorthands.Handles(name)) return CssMotionShorthands.Expand(name, text, work);
         if (name == "font") return CssFontShorthand.Expand(text, work);
+        if (name == "white-space") return CssWhiteSpaceShorthand.Expand(parts);
         if (name == "flex")
         {
             return text switch
@@ -454,6 +455,7 @@ internal sealed class CssDeclarationBlock
         if (CssBoxShorthands.Handles(shorthand.Name)) return CssBoxShorthands.Serialize(shorthand.Name, values, work);
         if (CssMotionShorthands.Handles(shorthand.Name)) return CssMotionShorthands.Serialize(shorthand.Name, values, computed, work);
         if (shorthand.Name == "font") return CssFontShorthand.Serialize(values, computed, work);
+        if (shorthand.Name == "white-space") return CssWhiteSpaceShorthand.Serialize(values);
         var count = values.Length;
         if (count == 4 && values[3] == values[1]) count--;
         if (count == 3 && shorthand.Name != "flex" && values[2] == values[0]) count--;

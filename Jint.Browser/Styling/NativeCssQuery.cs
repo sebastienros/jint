@@ -381,7 +381,7 @@ internal sealed partial class NativeCssQuery
     /// <summary>The longhands the flat layout and the visibility rules read, and what resolving their lengths reads.</summary>
     internal static readonly HashSet<string> LayoutProperties = new(StringComparer.Ordinal)
     {
-        "display", "visibility", "position", "direction", "white-space", "white-space-collapse", "text-wrap-mode",
+        "display", "visibility", "position", "direction", "white-space-collapse", "text-wrap-mode",
         "flex-basis", "flex-direction", "flex-grow", "flex-shrink", "flex-wrap", "align-items", "align-self",
         "width", "min-width", "max-width", "height", "min-height", "max-height",
         "inline-size", "min-inline-size", "max-inline-size", "block-size", "min-block-size", "max-block-size",

@@ -34,6 +34,9 @@ public sealed class NativeInnerTextTests
     [TestCase("<div id=t style='white-space:pre-line'>a\n  b   c</div>", "a\nb c")]
     [TestCase("<div id=t style='white-space:pre'><span style='white-space:normal'>a\n  b   c</span></div>", "a b c")]
     [TestCase("<div id=t style='white-space-collapse:preserve-breaks'>a\n  b   c</div>", "a\nb c")]
+    [TestCase("<div id=t style='white-space:preserve nowrap'>a\n  b   c</div>", "a\n  b   c")]
+    [TestCase("<div id=t style='white-space-collapse:preserve;white-space:normal'>a\n  b   c</div>", "a b c")]
+    [TestCase("<div id=t style='white-space-collapse:preserve'><span style='white-space:normal'>a\n  b   c</span></div>", "a b c")]
     public async Task ScriptGetterUsesTheActualComputedCollapseMode(string markup, string expected)
     {
         await using var browser = new global::Jint.Browser.Browser();

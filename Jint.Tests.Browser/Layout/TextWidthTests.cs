@@ -59,6 +59,9 @@ public sealed class TextWidthTests
     [TestCase("<span id=x>ab<span style='display:contents'>cd</span></span>", 32)]
     [TestCase("<span id=x style='white-space:pre'>ab\ncdef</span>", 32)]
     [TestCase("<span id=x style='white-space:pre'>  </span>", 16)]
+    [TestCase("<span id=x style='white-space:preserve nowrap'>  </span>", 16)]
+    [TestCase("<span id=x style='white-space-collapse:preserve'>a  b</span>", 32)]
+    [TestCase("<div style='width:30px;text-wrap-mode:nowrap'><span id=x>aaaaaaaa bbbbbbbb</span></div>", 136)]
     // White space between two inline boxes is a space, and none at either end of the line.
     [TestCase("<span id=x> <a>ab</a> <a>cd</a> <br> <a>e</a> </span>", 40)]
     public async Task TextIsDividedAtForcedBreaksOnly(string markup, double width) => await WidthIs(markup, width);

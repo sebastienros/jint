@@ -26,6 +26,8 @@ public sealed class TextStyleTests
     [TestCase("word-spacing", "3px", "3px")]
     [TestCase("word-spacing", "banana", "0px")]
     [TestCase("white-space", "pre-line", "pre-line")]
+    [TestCase("white-space", "preserve nowrap", "pre")]
+    [TestCase("white-space", "nowrap break-spaces", "break-spaces nowrap")]
     [TestCase("text-transform", "uppercase", "uppercase")]
     [TestCase("text-transform", "banana", "none")]
     [TestCase("direction", "rtl", "rtl")]

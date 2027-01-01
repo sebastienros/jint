@@ -54,7 +54,7 @@ empty initial text. Layout-used shorthands expand by whitespace splitting; the b
 shorthands, and `animation`/`transition`, classify their order-free components; the animation and transition
 `<time>` longhands compute to seconds. A shorthand with `var()` expands after substitution. `ResolvedStyle`
 returns synthetic box width/height where available and text otherwise. Text extraction interprets
-white-space keywords locally. DevTools and CSSOM consume the same values and native rule identities.
+`white-space-collapse` keywords locally. DevTools and CSSOM consume the same values and native rule identities.
 
 Style, media, supports, layer, import and font-face rules retain real models and mutation identities.
 Other at-rules are plain CSSRule objects preserving cssText and never entering the cascade.

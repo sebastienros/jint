@@ -292,7 +292,7 @@ inheritance flags, a small initial-value table and the layout shorthands (overfl
 margin, padding, inset, gap, border-width/style) and the box shorthands (`background`, `background-position`,
 `border`, its four sides, `border-color` and `mask`, in `CssBoxShorthands`; the `-webkit-mask` names are
 legacy aliases resolved by `CssPropertyRegistry.NormalizeName`), `animation`/`transition` in
-`CssMotionShorthands` and `font` in `CssFontShorthand`. A shorthand holding `var()` defers its
+`CssMotionShorthands`, `font` in `CssFontShorthand` and `white-space` in `CssWhiteSpaceShorthand`. A shorthand holding `var()` defers its
 expansion to the cascade, after substitution. A small token grammar gate discards invalid
 visibility/layout keywords, lengths, numeric ranges and shorthand arity before declarations replace
 earlier valid values. It covers display, visibility, position, float/clear, box sizing, direction/writing
@@ -319,7 +319,7 @@ CSS-wide keywords remain accepted; a declaration containing `var()` defers valid
 An invalid substituted visibility/layout value defaults to inheritance or the initial value instead of
 reviving an earlier declaration ([CSS Variables §3.1](https://drafts.csswg.org/css-variables-1/#invalid-variables)).
 Recognized math and sizing functions remain declared text; their arguments are not evaluated or fully
-grammar-checked. Text extraction interprets white-space keywords without a typed typography engine.
+grammar-checked. Text extraction interprets `white-space-collapse` keywords without a typed typography engine.
 
 Typed grammars are read only on demand. `Css/Values/CssTransformList` parses the `transform`
 property's `<transform-list>` for Geometry's `DOMMatrix` string initializer, normalizing absolute lengths to
