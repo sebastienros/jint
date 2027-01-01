@@ -1,4 +1,5 @@
 #if NET8_0_OR_GREATER
+using Jint.Constraints;
 using Jint.Native;
 using Jint.Native.TypedArray;
 using Jint.Runtime;
@@ -84,7 +85,11 @@ internal sealed class ReadableByteStreamQueueEntry
         Buffer = buffer;
         ByteOffset = byteOffset;
         ByteLength = byteLength;
+        Producer = buffer.Engine._memoryLimitConstraint?.CaptureProducer();
     }
+
+    /// <summary>The operation that enqueued the bytes, see <see cref="MemoryLimitConstraint.CaptureProducer"/>.</summary>
+    internal MemoryLimitConstraint.OperationState? Producer { get; }
 
     /// <summary>https://streams.spec.whatwg.org/#readable-byte-stream-queue-entry-buffer</summary>
     internal JsArrayBuffer Buffer { get; }

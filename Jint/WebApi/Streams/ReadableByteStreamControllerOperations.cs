@@ -359,7 +359,7 @@ internal static class ReadableByteStreamControllerOperations
         HandleQueueDrain(controller, readRequest);
 
         var view = StreamBufferOperations.ConstructUint8Array(controller.Realm, entry.Buffer, entry.ByteOffset, entry.ByteLength);
-        readRequest.ChunkSteps(view);
+        readRequest.QueuedChunkSteps(view, entry.Producer);
     }
 
     /// <summary>

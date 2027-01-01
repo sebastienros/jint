@@ -257,6 +257,22 @@ public sealed class MemoryLimitConstraint : Constraint
     internal OperationState? CurrentOperationState => _activeState;
 
     /// <summary>
+    /// The operation in progress, for a chunk that it puts into the queue of a stream: what <see cref="RestartBudget"/>
+    /// needs when the host takes the chunk under another one. A chunk is no work, so it registers nothing.
+    /// </summary>
+    internal OperationState? CaptureProducer()
+    {
+        if (_activeState is not { Enabled: true, Exceeded: false } state)
+        {
+            return null;
+        }
+
+        // Kept from here on, so RentState must not give it to another operation.
+        state.Captured = true;
+        return state;
+    }
+
+    /// <summary>
     /// Whether the operation in progress has gone over the limit — set the moment <see cref="Check"/> throws for
     /// it, and cleared when the operation ends. A host bracketing turns reads it to tell this constraint's
     /// failure from another <see cref="MemoryLimitExceededException"/>, such as <c>MaxArraySize</c>'s.
@@ -269,7 +285,11 @@ public sealed class MemoryLimitConstraint : Constraint
     /// the next. The limit is checked first, so an operation that is over it fails here. Nothing starts over while a
     /// <see cref="Begin"/> window is armed, whichever operation is in progress, nor for one that has failed already.
     /// </summary>
-    internal void RestartBudget()
+    /// <param name="producer">
+    /// The operation that made the chunk, when it waited in a queue until the one in progress took it. It may go on for as
+    /// long as the body does without ever being the one that hands over, so it starts over too.
+    /// </param>
+    internal void RestartBudget(OperationState? producer = null)
     {
         if (_explicitOperation is not null || _activeState is not { Exceeded: false } state)
         {
@@ -280,6 +300,13 @@ public sealed class MemoryLimitConstraint : Constraint
         Check();
         state.AllocatedBytes = 0;
         StartSegment();
+
+        // Its last turn ended with a check, unless it is in the middle of one and this is a call from there. Then it can be
+        // over the limit, which is left for its own check to find.
+        if (producer is { Exceeded: false } && producer.AllocatedBytes <= _memoryLimit)
+        {
+            producer.AllocatedBytes = 0;
+        }
     }
 
     /// <summary>
