@@ -687,7 +687,7 @@ internal sealed partial class RegExpPrototype : Prototype
         var fromRegisters = functionalReplace
                             && groupCount <= 2
                             && !matcher.HasGroupNames
-                            && CallbackInvoker.TryCreateForRegisters(_engine, (ICallable) replaceValue, groupCount + 2, input, out invoker);
+                            && CallbackInvoker.TryCreateForRegisters((ICallable) replaceValue, groupCount + 2, input, out invoker);
 
         // Sized from the subject, as the plain-string lane's builder is (see Replace). A replacer that throws leaves a
         // rented array to the garbage collector, as it does the spans buffer; the next call rents again.

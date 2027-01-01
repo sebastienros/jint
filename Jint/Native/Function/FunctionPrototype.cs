@@ -6,6 +6,7 @@ using Jint.Native.Object;
 using Jint.Native.Symbol;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
+using Jint.Runtime.Interpreter;
 
 namespace Jint.Native.Function;
 
@@ -177,13 +178,83 @@ internal sealed partial class FunctionPrototype : Function
             return thisObject.Call(thisArg, Arguments.Empty);
         }
 
-        var argList = _engine._hasMaxArraySize
-            ? CreateListFromArrayLikeWithinLimit(_realm, argArray, AnyElementType)
-            : CreateListFromArrayLike(_realm, argArray);
+        return CallWithArrayLike(_engine, _realm, thisObject, thisArg, argArray);
+    }
 
-        var result = thisObject.Call(thisArg, argList);
+    /// <summary>
+    /// The steps that <c>apply</c> and <c>Reflect.apply</c> (https://tc39.es/ecma262/#sec-reflect.apply) share: makes a
+    /// list of <paramref name="argArray"/> and calls <paramref name="target"/> with it.
+    /// </summary>
+    internal static JsValue CallWithArrayLike(Engine engine, Realm realm, ICallable target, JsValue thisArg, JsValue argArray)
+    {
+        var limited = engine._hasMaxArraySize;
+        if (!limited
+            && target is ScriptFunction function
+            && TryReadFewArguments(argArray, out var arguments)
+            && function.GetRegisterCallState() is { } state)
+        {
+            return function.CallFromRegisters(thisArg, arguments.At(0), arguments.At(1), arguments.At(2), arguments.At(3), arguments.Count, state, ownsFrame: false);
+        }
 
-        return result;
+        var argList = limited
+            ? CreateListFromArrayLikeWithinLimit(realm, argArray, AnyElementType)
+            : CreateListFromArrayLike(realm, argArray);
+
+        return target.Call(thisArg, argList);
+    }
+
+    /// <summary>
+    /// The list of an array without holes, or of an arguments object that script has not changed, when it fits in the
+    /// registers. Nothing can see these reads, so the caller may still go the general way afterwards.
+    /// </summary>
+    private static bool TryReadFewArguments(JsValue argArray, out RegisterArguments arguments)
+    {
+        arguments = default;
+        var array = argArray as JsArray;
+        var argumentsObject = array is null ? argArray as JsArguments : null;
+        uint length;
+        if (array is not null)
+        {
+            if (!array.CanUseFastAccess)
+            {
+                return false;
+            }
+
+            length = array.GetLength();
+        }
+        else if (argumentsObject is not null)
+        {
+            length = argumentsObject.Length;
+        }
+        else
+        {
+            return false;
+        }
+
+        if (length > RegisterArguments.Capacity
+            || !TryRead(0, out var a0)
+            || !TryRead(1, out var a1)
+            || !TryRead(2, out var a2)
+            || !TryRead(3, out var a3))
+        {
+            return false;
+        }
+
+        arguments = new RegisterArguments(a0, a1, a2, a3, (int) length);
+        return true;
+
+        bool TryRead(uint index, out JsValue value)
+        {
+            if (index >= length)
+            {
+                value = Undefined;
+                return true;
+            }
+
+            return array is not null
+                ? array.TryGetValueFast(index, out value)
+                : argumentsObject!.TryGetVirtualElement(index, out value);
+        }
     }
 
     /// <summary>
@@ -235,6 +306,21 @@ internal sealed partial class FunctionPrototype : Function
     [JsFunction(Length = 1, Name = "call")]
     private static JsValue CallImpl(ICallable thisObject, JsCallArguments arguments)
     {
+        if (arguments.Length <= RegisterArguments.Capacity + 1
+            && thisObject is ScriptFunction function
+            && function.GetRegisterCallState() is { } state)
+        {
+            return function.CallFromRegisters(
+                arguments.At(0),
+                arguments.At(1),
+                arguments.At(2),
+                arguments.At(3),
+                arguments.At(4),
+                System.Math.Max(0, arguments.Length - 1),
+                state,
+                ownsFrame: false);
+        }
+
         JsValue[] values = [];
         if (arguments.Length > 1)
         {
