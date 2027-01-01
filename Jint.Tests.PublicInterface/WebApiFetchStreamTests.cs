@@ -1,5 +1,6 @@
 #if NET8_0_OR_GREATER
 #nullable enable
+#pragma warning disable JINT0002 // the fetch observer is a preview
 
 using System.Net;
 using System.Net.Http;
