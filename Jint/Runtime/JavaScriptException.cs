@@ -94,9 +94,10 @@ public class JavaScriptException : JintException
     /// </summary>
     /// <remarks>
     /// Set only by <see cref="Throw.JavaScriptException(Engine, JsValue, in Completion)"/>, whose every
-    /// caller is such a boundary. It exists so that the debugger reports and stops once, where the throw
-    /// happened, and not again in every frame the unwind passes through — each of which re-raises the same
-    /// throw as a new instance of this class, so nothing else on the way up can tell the difference. Both
+    /// caller is such a boundary. An exception with it passes the function bodies and blocks further out as it is
+    /// (<see cref="Interpreter.JintStatementList.OnlyPasses"/>), but not with a debugger attached: there every frame re-raises
+    /// the same throw as a new instance of this class. The mark tells the debugger that it has reported and stopped for this
+    /// throw, where it happened. Both
     /// <see cref="Debugger.DebugHandler.ExceptionThrown"/> and the pause are filtered by it; a fresh
     /// <c>throw e</c> of the very same value is a new throw and is reported as one.
     /// </remarks>
@@ -338,8 +339,8 @@ public class JavaScriptException : JintException
             // is left exactly as it was thrown: a property defined here would be an own key the script never
             // added, written even into a frozen object (issue #4430). An error keeps it in its [[ErrorData]],
             // where %Error.prototype%'s "stack" accessor reads it and its setter can still replace it; any other
-            // object keeps it in the engine's weak table, so each function body the throw leaves (a new
-            // exception every time) reports the frames from where it was thrown, not only the outermost one.
+            // object keeps it in the engine's weak table, so each boundary that raises the throw again (as
+            // a new exception) reports the frames from where it was thrown, not only the outermost one.
             if (errObj is JsError jsError)
             {
                 // An error whose "stack" does not read as a string (Error.prototype.stack deleted, an own

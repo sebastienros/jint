@@ -37,11 +37,11 @@ internal sealed class JintTryStatement : JintStatement<TryStatement>
 
     public JintTryStatement(TryStatement statement) : base(statement)
     {
-        _block = new JintBlockStatement(statement.Block);
+        _block = new JintBlockStatement(statement.Block, takesThrows: true);
         _handlesExceptions = statement.Handler is not null;
         if (statement.Finalizer != null)
         {
-            _finalizer = new JintBlockStatement(statement.Finalizer);
+            _finalizer = new JintBlockStatement(statement.Finalizer, takesThrows: true);
         }
 
         if (statement.Handler is { Param: Identifier catchIdentifier } handler
@@ -137,7 +137,7 @@ internal sealed class JintTryStatement : JintStatement<TryStatement>
         // Initialize catch block if needed
         if (_catch is null && _statement.Handler is not null)
         {
-            _catch = new JintBlockStatement(_statement.Handler.Body);
+            _catch = new JintBlockStatement(_statement.Handler.Body, takesThrows: true);
         }
 
         if (_catch is null)
@@ -250,7 +250,7 @@ internal sealed class JintTryStatement : JintStatement<TryStatement>
             // initialize lazily
             if (_catch is null)
             {
-                _catch = new JintBlockStatement(_statement.Handler.Body);
+                _catch = new JintBlockStatement(_statement.Handler.Body, takesThrows: true);
             }
 
             // https://tc39.es/ecma262/#sec-runtime-semantics-catchclauseevaluation

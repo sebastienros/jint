@@ -123,16 +123,16 @@ internal sealed class StackGuard
     /// engine happens to be on instead of to a frame count the host had to guess. The reserve is what pays
     /// for the unwind, and it is enough because the error thrown is a <see cref="JavaScriptException"/> —
     /// <see cref="Interpreter.JintStatementList.HandleException"/> turns one into a throw
-    /// <c>Completion</c> at each interpreter level rather than re-throwing it, and a completion costs no
-    /// stack to return. A CLR exception rethrown frame by frame does not have that property: each rethrow
+    /// <c>Completion</c> rather than re-throwing it, at each interpreter level while the stack is this low
+    /// (<see cref="MayUnwindFurther"/>), and a completion costs no stack to return. A CLR exception rethrown frame by frame does not have that property: each rethrow
     /// happens inside a catch handler whose frames the runtime cannot collapse until the dispatch ends, so
     /// it *consumes* stack per level. Measured on a 1.5 MB stack, a <c>JavaScriptException</c> unwinds
     /// 1153 interpreter frames where a rethrown CLR exception manages 158.
     /// </para>
     /// <para>
     /// On <c>net472</c>/<c>netstandard2.0</c> the probe is the throwing form wrapped in a try/catch (see
-    /// <c>RuntimeHelpersPolyfills</c>), i.e. one exception on the failing probe only. That is once per
-    /// stack exhaustion, immediately before an exception is thrown anyway.
+    /// <c>RuntimeHelpersPolyfills</c>), i.e. one exception for each failing probe. That is one before the
+    /// error is thrown, and one for each function or block that asks <see cref="MayUnwindFurther"/> while the stack is this low.
     /// </para>
     /// </remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -262,6 +262,29 @@ internal sealed class StackGuard
     // Not inlined, so that the probe runs below the margin also on a runtime that inlines the probe itself.
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static bool HasReserve() => RuntimeHelpers.TryEnsureSufficientExecutionStack();
+
+    /// <summary>
+    /// How much stack an exception may keep in use on its way to the frame that takes it; see <see cref="MayUnwindFurther"/>.
+    /// </summary>
+    private const int MaxUnwindDistance = 64 * 1024;
+
+    /// <summary>
+    /// Asked from an exception filter: whether the exception may pass the frame that holds <paramref name="frame"/>, a local,
+    /// and keep the stack below it in use.
+    /// </summary>
+    /// <remarks>
+    /// A filter runs at the place of the throw, so the distance from here to the frame is what the exception keeps. What a
+    /// <c>finally</c> further out runs has to do without it. With little stack left at the throw nothing may pass, because
+    /// script in such a <c>finally</c> would fail at its first probe. Either answer is safe: a frame that takes the
+    /// exception raises it again from where it is.
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static bool MayUnwindFurther(ref Exception? frame)
+    {
+        Exception? here = null;
+        var distance = (long) Unsafe.ByteOffset(ref here, ref frame);
+        return distance is >= 0 and < MaxUnwindDistance && HasHopHeadroom();
+    }
 
     /// <summary>
     /// Continues the evaluation on a fresh thread of <see cref="StackHopScheduler"/>, with the calling thread
