@@ -488,9 +488,14 @@ public class WebApiFetchStreamTests
         using var engine = WebEngine(handler);
 
         var body = FetchAndDropTheBody(engine, handler);
-        Collect(engine);
 
-        body.IsAlive.Should().BeFalse("the controller lives on, and must not keep a body that nobody has");
+        // More than once if need be: the transport's thread can still be on its way out of the read loop, and its frame
+        // holds the body until then.
+        SpinWait.SpinUntil(() =>
+        {
+            Collect(engine);
+            return !body.IsAlive;
+        }, TransportSignalCeiling).Should().BeTrue("the controller lives on, and must not keep a body that nobody has");
         engine.Evaluate("c.signal.aborted").AsBoolean().Should().BeFalse();
     });
 
