@@ -169,15 +169,19 @@ public class ParameterListSlotTests
         }
     }
 
-    /// <summary>A debugger finds the lexical names in a scope of their own, and not in that of the parameters as well.</summary>
+    /// <summary>
+    /// A debugger finds the lexical names in a scope of their own, and not in that of the parameters as well. It stops at
+    /// breakpoints, because a <c>debugger</c> statement alone takes the slots from a function.
+    /// </summary>
     [Test]
     public void TheDebuggerSeesTheScopesOfTheFunction()
     {
         var engine = new Engine(options =>
         {
             options.Debugger.Enabled = true;
-            options.Debugger.StatementHandling = DebuggerStatementHandling.Script;
         });
+        engine.Debugger.BreakPoints.Set(new BreakPoint(1, 55));
+        engine.Debugger.BreakPoints.Set(new BreakPoint(2, 36));
         var seen = new List<string>();
         engine.Debugger.Break += (_, e) =>
         {
@@ -190,8 +194,8 @@ public class ParameterListSlotTests
         };
 
         engine.Execute("""
-            function f({ a }, b = 2, ...c) { var v = 3; let l = 4; debugger; }
-            function g(a, b = 2) { const k = a; debugger; }
+            function f({ a }, b = 2, ...c) { var v = 3; let l = 4; return l; }
+            function g(a, b = 2) { const k = a; return k; }
             f({ a: 1 }, undefined, 5);
             g(1);
             """);
