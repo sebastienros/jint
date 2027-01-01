@@ -403,6 +403,27 @@ internal static class FetchBody
     }
 
     /// <summary>
+    /// The bytes of one chunk of a body's stream, which takes nothing but <c>Uint8Array</c> chunks:
+    /// https://fetch.spec.whatwg.org/#concept-body-fully-read. Every reader of a body's stream asks here.
+    /// </summary>
+    /// <param name="chunk">The chunk.</param>
+    /// <param name="bytes">
+    /// A view of the script's own buffer, so copy what is kept. Empty for a view with no bytes, as of a detached buffer.
+    /// </param>
+    /// <returns><see langword="false"/> when the chunk is not a <c>Uint8Array</c>.</returns>
+    internal static bool TryGetChunkBytes(JsValue chunk, out ReadOnlySpan<byte> bytes)
+    {
+        if (chunk is not JsTypedArray { _arrayElementType: TypedArrayElementType.Uint8 } view)
+        {
+            bytes = default;
+            return false;
+        }
+
+        bytes = view.GetViewedBytes();
+        return true;
+    }
+
+    /// <summary>
     /// The consume-body algorithm, https://fetch.spec.whatwg.org/#concept-body-consume-body — always a
     /// promise, and never a synchronous throw: an unusable body is a <i>rejection</i> with a <c>TypeError</c>,
     /// which is the whole reason a <c>fetch</c> chain can be written without a <c>try</c>.
@@ -598,13 +619,13 @@ internal static class FetchBody
         {
             // "If chunk is not a Uint8Array object, call failureSteps with a TypeError" — a stream carrying
             // strings or plain objects is not a body, and saying so beats coercing it into one.
-            if (chunk is not JsTypedArray { _arrayElementType: TypedArrayElementType.Uint8 })
+            if (!TryGetChunkBytes(chunk, out var bytes))
             {
                 Fail(_realm.Intrinsics.TypeError.Construct("The body stream produced a chunk that is not a Uint8Array"));
                 return;
             }
 
-            if (FileApi.TryGetBufferSourceBytes(chunk, out var bytes) && !bytes.IsEmpty)
+            if (!bytes.IsEmpty)
             {
                 _bytes.Write(bytes);
             }
