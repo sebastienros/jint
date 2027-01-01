@@ -589,7 +589,9 @@ internal sealed class FetchResponseBodyContent : HttpContent, IStreamLockHolder
             return;
         }
 
-        if (!_drivesEngine || !TryCancelOnIdleEngine(read))
+        // Twice, because a try that fails can hold the engine for a moment, and a read that ends just then is turned away
+        // with its own. When the second one fails, that read still has the engine and cancels after it.
+        if (!_drivesEngine || !(TryCancelOnIdleEngine(read) || TryCancelOnIdleEngine(read)))
         {
             _engine.AddToEventLoop(() => Cancel(read), _generation, EventLoopJobKind.Task);
         }
