@@ -13,6 +13,8 @@ namespace Jint.Benchmark;
 /// does not need, and a rest parameter;
 /// LoopVariableClosures = a closure that every round of a <c>for (let ...)</c> loop creates over its loop variable, so that
 /// every round needs a scope of its own;
+/// ForOfVariableClosures and ForInVariableClosures = the same over the <c>const</c> of a <c>for-of</c> and of a
+/// <c>for-in</c> loop;
 /// ManyLocalCall = a function with many locals (2 params + 18 vars = 20 bindings, the DrawLine shape from
 /// 3d-cube) that stresses per-call environment setup — exercises whichever FunctionDeclarationInstantiation
 /// path the fixed-slot cap routes that binding count to.
@@ -59,6 +61,8 @@ public class ClosureCallBenchmarks
     private IsolatedScript _defaultParameterNotUsed;
     private IsolatedScript _restParameter;
     private IsolatedScript _loopVariableClosures;
+    private IsolatedScript _forOfVariableClosures;
+    private IsolatedScript _forInVariableClosures;
 
     private static Engine CreateStrictEngine() => new(static options => options.Strict = true);
 
@@ -393,6 +397,38 @@ public class ClosureCallBenchmarks
                 return last;
             })();
             """, strict: true), CreateStrictEngine);
+
+        // The two rows below make 10,000 closures as well: 100 passes over 100 values, which the script puts together
+        // once.
+        _forOfVariableClosures = IsolatedScript.Warm(Engine.PrepareScript("""
+            (function() {
+                var values = [];
+                for (var n = 0; n < 100; n++) { values.push(n); }
+                var last;
+                for (var pass = 0; pass < 100; pass++) {
+                    for (const value of values) {
+                        last = () => value;
+                    }
+                }
+                if (last() !== 99) { throw new Error('wrong result: ' + last()); }
+                return last;
+            })();
+            """, strict: true), CreateStrictEngine);
+
+        _forInVariableClosures = IsolatedScript.Warm(Engine.PrepareScript("""
+            (function() {
+                var table = {};
+                for (var n = 0; n < 100; n++) { table['k' + n] = n; }
+                var last;
+                for (var pass = 0; pass < 100; pass++) {
+                    for (const key in table) {
+                        last = () => key;
+                    }
+                }
+                if (last() !== 'k99') { throw new Error('wrong result: ' + last()); }
+                return last;
+            })();
+            """, strict: true), CreateStrictEngine);
     }
 
     [Benchmark]
@@ -445,4 +481,10 @@ public class ClosureCallBenchmarks
 
     [Benchmark]
     public JsValue LoopVariableClosures() => _loopVariableClosures.Run();
+
+    [Benchmark]
+    public JsValue ForOfVariableClosures() => _forOfVariableClosures.Run();
+
+    [Benchmark]
+    public JsValue ForInVariableClosures() => _forInVariableClosures.Run();
 }
