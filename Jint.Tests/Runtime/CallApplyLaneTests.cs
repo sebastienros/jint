@@ -101,6 +101,25 @@ public class CallApplyLaneTests
     public void AnArgumentsObjectIsReadAsBefore(string script, string expected, bool returnsList = false)
         => ShouldBeOnBothPaths(returnsList ? $"show.apply(7, {script})" : script, expected);
 
+    // An arguments object that was empty when its function was called, and did not stay so.
+    [TestCase("", "7,undefined,undefined,undefined,undefined ")]
+    [TestCase("Array.prototype.push.call(a, 5);", "7,5,undefined,undefined,undefined ")]
+    [TestCase("a.length = 2; a[0] = 1;", "7,1,undefined,undefined,undefined ")]
+    [TestCase("a[0] = 1;", "7,undefined,undefined,undefined,undefined ")]
+    [TestCase("a[0] = 1; Object.defineProperty(a, 'length', { get() { log.push('get'); return 1; } });", "7,1,undefined,undefined,undefined get")]
+    [TestCase("a.length = { valueOf() { throw new RangeError('no length'); } };", "threw RangeError: no length")]
+    [TestCase("delete a.length; Object.setPrototypeOf(a, { length: 1, 0: 'inherited' });", "7,inherited,undefined,undefined,undefined ")]
+    public void AnArgumentsObjectThatStartedEmptyIsReadAsBefore(string change, string expected)
+    {
+        foreach (var call in new[] { "show.apply(7, a)", "Reflect.apply(show, 7, a)" })
+        {
+            var body = $"const a = arguments; {change} return {call} + ' ' + log.join();";
+            ShouldBeOnBothPaths($"(function () {{ {body} }})()", expected);
+            // and sloppy, which Setup is not
+            ShouldBeOnBothPaths($"new Function('show', 'log', `return (function () {{ {body} }})();`)(show, log)", expected);
+        }
+    }
+
     [TestCase("frames.call(null, 1)")]
     [TestCase("frames.apply(null, [1])")]
     [TestCase("Reflect.apply(frames, null, [1])")]

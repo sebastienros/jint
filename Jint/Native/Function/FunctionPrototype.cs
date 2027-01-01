@@ -191,7 +191,7 @@ internal sealed partial class FunctionPrototype : Function
         if (!limited
             && target is ScriptFunction function
             && TryReadFewArguments(argArray, out var arguments)
-            && function.GetRegisterCallState() is { } state)
+            && GetRegisterCallState(function) is { } state)
         {
             return function.CallFromRegisters(thisArg, arguments.At(0), arguments.At(1), arguments.At(2), arguments.At(3), arguments.Count, state, ownsFrame: false);
         }
@@ -202,6 +202,14 @@ internal sealed partial class FunctionPrototype : Function
 
         return target.Call(thisArg, argList);
     }
+
+    /// <summary>
+    /// <see cref="ScriptFunction.GetRegisterCallState"/>, or <see langword="null"/> where the call has to continue on
+    /// another stack. <see cref="ScriptFunction.Call"/> does that; <see cref="ScriptFunction.CallFromRegisters"/> can only
+    /// throw, and a coercion or a getter gets here without a call expression that would have asked.
+    /// </summary>
+    private static JintFunctionDefinition.State? GetRegisterCallState(ScriptFunction function)
+        => function.GetRegisterCallState() is { } state && function.Engine._stackGuard.TryEnterOnCurrentStack() ? state : null;
 
     /// <summary>
     /// The list of an array without holes, or of an arguments object that script has not changed, when it fits in the
@@ -222,11 +230,7 @@ internal sealed partial class FunctionPrototype : Function
 
             length = array.GetLength();
         }
-        else if (argumentsObject is not null)
-        {
-            length = argumentsObject.Length;
-        }
-        else
+        else if (argumentsObject is null || !argumentsObject.TryGetVirtualLength(out length))
         {
             return false;
         }
@@ -308,7 +312,7 @@ internal sealed partial class FunctionPrototype : Function
     {
         if (arguments.Length <= RegisterArguments.Capacity + 1
             && thisObject is ScriptFunction function
-            && function.GetRegisterCallState() is { } state)
+            && GetRegisterCallState(function) is { } state)
         {
             return function.CallFromRegisters(
                 arguments.At(0),

@@ -250,8 +250,16 @@ public sealed class JsArguments : ObjectInstance
     }
 
     /// <summary>
+    /// What the property <c>length</c> says while the object is virtual, which nothing can see being read.
+    /// </summary>
+    internal bool TryGetVirtualLength(out uint length)
+    {
+        length = (uint) _args.Length;
+        return _virtualMode;
+    }
+
+    /// <summary>
     /// The element at <paramref name="index"/> while the object is virtual, which nothing can see being read.
-    /// <see cref="Length"/> is then what the property <c>length</c> says.
     /// </summary>
     internal bool TryGetVirtualElement(uint index, out JsValue value)
     {

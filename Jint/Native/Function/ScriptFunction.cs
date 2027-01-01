@@ -583,10 +583,11 @@ public sealed class ScriptFunction : Function, IConstructor
         JintFunctionDefinition.State state,
         bool ownsFrame)
     {
-        // The register lane is dispatched straight from JintCallExpression or a built-in's CallbackInvoker,
-        // so it never passes through Call above and needs a probe of its own. As there, the probe sits on the
-        // entry that adds the native frame, not on the CallCore the trampoline re-enters. Only the backstop: the
-        // call expression, or the one that called the built-in, has just asked whether to move.
+        // The register lane is dispatched straight from JintCallExpression, a built-in's CallbackInvoker, or call, apply
+        // and Reflect.apply, so it never passes through Call above and needs a probe of its own. As there, the probe sits
+        // on the entry that adds the native frame, not on the CallCore the trampoline re-enters. Only the backstop: the
+        // call expression, the one that called the built-in with the callback, or FunctionPrototype.GetRegisterCallState
+        // has just asked whether to move.
         _engine._stackGuard.EnsureNativeStackHeadroom();
 
         _functionDefinition!.EnsureTailCallMarkers(state, _strict);
