@@ -425,7 +425,7 @@ public class DefaultConstructorTests
         var engine = new Engine();
         var constructor = prepared ? engine.Evaluate(Engine.PrepareScript(Script)) : engine.Evaluate(Script);
 
-        ((ScriptFunction) constructor)._fields!.Select(x => x.Initializer is not null).Should().Equal(false, false, true, false, false);
+        ((ScriptFunction) constructor).Fields!.Select(x => x.Initializer is not null).Should().Equal(false, false, true, false, false);
         engine.Evaluate("var o = new K(); [o.a, o.b, o.c, o.d, o.e].join()").AsString().Should().Be("1,b,/c/,,1");
     }
 

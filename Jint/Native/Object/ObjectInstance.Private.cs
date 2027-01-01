@@ -26,10 +26,10 @@ public partial class ObjectInstance
     /// </remarks>
     internal void InitializeInstanceElements(ScriptFunction constructor)
     {
-        var methods = constructor._privateMethods;
+        var methods = constructor.PrivateMethods;
         if (methods is null)
         {
-            Debug.Assert(constructor._fields is null, "a constructor with fields has a private-methods list");
+            Debug.Assert(constructor.Fields is null, "a constructor with fields has a private-methods list");
             return;
         }
 
@@ -38,7 +38,7 @@ public partial class ObjectInstance
             PrivateMethodOrAccessorAdd(methods[i]);
         }
 
-        var fields = constructor._fields;
+        var fields = constructor.Fields;
         if (fields is null)
         {
             InitializeDecoratedInstanceElements(methods);

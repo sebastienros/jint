@@ -196,7 +196,7 @@ public class ErrorMessageSideEffectTests
 
     /// <summary>
     /// A forward guard rather than a regression test: today <c>Object.defineProperty</c> routes the new
-    /// descriptor into ordinary property storage and leaves <c>Function._nameDescriptor</c> holding the
+    /// descriptor into ordinary property storage and leaves <c>Function._ownName</c> holding the
     /// original <see cref="Jint.Native.JsString"/>, so the message never reached the tampered value and
     /// this passes both before and after the fix. It is kept because the message now reads the field
     /// directly, and nothing else would notice if a future change let a tampered <c>name</c> land there.
