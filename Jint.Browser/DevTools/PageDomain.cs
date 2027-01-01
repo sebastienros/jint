@@ -7,6 +7,7 @@ using Jint.DevTools.Domains;
 using Jint.DevTools.Protocol;
 using Jint.DevTools.Protocol.Page;
 using Jint.DevTools.Session;
+using Jint.WebApi.Fetch;
 using ProtocolPage = Jint.DevTools.Protocol.Page;
 
 namespace Jint.Browser.DevTools;
@@ -422,9 +423,9 @@ internal sealed partial class PageDomain : PageDomainBase, IDetachableDomain
     /// The <c>net::ERR_*</c> string a client parses, for a navigation that produced no document.
     /// </summary>
     /// <remarks>
-    /// Five of them, and each is a thing a client acts on differently: a name that did not resolve, a
-    /// connection that was refused, a URL the host's own filter blocked, a navigation that was abandoned, and
-    /// everything else. The failure's own message is not sent — a client parses this field and shows its own
+    /// Six of them, and each is a thing a client acts on differently: a name that did not resolve, a
+    /// connection that was refused, a URL the host's own filter blocked, a port no request is sent to, a
+    /// navigation that was abandoned, and everything else. The failure's own message is not sent — a client parses this field and shows its own
     /// wording — but it is what the page's error list carries.
     /// </remarks>
     private static string NetworkError(NavigationFailedException failure)
@@ -435,6 +436,11 @@ internal sealed partial class PageDomain : PageDomainBase, IDetachableDomain
             // Fetch.failRequest — names its code in the reason it failed the request with, and that code is
             // what the client that chose it expects to read back here.
             return Runtime.PageNetworkRecorder.NetworkError(failure.Message, failure);
+        }
+
+        if (BadPorts.Explains(failure.Message))
+        {
+            return PageNetworkErrors.UnsafePort;
         }
 
         if (failure.Message.Contains("URL filter", StringComparison.Ordinal))

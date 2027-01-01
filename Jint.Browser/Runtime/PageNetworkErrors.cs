@@ -11,6 +11,12 @@ namespace Jint.Browser.Runtime;
 /// </remarks>
 internal static class PageNetworkErrors
 {
+    /// <summary>
+    /// Chrome's code for a port that https://fetch.spec.whatwg.org/#port-blocking lists. Neither client can fail a
+    /// request with it, so it is not in the table.
+    /// </summary>
+    internal const string UnsafePort = "net::ERR_UNSAFE_PORT";
+
     private static readonly Dictionary<string, string> s_reasons = new(StringComparer.OrdinalIgnoreCase)
     {
         ["Failed"] = "net::ERR_FAILED",

@@ -47,13 +47,13 @@ public sealed class PageRequest
     public RequestInitiator Initiator { get; }
 
     /// <summary>
-    /// Why the page recorded this reference without sending it, or <see langword="null"/> when it was sent.
+    /// Why the page recorded this request without sending it, or <see langword="null"/> when it was sent.
     /// </summary>
     /// <remarks>
-    /// A headless browser with no rendering has no reason to download an image or a frame's document, and a
-    /// filter may refuse a URL before a socket is opened. Recording the reference anyway is what lets a
-    /// caller — or the protocol's <c>Network</c> domain — see everything the document asked for, rather than
-    /// only the subset something chose to fetch.
+    /// A headless browser with no rendering has no reason to download an image or a frame's document, and the
+    /// filter, a bad port or the limit on concurrent requests may refuse one before a socket is opened. Recording
+    /// it anyway is what lets a caller — or the protocol's <c>Network</c> domain — see everything the document and
+    /// its scripts asked for, rather than only the subset something chose to fetch.
     /// </remarks>
     public string? NotFetchedReason { get; }
 

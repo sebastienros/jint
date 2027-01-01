@@ -412,6 +412,99 @@ public class NetworkDomainTests
             because: "a blocked URL is refused before the transport opens a socket");
     }
 
+    private const string FilteredUrl = "http://blocked.test/asked?q=1";
+    private const string BadPortUrl = "http://127.0.0.1:25/asked?q=1";
+
+    /// <summary>
+    /// A request of the page's script that the host refuses never reaches the transport. The log and a client still
+    /// see it, as they see a refused subresource, and a client gets Chrome's code for what refused it.
+    /// </summary>
+    [TestCase("fetch('{0}', {{ method: 'PUT', body: 'asked', headers: {{ 'X-Asked': 'yes' }} }}).catch(() => {{}})", "Fetch", "PUT", FilteredUrl, "net::ERR_BLOCKED_BY_CLIENT", "other")]
+    [TestCase("const x = new XMLHttpRequest(); x.open('PUT', '{0}'); x.setRequestHeader('X-Asked', 'yes'); x.send('asked')", "XHR", "PUT", FilteredUrl, "net::ERR_BLOCKED_BY_CLIENT", "other")]
+    [TestCase("new EventSource('{0}')", "EventSource", "GET", FilteredUrl, "net::ERR_BLOCKED_BY_CLIENT", "other")]
+    [TestCase("fetch('{0}', {{ method: 'PUT', body: 'asked', headers: {{ 'X-Asked': 'yes' }} }}).catch(() => {{}})", "Fetch", "PUT", BadPortUrl, "net::ERR_UNSAFE_PORT", null)]
+    [TestCase("const x = new XMLHttpRequest(); x.open('PUT', '{0}'); x.setRequestHeader('X-Asked', 'yes'); x.send('asked')", "XHR", "PUT", BadPortUrl, "net::ERR_UNSAFE_PORT", null)]
+    [TestCase("new EventSource('{0}')", "EventSource", "GET", BadPortUrl, "net::ERR_UNSAFE_PORT", null)]
+    public async Task ARefusedRequestOfScriptIsListedAndReported(
+        string script, string type, string method, string url, string errorText, string? blockedReason)
+    {
+        using var server = new LoopbackServer();
+        server.MapHtml("/page", "<title>refused</title>");
+
+        await using var fixture = await NetworkFixture.OpenAsync(server, urlFilter: static uri => uri.IsLoopback);
+        await fixture.NavigateAsync("/page");
+        await fixture.Page.EvaluateAsync(string.Format(CultureInfo.InvariantCulture, script, url) + "; void 0");
+
+        var failed = await fixture.FailureOfAsync(url);
+        failed.GetProperty("errorText").GetString().Should().Be(errorText);
+        failed.GetProperty("type").GetString().Should().Be(type);
+        failed.GetProperty("canceled").GetBoolean().Should().BeFalse();
+        (failed.TryGetProperty("blockedReason", out var reason) ? reason.GetString() : null).Should().Be(blockedReason);
+
+        var sent = fixture.Session.EventsOf("Network.requestWillBeSent", fixture.Attachment)
+            .Select(entry => entry.GetProperty("params"))
+            .Single(entry => entry.GetProperty("requestId").GetString() == failed.GetProperty("requestId").GetString());
+        sent.GetProperty("type").GetString().Should().Be(type);
+        sent.GetProperty("loaderId").GetString().Should().NotBeNullOrEmpty();
+        sent.GetProperty("documentURL").GetString().Should().Be(server.Url("/page"));
+
+        var request = sent.GetProperty("request");
+        request.GetProperty("method").GetString().Should().Be(method);
+        if (method == "PUT")
+        {
+            request.GetProperty("postData").GetString().Should().Be("asked");
+            request.GetProperty("headers").GetProperty("x-asked").GetString().Should().Be("yes");
+        }
+
+        var listed = fixture.Page.Requests.Single(entry => entry.Url == url);
+        listed.Method.Should().Be(method);
+        listed.Initiator.Should().Be(RequestInitiator.Script);
+        listed.NotFetchedReason.Should().Contain(url);
+        listed.Failed.Should().BeFalse("it was never sent, so it is not a request that failed");
+    }
+
+    /// <summary>
+    /// https://fetch.spec.whatwg.org/#concept-main-fetch: a <c>no-cors</c> request to another origin has to follow
+    /// redirects. The transport refuses it before the first hop, so it is no different from the refusals above.
+    /// </summary>
+    [Test]
+    public async Task ANoCorsRequestThatMayNotFollowRedirectsIsListedToo()
+    {
+        using var server = new LoopbackServer();
+        using var other = new LoopbackServer();
+        server.MapHtml("/page", "<title>refused</title>");
+
+        await using var fixture = await NetworkFixture.OpenAsync(server, urlFilter: static uri => uri.IsLoopback);
+        await fixture.NavigateAsync("/page");
+        (await fixture.Page.EvaluateAndAwaitAsync<string>(
+            $"fetch('{other.Url("/asked")}', {{ mode: 'no-cors', redirect: 'error' }}).then(() => 'went', e => e.name)")).Should().Be("TypeError");
+
+        await fixture.FailureOfAsync(other.Url("/asked"));
+        fixture.Page.Requests.Single(entry => entry.Url == other.Url("/asked")).NotFetchedReason.Should().Contain("no-cors");
+        other.Received.Should().BeEmpty();
+    }
+
+    /// <summary>A port is refused with the same code wherever the request met it: on a redirect, and in a navigation.</summary>
+    [Test]
+    public async Task ABadPortHasItsOwnCodeOnARedirectAndInANavigation()
+    {
+        using var server = new LoopbackServer();
+        server.MapHtml("/page", "<title>refused</title>");
+        server.Map("/redirect", _ => LoopbackResponse.Redirect(302, BadPortUrl));
+
+        await using var fixture = await NetworkFixture.OpenAsync(server, urlFilter: static uri => uri.IsLoopback);
+        await fixture.NavigateAsync("/page");
+        await fixture.Page.EvaluateAsync("fetch('/redirect').catch(() => {}); void 0");
+
+        (await fixture.FailureOfAsync(server.Url("/redirect"))).GetProperty("errorText").GetString().Should().Be("net::ERR_UNSAFE_PORT");
+
+        foreach (var url in new[] { BadPortUrl, server.Url("/redirect") })
+        {
+            var reply = await fixture.Session.ResultAsync("Page.navigate", $$"""{"url":"{{url}}"}""", fixture.Attachment);
+            reply.GetProperty("errorText").GetString().Should().Be("net::ERR_UNSAFE_PORT");
+        }
+    }
+
     /// <summary>
     /// <c>urlPatterns</c> are URLPattern constructor strings, and a page's own <c>fetch</c> to a URL one matches
     /// fails with the <c>blockedReason</c> Chrome reports for it —

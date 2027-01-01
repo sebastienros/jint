@@ -1,6 +1,7 @@
 #if NET8_0_OR_GREATER
 using System.Threading;
 using System.Threading.Tasks;
+using Jint.WebApi.Url.Parsing;
 
 namespace Jint.WebApi.Fetch;
 
@@ -16,8 +17,8 @@ namespace Jint.WebApi.Fetch;
 /// <para>
 /// <b>Terminality is enforced here rather than trusted to the call sites.</b> A request can fail in the
 /// redirect loop, in the body stream and in the operation's own classification, and more than one of those
-/// can happen for one request; the compare-and-swap is what makes <c>OnCompleted</c>/<c>OnFailed</c> fire
-/// exactly once between them.
+/// can happen for one request; the compare-and-swap is what makes <c>OnCompleted</c>, <c>OnFailed</c> and
+/// <c>OnRefused</c> fire exactly once between them.
 /// </para>
 /// </remarks>
 internal sealed class FetchObservation
@@ -59,6 +60,36 @@ internal sealed class FetchObservation
     internal FetchInitiator Initiator { get; }
 
     internal int RequestBodyPreviewBytes { get; }
+
+    /// <summary>One request as plain CLR data, for a hop that goes out and for a request that never does.</summary>
+    internal ObservedFetchRequest Describe(
+        Uri url,
+        string method,
+        List<HeaderEntry> headers,
+        ReadOnlyMemory<byte>? body,
+        bool hasBody,
+        int redirectCount = 0,
+        ObservedFetchResponse? redirectResponse = null)
+    {
+        var preview = ReadOnlyMemory<byte>.Empty;
+        if (body is { } bytes && RequestBodyPreviewBytes > 0)
+        {
+            preview = bytes.Slice(0, Math.Min(bytes.Length, RequestBodyPreviewBytes)).ToArray();
+        }
+
+        return new ObservedFetchRequest
+        {
+            Id = Id,
+            Initiator = Initiator,
+            Url = url,
+            Method = method,
+            Headers = FetchTransport.ToFetchHeaders(headers),
+            HasBody = hasBody,
+            BodyPreview = preview,
+            RedirectCount = redirectCount,
+            RedirectResponse = redirectResponse,
+        };
+    }
 
     /// <summary>
     /// Asks the observer what to do with one hop. Unlike every other callback here, a throw is <b>not</b>
@@ -201,6 +232,39 @@ internal sealed class FetchObservation
         try
         {
             _observer.OnFailed(Id, reason, exception);
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    /// <summary>
+    /// The end of a request that was refused before its first hop. The observer was never asked about it, so this
+    /// is where it learns which request it was.
+    /// </summary>
+    internal void Refused(
+        UrlRecord url,
+        string method,
+        List<HeaderEntry> headers,
+        ReadOnlyMemory<byte>? body,
+        bool hasBody,
+        string reason,
+        Exception? exception)
+    {
+        if (!Uri.TryCreate(url.Serialize(), UriKind.Absolute, out var uri))
+        {
+            Failed(reason, exception);
+            return;
+        }
+
+        if (Interlocked.Exchange(ref _terminated, 1) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            _observer.OnRefused(Describe(uri, method, headers, body, hasBody), reason, exception);
         }
         catch (Exception)
         {

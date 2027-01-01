@@ -152,10 +152,14 @@ internal sealed class JsEventSource : JsEventTarget
         var urlFilter = _options.UrlFilter ?? (static _ => true);
 
         // One observation per connection, created before the three refusals below so that a stream the host
-        // never let out is reported as a failure rather than as nothing at all — the same shape a fetch
+        // never let out is reported as refused rather than as nothing at all — the same shape a fetch
         // refused before the transport has, and the same reason: fetch's synchronous half cannot await an
         // OnRequest either.
         var observation = FetchObservation.Create(_state.FetchNetwork.Observer, FetchInitiator.EventSource);
+        var request = BuildRequest();
+
+        void Refused(string reason, Exception? exception = null)
+            => observation?.Refused(request.Url, request.Method, request.Headers, body: null, hasBody: false, reason, exception);
 
         // The same browsing position a fetch has: without the jar and the same-origin reference, a stream
         // from the page's own origin went out with no cookies, and a server that authenticates its streams —
@@ -180,7 +184,7 @@ internal sealed class JsEventSource : JsEventTarget
         if (!policy.Allows(Url, out _))
         {
             var denial = policy.Refusal(Url);
-            observation?.Failed(denial.Message, denial);
+            Refused(denial.Message, denial);
             FailConnectionLater();
             return;
         }
@@ -189,10 +193,9 @@ internal sealed class JsEventSource : JsEventTarget
         // separately, the event streams open, because a stream holds its socket for as long as it lives.
         if (_state.ActiveEventSourceCount >= _options.MaxConcurrentRequests)
         {
-            observation?.Failed(
+            Refused(
                 "The engine already has " + _options.MaxConcurrentRequests.ToString(System.Globalization.CultureInfo.InvariantCulture)
-                + " event streams open.",
-                null);
+                + " event streams open.");
             FailConnectionLater();
             return;
         }
@@ -212,7 +215,7 @@ internal sealed class JsEventSource : JsEventTarget
 
         if (client is null)
         {
-            observation?.Failed("The host's HttpClient factory did not answer with a client.", null);
+            Refused("The host's HttpClient factory did not answer with a client.");
             FailConnectionLater();
             return;
         }
@@ -222,7 +225,7 @@ internal sealed class JsEventSource : JsEventTarget
         var connection = new EventSourceConnection(this, _engine, _cancellation, _options.MaxResponseBytes, LastEventId);
         _connection = connection;
         _state.RegisterEventSource(connection);
-        connection.Start(client, BuildRequest(), policy, observation);
+        connection.Start(client, request, policy, observation);
     }
 
     /// <summary>

@@ -33,10 +33,12 @@ public sealed class BadPortTests
             .Should().Be("undefined | TypeError | NetworkError TypeError");
         requested.Should().NotContain(url => url.Contains(":25/") || url.Contains(":6000/"));
 
-        // A refused subresource and a refused worker import are listed as not fetched, with the reason.
+        // Each of them is listed as not fetched, with the reason: the page's script, the worker's import, and the
+        // fetch that both make.
         page.Requests.Where(r => r.NotFetchedReason is { } reason && reason.Contains("BlockBadPorts"))
             .Select(r => r.Url)
-            .Should().BeEquivalentTo("http://127.0.0.1:25/classic.js", "http://127.0.0.1:25/imported.js");
+            .Should().BeEquivalentTo("http://127.0.0.1:25/classic.js", "http://127.0.0.1:25/imported.js",
+                "http://127.0.0.1:25/data", "http://127.0.0.1:25/data");
     }
 
     [Test]

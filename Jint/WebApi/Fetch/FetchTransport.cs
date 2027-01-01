@@ -737,7 +737,13 @@ internal static class FetchTransport
                     {
                         if (!string.Equals(request.Redirect, JsRequest.RedirectFollow, StringComparison.Ordinal))
                         {
-                            throw new FetchFailureException(FetchFailureKind.PolicyDenied, "A no-cors request that leaves its origin must follow redirects.");
+                            var refusal = new FetchFailureException(FetchFailureKind.PolicyDenied, "A no-cors request that leaves its origin must follow redirects.");
+                            if (redirectCount == 0)
+                            {
+                                observation?.Refused(url, method, headers, body, body is not null || content is not null, refusal.Message, refusal);
+                            }
+
+                            throw refusal;
                         }
 
                         tainting = ResponseTainting.Opaque;
@@ -1358,26 +1364,7 @@ internal static class FetchTransport
         ObservedFetchResponse? redirectResponse,
         CancellationToken cancellationToken)
     {
-        var preview = ReadOnlyMemory<byte>.Empty;
-        if (body is { } bytes && observation.RequestBodyPreviewBytes > 0)
-        {
-            preview = bytes.Length <= observation.RequestBodyPreviewBytes
-                ? bytes.ToArray()
-                : bytes.Slice(0, observation.RequestBodyPreviewBytes).ToArray();
-        }
-
-        var snapshot = new ObservedFetchRequest
-        {
-            Id = observation.Id,
-            Initiator = observation.Initiator,
-            Url = uri,
-            Method = method,
-            Headers = ToFetchHeaders(headers),
-            HasBody = body is not null || content is not null,
-            BodyPreview = preview,
-            RedirectCount = redirectCount,
-            RedirectResponse = redirectResponse,
-        };
+        var snapshot = observation.Describe(uri, method, headers, body, body is not null || content is not null, redirectCount, redirectResponse);
 
         try
         {
@@ -1389,7 +1376,7 @@ internal static class FetchTransport
         }
     }
 
-    private static List<FetchHeader> ToFetchHeaders(List<HeaderEntry> headers)
+    internal static List<FetchHeader> ToFetchHeaders(List<HeaderEntry> headers)
     {
         var result = new List<FetchHeader>(headers.Count);
         foreach (var header in headers)

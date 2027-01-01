@@ -442,9 +442,11 @@ internal interface IPageNetworkListener
     /// <param name="socketId">The socket.</param>
     void WebSocketClosed(string socketId);
 
-    /// <summary>A reference the page saw and deliberately did not follow.</summary>
-    /// <param name="request">The reference, as a request that was never sent.</param>
-    /// <param name="reason">Why the page did not follow it.</param>
+    /// <summary>
+    /// A reference the page saw and deliberately did not follow, or a request of its script that was refused.
+    /// </summary>
+    /// <param name="request">The request that was never sent.</param>
+    /// <param name="reason">Why it was not sent.</param>
     /// <remarks>
     /// <b>A divergence from Chrome, and a deliberate one.</b> Chrome fetches an image; this browser has
     /// nothing to render one with, so it records the reference and opens no socket. Reporting it as a request

@@ -88,6 +88,7 @@ sealed class Observer : FetchObserver
 | `OnInterceptedResponseAsync` | The same, and read the body with `TryReadBodyAsync` within a memory budget of yours. The script still gets the whole body |
 | `OnAuthRequiredAsync` | Give a user name and password, for `Basic` only and once for each request |
 | `OnData`, `OnCompleted`, `OnFailed` | Follow the body and the end |
+| `OnRefused` | See a request that your settings refused before it was sent, with its address. Without an override, `OnFailed` is called |
 
 `TryReadBodyAsync` waits for the whole body, at most until `Fetch.Timeout`. It returns `null` when the body is larger than
 your budget.

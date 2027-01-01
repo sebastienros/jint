@@ -22,10 +22,17 @@ internal static class BadPorts
             && url.Scheme is "http" or "https" or "ws" or "wss"
             && IsBad(port);
 
+    private const string Remedy = "Set Options.WebApi.Fetch.BlockBadPorts to false to allow it.";
+
     /// <summary>What the host is told about a URL <see cref="Blocks"/> refused. Script never reads it.</summary>
     internal static string Explain(UrlRecord url)
-        => $"Port {url.Port} is a bad port of the Fetch Standard, so the request to '{url.Serialize()}' was refused. "
-            + "Set Options.WebApi.Fetch.BlockBadPorts to false to allow it.";
+        => $"Port {url.Port} is a bad port of the Fetch Standard, so the request to '{url.Serialize()}' was refused. {Remedy}";
+
+    /// <summary>
+    /// Whether a failure is <see cref="Explain"/>'s, also inside a longer message. A browser reports such a request
+    /// with a code of its own, and the reason is all that is left of the refusal by then.
+    /// </summary>
+    internal static bool Explains(string reason) => reason.Contains(Remedy, StringComparison.Ordinal);
 
     private static bool IsBad(int port) => port is
         0 or 1 or 7 or 9 or 11 or 13 or 15 or 17 or 19 or 20 or 21 or 22 or 23 or 25 or 37 or 42 or 43 or 53 or 69

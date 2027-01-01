@@ -36,10 +36,12 @@ them.
 
 - **A callback may run on any thread and gets no engine type** (`TheObserverSurfaceMentionsNoEngineType`). A refusal before the
   transport is reported on the engine thread, the rest on a transport thread.
-- **`FetchObservation` makes sure that exactly one of `OnCompleted` and `OnFailed` fires.** Do not check it at the call sites.
+- **`FetchObservation` makes sure that exactly one of `OnCompleted`, `OnFailed` and `OnRefused` fires.** Do not check it at the
+  call sites.
 - **A notification that throws is ignored. A callback that decides and throws fails the request.**
 - **`OnResponseAsync` is asked in `SendForStreamAsync`**, once, for the last response. Every kind of request passes there.
-- **A refusal before the transport reports `OnFailed` without an `OnRequest`** (`ARefusalBeforeTheTransportStillReachesOnFailed`).
+- **A refusal before the first hop goes through `FetchObservation.Refused`, for every kind of request.** No `OnRequestAsync` came
+  before it, so `OnFailed` alone would not say which request it was, and a page's log would lose it (`WebApiFetchRefusalTests`).
 
 ### `blob:` and `data:`
 

@@ -205,12 +205,32 @@ internal sealed class PageNetworkRecorder : FetchObserver, IFetchResponseBodyBud
     /// URL a filter refused.
     /// </summary>
     internal void RecordNotFetched(string url, RequestInitiator initiator, PageRequestKind kind, string reason)
+        => NotFetched(-System.Threading.Interlocked.Increment(ref _syntheticId), url, "GET", initiator, kind, reason);
+
+    /// <summary>
+    /// Records a request of the page's script that was refused before it was sent, as <see cref="RecordNotFetched"/>
+    /// does for a subresource.
+    /// </summary>
+    public override void OnRefused(ObservedFetchRequest request, string reason, Exception? exception)
     {
-        long id;
+        ArgumentNullException.ThrowIfNull(request);
+
+        var (initiator, kind) = Classify(request, Declared(request.Id.Value));
+        NotFetched(request.Id.Value, request.Url.AbsoluteUri, request.Method, initiator, kind, reason, request);
+    }
+
+    private void NotFetched(
+        long id,
+        string url,
+        string method,
+        RequestInitiator initiator,
+        PageRequestKind kind,
+        string reason,
+        ObservedFetchRequest? refused = null)
+    {
         lock (_gate)
         {
-            id = -System.Threading.Interlocked.Increment(ref _syntheticId);
-            _requests.Enqueue(new PageRequest(id, initiator, url, "GET", reason));
+            _requests.Enqueue(new PageRequest(id, initiator, url, method, reason));
             Trim();
         }
 
@@ -226,10 +246,10 @@ internal sealed class PageNetworkRecorder : FetchObserver, IFetchResponseBodyBud
             LoaderId: _loaderId(),
             DocumentUrl: _documentUrl(),
             Url: url,
-            Method: "GET",
-            Headers: [],
-            PostData: null,
-            HasPostData: false,
+            Method: method,
+            Headers: refused is null ? [] : Headers(refused),
+            PostData: refused is null ? null : BodyText(refused),
+            HasPostData: refused is { HasBody: true },
             RedirectCount: 0,
             RedirectResponse: null);
 
@@ -281,17 +301,7 @@ internal sealed class PageNetworkRecorder : FetchObserver, IFetchResponseBodyBud
     public override async ValueTask<FetchInterception?> OnRequestAsync(ObservedFetchRequest request, CancellationToken cancellationToken)
     {
         var declaration = Declared(request.Id.Value);
-        var initiator = declaration?.Initiator
-            ?? (request.Initiator == FetchInitiator.Host ? RequestInitiator.Document : RequestInitiator.Script);
-
-        var kind = declaration?.Kind ?? request.Initiator switch
-        {
-            FetchInitiator.XmlHttpRequest => PageRequestKind.Xhr,
-            FetchInitiator.EventSource => PageRequestKind.EventSource,
-            FetchInitiator.Host => PageRequestKind.Document,
-            _ => PageRequestKind.Fetch,
-        };
-
+        var (initiator, kind) = Classify(request, declaration);
         var entry = Hop(request.Id.Value, initiator, kind, declaration?.RequestId, request.Url, request.Method, request.RedirectCount);
 
         var listener = _listener;
@@ -302,12 +312,7 @@ internal sealed class PageNetworkRecorder : FetchObserver, IFetchResponseBodyBud
             return null;
         }
 
-        var headers = new PageHeader[request.Headers.Count];
-        for (var i = 0; i < headers.Length; i++)
-        {
-            headers[i] = new PageHeader(request.Headers[i].Name, request.Headers[i].Value);
-        }
-
+        var headers = Headers(request);
         var postData = Capture(entry, request);
 
         var hop = new PageNetworkRequest(
@@ -372,6 +377,34 @@ internal sealed class PageNetworkRecorder : FetchObserver, IFetchResponseBodyBud
         }
 
         return Translate(entry, decision);
+    }
+
+    /// <summary>Who asked for a request and what it is for: what the page declared, or what the engine says.</summary>
+    private static (RequestInitiator Initiator, PageRequestKind Kind) Classify(ObservedFetchRequest request, Declaration? declaration)
+    {
+        if (declaration is { } declared)
+        {
+            return (declared.Initiator, declared.Kind);
+        }
+
+        return request.Initiator switch
+        {
+            FetchInitiator.XmlHttpRequest => (RequestInitiator.Script, PageRequestKind.Xhr),
+            FetchInitiator.EventSource => (RequestInitiator.Script, PageRequestKind.EventSource),
+            FetchInitiator.Host => (RequestInitiator.Document, PageRequestKind.Document),
+            _ => (RequestInitiator.Script, PageRequestKind.Fetch),
+        };
+    }
+
+    private static PageHeader[] Headers(ObservedFetchRequest request)
+    {
+        var headers = new PageHeader[request.Headers.Count];
+        for (var i = 0; i < headers.Length; i++)
+        {
+            headers[i] = new PageHeader(request.Headers[i].Name, request.Headers[i].Value);
+        }
+
+        return headers;
     }
 
     /// <summary>
@@ -780,7 +813,7 @@ internal sealed class PageNetworkRecorder : FetchObserver, IFetchResponseBodyBud
     /// </summary>
     /// <remarks>
     /// A reason a listener chose carries its own code and never reaches here; this is the transport's own
-    /// words, which are a sentence rather than a code. Four cases are told apart because a client acts on
+    /// words, which are a sentence rather than a code. Five cases are told apart because a client acts on
     /// each differently, and everything else is the generic failure.
     /// </remarks>
     internal static string NetworkError(string reason, Exception? exception)
@@ -795,6 +828,11 @@ internal sealed class PageNetworkRecorder : FetchObserver, IFetchResponseBodyBud
             }
 
             return reason.Substring(start, end - start);
+        }
+
+        if (BadPorts.Explains(reason))
+        {
+            return PageNetworkErrors.UnsafePort;
         }
 
         for (var inner = exception; inner is not null; inner = inner.InnerException)
@@ -926,15 +964,10 @@ internal sealed class PageNetworkRecorder : FetchObserver, IFetchResponseBodyBud
     /// <summary>Copies as much of the request body as the capture is allowed to keep.</summary>
     private string? Capture(Entry entry, ObservedFetchRequest request)
     {
-        if (!_captureBodies || request.BodyPreview.Length == 0)
+        if (BodyText(request) is not { } text)
         {
             return entry.PostData;
         }
-
-        // Text, because that is what the protocol's postData carries and what every client shows. Bytes that
-        // are not text come back as the replacement character rather than as a refusal, which is what Chrome
-        // does for a form posting binary too.
-        var text = System.Text.Encoding.UTF8.GetString(request.BodyPreview.Span);
 
         lock (_gate)
         {
@@ -943,6 +976,17 @@ internal sealed class PageNetworkRecorder : FetchObserver, IFetchResponseBodyBud
 
         return text;
     }
+
+    /// <summary>The copied part of a request body as text, or <see langword="null"/> when nothing is captured.</summary>
+    /// <remarks>
+    /// Text, because that is what the protocol's postData carries and what every client shows. Bytes that are not
+    /// text come back as the replacement character rather than as a refusal, which is what Chrome does for a form
+    /// posting binary too.
+    /// </remarks>
+    private string? BodyText(ObservedFetchRequest request)
+        => _captureBodies && request.BodyPreview.Length != 0
+            ? System.Text.Encoding.UTF8.GetString(request.BodyPreview.Span)
+            : null;
 
     private Entry Hop(long id, RequestInitiator initiator, PageRequestKind kind, string? requestId, Uri url, string method, int redirectCount)
     {
