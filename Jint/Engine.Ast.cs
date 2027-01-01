@@ -571,10 +571,10 @@ internal sealed class CachedHoistingScope
     /// script, because the scope of an eval's source is cached here too and has no use for it. Engines that build it at
     /// the same time build the same.
     /// </summary>
-    internal GlobalLexicalLayout? GlobalLexicals
-        => LexNames.Declarations.Count == 0 ? null : _globalLexicals ??= GlobalLexicalLayout.Build(LexNames.Declarations);
+    internal SlotLayout? GlobalLexicals
+        => LexNames.Declarations.Count == 0 ? null : _globalLexicals ??= SlotLayout.Build(LexNames.Declarations, isGlobal: true);
 
-    private GlobalLexicalLayout? _globalLexicals;
+    private SlotLayout? _globalLexicals;
 }
 
 internal static class AstPreparationExtensions
@@ -626,8 +626,8 @@ internal static class AstPreparationExtensions
     /// <summary>
     /// The slots for <paramref name="lexNames"/>, which are the lexical declarations of <paramref name="script"/>.
     /// </summary>
-    internal static GlobalLexicalLayout? GetGlobalLexicals(this Script script, List<ScopedDeclaration> lexNames)
+    internal static SlotLayout? GetGlobalLexicals(this Script script, List<ScopedDeclaration> lexNames)
     {
-        return script.UserData is CachedHoistingScope cached ? cached.GlobalLexicals : GlobalLexicalLayout.Build(lexNames);
+        return script.UserData is CachedHoistingScope cached ? cached.GlobalLexicals : SlotLayout.Build(lexNames, isGlobal: true);
     }
 }

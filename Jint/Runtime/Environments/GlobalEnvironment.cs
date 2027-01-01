@@ -221,7 +221,7 @@ internal sealed class GlobalEnvironment : Environment
     /// https://tc39.es/ecma262/#sec-globaldeclarationinstantiation does once nothing can fail any more. The caller has
     /// checked that none of the names is declared yet.
     /// </summary>
-    internal void CreateLexicalBindings(GlobalLexicalLayout layout)
+    internal void CreateLexicalBindings(SlotLayout layout)
     {
         _lexicalMutations++;
         _declarativeRecord.Add(layout);
@@ -636,7 +636,7 @@ internal sealed class GlobalDeclarativeEnvironment : Environment
         return false;
     }
 
-    internal void Add(GlobalLexicalLayout layout)
+    internal void Add(SlotLayout layout)
     {
         var segment = new GlobalLexicalSegment(_engine, layout, _lastSegment);
         _lastSegment = segment;
@@ -772,10 +772,10 @@ internal sealed class GlobalDeclarativeEnvironment : Environment
     }
 
     internal override void CreateMutableBinding(Key name, bool canBeDeleted = false)
-        => Add(GlobalLexicalLayout.ForName(name, isConstant: false));
+        => Add(SlotLayout.ForGlobalName(name, isConstant: false));
 
     internal override void CreateImmutableBinding(Key name, bool strict = true)
-        => Add(GlobalLexicalLayout.ForName(name, isConstant: true));
+        => Add(SlotLayout.ForGlobalName(name, isConstant: true));
 
     /// <summary>
     /// A lexical declaration of a script cannot be deleted.
@@ -831,7 +831,7 @@ internal sealed class GlobalLexicalSegment : DeclarativeEnvironment
 {
     private ScopePath? _pathInGlobalCode;
 
-    internal GlobalLexicalSegment(Engine engine, GlobalLexicalLayout layout, GlobalLexicalSegment? previous) : base(engine)
+    internal GlobalLexicalSegment(Engine engine, SlotLayout layout, GlobalLexicalSegment? previous) : base(engine)
     {
         _slotNames = layout.Names;
         _slots = layout.CreateSlots();
@@ -862,46 +862,4 @@ internal sealed class GlobalLexicalSegment : DeclarativeEnvironment
 
         return _pathInGlobalCode;
     }
-}
-
-/// <summary>
-/// The names of a <see cref="GlobalLexicalSegment"/> and what its bindings are before they are initialized. Belongs to the
-/// script and no engine, so that all engines that run a prepared script share it.
-/// </summary>
-internal sealed class GlobalLexicalLayout
-{
-    private readonly Binding[] _templates;
-
-    private GlobalLexicalLayout(Key[] names, Binding[] templates)
-    {
-        Names = names;
-        _templates = templates;
-    }
-
-    /// <summary>
-    /// The layout of a script's lexical declarations, or null for a script that has none.
-    /// </summary>
-    internal static GlobalLexicalLayout? Build(List<ScopedDeclaration> declarations)
-    {
-        var count = 0;
-        foreach (var declaration in declarations)
-        {
-            count += declaration.BoundNames.Length;
-        }
-
-        if (count == 0)
-        {
-            return null;
-        }
-
-        DeclarationCacheBuilder.BuildSlots(declarations, count, isGlobal: true, out var names, out var templates);
-        return new GlobalLexicalLayout(names, templates);
-    }
-
-    internal static GlobalLexicalLayout ForName(Key name, bool isConstant)
-        => new([name], [Binding.ForLexicalDeclaration(isConstant, isGlobal: true)]);
-
-    internal Key[] Names { get; }
-
-    internal Binding[] CreateSlots() => (Binding[]) _templates.Clone();
 }

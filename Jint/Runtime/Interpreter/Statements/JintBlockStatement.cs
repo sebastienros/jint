@@ -99,7 +99,7 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
             {
                 oldEnv = engine.ExecutionContext.LexicalEnvironment;
 
-                if (blockState.SlotNames is not null)
+                if (blockState.Layout is { } layout)
                 {
                     // Try to reuse this handler's cached environment (per engine by construction)
                     var cachedEnv = _cachedEnv;
@@ -115,9 +115,7 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
                     else
                     {
                         // Create new environment with fixed-slot storage
-                        blockEnv = JintEnvironment.NewDeclarativeEnvironment(engine, oldEnv);
-                        blockEnv._slotNames = blockState.SlotNames;
-                        blockEnv._slots = (Binding[]) blockState.SlotTemplates!.Clone();
+                        blockEnv = layout.CreateEnvironment(engine, oldEnv);
                         if (blockState.DeclaresFunction)
                         {
                             JintStatementList.InstantiateBlockFunctions(blockEnv, blockState.DeclarationCache);
@@ -207,7 +205,7 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
         if (_blockState.CanReuseEnvironment && !engine._isDebugMode)
         {
             blockEnv._outerEnv = null;
-            ResetSlots(blockEnv._slots!, _blockState.SlotTemplates!);
+            _blockState.Layout!.Reset(blockEnv);
             _cachedEnv = blockEnv;
         }
     }
@@ -367,28 +365,6 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
     }
 
     /// <summary>
-    /// Reset the slots of a reused block environment to the pre-computed templates.
-    /// Hand-rolled small-array fast path: typical block scopes hold 1-3 bindings, where the
-    /// JIT can unroll this loop and avoid the Span construction + generic copy of CopyTo.
-    /// </summary>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private static void ResetSlots(Binding[] slots, Binding[] templates)
-    {
-        var len = slots.Length;
-        if (len == templates.Length && len <= 4)
-        {
-            for (var i = 0; i < len; i++)
-            {
-                slots[i] = templates[i];
-            }
-        }
-        else
-        {
-            templates.AsSpan().CopyTo(slots);
-        }
-    }
-
-    /// <summary>
     /// Pre-computed block scope state, cached on AST node UserData.
     /// </summary>
     internal sealed class BlockState
@@ -398,8 +374,9 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
 
         // Fixed-slot storage for block scopes with 1-16 bindings, whatever declares them. The names are also the layout
         // by which a site inside the block recognises the scope of the next entry (ScopePath).
-        public readonly Key[]? SlotNames;
-        public readonly Binding[]? SlotTemplates;
+        public readonly SlotLayout? Layout;
+
+        public Key[]? SlotNames => Layout?.Names;
 
         // Whether SlotNames has functions, which are initialized on entry and not by a statement.
         public readonly bool DeclaresFunction;
@@ -441,17 +418,16 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
                 return;
             }
 
-            DeclarationCacheBuilder.BuildSlots(Declarations, totalBindings, isGlobal: false, out var slotNames, out var slotTemplates);
-            if (DeclaresFunction && HasDuplicates(slotNames))
+            var layout = SlotLayout.Build(Declarations, isGlobal: false)!;
+            if (DeclaresFunction && HasDuplicates(layout.Names))
             {
                 // sloppy code may declare a function twice in one block, and a layout has a name once
                 return;
             }
 
-            SlotNames = slotNames;
-            SlotTemplates = slotTemplates;
+            Layout = layout;
             CanReuseEnvironment = !JintFunctionDefinition.EnvironmentEscapeAstVisitor.MayEscape(blockStatement);
-            AllBodySlotsInitBeforeUse = CanReuseEnvironment && ComputeAllSlotsInitializedBeforeUse(blockStatement, slotNames);
+            AllBodySlotsInitBeforeUse = CanReuseEnvironment && ComputeAllSlotsInitializedBeforeUse(blockStatement, layout.Names);
         }
 
         private static bool HasDuplicates(Key[] names)
