@@ -157,12 +157,7 @@ internal sealed partial class PlainTimePrototype : Prototype
         const long nsPerDay = TemporalHelpers.NanosecondsPerDay;
         totalNanoseconds = ((totalNanoseconds % nsPerDay) + nsPerDay) % nsPerDay;
 
-        return _constructor.Construct(NanosecondsToTime((long) totalNanoseconds));
-    }
-
-    private static IsoTime NanosecondsToTime(long nanoseconds)
-    {
-        return TemporalHelpers.NanosecondsToTime(nanoseconds);
+        return _constructor.Construct(TemporalHelpers.NanosecondsToTime((long) totalNanoseconds));
     }
 
     /// <summary>
@@ -170,42 +165,19 @@ internal sealed partial class PlainTimePrototype : Prototype
     /// </summary>
     [JsFunction(Length = 1)]
     private JsDuration Until(JsValue thisObject, JsValue other, JsValue options)
-    {
-        var plainTime = ValidatePlainTime(thisObject);
-        var otherTime = _constructor.ToTemporalTime(other, "constrain");
-        // Time units for PlainTime operations
-        var timeUnits = new[] { "hour", "minute", "second", "millisecond", "microsecond", "nanosecond" };
-
-        // GetDifferenceSettings reads options in correct order per spec
-        var fallbackSmallestUnit = "nanosecond";
-        var fallbackLargestUnit = "auto"; // Will be resolved after reading smallestUnit
-
-        var settings = TemporalHelpers.GetDifferenceSettings(
-            _realm,
-            options,
-            "until",
-            fallbackSmallestUnit,
-            fallbackLargestUnit,
-            timeUnits);
-
-        // Resolve "auto" largestUnit to LargerOfTwoTemporalUnits(smallestUnit, "hour")
-        var largestUnit = settings.LargestUnit;
-        if (string.Equals(largestUnit, "auto", StringComparison.Ordinal))
-        {
-            largestUnit = TemporalHelpers.LargerOfTwoTemporalUnits(settings.SmallestUnit, "hour");
-        }
-
-        ValidateUnitRange(largestUnit, settings.SmallestUnit);
-        ValidateRoundingIncrement(settings.SmallestUnit, settings.RoundingIncrement);
-
-        return DifferenceTemporalPlainTime(plainTime, otherTime, largestUnit, settings.SmallestUnit, settings.RoundingMode, settings.RoundingIncrement, negate: false);
-    }
+        => Difference(thisObject, other, options, isSince: false);
 
     /// <summary>
     /// https://tc39.es/proposal-temporal/#sec-temporal.plaintime.prototype.since
     /// </summary>
     [JsFunction(Length = 1)]
     private JsDuration Since(JsValue thisObject, JsValue other, JsValue options)
+        => Difference(thisObject, other, options, isSince: true);
+
+    /// <summary>
+    /// What until and since share: they differ in the sign of the result and in the direction it is rounded.
+    /// </summary>
+    private JsDuration Difference(JsValue thisObject, JsValue other, JsValue options, bool isSince)
     {
         var plainTime = ValidatePlainTime(thisObject);
         var otherTime = _constructor.ToTemporalTime(other, "constrain");
@@ -213,16 +185,13 @@ internal sealed partial class PlainTimePrototype : Prototype
         var timeUnits = new[] { "hour", "minute", "second", "millisecond", "microsecond", "nanosecond" };
 
         // GetDifferenceSettings reads options in correct order per spec
-        // and negates rounding mode for "since" operation
-        var fallbackSmallestUnit = "nanosecond";
-        var fallbackLargestUnit = "auto"; // Will be resolved after reading smallestUnit
-
+        // and negates the rounding mode for "since"
         var settings = TemporalHelpers.GetDifferenceSettings(
             _realm,
             options,
-            "since",
-            fallbackSmallestUnit,
-            fallbackLargestUnit,
+            isSince ? "since" : "until",
+            "nanosecond",
+            "auto", // resolved below, once smallestUnit is known
             timeUnits);
 
         // Resolve "auto" largestUnit to LargerOfTwoTemporalUnits(smallestUnit, "hour")
@@ -235,7 +204,7 @@ internal sealed partial class PlainTimePrototype : Prototype
         ValidateUnitRange(largestUnit, settings.SmallestUnit);
         ValidateRoundingIncrement(settings.SmallestUnit, settings.RoundingIncrement);
 
-        return DifferenceTemporalPlainTime(plainTime, otherTime, largestUnit, settings.SmallestUnit, settings.RoundingMode, settings.RoundingIncrement, negate: true);
+        return DifferenceTemporalPlainTime(plainTime, otherTime, largestUnit, settings.SmallestUnit, settings.RoundingMode, settings.RoundingIncrement, negate: isSince);
     }
 
     /// <summary>
@@ -362,7 +331,7 @@ internal sealed partial class PlainTimePrototype : Prototype
         // Constrain to valid time range (0 to 24 hours)
         roundedNanoseconds = ((roundedNanoseconds % TemporalHelpers.NanosecondsPerDay) + TemporalHelpers.NanosecondsPerDay) % TemporalHelpers.NanosecondsPerDay;
 
-        return _constructor.Construct(NanosecondsToTime(roundedNanoseconds));
+        return _constructor.Construct(TemporalHelpers.NanosecondsToTime(roundedNanoseconds));
     }
 
     /// <summary>
@@ -482,11 +451,11 @@ internal sealed partial class PlainTimePrototype : Prototype
                 var rounded = RoundToIncrement(ns, incrementNs, roundingMode);
                 // Wrap around day boundary
                 rounded = ((rounded % TemporalHelpers.NanosecondsPerDay) + TemporalHelpers.NanosecondsPerDay) % TemporalHelpers.NanosecondsPerDay;
-                plainTime = _constructor.Construct(NanosecondsToTime(rounded));
+                plainTime = _constructor.Construct(TemporalHelpers.NanosecondsToTime(rounded));
             }
         }
 
-        return new JsString(FormatTime(plainTime.IsoTime, precision));
+        return new JsString(TemporalHelpers.FormatIsoTime(plainTime.IsoTime, precision));
     }
 
     /// <summary>
@@ -496,7 +465,7 @@ internal sealed partial class PlainTimePrototype : Prototype
     private JsString ToJSON(JsValue thisObject)
     {
         var plainTime = ValidatePlainTime(thisObject);
-        return new JsString(FormatTime(plainTime.IsoTime, -1));
+        return new JsString(TemporalHelpers.FormatIsoTime(plainTime.IsoTime, -1));
     }
 
     /// <summary>
@@ -526,57 +495,10 @@ internal sealed partial class PlainTimePrototype : Prototype
     }
 
     /// <summary>
-    /// Formats a time as ISO 8601 string with the specified precision.
-    /// precision: -1 = auto (trim trailing zeros), -2 = minute (omit seconds), 0-9 = exact fractional digits
-    /// </summary>
-    private static string FormatTime(IsoTime time, int precision)
-    {
-        var sb = new ValueStringBuilder();
-        sb.Append(time.Hour.ToString("D2", CultureInfo.InvariantCulture));
-        sb.Append(':');
-        sb.Append(time.Minute.ToString("D2", CultureInfo.InvariantCulture));
-
-        if (precision == -2)
-        {
-            // Minute precision - omit seconds
-            return sb.ToString();
-        }
-
-        sb.Append(':');
-        sb.Append(time.Second.ToString("D2", CultureInfo.InvariantCulture));
-
-        var subSecondNs = time.Millisecond * 1_000_000L + time.Microsecond * 1_000L + time.Nanosecond;
-
-        if (precision == -1)
-        {
-            // Auto: show subsecond digits only if non-zero, trimming trailing zeros
-            if (subSecondNs != 0)
-            {
-                sb.Append('.');
-                var fraction = subSecondNs.ToString("D9", CultureInfo.InvariantCulture).TrimEnd('0');
-                sb.Append(fraction);
-            }
-        }
-        else if (precision > 0)
-        {
-            // Show exactly N fractional digits
-            sb.Append('.');
-            var fraction = subSecondNs.ToString("D9", CultureInfo.InvariantCulture);
-            sb.Append(fraction.AsSpan(0, precision));
-        }
-        // precision == 0: no fractional part
-
-        return sb.ToString();
-    }
-
-    /// <summary>
     /// Use the central ToTemporalDuration to properly validate duration arguments.
     /// </summary>
     private DurationRecord ToTemporalDurationRecord(JsValue value)
-    {
-        var duration = _realm.Intrinsics.TemporalDuration.ToTemporalDuration(value);
-        return duration.DurationRecord;
-    }
+        => _realm.Intrinsics.TemporalDuration.ToDurationRecord(value);
 
     private void RejectObjectWithCalendarOrTimeZone(ObjectInstance obj)
     {

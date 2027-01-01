@@ -1,6 +1,4 @@
-using System.IO.Compression;
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Threading;
 using Jint.Runtime;
 
@@ -37,6 +35,9 @@ namespace Jint.Native.Intl.Data;
 /// </remarks>
 internal sealed partial class DateTimeCalendarPatternData
 {
+    /// <summary>What a failure calls this data.</summary>
+    private const string Description = "calendar pattern";
+
     private const byte FormatVersion = 2;
 
     /// <summary>The calendar slots before the months: date, time and atTime formats, appendItems and the interval fallback.</summary>
@@ -259,7 +260,7 @@ internal sealed partial class DateTimeCalendarPatternData
     /// </summary>
     private static CalendarRecord[] ReadRecords(Index index, in BlockEntry block, byte[] bytes, int calendar)
     {
-        var reader = new ByteReader(bytes);
+        var reader = new CldrDataReader(bytes, Description);
         var records = new CalendarRecord[block.LocaleCount];
         for (var locale = 0; locale < records.Length; locale++)
         {
@@ -278,63 +279,15 @@ internal sealed partial class DateTimeCalendarPatternData
 
         if (!reader.AtEnd)
         {
-            Throw.InvalidOperationException("The calendar pattern data is corrupt.");
+            reader.ThrowCorrupt();
         }
 
         return records;
     }
 
-    private static CalendarRecord ReadRecord(ref ByteReader reader, CalendarLayout layout)
+    private static CalendarRecord ReadRecord(ref CldrDataReader reader, CalendarLayout layout)
     {
-        var count = reader.ReadVarint();
-        var slotIndexes = new byte[count];
-        var slotValues = new string[count];
-        var slot = -1;
-        for (var j = 0; j < count; j++)
-        {
-            slot += reader.ReadVarint() + 1;
-            if (slot >= layout.SlotCount || slot > byte.MaxValue)
-            {
-                Throw.InvalidOperationException("The calendar pattern data is corrupt.");
-            }
-
-            slotIndexes[j] = (byte) slot;
-            slotValues[j] = reader.ReadString();
-        }
-
-        var set = new DateTimeSkeletonPattern[reader.ReadVarint()];
-        for (var j = 0; j < set.Length; j++)
-        {
-            set[j] = new DateTimeSkeletonPattern(reader.ReadString(), reader.ReadString());
-            if (j > 0 && string.CompareOrdinal(set[j - 1].Skeleton, set[j].Skeleton) >= 0)
-            {
-                Throw.InvalidOperationException("The calendar pattern data is corrupt.");
-            }
-        }
-
-        var removed = new string[reader.ReadVarint()];
-        for (var j = 0; j < removed.Length; j++)
-        {
-            removed[j] = reader.ReadString();
-        }
-
-        var setIntervals = new DateTimeIntervalPattern[reader.ReadVarint()];
-        for (var j = 0; j < setIntervals.Length; j++)
-        {
-            var skeleton = reader.ReadString();
-            setIntervals[j] = new DateTimeIntervalPattern(skeleton, reader.ReadField(), reader.ReadString());
-            if (j > 0 && DateTimeIntervalPattern.Compare(in setIntervals[j - 1], in setIntervals[j]) >= 0)
-            {
-                Throw.InvalidOperationException("The calendar pattern data is corrupt.");
-            }
-        }
-
-        var removedIntervals = new DateTimeIntervalPattern[reader.ReadVarint()];
-        for (var j = 0; j < removedIntervals.Length; j++)
-        {
-            var skeleton = reader.ReadString();
-            removedIntervals[j] = new DateTimeIntervalPattern(skeleton, reader.ReadField(), "");
-        }
+        var record = DateTimePatternRecord.Read(ref reader, layout.SlotCount);
 
         var ownKeys = new string[layout.ChainLength][];
         for (var c = 0; c < ownKeys.Length; c++)
@@ -348,10 +301,10 @@ internal sealed partial class DateTimeCalendarPatternData
             ownKeys[c] = keys;
         }
 
-        return new CalendarRecord(new DateTimePatternRecord(slotIndexes, slotValues, set, removed, setIntervals, removedIntervals), ownKeys);
+        return new CalendarRecord(record, ownKeys);
     }
 
-    private static void SkipRecord(ref ByteReader reader, CalendarLayout layout)
+    private static void SkipRecord(ref CldrDataReader reader, CalendarLayout layout)
     {
         var count = reader.ReadVarint();
         for (var j = 0; j < count; j++)
@@ -419,25 +372,25 @@ internal sealed partial class DateTimeCalendarPatternData
         {
             if (stream.ReadByte() != 'J' || stream.ReadByte() != 'D' || stream.ReadByte() != 'T' || stream.ReadByte() != 'C' || stream.ReadByte() != FormatVersion)
             {
-                CldrDataSet.ThrowMismatch("calendar pattern", nameof(DateTimeCalendarPatternData));
+                CldrDataSet.ThrowMismatch(Description, nameof(DateTimeCalendarPatternData));
             }
 
-            rawLength = ReadVarint(stream);
-            compressedLength = ReadVarint(stream);
+            rawLength = CldrDataReader.ReadVarint(stream, Description);
+            compressedLength = CldrDataReader.ReadVarint(stream, Description);
             indexStart = stream.Position;
         }
 
-        var reader = new ByteReader(Inflate(indexStart, compressedLength, rawLength));
+        var reader = new CldrDataReader(Inflate(indexStart, compressedLength, rawLength), Description);
         if (!string.Equals(reader.ReadString(), CldrVersion, StringComparison.Ordinal)
             || !string.Equals(CldrVersion, DateTimePatternData.CldrVersion, StringComparison.Ordinal))
         {
-            CldrDataSet.ThrowMismatch("calendar pattern", nameof(DateTimeCalendarPatternData));
+            CldrDataSet.ThrowMismatch(Description, nameof(DateTimeCalendarPatternData));
         }
 
         var calendars = new CalendarLayout[reader.ReadVarint()];
         if (calendars.Length != CalendarCount || calendars.Length != Identifiers.Length)
         {
-            CldrDataSet.ThrowMismatch("calendar pattern", nameof(DateTimeCalendarPatternData));
+            CldrDataSet.ThrowMismatch(Description, nameof(DateTimeCalendarPatternData));
         }
 
         for (var c = 0; c < calendars.Length; c++)
@@ -482,7 +435,7 @@ internal sealed partial class DateTimeCalendarPatternData
             var localeCount = reader.ReadVarint();
             if (first + localeCount > localeIds.Count || !string.Equals(DateTimePatternData.LanguageOf(localeIds[first]), language, StringComparison.Ordinal))
             {
-                CldrDataSet.ThrowMismatch("calendar pattern", nameof(DateTimeCalendarPatternData));
+                CldrDataSet.ThrowMismatch(Description, nameof(DateTimeCalendarPatternData));
             }
 
             blocks[block] = new BlockEntry(offset, blockCompressedLength, blockRawLength, first, localeCount);
@@ -496,7 +449,7 @@ internal sealed partial class DateTimeCalendarPatternData
 
         if (!reader.AtEnd || first != localeIds.Count || first != LocaleCount)
         {
-            CldrDataSet.ThrowMismatch("calendar pattern", nameof(DateTimeCalendarPatternData));
+            CldrDataSet.ThrowMismatch(Description, nameof(DateTimeCalendarPatternData));
         }
 
         return new Index(calendars, blocks, localeIds, localeBlocks);
@@ -535,56 +488,14 @@ internal sealed partial class DateTimeCalendarPatternData
 
         if (!ok)
         {
-            CldrDataSet.ThrowMismatch("calendar pattern", nameof(DateTimeCalendarPatternData));
+            CldrDataSet.ThrowMismatch(Description, nameof(DateTimeCalendarPatternData));
         }
     }
 
     private byte[] Inflate(long offset, int compressedLength, int rawLength)
     {
         using var stream = _openResource();
-        if (offset + compressedLength > stream.Length)
-        {
-            Throw.InvalidOperationException("The embedded calendar pattern data is truncated.");
-        }
-
-        stream.Position = offset;
-        using var inflate = new DeflateStream(stream, CompressionMode.Decompress);
-        var raw = new byte[rawLength];
-        var read = 0;
-        while (read < raw.Length)
-        {
-            var count = inflate.Read(raw, read, raw.Length - read);
-            if (count == 0)
-            {
-                Throw.InvalidOperationException("The embedded calendar pattern data is truncated.");
-            }
-
-            read += count;
-        }
-
-        return raw;
-    }
-
-    private static int ReadVarint(Stream stream)
-    {
-        var result = 0;
-        for (var shift = 0; shift < 32; shift += 7)
-        {
-            var b = stream.ReadByte();
-            if (b < 0)
-            {
-                break;
-            }
-
-            result |= (b & 0x7F) << shift;
-            if (b < 0x80)
-            {
-                return result;
-            }
-        }
-
-        Throw.InvalidOperationException("The embedded calendar pattern data is corrupt.");
-        return 0;
+        return CldrDataReader.Inflate(stream, offset, compressedLength, rawLength, Description);
     }
 
     /// <summary>One calendar's account of itself in the index.</summary>
@@ -716,76 +627,5 @@ internal sealed partial class DateTimeCalendarPatternData
 
         /// <summary>Each locale's data of each calendar, once built.</summary>
         internal readonly Level?[] Levels;
-    }
-
-    private struct ByteReader
-    {
-        private readonly byte[] _bytes;
-        private int _position;
-
-        internal ByteReader(byte[] bytes)
-        {
-            _bytes = bytes;
-            _position = 0;
-        }
-
-        internal readonly bool AtEnd => _position == _bytes.Length;
-
-        internal int ReadVarint()
-        {
-            var result = 0;
-            for (var shift = 0; shift < 32; shift += 7)
-            {
-                if ((uint) _position >= (uint) _bytes.Length)
-                {
-                    break;
-                }
-
-                var b = _bytes[_position++];
-                result |= (b & 0x7F) << shift;
-                if (b < 0x80)
-                {
-                    return result;
-                }
-            }
-
-            Throw.InvalidOperationException("The embedded calendar pattern data is corrupt.");
-            return 0;
-        }
-
-        /// <summary>An interval pattern's field: one of <c>G y M d a h m</c>.</summary>
-        internal char ReadField()
-        {
-            if ((uint) _position >= (uint) _bytes.Length || "GyMdahm".IndexOf((char) _bytes[_position]) < 0)
-            {
-                Throw.InvalidOperationException("The embedded calendar pattern data is corrupt.");
-            }
-
-            return (char) _bytes[_position++];
-        }
-
-        internal string ReadString()
-        {
-            var length = ReadVarint();
-            if (length > _bytes.Length - _position)
-            {
-                Throw.InvalidOperationException("The embedded calendar pattern data is corrupt.");
-            }
-
-            var value = Encoding.UTF8.GetString(_bytes, _position, length);
-            _position += length;
-            return value;
-        }
-
-        internal void SkipString()
-        {
-            var length = ReadVarint();
-            if (length > _bytes.Length - _position)
-            {
-                Throw.InvalidOperationException("The embedded calendar pattern data is corrupt.");
-            }
-
-            _position += length;
-        }
     }
 }

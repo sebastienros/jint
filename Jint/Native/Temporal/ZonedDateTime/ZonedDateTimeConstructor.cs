@@ -255,7 +255,7 @@ internal sealed partial class ZonedDateTimeConstructor : Constructor
         var provider = _engine.Options.Temporal.TimeZoneProvider;
 
         // Calculate local date-time as nanoseconds
-        var localNs = IsoDateTimeToNanoseconds(dateTime);
+        var localNs = TemporalHelpers.IsoDateTimeToNanoseconds(dateTime);
 
         // Determine offsetBehaviour per spec
         // If hasUtcDesignator (Z present), offsetBehaviour = "exact"
@@ -393,15 +393,6 @@ internal sealed partial class ZonedDateTimeConstructor : Constructor
 
         return new IsoDateTime(newDate, new IsoTime(newHour, dateTime.Minute, dateTime.Second,
             dateTime.Millisecond, dateTime.Microsecond, dateTime.Nanosecond));
-    }
-
-    private static BigInteger IsoDateTimeToNanoseconds(IsoDateTime dateTime)
-    {
-        var days = TemporalHelpers.IsoDateToDays(dateTime.Year, dateTime.Month, dateTime.Day);
-        BigInteger ns = days;
-        ns *= TemporalHelpers.NanosecondsPerDay;
-        ns += dateTime.Time.TotalNanoseconds();
-        return ns;
     }
 
     private BigInteger ToBigInt(JsValue value)

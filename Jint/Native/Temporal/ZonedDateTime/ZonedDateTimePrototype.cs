@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Text;
 using Jint.Native.Object;
 using Jint.Native.Symbol;
 using Jint.Runtime;
@@ -125,18 +126,7 @@ internal sealed partial class ZonedDateTimePrototype : Prototype
 
     [JsAccessor("epochMilliseconds")]
     private JsNumber GetEpochMilliseconds(JsValue thisObject) =>
-        JsNumber.Create((double) FloorDivide(ValidateZonedDateTime(thisObject).EpochNanoseconds, 1_000_000));
-
-    private static BigInteger FloorDivide(BigInteger dividend, long divisor)
-    {
-        var result = dividend / divisor;
-        if (dividend % divisor != 0 && (dividend < 0) != (divisor < 0))
-        {
-            result -= 1;
-        }
-
-        return result;
-    }
+        JsNumber.Create((double) TemporalHelpers.FloorDivide(ValidateZonedDateTime(thisObject).EpochNanoseconds, 1_000_000));
 
     [JsAccessor("epochNanoseconds")]
     private JsBigInt GetEpochNanoseconds(JsValue thisObject) =>
@@ -371,7 +361,7 @@ internal sealed partial class ZonedDateTimePrototype : Prototype
     private JsZonedDateTime Add(JsValue thisObject, JsValue temporalDurationLike, JsValue options)
     {
         var zdt = ValidateZonedDateTime(thisObject);
-        var duration = ToDurationRecord(temporalDurationLike);
+        var duration = _realm.Intrinsics.TemporalDuration.ToDurationRecord(temporalDurationLike);
         var overflow = TemporalHelpers.GetOverflowOption(_realm, options);
 
         var newEpochNs = AddDurationToZonedDateTime(zdt, duration, overflow);
@@ -387,7 +377,7 @@ internal sealed partial class ZonedDateTimePrototype : Prototype
     private JsZonedDateTime Subtract(JsValue thisObject, JsValue temporalDurationLike, JsValue options)
     {
         var zdt = ValidateZonedDateTime(thisObject);
-        var duration = ToDurationRecord(temporalDurationLike);
+        var duration = _realm.Intrinsics.TemporalDuration.ToDurationRecord(temporalDurationLike);
         var negatedDuration = duration.Negated();
         var overflow = TemporalHelpers.GetOverflowOption(_realm, options);
 
@@ -552,7 +542,7 @@ internal sealed partial class ZonedDateTimePrototype : Prototype
 
             // Get epoch nanoseconds for the rounded date-time, preserving the offset
             var roundedDateTime = new IsoDateTime(newDate, newTime);
-            var localNs = IsoDateTimeToNanoseconds(roundedDateTime);
+            var localNs = TemporalHelpers.IsoDateTimeToNanoseconds(roundedDateTime);
             var offsetNanoseconds = zdt.OffsetNanoseconds;
             epochNanoseconds = localNs - offsetNanoseconds;
         }
@@ -805,10 +795,11 @@ internal sealed partial class ZonedDateTimePrototype : Prototype
 
         // Apply rounding if smallestUnit is specified
         // Skip rounding if precision is "auto" (handled during formatting)
+        var precisionValue = -1;
         if (precision != null && !string.Equals(precision, "auto", StringComparison.Ordinal))
         {
             // Parse precision
-            int precisionValue = int.Parse(precision, System.Globalization.CultureInfo.InvariantCulture);
+            precisionValue = int.Parse(precision, System.Globalization.CultureInfo.InvariantCulture);
 
             // Determine smallestUnit and increment from precision
             string smallestUnit;
@@ -871,14 +862,14 @@ internal sealed partial class ZonedDateTimePrototype : Prototype
             zdt = _constructor.Construct(roundedEpochNs, timeZone, calendar);
         }
 
-        return new JsString(FormatZonedDateTime(zdt, showCalendar, showTimeZone, showOffset, precision));
+        return new JsString(FormatZonedDateTime(zdt, showCalendar, showTimeZone, showOffset, precisionValue));
     }
 
     [JsFunction]
     private JsString ToJSON(JsValue thisObject)
     {
         var zdt = ValidateZonedDateTime(thisObject);
-        return new JsString(FormatZonedDateTime(zdt, "auto", "auto", "auto", null));
+        return new JsString(FormatZonedDateTime(zdt, "auto", "auto", "auto", precision: -1));
     }
 
     /// <summary>
@@ -930,38 +921,30 @@ internal sealed partial class ZonedDateTimePrototype : Prototype
         return TemporalHelpers.RoundNumberToIncrement(nanoseconds, incrementNs, roundingMode);
     }
 
-    private static string FormatZonedDateTime(JsZonedDateTime zdt, string showCalendar, string showTimeZone, string showOffset, string? precision)
+    private static string FormatZonedDateTime(JsZonedDateTime zdt, string showCalendar, string showTimeZone, string showOffset, int precision)
     {
         var dt = zdt.GetIsoDateTime();
-        var dateStr = TemporalHelpers.FormatIsoDate(dt.Date);
-        var timeStr = TemporalHelpers.FormatIsoTime(dt.Time, precision);
-
-        var result = $"{dateStr}T{timeStr}";
+        var sb = new ValueStringBuilder();
+        TemporalHelpers.AppendIsoDate(ref sb, dt.Date);
+        sb.Append('T');
+        TemporalHelpers.AppendIsoTime(ref sb, dt.Time, precision);
 
         // Add offset
         if (!string.Equals(showOffset, "never", StringComparison.Ordinal))
         {
-            var offsetStr = TemporalHelpers.FormatOffsetRounded(zdt.OffsetNanoseconds);
-            result += offsetStr;
+            sb.Append(TemporalHelpers.FormatOffsetRounded(zdt.OffsetNanoseconds));
         }
 
         // Add time zone
         if (!string.Equals(showTimeZone, "never", StringComparison.Ordinal))
         {
-            var tzPrefix = string.Equals(showTimeZone, "critical", StringComparison.Ordinal) ? "!" : "";
-            result += $"[{tzPrefix}{zdt.TimeZone}]";
+            sb.Append(string.Equals(showTimeZone, "critical", StringComparison.Ordinal) ? "[!" : "[");
+            sb.Append(zdt.TimeZone);
+            sb.Append(']');
         }
 
-        // Add calendar
-        if (string.Equals(showCalendar, "always", StringComparison.Ordinal) ||
-            (string.Equals(showCalendar, "auto", StringComparison.Ordinal) && !string.Equals(zdt.Calendar, "iso8601", StringComparison.Ordinal)) ||
-            string.Equals(showCalendar, "critical", StringComparison.Ordinal))
-        {
-            var prefix = string.Equals(showCalendar, "critical", StringComparison.Ordinal) ? "!" : "";
-            result += $"[{prefix}u-ca={zdt.Calendar}]";
-        }
-
-        return result;
+        TemporalHelpers.AppendCalendarAnnotation(ref sb, zdt.Calendar, showCalendar);
+        return sb.ToString();
     }
 
     private BigInteger GetStartOfDayInstant(JsZonedDateTime zdt, ITimeZoneProvider provider)
@@ -1096,102 +1079,6 @@ internal sealed partial class ZonedDateTimePrototype : Prototype
         return _realm.Intrinsics.TemporalDuration.Construct(finalResult);
     }
 
-    private DurationRecord ToDurationRecord(JsValue value)
-    {
-        if (value is JsDuration dur)
-        {
-            return dur.DurationRecord;
-        }
-
-        if (value.IsString())
-        {
-            var parsed = TemporalHelpers.ParseDuration(value.ToString());
-            if (parsed is null)
-            {
-                Throw.RangeError(_realm, "Invalid duration string");
-            }
-
-            // Validate parsed duration is within valid range (years/months/weeks < 2^32, etc.)
-            if (!TemporalHelpers.IsValidDuration(parsed.Value))
-            {
-                Throw.RangeError(_realm, "Invalid duration");
-            }
-
-            return parsed.Value;
-        }
-
-        if (value.IsObject())
-        {
-            var obj = value.AsObject();
-            // Read properties in alphabetical order per spec
-            var hasAny = false;
-            var days = GetDoubleProperty(obj, "days", 0, ref hasAny);
-            var hours = GetDoubleProperty(obj, "hours", 0, ref hasAny);
-            var microseconds = GetDoubleProperty(obj, "microseconds", 0, ref hasAny);
-            var milliseconds = GetDoubleProperty(obj, "milliseconds", 0, ref hasAny);
-            var minutes = GetDoubleProperty(obj, "minutes", 0, ref hasAny);
-            var months = GetDoubleProperty(obj, "months", 0, ref hasAny);
-            var nanoseconds = GetDoubleProperty(obj, "nanoseconds", 0, ref hasAny);
-            var seconds = GetDoubleProperty(obj, "seconds", 0, ref hasAny);
-            var weeks = GetDoubleProperty(obj, "weeks", 0, ref hasAny);
-            var years = GetDoubleProperty(obj, "years", 0, ref hasAny);
-
-            if (!hasAny)
-            {
-                Throw.TypeError(_realm, "Duration object must have at least one temporal property");
-            }
-
-            var record = new DurationRecord(years, months, weeks, days, hours, minutes, seconds, milliseconds, microseconds, nanoseconds);
-
-            if (!TemporalHelpers.IsValidDuration(record))
-            {
-                Throw.RangeError(_realm, "Invalid duration");
-            }
-
-            return record;
-        }
-
-        Throw.TypeError(_realm, "Invalid duration");
-        return default;
-    }
-
-    private double GetDoubleProperty(ObjectInstance obj, string name, double defaultValue, ref bool hasAny)
-    {
-        var value = obj.Get(name);
-        if (value.IsUndefined())
-            return defaultValue;
-        hasAny = true;
-
-        var number = TypeConverter.ToNumber(value);
-        if (!double.IsFinite(number))
-        {
-            Throw.RangeError(_realm, $"Duration {name} must be a finite number");
-        }
-
-        // Duration properties must be integers
-        if (number != System.Math.Truncate(number))
-        {
-            Throw.RangeError(_realm, $"Duration {name} must be an integer");
-        }
-
-        return number;
-    }
-
-    private static long GetSmallestUnitDivisor(string unit)
-    {
-        return unit switch
-        {
-            "day" => TemporalHelpers.NanosecondsPerDay,
-            "hour" => TemporalHelpers.NanosecondsPerHour,
-            "minute" => TemporalHelpers.NanosecondsPerMinute,
-            "second" => TemporalHelpers.NanosecondsPerSecond,
-            "millisecond" => TemporalHelpers.NanosecondsPerMillisecond,
-            "microsecond" => TemporalHelpers.NanosecondsPerMicrosecond,
-            "nanosecond" => 1,
-            _ => 1
-        };
-    }
-
 
     private string ToTemporalTimeZoneIdentifier(JsValue timeZoneLike)
     {
@@ -1206,7 +1093,7 @@ internal sealed partial class ZonedDateTimePrototype : Prototype
     private BigInteger GetEpochFromIsoDateTime(IsoDateTime dateTime, string timeZone, string disambiguation, long? offsetNs, string offsetOption)
     {
         var provider = _engine.Options.Temporal.TimeZoneProvider;
-        var localNs = IsoDateTimeToNanoseconds(dateTime);
+        var localNs = TemporalHelpers.IsoDateTimeToNanoseconds(dateTime);
 
         if (offsetNs.HasValue && string.Equals(offsetOption, "use", StringComparison.Ordinal))
         {
@@ -1270,15 +1157,6 @@ internal sealed partial class ZonedDateTimePrototype : Prototype
     private BigInteger GetInstantFor(ITimeZoneProvider provider, string timeZone, IsoDateTime dateTime, string disambiguation)
     {
         return TemporalHelpers.GetEpochNanosecondsFor(_realm, provider, timeZone, dateTime, disambiguation);
-    }
-
-    private static BigInteger IsoDateTimeToNanoseconds(IsoDateTime dateTime)
-    {
-        var days = TemporalHelpers.IsoDateToDays(dateTime.Year, dateTime.Month, dateTime.Day);
-        BigInteger ns = days;
-        ns *= TemporalHelpers.NanosecondsPerDay;
-        ns += dateTime.Time.TotalNanoseconds();
-        return ns;
     }
 
     private static string GetDisambiguationOption(JsValue options, Realm realm)

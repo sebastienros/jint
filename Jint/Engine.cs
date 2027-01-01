@@ -4978,10 +4978,19 @@ public sealed partial class Engine : IDisposable
     /// Invokes the value as a function.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// This is the CLR-argument form: <paramref name="thisObj"/> and every element of
     /// <paramref name="arguments"/> are converted with <see cref="JsValue.FromObject"/>.
     /// <see cref="Call(JsValue, JsValue, JsValue[])"/> is the <see cref="JsValue"/>-argument form, which
-    /// passes them through untouched. The two differ in nothing else.
+    /// passes them through untouched. They also differ in this:
+    /// </para>
+    /// <list type="bullet">
+    /// <item><description>Without a this value, <c>Invoke</c> passes <c>null</c> and <c>Call</c> passes <c>undefined</c>.</description></item>
+    /// <item><description>For a value that is not callable, <c>Invoke</c> throws a <see cref="JavaScriptException"/> with a
+    /// <c>TypeError</c>, and <c>Call</c> throws an <see cref="ArgumentException"/>.</description></item>
+    /// <item><description>Only <c>Call</c> checks the recursion limit for the call it makes. Calls that the script makes from
+    /// there are checked in both cases.</description></item>
+    /// </list>
     /// </remarks>
     /// <param name="value">The function to call.</param>
     /// <param name="thisObj">The this value inside the function call.</param>
@@ -4998,52 +5007,60 @@ public sealed partial class Engine : IDisposable
             Throw.JavaScriptException(Realm.Intrinsics.TypeError, "Can only invoke functions");
         }
 
-        JsValue DoInvoke()
+        return ExecuteWithConstraints(
+            Options.Strict,
+            default,
+            new InvokeState(this, callable, thisObj, arguments),
+            static (_, state) => state.Engine.InvokeConverted(state.Callable, state.ThisObject, state.Arguments));
+    }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
+    private readonly record struct InvokeState(Engine Engine, ICallable Callable, object? ThisObject, object?[] Arguments);
+
+    /// <summary>Converts the CLR arguments of <see cref="Invoke(JsValue, object, object[])"/> and makes the call.</summary>
+    private JsValue InvokeConverted(ICallable callable, object? thisObj, object?[] arguments)
+    {
+        var items = _jsValueArrayPool.RentArray(arguments.Length);
+        for (var i = 0; i < arguments.Length; ++i)
         {
-            var items = _jsValueArrayPool.RentArray(arguments.Length);
-            for (var i = 0; i < arguments.Length; ++i)
-            {
-                items[i] = JsValue.FromObject(this, arguments[i]);
-            }
-
-            // Ensure logic is in sync between Call, Construct, engine.Invoke and JintCallExpression: the
-            // call-stack frame and the pop in a finally, and the ScriptFunction-vs-native branch.
-            //
-            // NOT the native stack probe, which is asymmetric on purpose: only Engine.Call's and
-            // Engine.Construct's copies have one (Engine.CallNativeFunction). ClrFunction, HostFunction,
-            // DelegateWrapper and BindFunction probe at the top of their own Call, which is what covers this
-            // copy and the ~170 other sites that invoke ICallable.Call with no dispatcher above them, so a
-            // probe here would be the second one on every host method call and would guard nothing new. Do
-            // not restore the symmetry; Jint/Constraints/AGENTS.md carries the rule and what it guards.
-
-            JsValue result;
-            var thisObject = JsValue.FromObject(this, thisObj);
-            if (callable is Function functionInstance)
-            {
-                var callStack = CallStack;
-                callStack.Push(functionInstance, expression: null, ExecutionContext);
-                try
-                {
-                    result = functionInstance is ScriptFunction scriptFunction
-                        ? scriptFunction.CallWithStackFrame(thisObject, items)
-                        : functionInstance.Call(thisObject, items);
-                }
-                finally
-                {
-                    // if call stack was reset due to recursive call to engine or similar, we might not have it anymore
-                    callStack.TryPopAndDiscard();
-                }
-            }
-            else
-            {
-                result = callable.Call(thisObject, items);
-            }
-
-            _jsValueArrayPool.ReturnArray(items);
-            return result;
+            items[i] = JsValue.FromObject(this, arguments[i]);
         }
 
-        return ExecuteWithConstraints(Options.Strict, DoInvoke);
+        // Ensure logic is in sync between Call, Construct, engine.Invoke and JintCallExpression: the
+        // call-stack frame and the pop in a finally, and the ScriptFunction-vs-native branch.
+        //
+        // NOT the native stack probe, which is asymmetric on purpose: only Engine.Call's and
+        // Engine.Construct's copies have one (Engine.CallNativeFunction). ClrFunction, HostFunction,
+        // DelegateWrapper and BindFunction probe at the top of their own Call, which is what covers this
+        // copy and the ~170 other sites that invoke ICallable.Call with no dispatcher above them, so a
+        // probe here would be the second one on every host method call and would guard nothing new. Do
+        // not restore the symmetry; Jint/Constraints/AGENTS.md carries the rule and what it guards.
+
+        JsValue result;
+        var thisObject = JsValue.FromObject(this, thisObj);
+        if (callable is Function functionInstance)
+        {
+            var callStack = CallStack;
+            callStack.Push(functionInstance, expression: null, ExecutionContext);
+            try
+            {
+                result = functionInstance is ScriptFunction scriptFunction
+                    ? scriptFunction.CallWithStackFrame(thisObject, items)
+                    : functionInstance.Call(thisObject, items);
+            }
+            finally
+            {
+                // if call stack was reset due to recursive call to engine or similar, we might not have it anymore
+                callStack.TryPopAndDiscard();
+            }
+        }
+        else
+        {
+            result = callable.Call(thisObject, items);
+        }
+
+        _jsValueArrayPool.ReturnArray(items);
+        return result;
     }
 
     /// <summary>
@@ -6257,8 +6274,8 @@ public sealed partial class Engine : IDisposable
     /// <remarks>
     /// This is the <see cref="JsValue"/>-argument form: the arguments are already engine values and are
     /// passed through untouched. <see cref="Invoke(JsValue, object[])"/> is the CLR-argument form, which
-    /// converts each argument through <see cref="JsValue.FromObject"/> first. The two differ in nothing
-    /// else.
+    /// converts each argument through <see cref="JsValue.FromObject"/> first. Its remarks list what else
+    /// differs.
     /// </remarks>
     /// <param name="callable">The callable.</param>
     /// <param name="arguments">The arguments of the call.</param>

@@ -15,7 +15,6 @@ namespace Jint.Native.Intl;
 internal sealed partial class NumberFormatConstructor : Constructor
 {
     private static readonly JsString _functionName = new("NumberFormat");
-    private static readonly string[] LocaleMatcherValues = ["lookup", "best fit"];
     private static readonly string[] StyleValues = ["decimal", "percent", "currency", "unit"];
     private static readonly string[] CurrencyDisplayValues = ["code", "symbol", "narrowSymbol", "name"];
     private static readonly string[] CurrencySignValues = ["standard", "accounting"];
@@ -70,7 +69,7 @@ internal sealed partial class NumberFormatConstructor : Constructor
         var optionsObj = IntlUtilities.CoerceOptionsToObject(_engine, options);
 
         // ResolveOptions step 4 reads localeMatcher, then the resolution option descriptors (numberingSystem)
-        var localeMatcher = GetStringOption(optionsObj, "localeMatcher", LocaleMatcherValues, "best fit");
+        var localeMatcher = IntlUtilities.GetLocaleMatcherOption(_realm, optionsObj);
 
         // Read numberingSystem option (and validate it)
         var numberingSystemValue = optionsObj.Get("numberingSystem");
@@ -100,7 +99,7 @@ internal sealed partial class NumberFormatConstructor : Constructor
         var resolvedLocale = resolved.Locale;
 
         // SetNumberFormatUnitOptions - read style, currency, currencyDisplay, currencySign, unit, unitDisplay
-        var style = GetStringOption(optionsObj, "style", StyleValues, "decimal");
+        var style = IntlUtilities.GetStringOption(_realm, optionsObj, "style", StyleValues, "decimal");
 
         // Read currency option: read and validated for every style, but [[Currency]] is set for the currency style alone
         var isCurrency = string.Equals(style, "currency", StringComparison.Ordinal);
@@ -122,10 +121,10 @@ internal sealed partial class NumberFormatConstructor : Constructor
         }
 
         // Read currencyDisplay option (always read)
-        var currencyDisplay = GetStringOption(optionsObj, "currencyDisplay", CurrencyDisplayValues, "symbol");
+        var currencyDisplay = IntlUtilities.GetStringOption(_realm, optionsObj, "currencyDisplay", CurrencyDisplayValues, "symbol");
 
         // Read currencySign option (always read)
-        var currencySign = GetStringOption(optionsObj, "currencySign", CurrencySignValues, "standard");
+        var currencySign = IntlUtilities.GetStringOption(_realm, optionsObj, "currencySign", CurrencySignValues, "standard");
 
         // Read unit option (always read, validate if style is unit)
         var unitValue = optionsObj.Get("unit");
@@ -144,10 +143,10 @@ internal sealed partial class NumberFormatConstructor : Constructor
         }
 
         // Read unitDisplay option (always read)
-        var unitDisplay = GetStringOption(optionsObj, "unitDisplay", UnitDisplayValues, "short");
+        var unitDisplay = IntlUtilities.GetStringOption(_realm, optionsObj, "unitDisplay", UnitDisplayValues, "short");
 
         // Read notation option
-        var notation = GetStringOption(optionsObj, "notation", NotationValues, "standard");
+        var notation = IntlUtilities.GetStringOption(_realm, optionsObj, "notation", NotationValues, "standard");
 
         // The digits of the currency only apply when notation is "standard"
         int minimumFractionDigitsDefault, maximumFractionDigitsDefault;
@@ -164,9 +163,9 @@ internal sealed partial class NumberFormatConstructor : Constructor
         var digitOptions = NumberFormatDigitOptions.Read(_realm, optionsObj, minimumFractionDigitsDefault, maximumFractionDigitsDefault, notation);
 
         // Remaining options in spec order
-        var compactDisplay = GetStringOption(optionsObj, "compactDisplay", CompactDisplayValues, "short");
+        var compactDisplay = IntlUtilities.GetStringOption(_realm, optionsObj, "compactDisplay", CompactDisplayValues, "short");
         var useGrouping = GetUseGroupingOption(optionsObj, notation);
-        var signDisplay = GetStringOption(optionsObj, "signDisplay", SignDisplayValues, "auto");
+        var signDisplay = IntlUtilities.GetStringOption(_realm, optionsObj, "signDisplay", SignDisplayValues, "auto");
 
         // "code" is the currency code by specification, so it is the one display the provider is not asked about.
         var currencyData = currency is null || currencyDisplay is "code"
@@ -272,37 +271,6 @@ internal sealed partial class NumberFormatConstructor : Constructor
         // A system is supported when the provider can supply its digits — the embedded table is the
         // default provider's answer, not the engine's own, so a host that adds a system is honoured here.
         return IntlUtilities.IsSupportedNumberingSystem(_engine, numberingSystem);
-    }
-
-    private string GetStringOption(ObjectInstance options, string property, string[]? values, string fallback)
-    {
-        var value = options.Get(property);
-        if (value.IsUndefined())
-        {
-            return fallback;
-        }
-
-        var stringValue = TypeConverter.ToString(value);
-
-        if (values != null && values.Length > 0)
-        {
-            var found = false;
-            foreach (var allowed in values)
-            {
-                if (string.Equals(stringValue, allowed, StringComparison.Ordinal))
-                {
-                    found = true;
-                    break;
-                }
-            }
-
-            if (!found)
-            {
-                Throw.RangeError(_realm, $"Invalid value '{stringValue}' for option '{property}'");
-            }
-        }
-
-        return stringValue;
     }
 
     private string GetUseGroupingOption(ObjectInstance options, string notation)
@@ -413,24 +381,7 @@ internal sealed partial class NumberFormatConstructor : Constructor
     [JsFunction(Length = 1)]
     private JsArray SupportedLocalesOf(JsValue thisObject, JsValue locales, JsValue options)
     {
-
         var requestedLocales = IntlUtilities.CanonicalizeLocaleList(_engine, locales);
-        var availableLocales = IntlUtilities.GetAvailableLocales(_engine);
-
-        // Validate localeMatcher option
-        var optionsObj = IntlUtilities.CoerceOptionsToObject(_engine, options);
-        GetStringOption(optionsObj, "localeMatcher", LocaleMatcherValues, "best fit");
-
-        List<JsValue> supported = [];
-        foreach (var locale in requestedLocales)
-        {
-            var bestAvailable = IntlUtilities.BestAvailableLocale(availableLocales, locale);
-            if (bestAvailable != null)
-            {
-                supported.Add(locale);
-            }
-        }
-
-        return new JsArray(_realm.Intrinsics.Array, supported.ToArray());
+        return IntlUtilities.FilterLocales(_engine, _realm, IntlUtilities.GetAvailableLocales(_engine), requestedLocales, options);
     }
 }

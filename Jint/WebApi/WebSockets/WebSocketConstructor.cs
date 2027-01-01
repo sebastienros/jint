@@ -260,17 +260,9 @@ internal sealed partial class WebSocketConstructor : Constructor
     private void ThrowSyntaxError(string message) => ThrowDomException(DomExceptionNames.Syntax, message);
 
     private void ThrowDomException(string name, string message)
-    {
-        var exception = _realm.Intrinsics.DomException.CreateException(name, message);
-        var location = _engine._lastSyntaxElement?.Location ?? default;
-        Throw.JavaScriptException(_engine, exception, in location);
-    }
+        => WebApiErrors.ThrowDomException(_engine, _realm, name, message);
 
     private void ThrowQuotaExceededError(string message, double quota, double requested)
-    {
-        var exception = _realm.Intrinsics.QuotaExceededError.CreateException(message, quota, requested);
-        var location = _engine._lastSyntaxElement?.Location ?? default;
-        Throw.JavaScriptException(_engine, exception, in location);
-    }
+        => WebApiErrors.ThrowQuotaExceededError(_engine, _realm, message, quota, requested);
 }
 #endif

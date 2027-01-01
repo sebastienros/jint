@@ -66,7 +66,8 @@ A stack overflow ends the process. No `catch` sees it, and a test run dies inste
   | The recursion is in | Probe |
   | --- | --- |
   | a `Function` that runs or forwards to other code | at the top of `Call` |
-  | a generator, or a built-in iterator over another one | at the top of `next`, `return` and `throw` |
+  | a generator | at the top of `GeneratorResume` and `GeneratorResumeAbrupt`; not every step calls `next` |
+  | a built-in iterator over another one | at the top of `next`, `return` and `throw` |
   | a walk over objects | where it hands over to another object |
   | a walk over the syntax tree | with `SyntaxNesting.Enter` |
 

@@ -81,29 +81,11 @@ internal sealed partial class DurationPrototype : Prototype
         }
 
         var obj = temporalDurationLike.AsObject();
-        var record = duration.DurationRecord;
-
-        // ToTemporalPartialDurationRecord: read properties in alphabetical order
-        // Track if at least one property is defined
-        var anyDefined = false;
-
-        var days = GetOptionalDurationProperty(obj, "days", record.Days, ref anyDefined);
-        var hours = GetOptionalDurationProperty(obj, "hours", record.Hours, ref anyDefined);
-        var microseconds = GetOptionalDurationProperty(obj, "microseconds", record.Microseconds, ref anyDefined);
-        var milliseconds = GetOptionalDurationProperty(obj, "milliseconds", record.Milliseconds, ref anyDefined);
-        var minutes = GetOptionalDurationProperty(obj, "minutes", record.Minutes, ref anyDefined);
-        var months = GetOptionalDurationProperty(obj, "months", record.Months, ref anyDefined);
-        var nanoseconds = GetOptionalDurationProperty(obj, "nanoseconds", record.Nanoseconds, ref anyDefined);
-        var seconds = GetOptionalDurationProperty(obj, "seconds", record.Seconds, ref anyDefined);
-        var weeks = GetOptionalDurationProperty(obj, "weeks", record.Weeks, ref anyDefined);
-        var years = GetOptionalDurationProperty(obj, "years", record.Years, ref anyDefined);
-
+        var newRecord = _constructor.MergePartialDuration(obj, duration.DurationRecord, out var anyDefined);
         if (!anyDefined)
         {
             Throw.TypeError(_realm, "Duration-like object must have at least one temporal property");
         }
-
-        var newRecord = new DurationRecord(years, months, weeks, days, hours, minutes, seconds, milliseconds, microseconds, nanoseconds);
 
         if (!TemporalHelpers.IsValidDuration(newRecord))
         {
@@ -111,28 +93,6 @@ internal sealed partial class DurationPrototype : Prototype
         }
 
         return _constructor.Construct(newRecord);
-    }
-
-    private double GetOptionalDurationProperty(ObjectInstance obj, string name, double defaultValue, ref bool anyDefined)
-    {
-        var value = obj.Get(name);
-        if (value.IsUndefined())
-            return defaultValue;
-
-        anyDefined = true;
-
-        var number = TypeConverter.ToNumber(value);
-        if (!double.IsFinite(number))
-        {
-            Throw.RangeError(_realm, $"Duration {name} must be a finite number");
-        }
-
-        if (number != System.Math.Truncate(number))
-        {
-            Throw.RangeError(_realm, $"Duration {name} must be an integer");
-        }
-
-        return number;
     }
 
     /// <summary>
@@ -398,7 +358,7 @@ internal sealed partial class DurationPrototype : Prototype
         var totalNs = TemporalHelpers.TotalDurationNanoseconds(d);
 
         // Round to the smallest unit
-        var nsPerUnit = GetNanosecondsPerUnit(smallestUnit);
+        var nsPerUnit = TemporalHelpers.GetUnitNanoseconds(smallestUnit);
         var roundedNs = TemporalHelpers.RoundBigIntegerToIncrement(totalNs, (BigInteger) nsPerUnit * (long) roundingIncrement, roundingMode);
 
         // Balance based on largest unit
@@ -1232,23 +1192,8 @@ internal sealed partial class DurationPrototype : Prototype
                      + new System.Numerics.BigInteger(duration.Nanoseconds);
 
         var totalNs = daysNs + timeNs;
-        var nsPerUnit = GetNanosecondsPerUnit(unit);
+        var nsPerUnit = TemporalHelpers.GetUnitNanoseconds(unit);
         return (double) totalNs / nsPerUnit;
-    }
-
-    private static long GetNanosecondsPerUnit(string unit)
-    {
-        return unit switch
-        {
-            "day" => 86_400_000_000_000L,
-            "hour" => 3_600_000_000_000L,
-            "minute" => 60_000_000_000L,
-            "second" => 1_000_000_000L,
-            "millisecond" => 1_000_000L,
-            "microsecond" => 1_000L,
-            "nanosecond" => 1L,
-            _ => 0
-        };
     }
 
     private static int GetMaximumRoundingIncrement(string unit)

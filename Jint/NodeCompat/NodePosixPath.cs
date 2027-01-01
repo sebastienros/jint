@@ -444,63 +444,8 @@ internal static class NodePosixPath
     /// </summary>
     internal static string Extname(string path)
     {
-        var startDot = -1;
-        var startPart = 0;
-        var end = -1;
-        var matchedSlash = true;
-
-        // The state of the characters seen before the first dot and after any separator: 0 while nothing but
-        // dots has been seen, 1 once a second dot follows, -1 once an ordinary character precedes the dot.
-        var preDotState = 0;
-
-        for (var i = path.Length - 1; i >= 0; --i)
-        {
-            var code = path[i];
-            if (code == Separator)
-            {
-                if (!matchedSlash)
-                {
-                    startPart = i + 1;
-                    break;
-                }
-
-                continue;
-            }
-
-            if (end == -1)
-            {
-                matchedSlash = false;
-                end = i + 1;
-            }
-
-            if (code == '.')
-            {
-                if (startDot == -1)
-                {
-                    startDot = i;
-                }
-                else if (preDotState != 1)
-                {
-                    preDotState = 1;
-                }
-            }
-            else if (startDot != -1)
-            {
-                preDotState = -1;
-            }
-        }
-
-        // The last two disjuncts are the ones the prose describes: a non-dot character immediately before
-        // the dot, and a right-most trimmed component that is exactly "..".
-        if (startDot == -1
-            || end == -1
-            || preDotState == 0
-            || (preDotState == 1 && startDot == end - 1 && startDot == startPart + 1))
-        {
-            return string.Empty;
-        }
-
-        return path.Substring(startDot, end - startDot);
+        var segment = NodePathAlgorithms.ScanLastSegment(path, start: 0, startPart: 0, windowsSeparators: false);
+        return segment.Dot == -1 ? string.Empty : path.Substring(segment.Dot, segment.End - segment.Dot);
     }
 
     /// <summary>
@@ -521,48 +466,7 @@ internal static class NodePosixPath
         var root = isAbsolute ? "/" : string.Empty;
         var scanStart = isAbsolute ? 1 : 0;
 
-        var startDot = -1;
-        var startPart = 0;
-        var end = -1;
-        var matchedSlash = true;
-        var preDotState = 0;
-
-        for (var i = path.Length - 1; i >= scanStart; --i)
-        {
-            var code = path[i];
-            if (code == Separator)
-            {
-                if (!matchedSlash)
-                {
-                    startPart = i + 1;
-                    break;
-                }
-
-                continue;
-            }
-
-            if (end == -1)
-            {
-                matchedSlash = false;
-                end = i + 1;
-            }
-
-            if (code == '.')
-            {
-                if (startDot == -1)
-                {
-                    startDot = i;
-                }
-                else if (preDotState != 1)
-                {
-                    preDotState = 1;
-                }
-            }
-            else if (startDot != -1)
-            {
-                preDotState = -1;
-            }
-        }
+        var (startPart, end, startDot) = NodePathAlgorithms.ScanLastSegment(path, scanStart, startPart: 0, windowsSeparators: false);
 
         var name = string.Empty;
         var baseName = string.Empty;
@@ -571,9 +475,7 @@ internal static class NodePosixPath
         if (end != -1)
         {
             var start = startPart == 0 && isAbsolute ? 1 : startPart;
-            if (startDot == -1
-                || preDotState == 0
-                || (preDotState == 1 && startDot == end - 1 && startDot == startPart + 1))
+            if (startDot == -1)
             {
                 baseName = name = path.Substring(start, end - start);
             }

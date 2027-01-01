@@ -247,6 +247,11 @@ internal sealed class FetchObservation
     }
 
     /// <summary>
+    /// The end of a request that somebody gave up. The exception says so, because a reason is a sentence for people.
+    /// </summary>
+    internal void Cancelled(string reason) => Failed(reason, new OperationCanceledException(reason));
+
+    /// <summary>
     /// The end of a request that was refused before its first hop. The observer was never asked about it, so this
     /// is where it learns which request it was.
     /// </summary>

@@ -233,8 +233,7 @@ internal sealed class JsFetchEvent : JsEvent
             DomExceptionNames.InvalidState,
             $"Failed to execute '{operationName}' on 'FetchEvent': {detail}");
 
-        var location = _engine._lastSyntaxElement?.Location ?? default;
-        Throw.JavaScriptException(_engine, exception, in location);
+        Throw.JavaScriptException(_engine, exception);
     }
 }
 
