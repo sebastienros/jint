@@ -21,11 +21,21 @@ internal readonly record struct InlineText(TextParagraph[] Paragraphs, bool Only
 
     /// <summary>
     /// Whether nothing is left of <paramref name="run"/> at either end of a line
-    /// (https://drafts.csswg.org/css-text-3/#white-space-phase-2): <c>pre-line</c> keeps its line breaks.
+    /// (https://drafts.csswg.org/css-text-3/#white-space-phase-2): <c>pre-line</c> keeps its line breaks. A value without a
+    /// name of its own starts with its <c>white-space-collapse</c>, such as <c>preserve-breaks nowrap</c>.
     /// </summary>
     internal static bool Collapses(TextRun run)
-        => run.Style.WhiteSpace is not ("pre" or "pre-wrap" or "break-spaces")
-            && run.Text.AsSpan().IndexOfAnyExcept(run.Style.WhiteSpace == "pre-line" ? " \t" : " \t\r\n") < 0;
+    {
+        var whiteSpace = run.Style.WhiteSpace;
+        if (whiteSpace is "pre" or "pre-wrap" || Starts("break-spaces") || Starts("preserve-spaces"))
+        {
+            return false;
+        }
+
+        return run.Text.AsSpan().IndexOfAnyExcept(whiteSpace == "pre-line" || Starts("preserve-breaks") ? " \t" : " \t\r\n") < 0;
+
+        bool Starts(string collapse) => whiteSpace.StartsWith(collapse, StringComparison.Ordinal);
+    }
 }
 
 /// <summary>Runs that are laid out together, compared by value: equal text in equal styles has one size.</summary>

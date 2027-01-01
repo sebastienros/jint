@@ -93,8 +93,7 @@ internal static class CssPropertyRegistry
         Add("z-index", "auto");
         Add("direction", "ltr", true);
         Add("writing-mode", "horizontal-tb", true);
-        Add("white-space", "normal", true);
-        Add("white-space-collapse", "", true);
+        Add("white-space-collapse", "collapse", true);
         for (var i = 0; i < CssFontShorthand.Longhands.Length; i++)
             Add(CssFontShorthand.Longhands[i], CssFontShorthand.Initials[i], true);
         // CSS Text 4 §2.1, §8.1 and §8.2.
@@ -168,6 +167,7 @@ internal static class CssPropertyRegistry
         for (var i = 0; i < CssMotionShorthands.TransitionLonghands.Length; i++)
             Add(CssMotionShorthands.TransitionLonghands[i], CssMotionShorthands.TransitionInitials[i]);
         Shorthand("font", "", CssFontShorthand.Longhands);
+        Shorthand("white-space", "normal", CssWhiteSpaceShorthand.Longhands);
         Shorthand("overflow", "visible", ["overflow-x", "overflow-y"]);
         Shorthand("flex", "0 1 auto", ["flex-grow", "flex-shrink", "flex-basis"]);
         Shorthand("flex-flow", "row nowrap", ["flex-direction", "flex-wrap"]);

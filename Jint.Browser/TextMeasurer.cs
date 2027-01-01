@@ -86,7 +86,10 @@ public sealed record TextStyle
     /// <summary>Gets the <c>word-spacing</c>, a length in pixels or a percentage. Defaults to <c>0px</c>.</summary>
     public string WordSpacing { get; init; } = "0px";
 
-    /// <summary>Gets the <c>white-space</c>. Defaults to <c>normal</c>.</summary>
+    /// <summary>
+    /// Gets the <c>white-space</c>: a name such as <c>pre-wrap</c>, or for a combination without one its
+    /// <c>white-space-collapse</c> and <c>text-wrap-mode</c>, as in <c>break-spaces nowrap</c>. Defaults to <c>normal</c>.
+    /// </summary>
     public string WhiteSpace { get; init; } = "normal";
 
     /// <summary>Gets the <c>text-transform</c>, which is not applied to the text of a run. Defaults to <c>none</c>.</summary>

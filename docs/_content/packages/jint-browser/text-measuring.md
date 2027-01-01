@@ -93,7 +93,7 @@ Each value is what `getComputedStyle` answers for the element.
 | `LineHeight` | `normal`, a multiple of the font size, or pixels: `24px` |
 | `LetterSpacing` | `normal` or pixels |
 | `WordSpacing` | Pixels or a percentage |
-| `WhiteSpace` | `normal`, `nowrap`, `pre`, `pre-wrap`, `pre-line` or `break-spaces` |
+| `WhiteSpace` | `normal`, `nowrap`, `pre`, `pre-wrap`, `pre-line` or `break-spaces`. Rarely a combination that has no name: `break-spaces nowrap` |
 | `TextTransform` | `none`, or the keywords as written |
 | `Direction` | `ltr` or `rtl` |
 

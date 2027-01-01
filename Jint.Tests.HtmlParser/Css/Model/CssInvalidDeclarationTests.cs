@@ -31,6 +31,9 @@ public sealed class CssInvalidDeclarationTests
     [TestCase("align-items", "center", "bogus")]
     [TestCase("justify-content", "space-between", "bogus")]
     [TestCase("white-space", "pre", "bogus")]
+    [TestCase("white-space", "pre", "pre nowrap")]
+    [TestCase("white-space", "pre", "collapse preserve")]
+    [TestCase("white-space", "pre", "discard-inner")]
     [TestCase("white-space-collapse", "preserve", "bogus")]
     [TestCase("z-index", "2", "1.5")]
     // CSS Text 4 §8.2 and §8.1: normal | <length-percentage>.
@@ -108,7 +111,7 @@ public sealed class CssInvalidDeclarationTests
     [TestCase("font-size", "medium")]
     [TestCase("font-size", "smaller")]
     [TestCase("line-height", "1.2")]
-    [TestCase("white-space", "preserve nowrap")]
+    [TestCase("white-space", "preserve-breaks nowrap")]
     [TestCase("justify-items", "legacy center")]
     [TestCase("align-items", "safe center")]
     [TestCase("flex", "1 0 fit-content(50%)")]
