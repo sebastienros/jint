@@ -8,6 +8,11 @@ namespace Jint.Benchmark;
 /// EmptyClosureCall = 0-param/0-var closures where FunctionDeclarationInstantiation should be a no-op;
 /// CapturedVarReadWrite = closures reading/writing captured variables (environment-chain resolution);
 /// ParamLocalCall = guard for the existing fixed-slot fast-FDI path;
+/// DefaultParameterUsed, DefaultParameterNotUsed and RestParameter = the function of ParamLocalCall with a parameter list
+/// that is not simple: a default that the call leaves to the function, a default that the call does not need, and a rest
+/// parameter;
+/// LoopVariableClosures = a closure that every round of a <c>for (let ...)</c> loop creates over its loop variable, so that
+/// every round needs a scope of its own;
 /// ManyLocalCall = a function with many locals (2 params + 18 vars = 20 bindings, the DrawLine shape from
 /// 3d-cube) that stresses per-call environment setup — exercises whichever FunctionDeclarationInstantiation
 /// path the fixed-slot cap routes that binding count to.
@@ -47,6 +52,10 @@ public class ClosureCallBenchmarks
     private IsolatedScript _outerWithClass;
     private IsolatedScript _recreatedClosureCalls;
     private IsolatedScript _recreatedCallbackMap;
+    private IsolatedScript _defaultParameterUsed;
+    private IsolatedScript _defaultParameterNotUsed;
+    private IsolatedScript _restParameter;
+    private IsolatedScript _loopVariableClosures;
 
     private static Engine CreateStrictEngine() => new(static options => options.Strict = true);
 
@@ -295,6 +304,71 @@ public class ClosureCallBenchmarks
                 return last;
             })();
             """, strict: true), CreateStrictEngine);
+
+        // The three parameter rows make 300,000 calls, as ParamLocalCall does. The sum stays in the small-integer cache.
+        _defaultParameterUsed = IsolatedScript.Warm(Engine.PrepareScript("""
+            (function() {
+                function add(a, b = 2) {
+                    var sum = (a + b) & 1023;
+                    return sum;
+                }
+                var acc = 0;
+                for (var i = 0; i < 100000; i++) {
+                    acc = add(acc);
+                    acc = add(acc);
+                    acc = add(acc);
+                }
+                if (acc !== 960) { throw new Error('wrong result: ' + acc); }
+                return acc;
+            })();
+            """, strict: true), CreateStrictEngine);
+
+        _defaultParameterNotUsed = IsolatedScript.Warm(Engine.PrepareScript("""
+            (function() {
+                function add(a, b = 2) {
+                    var sum = (a + b) & 1023;
+                    return sum;
+                }
+                var acc = 0;
+                for (var i = 0; i < 100000; i++) {
+                    acc = add(acc, 1);
+                    acc = add(acc, 2);
+                    acc = add(acc, 3);
+                }
+                if (acc !== 960) { throw new Error('wrong result: ' + acc); }
+                return acc;
+            })();
+            """, strict: true), CreateStrictEngine);
+
+        _restParameter = IsolatedScript.Warm(Engine.PrepareScript("""
+            (function() {
+                function add(a, ...rest) {
+                    var sum = (a + rest[0] + rest.length) & 1023;
+                    return sum;
+                }
+                var acc = 0;
+                for (var i = 0; i < 100000; i++) {
+                    acc = add(acc, 1, 2);
+                    acc = add(acc, 2, 3);
+                    acc = add(acc, 3, 4);
+                }
+                if (acc !== 896) { throw new Error('wrong result: ' + acc); }
+                return acc;
+            })();
+            """, strict: true), CreateStrictEngine);
+
+        // 10,000 rounds, one closure each. The assignment gives the closure its name, and the values of the loop
+        // variable stay in the small-integer cache.
+        _loopVariableClosures = IsolatedScript.Warm(Engine.PrepareScript("""
+            (function() {
+                var last;
+                for (let i = 0; i < 10000; i++) {
+                    last = () => i;
+                }
+                if (last() !== 9999) { throw new Error('wrong result: ' + last()); }
+                return last;
+            })();
+            """, strict: true), CreateStrictEngine);
     }
 
     [Benchmark]
@@ -332,4 +406,16 @@ public class ClosureCallBenchmarks
 
     [Benchmark]
     public JsValue RecreatedCallbackMap() => _recreatedCallbackMap.Run();
+
+    [Benchmark]
+    public JsValue DefaultParameterUsed() => _defaultParameterUsed.Run();
+
+    [Benchmark]
+    public JsValue DefaultParameterNotUsed() => _defaultParameterNotUsed.Run();
+
+    [Benchmark]
+    public JsValue RestParameter() => _restParameter.Run();
+
+    [Benchmark]
+    public JsValue LoopVariableClosures() => _loopVariableClosures.Run();
 }
