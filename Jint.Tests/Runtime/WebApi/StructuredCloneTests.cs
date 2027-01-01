@@ -1102,6 +1102,7 @@ public class StructuredCloneTests
             "EventPrototype._isTrustedGetter",
             "GeneratorFunctionPrototype._prototypeObject",
             "GeneratorPrototype._constructor",
+            "GeneratorPrototype._originalNextFunction",
             "HeadersPrototype._iteratorPrototype",
             "IteratorHelperPrototype._iteratorPrototype",
             "IteratorPrototype._originalIteratorFunction",
