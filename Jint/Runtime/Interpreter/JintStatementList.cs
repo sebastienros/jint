@@ -34,6 +34,9 @@ internal sealed class JintStatementList
     // Whether the list runs in an environment of its block, which it has to leave when an exception passes.
     private readonly bool _leavesScopeOnThrow;
 
+    // Whether the list is a function body that is one return statement; see ExecuteFunctionBody.
+    private readonly bool _isOneReturn;
+
     // This class must stay immutable after construction: instances are cached on shared
     // interpreter handlers (function definitions, blocks, switch cases) and executed by
     // multiple live generator / async function instances concurrently. Per-execution
@@ -117,6 +120,27 @@ internal sealed class JintStatementList
         }
 
         _jintStatements = jintStatements;
+        _isOneReturn = statement is FunctionBody && jintStatements.Length == 1 && statements[0] is ReturnStatement;
+    }
+
+    /// <summary>
+    /// <see cref="Execute"/> for the body of a function that is neither async nor a generator. A body that is one return
+    /// statement needs nothing of the loop there, as a concise body does not: it cannot suspend, has no other value to
+    /// keep and no completion value that anything can observe. A throw still becomes what it becomes in any other body.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal Completion ExecuteFunctionBody(EvaluationContext context)
+        => _isOneReturn && !context.BypassStatementFastPaths ? ExecuteOneReturn(context) : Execute(context);
+
+    private Completion ExecuteOneReturn(EvaluationContext context)
+    {
+        context.PrepareFor(_statement!);
+        context.RunBeforeExecuteStatementChecks(_statement!);
+
+        ref readonly var pair = ref _jintStatements[0];
+        return pair.Value is not null
+            ? new Completion(CompletionType.Return, pair.Value, pair.Statement._statement)
+            : ExecuteOnlyStatement(context);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining | (MethodImplOptions) 512)]
@@ -283,24 +307,24 @@ internal sealed class JintStatementList
         => engine.UpdateLexicalEnvironment(engine.ExecutionContext.LexicalEnvironment._outerEnv!);
 
     /// <summary>
-    /// Runs a script's top-level list whose only statement is an expression statement, without the loop of
-    /// <see cref="Execute"/>: an exception the statement raised is handled as the catch in <see cref="Execute"/>
-    /// handles it. A script list inherits <see cref="EvaluationContext.CompletionValuesObservable"/>, so the
-    /// caller must have set it. The completion is never empty, so nothing is left to update.
+    /// Runs the only statement of a list without the loop of <see cref="Execute"/>: the expression statement of a script or
+    /// the return statement of a function. An exception the statement raised is handled as the catch in
+    /// <see cref="Execute"/> handles it. A script list inherits <see cref="EvaluationContext.CompletionValuesObservable"/>,
+    /// so the caller must have set it. The completion is never empty, so nothing is left to update.
     /// </summary>
     internal Completion ExecuteOnlyStatement(EvaluationContext context)
     {
-        Debug.Assert(_statement is null && _jintStatements!.Length == 1 && _jintStatements[0].Statement is JintExpressionStatement);
+        Debug.Assert(_isOneReturn || _statement is null && _jintStatements.Length == 1 && _jintStatements[0].Statement is JintExpressionStatement);
 
-        var statement = _jintStatements![0].Statement;
+        var statement = _jintStatements[0].Statement;
         Exception? abrupt = null;
         try
         {
             return statement.Execute(context);
         }
-        // Keep in step with the catches in Execute above. A script's top level has no suspendable, so the
-        // filter is IsAbruptCompletion alone: LeavingOnException would have no resume position to clear.
-        catch (Exception ex) when (IsAbruptCompletion(ex, ref abrupt))
+        // Keep in step with the catches in Execute above. Nothing here can suspend, so LeavingOnException would have no
+        // resume position to clear.
+        catch (Exception ex) when (TakesAbruptCompletion(context, _letsThrowsPass, ex, ref abrupt))
         {
             return HandleException(context, abrupt, statement);
         }
