@@ -326,8 +326,7 @@ internal sealed class JsPerformance : JsEventTarget
             DomExceptionNames.Syntax,
             context + ": the mark '" + name + "' does not exist.");
 
-        var location = _engine._lastSyntaxElement?.Location ?? default;
-        Throw.JavaScriptException(_engine, exception, in location);
+        Throw.JavaScriptException(_engine, exception);
         return 0;
     }
 }

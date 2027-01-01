@@ -25,6 +25,7 @@ internal sealed class JintFunctionDefinition
 
     private JintExpression? _bodyExpression;
     private JintStatementList? _bodyStatementList;
+    private ParameterListHandler? _parameterList;
 
     public readonly string? Name;
     public readonly IFunction Function;
@@ -103,14 +104,15 @@ internal sealed class JintFunctionDefinition
         : this(function, function) { }
 
     /// <summary>
-    /// Releases the body handler tree, and with it every inline cache inside it, so that the next call builds
-    /// the body afresh. Only for <see cref="Engine.DiscardInterpreterCaches"/>, which runs with no evaluation in
+    /// Releases the handler trees of the body and the parameters, and with them every inline cache inside, so that the
+    /// next call builds them afresh. Only for <see cref="Engine.DiscardInterpreterCaches"/>, which runs with no evaluation in
     /// progress: a generator or a suspended async body keeps the tree it started with, so neither notices.
     /// </summary>
     internal void DiscardBody()
     {
         _bodyExpression = null;
         _bodyStatementList = null;
+        _parameterList = null;
 
         // A Function-constructor definition parks the last call environment on its State; see
         // State._dynamicCachedEnv. Read without Initialize, which would build a State nobody asked for.
@@ -529,6 +531,12 @@ internal sealed class JintFunctionDefinition
     private JintExpression BuildBodyExpression(EvaluationContext context)
         => _bodyExpression = BuildBody(context, static function => JintExpression.Build((Expression) function.Body));
 
+    /// <summary>
+    /// The handler that binds the parameters of a list that is not simple, built by the first call like the body.
+    /// </summary>
+    internal ParameterListHandler GetParameterList(EvaluationContext context)
+        => _parameterList ??= BuildBody(context, static function => new ParameterListHandler(function));
+
     private T BuildBody<T>(EvaluationContext context, Func<IFunction, T> build)
     {
         VerifyMarked();
@@ -703,7 +711,7 @@ internal sealed class JintFunctionDefinition
         /// Immutable once built, and the only <see cref="Jint.Native.JsValue"/> it can hold is the
         /// <see cref="Jint.Native.JsValue.Undefined"/> singleton, which is engine-independent — hence
         /// safe on this cross-engine shared State (same argument as
-        /// <c>JintBlockStatement.BlockState.SlotTemplates</c>).
+        /// <see cref="SlotLayout"/>).
         /// </para>
         /// </summary>
         public Binding[]? NonParameterSlotTemplate;
@@ -1151,7 +1159,7 @@ internal sealed class JintFunctionDefinition
         // Empty-FDI: instantiation is a complete no-op. Common for tiny closure methods like
         // `this.start = function () { ... }` that only touch captured or global state.
         // IsSimpleParameterList is required because a pattern can bind no name (`function ({}) {}`):
-        // ParameterNames is empty then, but AddFunctionParameters still has to run the pattern, which
+        // ParameterNames is empty then, but ParameterListHandler still has to run the pattern, which
         // throws for undefined and can evaluate a default or a computed key.
         state.CanUseEmptyFDI = state.IsSimpleParameterList
             && state.ParameterNames.Length == 0

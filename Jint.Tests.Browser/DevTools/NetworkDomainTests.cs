@@ -412,6 +412,342 @@ public class NetworkDomainTests
             because: "a blocked URL is refused before the transport opens a socket");
     }
 
+    private const string FilteredUrl = "http://blocked.test/asked?q=1";
+    private const string BadPortUrl = "http://127.0.0.1:25/asked?q=1";
+
+    /// <summary>
+    /// A request of the page's script that the host refuses never reaches the transport. The log and a client still
+    /// see it, as they see a refused subresource, and a client gets Chrome's code for what refused it.
+    /// </summary>
+    [TestCase("fetch('{0}', {{ method: 'PUT', body: 'asked', headers: {{ 'X-Asked': 'yes' }} }}).catch(() => {{}})", "Fetch", "PUT", FilteredUrl, "net::ERR_BLOCKED_BY_CLIENT", "other")]
+    [TestCase("const x = new XMLHttpRequest(); x.open('PUT', '{0}'); x.setRequestHeader('X-Asked', 'yes'); x.send('asked')", "XHR", "PUT", FilteredUrl, "net::ERR_BLOCKED_BY_CLIENT", "other")]
+    [TestCase("new EventSource('{0}')", "EventSource", "GET", FilteredUrl, "net::ERR_BLOCKED_BY_CLIENT", "other")]
+    [TestCase("fetch('{0}', {{ method: 'PUT', body: 'asked', headers: {{ 'X-Asked': 'yes' }} }}).catch(() => {{}})", "Fetch", "PUT", BadPortUrl, "net::ERR_UNSAFE_PORT", null)]
+    [TestCase("const x = new XMLHttpRequest(); x.open('PUT', '{0}'); x.setRequestHeader('X-Asked', 'yes'); x.send('asked')", "XHR", "PUT", BadPortUrl, "net::ERR_UNSAFE_PORT", null)]
+    [TestCase("new EventSource('{0}')", "EventSource", "GET", BadPortUrl, "net::ERR_UNSAFE_PORT", null)]
+    public async Task ARefusedRequestOfScriptIsListedAndReported(
+        string script, string type, string method, string url, string errorText, string? blockedReason)
+    {
+        using var server = new LoopbackServer();
+        server.MapHtml("/page", "<title>refused</title>");
+
+        await using var fixture = await NetworkFixture.OpenAsync(server, urlFilter: static uri => uri.IsLoopback);
+        await fixture.NavigateAsync("/page");
+        await fixture.Page.EvaluateAsync(string.Format(CultureInfo.InvariantCulture, script, url) + "; void 0");
+
+        var failed = await fixture.FailureOfAsync(url);
+        failed.GetProperty("errorText").GetString().Should().Be(errorText);
+        failed.GetProperty("type").GetString().Should().Be(type);
+        failed.GetProperty("canceled").GetBoolean().Should().BeFalse();
+        (failed.TryGetProperty("blockedReason", out var reason) ? reason.GetString() : null).Should().Be(blockedReason);
+
+        var sent = fixture.Session.EventsOf("Network.requestWillBeSent", fixture.Attachment)
+            .Select(entry => entry.GetProperty("params"))
+            .Single(entry => entry.GetProperty("requestId").GetString() == failed.GetProperty("requestId").GetString());
+        sent.GetProperty("type").GetString().Should().Be(type);
+        sent.GetProperty("loaderId").GetString().Should().NotBeNullOrEmpty();
+        sent.GetProperty("documentURL").GetString().Should().Be(server.Url("/page"));
+
+        var request = sent.GetProperty("request");
+        request.GetProperty("method").GetString().Should().Be(method);
+        if (method == "PUT")
+        {
+            request.GetProperty("hasPostData").GetBoolean().Should().BeTrue();
+            request.TryGetProperty("postData", out _).Should().BeFalse("nothing slows down a script that repeats such a request");
+            request.GetProperty("headers").GetProperty("x-asked").GetString().Should().Be("yes");
+        }
+
+        var listed = fixture.Page.Requests.Single(entry => entry.Url == url);
+        listed.Method.Should().Be(method);
+        listed.Initiator.Should().Be(RequestInitiator.Script);
+        listed.NotFetchedReason.Should().Contain(url);
+        listed.Failed.Should().BeFalse("it was never sent, so it is not a request that failed");
+    }
+
+    /// <summary>
+    /// https://fetch.spec.whatwg.org/#concept-main-fetch: a <c>no-cors</c> request to another origin has to follow
+    /// redirects. The transport refuses it before the first hop, so it is no different from the refusals above.
+    /// </summary>
+    [Test]
+    public async Task ANoCorsRequestThatMayNotFollowRedirectsIsListedToo()
+    {
+        using var server = new LoopbackServer();
+        using var other = new LoopbackServer();
+        server.MapHtml("/page", "<title>refused</title>");
+
+        await using var fixture = await NetworkFixture.OpenAsync(server, urlFilter: static uri => uri.IsLoopback);
+        await fixture.NavigateAsync("/page");
+        (await fixture.Page.EvaluateAndAwaitAsync<string>(
+            $"fetch('{other.Url("/asked")}', {{ mode: 'no-cors', redirect: 'error', cache: 'no-store' }}).then(() => 'went', e => e.name)")).Should().Be("TypeError");
+
+        var failed = await fixture.FailureOfAsync(other.Url("/asked"));
+        failed.GetProperty("errorText").GetString().Should().Be("net::ERR_FAILED", "the rules of CORS refused it, and nobody blocked it");
+        failed.TryGetProperty("blockedReason", out _).Should().BeFalse();
+        fixture.Session.EventsOf("Network.requestWillBeSent", fixture.Attachment)
+            .Select(entry => entry.GetProperty("params").GetProperty("request"))
+            .Single(request => request.GetProperty("url").GetString() == other.Url("/asked"))
+            .GetProperty("headers").EnumerateObject().Should().BeEmpty("script set none, and no hop was composed");
+        fixture.Page.Requests.Single(entry => entry.Url == other.Url("/asked")).NotFetchedReason.Should().Contain("no-cors");
+        other.Received.Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// A refused request costs a script nothing, so it can make any number of them while another one runs. That one
+    /// leaves the list, which is bounded, and a client still learns how it ended.
+    /// </summary>
+    [Test]
+    public async Task ARunningRequestEndsForAClientAfterTheListDroppedIt()
+    {
+        var hold = new ResponseHold();
+        using var server = new LoopbackServer();
+        server.MapHtml("/page", "<title>refused</title>");
+        server.Map("/held", _ => LoopbackResponse.Text("answer").HeldBy(hold, headers: true));
+
+        await using var fixture = await NetworkFixture.OpenAsync(server, new BrowserOptions { MaxRecordedEvents = 3 });
+        await fixture.NavigateAsync("/page");
+        await fixture.Page.EvaluateAsync("globalThis.held = fetch('/held').then(r => r.text()); void 0");
+        await hold.Reached;
+
+        await fixture.Page.EvaluateAsync($"for (let i = 0; i < 5; i++) fetch('{FilteredUrl}').catch(() => {{}}); void 0");
+        fixture.Page.Requests.Should().HaveCount(3).And.OnlyContain(request => request.NotFetchedReason != null);
+        (await fixture.Page.WaitForNetworkIdleAsync(TimeSpan.FromSeconds(1))).Should().BeFalse("one request still runs");
+
+        hold.Release();
+        (await fixture.Page.EvaluateAndAwaitAsync<string>("held")).Should().Be("answer");
+
+        var requestId = await fixture.RequestIdAsync("/held");
+        var finished = await fixture.WaitForCountAsync("Network.loadingFinished", 2);
+        finished.Select(entry => entry.GetProperty("requestId").GetString()).Should().Contain(requestId);
+        var body = await fixture.Session.ResultAsync("Network.getResponseBody", $$"""{"requestId":"{{requestId}}"}""", fixture.Attachment);
+        body.GetProperty("body").GetString().Should().Be("answer");
+        (await fixture.Page.WaitForNetworkIdleAsync(TimeSpan.FromSeconds(30))).Should().BeTrue();
+    }
+
+    /// <summary>A body over the limit is never read to its end, and the request has ended all the same.</summary>
+    [Test]
+    public async Task ASubresourceThatIsTooLargeEndsItsRequest()
+    {
+        using var server = new LoopbackServer();
+        server.MapHtml("/page", "<title>large</title><script src='/large.js'></script>");
+        server.Map("/large.js", _ => LoopbackResponse.Script("globalThis.ran = true; //" + new string('x', 5000)));
+
+        await using var fixture = await NetworkFixture.OpenAsync(server, new BrowserOptions { MaxSubresourceBytes = 1000 });
+        await fixture.NavigateAsync("/page");
+
+        await fixture.FailureOfAsync(server.Url("/large.js"));
+        fixture.Page.Requests.Single(request => request.Url == server.Url("/large.js")).Failed.Should().BeTrue();
+        (await fixture.Page.EvaluateAsync<string>("typeof ran")).Should().Be("undefined");
+        (await fixture.Page.WaitForNetworkIdleAsync(TimeSpan.FromSeconds(30))).Should().BeTrue();
+    }
+
+    /// <summary>
+    /// A port is refused with the same code wherever the request met it: on a redirect, and in a navigation. The reason
+    /// names the URL, and what a URL says is not what went wrong.
+    /// </summary>
+    [Test]
+    public async Task ABadPortHasItsOwnCodeOnARedirectAndInANavigation()
+    {
+        const string BadPortWithACodeInItsPath = "http://127.0.0.1:25/net::ERR_ABORTED";
+        using var server = new LoopbackServer();
+        server.MapHtml("/page", "<title>refused</title>");
+        server.Map("/redirect", _ => LoopbackResponse.Redirect(302, BadPortWithACodeInItsPath));
+
+        await using var fixture = await NetworkFixture.OpenAsync(server, urlFilter: static uri => uri.IsLoopback);
+        await fixture.NavigateAsync("/page");
+        await fixture.Page.EvaluateAsync("fetch('/redirect').catch(() => {}); void 0");
+
+        (await fixture.FailureOfAsync(server.Url("/redirect"))).GetProperty("errorText").GetString().Should().Be("net::ERR_UNSAFE_PORT");
+
+        foreach (var url in new[] { BadPortWithACodeInItsPath, server.Url("/redirect") })
+        {
+            var reply = await fixture.Session.ResultAsync("Page.navigate", $$"""{"url":"{{url}}"}""", fixture.Attachment);
+            reply.GetProperty("errorText").GetString().Should().Be("net::ERR_UNSAFE_PORT");
+        }
+    }
+
+    /// <summary>
+    /// A navigation that the filter or the port stops is refused before a request goes out. The log and a client still
+    /// see it, under the <c>loaderId</c> that the client was told the navigation has.
+    /// </summary>
+    [Test]
+    public async Task ARefusedNavigationIsListedAndReported(
+        [Values("NavigateAsync", "Page.navigate", "link", "form")] string by,
+        [Values(FilteredUrl, BadPortUrl)] string url)
+    {
+        using var server = new LoopbackServer();
+        server.MapHtml("/page", $"<title>stays</title><a href='{url}'>go</a><form method='post' action='{url}'><input name='a' value='b'></form>");
+
+        await using var fixture = await NetworkFixture.OpenAsync(server, urlFilter: static uri => uri.IsLoopback);
+        await fixture.NavigateAsync("/page");
+
+        var (errorText, blockedReason) = url == FilteredUrl ? ("net::ERR_BLOCKED_BY_CLIENT", "other") : ("net::ERR_UNSAFE_PORT", null);
+        string? answered = null;
+        switch (by)
+        {
+            case "NavigateAsync":
+                await fixture.Page.Awaiting(page => page.NavigateAsync(url)).Should().ThrowAsync<NavigationFailedException>();
+                break;
+            case "Page.navigate":
+                var reply = await fixture.Session.ResultAsync("Page.navigate", $$"""{"url":"{{url}}"}""", fixture.Attachment);
+                reply.GetProperty("errorText").GetString().Should().Be(errorText);
+                answered = reply.GetProperty("loaderId").GetString();
+                break;
+            case "link":
+                await fixture.Page.EvaluateAsync("document.querySelector('a').click()");
+                break;
+            default:
+                await fixture.Page.EvaluateAsync("document.forms[0].submit()");
+                break;
+        }
+
+        var failed = await fixture.FailureOfAsync(url);
+        failed.GetProperty("errorText").GetString().Should().Be(errorText);
+        failed.GetProperty("type").GetString().Should().Be("Document");
+        failed.GetProperty("canceled").GetBoolean().Should().BeFalse();
+        (failed.TryGetProperty("blockedReason", out var reason) ? reason.GetString() : null).Should().Be(blockedReason);
+
+        var requestId = failed.GetProperty("requestId").GetString();
+        var sent = fixture.Session.EventsOf("Network.requestWillBeSent", fixture.Attachment)
+            .Select(entry => entry.GetProperty("params"))
+            .Single(entry => entry.GetProperty("request").GetProperty("url").GetString() == url);
+        sent.GetProperty("requestId").GetString().Should().Be(requestId);
+        sent.GetProperty("loaderId").GetString().Should().Be(requestId, "that is how a client knows the request of a navigation");
+        sent.GetProperty("documentURL").GetString().Should().Be(url);
+        if (answered is not null)
+        {
+            answered.Should().Be(requestId);
+        }
+
+        var method = by == "form" ? "POST" : "GET";
+        sent.GetProperty("request").GetProperty("method").GetString().Should().Be(method);
+        (sent.GetProperty("request").TryGetProperty("hasPostData", out var hasPostData) && hasPostData.GetBoolean()).Should().Be(by == "form");
+
+        var listed = fixture.Page.Requests.Single(entry => entry.Url == url);
+        listed.Method.Should().Be(method);
+        listed.Initiator.Should().Be(RequestInitiator.Document);
+        listed.NotFetchedReason.Should().Contain(url == FilteredUrl ? "URL filter" : "BlockBadPorts");
+        listed.Failed.Should().BeFalse("it was never sent, so it is not a request that failed");
+        (await fixture.Page.EvaluateAsync<string>("document.title")).Should().Be("stays");
+    }
+
+    /// <summary>A path made of the words that the codes used to be read from.</summary>
+    private const string MisleadingPath = "/net::ERR_ACCESS_DENIED/abort/cancel/filter";
+
+    /// <summary>
+    /// The code of a failure comes from what happened. The message names the URL, and a URL can hold the words of any
+    /// other failure.
+    /// </summary>
+    [TestCase("filter on a redirect", "net::ERR_BLOCKED_BY_CLIENT")]
+    [TestCase("route", "net::ERR_CONNECTION_RESET")]
+    [TestCase("connection", "net::ERR_CONNECTION_REFUSED")]
+    [TestCase("too many redirects", "net::ERR_FAILED")]
+    public async Task TheUrlDoesNotChooseTheCodeOfAFailure(string what, string errorText)
+    {
+        using var server = new LoopbackServer();
+        server.MapHtml("/page", "<title>codes</title>");
+        server.Map(MisleadingPath, _ => LoopbackResponse.Redirect(302, what == "filter on a redirect" ? "http://blocked.test" + MisleadingPath : MisleadingPath));
+
+        var url = server.Url(MisleadingPath);
+        if (what == "connection")
+        {
+            using var closed = new LoopbackServer();
+            url = closed.Url(MisleadingPath);
+        }
+
+        await using var fixture = await NetworkFixture.OpenAsync(server, urlFilter: static uri => uri.IsLoopback);
+        await fixture.NavigateAsync("/page");
+        if (what == "route")
+        {
+            await fixture.Page.RouteAsync(static uri => uri.AbsolutePath == MisleadingPath, static request => request.AbortAsync("connectionreset"));
+        }
+
+        await fixture.Page.EvaluateAsync($"fetch('{url}', {{ mode: 'no-cors' }}).catch(() => {{}}); void 0");
+
+        var failed = await fixture.FailureOfAsync(url);
+        failed.GetProperty("errorText").GetString().Should().Be(errorText);
+        failed.GetProperty("canceled").GetBoolean().Should().BeFalse();
+
+        var reply = await fixture.Session.ResultAsync("Page.navigate", $$"""{"url":"{{url}}"}""", fixture.Attachment);
+        reply.GetProperty("errorText").GetString().Should().Be(errorText);
+    }
+
+    /// <summary>
+    /// A cancellation behind a failure says how an attempt of the host's client ended, as with a handler that retries or
+    /// has a timeout of its own. Nobody gave the request up, and a client takes a cancelled one for deliberate.
+    /// </summary>
+    [Test]
+    public async Task ACancellationBehindAFailureIsNoCancelledRequest()
+    {
+        using var server = new LoopbackServer();
+        server.MapHtml("/page", "<title>retries</title>");
+        using var client = new HttpClient(new GivesUpHandler { InnerHandler = new SocketsHttpHandler { AllowAutoRedirect = false } });
+
+        await using var fixture = await NetworkFixture.OpenAsync(server, configureContext: options => options.HttpClient = client);
+        await fixture.NavigateAsync("/page");
+        await fixture.Page.EvaluateAsync("fetch('/fails').catch(() => {}); void 0");
+
+        var failed = await fixture.FailureOfAsync(server.Url("/fails"));
+        failed.GetProperty("errorText").GetString().Should().Be("net::ERR_FAILED");
+        failed.GetProperty("canceled").GetBoolean().Should().BeFalse();
+
+        var reply = await fixture.Session.ResultAsync("Page.navigate", $$"""{"url":"{{server.Url("/fails")}}"}""", fixture.Attachment);
+        reply.GetProperty("errorText").GetString().Should().Be("net::ERR_FAILED");
+    }
+
+    private sealed class GivesUpHandler : DelegatingHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => request.RequestUri!.AbsolutePath == "/fails"
+                ? throw new HttpRequestException("Every attempt failed.", new TaskCanceledException("The attempt took too long."))
+                : base.SendAsync(request, cancellationToken);
+    }
+
+    /// <summary>The origin that does not share its answer refused nothing for the client, whatever its URL says.</summary>
+    [Test]
+    public async Task AnAnswerThatCorsKeepsFromScriptIsAPlainFailure()
+    {
+        using var server = new LoopbackServer();
+        using var other = new LoopbackServer();
+        server.MapHtml("/page", "<title>cors</title>");
+        other.Map(MisleadingPath, _ => LoopbackResponse.Text("secret"));
+
+        await using var fixture = await NetworkFixture.OpenAsync(server, urlFilter: static uri => uri.IsLoopback);
+        await fixture.NavigateAsync("/page");
+        await fixture.Page.EvaluateAsync($"fetch('{other.Url(MisleadingPath)}').catch(() => {{}}); void 0");
+
+        var failed = await fixture.FailureOfAsync(other.Url(MisleadingPath));
+        failed.GetProperty("errorText").GetString().Should().Be("net::ERR_FAILED");
+        failed.GetProperty("canceled").GetBoolean().Should().BeFalse();
+    }
+
+    /// <summary>A request that script gives up is a cancelled one, before its answer and in the middle of it.</summary>
+    [TestCase("const c = new AbortController(); fetch('{0}', {{ signal: c.signal }}).catch(() => {{}}); window.stopIt = () => c.abort()", false)]
+    [TestCase("const c = new AbortController(); fetch('{0}', {{ signal: c.signal }}).then(r => r.text()).catch(() => {{}}); window.stopIt = () => c.abort()", true)]
+    [TestCase("const x = new XMLHttpRequest(); x.open('GET', '{0}'); x.send(); window.stopIt = () => x.abort()", false)]
+    [TestCase("const s = new EventSource('{0}'); window.stopIt = () => s.close()", false)]
+    public async Task ARequestThatScriptGivesUpIsCancelled(string script, bool answered)
+    {
+        var hold = new ResponseHold();
+        using var server = new LoopbackServer();
+        server.MapHtml("/page", "<title>gives up</title>");
+        server.Map("/slow", _ => LoopbackResponse.Text("slow").HeldBy(hold, headers: !answered));
+
+        await using var fixture = await NetworkFixture.OpenAsync(server);
+        await fixture.NavigateAsync("/page");
+        await fixture.Page.EvaluateAsync(string.Format(CultureInfo.InvariantCulture, script, server.Url("/slow")) + "; void 0");
+        await fixture.RequestIdAsync("/slow");
+        if (answered)
+        {
+            await fixture.WaitForCountAsync("Network.responseReceived", 2);
+        }
+
+        await fixture.Page.EvaluateAsync("stopIt()");
+
+        var failed = await fixture.FailureOfAsync(server.Url("/slow"));
+        failed.GetProperty("errorText").GetString().Should().Be("net::ERR_ABORTED");
+        failed.GetProperty("canceled").GetBoolean().Should().BeTrue();
+    }
+
     /// <summary>
     /// <c>urlPatterns</c> are URLPattern constructor strings, and a page's own <c>fetch</c> to a URL one matches
     /// fails with the <c>blockedReason</c> Chrome reports for it —

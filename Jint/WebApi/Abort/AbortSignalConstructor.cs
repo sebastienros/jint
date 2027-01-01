@@ -203,15 +203,7 @@ internal sealed partial class AbortSignalConstructor : Constructor
     /// interface, carrying the cap and the count, rather than the bare name on a <c>DOMException</c>.
     /// </summary>
     private void ThrowQuotaExceededError(TimerQueue timers, string message)
-    {
-        var exception = _realm.Intrinsics.QuotaExceededError.CreateException(
-            message,
-            quota: timers.RefusalQuota,
-            requested: timers.RefusalRequested);
-
-        var location = _engine._lastSyntaxElement?.Location ?? default;
-        Throw.JavaScriptException(_engine, exception, in location);
-    }
+        => WebApiErrors.ThrowQuotaExceededError(_engine, _realm, message, timers.RefusalQuota, timers.RefusalRequested);
 
     /// <summary>
     /// What a timeout signal's timer runs: signal abort with a fresh <c>TimeoutError</c>

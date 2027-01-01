@@ -459,13 +459,19 @@ internal sealed class XhrOperation : IDisposable
             return false;
         }
 
+        var network = _state.FetchNetwork;
+
+        // The observer hears of a refusal before the transport, as it does for fetch. Script is told no more.
+        void Refused(string reason, Exception? exception = null)
+            => FetchObservation.Create(network.Observer, FetchInitiator.XmlHttpRequest)
+                ?.Refused(_url, _method, _xhr.AuthorRequestHeaders.Entries, _body, _body is not null, reason, exception);
+
         if (!HasNetworkGrant(_engine, options))
         {
+            Refused("This engine has no network grant.");
             failure = "The request failed: this engine has no network grant. Enable WebApiFeatures.Fetch, or set Options.WebApi.Fetch.HttpClient.";
             return false;
         }
-
-        var network = _state.FetchNetwork;
 
         policy = new FetchPolicy
         {
@@ -486,15 +492,15 @@ internal sealed class XhrOperation : IDisposable
         // socket and never costs a task. Every redirect hop is re-checked inside the transport.
         if (!policy.Allows(_url, out _))
         {
-            // The observer hears of a refusal before the transport, as it does for fetch. Script is told no more.
             var denial = policy.Refusal(_url);
-            FetchObservation.Create(network.Observer, FetchInitiator.XmlHttpRequest)?.Failed(denial.Message, denial);
+            Refused(denial.Message, denial);
             failure = "The request failed.";
             return false;
         }
 
         if (_state.ActiveXhrCount >= options.MaxConcurrentRequests)
         {
+            Refused($"The engine already has {options.MaxConcurrentRequests} XMLHttpRequests in flight.");
             failure = $"The request failed: the engine already has {options.MaxConcurrentRequests} XMLHttpRequests in flight, which is its Options.WebApi.Fetch.MaxConcurrentRequests limit.";
             return false;
         }
@@ -507,12 +513,14 @@ internal sealed class XhrOperation : IDisposable
         {
             // A host HttpClientFactory that threw. Unlike fetch, where the failure becomes the rejection of
             // the promise the call returned, there is no promise here — it becomes the request's failure.
+            Refused("The HttpClient factory failed: " + ex.Message, ex);
             failure = "The request failed.";
             return false;
         }
 
         if (client is null)
         {
+            Refused("Options.WebApi.Fetch.HttpClientFactory returned null.");
             failure = "The request failed: Options.WebApi.Fetch.HttpClientFactory returned null.";
             return false;
         }

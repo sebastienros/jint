@@ -102,8 +102,8 @@ internal sealed class LocaleConstructor : Constructor
         var calendar = GetUnicodeExtensionOption(optionsObj, "calendar", "ca", parsedLocale.Calendar);
         var collation = GetUnicodeExtensionOption(optionsObj, "collation", "co", parsedLocale.Collation);
         var firstDayOfWeek = GetFirstDayOfWeekOption(optionsObj, parsedLocale.FirstDayOfWeek);
-        var hourCycle = GetOptionString(optionsObj, "hourCycle", parsedLocale.HourCycle, in HourCycleValues);
-        var caseFirst = GetOptionString(optionsObj, "caseFirst", parsedLocale.CaseFirst, in CaseFirstValues);
+        var hourCycle = IntlUtilities.GetStringOption(_realm, optionsObj, "hourCycle", in HourCycleValues, parsedLocale.HourCycle);
+        var caseFirst = IntlUtilities.GetStringOption(_realm, optionsObj, "caseFirst", in CaseFirstValues, parsedLocale.CaseFirst);
         var numericValue = IntlUtilities.GetOption(_engine, optionsObj, "numeric", IntlUtilities.OptionType.Boolean, null, JsValue.Undefined);
         bool? numeric = numericValue.IsUndefined() ? parsedLocale.Numeric : TypeConverter.ToBoolean(numericValue);
         var numberingSystem = GetUnicodeExtensionOption(optionsObj, "numberingSystem", "nu", parsedLocale.NumberingSystem);
@@ -133,24 +133,6 @@ internal sealed class LocaleConstructor : Constructor
             numeric,
             firstDayOfWeek,
             cultureInfo);
-    }
-
-    private string? GetOptionString(ObjectInstance options, string property, string? fallback, in StringSearchValues allowedValues)
-    {
-        var value = options.Get(property);
-        if (value.IsUndefined())
-        {
-            return fallback;
-        }
-
-        var stringValue = TypeConverter.ToString(value);
-
-        if (!allowedValues.Contains(stringValue))
-        {
-            Throw.RangeError(_realm, $"Invalid value '{stringValue}' for option '{property}'");
-        }
-
-        return stringValue;
     }
 
     /// <summary>

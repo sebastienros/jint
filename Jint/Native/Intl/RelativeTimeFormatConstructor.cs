@@ -14,7 +14,6 @@ namespace Jint.Native.Intl;
 internal sealed partial class RelativeTimeFormatConstructor : Constructor
 {
     private static readonly JsString _functionName = new("RelativeTimeFormat");
-    private static readonly string[] LocaleMatcherValues = ["lookup", "best fit"];
     private static readonly string[] StyleValues = ["long", "short", "narrow"];
     private static readonly string[] NumericValues = ["always", "auto"];
 
@@ -60,7 +59,7 @@ internal sealed partial class RelativeTimeFormatConstructor : Constructor
         var optionsObj = IntlUtilities.CoerceOptionsToObject(_engine, options);
 
         // ResolveOptions step 4: localeMatcher, then the numberingSystem descriptor
-        var localeMatcher = GetStringOption(optionsObj, "localeMatcher", LocaleMatcherValues, "best fit");
+        var localeMatcher = IntlUtilities.GetLocaleMatcherOption(_realm, optionsObj);
 
         // Step 7: numberingSystem (read and validate)
         // Per spec, the value must be syntactically valid as a Unicode numbering system identifier
@@ -81,10 +80,10 @@ internal sealed partial class RelativeTimeFormatConstructor : Constructor
         }
 
         // Step 16: style
-        var style = GetStringOption(optionsObj, "style", StyleValues, "long");
+        var style = IntlUtilities.GetStringOption(_realm, optionsObj, "style", StyleValues, "long");
 
         // Step 18: numeric
-        var numeric = GetStringOption(optionsObj, "numeric", NumericValues, "always");
+        var numeric = IntlUtilities.GetStringOption(_realm, optionsObj, "numeric", NumericValues, "always");
 
         // Resolve locale (don't re-read localeMatcher from options)
         var availableLocales = IntlUtilities.GetAvailableLocales(_engine);
@@ -178,37 +177,6 @@ internal sealed partial class RelativeTimeFormatConstructor : Constructor
         return IntlUtilities.IsSupportedNumberingSystem(_engine, numberingSystem);
     }
 
-    private string GetStringOption(ObjectInstance options, string property, string[]? values, string fallback)
-    {
-        var value = options.Get(property);
-        if (value.IsUndefined())
-        {
-            return fallback;
-        }
-
-        var stringValue = TypeConverter.ToString(value);
-
-        if (values != null && values.Length > 0)
-        {
-            var found = false;
-            foreach (var allowed in values)
-            {
-                if (string.Equals(stringValue, allowed, StringComparison.Ordinal))
-                {
-                    found = true;
-                    break;
-                }
-            }
-
-            if (!found)
-            {
-                Throw.RangeError(_realm, $"Invalid value '{stringValue}' for option '{property}'");
-            }
-        }
-
-        return stringValue;
-    }
-
     private static IntlUtilities.ResolvedLocale ResolveRelativeTimeFormatLocale(Engine engine, HashSet<string> availableLocales, List<string> requestedLocales, string localeMatcher)
     {
         return IntlUtilities.ResolveLocale(engine, availableLocales, requestedLocales, localeMatcher, []);
@@ -220,24 +188,7 @@ internal sealed partial class RelativeTimeFormatConstructor : Constructor
     [JsFunction(Length = 1)]
     private JsArray SupportedLocalesOf(JsValue thisObject, JsValue locales, JsValue options)
     {
-
         var requestedLocales = IntlUtilities.CanonicalizeLocaleList(_engine, locales);
-        var availableLocales = IntlUtilities.GetAvailableLocales(_engine);
-
-        // Validate localeMatcher option
-        var optionsObj = IntlUtilities.CoerceOptionsToObject(_engine, options);
-        GetStringOption(optionsObj, "localeMatcher", LocaleMatcherValues, "best fit");
-
-        List<JsValue> supported = [];
-        foreach (var locale in requestedLocales)
-        {
-            var bestAvailable = IntlUtilities.BestAvailableLocale(availableLocales, locale);
-            if (bestAvailable != null)
-            {
-                supported.Add(locale);
-            }
-        }
-
-        return new JsArray(_realm.Intrinsics.Array, supported.ToArray());
+        return IntlUtilities.FilterLocales(_engine, _realm, IntlUtilities.GetAvailableLocales(_engine), requestedLocales, options);
     }
 }

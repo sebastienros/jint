@@ -136,6 +136,17 @@ public class SuspensionAtEveryOperandTests
     [TestCase("let [a = «t(1)», , ...[b, c = «t(2)»]] = new Set([undefined, 5, «t(6)»]); r = [a, b, c];")]
     [TestCase("const q = {}; [«o('u', q)».a, , ...«o('v', q)».b] = new Map([[1, 2], [3, 4], [5, «t(6)»], [7, 8]]).values(); r = q;")]
 
+    [TestCase("var { a = «t(1)», [«key('k', 'b')»]: [b = «t(2)»] = «list('d', [])» } = «o('s', {})»; r = [a, b];")]
+    [TestCase("let a, b, c; ({ a = «t(1)», [«key('k', 'x')»]: { b = «t(2)» } = «o('d', {})», ...c } = «o('s', { z: 3 })»); r = [a, b, c];")]
+    [TestCase("let a, b, c; [a = «t(1)», [b] = «list('d', [4])», ...c] = «list('s', [undefined, undefined, 5])»; r = [a, b, c];")]
+    [TestCase("const { f = «t(0)» || function () {}, g = () => {}, h = class {} } = «o('s', {})», [i = function () {}, j = «t(1)»] = «list('l', [])»; r = [f.name, g.name, h.name, i.name, j];")]
+    [TestCase("const { a, b: { c }, d: [e] } = «o('s', { a: 1, b: { c: 2 }, d: [3] })», { f = «t(4)» } = {}; r = [a, c, e, f];")]
+    [TestCase("try { throw «o('e', { p: 1 })»; } catch ({ [«key('k', 'p')»]: p, q = «t(2)», n: [s = «t(3)»] = «list('d', [])», ...rest }) { r = [p, q, s, rest]; }")]
+    [TestCase("try { throw «list('e', [undefined, 2])»; } catch ([p = «t(1)», ...[q = «t(3)», v = «t(4)»]]) { r = [p, q, v]; }")]
+    [TestCase("const q = {}; for ([«o('u', q)».a = «t(1)», ...«o('v', q)»[«key('k', 'b')»]] of «list('s', [[], [2, 3]])») «t('b')»; r = q;")]
+    [TestCase("for (const { [«key('k', 'x')»]: a = «t(1)», ...b } of «list('s', [{ y: 2 }, { x: 3 }])») { r = [r, a, b, «t('b')»]; }")]
+    [TestCase("for (const [a, b = «t(1)»] in «o('s', { x: 1, yz: 2 })») { r = [r, a, b, «t('b')»]; }")]
+
     // Declarations and jumps
     [TestCase("let a = «t(1)», b = a + «t(2)», c; var d = «t(3)», e = d + «t(4)»; r = [a, b, c, d, e];")]
     [TestCase("«t(1)»; { const a = «t(2)»; function f() { return a; } r = f() + «t(3)»; }")]
@@ -319,7 +330,29 @@ public class SuspensionAtEveryOperandTests
     [TestCase("r = [1, 2].map(function (x) { return x + 1; }).concat(«t(3)»).map(function () { return 0; });")]
     public void AnOperandThatSuspendsKeepsWhatIsAlreadyEvaluated(string body)
     {
-        var engine = new Engine();
+        AssertNoDifferences(new Engine(), body);
+    }
+
+    /// <summary>
+    /// A generator that the loop, the spread or the pattern resumes itself, without a call of its <c>next</c>, runs inside
+    /// every kind of frame that suspends. A statement limit makes the loops take other lanes.
+    /// </summary>
+    [TestCase("for (const a of (function* () { t('g'); yield 1; t('h'); yield 2; t('i'); })()) { r = (r ?? 0) + a * «t(a)»; }")]
+    [TestCase("const g = function* () { try { yield 1; yield 2; } finally { t('f'); } }; for (const a of g()) { if («t(a === 2)») break; r = a; } r = [r, «t(3)»];")]
+    [TestCase("const g = function* () { try { yield 1; yield 2; } catch (e) { t('never'); } finally { t('f'); } }; for (const a of g()) { for (const b of g()) { if («t(b)» === 2) return [a, b, r]; r = (r ?? 0) + b; } }")]
+    [TestCase("const g = function* () { const x = yield* list('s', [1, 2]); t(x); yield 3; }; for (const a of g()) r = [r, a, «t(a)»];")]
+    [TestCase("const g = function* (n) { if (n) { yield n; yield* g(n - 1); } }; for (const a of g(3)) { const f = () => a; r = [r, f(), «t(a)»]; }")]
+    [TestCase("const g = function* () { yield 1; throw t('bad'); }; try { for (const a of g()) r = «t(a)»; } catch (e) { r = [r, e, «t('c')»]; }")]
+    [TestCase("const g = function* () { yield [1]; yield [2, 3]; }; for (const [a, b = «t(9)»] of g()) r = [r, a, b, ...g(), «t(a)»];")]
+    [TestCase("const g = function* () { try { yield t(1); yield t(2); yield t(3); } finally { t('f'); } }; const [a, , b = «t(9)»] = g(); r = [a, b, «t(4)», ...g()];")]
+    public void AGeneratorThatIsSteppedInAFrameThatSuspendsRunsOnce(string body)
+    {
+        AssertNoDifferences(new Engine(), body);
+        AssertNoDifferences(new Engine(options => options.LimitStatements(10_000_000)), body);
+    }
+
+    private static void AssertNoDifferences(Engine engine, string body)
+    {
         engine.Modules.Add("nothing", "");
         engine.Execute(Harness);
         engine.SetValue("body", body);

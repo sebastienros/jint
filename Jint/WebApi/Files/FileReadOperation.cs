@@ -99,8 +99,7 @@ internal sealed class FileReadOperation
                 DomExceptionNames.InvalidState,
                 context + ": the reader is already loading.");
 
-            var location = engine._lastSyntaxElement?.Location ?? default;
-            Throw.JavaScriptException(engine, exception, in location);
+            Throw.JavaScriptException(engine, exception);
         }
 
         // Steps 2 to 4.

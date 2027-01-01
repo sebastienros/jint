@@ -16,6 +16,12 @@ internal sealed partial class GeneratorPrototype : BuiltinShapeObject
     [JsProperty(Name = "constructor", Flags = PropertyFlag.Configurable)]
     private readonly GeneratorFunctionPrototype _constructor;
 
+    /// <summary>
+    /// The built-in <c>next</c> of this prototype, whatever a script has put in its place since. <see langword="null"/>
+    /// until the prototype has its properties, and so until something has read a <c>next</c> off it.
+    /// </summary>
+    internal Function.Function? _originalNextFunction;
+
     [JsSymbol("ToStringTag", Flags = PropertyFlag.Configurable)] private static readonly JsString GeneratorToStringTag = new("Generator");
 
     internal GeneratorPrototype(
@@ -38,33 +44,33 @@ internal sealed partial class GeneratorPrototype : BuiltinShapeObject
     /// <summary>
     /// https://tc39.es/ecma262/#sec-generator.prototype.next
     /// </summary>
-    [JsFunction]
+    [JsFunction(CaptureField = nameof(_originalNextFunction))]
     private ObjectInstance Next(JsValue thisObject, JsValue value)
     {
         var g = AssertGeneratorInstance(thisObject);
-        return g.GeneratorResume(value, null);
+        return g.GeneratorResume(value, null).ToResult(_engine);
     }
 
     /// <summary>
     /// https://tc39.es/ecma262/#sec-generator.prototype.return
     /// </summary>
     [JsFunction]
-    private JsValue Return(JsValue thisObject, JsValue value)
+    private ObjectInstance Return(JsValue thisObject, JsValue value)
     {
         var g = AssertGeneratorInstance(thisObject);
         var C = new Completion(CompletionType.Return, value, null!);
-        return g.GeneratorResumeAbrupt(in C, null);
+        return g.GeneratorResumeAbrupt(in C, null).ToResult(_engine);
     }
 
     /// <summary>
     /// https://tc39.es/ecma262/#sec-generator.prototype.throw
     /// </summary>
     [JsFunction]
-    private JsValue Throw(JsValue thisObject, JsValue exception)
+    private ObjectInstance Throw(JsValue thisObject, JsValue exception)
     {
         var g = AssertGeneratorInstance(thisObject);
         var C = new Completion(CompletionType.Throw, exception, null!);
-        return g.GeneratorResumeAbrupt(in C, null);
+        return g.GeneratorResumeAbrupt(in C, null).ToResult(_engine);
     }
 
     private GeneratorInstance AssertGeneratorInstance(JsValue thisObj)

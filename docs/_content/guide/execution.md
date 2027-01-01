@@ -25,6 +25,9 @@ var add = engine.GetValue("add");
 var fromJsValues = engine.Call(add, 4, 5);
 ```
 
+When you call a small function very often, read it once and use `Call` with `JsValue` arguments, which has
+nothing to look up or convert.
+
 A string passed to `Invoke` names one global property; it is not JavaScript source or a dotted path. Read a
 nested function first:
 

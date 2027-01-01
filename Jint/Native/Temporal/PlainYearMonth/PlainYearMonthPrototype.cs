@@ -155,7 +155,7 @@ internal sealed partial class PlainYearMonthPrototype : Prototype
     private JsPlainYearMonth Add(JsValue thisObject, JsValue temporalDurationLike, JsValue options)
     {
         var ym = ValidatePlainYearMonth(thisObject);
-        var duration = ToDurationRecord(temporalDurationLike);
+        var duration = _realm.Intrinsics.TemporalDuration.ToDurationRecord(temporalDurationLike);
         var overflow = TemporalHelpers.GetOverflowOption(_realm, options);
 
         return AddDurationToYearMonth(ym, duration, overflow);
@@ -168,7 +168,7 @@ internal sealed partial class PlainYearMonthPrototype : Prototype
     private JsPlainYearMonth Subtract(JsValue thisObject, JsValue temporalDurationLike, JsValue options)
     {
         var ym = ValidatePlainYearMonth(thisObject);
-        var duration = ToDurationRecord(temporalDurationLike);
+        var duration = _realm.Intrinsics.TemporalDuration.ToDurationRecord(temporalDurationLike);
         var overflow = TemporalHelpers.GetOverflowOption(_realm, options);
 
         // Negate the duration
@@ -214,46 +214,19 @@ internal sealed partial class PlainYearMonthPrototype : Prototype
     /// </summary>
     [JsFunction(Length = 1)]
     private JsDuration Until(JsValue thisObject, JsValue other, JsValue options)
-    {
-        var ym = ValidatePlainYearMonth(thisObject);
-        var otherYm = _constructor.ToTemporalYearMonth(other);
-
-        // Calendar equality check (before reading options per spec)
-        if (!string.Equals(ym.Calendar, otherYm.Calendar, StringComparison.Ordinal))
-        {
-            Throw.RangeError(_realm, "Calendars must match for year-month difference operations");
-        }
-
-        // Only year and month units allowed for PlainYearMonth
-        var yearMonthUnits = new[] { "year", "month" };
-
-        // GetDifferenceSettings reads options in correct order per spec
-        var fallbackSmallestUnit = "month";
-        var fallbackLargestUnit = "auto"; // Will be resolved after reading smallestUnit
-
-        var settings = TemporalHelpers.GetDifferenceSettings(
-            _realm,
-            options,
-            "until",
-            fallbackSmallestUnit,
-            fallbackLargestUnit,
-            yearMonthUnits);
-
-        // Resolve "auto" largestUnit to LargerOfTwoTemporalUnits(smallestUnit, "year")
-        var largestUnit = settings.LargestUnit;
-        if (string.Equals(largestUnit, "auto", StringComparison.Ordinal))
-        {
-            largestUnit = TemporalHelpers.LargerOfTwoTemporalUnits(settings.SmallestUnit, "year");
-        }
-
-        return DifferenceYearMonth(ym, otherYm, largestUnit, settings.SmallestUnit, settings.RoundingMode, settings.RoundingIncrement, negate: false);
-    }
+        => Difference(thisObject, other, options, isSince: false);
 
     /// <summary>
     /// https://tc39.es/proposal-temporal/#sec-temporal.plainyearmonth.prototype.since
     /// </summary>
     [JsFunction(Length = 1)]
     private JsDuration Since(JsValue thisObject, JsValue other, JsValue options)
+        => Difference(thisObject, other, options, isSince: true);
+
+    /// <summary>
+    /// What until and since share: they differ in the sign of the result and in the direction it is rounded.
+    /// </summary>
+    private JsDuration Difference(JsValue thisObject, JsValue other, JsValue options, bool isSince)
     {
         var ym = ValidatePlainYearMonth(thisObject);
         var otherYm = _constructor.ToTemporalYearMonth(other);
@@ -268,16 +241,13 @@ internal sealed partial class PlainYearMonthPrototype : Prototype
         var yearMonthUnits = new[] { "year", "month" };
 
         // GetDifferenceSettings reads options in correct order per spec
-        // and negates rounding mode for "since" operation
-        var fallbackSmallestUnit = "month";
-        var fallbackLargestUnit = "auto"; // Will be resolved after reading smallestUnit
-
+        // and negates the rounding mode for "since"
         var settings = TemporalHelpers.GetDifferenceSettings(
             _realm,
             options,
-            "since",
-            fallbackSmallestUnit,
-            fallbackLargestUnit,
+            isSince ? "since" : "until",
+            "month",
+            "auto", // resolved below, once smallestUnit is known
             yearMonthUnits);
 
         // Resolve "auto" largestUnit to LargerOfTwoTemporalUnits(smallestUnit, "year")
@@ -287,7 +257,7 @@ internal sealed partial class PlainYearMonthPrototype : Prototype
             largestUnit = TemporalHelpers.LargerOfTwoTemporalUnits(settings.SmallestUnit, "year");
         }
 
-        return DifferenceYearMonth(ym, otherYm, largestUnit, settings.SmallestUnit, settings.RoundingMode, settings.RoundingIncrement, negate: true);
+        return DifferenceYearMonth(ym, otherYm, largestUnit, settings.SmallestUnit, settings.RoundingMode, settings.RoundingIncrement, negate: isSince);
     }
 
     /// <summary>
@@ -407,7 +377,7 @@ internal sealed partial class PlainYearMonthPrototype : Prototype
     {
         var ym = ValidatePlainYearMonth(thisObject);
         var options = TemporalHelpers.GetOptionsObject(_realm, optionsValue);
-        var showCalendar = GetCalendarNameOption(options);
+        var showCalendar = TemporalHelpers.GetCalendarNameOption(_realm, options);
 
         // For non-ISO calendars, always include the reference day (year-month alone is ambiguous)
         var isNonIsoCalendar = !string.Equals(ym.Calendar, "iso8601", StringComparison.Ordinal);
@@ -511,86 +481,6 @@ internal sealed partial class PlainYearMonthPrototype : Prototype
         var date = fields.ToIsoDate(_engine, _realm, ym.Calendar, "constrain");
 
         return _realm.Intrinsics.TemporalPlainDate.Construct(date, ym.Calendar);
-    }
-
-    private DurationRecord ToDurationRecord(JsValue value)
-    {
-        if (value is JsDuration duration)
-        {
-            return duration.DurationRecord;
-        }
-
-        if (value.IsString())
-        {
-            var parsed = TemporalHelpers.ParseIsoDuration(value.ToString());
-            if (parsed is null)
-            {
-                Throw.RangeError(_realm, "Invalid duration string");
-            }
-            return parsed.Value;
-        }
-
-        if (value.IsObject())
-        {
-            var obj = value.AsObject();
-            // Read properties in alphabetical order per spec
-            var hasAny = false;
-            var days = GetDurationProperty(obj, "days", ref hasAny);
-            var hours = GetDurationProperty(obj, "hours", ref hasAny);
-            var microseconds = GetDurationProperty(obj, "microseconds", ref hasAny);
-            var milliseconds = GetDurationProperty(obj, "milliseconds", ref hasAny);
-            var minutes = GetDurationProperty(obj, "minutes", ref hasAny);
-            var months = GetDurationProperty(obj, "months", ref hasAny);
-            var nanoseconds = GetDurationProperty(obj, "nanoseconds", ref hasAny);
-            var seconds = GetDurationProperty(obj, "seconds", ref hasAny);
-            var weeks = GetDurationProperty(obj, "weeks", ref hasAny);
-            var years = GetDurationProperty(obj, "years", ref hasAny);
-
-            // At least one property must be defined
-            if (!hasAny)
-            {
-                Throw.TypeError(_realm, "Duration object must have at least one temporal property");
-            }
-
-            var record = new DurationRecord(years, months, weeks, days, hours, minutes, seconds, milliseconds, microseconds, nanoseconds);
-
-            if (!TemporalHelpers.IsValidDuration(record))
-            {
-                Throw.RangeError(_realm, "Invalid duration");
-            }
-
-            return record;
-        }
-
-        Throw.TypeError(_realm, "Invalid duration");
-        return default;
-    }
-
-    private double GetDurationProperty(ObjectInstance obj, string name, ref bool hasAny)
-    {
-        var value = obj.Get(name);
-        if (value.IsUndefined())
-            return 0;
-
-        hasAny = true;
-        return TemporalHelpers.ToIntegerIfIntegral(_realm, value);
-    }
-
-    private string GetCalendarNameOption(ObjectInstance? options)
-    {
-        if (options is null)
-            return "auto";
-
-        var calendarName = options.Get("calendarName");
-        if (calendarName.IsUndefined())
-            return "auto";
-
-        var value = TypeConverter.ToString(calendarName);
-        if (!TemporalHelpers.IsValidCalendarNameOption(value))
-        {
-            Throw.RangeError(_realm, $"Invalid calendarName option: {value}");
-        }
-        return value;
     }
 
 }
