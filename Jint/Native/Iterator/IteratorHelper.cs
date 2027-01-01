@@ -22,7 +22,7 @@ internal abstract class IteratorHelper : ObjectInstance
     protected GeneratorState State;
     protected int Counter;
 
-    protected IteratorHelper(Engine engine, IteratorInstance.ObjectIterator iterated) : base(engine)
+    protected IteratorHelper(Engine engine, IteratorInstance iterated) : base(engine)
     {
         Iterated = new IteratorRecord(iterated);
         State = GeneratorState.SuspendedStart;
@@ -190,7 +190,7 @@ internal sealed class DropIterator : IteratorHelper
 {
     private long _remaining;
 
-    public DropIterator(Engine engine, IteratorInstance.ObjectIterator iterated, long limit) : base(engine, iterated)
+    public DropIterator(Engine engine, IteratorInstance iterated, long limit) : base(engine, iterated)
     {
         _remaining = limit;
     }
@@ -222,7 +222,7 @@ internal sealed class TakeIterator : IteratorHelper
     private readonly long _limit;
     private long _taken;
 
-    public TakeIterator(Engine engine, IteratorInstance.ObjectIterator iterated, long limit) : base(engine, iterated)
+    public TakeIterator(Engine engine, IteratorInstance iterated, long limit) : base(engine, iterated)
     {
         _limit = limit;
         _taken = 0;
@@ -255,7 +255,7 @@ internal sealed class FilterIterator : IteratorHelper
 {
     private readonly ICallable _predicate;
 
-    public FilterIterator(Engine engine, IteratorInstance.ObjectIterator iterated, ICallable predicate) : base(engine, iterated)
+    public FilterIterator(Engine engine, IteratorInstance iterated, ICallable predicate) : base(engine, iterated)
     {
         _predicate = predicate;
     }
@@ -285,7 +285,7 @@ internal sealed class MapIterator : IteratorHelper
 {
     private readonly ICallable _mapper;
 
-    public MapIterator(Engine engine, IteratorInstance.ObjectIterator iterated, ICallable mapper) : base(engine, iterated)
+    public MapIterator(Engine engine, IteratorInstance iterated, ICallable mapper) : base(engine, iterated)
     {
         _mapper = mapper;
     }
@@ -312,7 +312,7 @@ internal sealed class ChunksIterator : IteratorHelper
     private readonly uint _chunkSize;
     private readonly List<JsValue> _buffer;
 
-    public ChunksIterator(Engine engine, IteratorInstance.ObjectIterator iterated, uint chunkSize) : base(engine, iterated)
+    public ChunksIterator(Engine engine, IteratorInstance iterated, uint chunkSize) : base(engine, iterated)
     {
         _chunkSize = chunkSize;
         // Deliberately not sized to chunkSize: it can be as large as 2**32 - 1, and the buffer only
@@ -374,7 +374,7 @@ internal sealed class WindowsIterator : IteratorHelper
     private readonly bool _allowPartial;
     private readonly List<JsValue> _buffer;
 
-    public WindowsIterator(Engine engine, IteratorInstance.ObjectIterator iterated, uint windowSize, bool allowPartial) : base(engine, iterated)
+    public WindowsIterator(Engine engine, IteratorInstance iterated, uint windowSize, bool allowPartial) : base(engine, iterated)
     {
         _windowSize = windowSize;
         _allowPartial = allowPartial;
@@ -433,10 +433,10 @@ internal sealed class WindowsIterator : IteratorHelper
 internal sealed class FlatMapIterator : IteratorHelper
 {
     private readonly ICallable _mapper;
-    private IteratorInstance.ObjectIterator? _innerIterator;
+    private IteratorInstance? _innerIterator;
     private bool _innerIteratorClosed;
 
-    public FlatMapIterator(Engine engine, IteratorInstance.ObjectIterator iterated, ICallable mapper) : base(engine, iterated)
+    public FlatMapIterator(Engine engine, IteratorInstance iterated, ICallable mapper) : base(engine, iterated)
     {
         _mapper = mapper;
     }
@@ -480,11 +480,11 @@ internal sealed class FlatMapIterator : IteratorHelper
             // If we have an inner iterator, consume from it first
             if (_innerIterator is not null)
             {
-                if (_innerIterator.TryIteratorStep(out var innerResult))
+                if (_innerIterator.TryStepValue(out var innerValue))
                 {
-                    var innerValue = innerResult.Get(CommonProperties.Value);
                     return new StepResult(innerValue, false);
                 }
+
                 // Inner iterator exhausted
                 _innerIterator = null;
                 _innerIteratorClosed = false;
@@ -525,7 +525,7 @@ internal sealed class FlatMapIterator : IteratorHelper
                 innerIteratorObj = iterObj;
             }
 
-            _innerIterator = new IteratorInstance.ObjectIterator(innerIteratorObj);
+            _innerIterator = IteratorInstance.GetIteratorDirect(innerIteratorObj);
             _innerIteratorClosed = false;
         }
     }
@@ -539,7 +539,7 @@ internal sealed class ConcatIterator : ObjectInstance
 {
     private readonly List<IterableRecord> _iterables;
     private int _currentIndex;
-    private IteratorInstance.ObjectIterator? _currentIterator;
+    private IteratorInstance? _currentIterator;
     private GeneratorState _state;
 
     /// <summary>
@@ -620,6 +620,7 @@ internal sealed class ConcatIterator : ObjectInstance
                 // Create new inner iterator from next iterable
                 var record = _iterables[_currentIndex++];
                 var iterResult = record.Method.Call(record.Iterable);
+                _engine.CheckAmortizedConstraintsAfterNativeStep();
 
                 if (iterResult is not ObjectInstance iterObj)
                 {
@@ -627,7 +628,7 @@ internal sealed class ConcatIterator : ObjectInstance
                     return null!;
                 }
 
-                _currentIterator = new IteratorInstance.ObjectIterator(iterObj);
+                _currentIterator = IteratorInstance.GetIteratorDirect(iterObj);
             }
         }
         catch (Exception e) when (Interruption.Note(e, out interruption))
@@ -697,10 +698,10 @@ internal sealed class ZipIterator : ObjectInstance
     /// The members, each replaced by <see langword="null"/> once it leaves the specification's openIters: it is done,
     /// its step threw, or it is being closed.
     /// </summary>
-    private readonly IteratorInstance.ObjectIterator?[] _iters;
+    private readonly IteratorInstance?[] _iters;
 
     private readonly ZipMode _mode;
-    private readonly IteratorInstance.ObjectIterator? _paddingIterator;
+    private readonly IteratorInstance? _paddingIterator;
     private readonly JsValue[]? _paddingValues;
     private readonly Func<JsValue[], JsValue> _finishResults;
     private GeneratorState _state;
@@ -708,9 +709,9 @@ internal sealed class ZipIterator : ObjectInstance
 
     public ZipIterator(
         Engine engine,
-        List<IteratorInstance.ObjectIterator> iters,
+        List<IteratorInstance> iters,
         ZipMode mode,
-        IteratorInstance.ObjectIterator? paddingIterator,
+        IteratorInstance? paddingIterator,
         JsValue[]? paddingValues,
         Func<JsValue[], JsValue> finishResults) : base(engine)
     {

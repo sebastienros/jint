@@ -1,5 +1,5 @@
-using Jint.Native.Promise;
 using System.Diagnostics.CodeAnalysis;
+using Jint.Native.Promise;
 using Jint.Runtime;
 
 namespace Jint.Native.Iterator;
@@ -46,9 +46,15 @@ internal struct IteratorRecord
     /// on failure should step through this and close through <see cref="CloseIfNotDone"/>, so that
     /// "abrupt while stepping" and "abrupt while processing" cannot be confused — and so that the
     /// distinction is re-established on every iteration rather than only on the first.
+    /// <para>
+    /// A native step calls no function that asks for a limit, and the callback a consumer ran since the last step may be
+    /// native too, so the step asks. It does that before anything else: a limit then closes the iterator.
+    /// </para>
     /// </summary>
     internal bool TryIteratorStepValue([NotNullWhen(true)] out JsValue? value)
     {
+        Iterator.Engine.CheckAmortizedConstraintsAfterNativeStep();
+
         // Done until the step has answered a value, so it stays so for a step that throws and for one that reports done
         // (IteratorStep step 5.a).
         Done = true;
@@ -71,6 +77,8 @@ internal struct IteratorRecord
     /// </summary>
     internal bool TryIteratorStepWithoutValue()
     {
+        Iterator.Engine.CheckAmortizedConstraintsAfterNativeStep();
+
         Done = true;
         if (!Iterator.TryStepWithoutValue())
         {
