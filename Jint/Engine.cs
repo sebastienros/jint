@@ -2177,7 +2177,7 @@ public sealed partial class Engine : IDisposable
             Options.Interop.ObjectWrapperReportedMethodBindingFlags,
             _extensionMethods);
 
-        CallStack = new JintCallStack(_maxRecursionDepth >= 0);
+        CallStack = new JintCallStack(_executionContexts, _maxRecursionDepth >= 0);
         _stackGuard = new StackGuard(this);
 
         var scriptParsingDefaults = Options.RetainFunctionSourceText
@@ -2841,7 +2841,29 @@ public sealed partial class Engine : IDisposable
             return;
         }
 
+        PopExecutionContext();
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void PopExecutionContext()
+    {
         _executionContexts.Pop();
+        if (_executionContexts.Count <= 1)
+        {
+            ReleaseUnusedFrames();
+        }
+    }
+
+    /// <summary>
+    /// Lets go of what the finished run left above the tops of the two stacks. All script runs in a context above the
+    /// base one, so this is the end of every outermost run, whoever started it and however it ended: an entry of the
+    /// host, a job, the resumption of a generator or async function, or a getter that the host read.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void ReleaseUnusedFrames()
+    {
+        _executionContexts.ClearUnused();
+        CallStack.ClearUnused();
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -2863,7 +2885,7 @@ public sealed partial class Engine : IDisposable
                 StopExecutionClock();
             }
 
-            _executionContexts.Pop();
+            PopExecutionContext();
         }
     }
 
@@ -2908,7 +2930,7 @@ public sealed partial class Engine : IDisposable
             }
             catch
             {
-                _executionContexts.Pop();
+                PopExecutionContext();
                 throw;
             }
         }

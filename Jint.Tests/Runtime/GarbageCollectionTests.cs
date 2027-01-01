@@ -1,6 +1,7 @@
 ﻿using System.Text;
 using Acornima.Ast;
 using Jint.Native;
+using Jint.Runtime;
 using Jint.Runtime.Interop;
 using Jint.Runtime.Interpreter;
 
@@ -191,6 +192,127 @@ public class GarbageCollectionTests
                 observe = undefined;
                 """);
             return (observed[0], observed[1]);
+        }
+    }
+
+    /// <summary>
+    /// What a run left above the tops of the execution context stack and the call stack is let go of when the run ends,
+    /// whichever way that is. The frames of <c>hold</c> reach its argument, because a closure captures it.
+    /// </summary>
+    [TestCaseSource(nameof(WaysOutOfARun))]
+    public void AFinishedRunKeepsNothingAlive(string wayOut, Action<Options> configure, Action<Engine> run)
+    {
+        var engine = new Engine(options => configure?.Invoke(options));
+        engine.SetValue("fail", new Action(() => throw new InvalidOperationException("host")));
+        engine.SetValue("nested", new Action<string>(script => engine.Evaluate(script)));
+        engine.SetValue("nestedInvoke", new Action<JsValue>(function => engine.Invoke(function)));
+        engine.SetValue("resetCallStack", new Action(() => engine.Advanced.ResetCallStack()));
+        engine.Execute("""
+            function nothing() { }
+            function below(next) { next(); }
+            function hold(o, next) { const captured = () => o; below(next); }
+            function deep(n, next) { if (n > 0) { below(() => deep(n - 1, next)); } else { hold(make(), next); } }
+            """);
+
+        var observed = RunAndForget(engine, run);
+
+        Collect();
+
+        observed.Should().NotBeEmpty();
+        observed.Should().OnlyContain(reference => !reference.IsAlive, $"the run has ended ({wayOut})");
+        GC.KeepAlive(engine);
+
+        // NoInlining so nothing can stay rooted in this frame across the collection.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static List<WeakReference> RunAndForget(Engine engine, Action<Engine> run)
+        {
+            var observed = new List<WeakReference>();
+            engine.SetValue("make", new Func<JsValue>(() =>
+            {
+                var o = new JsObject(engine);
+                observed.Add(new WeakReference(o));
+                return o;
+            }));
+            run(engine);
+            ReleaseKnownCaches(engine);
+            return observed;
+        }
+    }
+
+    /// <summary>
+    /// Lets go of what may outlive a run: the last environment of an identifier and the last content of the pooled
+    /// argument arrays. It uses no more than the first place of each stack.
+    /// </summary>
+    private static void ReleaseKnownCaches(Engine engine)
+    {
+        engine.Execute("Math.max(1); Math.max(1, 2); Math.max(1, 2, 3);");
+        engine.Advanced.DiscardInterpreterCaches();
+    }
+
+    private static IEnumerable<TestCaseData> WaysOutOfARun()
+    {
+        static TestCaseData Case(string wayOut, Action<Engine> run, Action<Options> configure = null)
+            => new TestCaseData(wayOut, configure, run).SetArgDisplayNames(wayOut);
+
+        static void Fails<T>(Action action) where T : Exception => Invoking(action).Should().Throw<T>();
+
+        yield return Case("return", e => e.Execute("hold(make(), nothing)"));
+        yield return Case("a deep recursion and a short call", e =>
+        {
+            e.Execute("deep(40, nothing)");
+            e.Execute("nothing()");
+        });
+        yield return Case("an error of script", e => Fails<JavaScriptException>(() => e.Execute("deep(3, () => { throw new Error('x'); })")));
+        yield return Case("an exception of the host", e => Fails<InvalidOperationException>(() => e.Execute("deep(3, fail)")));
+        yield return Case("a statement limit",
+            e => Fails<StatementsCountOverflowException>(() => e.Execute("deep(3, () => { while (true) { } })")),
+            o => o.LimitStatements(500));
+        yield return Case("a recursion limit",
+            e => Fails<RecursionDepthOverflowException>(() => e.Execute("deep(3, function again() { below(again); })")),
+            o => o.Constraints.MaxRecursionDepth = 10);
+        yield return Case("a memory limit that is not reached", e => e.Execute("deep(3, nothing)"), o => o.LimitMemory(100_000_000));
+        yield return Case("a call by the host", e => e.Invoke("deep", 3, e.GetValue("nothing")));
+        yield return Case("a nested evaluation", e => e.Execute("deep(3, () => nested('deep(9, nothing)'))"));
+        yield return Case("a nested call", e => e.Execute("deep(3, () => nestedInvoke(() => deep(9, nothing)))"));
+        yield return Case("a nested evaluation that failed",
+            e => e.Execute("deep(3, () => { try { nested('deep(9, () => { throw 1; })'); } catch { } })"));
+        yield return Case("a suspended generator", e => e.Execute("(function* () { hold(make(), nothing); yield 1; })().next()"));
+        yield return Case("a generator that was closed",
+            e => e.Execute("for (const x of (function* () { try { yield 1; } finally { deep(3, nothing); } })()) { break; }"));
+        yield return Case("a suspended async function",
+            e => e.Execute("(async function () { deep(3, nothing); await new Promise(() => { }); })()"));
+        yield return Case("a job that the host pumped", e =>
+        {
+            var promise = e.Tasks.RegisterPromise();
+            e.SetValue("gate", promise.Promise);
+            e.Execute("(async function () { await gate; deep(3, nothing); })()");
+            promise.Resolve(JsValue.Undefined);
+            e.Tasks.ProcessTasks();
+        });
+        yield return Case("a getter that the host read", e => e.Evaluate("({ get x() { deep(3, nothing); return 1; } })").AsObject().Get("x"));
+        yield return Case("a call stack that was reset", e => e.Execute("deep(3, () => { resetCallStack(); })"));
+    }
+
+    /// <summary>
+    /// A built-in function that the host calls is on the call stack, and no script is.
+    /// </summary>
+    [Test]
+    public void ABuiltInTheHostCalledIsNotKeptByTheCallStack()
+    {
+        var engine = new Engine();
+        var function = CallAndForget(engine);
+
+        Collect();
+
+        function.IsAlive.Should().BeFalse();
+        GC.KeepAlive(engine);
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static WeakReference CallAndForget(Engine engine)
+        {
+            var function = new ClrFunction(engine, "f", (_, _) => JsValue.Undefined);
+            engine.Call(function);
+            return new WeakReference(function);
         }
     }
 

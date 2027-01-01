@@ -1,9 +1,10 @@
+using Jint.Collections;
 using Jint.Native.Function;
 using Jint.Runtime.Interpreter.Expressions;
 
 namespace Jint.Runtime.CallStack;
 
-internal readonly struct CallStackElement : IEquatable<CallStackElement>
+internal readonly struct CallStackElement : IEquatable<CallStackElement>, IRefStackElement
 {
     public CallStackElement(
         Function function,
@@ -18,6 +19,8 @@ internal readonly struct CallStackElement : IEquatable<CallStackElement>
     public readonly Function Function;
     public readonly JintExpression? Expression;
     public readonly CallStackExecutionContext CallingExecutionContext;
+
+    public bool IsVacant => Function is null;
 
     public ref readonly SourceLocation Location
     {

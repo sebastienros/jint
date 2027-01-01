@@ -42,7 +42,7 @@ public sealed class ScriptFunction : Function, IConstructor
     // for ordinary functions, or a RecursiveEnvPool for direct-recursive ones. Held per function instance
     // (thus per engine) rather than on the shared JintFunctionDefinition.State so a prepared script reused
     // across engines never pins an engine via a cached environment (issue #2560). The cleared slot array is
-    // parked on the definition (JintFunctionDefinition._parkedSlots), which all instances of it share.
+    // parked on the definition (JintFunctionDefinition.ParkSlots), which all instances of it share.
     internal object? _envReuse;
 
     // [[PrivateMethods]] and [[Fields]] of a class constructor, both lists even when empty; an ordinary function has
@@ -296,23 +296,16 @@ public sealed class ScriptFunction : Function, IConstructor
             return CallCore(thisObject, new ArrayArguments(arguments), state);
         }
 
-        FunctionEnvironment? funcEnv = null;
+        FunctionEnvironment? localEnv = null;
+        var environmentIsReusable = EnvironmentIsReusableWhenInterrupted(state);
 
         try
         {
-            var localEnv = PrepareForOrdinaryCall(Undefined, state, strict);
+            localEnv = PrepareForOrdinaryCall(Undefined, state, strict);
 
             if (_isClassConstructor)
             {
                 Throw.TypeError(_realm, ClassConstructorWithoutNewMessage());
-            }
-
-            // Capture funcEnv for end-of-call pool return when bindings can't escape. Direct-recursive
-            // functions return their env to a small bounded pool (so each live frame reuses a distinct
-            // env); other non-escaping functions use the single-slot pool. Escaping envs are not pooled.
-            if (EnvironmentIsReusableWhenInterrupted(state))
-            {
-                funcEnv = localEnv;
             }
 
             // Bodies that provably never resolve this/super/new.target leave the this-binding
@@ -328,10 +321,7 @@ public sealed class ScriptFunction : Function, IConstructor
             var context = _engine._evaluationContext;
 
             var result = _functionDefinition.EvaluateBody(context, this, arguments, state);
-            if (state.EnvironmentIsReusable(_engine))
-            {
-                funcEnv = localEnv;
-            }
+            environmentIsReusable = state.EnvironmentIsReusable(_engine);
 
             // For async functions/generators, DisposeResources is deferred to when
             // the body truly completes (AsyncBlockStart/AsyncFunctionResume).
@@ -364,9 +354,9 @@ public sealed class ScriptFunction : Function, IConstructor
         }
         finally
         {
-            if (funcEnv is not null)
+            if (localEnv is not null)
             {
-                ReturnEnvironment(funcEnv, state);
+                ReturnOrAbandonEnvironment(localEnv, state, environmentIsReusable);
             }
             _engine.LeaveExecutionContext();
         }
@@ -410,6 +400,26 @@ public sealed class ScriptFunction : Function, IConstructor
         => state.EnvironmentIsReusable(_engine) && !state.ArgumentsObjectNeeded;
 
     /// <summary>
+    /// <see cref="ReturnEnvironment"/> for an environment that can serve a later activation. This function may have kept
+    /// any other one while the activation had it, and lets go of it: it belongs to whoever captured it.
+    /// </summary>
+    private void ReturnOrAbandonEnvironment(FunctionEnvironment funcEnv, JintFunctionDefinition.State state, bool reusable)
+    {
+        if (reusable)
+        {
+            ReturnEnvironment(funcEnv, state);
+        }
+        else if (ReferenceEquals(_envReuse, funcEnv))
+        {
+            _envReuse = null;
+        }
+        else if (_envReuse is RecursiveEnvPool pool)
+        {
+            pool.Abandon(funcEnv);
+        }
+    }
+
+    /// <summary>
     /// The end-of-call environment-reuse step, shared by <see cref="Call"/>'s general arm,
     /// <see cref="CallCore{TArgs}"/> and <see cref="Construct"/>: hands a non-escaping environment (and its
     /// fixed-slot array) to whichever cache can serve the next call or construction.
@@ -437,14 +447,14 @@ public sealed class ScriptFunction : Function, IConstructor
         else
         {
             // Park the slot array on the definition: cleared, it keeps nothing of this call alive, and any
-            // instance of the definition can take it. The parked environment does without, so a closure that
-            // resolves through it finds no names there.
+            // instance of the definition can take it. The parked environment still refers to it, although another
+            // instance may be using it: a closure that resolves through this environment names none of the slots
+            // (EnvironmentMayEscape), so it does not read them.
             var definition = _functionDefinition!;
             if (funcEnv._slots is { } slots)
             {
                 System.Array.Clear(slots, 0, slots.Length);
-                definition._parkedSlots = slots;
-                funcEnv._slots = null;
+                definition.ParkSlots(slots);
             }
 
             if (definition.IsDynamic)
@@ -467,7 +477,8 @@ public sealed class ScriptFunction : Function, IConstructor
             else
             {
                 // Cache the env itself so the next call to this function avoids the allocation.
-                _envReuse = funcEnv;
+                funcEnv._inUse = false;
+                ReferenceField.Set(ref _envReuse, funcEnv);
             }
         }
     }
@@ -928,8 +939,9 @@ public sealed class ScriptFunction : Function, IConstructor
             if (environmentIsReusable)
             {
                 constructorEnv.ReleaseBindings();
-                ReturnEnvironment(constructorEnv, state);
             }
+
+            ReturnOrAbandonEnvironment(constructorEnv, state, environmentIsReusable);
         }
     }
 
