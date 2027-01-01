@@ -1081,6 +1081,12 @@ public sealed partial class Page
     /// </summary>
     private NavigationPlace TakePlace()
     {
+        // A page can measure while a navigation holds the gate, which the loop would not see: the wait is off the loop.
+        if (Layout.PageText.Measuring == this)
+        {
+            throw Layout.PageText.CalledBack();
+        }
+
         lock (_waitersGate)
         {
             var place = new NavigationPlace(_arrivals);
@@ -1380,9 +1386,12 @@ public sealed partial class Page
         // The first hop's filter is run here rather than in the transport, which deliberately does not run it
         // twice: a host filter being called once per request is observable to the host.
         var uri = PageUrl.ToUri(target);
+        var method = request.Body is null ? "GET" : "POST";
         if (uri is null || request.FirstHopAllowed == false || (request.FirstHopAllowed is null && !_network.UrlFilter(uri)))
         {
-            throw new NavigationFailedException(target.Serialize(), "Navigation to '" + target.Serialize() + "' was refused by the browser context's URL filter.");
+            throw Refused(
+                "was refused by the browser context's URL filter.",
+                new FetchFailureException(FetchFailureKind.PolicyDenied, "the browser context's URL filter refused it"));
         }
 
         var referrerUrl = request.Referrer ?? ReferrerFor(initiatorUrl);
@@ -1398,9 +1407,15 @@ public sealed partial class Page
                 engine._webApi?.TimeProvider ?? TimeProvider.System,
                 engine.Options.WebApi.Fetch.BlockBadPorts)).ConfigureAwait(false);
 
+        // The transport refuses the port as well, but only after the log could have learned of the navigation.
+        if (SubresourceFetch.PortRefusal(target, transport.BlockBadPorts) is { } badPort)
+        {
+            throw Refused("failed: " + badPort.Message, badPort);
+        }
+
         var documentRequest = new DocumentRequest(
             target,
-            request.Body is null ? "GET" : "POST",
+            method,
             request.Body is { } requestBody ? new ReadOnlyMemory<byte>(requestBody) : (ReadOnlyMemory<byte>?) null,
             request.ContentType,
             referrerUrl.Length == 0 ? null : UrlParser.Parse(referrerUrl),
@@ -1422,6 +1437,12 @@ public sealed partial class Page
                 target.Serialize(),
                 "Navigation to '" + target.Serialize() + "' timed out.",
                 timedOut: true);
+        }
+
+        NavigationFailedException Refused(string what, FetchFailureException refusal)
+        {
+            _requests.RecordNavigationNotFetched(loaderId, uri?.AbsoluteUri ?? target.Serialize(), method, request.Body is not null, refusal);
+            return new NavigationFailedException(target.Serialize(), "Navigation to '" + target.Serialize() + "' " + what, refusal);
         }
     }
 

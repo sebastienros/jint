@@ -16,11 +16,11 @@ internal readonly struct ProbablyBlockStatement
     internal JintStatement? Statement => _statement;
     internal JintBlockStatement? BlockStatement => _blockStatement;
 
-    public ProbablyBlockStatement(Statement statement)
+    public ProbablyBlockStatement(Statement statement, bool takesThrows = false)
     {
         if (statement is NestedBlockStatement blockStatement)
         {
-            _blockStatement = new JintBlockStatement(blockStatement);
+            _blockStatement = new JintBlockStatement(blockStatement, takesThrows);
         }
         else
         {

@@ -220,7 +220,7 @@ internal static class JintEnvironment
             };
         }
 
-        if (state is { UseFixedSlots: true })
+        if (state is not null && state.EnvironmentHasSlots(engine))
         {
             // Take the cleared array that the previous call or construction of any instance of this definition
             // parked. Direct-recursive functions never reach here (handled by NewRecursiveFunctionEnvironment), and
@@ -254,7 +254,7 @@ internal static class JintEnvironment
             _outerEnv = f._environment,
         };
 
-        if (state.UseFixedSlots)
+        if (state.EnvironmentHasSlots(engine))
         {
             env._slotNames = state.SlotNames;
             env._slots = new Binding[state.SlotNames!.Length];

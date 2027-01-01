@@ -944,7 +944,7 @@ uriError:
     /// anyway: only the exact descriptor shape CreateDataProperty produces is ever marked, which is a
     /// plain writable global data property either way.</para>
     /// <para>The property name of an unresolvable reference is always an identifier name — only
-    /// Engine.GetIdentifierReference produces the unresolvable sentinel, and it always carries a
+    /// Engine.ResolveBinding produces the unresolvable sentinel, and it always carries a
     /// <see cref="JsString"/>.</para>
     /// </remarks>
     internal void SetFromUnresolvableAssignment(JsString property, JsValue value)

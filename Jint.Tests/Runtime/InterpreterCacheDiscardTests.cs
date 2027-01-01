@@ -136,6 +136,37 @@ public class InterpreterCacheDiscardTests
     }
 
     /// <summary>
+    /// The patterns of a function's parameters have handlers of their own, outside its body.
+    /// </summary>
+    [TestCase(false)]
+    [TestCase(true)]
+    public void ParameterPatternsReleaseWhatTheirDefaultsCached(bool discard)
+    {
+        var engine = new Engine();
+        engine.Execute("function read({ name = ctx.Name } = {}, [label = suffix()] = []) { return name + label; }");
+        var snapshot = engine.Advanced.CaptureGlobalSnapshot();
+        var script = Engine.PrepareScript("read()");
+
+        RunRequestThroughParameterDefaults(engine, snapshot, script);
+        var services = RunRequestThroughParameterDefaults(engine, snapshot, script);
+
+        AssertReleasedOnlyWhenDiscarded(engine, services, discard);
+
+        RunRequestThroughParameterDefaults(engine, snapshot, script);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference RunRequestThroughParameterDefaults(Engine engine, GlobalSnapshot snapshot, Prepared<Script> script)
+    {
+        var services = new RequestServices();
+        engine.SetValue("ctx", services);
+        engine.SetValue("suffix", new Func<string>(() => "/" + services.Name));
+        engine.Evaluate(script).AsString().Should().Be("services/services");
+        engine.Advanced.RestoreGlobalSnapshot(snapshot);
+        return new WeakReference(services);
+    }
+
+    /// <summary>
     /// Functions the evaluated script itself declared, nested ones included: their definitions are the ones
     /// the engine caches by AST node, and a nested declaration's is cached from its very first instantiation.
     /// </summary>

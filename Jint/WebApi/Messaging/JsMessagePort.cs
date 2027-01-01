@@ -254,7 +254,7 @@ internal sealed class JsMessagePort : JsEventTarget
         if (target is { AcceptsPosts: true, MaxQueuedMessages: { } limit }
             && target.QueuedMessageCount >= limit)
         {
-            Workers.WorkerErrors.ThrowQuotaExceededError(_engine, _realm,
+            WebApiErrors.ThrowQuotaExceededError(_engine, _realm,
                 "The worker port's message queue limit has been reached.",
                 Math.Max(0, limit), (double) target.QueuedMessageCount + 1);
         }

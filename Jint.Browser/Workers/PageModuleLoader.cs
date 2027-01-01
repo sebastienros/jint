@@ -5,6 +5,7 @@ using Jint.Constraints;
 using Jint.Native;
 using Jint.Runtime;
 using Jint.Runtime.Modules;
+using Jint.WebApi;
 using Jint.WebApi.DomException;
 using Jint.WebApi.Fetch;
 using Jint.WebApi.Performance;
@@ -98,7 +99,7 @@ internal sealed class PageModuleLoader : ModuleLoader, IModuleReferrerSource
                 engine.Options.WebApi.Fetch.BaseUrl!.AbsoluteUri);
             if (parsed is null || PageUrl.ToUri(parsed) is not { } uri)
             {
-                WorkerErrors.ThrowDomException(engine, engine.Realm, DomExceptionNames.Syntax, "Invalid importScripts URL.");
+                WebApiErrors.ThrowDomException(engine, engine.Realm, DomExceptionNames.Syntax, "Invalid importScripts URL.");
                 return JsValue.Undefined;
             }
             urls[i] = uri;
@@ -115,7 +116,7 @@ internal sealed class PageModuleLoader : ModuleLoader, IModuleReferrerSource
                 // The message of the cause can name where a redirect led and what the host's policy is, so script
                 // gets the URL it asked for and nothing else, as it does from a browser.
                 ReportLoadFailure(engine, "importScripts could not load '" + url.AbsoluteUri + "': " + exception.Message, exception);
-                WorkerErrors.ThrowDomException(engine, engine.Realm, DomExceptionNames.Network,
+                WebApiErrors.ThrowDomException(engine, engine.Realm, DomExceptionNames.Network,
                     "The script at '" + url.AbsoluteUri + "' failed to load.", exception);
                 return JsValue.Undefined;
             }
@@ -193,7 +194,7 @@ internal sealed class PageModuleLoader : ModuleLoader, IModuleReferrerSource
         {
             return Load(engine, uri, credentials, isMainScript, classic, cors);
         }
-        catch (FetchFailureException exception) when (isMainScript && exception.Kind == FetchFailureKind.PolicyDenied)
+        catch (FetchFailureException exception) when (isMainScript && exception.Kind is FetchFailureKind.PolicyDenied or FetchFailureKind.Cors or FetchFailureKind.Intercepted or FetchFailureKind.BadPort)
         {
             // A script that is missing or wrong is the server's answer, and the worker's error event says enough.
             ReportLoadFailure(engine, "The worker's script '" + uri.AbsoluteUri + "' could not be loaded: " + exception.Message, exception);
@@ -227,8 +228,8 @@ internal sealed class PageModuleLoader : ModuleLoader, IModuleReferrerSource
 
         if (SubresourceFetch.PortRefusal(url, engine.Options.WebApi.Fetch.BlockBadPorts) is { } refusal)
         {
-            _requests.RecordNotFetched(uri.AbsoluteUri, RequestInitiator.Script, PageRequestKind.Script, refusal);
-            throw new FetchFailureException(FetchFailureKind.PolicyDenied, refusal);
+            _requests.RecordNotFetched(uri.AbsoluteUri, RequestInitiator.Script, PageRequestKind.Script, refusal.Message, refusal);
+            throw refusal;
         }
 
         var request = new FetchRequestSnapshot

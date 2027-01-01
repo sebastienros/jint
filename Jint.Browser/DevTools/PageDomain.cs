@@ -1,5 +1,4 @@
 ﻿using System.Globalization;
-using System.Net.Sockets;
 using Jint.Browser.Dom;
 using Jint.Browser.Runtime;
 using Jint.DevTools;
@@ -87,22 +86,13 @@ internal sealed partial class PageDomain : PageDomainBase, IDetachableDomain
                 parameters.Url,
                 new NavigationOptions { WaitUntil = WaitUntilState.Commit, Referrer = parameters.Referrer }).ConfigureAwait(false);
         }
-        catch (NavigationFailedException failure)
+        catch (Exception failure) when (failure is NavigationFailedException or OperationCanceledException)
         {
             return new NavigateResponse
             {
                 FrameId = _target.FrameId,
                 LoaderId = Page.PendingLoaderId,
-                ErrorText = NetworkError(failure),
-            };
-        }
-        catch (OperationCanceledException)
-        {
-            return new NavigateResponse
-            {
-                FrameId = _target.FrameId,
-                LoaderId = Page.PendingLoaderId,
-                ErrorText = "net::ERR_ABORTED",
+                ErrorText = PageNetworkErrors.CodeOf(failure),
             };
         }
 
@@ -417,51 +407,6 @@ internal sealed partial class PageDomain : PageDomainBase, IDetachableDomain
     private static string NoPixels(string command) => string.Create(
         CultureInfo.InvariantCulture,
         $"Page.{command} is not supported: Jint.Browser renders no pixels. Ask the page for its text or its markup instead — Jint.getText, Jint.getMarkdown or Runtime.evaluate of document.documentElement.outerHTML.");
-
-    /// <summary>
-    /// The <c>net::ERR_*</c> string a client parses, for a navigation that produced no document.
-    /// </summary>
-    /// <remarks>
-    /// Five of them, and each is a thing a client acts on differently: a name that did not resolve, a
-    /// connection that was refused, a URL the host's own filter blocked, a navigation that was abandoned, and
-    /// everything else. The failure's own message is not sent — a client parses this field and shows its own
-    /// wording — but it is what the page's error list carries.
-    /// </remarks>
-    private static string NetworkError(NavigationFailedException failure)
-    {
-        if (failure.Message.Contains("net::ERR_", StringComparison.Ordinal))
-        {
-            // A client's own refusal — Network.emulateNetworkConditions(offline), setBlockedURLs, a
-            // Fetch.failRequest — names its code in the reason it failed the request with, and that code is
-            // what the client that chose it expects to read back here.
-            return Runtime.PageNetworkRecorder.NetworkError(failure.Message, failure);
-        }
-
-        if (failure.Message.Contains("URL filter", StringComparison.Ordinal))
-        {
-            return "net::ERR_BLOCKED_BY_CLIENT";
-        }
-
-        if (failure.TimedOut || failure.KeepsDocument)
-        {
-            return "net::ERR_ABORTED";
-        }
-
-        for (var inner = failure.InnerException; inner is not null; inner = inner.InnerException)
-        {
-            if (inner is SocketException socket)
-            {
-                return socket.SocketErrorCode switch
-                {
-                    SocketError.HostNotFound or SocketError.NoData or SocketError.TryAgain => "net::ERR_NAME_NOT_RESOLVED",
-                    SocketError.ConnectionRefused => "net::ERR_CONNECTION_REFUSED",
-                    _ => "net::ERR_FAILED",
-                };
-            }
-        }
-
-        return "net::ERR_FAILED";
-    }
 
     /// <summary>The origin of a URL, or the opaque one every URL that has none reports.</summary>
     private static string Origin(string url)

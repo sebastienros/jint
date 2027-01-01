@@ -45,7 +45,7 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
     [JsAccessor("constructor", AccessorKind.Set)]
     private JsValue ConstructorSet(JsValue thisObject, JsValue value)
     {
-        SetterThatIgnoresPrototypeProperties(thisObject, _realm.Intrinsics.AsyncIterator.PrototypeObject, CommonProperties.Constructor, value);
+        IteratorPrototype.SetPropertyOfInstance(_realm, thisObject, _realm.Intrinsics.AsyncIterator.PrototypeObject, CommonProperties.Constructor, value);
         return Undefined;
     }
 
@@ -61,36 +61,8 @@ internal sealed partial class AsyncIteratorPrototype : Prototype
     [JsSymbolAccessor("ToStringTag", AccessorKind.Set)]
     private JsValue ToStringTagSet(JsValue thisObject, JsValue value)
     {
-        SetterThatIgnoresPrototypeProperties(thisObject, _realm.Intrinsics.AsyncIterator.PrototypeObject, GlobalSymbolRegistry.ToStringTag, value);
+        IteratorPrototype.SetPropertyOfInstance(_realm, thisObject, _realm.Intrinsics.AsyncIterator.PrototypeObject, GlobalSymbolRegistry.ToStringTag, value);
         return Undefined;
-    }
-
-    /// <summary>
-    /// https://tc39.es/ecma262/#sec-SetterThatIgnoresPrototypeProperties
-    /// </summary>
-    private void SetterThatIgnoresPrototypeProperties(JsValue thisValue, ObjectInstance home, JsValue p, JsValue v)
-    {
-        if (thisValue is not ObjectInstance objectInstance)
-        {
-            Throw.TypeError(_realm, "Iterator prototype setter called on non-object");
-            return;
-        }
-
-        if (SameValue(thisValue, home))
-        {
-            Throw.TypeError(_realm, "Cannot set property on Iterator prototype directly");
-            return;
-        }
-
-        // step 4's `desc is undefined` is the only thing the descriptor was ever consulted for
-        if (!objectInstance.HasOwnProperty(p))
-        {
-            objectInstance.CreateDataPropertyOrThrow(p, v);
-        }
-        else
-        {
-            objectInstance.Set(p, v, throwOnError: true);
-        }
     }
 
     private static IteratorInstance.ObjectIterator GetIteratorDirect(ObjectInstance objectInstance) => new(objectInstance);

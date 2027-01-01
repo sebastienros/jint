@@ -36,7 +36,7 @@ internal sealed class FetchResponseBodyContent : HttpContent, IStreamLockHolder
     private readonly Engine _engine;
     private readonly JsReadableStreamDefaultReader _reader;
 
-    // The cycle the stream belongs to. No memory budget goes with it: a chunk starts one over, see OnChunk.
+    // The cycle the stream belongs to. A job for a read carries no memory budget: Issue knows the body's.
     private readonly int _generation;
     private readonly bool _drivesEngine;
     private readonly CancellationToken _invocationToken;
@@ -72,6 +72,13 @@ internal sealed class FetchResponseBodyContent : HttpContent, IStreamLockHolder
 
     // The engine's own.
     private bool _cycleIsEnding;
+
+    /// <summary>
+    /// The memory operation that every read runs under. Work goes on under the budget it began with, and some of it lasts
+    /// as long as the body: a loop that start() began, a fetch behind a clone(), a generator that fetches once it is asked.
+    /// With one budget for all of it, a chunk that the host takes starts it over.
+    /// </summary>
+    private MemoryLimitConstraint.OperationState? _operation;
 
     internal FetchResponseBodyContent(Engine engine, JsReadableStream stream, bool drivesEngine, CancellationToken invocationToken)
     {
@@ -376,7 +383,16 @@ internal sealed class FetchResponseBodyContent : HttpContent, IStreamLockHolder
         if (!read.Issued && !_ended)
         {
             read.Issued = true;
-            Pull(read);
+
+            if (_engine._memoryLimitConstraint is { } memoryLimit)
+            {
+                var operation = memoryLimit.JoinForRead(ref _operation, _reader.Stream?.Maker);
+                _engine.RunWithMemoryAccounting(operation, () => Pull(read));
+            }
+            else
+            {
+                Pull(read);
+            }
         }
     }
 
@@ -440,9 +456,8 @@ internal sealed class FetchResponseBodyContent : HttpContent, IStreamLockHolder
             var copy = bytes.ToArray();
 
             // Here and not at the read: a pipe or a pull() that keeps itself going runs under the budget it began with,
-            // whoever asks. Its chunks arrive under that one, or wait for a read that has another. It throws when the chunk
-            // and its copy do not fit, and then the chunk is not the host's.
-            _engine._memoryLimitConstraint?.RestartBudget(producer);
+            // whoever asks. It throws when the chunk and its copy do not fit, and then the chunk is not the host's.
+            _engine._memoryLimitConstraint?.RestartBudget(_operation, producer);
             read.Chunk = copy;
             read.Answer();
         }

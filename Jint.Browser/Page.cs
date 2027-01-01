@@ -244,7 +244,8 @@ public sealed partial class Page : IAsyncDisposable
     /// <remarks>
     /// It spans the page rather than the document, so a navigation does not clear it, and it is ring-bounded
     /// by <see cref="BrowserOptions.MaxRecordedEvents"/>. An entry appears when the first hop goes out, so a
-    /// request still in flight is in the list with a status of zero.
+    /// request still in flight is in the list with a status of zero. The bound can drop such an entry as well, and
+    /// <see cref="WaitForNetworkIdleAsync"/> waits for the end of its request all the same.
     /// </remarks>
     public IReadOnlyList<PageRequest> Requests => _requests.Requests;
 
@@ -527,8 +528,17 @@ public sealed partial class Page : IAsyncDisposable
     /// </remarks>
     public Task CloseAsync()
     {
+        // Before anything is marked as closed, so that the page can still be closed after the refusal.
+        if (Layout.PageText.Measuring == this)
+        {
+            return Task.FromException(Layout.PageText.CalledBack());
+        }
+
         lock (_closeGate) return _closeTask ??= CloseCoreAsync();
     }
+
+    /// <summary>Whether <paramref name="loop"/> is this page's.</summary>
+    internal bool RunsOn(PageLoop loop) => _loop == loop;
 
     private async Task CloseCoreAsync()
     {

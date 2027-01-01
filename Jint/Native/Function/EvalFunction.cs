@@ -106,8 +106,7 @@ public sealed class EvalFunction : Function
         public required ParsingConstraints ParsingConstraints { get; init; }
         public required Script Script { get; init; }
         public required HoistingScope HoistingScope { get; init; }
-        public required Key[]? SlotNames { get; init; }
-        public required Binding[]? SlotTemplates { get; init; }
+        public required SlotLayout? SlotLayout { get; init; }
         public required bool ContainsArguments { get; init; }
         public required bool ContainsNewTarget { get; init; }
         public required bool ContainsSuperCall { get; init; }
@@ -272,10 +271,9 @@ public sealed class EvalFunction : Function
 
         // Fixed-slot layout for the strict-eval environment; null when ineligible (too many
         // bindings, none at all, or a body that cannot amortize the setup — no loop and never
-        // promoted). Templates hold the post-instantiation state: vars and function names
+        // promoted). It gives the post-instantiation state: vars and function names
         // initialized to undefined, let/const uninitialized (TDZ).
-        public Key[]? SlotNames { get; set; }
-        public Binding[]? SlotTemplates { get; set; }
+        public SlotLayout? SlotLayout { get; set; }
 
         // Pooled environment reused across strict evals of this source when the body cannot
         // capture the environment (no closures, nested eval or with). The per-AST-node slot
@@ -405,8 +403,7 @@ public sealed class EvalFunction : Function
                     Script = shared.Script,
                     JintScript = new JintScript(shared.Script),
                     HoistingScope = shared.HoistingScope,
-                    SlotNames = shared.SlotNames,
-                    SlotTemplates = shared.SlotTemplates,
+                    SlotLayout = shared.SlotLayout,
                     ContainsArguments = shared.ContainsArguments,
                     ContainsNewTarget = shared.ContainsNewTarget,
                     ContainsSuperCall = shared.ContainsSuperCall,
@@ -440,12 +437,7 @@ public sealed class EvalFunction : Function
                 // (many accesses within one call) or a promoted source (repeats, so the pooled
                 // environment carries the per-node caches across calls). One-shot loopless evals
                 // skip the layout cost entirely.
-                Key[]? slotNames = null;
-                Binding[]? slotTemplates = null;
-                if (analyzer._containsLoop)
-                {
-                    BuildEvalSlotLayout(hoistingScope, out slotNames, out slotTemplates);
-                }
+                var slotLayout = analyzer._containsLoop ? BuildEvalSlotLayout(hoistingScope) : null;
 
                 cached = new CacheEntry
                 {
@@ -454,8 +446,7 @@ public sealed class EvalFunction : Function
                     Script = parsedScript,
                     JintScript = new JintScript(parsedScript),
                     HoistingScope = hoistingScope,
-                    SlotNames = slotNames,
-                    SlotTemplates = slotTemplates,
+                    SlotLayout = slotLayout,
                     ContainsArguments = analyzer._containsArguments,
                     ContainsNewTarget = analyzer._containsNewTarget,
                     ContainsSuperCall = analyzer._containsSuperCall,
@@ -475,9 +466,8 @@ public sealed class EvalFunction : Function
                     {
                         if (!analyzer._containsLoop)
                         {
-                            BuildEvalSlotLayout(hoistingScope, out slotNames, out slotTemplates);
-                            cached.SlotNames = slotNames;
-                            cached.SlotTemplates = slotTemplates;
+                            slotLayout = BuildEvalSlotLayout(hoistingScope);
+                            cached.SlotLayout = slotLayout;
                         }
 
                         var cache = _evalCache ??= new Dictionary<CacheKey, CacheEntry>();
@@ -497,8 +487,7 @@ public sealed class EvalFunction : Function
                                 ParsingConstraints = parsingConstraints,
                                 Script = parsedScript,
                                 HoistingScope = hoistingScope,
-                                SlotNames = slotNames,
-                                SlotTemplates = slotTemplates,
+                                SlotLayout = slotLayout,
                                 ContainsArguments = analyzer._containsArguments,
                                 ContainsNewTarget = analyzer._containsNewTarget,
                                 ContainsSuperCall = analyzer._containsSuperCall,
@@ -582,12 +571,12 @@ public sealed class EvalFunction : Function
         }
 
         DeclarativeEnvironment lexEnv;
-        var useSlots = strictEval && cached.SlotNames is not null;
+        var useSlots = strictEval && cached.SlotLayout is not null;
         if (useSlots)
         {
             // Rent the pooled environment for this source, or build a fresh slot-backed one
-            // from the cached templates. Bindings come up in their post-instantiation state
-            // (a parked environment was reset to the templates when it was pooled).
+            // from the cached layout. Bindings come up in their post-instantiation state
+            // (a parked environment was reset to it when it was pooled).
             var pooled = Interlocked.Exchange(ref cached._cachedEnv, null);
             if (pooled is not null && ReferenceEquals(pooled._engine, _engine))
             {
@@ -596,9 +585,7 @@ public sealed class EvalFunction : Function
             }
             else
             {
-                lexEnv = JintEnvironment.NewDeclarativeEnvironment(_engine, outerLexEnv);
-                lexEnv._slotNames = cached.SlotNames;
-                lexEnv._slots = (Binding[]) cached.SlotTemplates!.Clone();
+                lexEnv = cached.SlotLayout!.CreateEnvironment(_engine, outerLexEnv);
             }
             varEnv = lexEnv;
         }
@@ -653,14 +640,11 @@ public sealed class EvalFunction : Function
     /// Builds the fixed-slot layout for a strict-eval environment: the deduplicated union of
     /// var names, function-declaration names (both initialized to undefined, matching the state
     /// EvalDeclarationInstantiation would produce) and lexical names (uninitialized, TDZ).
-    /// Yields null arrays when the body declares nothing or more than <see cref="MaxEvalSlots"/>
+    /// Null when the body declares nothing or more than <see cref="MaxEvalSlots"/>
     /// unique names.
     /// </summary>
-    private static void BuildEvalSlotLayout(HoistingScope hoistingScope, out Key[]? slotNames, out Binding[]? slotTemplates)
+    private static SlotLayout? BuildEvalSlotLayout(HoistingScope hoistingScope)
     {
-        slotNames = null;
-        slotTemplates = null;
-
         var names = new List<Key>();
         var templates = new List<Binding>();
 
@@ -685,7 +669,7 @@ public sealed class EvalFunction : Function
                 {
                     if (names.Count >= MaxEvalSlots)
                     {
-                        return;
+                        return null;
                     }
                     names.Add(name);
                     templates.Add(varTemplate);
@@ -703,7 +687,7 @@ public sealed class EvalFunction : Function
                 {
                     if (names.Count >= MaxEvalSlots)
                     {
-                        return;
+                        return null;
                     }
                     names.Add(fn);
                     templates.Add(varTemplate);
@@ -728,7 +712,7 @@ public sealed class EvalFunction : Function
                     {
                         if (names.Count >= MaxEvalSlots)
                         {
-                            return;
+                            return null;
                         }
                         names.Add(name);
                         templates.Add(template);
@@ -739,11 +723,10 @@ public sealed class EvalFunction : Function
 
         if (names.Count == 0)
         {
-            return;
+            return null;
         }
 
-        slotNames = names.ToArray();
-        slotTemplates = templates.ToArray();
+        return new SlotLayout(names.ToArray(), templates.ToArray());
 
         static bool Contains(List<Key> list, Key name)
         {
@@ -782,14 +765,9 @@ public sealed class EvalFunction : Function
             env._outerEnv = null;
             env.Clear();
             env.ClearDisposeCapability();
-            ResetSlots(env._slots!, cached.SlotTemplates!);
+            cached.SlotLayout!.Reset(env);
             Interlocked.Exchange(ref cached._cachedEnv, env);
         }
-    }
-
-    private static void ResetSlots(Binding[] slots, Binding[] templates)
-    {
-        templates.AsSpan().CopyTo(slots);
     }
 
     /// <summary>

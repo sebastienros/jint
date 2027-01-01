@@ -27,7 +27,6 @@ internal enum DateTimeDefaults { Date, Time, YearMonth, MonthDay, ZonedDateTime,
 internal sealed partial class DateTimeFormatConstructor : Constructor
 {
     private static readonly JsString _functionName = new("DateTimeFormat");
-    private static readonly StringSearchValues LocaleMatcherValues = new(["lookup", "best fit"], StringComparison.Ordinal);
     private static readonly StringSearchValues FormatMatcherValues = new(["basic", "best fit"], StringComparison.Ordinal);
     private static readonly StringSearchValues WeekdayValues = new(["long", "short", "narrow"], StringComparison.Ordinal);
     private static readonly StringSearchValues EraValues = new(["long", "short", "narrow"], StringComparison.Ordinal);
@@ -107,7 +106,7 @@ internal sealed partial class DateTimeFormatConstructor : Constructor
         var optionsObj = IntlUtilities.CoerceOptionsToObject(_engine, options);
 
         // ResolveOptions step 4: localeMatcher, then the resolution option descriptors (calendar, numberingSystem, hour12, hourCycle)
-        var localeMatcher = GetStringOption(optionsObj, "localeMatcher", in LocaleMatcherValues, "best fit") ?? "best fit";
+        var localeMatcher = IntlUtilities.GetLocaleMatcherOption(_realm, optionsObj);
 
         // Resolve locale (uses pre-read localeMatcher)
         var availableLocales = IntlUtilities.GetAvailableLocales(_engine);
@@ -241,7 +240,7 @@ internal sealed partial class DateTimeFormatConstructor : Constructor
         }
 
         // Step 14: Get hourCycle option
-        var hourCycleOption = GetStringOption(optionsObj, "hourCycle", in HourCycleValues, null);
+        var hourCycleOption = IntlUtilities.GetStringOption(_realm, optionsObj, "hourCycle", in HourCycleValues, null);
         string? hourCycle;
 
         if (hourCycleOption != null || hour12.HasValue)
@@ -312,17 +311,17 @@ internal sealed partial class DateTimeFormatConstructor : Constructor
 
         // Step 36: Get component options in order (per Table 7 of ECMA-402)
         // Order: weekday, era, year, month, day, dayPeriod, hour, minute, second, fractionalSecondDigits, timeZoneName
-        var weekday = GetStringOption(optionsObj, "weekday", in WeekdayValues, null);
-        var era = GetStringOption(optionsObj, "era", in EraValues, null);
-        var year = GetStringOption(optionsObj, "year", in YearValues, null);
-        var month = GetStringOption(optionsObj, "month", in MonthValues, null);
-        var day = GetStringOption(optionsObj, "day", in DayValues, null);
-        var dayPeriod = GetStringOption(optionsObj, "dayPeriod", in DayPeriodValues, null);
-        var hour = GetStringOption(optionsObj, "hour", in HourValues, null);
-        var minute = GetStringOption(optionsObj, "minute", in MinuteValues, null);
-        var second = GetStringOption(optionsObj, "second", in SecondValues, null);
+        var weekday = IntlUtilities.GetStringOption(_realm, optionsObj, "weekday", in WeekdayValues, null);
+        var era = IntlUtilities.GetStringOption(_realm, optionsObj, "era", in EraValues, null);
+        var year = IntlUtilities.GetStringOption(_realm, optionsObj, "year", in YearValues, null);
+        var month = IntlUtilities.GetStringOption(_realm, optionsObj, "month", in MonthValues, null);
+        var day = IntlUtilities.GetStringOption(_realm, optionsObj, "day", in DayValues, null);
+        var dayPeriod = IntlUtilities.GetStringOption(_realm, optionsObj, "dayPeriod", in DayPeriodValues, null);
+        var hour = IntlUtilities.GetStringOption(_realm, optionsObj, "hour", in HourValues, null);
+        var minute = IntlUtilities.GetStringOption(_realm, optionsObj, "minute", in MinuteValues, null);
+        var second = IntlUtilities.GetStringOption(_realm, optionsObj, "second", in SecondValues, null);
         var fractionalSecondDigits = GetNumberOption(optionsObj, "fractionalSecondDigits", 1, 3, null);
-        var timeZoneName = GetStringOption(optionsObj, "timeZoneName", in TimeZoneNameValues, null);
+        var timeZoneName = IntlUtilities.GetStringOption(_realm, optionsObj, "timeZoneName", in TimeZoneNameValues, null);
 
         // Track whether user explicitly specified any core component option (before defaults are applied).
         // Per spec, era and timeZoneName are supplementary options - they don't participate in
@@ -335,11 +334,11 @@ internal sealed partial class DateTimeFormatConstructor : Constructor
         // matcher: https://tc39.es/ecma402/#sec-basicformatmatcher presumes a [[formats]] list with every width of
         // every field already expanded, and run over CLDR's availableFormats as they are it disagrees with ICU on about
         // half of the bags a locale is asked for. V8 ignores "basic" the same way. See DateTimePatternGenerator.
-        GetStringOption(optionsObj, "formatMatcher", in FormatMatcherValues, null);
+        IntlUtilities.GetStringOption(_realm, optionsObj, "formatMatcher", in FormatMatcherValues, null);
 
         // Date/time style options
-        var dateStyle = GetStringOption(optionsObj, "dateStyle", in DateStyleValues, null);
-        var timeStyle = GetStringOption(optionsObj, "timeStyle", in TimeStyleValues, null);
+        var dateStyle = IntlUtilities.GetStringOption(_realm, optionsObj, "dateStyle", in DateStyleValues, null);
+        var timeStyle = IntlUtilities.GetStringOption(_realm, optionsObj, "timeStyle", in TimeStyleValues, null);
 
         // If dateStyle or timeStyle is specified, component options must NOT be specified
         if (dateStyle != null || timeStyle != null)
@@ -518,24 +517,6 @@ internal sealed partial class DateTimeFormatConstructor : Constructor
         return IntlUtilities.IsSupportedNumberingSystem(_engine, candidate) ? candidate.ToLowerInvariant() : null;
     }
 
-    private string? GetStringOption(ObjectInstance options, string property, in StringSearchValues values, string? fallback)
-    {
-        var value = options.Get(property);
-        if (value.IsUndefined())
-        {
-            return fallback;
-        }
-
-        var stringValue = TypeConverter.ToString(value);
-
-        if (!values.Contains(stringValue))
-        {
-            Throw.RangeError(_realm, $"Invalid value '{stringValue}' for option '{property}'");
-        }
-
-        return stringValue;
-    }
-
     private string? GetUnicodeExtensionOption(ObjectInstance options, string property)
     {
         var value = options.Get(property);
@@ -701,25 +682,8 @@ internal sealed partial class DateTimeFormatConstructor : Constructor
     [JsFunction(Length = 1)]
     private JsArray SupportedLocalesOf(JsValue thisObject, JsValue locales, JsValue options)
     {
-
         var requestedLocales = IntlUtilities.CanonicalizeLocaleList(_engine, locales);
-        var availableLocales = IntlUtilities.GetAvailableLocales(_engine);
-
-        // Validate localeMatcher option
-        var optionsObj = IntlUtilities.CoerceOptionsToObject(_engine, options);
-        GetStringOption(optionsObj, "localeMatcher", in LocaleMatcherValues, fallback: null);
-
-        List<JsValue> supported = [];
-        foreach (var locale in requestedLocales)
-        {
-            var bestAvailable = IntlUtilities.BestAvailableLocale(availableLocales, locale);
-            if (bestAvailable != null)
-            {
-                supported.Add(locale);
-            }
-        }
-
-        return new JsArray(_realm.Intrinsics.Array, supported.ToArray());
+        return IntlUtilities.FilterLocales(_engine, _realm, IntlUtilities.GetAvailableLocales(_engine), requestedLocales, options);
     }
 
     /// <summary>

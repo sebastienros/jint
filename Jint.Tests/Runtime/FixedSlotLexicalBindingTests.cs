@@ -43,7 +43,6 @@ public class FixedSlotLexicalBindingTests
         // 1 parameter + 0 vars + 2 lexical bindings, lexical region last. The template covers every
         // non-parameter slot, so its length is SlotNames.Length - ParameterSlotCount.
         state.ParameterSlotCount.Should().Be(1);
-        state.VarSlotCount.Should().Be(0);
         state.NonParameterSlotTemplate.Should().NotBeNull();
         state.NonParameterSlotTemplate!.Length.Should().Be(2);
         state.SlotNames!.Length.Should().Be(3);
@@ -280,7 +279,6 @@ public class FixedSlotLexicalBindingTests
 
         // 2 parameters + 1 var + 2 lexical: the template is the var and lexical regions, in that order.
         state.ParameterSlotCount.Should().Be(2);
-        state.VarSlotCount.Should().Be(1);
         state.NonParameterSlotTemplate!.Length.Should().Be(3);
         state.NonParameterSlotTemplate[0].IsInitialized().Should().BeTrue();
         state.NonParameterSlotTemplate[1].IsInitialized().Should().BeFalse();

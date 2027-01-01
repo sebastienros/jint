@@ -24,8 +24,10 @@ internal static class BadPorts
 
     /// <summary>What the host is told about a URL <see cref="Blocks"/> refused. Script never reads it.</summary>
     internal static string Explain(UrlRecord url)
-        => $"Port {url.Port} is a bad port of the Fetch Standard, so the request to '{url.Serialize()}' was refused. "
-            + "Set Options.WebApi.Fetch.BlockBadPorts to false to allow it.";
+        => $"Port {url.Port} is a bad port of the Fetch Standard, so the request to '{url.Serialize()}' was refused. Set Options.WebApi.Fetch.BlockBadPorts to false to allow it.";
+
+    /// <summary>The failure of a request to a URL <see cref="Blocks"/> refused. A browser has a code of its own for it.</summary>
+    internal static FetchFailureException Refusal(UrlRecord url) => new(FetchFailureKind.BadPort, Explain(url));
 
     private static bool IsBad(int port) => port is
         0 or 1 or 7 or 9 or 11 or 13 or 15 or 17 or 19 or 20 or 21 or 22 or 23 or 25 or 37 or 42 or 43 or 53 or 69

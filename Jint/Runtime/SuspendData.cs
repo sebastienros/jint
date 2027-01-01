@@ -3,6 +3,7 @@ using Jint.Native;
 using Jint.Native.Iterator;
 using Jint.Native.Object;
 using Jint.Runtime.Environments;
+using Jint.Runtime.Interpreter;
 using Jint.Runtime.Interpreter.Expressions;
 
 namespace Jint.Runtime;
@@ -27,11 +28,8 @@ internal abstract class SuspendData
 /// </summary>
 /// <remarks>
 /// <para>
-/// Keyed by the pattern's AST node, which is the only identity a nested pattern has: the patterns are walked by
-/// static code with no handler of their own. That is safe because the dictionary belongs to one suspendable, and
-/// one frame cannot be inside the same pattern twice at once. Only the resumable lane of
-/// <see cref="Interpreter.Expressions.DestructuringPatternAssignmentExpression"/> parks one, at the moment the
-/// pattern suspends, and it takes one back only while the frame is resuming.
+/// Keyed by the pattern's handler (<see cref="DestructuringPatternHandler"/>). One frame cannot be inside the same pattern
+/// twice at once. It is parked at the moment the pattern suspends, and taken back only while the frame is resuming.
 /// </para>
 /// <para>
 /// <see cref="SuspendData.Iterator"/> is an array pattern's iterator record.
@@ -87,7 +85,7 @@ internal sealed class DestructuringSuspendData : SuspendData
     /// The suspended element's target, resolved before the step or the read, when it is no nested pattern. The resume
     /// writes through it.
     /// </summary>
-    public Reference? PendingTarget { get; set; }
+    public PatternTarget PendingTarget { get; set; }
 }
 
 /// <summary>
@@ -367,7 +365,7 @@ internal sealed class AdditionChainSuspendData : SuspendData
 /// </summary>
 internal sealed class SpreadArgumentsSuspendData : SuspendData
 {
-    public List<JsValue> Target { get; set; } = new();
+    public SpreadListBuilder Target { get; set; } = null!;
 
     public int NextExpressionIndex { get; set; }
 }
@@ -713,7 +711,7 @@ internal sealed class ImportCallSuspendData : SuspendData
 }
 
 /// <summary>
-/// The handler of a computed key, or of a default or member target of a pattern, that its frame suspended in. What the
+/// The handler of a computed key of an object literal or a class that its frame suspended in. What the
 /// operands inside it parked has their handlers as the keys, so the resume has to go through the same tree.
 /// </summary>
 /// <remarks>

@@ -438,7 +438,7 @@ internal sealed class FetchBodyStream : IDisposable
 
         // The fetch promise resolved when the headers arrived, so this is the observer's only notice that the
         // body ended early.
-        ReportFailure(reason);
+        ReportFailure(reason, timedOut ? null : new OperationCanceledException(reason));
 
         if (timedOut)
         {

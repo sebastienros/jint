@@ -4,6 +4,7 @@ using Jint.Native.Object;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
 using Jint.WebApi.Events;
+using Jint.WebApi.Fetch;
 using Jint.WebApi.Url;
 
 namespace Jint.WebApi.WebSockets;
@@ -57,7 +58,7 @@ internal sealed class CloseEventConstructor : Constructor
         var code = 0;
         if (Member(dictionary, _code) is { } codeValue)
         {
-            code = WebSocketValues.ToUnsignedShort(codeValue);
+            code = FetchValues.ToUnsignedShort(codeValue);
         }
 
         var reason = Member(dictionary, _reason) is { } reasonValue ? UrlValues.ToUsvString(reasonValue) : string.Empty;

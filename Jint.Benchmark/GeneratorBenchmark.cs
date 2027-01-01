@@ -12,6 +12,8 @@ namespace Jint.Benchmark;
 /// <see cref="GeneratorCpuLoop"/> is about the body instead: the numeric loop of
 /// <see cref="AsyncAwaitBenchmark.PlainCpuLoop"/> in a generator that rarely yields. It runs on one warm
 /// engine, as that row does, so that the two can be compared.
+/// <see cref="LongGenerator_100000"/> is about one step of <c>for-of</c> over a generator: one generator, warmed on its
+/// own engine, yields 100,000 times from a body that does nothing else.
 /// </summary>
 [MemoryDiagnoser]
 public class GeneratorBenchmark
@@ -20,6 +22,7 @@ public class GeneratorBenchmark
     private Prepared<Script> _largeBodyGenerators;
     private Prepared<Script> _interleavedGenerators;
     private IsolatedScript _generatorCpuLoop;
+    private IsolatedScript _longGenerator;
 
     [GlobalSetup]
     public void Setup()
@@ -100,6 +103,21 @@ public class GeneratorBenchmark
                 return yields;
             })();
             """);
+
+        // The counters, the yielded values and the sum stay in the small-integer cache.
+        _longGenerator = IsolatedScript.Warm("""
+            function* g() {
+                for (var j = 0; j < 100; j++) {
+                    for (var i = 0; i < 1000; i++) { yield i; }
+                }
+            }
+            (function () {
+                var sum = 0;
+                for (const v of g()) { sum = (sum + v) & 1023; }
+                if (sum !== 304) { throw new Error('wrong result: ' + sum); }
+                return sum;
+            })();
+            """);
     }
 
     [Benchmark]
@@ -113,4 +131,7 @@ public class GeneratorBenchmark
 
     [Benchmark]
     public JsValue GeneratorCpuLoop() => _generatorCpuLoop.Run();
+
+    [Benchmark]
+    public JsValue LongGenerator_100000() => _longGenerator.Run();
 }

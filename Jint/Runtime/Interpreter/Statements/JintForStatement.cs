@@ -20,7 +20,10 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
     private readonly bool _incrementCanDiscard;
 
     private readonly ProbablyBlockStatement _body;
-    private readonly List<Key>? _boundNames;
+
+    // The names that a lexical head declares. Null for any other head, and for one that declares none, as `let {} = o`:
+    // such a loop has no scope of its own.
+    private readonly SlotLayout? _headLayout;
 
     // Tight loop: a body of expression statements, var/let/const declarations and if/else chains
     // over such statements cannot break/continue/label/return, so every body completion is
@@ -60,8 +63,9 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
     // across loop entries: a fixed-slot environment is reset and reused instead of allocated each entry.
     // A loop that can suspend anywhere keeps its environment for the resume, so it never pools one.
     private readonly bool _canPoolLoopEnv;
-    private readonly Key[]? _loopSlotNames;
-    private readonly Binding[]? _loopSlotTemplates;
+
+    // The layout of the pooled environment: the names of the head, and with _bodyFlattened those of the body.
+    private readonly SlotLayout? _pooledLayout;
     private DeclarativeEnvironment? _cachedLoopEnv;
 
     public JintForStatement(ForStatement statement) : base(statement)
@@ -75,12 +79,11 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
                 var d = (VariableDeclaration) statement.Init;
                 if (d.Kind != VariableDeclarationKind.Var)
                 {
-                    _boundNames = new List<Key>();
-                    d.GetBoundNames(_boundNames);
+                    _headLayout = SlotLayout.ForLoopHead(d);
                 }
                 _initStatement = new JintVariableDeclaration(d);
-                _shouldCreatePerIterationEnvironment = d.Kind == VariableDeclarationKind.Let;
-                _disposesHeader = d.Kind is VariableDeclarationKind.Using or VariableDeclarationKind.AwaitUsing;
+                _shouldCreatePerIterationEnvironment = d.Kind == VariableDeclarationKind.Let && _headLayout is not null;
+                _disposesHeader = d.DeclaresResource();
 
                 // If no closures in the loop body/test/update capture the iteration environment,
                 // we can reuse the same environment each iteration instead of allocating a new one
@@ -88,22 +91,11 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
                 {
                     _canReuseIterationEnvironment = !ForLoopMayCapture(statement);
 
-                    // ...and pool that environment across loop entries via fixed slots (let bindings,
-                    // 1-16 names). Re-entries reset and reuse one DeclarativeEnvironment.
-                    if (_canReuseIterationEnvironment
-                        && _boundNames!.Count is > 0 and <= 16
-                        && !SuspensionPoints.MaySuspend(statement))
+                    // ...and pool that environment across loop entries. Re-entries reset and reuse one
+                    // DeclarativeEnvironment.
+                    if (_canReuseIterationEnvironment && !SuspensionPoints.MaySuspend(statement))
                     {
-                        var slotNames = new Key[_boundNames.Count];
-                        var slotTemplates = new Binding[_boundNames.Count];
-                        for (var i = 0; i < _boundNames.Count; i++)
-                        {
-                            slotNames[i] = _boundNames[i];
-                            slotTemplates[i] = new Binding(null!, canBeDeleted: false, mutable: true, strict: false);
-                        }
-
-                        _loopSlotNames = slotNames;
-                        _loopSlotTemplates = slotTemplates;
+                        _pooledLayout = _headLayout;
                         _canPoolLoopEnv = true;
                     }
                 }
@@ -131,23 +123,14 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
         {
             var bodyState = flattenCandidate.State;
             System.Diagnostics.Debug.Assert(bodyState.SlotNames is null || bodyState.CanReuseEnvironment);
-            if (bodyState.SlotNames is { } bodyNames
-                && _boundNames!.Count + bodyNames.Length <= 16
+            if (bodyState.Layout is { } bodyLayout
+                && _headLayout!.Names.Length + bodyLayout.Names.Length <= 16
                 && !HasUsingDeclarations(bodyState)
-                && !NamesOverlap(_loopSlotNames!, bodyNames)
-                && !HeaderReferencesAnyBodyName(statement, bodyNames))
+                && !NamesOverlap(_headLayout.Names, bodyLayout.Names)
+                && !HeaderReferencesAnyBodyName(statement, bodyLayout.Names))
             {
-                var headerCount = _loopSlotNames!.Length;
-                var combinedNames = new Key[headerCount + bodyNames.Length];
-                var combinedTemplates = new Binding[combinedNames.Length];
-                System.Array.Copy(_loopSlotNames, combinedNames, headerCount);
-                System.Array.Copy(_loopSlotTemplates!, combinedTemplates, headerCount);
-                System.Array.Copy(bodyNames, 0, combinedNames, headerCount, bodyNames.Length);
-                System.Array.Copy(bodyState.SlotTemplates!, 0, combinedTemplates, headerCount, bodyNames.Length);
-
-                _loopSlotNames = combinedNames;
-                _loopSlotTemplates = combinedTemplates;
-                _flattenedHeaderSlotCount = headerCount;
+                _pooledLayout = _headLayout.Append(bodyLayout);
+                _flattenedHeaderSlotCount = _headLayout.Names.Length;
                 _flattenedBodyBlock = flattenCandidate;
                 _flattenedBodySlotsInitBeforeUse = bodyState.AllBodySlotsInitBeforeUse;
                 _bodyFlattened = true;
@@ -294,7 +277,7 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
             suspendable?.Data.TryGet(this, out suspendData);
         }
 
-        if (_boundNames != null)
+        if (_headLayout is not null)
         {
             oldEnv = engine.ExecutionContext.LexicalEnvironment;
 
@@ -347,46 +330,27 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
             }
             else if (_canPoolLoopEnv && !engine._isDebugMode)
             {
-                // Pooled fixed-slot environment, reset and reused across loop entries. ResetSlots leaves
+                // Pooled environment, reset and reused across loop entries. Reset leaves
                 // every binding uninitialized (TDZ re-established); the for-init then initializes them.
                 // Only on an engine without a debugger, whose host could hold the env since a breakpoint.
                 var cachedEnv = Interlocked.Exchange(ref _cachedLoopEnv, null);
                 if (cachedEnv is not null && ReferenceEquals(cachedEnv._engine, engine))
                 {
                     cachedEnv._outerEnv = oldEnv;
-                    ResetSlots(cachedEnv._slots!, _loopSlotTemplates!);
+                    _pooledLayout!.Reset(cachedEnv);
                     loopEnv = cachedEnv;
                 }
                 else
                 {
-                    loopEnv = JintEnvironment.NewDeclarativeEnvironment(engine, oldEnv);
-                    loopEnv._slotNames = _loopSlotNames;
-                    loopEnv._slots = (Binding[]) _loopSlotTemplates!.Clone();
+                    loopEnv = _pooledLayout!.CreateEnvironment(engine, oldEnv);
                 }
 
                 engine.UpdateLexicalEnvironment(loopEnv);
             }
             else
             {
-                loopEnv = JintEnvironment.NewDeclarativeEnvironment(engine, oldEnv);
-                var loopEnvRec = loopEnv;
-                var kind = _initStatement!._statement.Kind;
-
                 // A using or await using header never comes here (ExecuteDisposingHeader).
-                System.Diagnostics.Debug.Assert(kind is VariableDeclarationKind.Let or VariableDeclarationKind.Const);
-                for (var i = 0; i < _boundNames.Count; i++)
-                {
-                    var name = _boundNames[i];
-                    if (kind is VariableDeclarationKind.Const)
-                    {
-                        loopEnvRec.CreateImmutableBinding(name);
-                    }
-                    else
-                    {
-                        loopEnvRec.CreateMutableBinding(name);
-                    }
-                }
-
+                loopEnv = _headLayout.CreateEnvironment(engine, oldEnv);
                 engine.UpdateLexicalEnvironment(loopEnv);
             }
         }
@@ -427,7 +391,7 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
             if (oldEnv is not null)
             {
                 // Save loop variable values if generator/async function is suspended (don't save on normal completion)
-                if (context.IsSuspended() && _boundNames != null && suspendable is not null)
+                if (context.IsSuspended() && suspendable is not null)
                 {
                     // Use the CURRENT lexical environment, not loopEnv, because
                     // CreatePerIterationEnvironment may have created new environments during the loop
@@ -459,7 +423,7 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
 
                 // Cache the pooled environment for the next loop entry (only on clean, non-suspended
                 // completion; a suspended loop may still reference it).
-                if (_canPoolLoopEnv && !context.IsSuspended() && loopEnv!._slots is not null)
+                if (_canPoolLoopEnv && !context.IsSuspended() && !engine._isDebugMode)
                 {
                     Interlocked.Exchange(ref _cachedLoopEnv, loopEnv);
                 }
@@ -515,11 +479,7 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
         var loopEnv = resumedEnv;
         if (loopEnv is null)
         {
-            loopEnv = JintEnvironment.NewDeclarativeEnvironment(engine, oldEnv);
-            foreach (var name in _boundNames!)
-            {
-                loopEnv.CreateImmutableBinding(name);
-            }
+            loopEnv = _headLayout!.CreateEnvironment(engine, oldEnv);
         }
 
         engine.UpdateLexicalEnvironment(loopEnv);
@@ -634,49 +594,11 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
         context.Engine.UpdateLexicalEnvironment(oldEnv);
     }
 
-    /// <summary>
-    /// Reset the slots of a reused loop environment to the pre-computed templates (every binding
-    /// uninitialized). Hand-rolled small-array fast path: loop headers hold 1-3 bindings.
-    /// </summary>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private static void ResetSlots(Binding[] slots, Binding[] templates)
-    {
-        var len = slots.Length;
-        if (len == templates.Length && len <= 4)
-        {
-            for (var i = 0; i < len; i++)
-            {
-                slots[i] = templates[i];
-            }
-        }
-        else
-        {
-            templates.AsSpan().CopyTo(slots);
-        }
-    }
-
-    /// <summary>
-    /// Re-establishes the TDZ of the flattened body's slot range before an iteration; the header
-    /// range is left untouched (a reused iteration environment keeps its header bindings).
-    /// Skipped entirely when <see cref="JintBlockStatement.BlockState.AllBodySlotsInitBeforeUse"/>
-    /// holds for the body: no reference can evaluate before its slot's declaration re-initializes
-    /// it, so the previous iteration's values are dead and loop entry's full reset covers the
-    /// first iteration.
-    /// </summary>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private static void ResetBodySlotRange(Binding[] slots, Binding[] templates, int headerCount)
-    {
-        for (var i = headerCount; i < templates.Length; i++)
-        {
-            slots[i] = templates[i];
-        }
-    }
-
     private static bool HasUsingDeclarations(JintBlockStatement.BlockState state)
     {
         foreach (var declaration in state.Declarations)
         {
-            if (declaration.Declaration is VariableDeclaration { Kind: VariableDeclarationKind.Using or VariableDeclarationKind.AwaitUsing })
+            if (declaration.Declaration.DeclaresResource())
             {
                 return true;
             }
@@ -880,7 +802,7 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
                     if (!_flattenedBodySlotsInitBeforeUse)
                     {
                         var env = (DeclarativeEnvironment) context.Engine.ExecutionContext.LexicalEnvironment;
-                        ResetBodySlotRange(env._slots!, _loopSlotTemplates!, _flattenedHeaderSlotCount);
+                        _pooledLayout!.Reset(env, _flattenedHeaderSlotCount);
                     }
                     result = _flattenedBodyBlock!.ExecuteFlattenedContents(context);
                 }
@@ -994,7 +916,7 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
             if (resetBodySlotsPerIteration)
             {
                 var env = (DeclarativeEnvironment) engine.ExecutionContext.LexicalEnvironment;
-                ResetBodySlotRange(env._slots!, _loopSlotTemplates!, _flattenedHeaderSlotCount);
+                _pooledLayout!.Reset(env, _flattenedHeaderSlotCount);
             }
 
             if (single is not null)
@@ -1084,14 +1006,13 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
             || JintFunctionDefinition.EnvironmentEscapeAstVisitor.MayEscape(statement.Body);
     }
 
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-createperiterationenvironment
+    /// </summary>
     private void CreatePerIterationEnvironment(EvaluationContext context)
     {
         var engine = context.Engine;
         var lastIterationEnv = (DeclarativeEnvironment) engine.ExecutionContext.LexicalEnvironment;
-        var thisIterationEnv = JintEnvironment.NewDeclarativeEnvironment(engine, lastIterationEnv._outerEnv);
-
-        lastIterationEnv.TransferTo(_boundNames!, thisIterationEnv);
-
-        engine.UpdateLexicalEnvironment(thisIterationEnv);
+        engine.UpdateLexicalEnvironment(_headLayout!.CopyEnvironment(lastIterationEnv));
     }
 }

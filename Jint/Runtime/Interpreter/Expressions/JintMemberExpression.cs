@@ -407,7 +407,7 @@ internal sealed class JintMemberExpression : JintExpression
                     // checks are in JintMemberExpression.GetValue (both lanes) and GetCalleeForCall,
                     // JintCallExpression (callee and argument list), JintUnaryExpression (typeof, delete),
                     // JintUpdateExpression, JintAssignmentExpression (both forms),
-                    // DestructuringPatternAssignmentExpression and JintTaggedTemplateExpression - a new
+                    // DestructuringPatternHandler and JintTaggedTemplateExpression - a new
                     // consumer of an evaluated member reference owes one too.
                     return context.Engine._referencePool.Rent(JsValue.Undefined, JsValue.Undefined, strict, thisValue: null);
                 }

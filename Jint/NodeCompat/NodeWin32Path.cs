@@ -1061,64 +1061,9 @@ internal static class NodeWin32Path
     /// </summary>
     internal static string Extname(string path)
     {
-        var start = 0;
-        var startDot = -1;
-        var startPart = 0;
-        var end = -1;
-        var matchedSlash = true;
-        var preDotState = 0;
-
-        if (path.Length >= 2 && path[1] == ':' && NodePathAlgorithms.IsWindowsDeviceRoot(path[0]))
-        {
-            start = startPart = 2;
-        }
-
-        for (var i = path.Length - 1; i >= start; --i)
-        {
-            var code = path[i];
-            if (NodePathAlgorithms.IsWindowsSeparator(code))
-            {
-                if (!matchedSlash)
-                {
-                    startPart = i + 1;
-                    break;
-                }
-
-                continue;
-            }
-
-            if (end == -1)
-            {
-                matchedSlash = false;
-                end = i + 1;
-            }
-
-            if (code == '.')
-            {
-                if (startDot == -1)
-                {
-                    startDot = i;
-                }
-                else if (preDotState != 1)
-                {
-                    preDotState = 1;
-                }
-            }
-            else if (startDot != -1)
-            {
-                preDotState = -1;
-            }
-        }
-
-        if (startDot == -1
-            || end == -1
-            || preDotState == 0
-            || (preDotState == 1 && startDot == end - 1 && startDot == startPart + 1))
-        {
-            return string.Empty;
-        }
-
-        return path.Substring(startDot, end - startDot);
+        var start = path.Length >= 2 && path[1] == ':' && NodePathAlgorithms.IsWindowsDeviceRoot(path[0]) ? 2 : 0;
+        var segment = NodePathAlgorithms.ScanLastSegment(path, start, startPart: start, windowsSeparators: true);
+        return segment.Dot == -1 ? string.Empty : path.Substring(segment.Dot, segment.End - segment.Dot);
     }
 
     /// <summary>
@@ -1210,48 +1155,7 @@ internal static class NodeWin32Path
 
         var root = rootEnd > 0 ? path.Substring(0, rootEnd) : string.Empty;
 
-        var startDot = -1;
-        var startPart = rootEnd;
-        var end = -1;
-        var matchedSlash = true;
-        var preDotState = 0;
-
-        for (var i = len - 1; i >= rootEnd; --i)
-        {
-            code = path[i];
-            if (NodePathAlgorithms.IsWindowsSeparator(code))
-            {
-                if (!matchedSlash)
-                {
-                    startPart = i + 1;
-                    break;
-                }
-
-                continue;
-            }
-
-            if (end == -1)
-            {
-                matchedSlash = false;
-                end = i + 1;
-            }
-
-            if (code == '.')
-            {
-                if (startDot == -1)
-                {
-                    startDot = i;
-                }
-                else if (preDotState != 1)
-                {
-                    preDotState = 1;
-                }
-            }
-            else if (startDot != -1)
-            {
-                preDotState = -1;
-            }
-        }
+        var (startPart, end, startDot) = NodePathAlgorithms.ScanLastSegment(path, rootEnd, startPart: rootEnd, windowsSeparators: true);
 
         var name = string.Empty;
         var baseName = string.Empty;
@@ -1259,9 +1163,7 @@ internal static class NodeWin32Path
 
         if (end != -1)
         {
-            if (startDot == -1
-                || preDotState == 0
-                || (preDotState == 1 && startDot == end - 1 && startDot == startPart + 1))
+            if (startDot == -1)
             {
                 baseName = name = path.Substring(startPart, end - startPart);
             }

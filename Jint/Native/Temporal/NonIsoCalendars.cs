@@ -2549,46 +2549,40 @@ internal static class NonIsoCalendars
         return new CalendarDate(year, ordinalMonth, monthCode, day, false, 12, daysInMonth, daysInYear, isLeapYear);
     }
 
-    private static IsoDate? PersianDateToIso(int year, string? monthCode, int month, int day, string overflow)
+    /// <summary>
+    /// The month a date names in a calendar whose years all have twelve months, or <see langword="false"/> when
+    /// <paramref name="overflow"/> rejects it: a leap month, a month and a month code that differ, or a month past the
+    /// twelfth. Otherwise the month code wins over the month, and the result is clamped to the year.
+    /// </summary>
+    private static bool TryResolveMonthOfTwelve(string? monthCode, int month, string overflow, out int ordinalMonth)
     {
-        var cal = PersianCal;
-        var ordinalMonth = month;
+        ordinalMonth = month;
+        var reject = string.Equals(overflow, "reject", StringComparison.Ordinal);
 
         if (monthCode is not null)
         {
+            ordinalMonth = int.Parse(monthCode.AsSpan(1, 2), NumberStyles.None, CultureInfo.InvariantCulture);
+
             var isLeap = monthCode.Length == 4 && monthCode[3] == 'L';
-            var displayMonth = int.Parse(monthCode.AsSpan(1, 2), NumberStyles.None, CultureInfo.InvariantCulture);
-
-            if (isLeap)
+            if (reject && (isLeap || (month > 0 && month != ordinalMonth)))
             {
-                // Persian has no leap months
-                if (string.Equals(overflow, "reject", StringComparison.Ordinal))
-                {
-                    return null;
-                }
-
-                ordinalMonth = displayMonth;
-            }
-            else
-            {
-                ordinalMonth = displayMonth;
-            }
-
-            if (month > 0 && month != ordinalMonth)
-            {
-                if (string.Equals(overflow, "reject", StringComparison.Ordinal))
-                {
-                    return null;
-                }
+                return false;
             }
         }
 
-        // Constrain month
         if (string.Equals(overflow, "constrain", StringComparison.Ordinal))
         {
             ordinalMonth = System.Math.Clamp(ordinalMonth, 1, 12);
+            return true;
         }
-        else if (ordinalMonth < 1 || ordinalMonth > 12)
+
+        return ordinalMonth is >= 1 and <= 12;
+    }
+
+    private static IsoDate? PersianDateToIso(int year, string? monthCode, int month, int day, string overflow)
+    {
+        var cal = PersianCal;
+        if (!TryResolveMonthOfTwelve(monthCode, month, overflow, out var ordinalMonth))
         {
             return null;
         }
@@ -3055,43 +3049,7 @@ internal static class NonIsoCalendars
     /// </summary>
     private static IsoDate? IndianDateToIso(int year, string? monthCode, int month, int day, string overflow)
     {
-        var ordinalMonth = month;
-
-        if (monthCode is not null)
-        {
-            var isLeap = monthCode.Length == 4 && monthCode[3] == 'L';
-            var displayMonth = int.Parse(monthCode.AsSpan(1, 2), NumberStyles.None, CultureInfo.InvariantCulture);
-
-            if (isLeap)
-            {
-                // Indian has no leap months
-                if (string.Equals(overflow, "reject", StringComparison.Ordinal))
-                {
-                    return null;
-                }
-
-                ordinalMonth = displayMonth;
-            }
-            else
-            {
-                ordinalMonth = displayMonth;
-            }
-
-            if (month > 0 && month != ordinalMonth)
-            {
-                if (string.Equals(overflow, "reject", StringComparison.Ordinal))
-                {
-                    return null;
-                }
-            }
-        }
-
-        // Constrain month
-        if (string.Equals(overflow, "constrain", StringComparison.Ordinal))
-        {
-            ordinalMonth = System.Math.Clamp(ordinalMonth, 1, 12);
-        }
-        else if (ordinalMonth < 1 || ordinalMonth > 12)
+        if (!TryResolveMonthOfTwelve(monthCode, month, overflow, out var ordinalMonth))
         {
             return null;
         }
@@ -3454,42 +3412,7 @@ internal static class NonIsoCalendars
     /// </summary>
     private static IsoDate? IslamicDateToIso(string calendar, int year, string? monthCode, int month, int day, string overflow)
     {
-        var ordinalMonth = month;
-
-        if (monthCode is not null)
-        {
-            var isLeap = monthCode.Length == 4 && monthCode[3] == 'L';
-            var displayMonth = int.Parse(monthCode.AsSpan(1, 2), NumberStyles.None, CultureInfo.InvariantCulture);
-
-            if (isLeap)
-            {
-                if (string.Equals(overflow, "reject", StringComparison.Ordinal))
-                {
-                    return null;
-                }
-
-                ordinalMonth = displayMonth;
-            }
-            else
-            {
-                ordinalMonth = displayMonth;
-            }
-
-            if (month > 0 && month != ordinalMonth)
-            {
-                if (string.Equals(overflow, "reject", StringComparison.Ordinal))
-                {
-                    return null;
-                }
-            }
-        }
-
-        // Constrain month
-        if (string.Equals(overflow, "constrain", StringComparison.Ordinal))
-        {
-            ordinalMonth = System.Math.Clamp(ordinalMonth, 1, 12);
-        }
-        else if (ordinalMonth < 1 || ordinalMonth > 12)
+        if (!TryResolveMonthOfTwelve(monthCode, month, overflow, out var ordinalMonth))
         {
             return null;
         }

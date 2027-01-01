@@ -85,7 +85,7 @@ internal sealed partial class WorkerConstructor : Constructor
         var live = registry.LiveCount;
         if (live >= registry.MaxWorkers)
         {
-            WorkerErrors.ThrowQuotaExceededError(
+            WebApiErrors.ThrowQuotaExceededError(
                 _engine,
                 _realm,
                 $"Failed to construct 'Worker': this engine already has {live} live workers, which is its Options.WebApi.Workers.MaxWorkers limit.",
@@ -112,7 +112,7 @@ internal sealed partial class WorkerConstructor : Constructor
         var workerEngine = registry.Provider.CreateWorkerEngine(request);
         if (workerEngine is null)
         {
-            WorkerErrors.ThrowDomException(
+            WebApiErrors.ThrowDomException(
                 _engine,
                 _realm,
                 DomExceptionNames.Security,
