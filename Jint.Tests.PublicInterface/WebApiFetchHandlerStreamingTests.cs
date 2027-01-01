@@ -734,6 +734,56 @@ public class WebApiFetchHandlerStreamingTests
         }
     }
 
+    // A dispose on another thread meets a read at any point of it. The read fails as disposed, and the source is cancelled
+    // without waiting for the engine's next turn.
+    [Test]
+    public async Task ADisposeThatRacesAReadCancelsTheSourceAtOnce()
+    {
+        const int Rounds = 4000;
+        var engine = Handler("function handler() { return new Response(streamed({ pull(c) { c.enqueue(new Uint8Array(1)); } }, { highWaterMark: 0 })); }");
+        var cancelled = 0;
+        engine.SetValue("onCancel", new Action(() => cancelled++));
+
+        using var together = new Barrier(2);
+        HttpResponseMessage response = null!;
+        var disposer = DedicatedThread.RunAsync(() =>
+        {
+            for (var i = 0; i < Rounds && together.SignalAndWait(TestBudgets.WedgeCeiling); i++)
+            {
+                response.Dispose();
+                together.SignalAndWait(TestBudgets.WedgeCeiling);
+            }
+        });
+
+        var failures = new List<string>();
+        var leftOpen = 0;
+        for (var i = 0; i < Rounds; i++)
+        {
+            response = await Invoke(engine, polled: false);
+            var stream = await response.Content.ReadAsStreamAsync();
+            var before = cancelled;
+
+            together.SignalAndWait(TestBudgets.WedgeCeiling);
+            Thread.SpinWait(i % 512); // sweeps the dispose across the read
+            var failure = await Caught.ExceptionAsync(() => ReadText(stream));
+            together.SignalAndWait(TestBudgets.WedgeCeiling);
+
+            if (failure is not null and not ObjectDisposedException)
+            {
+                failures.Add(failure.Message);
+            }
+
+            if (cancelled == before)
+            {
+                leftOpen++;
+            }
+        }
+
+        await disposer;
+        failures.Should().BeEmpty();
+        leftOpen.Should().Be(0);
+    }
+
     // What the script reads in one call is its own to pay for.
     [TestCase(false, "await r.arrayBuffer();")]
     [TestCase(true, "await r.arrayBuffer();")]

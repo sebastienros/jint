@@ -55,6 +55,9 @@ internal sealed class FetchResponseBodyContent : HttpContent, IStreamLockHolder
     private volatile bool _disposed;
     private volatile bool _takenByEngine;
 
+    /// <summary>A dispose ended a body whose source nothing has cancelled yet.</summary>
+    private volatile bool _cancelOwed;
+
     /// <summary>
     /// What makes the host's token abort <c>request.signal</c>, which lasts as long as the body does. Released on the
     /// engine's turn.
@@ -302,9 +305,10 @@ internal sealed class FetchResponseBodyContent : HttpContent, IStreamLockHolder
             ThrowIfCanceled(cancellationToken);
             throw;
         }
-        catch (InvalidOperationException) when (_takenByEngine)
+        catch (InvalidOperationException) when (_takenByEngine || _disposed)
         {
-            // The engine's word for a cycle that ended. The body has its own, which says what to do.
+            // The engine's word for a cycle that ended, or for being busy with the cancel of a dispose. The body has
+            // its own.
             lock (_gate)
             {
                 ThrowIfFailed();
@@ -315,6 +319,14 @@ internal sealed class FetchResponseBodyContent : HttpContent, IStreamLockHolder
         finally
         {
             either?.Dispose();
+
+            // A dispose that came while this read had the engine could only queue the cancel, and an awaited host does
+            // not pump between its entries. The engine is given back now: the dispose wrote the flag before it tried to
+            // enter, so the cancel runs here or there.
+            if (_cancelOwed && !IsBeyondCancelling)
+            {
+                TryCancelOnIdleEngine(read);
+            }
         }
     }
 
@@ -560,6 +572,7 @@ internal sealed class FetchResponseBodyContent : HttpContent, IStreamLockHolder
 
             // Before the cancel below, which closes the stream: a waiting read must not take that for the end of the body.
             open = !_ended;
+            _cancelOwed = open;
             _ended = true;
             read = _read;
             _rest = default;
@@ -571,40 +584,57 @@ internal sealed class FetchResponseBodyContent : HttpContent, IStreamLockHolder
         // The job below may never run, so the token lets go of the engine here. The list entry goes with the job.
         Volatile.Read(ref _abortBridge)?.Detach();
 
-        if (!open || _engine.IsDisposed || _engine.IsRetired || _engine.HasCycleEnded(_generation))
+        if (!open || IsBeyondCancelling)
         {
             return;
         }
 
-        if (_drivesEngine && _engine.TryEnterIdleHostCall(out var ownership))
-        {
-            using (ownership)
-            {
-                try
-                {
-                    _engine.ExecuteWithConstraints(_engine.Options.Strict, () =>
-                    {
-                        Cancel(read);
-
-                        // Nobody pumps between the entries of an awaited host, and a pipe passes the cancel on in jobs.
-                        _engine.RunAvailableContinuations();
-                        return true;
-                    });
-                }
-                catch (Exception exception) when (exception is not OutOfMemoryException)
-                {
-                    // Dispose reports nothing. What is left of the stream goes with the engine.
-                }
-            }
-        }
-        else
+        if (!_drivesEngine || !TryCancelOnIdleEngine(read))
         {
             _engine.AddToEventLoop(() => Cancel(read), _generation, EventLoopJobKind.Task);
         }
     }
 
+    /// <summary>Nothing of the stream is going to run any more, so there is nothing to cancel.</summary>
+    private bool IsBeyondCancelling => _engine.IsDisposed || _engine.IsRetired || _engine.HasCycleEnded(_generation);
+
+    /// <summary>
+    /// Cancels in an entry of its own, if nothing is using the engine, and says whether it did. Any thread; it throws
+    /// nothing.
+    /// </summary>
+    private bool TryCancelOnIdleEngine(ChunkRead? waiting)
+    {
+        if (!_engine.TryEnterIdleHostCall(out var ownership))
+        {
+            return false;
+        }
+
+        using (ownership)
+        {
+            try
+            {
+                _engine.ExecuteWithConstraints(_engine.Options.Strict, () =>
+                {
+                    Cancel(waiting);
+
+                    // Nobody pumps between the entries of an awaited host, and a pipe passes the cancel on in jobs.
+                    _engine.RunAvailableContinuations();
+                    return true;
+                });
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                // Dispose reports nothing. What is left of the stream goes with the engine.
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Cancels the source and lets the stream go. It may be asked again, and then does nothing more.</summary>
     private void Cancel(ChunkRead? waiting)
     {
+        _cancelOwed = false;
         try
         {
             CancelSource(Realm.Intrinsics.DomException.CreateException(
