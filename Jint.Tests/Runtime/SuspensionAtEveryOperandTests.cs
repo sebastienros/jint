@@ -136,6 +136,17 @@ public class SuspensionAtEveryOperandTests
     [TestCase("let [a = «t(1)», , ...[b, c = «t(2)»]] = new Set([undefined, 5, «t(6)»]); r = [a, b, c];")]
     [TestCase("const q = {}; [«o('u', q)».a, , ...«o('v', q)».b] = new Map([[1, 2], [3, 4], [5, «t(6)»], [7, 8]]).values(); r = q;")]
 
+    [TestCase("var { a = «t(1)», [«key('k', 'b')»]: [b = «t(2)»] = «list('d', [])» } = «o('s', {})»; r = [a, b];")]
+    [TestCase("let a, b, c; ({ a = «t(1)», [«key('k', 'x')»]: { b = «t(2)» } = «o('d', {})», ...c } = «o('s', { z: 3 })»); r = [a, b, c];")]
+    [TestCase("let a, b, c; [a = «t(1)», [b] = «list('d', [4])», ...c] = «list('s', [undefined, undefined, 5])»; r = [a, b, c];")]
+    [TestCase("const { f = «t(0)» || function () {}, g = () => {}, h = class {} } = «o('s', {})», [i = function () {}, j = «t(1)»] = «list('l', [])»; r = [f.name, g.name, h.name, i.name, j];")]
+    [TestCase("const { a, b: { c }, d: [e] } = «o('s', { a: 1, b: { c: 2 }, d: [3] })», { f = «t(4)» } = {}; r = [a, c, e, f];")]
+    [TestCase("try { throw «o('e', { p: 1 })»; } catch ({ [«key('k', 'p')»]: p, q = «t(2)», n: [s = «t(3)»] = «list('d', [])», ...rest }) { r = [p, q, s, rest]; }")]
+    [TestCase("try { throw «list('e', [undefined, 2])»; } catch ([p = «t(1)», ...[q = «t(3)», v = «t(4)»]]) { r = [p, q, v]; }")]
+    [TestCase("const q = {}; for ([«o('u', q)».a = «t(1)», ...«o('v', q)»[«key('k', 'b')»]] of «list('s', [[], [2, 3]])») «t('b')»; r = q;")]
+    [TestCase("for (const { [«key('k', 'x')»]: a = «t(1)», ...b } of «list('s', [{ y: 2 }, { x: 3 }])») { r = [r, a, b, «t('b')»]; }")]
+    [TestCase("for (const [a, b = «t(1)»] in «o('s', { x: 1, yz: 2 })») { r = [r, a, b, «t('b')»]; }")]
+
     // Declarations and jumps
     [TestCase("let a = «t(1)», b = a + «t(2)», c; var d = «t(3)», e = d + «t(4)»; r = [a, b, c, d, e];")]
     [TestCase("«t(1)»; { const a = «t(2)»; function f() { return a; } r = f() + «t(3)»; }")]

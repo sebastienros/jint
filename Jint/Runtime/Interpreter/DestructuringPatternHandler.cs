@@ -217,7 +217,10 @@ internal abstract class DestructuringPatternHandler
 /// <summary>
 /// The handler of an object pattern: PropertyDestructuringAssignmentEvaluation
 /// (https://tc39.es/ecma262/#sec-runtime-semantics-propertydestructuringassignmentevaluation) and
-/// PropertyBindingInitialization (https://tc39.es/ecma262/#sec-runtime-semantics-propertybindinginitialization).
+/// RestDestructuringAssignmentEvaluation
+/// (https://tc39.es/ecma262/#sec-runtime-semantics-restdestructuringassignmentevaluation), or for a declaration
+/// PropertyBindingInitialization
+/// (https://tc39.es/ecma262/#sec-destructuring-binding-patterns-runtime-semantics-propertybindinginitialization).
 /// </summary>
 internal sealed class ObjectPatternHandler : DestructuringPatternHandler
 {

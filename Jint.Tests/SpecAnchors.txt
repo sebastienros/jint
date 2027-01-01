@@ -291,6 +291,7 @@ ecma262 sec-decodeuricomponent-encodeduricomponent
 ecma262 sec-definefield
 ecma262 sec-definemethodproperty
 ecma262 sec-deletepropertyorthrow
+ecma262 sec-destructuring-binding-patterns-runtime-semantics-propertybindinginitialization
 ecma262 sec-detacharraybuffer
 ecma262 sec-directive-prologues-and-the-use-strict-directive
 ecma262 sec-disposablestack.prototype.adopt
@@ -775,6 +776,7 @@ ecma262 sec-runtime-semantics-keyeddestructuringassignmentevaluation
 ecma262 sec-runtime-semantics-labelledevaluation
 ecma262 sec-runtime-semantics-methoddefinitionevaluation
 ecma262 sec-runtime-semantics-propertydefinitionevaluation
+ecma262 sec-runtime-semantics-propertydestructuringassignmentevaluation
 ecma262 sec-runtime-semantics-repeatmatcher-abstract-operation
 ecma262 sec-runtime-semantics-restdestructuringassignmentevaluation
 ecma262 sec-runtime-semantics-scriptevaluation
