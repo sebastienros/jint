@@ -29,7 +29,7 @@ internal abstract class IteratorHelper : ObjectInstance
     /// </summary>
     protected readonly Realm Realm;
 
-    protected IteratorHelper(Engine engine, Realm realm, IteratorInstance.ObjectIterator iterated) : base(engine)
+    protected IteratorHelper(Engine engine, Realm realm, IteratorInstance iterated) : base(engine)
     {
         Iterated = new IteratorRecord(iterated);
         Realm = realm;
@@ -198,7 +198,7 @@ internal sealed class DropIterator : IteratorHelper
 {
     private long _remaining;
 
-    public DropIterator(Engine engine, Realm realm, IteratorInstance.ObjectIterator iterated, long limit) : base(engine, realm, iterated)
+    public DropIterator(Engine engine, Realm realm, IteratorInstance iterated, long limit) : base(engine, realm, iterated)
     {
         _remaining = limit;
     }
@@ -230,7 +230,7 @@ internal sealed class TakeIterator : IteratorHelper
     private readonly long _limit;
     private long _taken;
 
-    public TakeIterator(Engine engine, Realm realm, IteratorInstance.ObjectIterator iterated, long limit) : base(engine, realm, iterated)
+    public TakeIterator(Engine engine, Realm realm, IteratorInstance iterated, long limit) : base(engine, realm, iterated)
     {
         _limit = limit;
         _taken = 0;
@@ -263,7 +263,7 @@ internal sealed class FilterIterator : IteratorHelper
 {
     private readonly ICallable _predicate;
 
-    public FilterIterator(Engine engine, Realm realm, IteratorInstance.ObjectIterator iterated, ICallable predicate) : base(engine, realm, iterated)
+    public FilterIterator(Engine engine, Realm realm, IteratorInstance iterated, ICallable predicate) : base(engine, realm, iterated)
     {
         _predicate = predicate;
     }
@@ -273,6 +273,7 @@ internal sealed class FilterIterator : IteratorHelper
         while (Iterated.TryIteratorStepValue(out var value))
         {
             var selected = _predicate.Call(Undefined, [value, Counter]);
+            _engine.CheckAmortizedConstraintsAfterNativeStep();
             Counter++;
 
             if (TypeConverter.ToBoolean(selected))
@@ -293,7 +294,7 @@ internal sealed class MapIterator : IteratorHelper
 {
     private readonly ICallable _mapper;
 
-    public MapIterator(Engine engine, Realm realm, IteratorInstance.ObjectIterator iterated, ICallable mapper) : base(engine, realm, iterated)
+    public MapIterator(Engine engine, Realm realm, IteratorInstance iterated, ICallable mapper) : base(engine, realm, iterated)
     {
         _mapper = mapper;
     }
@@ -306,6 +307,7 @@ internal sealed class MapIterator : IteratorHelper
         }
 
         var mapped = _mapper.Call(Undefined, [value, Counter]);
+        _engine.CheckAmortizedConstraintsAfterNativeStep();
         Counter++;
         return new StepResult(mapped, false);
     }
@@ -320,7 +322,7 @@ internal sealed class ChunksIterator : IteratorHelper
     private readonly uint _chunkSize;
     private readonly List<JsValue> _buffer;
 
-    public ChunksIterator(Engine engine, Realm realm, IteratorInstance.ObjectIterator iterated, uint chunkSize) : base(engine, realm, iterated)
+    public ChunksIterator(Engine engine, Realm realm, IteratorInstance iterated, uint chunkSize) : base(engine, realm, iterated)
     {
         _chunkSize = chunkSize;
         // Deliberately not sized to chunkSize: it can be as large as 2**32 - 1, and the buffer only
@@ -374,7 +376,7 @@ internal sealed class WindowsIterator : IteratorHelper
     private readonly bool _allowPartial;
     private readonly List<JsValue> _buffer;
 
-    public WindowsIterator(Engine engine, Realm realm, IteratorInstance.ObjectIterator iterated, uint windowSize, bool allowPartial) : base(engine, realm, iterated)
+    public WindowsIterator(Engine engine, Realm realm, IteratorInstance iterated, uint windowSize, bool allowPartial) : base(engine, realm, iterated)
     {
         _windowSize = windowSize;
         _allowPartial = allowPartial;
@@ -427,10 +429,10 @@ internal sealed class WindowsIterator : IteratorHelper
 internal sealed class FlatMapIterator : IteratorHelper
 {
     private readonly ICallable _mapper;
-    private IteratorInstance.ObjectIterator? _innerIterator;
+    private IteratorInstance? _innerIterator;
     private bool _innerIteratorClosed;
 
-    public FlatMapIterator(Engine engine, Realm realm, IteratorInstance.ObjectIterator iterated, ICallable mapper) : base(engine, realm, iterated)
+    public FlatMapIterator(Engine engine, Realm realm, IteratorInstance iterated, ICallable mapper) : base(engine, realm, iterated)
     {
         _mapper = mapper;
     }
@@ -474,11 +476,11 @@ internal sealed class FlatMapIterator : IteratorHelper
             // If we have an inner iterator, consume from it first
             if (_innerIterator is not null)
             {
-                if (_innerIterator.TryIteratorStep(out var innerResult))
+                if (_innerIterator.TryStepValue(out var innerValue))
                 {
-                    var innerValue = innerResult.Get(CommonProperties.Value);
                     return new StepResult(innerValue, false);
                 }
+
                 // Inner iterator exhausted
                 _innerIterator = null;
                 _innerIteratorClosed = false;
@@ -492,6 +494,7 @@ internal sealed class FlatMapIterator : IteratorHelper
 
             // Map the value
             var mapped = _mapper.Call(Undefined, [value, Counter]);
+            _engine.CheckAmortizedConstraintsAfterNativeStep();
             Counter++;
 
             // Get iterator from mapped value (GetIteratorFlattenable)
@@ -511,6 +514,7 @@ internal sealed class FlatMapIterator : IteratorHelper
             else
             {
                 var iterResult = method.Call(mappedObj);
+                _engine.CheckAmortizedConstraintsAfterNativeStep();
                 if (iterResult is not ObjectInstance iterObj)
                 {
                     Throw.TypeError(Realm, "Iterator result is not an object");
@@ -519,7 +523,7 @@ internal sealed class FlatMapIterator : IteratorHelper
                 innerIteratorObj = iterObj;
             }
 
-            _innerIterator = new IteratorInstance.ObjectIterator(innerIteratorObj);
+            _innerIterator = IteratorInstance.GetIteratorDirect(innerIteratorObj);
             _innerIteratorClosed = false;
         }
     }
@@ -534,7 +538,7 @@ internal sealed class ConcatIterator : ObjectInstance
     private readonly Realm _realm;
     private readonly List<IterableRecord> _iterables;
     private int _currentIndex;
-    private IteratorInstance.ObjectIterator? _currentIterator;
+    private IteratorInstance? _currentIterator;
     private GeneratorState _state;
 
     /// <summary>
@@ -618,6 +622,7 @@ internal sealed class ConcatIterator : ObjectInstance
                 // Create new inner iterator from next iterable
                 var record = _iterables[_currentIndex++];
                 var iterResult = record.Method.Call(record.Iterable);
+                _engine.CheckAmortizedConstraintsAfterNativeStep();
 
                 if (iterResult is not ObjectInstance iterObj)
                 {
@@ -625,7 +630,7 @@ internal sealed class ConcatIterator : ObjectInstance
                     return null!;
                 }
 
-                _currentIterator = new IteratorInstance.ObjectIterator(iterObj);
+                _currentIterator = IteratorInstance.GetIteratorDirect(iterObj);
             }
         }
         catch (Exception e) when (Interruption.Note(e, out interruption))
@@ -697,10 +702,10 @@ internal sealed class ZipIterator : ObjectInstance
     /// The members, each replaced by <see langword="null"/> once it leaves the specification's openIters: it is done,
     /// its step threw, or it is being closed.
     /// </summary>
-    private readonly IteratorInstance.ObjectIterator?[] _iters;
+    private readonly IteratorInstance?[] _iters;
 
     private readonly ZipMode _mode;
-    private readonly IteratorInstance.ObjectIterator? _paddingIterator;
+    private readonly IteratorInstance? _paddingIterator;
     private readonly JsValue[]? _paddingValues;
     private readonly Func<JsValue[], JsValue> _finishResults;
     private GeneratorState _state;
@@ -709,9 +714,9 @@ internal sealed class ZipIterator : ObjectInstance
     public ZipIterator(
         Engine engine,
         Realm realm,
-        List<IteratorInstance.ObjectIterator> iters,
+        List<IteratorInstance> iters,
         ZipMode mode,
-        IteratorInstance.ObjectIterator? paddingIterator,
+        IteratorInstance? paddingIterator,
         JsValue[]? paddingValues,
         Func<JsValue[], JsValue> finishResults) : base(engine)
     {

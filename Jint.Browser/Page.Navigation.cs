@@ -23,6 +23,11 @@ public sealed partial class Page
     /// </summary>
     private readonly SemaphoreSlim _navigationGate = new(1, 1);
 
+    /// <summary>
+    /// Completes once every navigation that was asked for so far waits at <see cref="_navigationGate"/> or has ended before it.
+    /// </summary>
+    private Task _arrivals = Task.CompletedTask;
+
     private readonly List<NavigationWaiter> _navigationWaiters = [];
     private long _lastWaiter;
     private readonly System.Threading.Lock _waitersGate = new();
@@ -521,13 +526,9 @@ public sealed partial class Page
         var navigates = false;
         try
         {
-            var navigation = runtime.Dom.ExistingNavigation;
-            if (!ReferenceEquals(_history.At(move.Index), entry))
-            {
-                navigation?.TraversalUnavailable(entry.Key);
-                return;
-            }
+            if (!HasEntryOf(runtime, move)) return;
 
+            var navigation = runtime.Dom.ExistingNavigation;
             if (navigation?.Handle(entry.Url, "traverse", traversal: entry) == true) return;
             if (entry.DocumentId == _history.CurrentDocumentId)
             {
@@ -556,6 +557,18 @@ public sealed partial class Page
             // SignalNavigation has answered already if the page has moved.
             if (!navigates) move.TrySetResult(false);
         }
+    }
+
+    /// <summary>
+    /// Whether the history still has the entry of <paramref name="move"/>, which a navigation may have removed. If not, the
+    /// Navigation API hears of it. On the loop.
+    /// </summary>
+    private bool HasEntryOf(PageRuntime? runtime, HistoryMove move)
+    {
+        if (ReferenceEquals(_history.At(move.Index), move.Entry)) return true;
+
+        runtime?.Dom.ExistingNavigation?.TraversalUnavailable(move.Entry.Key);
+        return false;
     }
 
     /// <summary>
@@ -729,6 +742,11 @@ public sealed partial class Page
         {
             request = SetOngoingNavigation(request, reason);
         }
+        else if (request.Move is not null)
+        {
+            // Read here and not at the gate: a navigation that is asked for from now on gives this move up.
+            request = request with { Ongoing = _ongoingNavigation.Token };
+        }
 
         if (_capturingNavigation)
         {
@@ -736,6 +754,8 @@ public sealed partial class Page
             _capturedNavigation = request;
             return;
         }
+
+        request = request with { Place = TakePlace() };
 
         // Deliberately off the loop: the caller is a script the current document is running, and the document
         // it asked for replaces the engine that script is in.
@@ -856,8 +876,9 @@ public sealed partial class Page
     /// <summary>The commit half of <see cref="SetContentAsync"/>, under the navigation gate.</summary>
     private async Task SetContentCoreAsync(string url, string html)
     {
+        using var place = TakePlace();
         using var counted = new CountedNavigation(this);
-        await _navigationGate.WaitAsync(_loop.Closing).ConfigureAwait(false);
+        await EnterGateAsync(place, _loop.Closing).ConfigureAwait(false);
 
         try
         {
@@ -914,6 +935,8 @@ public sealed partial class Page
     /// <param name="isUnheard">Whether nobody hears that the answer was no document, so that a download has to be a page error.</param>
     private async Task<PageResponse?> NavigateCoreAsync(NavigationRequest request, bool isUnheard = false)
     {
+        using var place = request.Place ?? TakePlace();
+
         if (request.PreflightFailure is { } failure)
         {
             ExceptionDispatchInfo.Capture(failure).Throw();
@@ -996,7 +1019,7 @@ public sealed partial class Page
 
         try
         {
-            await _navigationGate.WaitAsync(linked.Token).ConfigureAwait(false);
+            await EnterGateAsync(place, linked.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (timeout.IsCancellationRequested)
         {
@@ -1008,6 +1031,13 @@ public sealed partial class Page
 
         try
         {
+            // The navigation that had its turn before this move may have removed the entry.
+            if (request.Move is { } move
+                && !await _loop.PostAsync(engine => HasEntryOf(PageRuntime.Find(engine), move)).ConfigureAwait(false))
+            {
+                return _response;
+            }
+
             return await RunAsync(request, started, timeout, linked.Token).ConfigureAwait(false);
         }
         catch (NavigationFailedException exception) when (exception.KeepsDocument)
@@ -1038,6 +1068,45 @@ public sealed partial class Page
         {
             _navigationGate.Release();
         }
+    }
+
+    /// <summary>
+    /// Gives a navigation its place in the order in which navigations are asked for: on the loop in <see cref="Start"/>, and for one
+    /// that the host runs itself when its call begins.
+    /// </summary>
+    private NavigationPlace TakePlace()
+    {
+        lock (_waitersGate)
+        {
+            var place = new NavigationPlace(_arrivals);
+            _arrivals = Task.WhenAll(_arrivals, place.Arrival);
+            return place;
+        }
+    }
+
+    /// <summary>Waits for the turn of a navigation: until the earlier ones are at the gate, and then at the gate itself.</summary>
+    private async Task EnterGateAsync(NavigationPlace place, CancellationToken cancellationToken)
+    {
+        await place.Earlier.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var turn = _navigationGate.WaitAsync(cancellationToken);
+        place.Dispose();
+        await turn.ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The place of a navigation in the line for <see cref="_navigationGate"/>. Before it is at the gate, a navigation goes through
+    /// the thread pool, and some go through the loop as well, for their <c>navigate</c> event or a <c>javascript:</c> URL. One
+    /// with a shorter way must not overtake an earlier one. Dispose it when the navigation ends, so that the later ones go on.
+    /// </summary>
+    private sealed class NavigationPlace(Task earlier) : IDisposable
+    {
+        private readonly TaskCompletionSource _arrival = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        internal Task Earlier => earlier;
+
+        internal Task Arrival => _arrival.Task;
+
+        public void Dispose() => _arrival.TrySetResult();
     }
 
     /// <summary>
@@ -1827,6 +1896,7 @@ public sealed partial class Page
         bool Unattended = false,
         CancellationToken? Ongoing = null,
         HistoryMove? Move = null,
+        NavigationPlace? Place = null,
         CancellationToken NavigationCancellation = default);
 
     private DocumentCreationFacts CreationFactsOf(Engine engine, bool includeBaseUrl)

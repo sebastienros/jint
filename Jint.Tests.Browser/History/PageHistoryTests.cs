@@ -138,6 +138,55 @@ public sealed class PageHistoryTests
         one.Release();
     }
 
+    /// <summary>
+    /// Both are asked for in one turn, and the loop is busy after it. The navigation still has to ask the loop for its
+    /// <c>navigate</c> event, and the move has not.
+    /// </summary>
+    [Test]
+    public async Task AMoveDoesNotOvertakeTheNavigationThatWasAskedForBeforeIt()
+    {
+        await using var fixture = await CreateAsync();
+        var page = fixture.Page;
+        fixture.Next.Release();
+        await page.NavigateAsync(fixture.Url("/one"));
+        await page.NavigateAsync(fixture.Url("/two"));
+
+        await LeaveAndMoveAsync(page, "history.back()");
+
+        (await page.WaitForAsync("location.pathname === '/one' && history.length === 3", Patience)).Should().BeTrue();
+        fixture.Server.Received.Select(request => request.Path).Should().Equal("/one", "/two", "/next", "/one");
+        page.Errors.Should().BeEmpty();
+    }
+
+    [Test]
+    public async Task AMoveWhoseEntryGoesWhileItWaitsForItsTurnDoesNothing()
+    {
+        await using var fixture = await CreateAsync();
+        var page = fixture.Page;
+        fixture.Next.Release();
+        await page.NavigateAsync(fixture.Url("/one"));
+        await page.NavigateAsync(fixture.Url("/two"));
+        (await page.GoBackAsync(Patience)).Should().BeTrue();
+
+        await LeaveAndMoveAsync(page, "history.forward()");
+
+        (await page.WaitForUrlAsync(fixture.Url("/next"), Patience)).Should().BeTrue();
+        // A navigation of the host waits for the move, so that one has ended after it.
+        await page.NavigateAsync(fixture.Url("/one"));
+        fixture.Server.Received.Select(request => request.Path).Should().Equal("/one", "/two", "/one", "/next", "/one");
+        (await page.EvaluateAsync<double>("history.length")).Should().Be(3);
+        page.Errors.Should().BeEmpty();
+    }
+
+    /// <summary>Asks for <c>/next</c> and then for a move, and keeps the loop busy until the move has had time to overtake.</summary>
+    private static Task LeaveAndMoveAsync(Page page, string move)
+        => page.Loop.PostAsync(engine =>
+        {
+            engine.Evaluate("location.href = '/next'; " + move);
+            Thread.Sleep(200);
+            return true;
+        });
+
     /// <summary>Starts the navigation to <c>/next</c>, which the server holds.</summary>
     private static async Task LeaveAsync(HeldNext fixture)
     {

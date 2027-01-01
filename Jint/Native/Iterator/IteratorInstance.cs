@@ -101,6 +101,19 @@ internal abstract partial class IteratorInstance : ObjectInstance
     }
 
     /// <summary>
+    /// GetIteratorDirect (https://tc39.es/ecma262/#sec-getiteratordirect): reads <c>next</c> off <paramref name="iterator"/>
+    /// once and answers the record around it. A built-in iterator is its own record while that read finds its built-in
+    /// <c>next</c>, whose behaviour its native stepping is, so a step calls no function and makes no result object. Otherwise
+    /// the replacement drives the iteration (<see cref="ToIteratorRecord"/>).
+    /// <para>
+    /// A caller that hands the answer of <c>next</c> on to the script, as the wrapper of <c>Iterator.from</c> does, needs the
+    /// <see cref="NextMethod"/> and makes an <see cref="ObjectIterator"/> instead.
+    /// </para>
+    /// </summary>
+    internal static IteratorInstance GetIteratorDirect(ObjectInstance iterator)
+        => iterator is IteratorInstance builtIn ? builtIn.ToIteratorRecord() : new ObjectIterator(iterator);
+
+    /// <summary>
     /// The record for an iterator <see cref="ToIteratorRecord"/> may not step natively and has not read <c>next</c>
     /// off: the <see cref="ObjectIterator"/> makes GetIteratorFromMethod's one read. Out of line, so the lanes that
     /// adopt the iterator keep the size they had.
@@ -296,9 +309,9 @@ internal abstract partial class IteratorInstance : ObjectInstance
         }
         finally
         {
-            // A built-in iterator - the record itself, or the one an ObjectIterator wraps because its `next` was replaced
-            // or GetIteratorDirect took it for an iterator helper - releases its native state, such as a host enumerator
-            // to dispose, after the `return` or in its place (sebastienros/jint#4406).
+            // A built-in iterator - the record itself, or the one an ObjectIterator wraps because its `next` was replaced -
+            // releases its native state, such as a host enumerator to dispose, after the `return` or in its place
+            // (sebastienros/jint#4406).
             CloseNatively(iterator, leaving, raised ?? interruption);
         }
     }
@@ -402,8 +415,8 @@ internal abstract partial class IteratorInstance : ObjectInstance
     /// <c>return</c> itself and found none: nothing script-visible happens, and a built-in iterator releases the native
     /// state only its own <see cref="CloseNativeState"/> can. This reaches that method from every record around a
     /// built-in iterator: the iterator itself, an <see cref="ObjectIterator"/> built because its <c>next</c> was
-    /// replaced (<see cref="ToIteratorRecord"/>) or by GetIteratorDirect for an iterator helper, and the sync record
-    /// behind a CreateAsyncFromSyncIterator wrapper, whichever of the two that is. It never reads <c>return</c> again.
+    /// replaced (<see cref="ToIteratorRecord"/>), and the sync record behind a CreateAsyncFromSyncIterator wrapper,
+    /// whichever of the two that is. It never reads <c>return</c> again.
     /// </summary>
     internal void CloseWithoutReturn(CompletionType completion, Exception? interruption = null)
         => CloseNatively(Instance, completion, interruption);

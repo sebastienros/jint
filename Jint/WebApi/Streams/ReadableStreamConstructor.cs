@@ -202,13 +202,7 @@ internal sealed partial class ReadableStreamConstructor : Constructor
         Exception? thrown = null;
         try
         {
-            if (iterator.NextMethod is not { } nextMethod)
-            {
-                Throw.TypeError(_realm, "The iterator has no callable next method");
-                return null!;
-            }
-
-            var nextResult = nextMethod.Call(iterator.Instance, Arguments.Empty);
+            var nextResult = iterator.CallNextMethod();
             if (nextResult is not ObjectInstance)
             {
                 Throw.TypeError(_realm, "The iterator's next method did not return an object");

@@ -1,0 +1,4 @@
+page: async
+kind: fix
+title: "Going back or forward no longer overtakes an earlier navigation"
+refs: [5313]
