@@ -120,6 +120,9 @@ internal sealed class FetchPolicy
 
     internal required Func<Uri, bool> UrlFilter { get; init; }
 
+    /// <summary>Whether <see cref="BadPorts"/> refuses a hop; <c>Options.WebApi.Fetch.BlockBadPorts</c>.</summary>
+    internal required bool BlockBadPorts { get; init; }
+
     internal required long MaxResponseBytes { get; init; }
 
     internal required int MaxRedirects { get; init; }
@@ -163,16 +166,26 @@ internal sealed class FetchPolicy
     internal string? UserAgent { get; init; }
 
     /// <summary>
-    /// The whole check one hop passes: the scheme list, the <see cref="Uri"/> grammar and the host's filter.
-    /// Refusing is what stops a redirect to <c>http://169.254.169.254/</c> from reaching the socket.
+    /// The whole check one hop passes: the scheme list, the bad ports, the <see cref="Uri"/> grammar and the
+    /// host's filter. Refusing is what stops a redirect to <c>http://169.254.169.254/</c> from reaching the socket.
     /// </summary>
     internal bool Allows(UrlRecord url, out Uri uri) => TryResolve(url, out uri) && UrlFilter(uri);
 
+    /// <summary>The failure a refused hop ends in. It says to the host, and only to the host, what refused it.</summary>
+    internal FetchFailureException Refusal(UrlRecord url)
+    {
+        var message = BlockBadPorts && BadPorts.Blocks(url)
+            ? BadPorts.Explain(url)
+            : $"The fetch policy refused '{url.Serialize()}'.";
+
+        return new FetchFailureException(FetchFailureKind.PolicyDenied, message);
+    }
+
     /// <summary>
-    /// The half of <see cref="Allows"/> that has no side effect: the scheme list and the <see cref="Uri"/>
-    /// grammar. It exists so that the first hop — whose filter the engine thread has already run — is not
-    /// asked a second time, because <see cref="UrlFilter"/> is host code and being invoked twice per request
-    /// is observable to it.
+    /// The half of <see cref="Allows"/> that has no side effect: the scheme list, the bad ports and the
+    /// <see cref="Uri"/> grammar. It exists so that the first hop — whose filter the engine thread has already
+    /// run — is not asked a second time, because <see cref="UrlFilter"/> is host code and being invoked twice
+    /// per request is observable to it.
     /// </summary>
     internal bool TryResolve(UrlRecord url, out Uri uri)
     {
@@ -190,6 +203,12 @@ internal sealed class FetchPolicy
         }
 
         if (!allowed)
+        {
+            return false;
+        }
+
+        // https://fetch.spec.whatwg.org/#concept-main-fetch, "should fetching request be blocked due to a bad port".
+        if (BlockBadPorts && BadPorts.Blocks(url))
         {
             return false;
         }
@@ -704,7 +723,7 @@ internal static class FetchTransport
             var allowed = redirectCount == 0 ? policy.TryResolve(url, out uri) : policy.Allows(url, out uri);
             if (!allowed)
             {
-                throw new FetchFailureException(FetchFailureKind.PolicyDenied, $"The fetch policy refused '{url.Serialize()}'.");
+                throw policy.Refusal(url);
             }
 
             if (policy.EnforceCors)
@@ -786,9 +805,14 @@ internal static class FetchTransport
                         // Re-checked exactly as a redirect target is: an observer decides what a request
                         // says, never where the host's own policy lets it go.
                         var parsed = UrlParser.Parse(rewrittenUrl.AbsoluteUri);
-                        if (parsed is null || !policy.Allows(parsed, out uri))
+                        if (parsed is null)
                         {
                             throw new FetchFailureException(FetchFailureKind.PolicyDenied, $"The fetch policy refused '{rewrittenUrl}'.");
+                        }
+
+                        if (!policy.Allows(parsed, out uri))
+                        {
+                            throw policy.Refusal(parsed);
                         }
 
                         url = parsed;

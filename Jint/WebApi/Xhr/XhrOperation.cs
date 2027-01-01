@@ -472,6 +472,7 @@ internal sealed class XhrOperation : IDisposable
             HttpCache = options.HttpCache,
             AllowedSchemes = [.. options.AllowedSchemes],
             UrlFilter = options.UrlFilter ?? (static _ => true),
+            BlockBadPorts = options.BlockBadPorts,
             MaxResponseBytes = options.MaxResponseBytes,
             MaxRedirects = options.MaxRedirects,
             Origin = network.Origin,
@@ -485,6 +486,9 @@ internal sealed class XhrOperation : IDisposable
         // socket and never costs a task. Every redirect hop is re-checked inside the transport.
         if (!policy.Allows(_url, out _))
         {
+            // The observer hears of a refusal before the transport, as it does for fetch. Script is told no more.
+            var denial = policy.Refusal(_url);
+            FetchObservation.Create(network.Observer, FetchInitiator.XmlHttpRequest)?.Failed(denial.Message, denial);
             failure = "The request failed.";
             return false;
         }

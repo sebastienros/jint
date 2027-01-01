@@ -687,6 +687,26 @@ public sealed partial class Options
         public Func<Uri, bool> UrlFilter { get; set { ThrowIfReadOnly(); field = value; } } = static _ => true;
 
         /// <summary>
+        /// Whether a request to a port that the Fetch Standard blocks is refused. Defaults to
+        /// <see langword="true"/>.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// https://fetch.spec.whatwg.org/#port-blocking lists the ports of other protocols, such as 22 (ssh),
+        /// 25 (smtp) and 6000 (x11), so that a script cannot make an HTTP request talk to one of their servers.
+        /// The default ports 80 and 443 are not on the list. It is checked for every hop of a <c>fetch</c>, an
+        /// <c>XMLHttpRequest</c> and an <c>EventSource</c>, and for the handshake of a <c>WebSocket</c>, before
+        /// <see cref="UrlFilter"/> and before the <see cref="Observer"/> is asked.
+        /// </para>
+        /// <para>
+        /// Script sees the network error of any other refused request. The port and this setting are named in
+        /// what the host can see: the exception behind a <c>fetch</c> rejection, and the reason the observers are
+        /// given. A host whose own server listens on such a port sets this to <see langword="false"/>.
+        /// </para>
+        /// </remarks>
+        public bool BlockBadPorts { get; set { ThrowIfReadOnly(); field = value; } } = true;
+
+        /// <summary>
         /// The most bytes a response body may decompress to. Defaults to 32 MiB; a body that exceeds it is
         /// abandoned and reported as a <c>TypeError</c>.
         /// </summary>

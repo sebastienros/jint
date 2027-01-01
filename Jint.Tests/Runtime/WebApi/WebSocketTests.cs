@@ -1255,6 +1255,58 @@ public class WebSocketTests
         sockets.Created.Should().HaveCount(opens ? 1 : 0);
     }
 
+    /// <summary>
+    /// https://fetch.spec.whatwg.org/#port-blocking — a socket's handshake is a fetch of the <c>http(s)</c> URL
+    /// the <c>ws(s)</c> one stands for, so the bad ports are blocked for it too. Script sees what a refused
+    /// connection gives; the host's observer is told the port and the switch.
+    /// </summary>
+    [TestCase("ws://example.org:25/")]
+    [TestCase("wss://example.org:6000/")]
+    [TestCase("http://example.org:22/")]
+    [TestCase("https://example.org:10080/")]
+    public void ASocketToABadPortOpensNoConnection(string url)
+    {
+        var observer = new RecordingSocketObserver();
+        var (engine, sockets) = SocketEngine(net => net.WebSocketObserver = observer);
+
+        engine.Execute($$"""
+            var ws = new WebSocket('{{url}}');
+            ws.onerror = () => log.push('error');
+            ws.onclose = e => log.push(['close', e.code, e.wasClean, e.reason].join(','));
+            """);
+
+        PumpUntilLogged(engine, 2);
+
+        sockets.Created.Should().BeEmpty("a bad port is refused before anything is connected");
+        Log(engine).Should().Be("error|close,1006,false,");
+        observer.Events.Should().HaveCount(2);
+        observer.Events[1].Should().ContainAll("closed 1006 ", "Port " + new Uri(url).Port, "BlockBadPorts");
+    }
+
+    [TestCase("ws://example.org/")]
+    [TestCase("wss://example.org/")]
+    [TestCase("ws://example.org:80/")]
+    [TestCase("wss://example.org:443/")]
+    [TestCase("ws://example.org:8080/")]
+    public void ASocketToADefaultOrUnlistedPortIsConnected(string url)
+    {
+        var (engine, sockets) = SocketEngine();
+
+        engine.Execute($"var ws = new WebSocket('{url}');");
+
+        sockets.Created.Should().ContainSingle();
+    }
+
+    [Test]
+    public void ASocketToABadPortIsConnectedWhenTheHostSaysSo()
+    {
+        var (engine, sockets) = SocketEngine(net => net.BlockBadPorts = false);
+
+        engine.Execute("var ws = new WebSocket('ws://example.org:25/');");
+
+        sockets.Created.Should().ContainSingle().Which.Url.Port.Should().Be(25);
+    }
+
     [Test]
     public void TheFilterIsShownTheWebSocketUrl()
     {

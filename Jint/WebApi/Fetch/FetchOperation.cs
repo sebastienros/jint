@@ -216,6 +216,7 @@ internal sealed class FetchOperation
             HttpCache = options.HttpCache,
             AllowedSchemes = [.. options.AllowedSchemes],
             UrlFilter = urlFilter,
+            BlockBadPorts = options.BlockBadPorts,
             MaxResponseBytes = options.MaxResponseBytes,
             MaxRedirects = options.MaxRedirects,
             Origin = network.Origin,
@@ -229,7 +230,7 @@ internal sealed class FetchOperation
         // socket and never costs a task. Every redirect hop is re-checked inside the transport.
         if (!policy.Allows(request.Url, out _))
         {
-            var denial = new FetchFailureException(FetchFailureKind.PolicyDenied, $"The fetch policy refused '{request.Url.Serialize()}'.");
+            var denial = policy.Refusal(request.Url);
             observation?.Failed(denial.Message, denial);
             capability.Reject(NetworkError(realm, denial));
             return capability.PromiseInstance;

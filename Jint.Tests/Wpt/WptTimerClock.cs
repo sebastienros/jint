@@ -14,7 +14,7 @@ internal sealed class WptTimerClock : TimeProvider
 {
     internal const string File = "html/webappapis/timers/negative-setinterval.any.js";
     private const string SourceHash = "CC6BBA6AA3BFFC42321A44380937B4B7FB97AD494DD3A6DB919122372DDF1400";
-    private const string PreludeHash = "FAC3C4A438171FEA135897419ACDDBEE061E6CD6B10170D5736397572D72EA44";
+    private const string PreludeHash = "EB0F9BA58CB2772EFBE2FF495FA5092CB3BC992B0B9AF48E1BFB8674C0FA3758";
 
     private readonly TimeProvider _hostClock;
     private readonly long _started;

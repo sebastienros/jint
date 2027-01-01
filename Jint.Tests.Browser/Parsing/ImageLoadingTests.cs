@@ -553,7 +553,7 @@ public class ImageLoadingTests
         await using var loopback = await LoopbackPage.CreateAsync(
             server => server.MapHtml("/", """
                 <!doctype html><html><body>
-                <img id="a" src="http://127.0.0.1:1/blocked.png" onerror="window.fired = 'error'">
+                <img id="a" src="http://127.0.0.1:8/blocked.png" onerror="window.fired = 'error'">
                 </body></html>
                 """));
         await loopback.Page.NavigateAsync(loopback.Url("/"));

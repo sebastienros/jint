@@ -214,6 +214,7 @@ internal sealed class PageModuleLoader : ModuleLoader, IModuleReferrerSource
             HttpCache = _network.HttpCache,
             AllowedSchemes = ["https", "http"],
             UrlFilter = Allowed,
+            BlockBadPorts = engine.Options.WebApi.Fetch.BlockBadPorts,
             MaxResponseBytes = _maxBytes,
             MaxRedirects = 20,
             Origin = origin,

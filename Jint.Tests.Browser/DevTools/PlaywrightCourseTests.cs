@@ -587,7 +587,7 @@ public partial class PlaywrightCourseTests
     }
 
     /// <summary>A refused navigation is not announced as one the click must wait for.</summary>
-    [TestCase("http://127.0.0.1:1/blocked")]
+    [TestCase("http://127.0.0.1:8/blocked")]
     [TestCase("ftp://example.test/unsupported")]
     [TestCase("data:text/html;base64,%%%")]
     public async Task PlaywrightClickDoesNotWaitForARefusedNavigation(string target)

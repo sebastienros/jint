@@ -67,6 +67,7 @@ internal sealed record FetchedSubresource(byte[] Bytes, string? ContentType, str
 /// <param name="MaxRedirects">How many hops the chain may follow.</param>
 /// <param name="Initiator">What the page's network log should call this request.</param>
 /// <param name="UserAgent">The user agent the page reports, which every resource it asks for carries.</param>
+/// <param name="BlockBadPorts">The page engine's <c>Options.WebApi.Fetch.BlockBadPorts</c>.</param>
 /// <param name="Kind">What the resource is for, which is what a protocol client filters requests on.</param>
 /// <param name="Timing">The engine-free recorder for the requesting document's performance timeline.</param>
 /// <param name="EnforceCors">
@@ -81,6 +82,7 @@ internal sealed record SubresourceRequest(
     int MaxRedirects,
     RequestInitiator Initiator,
     string UserAgent,
+    bool BlockBadPorts,
     PageRequestKind Kind = PageRequestKind.Other,
     FetchResourceTiming? Timing = null,
     bool EnforceCors = false);
@@ -160,6 +162,7 @@ internal static class SubresourceFetch
             HttpCache = network.HttpCache,
             AllowedSchemes = ["https", "http"],
             UrlFilter = network.UrlFilter,
+            BlockBadPorts = request.BlockBadPorts,
             MaxResponseBytes = request.MaxResponseBytes,
             MaxRedirects = request.MaxRedirects,
             // Both are URL records the transport reads through SerializeOrigin(): one decides the Origin

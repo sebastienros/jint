@@ -32,6 +32,7 @@ internal sealed partial class ParserDriver : IDisposable
     private readonly string _url;
     private readonly long _maxBytes;
     private readonly int _maxRedirects;
+    private readonly bool _blockBadPorts;
     private readonly TimeSpan _timeout;
     private readonly CancellationToken _cancellationToken;
 
@@ -57,6 +58,7 @@ internal sealed partial class ParserDriver : IDisposable
         _url = url;
         _maxBytes = runtime.Options.MaxSubresourceBytes;
         _maxRedirects = runtime.Options.MaxRedirects;
+        _blockBadPorts = runtime.Engine.Options.WebApi.Fetch.BlockBadPorts;
         _timeout = runtime.Options.SubresourceTimeout;
         _cancellationToken = cancellationToken;
         _resourceTasks = runtime.Engine.Tasks;
@@ -728,6 +730,7 @@ internal sealed partial class ParserDriver : IDisposable
             _maxRedirects,
             RequestInitiator.Subresource,
             _runtime.Emulation.EffectiveUserAgent,
+            _blockBadPorts,
             kind,
             timing);
         var timeout = CancellationTokenSource.CreateLinkedTokenSource(load);

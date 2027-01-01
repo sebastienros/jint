@@ -105,6 +105,7 @@ internal static class DocumentFetch
             IsNavigation = true,
             AllowedSchemes = ["https", "http"],
             UrlFilter = network.UrlFilter,
+            BlockBadPorts = request.BlockBadPorts,
             MaxResponseBytes = request.MaxResponseBytes,
             MaxRedirects = request.MaxRedirects,
             Origin = request.Origin,
@@ -411,6 +412,7 @@ internal static class DocumentFetch
 /// <param name="Origin">The origin the request reports, or <see langword="null"/> for an opaque one.</param>
 /// <param name="MaxResponseBytes">The ceiling on the document's size.</param>
 /// <param name="MaxRedirects">How many hops the chain may follow.</param>
+/// <param name="BlockBadPorts">The page engine's <c>Options.WebApi.Fetch.BlockBadPorts</c>.</param>
 /// <param name="UserAgent">The user agent the page reports, which its own request carries too.</param>
 internal sealed record DocumentRequest(
     UrlRecord Url,
@@ -421,4 +423,5 @@ internal sealed record DocumentRequest(
     UrlRecord? Origin,
     long MaxResponseBytes,
     int MaxRedirects,
+    bool BlockBadPorts,
     string UserAgent);

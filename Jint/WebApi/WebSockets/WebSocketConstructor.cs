@@ -172,7 +172,7 @@ internal sealed partial class WebSocketConstructor : Constructor
         var observation = WebSocketObservation.Create(options.WebSocketObserver);
 
         IWebSocketConnection? connection = null;
-        if (WebSocketPolicy.Allows(options, url, out var uri))
+        if (WebSocketPolicy.Allows(options, url, out var uri, out var cause))
         {
             observation?.Created(uri);
 
@@ -192,6 +192,12 @@ internal sealed partial class WebSocketConstructor : Constructor
         else if (observation is not null && Uri.TryCreate(url.Serialize(), UriKind.Absolute, out var refused))
         {
             observation.Created(refused);
+
+            // Reported here, before the operation reports the bare close script gets: the host is told why, once.
+            if (cause is not null)
+            {
+                observation.Closed(WebSocketOperation.AbnormalClosure, cause, wasClean: false);
+            }
         }
 
         var operation = new WebSocketOperation(_engine, _realm, socket, connection, options.Timeout, observation, protocols);

@@ -171,6 +171,8 @@ internal sealed class ThreadPerWorkerProvider : WorkerProvider, IClassicWorkerPr
         var client = _network.ClientFor(sharedUrl is null ? request.Parent : null);
         options.WebApi.Fetch.HttpClient = client;
         options.WebApi.Fetch.UrlFilter = _network.UrlFilter;
+        // A host turns it off in ConfigureEngine, which configures page engines: a worker takes its page's answer.
+        options.WebApi.Fetch.BlockBadPorts = request.Parent.Options.WebApi.Fetch.BlockBadPorts;
         options.WebApi.Fetch.CookieJar = _network.CookieJar;
         options.WebApi.Fetch.HttpCache = _network.HttpCache;
         // A worker is the page making a request, and is held to the page's forbidden header lists.

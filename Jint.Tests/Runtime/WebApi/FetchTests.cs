@@ -816,6 +816,7 @@ public class FetchTests
         {
             AllowedSchemes = ["http", "https"],
             UrlFilter = _ => true,
+            BlockBadPorts = true,
             MaxResponseBytes = 1024,
             MaxRedirects = 5,
         };

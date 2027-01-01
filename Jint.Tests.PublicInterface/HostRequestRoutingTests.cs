@@ -34,7 +34,7 @@ public sealed class HostRequestRoutingTests
             return request.AbortAsync("connectionrefused");
         });
 
-        await page.SetContentAsync("<!doctype html><script src=/track.js></script>", "http://127.0.0.1:9/");
+        await page.SetContentAsync("<!doctype html><script src=/track.js></script>", "http://127.0.0.1:8/");
 
         (await page.EvaluateAsync<string>("String(window.__stubbed)")).Should().Be("true");
         scriptType.Should().Be(RequestResourceType.Script);
