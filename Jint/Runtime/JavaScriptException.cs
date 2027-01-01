@@ -339,8 +339,8 @@ public class JavaScriptException : JintException
             // is left exactly as it was thrown: a property defined here would be an own key the script never
             // added, written even into a frozen object (issue #4430). An error keeps it in its [[ErrorData]],
             // where %Error.prototype%'s "stack" accessor reads it and its setter can still replace it; any other
-            // object keeps it in the engine's weak table, so each function body the throw leaves (a new
-            // exception every time) reports the frames from where it was thrown, not only the outermost one.
+            // object keeps it in the engine's weak table, so each boundary that raises the throw again (as
+            // a new exception) reports the frames from where it was thrown, not only the outermost one.
             if (errObj is JsError jsError)
             {
                 // An error whose "stack" does not read as a string (Error.prototype.stack deleted, an own

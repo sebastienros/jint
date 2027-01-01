@@ -401,8 +401,8 @@ public sealed class ScriptFunction : Function, IConstructor
     }
 
     /// <summary>
-    /// Whether the environment of an activation can serve a later one although a host exception or a limit ended the
-    /// body. A mapped arguments object reads the parameters out of the environment until
+    /// Whether the environment of an activation can serve a later one although an exception ended the body: a throw
+    /// that only passes (<c>JintStatementList.OnlyPasses</c>), a host exception or a limit. A mapped arguments object reads the parameters out of the environment until
     /// <see cref="JsArguments.FunctionWasCalled"/> detaches it, which such an exception skips: whoever kept the object
     /// would then see the arguments of the later activation.
     /// </summary>

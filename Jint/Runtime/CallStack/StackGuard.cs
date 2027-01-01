@@ -131,8 +131,8 @@ internal sealed class StackGuard
     /// </para>
     /// <para>
     /// On <c>net472</c>/<c>netstandard2.0</c> the probe is the throwing form wrapped in a try/catch (see
-    /// <c>RuntimeHelpersPolyfills</c>), i.e. one exception on the failing probe only. That is once per
-    /// stack exhaustion, immediately before an exception is thrown anyway.
+    /// <c>RuntimeHelpersPolyfills</c>), i.e. one exception for each failing probe. That is one before the
+    /// error is thrown, and one for each function or block that asks <see cref="MayUnwindFurther"/> while the stack is this low.
     /// </para>
     /// </remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

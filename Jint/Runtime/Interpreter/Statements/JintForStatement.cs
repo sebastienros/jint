@@ -80,7 +80,7 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
                 }
                 _initStatement = new JintVariableDeclaration(d);
                 _shouldCreatePerIterationEnvironment = d.Kind == VariableDeclarationKind.Let;
-                _disposesHeader = d.Kind is VariableDeclarationKind.Using or VariableDeclarationKind.AwaitUsing;
+                _disposesHeader = d.DeclaresResource();
 
                 // If no closures in the loop body/test/update capture the iteration environment,
                 // we can reuse the same environment each iteration instead of allocating a new one
@@ -676,7 +676,7 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
     {
         foreach (var declaration in state.Declarations)
         {
-            if (declaration.Declaration is VariableDeclaration { Kind: VariableDeclarationKind.Using or VariableDeclarationKind.AwaitUsing })
+            if (declaration.Declaration.DeclaresResource())
             {
                 return true;
             }

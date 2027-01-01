@@ -694,6 +694,12 @@ internal static class AstExtensions
         return true;
     }
 
+    /// <summary>
+    /// Whether <paramref name="node"/> is a <c>using</c> or <c>await using</c> declaration.
+    /// </summary>
+    internal static bool DeclaresResource(this Node node)
+        => node is VariableDeclaration declaration && declaration.Kind.GetDisposeHint() != DisposeHint.Normal;
+
     internal static DisposeHint GetDisposeHint(this VariableDeclarationKind statement)
     {
         return statement switch

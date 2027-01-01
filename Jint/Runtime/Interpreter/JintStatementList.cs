@@ -31,6 +31,9 @@ internal sealed class JintStatementList
     // Whether a throw that only passes this list may go on as the exception it is; see OnlyPasses.
     private readonly bool _letsThrowsPass;
 
+    // Whether the list runs in an environment of its block, which it has to leave when an exception passes.
+    private readonly bool _leavesScopeOnThrow;
+
     // This class must stay immutable after construction: instances are cached on shared
     // interpreter handlers (function definitions, blocks, switch cases) and executed by
     // multiple live generator / async function instances concurrently. Per-execution
@@ -55,16 +58,19 @@ internal sealed class JintStatementList
     // blockLevel: true for the StatementList of a Block, a CaseClause or a DefaultClause - the
     // syntactic position Annex B B.3.2 gives a function declaration its var-scope alias in. See
     // JintFunctionDeclarationStatement.
+    // hasOwnScope: the block of the list has made a new environment current.
     // letsThrowsPass: nothing that runs the list needs a throw as a completion, and the list cannot suspend.
     public JintStatementList(
         Statement? statement,
         in NodeList<Statement> statements,
         CompletionValueObservability? observability = null,
         bool blockLevel = false,
-        bool letsThrowsPass = false)
+        bool letsThrowsPass = false,
+        bool hasOwnScope = false)
     {
         _statement = statement;
         _letsThrowsPass = letsThrowsPass && !DeclaresResource(in statements);
+        _leavesScopeOnThrow = _letsThrowsPass && hasOwnScope;
         _observability = observability
             ?? (statement is FunctionBody
                 ? CompletionValueObservability.NotObservable
@@ -148,6 +154,7 @@ internal sealed class JintStatementList
         var i = suspendable is not null ? suspendable.Data.GetStatementListPosition(this) : 0;
         var temp = _jintStatements!;
         Exception? abrupt = null;
+        var unwinding = true;
         try
         {
             for (; i < (uint) temp.Length; i++)
@@ -188,6 +195,7 @@ internal sealed class JintStatementList
                     suspendable!.Data.SetStatementListPosition(this, i);
                     // Use the suspended value, as the statement's completion value
                     // might be different (e.g., variable declarations return Empty, not the yielded value)
+                    unwinding = false;
                     var suspendedValue = suspendable.SuspendedValue ?? c.Value;
                     return new Completion(CompletionType.Return, suspendedValue, pair.Statement._statement);
                 }
@@ -196,6 +204,7 @@ internal sealed class JintStatementList
                 if (suspendable?.ReturnRequested == true)
                 {
                     suspendable.Data.ClearStatementListPosition(this);
+                    unwinding = false;
                     var returnValue = suspendable.SuspendedValue ?? c.Value;
                     return new Completion(CompletionType.Return, returnValue, pair.Statement._statement);
                 }
@@ -211,6 +220,7 @@ internal sealed class JintStatementList
                         }
                     }
 
+                    unwinding = false;
                     return c.UpdateEmpty(sl.Value);
                 }
 
@@ -231,10 +241,13 @@ internal sealed class JintStatementList
             {
                 suspendable?.Data.ClearStatementListPosition(this);
             }
+
+            unwinding = false;
         }
         catch (Exception ex) when (LeavingOnException(context, suspendable, ex, ref abrupt))
         {
             c = HandleException(context, abrupt, temp[i].Statement);
+            unwinding = false;
         }
         catch (Exception ex) when (LacksLocation(ex))
         {
@@ -244,6 +257,10 @@ internal sealed class JintStatementList
         finally
         {
             context.CompletionValuesObservable = oldCompletionValuesObservable;
+            if (unwinding && _leavesScopeOnThrow)
+            {
+                LeaveScope(context.Engine);
+            }
         }
 
         // Only apply the final UpdateEmpty(Undefined) at program/script level or function body level.
@@ -256,6 +273,14 @@ internal sealed class JintStatementList
         }
         return result;
     }
+
+    /// <summary>
+    /// Leaves the environment of the block, where the block itself does not get to do it: what takes the exception may be in
+    /// the same function, and goes on in the environment that is current then. Every statement in the list has left its own.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void LeaveScope(Engine engine)
+        => engine.UpdateLexicalEnvironment(engine.ExecutionContext.LexicalEnvironment._outerEnv!);
 
     /// <summary>
     /// Runs a script's top-level list whose only statement is an expression statement, without the loop of
@@ -291,6 +316,7 @@ internal sealed class JintStatementList
     /// list owes — clearing the resume position, which the old catch-everything handler did — and then
     /// answers <see cref="IsAbruptCompletion"/>, or declines a throw that <see cref="OnlyPasses"/>.
     /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private bool LeavingOnException(EvaluationContext context, ISuspendable? suspendable, Exception exception, [NotNullWhen(true)] ref Exception? abrupt)
     {
         // A suspended frame's resume position outlives an exception in flight through it. The premise this
@@ -311,8 +337,24 @@ internal sealed class JintStatementList
             suspendable.Data.ClearStatementListPosition(this);
         }
 
-        return !(_letsThrowsPass && OnlyPasses(context, exception, ref abrupt)) && IsAbruptCompletion(exception, ref abrupt);
+        return TakesAbruptCompletion(context, _letsThrowsPass, exception, ref abrupt);
     }
+
+    /// <summary>
+    /// <see cref="IsAbruptCompletion"/> for a function body or a block, which declines a throw that <see cref="OnlyPasses"/>
+    /// when <paramref name="letsThrowsPass"/> is set.
+    /// </summary>
+    /// <remarks>
+    /// Not inlined, because a filter keeps its temporaries in the frame of its method, where each level of a recursion pays
+    /// for them.
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static bool TakesAbruptCompletion(
+        EvaluationContext context,
+        bool letsThrowsPass,
+        Exception exception,
+        [NotNullWhen(true)] ref Exception? abrupt)
+        => !(letsThrowsPass && OnlyPasses(context, exception, ref abrupt)) && IsAbruptCompletion(exception, ref abrupt);
 
     /// <summary>
     /// Whether a function body or a block that does nothing with a throw can let <paramref name="exception"/> go on, in place
@@ -333,7 +375,7 @@ internal sealed class JintStatementList
     /// <param name="context">The context of the engine.</param>
     /// <param name="exception">The exception that the filter is asked about.</param>
     /// <param name="frame">A local of the method with the filter.</param>
-    internal static bool OnlyPasses(EvaluationContext context, Exception exception, ref Exception? frame)
+    private static bool OnlyPasses(EvaluationContext context, Exception exception, ref Exception? frame)
         => exception is JavaScriptException { _reRaisedAtBodyBoundary: true } thrown
            && !context.DebugMode
            && thrown.Location != default
@@ -347,7 +389,7 @@ internal sealed class JintStatementList
     {
         foreach (var statement in statements.AsSpan())
         {
-            if (statement is VariableDeclaration { Kind: VariableDeclarationKind.Using or VariableDeclarationKind.AwaitUsing })
+            if (statement.DeclaresResource())
             {
                 return true;
             }
