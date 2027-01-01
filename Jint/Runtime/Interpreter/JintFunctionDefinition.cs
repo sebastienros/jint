@@ -1308,10 +1308,7 @@ internal sealed class JintFunctionDefinition
                 foreach (var statement in block.Body)
                 {
                     MarkReturns(statement, precedingUsing);
-                    precedingUsing |= statement is VariableDeclaration
-                    {
-                        Kind: VariableDeclarationKind.Using or VariableDeclarationKind.AwaitUsing
-                    };
+                    precedingUsing |= statement.DeclaresResource();
                 }
                 return;
             }

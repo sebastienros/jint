@@ -1942,7 +1942,7 @@ public sealed partial class Engine : IDisposable
     internal ConditionalWeakTable<ObjectInstance, Realm>? _secondaryObjectRealms;
 
     // The call stack a thrown object that is not an Error was given where it was thrown, carried to each later
-    // boundary it crosses (a new JavaScriptException per function body it leaves). Kept here, weakly keyed by the
+    // boundary that raises it again as a new JavaScriptException. Kept here, weakly keyed by the
     // object, so the thrown object itself is never written to (issue #4430); an Error keeps it in [[ErrorData]].
     internal ConditionalWeakTable<ObjectInstance, string>? _thrownObjectStacks;
 
