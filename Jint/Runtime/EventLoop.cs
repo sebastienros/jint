@@ -827,7 +827,8 @@ internal sealed record EventLoop
         finally
         {
             // A script can go on after the drain that it or its host asked for, so the end of its run may be far away.
-            // Once for the whole drain, because each job writes over the frames of the one before it.
+            // Once for the whole drain: a later job writes over what an earlier one left as far as it goes, and the rest
+            // waits for the end of the drain.
             engine.ReleaseUnusedFrames();
             Interlocked.Exchange(ref _isProcessing, 0);
             if (startedClock)
