@@ -687,13 +687,18 @@ public partial class Engine
 
             try
             {
-                // Owns the release from here, and refuses an already-cancelled token before the handler runs.
-                var settled = await _engine.RunOnReservationAsync(
+                HttpResponseMessage? response = null;
+
+                // Owns the release from here, and refuses an already-cancelled token before the handler runs. The answer
+                // is converted under the reservation, because a streamed body locks its stream.
+                await _engine.RunOnReservationAsync(
                     owner,
                     (operations: this, route, request, body, signal),
                     static (_, state) => state.operations.InvokeRoute(in state.route, state.request, state.body, state.signal),
-                    cancellationToken).ConfigureAwait(false);
-                return FetchHandlerHosting.CreateResponse(settled);
+                    cancellationToken,
+                    complete: (_, settled) => response = FetchHandlerHosting.CreateResponse(settled, drivesEngine: true, cancellationToken)).ConfigureAwait(false);
+
+                return response!;
             }
             finally
             {

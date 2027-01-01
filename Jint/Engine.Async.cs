@@ -322,13 +322,17 @@ public partial class Engine
     /// <param name="generation">
     /// The <see cref="EventLoopGeneration"/> the entry was called in, for one that has waited already.
     /// </param>
+    /// <param name="complete">
+    /// Gets the result while the reservation is still held, for what has to happen to it on the engine's turn.
+    /// </param>
     internal async Task<JsValue> RunOnReservationAsync<TState>(
         object owner,
         TState state,
         Func<Engine, TState, JsValue> run,
         CancellationToken cancellationToken,
         TimeSpan waited = default,
-        int? generation = null)
+        int? generation = null,
+        Action<TState, JsValue>? complete = null)
     {
         var calledIn = generation ?? EventLoopGeneration;
         try
@@ -341,7 +345,17 @@ public partial class Engine
                 task = UnwrapResultAsync(run(this, state), owner, calledIn, waited, cancellationToken);
             }
 
-            return await task.ConfigureAwait(false);
+            var result = await task.ConfigureAwait(false);
+
+            if (complete is not null)
+            {
+                using (EnterTransferredHostCall(owner))
+                {
+                    complete(state, result);
+                }
+            }
+
+            return result;
         }
         finally
         {

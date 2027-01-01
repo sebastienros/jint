@@ -200,7 +200,7 @@ public sealed class FetchHandlerOperation
     {
         try
         {
-            Complete(FetchHandlerHosting.CreateResponse(value));
+            Complete(FetchHandlerHosting.CreateResponse(value, drivesEngine: false, invocationToken: default));
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {

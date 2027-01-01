@@ -469,6 +469,26 @@ public sealed partial class Engine : IDisposable
     }
 
     /// <summary>
+    /// Claims the engine only when nothing is using it: no other thread, no <c>*Async</c> operation and no frame of this
+    /// thread. For work that may run at once or may have to be queued.
+    /// </summary>
+    internal bool TryEnterIdleHostCall(out HostCallScope scope)
+    {
+        if (!TryEnterHostCall(out scope))
+        {
+            return false;
+        }
+
+        if (scope.IsEntryRoot)
+        {
+            return true;
+        }
+
+        scope.Dispose();
+        return false;
+    }
+
+    /// <summary>
     /// The engine state that has to travel with <see cref="Runtime.CallStack.StackGuard"/>'s thread hop:
     /// which thread owns the engine, and where the memory-limit segment currently being charged left off.
     /// </summary>

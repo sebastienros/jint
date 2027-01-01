@@ -1,6 +1,7 @@
 #if NET8_0_OR_GREATER
 using System.Net;
 using System.Net.Http;
+using System.Threading;
 using Jint.Native;
 using Jint.Runtime;
 using Jint.WebApi.Abort;
@@ -147,14 +148,23 @@ internal static class FetchHandlerHosting
     /// Turns the <c>Response</c> a handler answered with into the message the host sends.
     /// </summary>
     /// <remarks>
-    /// The body is taken without consuming it, so the script's own <c>bodyUsed</c> is untouched: the bytes are
-    /// immutable and buffered, and flipping a flag the host's read cannot be observed through would only
-    /// surprise a handler that logs its own response afterwards.
+    /// <para>
+    /// A buffered body is taken without consuming it, so the script's own <c>bodyUsed</c> is untouched: the bytes are
+    /// immutable, and flipping a flag the host's read cannot be observed through would only surprise a handler that logs
+    /// its own response afterwards.
+    /// </para>
+    /// <para>
+    /// A body that only exists as a stream becomes a <see cref="FetchResponseBodyContent"/>, which locks the stream
+    /// here, so this runs on the engine's turn.
+    /// </para>
     /// </remarks>
+    /// <param name="result">What the handler answered with.</param>
+    /// <param name="drivesEngine">Whether a read of a streamed body runs the engine, or only queues for the host's pump.</param>
+    /// <param name="invocationToken">The token of the invocation, which a read that runs the engine runs under.</param>
     /// <exception cref="InvalidOperationException">
     /// The value is not a <c>Response</c>, or is one that has no wire representation.
     /// </exception>
-    internal static HttpResponseMessage CreateResponse(JsValue result)
+    internal static HttpResponseMessage CreateResponse(JsValue result, bool drivesEngine, CancellationToken invocationToken)
     {
         if (result is not JsResponse response)
         {
@@ -180,16 +190,20 @@ internal static class FetchHandlerHosting
             message.ReasonPhrase = response.StatusText;
         }
 
-        // A handler's response is read from its buffered source. A body that only ever existed as a stream
-        // has no source to read synchronously and would need the engine pumped to produce its chunks; that
-        // integration is deliberately out of scope here, and refusing loudly beats sending an empty body.
-        if (response.HasBody && response.Source is null)
+        HttpContent? content = null;
+        if (response.Source is { } body)
         {
-            throw new InvalidOperationException(
-                "The fetch handler answered with a streaming response body, which fetch-handler hosting does not support yet. Buffer the body in script — for example 'return new Response(await upstream.arrayBuffer(), upstream)' — before returning it.");
+            content = new ByteArrayContent(body.ToArray());
         }
+        else if (response.HasBody)
+        {
+            if (response.IsUnusable)
+            {
+                Throw.InvalidOperationException("The fetch handler answered with a Response whose body the script has read or locked, so it cannot be sent. Answer with response.clone(), taken before the script reads the body.");
+            }
 
-        HttpContent? content = response.Source is { } body ? new ByteArrayContent(body.ToArray()) : null;
+            content = new FetchResponseBodyContent(response.Engine, response.Stream!, drivesEngine, invocationToken);
+        }
 
         foreach (var header in response.Headers.List.Entries)
         {

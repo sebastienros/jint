@@ -335,6 +335,9 @@ internal sealed class WebApiEngineState
     /// </summary>
     private List<FetchBodyStream>? _fetchBodies;
 
+    /// <summary>The streamed bodies of fetch handler responses that a host may still be reading.</summary>
+    private List<FetchResponseBodyContent>? _responseBodies;
+
     /// <summary>
     /// The sockets this engine has open, in the order they were created. Engine-thread-only for the same
     /// reason the fetch list is: a socket is added by the <c>WebSocket</c> constructor and removed by its own
@@ -590,6 +593,17 @@ internal sealed class WebApiEngineState
     internal void RegisterBodyStream(FetchBodyStream body) => (_fetchBodies ??= new List<FetchBodyStream>()).Add(body);
 
     internal void UnregisterBodyStream(FetchBodyStream body) => _fetchBodies?.Remove(body);
+
+    /// <summary>
+    /// Adds the streamed body of a fetch handler's response, so that a host that reads it hears when the engine takes it
+    /// away. Pruned here, as <see cref="Engine.RegisterHostStreamBridge"/> prunes: a body ends on the host's threads too.
+    /// </summary>
+    internal void RegisterResponseBody(FetchResponseBodyContent body)
+    {
+        var bodies = _responseBodies ??= new List<FetchResponseBodyContent>();
+        bodies.RemoveAll(static candidate => candidate.IsOver);
+        bodies.Add(body);
+    }
 
     /// <summary>
     /// The engine's prioritized task queues, or <see langword="null"/> when the scheduler feature is off.
@@ -1244,6 +1258,13 @@ internal sealed class WebApiEngineState
         Timers?.Clear();
         Scheduler?.Clear();
         AbandonFetches(retiring);
+
+        // Before the fetched bodies: one of them can be what a handler's streamed answer reads from.
+        foreach (var body in TakeResponseBodies())
+        {
+            body.OnEngineReset(retiring);
+        }
+
         AbandonFetchBodies();
         AbandonEventSources();
         AbandonXhrOperations();
@@ -1514,6 +1535,18 @@ internal sealed class WebApiEngineState
         {
             manager.Terminate(agent);
         }
+    }
+
+    private FetchResponseBodyContent[] TakeResponseBodies()
+    {
+        if (_responseBodies is not { Count: > 0 } bodies)
+        {
+            return [];
+        }
+
+        var taken = bodies.ToArray();
+        bodies.Clear();
+        return taken;
     }
 
     private void AbandonFetchBodies()
