@@ -131,6 +131,42 @@ A token passed to `InvokeFetchHandlerAsync` aborts `request.signal` and stops th
 [`EvaluateAsync`](../async.md); one already cancelled cancels the call before the handler runs. To let a handler
 see an aborted signal and still answer, use `InvokeFetchHandler(request, token)` and pump its operation.
 
+### Answer with a stream
+
+A handler may answer with a body that is a stream, as `return fetch(url)` or `new Response(readable)` do. The content of
+the response then has no length, and each read takes one chunk from the script's stream.
+
+```csharp
+using var response = await engine.WebApi.InvokeFetchHandlerAsync(request, context.RequestAborted);
+await response.Content.CopyToAsync(context.Response.Body, context.RequestAborted);
+engine.Advanced.RestoreGlobalSnapshot(snapshot); // the body is sent, so the engine can serve another request
+```
+
+After `InvokeFetchHandler` a read does not run the engine, so pump until the copy has finished:
+
+```csharp
+var copy = operation.GetResult().Content.CopyToAsync(destination);
+while (!copy.IsCompleted)
+{
+    engine.Tasks.ProcessTasks();
+}
+
+await copy;
+```
+
+- The engine works for this request until the body has ended or the response is disposed. Restore, retire or dispose
+  the engine only after that: a later read of an unsent body throws `InvalidOperationException`.
+- The body can be read once, and only asynchronously. `ReadAsStream()` and `Read` throw `NotSupportedException`.
+- Dispose the response when you stop early. That cancels the stream, and an outbound `fetch` behind it. After
+  `InvokeFetchHandler`, and while the engine is running something else, this happens on the engine's next turn.
+- Each read has fresh [constraints](../constraints.md). `PromiseTimeout` bounds its wait, and `Fetch.Timeout` and
+  `MaxResponseBytes` still apply to a fetched body.
+- `request.signal` follows the host's token until the body ends.
+- A read throws `PromiseRejectedException` when the stream fails, or gives a chunk that is not a `Uint8Array`.
+- When a limit ends `pull()`, an awaited read throws the exception of the limit. In the polled shape it surfaces from
+  `ProcessTasks()`, and the waiting read fails too.
+- A body that the script has read or locked fails the invocation. The handler can answer with `response.clone()`.
+
 Handler failures remain exceptions—the host decides how they map to HTTP. Apply
 [constraints](../constraints.md), do not share an engine between concurrent requests, and restore a pooled
 engine's snapshot between tenants. Ordinary constraints bound the initial engine entry, while later pump turns

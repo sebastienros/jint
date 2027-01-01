@@ -1268,6 +1268,12 @@ returned value never sees it happen.
   (`JsFetchEvent.AddLifetimePromise`) — so a script that constructs its own `FetchEvent` and
   dispatches it cannot manufacture a response, and the host's operation can only ever settle
   from the event `FetchEventConstructor.CreateTrustedFetchEvent` made for a real inbound request.
+- **A streamed answer is pulled by the host, and each read is bounded.** A `Response` whose body
+  is a stream is handed over as content that takes one chunk for each read of the host, so a
+  script produces nothing the host has not asked for beyond the stream's own queue. After
+  `InvokeFetchHandlerAsync` each read is an entry of its own, with fresh constraints and
+  `PromiseTimeout` on its wait. The number of reads is the script's to choose: a body has no end
+  of its own, so a host that needs one limits the bytes or the time it copies for.
 - **One constraint bracket covers the whole dispatch, and every listener in it spends from that
   one budget.** `DispatchFetchEvent` wraps `listeners.DispatchEvent` in a single
   `Engine.ExecuteWithConstraints` — which is literally what `Engine.Call` does for the handler

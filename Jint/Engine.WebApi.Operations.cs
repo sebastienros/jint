@@ -453,11 +453,17 @@ public partial class Engine
         /// <see cref="InvokeFetchHandlerAsync"/> is the <c>await</c>-shaped alternative.
         /// </para>
         /// <para>
-        /// <b>The request body is read on this thread, in full, before the handler runs.</b> Bodies are
-        /// buffered rather than streamed here — Jint has no <c>ReadableStream</c> — so a
-        /// <see cref="HttpContent"/> reading from a live socket blocks the caller until it has all arrived.
-        /// Buffer it yourself (a <see cref="ByteArrayContent"/>) or use
+        /// <b>The request body is read on this thread, in full, before the handler runs.</b> It is not
+        /// streamed to the script, so a <see cref="HttpContent"/> reading from a live socket blocks the
+        /// caller until it has all arrived. Buffer it yourself (a <see cref="ByteArrayContent"/>) or use
         /// <see cref="InvokeFetchHandlerAsync"/>, which reads it without blocking.
+        /// </para>
+        /// <para>
+        /// <b>An answer whose body is a stream is streamed.</b> The content of such a response has no length,
+        /// and each read of it takes one chunk from the script's stream. A read only queues its work, so the
+        /// host pumps until the read has finished, as it does for the operation. The body can be read once,
+        /// asynchronously. Send it before restoring, retiring or disposing the engine: a read after that
+        /// fails. Disposing the response cancels the stream on a later turn.
         /// </para>
         /// <para>
         /// <b>Every failure of the invocation arrives through the operation</b>, even the ones that happen
@@ -530,9 +536,10 @@ public partial class Engine
         /// The two compose: the constraint stops the run, this tells the script.
         /// </para>
         /// <para>
-        /// <b>Lifetime.</b> The registration is released when this operation completes, however it completes,
-        /// and again when <see cref="AdvancedOperations.RestoreGlobalSnapshot"/> or <see cref="Engine.Dispose"/> releases every
-        /// host bridge — so a long-lived token accumulates nothing across the requests a pooled engine serves,
+        /// <b>Lifetime.</b> The registration is released when this operation completes, however it completes (for
+        /// an answer whose body is a stream, when that body ends), and again when
+        /// <see cref="AdvancedOperations.RestoreGlobalSnapshot"/> or <see cref="Engine.Dispose"/> releases every
+        /// host bridge. So a long-lived token accumulates nothing across the requests a pooled engine serves,
         /// and retains no finished engine. What it deliberately does not do is chase an abort already on the
         /// event loop: a token that fired before the handler answered still aborts the signal on the next
         /// pump, which is what cancels the outbound work an abandoned handler had started.
@@ -615,7 +622,7 @@ public partial class Engine
         /// have nothing to put in a second parameter. What
         /// <see cref="InvokeFetchHandler(HttpRequestMessage, CancellationToken)"/> documents about that wiring
         /// holds here — the abort lands on a pump, it settles nothing by itself, and the registration is
-        /// released when this call returns however it returns.
+        /// released when this call returns however it returns, or with the end of a streamed body.
         /// </para>
         /// <para>
         /// <b>One consequence is specific to this shape, and is why a host that wants a graceful answer on
@@ -633,6 +640,15 @@ public partial class Engine
         /// default), exactly as an <c>await</c> of <see cref="EvaluateAsync(string, string, CancellationToken)"/>
         /// is: a handler whose promise never settles fails with a <see cref="PromiseRejectedException"/> naming
         /// the timeout rather than hanging the request forever.
+        /// </para>
+        /// <para>
+        /// <b>An answer whose body is a stream is streamed.</b> The content of such a response has no length,
+        /// and each read of it is an entry into the engine that takes one chunk from the script's stream, with
+        /// fresh constraints and <c>PromiseTimeout</c> on its wait. The token of a read only ends that wait: the
+        /// next read gets the chunk. The engine works for this request until the body has ended. The body can
+        /// be read once, asynchronously; send it before restoring, retiring or disposing the engine, and
+        /// dispose the response to cancel the stream early. <c>request.signal</c> follows
+        /// <paramref name="cancellationToken"/> until the body ends.
         /// </para>
         /// </remarks>
         /// <param name="request">
