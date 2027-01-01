@@ -711,7 +711,7 @@ internal sealed class JintFunctionDefinition
         /// Immutable once built, and the only <see cref="Jint.Native.JsValue"/> it can hold is the
         /// <see cref="Jint.Native.JsValue.Undefined"/> singleton, which is engine-independent — hence
         /// safe on this cross-engine shared State (same argument as
-        /// <c>JintBlockStatement.BlockState.SlotTemplates</c>).
+        /// <see cref="SlotLayout"/>).
         /// </para>
         /// </summary>
         public Binding[]? NonParameterSlotTemplate;

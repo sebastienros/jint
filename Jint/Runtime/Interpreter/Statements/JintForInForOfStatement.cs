@@ -35,7 +35,10 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
     // head's target, in the body, or by the loop itself. The right-hand side is over by then.
     private readonly bool _loopMaySuspend;
     private readonly JintExpression _right;
-    private readonly List<Key>? _tdzNames;
+
+    // The names that a lexical head declares (TDZnames, and the names of each iteration's scope). Null for any other
+    // head, and for one that declares none, as `const {} of list`.
+    private readonly SlotLayout? _headLayout;
     private readonly bool _destructuring;
     private readonly LhsKind _lhsKind;
     private readonly DisposeHint _disposeHint;
@@ -52,8 +55,6 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
     // statement list); the Interlocked + engine-identity discipline mirrors
     // JintForStatement._cachedLoopEnv (a cached env must never pin a foreign engine, #2560).
     private readonly bool _canReuseIterationEnv;
-    private readonly Key[]? _iterationSlotNames;
-    private readonly Binding[]? _iterationSlotTemplates;
     private DeclarativeEnvironment? _cachedIterationEnv;
 
     // Per-statement pooled for-in key iterator (Enumerate kind only). Each loop entry otherwise allocates
@@ -76,7 +77,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
         _rightExpression = statement.Right;
         _forBody = statement.Body;
         _iterationKind = IterationKind.Enumerate;
-        InitializeLhs(out _lhsKind, out _disposeHint, out _tdzNames, out _destructuring, out _assignmentPattern, out _expr);
+        InitializeLhs(out _lhsKind, out _disposeHint, out _headLayout, out _destructuring, out _assignmentPattern, out _expr);
         _loopMaySuspend = SuspensionPoints.MaySuspend(_leftNode) || SuspensionPoints.MaySuspend(_forBody);
         _body = new ProbablyBlockStatement(_forBody);
         _right = JintExpression.Build(_rightExpression);
@@ -89,7 +90,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
             _forInVar = new JintIdentifierExpression(id);
         }
 
-        InitializeIterationEnvReuse(out _canReuseIterationEnv, out _iterationSlotNames, out _iterationSlotTemplates);
+        _canReuseIterationEnv = CanReuseIterationEnv();
         _lhsFastIdentifier = _lhsKind != LhsKind.LexicalBinding && !_destructuring && _expr is JintIdentifierExpression { HasEvalOrArguments: false } fastId
             ? fastId
             : null;
@@ -101,7 +102,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
         _rightExpression = statement.Right;
         _forBody = statement.Body;
         _iterationKind = statement.Await ? IterationKind.AsyncIterate : IterationKind.Iterate;
-        InitializeLhs(out _lhsKind, out _disposeHint, out _tdzNames, out _destructuring, out _assignmentPattern, out _expr);
+        InitializeLhs(out _lhsKind, out _disposeHint, out _headLayout, out _destructuring, out _assignmentPattern, out _expr);
         _loopMaySuspend = statement.Await
                           || _disposeHint == DisposeHint.Async
                           || SuspensionPoints.MaySuspend(_leftNode)
@@ -114,70 +115,40 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
             : new ProbablyBlockStatement(_forBody, takesThrows: _disposeHint != DisposeHint.Normal);
         _right = JintExpression.Build(_rightExpression);
 
-        InitializeIterationEnvReuse(out _canReuseIterationEnv, out _iterationSlotNames, out _iterationSlotTemplates);
+        _canReuseIterationEnv = CanReuseIterationEnv();
         _lhsFastIdentifier = _lhsKind != LhsKind.LexicalBinding && !_destructuring && _expr is JintIdentifierExpression { HasEvalOrArguments: false } fastId
             ? fastId
             : null;
     }
 
-    private void InitializeIterationEnvReuse(out bool canReuse, out Key[]? slotNames, out Binding[]? slotTemplates)
+    /// <summary>
+    /// Whether one environment can serve all iterations. Only a let or const head qualifies, because using and await using
+    /// register resources on the environment of each iteration, and only when nothing in the body, or in the defaults and
+    /// keys of the head's pattern, may capture the environment (a closure or a direct eval).
+    /// </summary>
+    private bool CanReuseIterationEnv()
     {
-        canReuse = false;
-        slotNames = null;
-        slotTemplates = null;
+        return _headLayout is not null
+               && _disposeHint == DisposeHint.Normal
+               && !MayCapture(_forBody)
+               && !(_destructuring && MayCapture(_leftNode));
 
-        // Only plain let/const heads qualify (using/await-using register per-iteration dispose
-        // resources on the environment), with 1-16 bindings, and nothing in the body — or in a
-        // destructuring pattern's default-value expressions — may capture or escape the
-        // per-iteration environment (closures, direct eval).
-        if (_lhsKind != LhsKind.LexicalBinding
-            || _disposeHint != DisposeHint.Normal
-            || _tdzNames is null
-            || _tdzNames.Count is 0 or > 16)
-        {
-            return;
-        }
-
-        if (JintFunctionDefinition.EnvironmentEscapeAstVisitor.IsCapturing(_forBody)
-            || JintFunctionDefinition.EnvironmentEscapeAstVisitor.MayEscape(_forBody))
-        {
-            return;
-        }
-
-        if (_destructuring
-            && (JintFunctionDefinition.EnvironmentEscapeAstVisitor.IsCapturing(_leftNode)
-                || JintFunctionDefinition.EnvironmentEscapeAstVisitor.MayEscape(_leftNode)))
-        {
-            return;
-        }
-
-        var kind = ((VariableDeclaration) _leftNode).Kind;
-        var names = new Key[_tdzNames.Count];
-        var templates = new Binding[_tdzNames.Count];
-        for (var i = 0; i < _tdzNames.Count; i++)
-        {
-            names[i] = _tdzNames[i];
-            templates[i] = kind == VariableDeclarationKind.Const
-                ? new Binding(null!, canBeDeleted: false, mutable: false, strict: true)
-                : new Binding(null!, canBeDeleted: false, mutable: true, strict: false);
-        }
-
-        slotNames = names;
-        slotTemplates = templates;
-        canReuse = true;
+        static bool MayCapture(Node node)
+            => JintFunctionDefinition.EnvironmentEscapeAstVisitor.IsCapturing(node)
+               || JintFunctionDefinition.EnvironmentEscapeAstVisitor.MayEscape(node);
     }
 
     private void InitializeLhs(
         out LhsKind lhsKind,
         out DisposeHint disposeHint,
-        out List<Key>? tdzNames,
+        out SlotLayout? headLayout,
         out bool destructuring,
         out DestructuringPatternHandler? assignmentPattern,
         out JintExpression? expr)
     {
         lhsKind = LhsKind.Assignment;
         disposeHint = DisposeHint.Normal;
-        tdzNames = null;
+        headLayout = null;
         destructuring = false;
         assignmentPattern = null;
         expr = null;
@@ -195,8 +166,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
                     var id = variableDeclarationDeclaration.Id;
                     if (lhsKind == LhsKind.LexicalBinding)
                     {
-                        tdzNames = new List<Key>(1);
-                        id.GetBoundNames(tdzNames);
+                        headLayout = SlotLayout.ForLoopHead(variableDeclaration);
                     }
 
                     if (id is DestructuringPattern pattern)
@@ -354,7 +324,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
 
         // Spec only requires the TDZ environment when there are TDZ names to protect (lexical
         // heads); var/assignment forms evaluate the right-hand side in the current environment.
-        var exprValue = _tdzNames is null ? _right.GetValue(context) : EvaluateRightWithTdzNames(context, _tdzNames, oldEnv);
+        var exprValue = _headLayout is null ? _right.GetValue(context) : EvaluateRightWithTdzNames(context, _headLayout, oldEnv);
 
         // Check if execution suspended during the right-hand-side evaluation (e.g., await in array)
         if (context.IsSuspended())
@@ -421,16 +391,10 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
     /// The steps of HeadEvaluation that evaluate the right-hand side while the names of the head are uninitialized.
     /// The outer environment comes back for every completion, so also when the expression throws.
     /// </summary>
-    private JsValue EvaluateRightWithTdzNames(EvaluationContext context, List<Key> tdzNames, Environment oldEnv)
+    private JsValue EvaluateRightWithTdzNames(EvaluationContext context, SlotLayout tdzNames, Environment oldEnv)
     {
         var engine = context.Engine;
-        var tdz = JintEnvironment.NewDeclarativeEnvironment(engine, oldEnv);
-        foreach (var name in tdzNames)
-        {
-            tdz.CreateMutableBinding(name);
-        }
-
-        engine.UpdateLexicalEnvironment(tdz);
+        engine.UpdateLexicalEnvironment(tdzNames.CreateEnvironment(engine, oldEnv));
         try
         {
             return _right.GetValue(context);
@@ -487,7 +451,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
         }
 
         // Reusable fixed-slot iteration environment: gated on a loop that cannot suspend so a
-        // pooled env never round-trips through suspend/resume save-and-restore. ResetSlots at
+        // pooled env never round-trips through suspend/resume save-and-restore. A reset at
         // each iteration start re-establishes TDZ; the stable identity keeps body slot caches hot. Not with
         // the debugger on: a host can hold the env since a breakpoint, as a scope or in a closure.
         DeclarativeEnvironment? reusableEnv = null;
@@ -501,9 +465,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
             }
             else
             {
-                reusableEnv = JintEnvironment.NewDeclarativeEnvironment(engine, oldEnv);
-                reusableEnv._slotNames = _iterationSlotNames;
-                reusableEnv._slots = (Binding[]) _iterationSlotTemplates!.Clone();
+                reusableEnv = _headLayout!.CreateEnvironment(engine, oldEnv);
             }
         }
 
@@ -720,25 +682,17 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
                     else if (reusableEnv is not null)
                     {
                         // Fresh per-iteration binding via slot reset (spec has no copy step for
-                        // for-in/of, so reuse is unobservable without captures). The single
-                        // identifier binding initializes straight into its slot below.
-                        ResetSlots(reusableEnv._slots!, _iterationSlotTemplates!);
+                        // for-in/of, so reuse is unobservable without captures).
+                        _headLayout!.Reset(reusableEnv);
                         iterationEnv = reusableEnv;
                         engine.UpdateLexicalEnvironment(iterationEnv);
                     }
                     else if (iterationEnv is null)
                     {
-                        iterationEnv = JintEnvironment.NewDeclarativeEnvironment(engine, oldEnv);
-                        if (_tdzNames != null)
-                        {
-                            BindingInstantiation(iterationEnv);
-                        }
+                        iterationEnv = _headLayout is not null
+                            ? _headLayout.CreateEnvironment(engine, oldEnv)
+                            : JintEnvironment.NewDeclarativeEnvironment(engine, oldEnv);
                         engine.UpdateLexicalEnvironment(iterationEnv);
-
-                        if (!destructuring)
-                        {
-                            lhsRef = engine.ResolveBinding(((JintIdentifierExpression) lhs!).Identifier);
-                        }
                     }
 
                     // Otherwise this is a resume inside the head's pattern, and the environment its first attempt
@@ -757,10 +711,17 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
                         {
                             // Already written directly into slot or validated global descriptor above.
                         }
-                        else if (reusableEnv is not null)
+                        else if (lhsKind == LhsKind.LexicalBinding)
                         {
-                            // single bound name -> slot 0; ChangeValue preserves the const/let flags
-                            iterationEnv!.InitializeSlotBinding(0, nextValue);
+                            // The one name that the head declares is in slot 0. Only a lexical head initializes its binding.
+                            if (_disposeHint == DisposeHint.Normal)
+                            {
+                                iterationEnv!.InitializeSlotBinding(0, nextValue);
+                            }
+                            else
+                            {
+                                iterationEnv!.InitializeBinding(_headLayout!.Names[0], nextValue, _disposeHint);
+                            }
                         }
                         else
                         {
@@ -769,26 +730,20 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
                             {
                                 Throw.ReferenceError(engine.Realm, "Invalid left-hand side in assignment");
                             }
-                            // Only a lexical head initializes its binding. An identifier head that declares nothing
-                            // (`for (x of xs)`) is an assignment and goes through PutValue like any other: initializing
-                            // the binding instead overwrote a const and wrote through a temporal dead zone
+
+                            // An identifier head that declares nothing (`for (x of xs)`) is an assignment and goes
+                            // through PutValue like any other: initializing the binding instead overwrote a const and
+                            // wrote through a temporal dead zone
                             // (https://tc39.es/ecma262/#sec-runtime-semantics-forin-div-ofbodyevaluation-lhs-stmt-iterator-lhskind-labelset).
-                            if (lhsKind == LhsKind.LexicalBinding)
+                            engine.PutValue(reference, nextValue);
+                            if (_lhsFastIdentifier is not null && reference.Base is GlobalEnvironment globalEnv)
                             {
-                                reference.InitializeReferencedBinding(nextValue, _disposeHint);
-                            }
-                            else
-                            {
-                                engine.PutValue(reference, nextValue);
-                                if (_lhsFastIdentifier is not null && reference.Base is GlobalEnvironment globalEnv)
-                                {
-                                    _lhsFastIdentifier.TryRememberGlobalBinding(globalEnv);
-                                }
+                                _lhsFastIdentifier.TryRememberGlobalBinding(globalEnv);
                             }
 
                             // The lhs reference is rented fresh from the pool each iteration by
-                            // lhs.Evaluate(context) (identifier/member targets); neither
-                            // InitializeReferencedBinding nor PutValue returns it, so a var/assignment
+                            // lhs.Evaluate(context) (identifier/member targets); PutValue does
+                            // not return it, so a var/assignment
                             // for-in/of target leaked one Reference per key-step. Return it now — the
                             // reference is not read again this iteration.
                             engine._referencePool.Return(reference);
@@ -1077,7 +1032,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
             if (reusableEnv is not null)
             {
                 reusableEnv._outerEnv = null;
-                ResetSlots(reusableEnv._slots!, _iterationSlotTemplates!);
+                _headLayout!.Reset(reusableEnv);
                 System.Threading.Interlocked.Exchange(ref _cachedIterationEnv, reusableEnv);
             }
 
@@ -1198,49 +1153,6 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
         suspendable.Data.Clear(this);
         iteratorRecord.Close(CompletionType.Return);
         return completion;
-    }
-
-    /// <summary>
-    /// Reset the slots of a reused iteration environment to the pre-computed templates (every
-    /// binding back to uninitialized/TDZ). Hand-rolled small-array fast path: for-of/for-in
-    /// heads hold 1-2 bindings.
-    /// </summary>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private static void ResetSlots(Binding[] slots, Binding[] templates)
-    {
-        var len = slots.Length;
-        if (len == templates.Length && len <= 4)
-        {
-            for (var i = 0; i < len; i++)
-            {
-                slots[i] = templates[i];
-            }
-        }
-        else
-        {
-            templates.AsSpan().CopyTo(slots);
-        }
-    }
-
-    private void BindingInstantiation(Environment environment)
-    {
-        var envRec = (DeclarativeEnvironment) environment;
-        var variableDeclaration = (VariableDeclaration) _leftNode;
-        var boundNames = new List<Key>();
-        variableDeclaration.GetBoundNames(boundNames);
-        for (var i = 0; i < boundNames.Count; i++)
-        {
-            var name = boundNames[i];
-            // const, using, and await using all create immutable bindings
-            if (variableDeclaration.Kind is VariableDeclarationKind.Const or VariableDeclarationKind.Using or VariableDeclarationKind.AwaitUsing)
-            {
-                envRec.CreateImmutableBinding(name, strict: true);
-            }
-            else
-            {
-                envRec.CreateMutableBinding(name, canBeDeleted: false);
-            }
-        }
     }
 
     /// <summary>

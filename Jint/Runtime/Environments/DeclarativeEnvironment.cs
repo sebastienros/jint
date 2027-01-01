@@ -734,18 +734,6 @@ internal class DeclarativeEnvironment : Environment
         _disposeCapability = null;
     }
 
-    internal void TransferTo(List<Key> names, DeclarativeEnvironment env)
-    {
-        var source = _dictionary!;
-        var target = env._dictionary ??= new HybridDictionary<Binding>(names.Count, checkExistingKeys: true);
-        for (var j = 0; j < names.Count; j++)
-        {
-            var bn = names[j];
-            source.TryGetValue(bn, out var lastValue);
-            target[bn] = new Binding(lastValue.Value, canBeDeleted: false, mutable: true, strict: false);
-        }
-    }
-
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void HandleDisposal(JsValue value, DisposeHint hint)
     {
