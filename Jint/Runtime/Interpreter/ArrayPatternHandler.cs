@@ -61,10 +61,13 @@ internal sealed class ArrayPatternHandler : DestructuringPatternHandler
             // collection can answer true, each array-like by its type, and anything else answers false having read
             // nothing, so a Proxy, a `length` getter or a host's GetOwnProperty is never asked for `length` ahead of the
             // iterator (sebastienros/jint#4814). A pattern that may suspend always takes the iterator: a lane picked from
-            // the array's state at the start would not be the right one to resume in.
+            // the array's state at the start would not be the right one to resume in. A parameter reads only an array by
+            // index, and takes a CLR collection of the host through its enumerator: a host sees the difference when the
+            // collection changes while the pattern binds.
             JsValue? iteratorMethod = null;
             if (!MaySuspend
                 && argument is ObjectInstance obj
+                && (!IsParameter || obj is JsArray)
                 && obj.HasOriginalIterator(out iteratorMethod)
                 && (!engine._builtinIteratorChainMayHaveReturn || IndexReadsCloseNothing(obj, realm)))
             {
@@ -180,7 +183,7 @@ internal sealed class ArrayPatternHandler : DestructuringPatternHandler
         data.Index = (int) index;
     }
 
-    private static JsArray CollectRest(
+    private JsArray CollectRest(
         Engine engine,
         JsArray? array,
         ArrayOperations? arrayOperations,
@@ -216,13 +219,14 @@ internal sealed class ArrayPatternHandler : DestructuringPatternHandler
     /// </para>
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static JsValue StepValue(IteratorInstance it, ref bool done)
+    private JsValue StepValue(IteratorInstance it, ref bool done)
     {
         if (done)
         {
             return JsValue.Undefined;
         }
 
+        CheckLimitsBeforeStep(it);
         done = true;
         if (!it.TryStepValue(out var value))
         {
@@ -234,6 +238,19 @@ internal sealed class ArrayPatternHandler : DestructuringPatternHandler
     }
 
     /// <summary>
+    /// The patterns of parameters count their steps for the whole entry, because a built-in can call a function with one
+    /// many times and no statement runs in between. <c>done</c> is not set yet, so a limit closes the iterator.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void CheckLimitsBeforeStep(IteratorInstance it)
+    {
+        if (IsParameter)
+        {
+            it.Engine.CheckConstraintsPeriodically();
+        }
+    }
+
+    /// <summary>
     /// IteratorStep (https://tc39.es/ecma262/#sec-iteratorstep) under the same <c>If iteratorRecord.[[Done]] is false</c>
     /// guard, for <c>Elision : ,</c> of IteratorDestructuringAssignmentEvaluation
     /// (https://tc39.es/ecma262/#sec-runtime-semantics-iteratordestructuringassignmentevaluation), which an array
@@ -241,10 +258,11 @@ internal sealed class ArrayPatternHandler : DestructuringPatternHandler
     /// <see cref="StepValue"/> reads it. An abrupt step sets <paramref name="done"/> as it does there.
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void StepElision(IteratorInstance it, ref bool done)
+    private void StepElision(IteratorInstance it, ref bool done)
     {
         if (!done)
         {
+            CheckLimitsBeforeStep(it);
             done = true;
             done = !it.TryStepWithoutValue();
         }
@@ -403,17 +421,18 @@ internal sealed class ArrayPatternHandler : DestructuringPatternHandler
     /// <summary>
     /// AssignmentRestElement / BindingRestElement: "Repeat, while iteratorRecord.[[Done]] is false". An iterator a
     /// preceding element already drove to done contributes nothing and is not stepped at all. A built-in iterator's
-    /// steps cross no statement boundary, so the loop checks the constraints itself, as IteratorProtocol.Execute does;
+    /// steps cross no statement boundary, so the loop checks the constraints itself, as IteratorProtocol.Execute does,
+    /// unless the steps do (<see cref="CheckLimitsBeforeStep"/>);
     /// the pattern's <c>finally</c> closes the iterator if one throws.
     /// </summary>
-    private static JsArray CollectRestFromIterator(Engine engine, IteratorInstance iterator, ref bool done)
+    private JsArray CollectRestFromIterator(Engine engine, IteratorInstance iterator, ref bool done)
     {
         var array = engine.Realm.Intrinsics.Array.ArrayCreate(0);
         uint index = 0;
         var iterations = 0;
         while (!done)
         {
-            if (++iterations % Engine.ConstraintCheckInterval == 0)
+            if (!IsParameter && ++iterations % Engine.ConstraintCheckInterval == 0)
             {
                 engine.Constraints.Check();
             }

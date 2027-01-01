@@ -1500,8 +1500,9 @@ public sealed partial class Engine : IDisposable
 
     // Per-engine cache of the interpreter handler built for a property key expression that has to be
     // evaluated and has no handler around it to hang on: the computed keys of object literals and classes
-    // (`{ [k]: v }`, `class { [k]() {} }`). Keyed on the stable AST node and engine-owned for the same lifetime reasons as _functionDefinitions above: a handler tree accumulates engine-affine
-    // per-node inline caches, so it must not be published to the AST's UserData and shared across engines.
+    // (`{ [k]: v }`, `class { [k]() {} }`). Keyed on the stable AST node and engine-owned for the same lifetime
+    // reasons as _functionDefinitions above: a handler tree accumulates engine-affine per-node inline caches, so it
+    // must not be published to the AST's UserData and shared across engines.
     //
     // Identity is what makes this correct, not merely cheaper. Everything a suspension parks for its
     // replay — LeftOperandSuspendData, AdditionChainSuspendData, the argument buffers — is keyed on the

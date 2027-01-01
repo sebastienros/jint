@@ -31,7 +31,6 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
     private readonly JintExpression? _expr;
     private readonly DestructuringPatternHandler? _assignmentPattern;
 
-
     // Whether the frame can suspend while the loop runs, so that an iteration has to be kept for the resume: in the
     // head's target, in the body, or by the loop itself. The right-hand side is over by then.
     private readonly bool _loopMaySuspend;
