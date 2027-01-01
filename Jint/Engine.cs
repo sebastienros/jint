@@ -5664,12 +5664,21 @@ public sealed partial class Engine : IDisposable
     {
         var fastEnv = (FunctionEnvironment) ExecutionContext.LexicalEnvironment;
         fastEnv.InitializeParametersFast(configuration.ParameterNames, in argumentsList);
+        CompleteFastInstantiation(fastEnv, configuration);
+    }
+
+    /// <summary>
+    /// What both fast arms do once the parameters have their arguments.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void CompleteFastInstantiation(FunctionEnvironment environment, JintFunctionDefinition.State configuration)
+    {
         if (configuration.ConstantDefaults is { } defaults)
         {
-            fastEnv.ApplyConstantDefaults(defaults);
+            environment.ApplyConstantDefaults(defaults);
         }
 
-        StampNonParameterSlots(fastEnv, configuration);
+        StampNonParameterSlots(environment, configuration);
     }
 
     /// <summary>
@@ -5713,12 +5722,7 @@ public sealed partial class Engine : IDisposable
         {
             var fastEnv = (FunctionEnvironment) ExecutionContext.LexicalEnvironment;
             fastEnv.InitializeParameters(configuration.ParameterNames, false, argumentsList);
-            if (configuration.ConstantDefaults is { } defaults)
-            {
-                fastEnv.ApplyConstantDefaults(defaults);
-            }
-
-            StampNonParameterSlots(fastEnv, configuration);
+            CompleteFastInstantiation(fastEnv, configuration);
             return null;
         }
 
