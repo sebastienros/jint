@@ -58,6 +58,25 @@ public class NativeIteratorStepTests
                 const sink = { set first(x) { out.push(x); visit(x); }, set rest(x) { out.push(...x); } };
                 const run = (function* () { [(yield, sink).first, ...(yield, sink).rest] = source; })();
                 while (!run.next().done) { }
+            },
+            helper: function (source, visit, out) {
+                source[Symbol.iterator]().forEach(function (x) { out.push(x); visit(x); });
+            },
+            toArray: function (source, visit, out) {
+                const it = source[Symbol.iterator]();
+                const first = it.next().value;
+                out.push(first);
+                visit(first);
+                out.push(...it.toArray());
+            },
+            flatMap: function (source, visit, out) {
+                for (const x of [0].values().flatMap(function () { return Object(source); })) { out.push(x); visit(x); }
+            },
+            concat: function (source, visit, out) {
+                for (const x of Iterator.concat(Object(source))) { out.push(x); visit(x); }
+            },
+            zip: function (source, visit, out) {
+                for (const [x] of Iterator.zip([Object(source)])) { out.push(x); visit(x); }
             }
         };
 
@@ -73,7 +92,8 @@ public class NativeIteratorStepTests
         }
         """;
 
-    private static readonly string[] Walkers = ["next", "forOf", "forOfInGenerator", "spread", "from", "pattern", "patternRest", "suspendedPattern"];
+    private static readonly string[] Walkers = ["next", "forOf", "forOfInGenerator", "spread", "from", "pattern", "patternRest", "suspendedPattern",
+        "helper", "toArray", "flatMap", "concat", "zip"];
 
     /// <summary>
     /// What happens to a collection of 1, 2, 3 at its first value, and what the walk then visits. A Map holds the same
@@ -219,7 +239,7 @@ public class NativeIteratorStepTests
     {
         var engine = new Engine();
         engine.Execute(Harness);
-        foreach (var walker in new[] { "next", "forOf", "forOfInGenerator", "from" })
+        foreach (var walker in new[] { "next", "forOf", "forOfInGenerator", "from", "helper", "flatMap", "concat", "zip" })
         {
             engine.Evaluate($"walk('{walker}', {source}, function () {{ }})").AsString().Should().Be(expected, walker);
         }
@@ -511,6 +531,8 @@ public class NativeIteratorStepTests
     /// </summary>
     [TestCase("for (const x of c) { c.add(x + 1); }")]
     [TestCase("Array.from(c, function (x) { c.add(x + 1); })")]
+    [TestCase("c.values().forEach(function (x) { c.add(x + 1); })")]
+    [TestCase("c.values().map(function (x) { c.add(x + 1); return x; }).toArray()")]
     public void AWalkThatNeverEndsMeetsTheStatementLimit(string script)
     {
         var engine = new Engine(static options => options.LimitStatements(5_000));
@@ -572,6 +594,51 @@ public class NativeIteratorStepTests
     public void AnEntryNobodyWantsIsNotBuilt(string source)
     {
         AllocatedPerStep(source, static iterator => iterator.TryStepWithoutValue()).Should().Be(0);
+    }
+
+    /// <summary>
+    /// The record a built-in makes of an iterator it steps itself is the iterator, as in a <c>for</c>-<c>of</c>, as long as
+    /// its <c>next</c> is the built-in one.
+    /// </summary>
+    [TestCase("[1, 2].values()")]
+    [TestCase("[1, 2].entries()")]
+    [TestCase("new Set([1, 2]).values()")]
+    [TestCase("new Map([[1, 2]]).entries()")]
+    [TestCase("new Uint8Array([1, 2]).values()")]
+    [TestCase("'ab'[Symbol.iterator]()")]
+    [TestCase("'ab'.matchAll(/./g)")]
+    public void ABuiltInIteratorIsItsOwnRecordWhileItsNextIsInPlace(string source)
+    {
+        var engine = new Engine();
+        var untouched = (IteratorInstance) engine.Evaluate(source);
+        IteratorInstance.GetIteratorDirect(untouched).Should().BeSameAs(untouched);
+
+        var ownNext = (IteratorInstance) engine.Evaluate($"Object.assign({source}, {{ next() {{ return {{ done: true }}; }} }})");
+        IteratorInstance.GetIteratorDirect(ownNext).Should().BeOfType<IteratorInstance.ObjectIterator>();
+
+        engine.Execute($"Object.getPrototypeOf({source}).next = function () {{ return {{ done: true }}; }};");
+        IteratorInstance.GetIteratorDirect(untouched).Should().BeOfType<IteratorInstance.ObjectIterator>();
+        IteratorInstance.GetIteratorDirect((IteratorInstance) engine.Evaluate(source)).Should().BeOfType<IteratorInstance.ObjectIterator>();
+    }
+
+    /// <summary>
+    /// A <c>next</c> that a script puts in the place of the built-in one drives every built-in that steps the iterator.
+    /// </summary>
+    [TestCase("new Set([1, 2]).values().toArray()", "r,r")]
+    [TestCase("new Set([1, 2]).values().map(x => x + x).toArray()", "rr,rr")]
+    [TestCase("[...[0].values().flatMap(() => new Set([1, 2]))]", "r,r")]
+    [TestCase("[...Iterator.concat(new Set([1, 2]))]", "r,r")]
+    [TestCase("[...Iterator.zip([new Set([1, 2])])]", "r,r")]
+    [TestCase("[...new Set([0]).union(new Set([1, 2]))]", "0,r")]
+    public void AReplacedNextDrivesEveryBuiltInThatSteps(string script, string expected)
+    {
+        var engine = new Engine();
+        engine.Execute("""
+            const proto = Object.getPrototypeOf(new Set().values());
+            const next = proto.next;
+            proto.next = function () { const r = next.call(this); return r.done || r.value === 0 ? r : { done: false, value: 'r' }; };
+            """);
+        engine.Evaluate($"({script}).join()").AsString().Should().Be(expected);
     }
 
     private static double AllocatedPerStep(string source, Func<IteratorInstance, bool> step)

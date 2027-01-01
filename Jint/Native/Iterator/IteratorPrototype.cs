@@ -472,13 +472,11 @@ internal partial class IteratorPrototype : Prototype
         var mapperCallable = GetCallableOrClose(_realm, o, mapper);
 
         // 4. Let iterated be GetIteratorDirect(O).
-        var iterated = GetIteratorDirect(o);
+        var iterated = IteratorInstance.GetIteratorDirect(o);
 
         // Create and return map iterator
         return new MapIterator(_engine, _realm, iterated, mapperCallable);
     }
-
-    private static IteratorInstance.ObjectIterator GetIteratorDirect(ObjectInstance objectInstance) => new(objectInstance);
 
     /// <summary>
     /// The callback of an iterator helper, or the TypeError of one that is not callable, once the receiver is closed
@@ -512,7 +510,7 @@ internal partial class IteratorPrototype : Prototype
         var predicateCallable = GetCallableOrClose(_realm, o, predicate);
 
         // 4. Let iterated be GetIteratorDirect(O).
-        var iterated = GetIteratorDirect(o);
+        var iterated = IteratorInstance.GetIteratorDirect(o);
 
         // Create and return filter iterator
         return new FilterIterator(_engine, _realm, iterated, predicateCallable);
@@ -536,7 +534,7 @@ internal partial class IteratorPrototype : Prototype
         var lim = ReadLimit(_realm, o, limit);
 
         // 10. Set iterated to ? GetIteratorDirect(O).
-        var iterated = GetIteratorDirect(o);
+        var iterated = IteratorInstance.GetIteratorDirect(o);
 
         // Create and return take iterator
         return new TakeIterator(_engine, _realm, iterated, lim);
@@ -560,7 +558,7 @@ internal partial class IteratorPrototype : Prototype
         var lim = ReadLimit(_realm, o, limit);
 
         // 10. Set iterated to ? GetIteratorDirect(O).
-        var iterated = GetIteratorDirect(o);
+        var iterated = IteratorInstance.GetIteratorDirect(o);
 
         // Create and return drop iterator
         return new DropIterator(_engine, _realm, iterated, lim);
@@ -647,7 +645,7 @@ internal partial class IteratorPrototype : Prototype
         var size = ValidateChunkOrWindowSize(o, chunkSize, "chunkSize");
 
         // 7. Set iterated to ? GetIteratorDirect(O).
-        var iterated = GetIteratorDirect(o);
+        var iterated = IteratorInstance.GetIteratorDirect(o);
 
         return new ChunksIterator(_engine, _realm, iterated, size);
     }
@@ -699,7 +697,7 @@ internal partial class IteratorPrototype : Prototype
         }
 
         // 9. Set iterated to ? GetIteratorDirect(O).
-        var iterated = GetIteratorDirect(o);
+        var iterated = IteratorInstance.GetIteratorDirect(o);
 
         return new WindowsIterator(_engine, _realm, iterated, size, allowPartial);
     }
@@ -756,7 +754,7 @@ internal partial class IteratorPrototype : Prototype
         var mapperCallable = GetCallableOrClose(_realm, o, mapper);
 
         // 4. Let iterated be GetIteratorDirect(O).
-        var iterated = GetIteratorDirect(o);
+        var iterated = IteratorInstance.GetIteratorDirect(o);
 
         // Create and return flatMap iterator
         return new FlatMapIterator(_engine, _realm, iterated, mapperCallable);
@@ -780,7 +778,7 @@ internal partial class IteratorPrototype : Prototype
         var reducer = GetCallableOrClose(_realm, o, arguments.At(0));
 
         // 4. Let iterated be GetIteratorDirect(O).
-        var iterated = new IteratorRecord(GetIteratorDirect(o));
+        var iterated = new IteratorRecord(IteratorInstance.GetIteratorDirect(o));
 
         JsValue accumulator;
         var counter = 0;
@@ -816,6 +814,7 @@ internal partial class IteratorPrototype : Prototype
             {
                 // c. Let result be Completion(Call(reducer, undefined, « accumulator, value, 𝔽(counter) »)).
                 accumulator = reducer.Call(Undefined, [accumulator, value, counter]);
+                _engine.CheckAmortizedConstraintsAfterNativeStep();
                 // f. Set counter to counter + 1.
                 counter++;
             }
@@ -845,7 +844,7 @@ internal partial class IteratorPrototype : Prototype
             return Undefined;
         }
 
-        var iterated = new IteratorRecord(GetIteratorDirect(o));
+        var iterated = new IteratorRecord(IteratorInstance.GetIteratorDirect(o));
         var builder = new JsValueListBuilder(16);
 
         // The list grows with what the source yields, so the limit is checked as it grows and the iterator is closed
@@ -893,7 +892,7 @@ internal partial class IteratorPrototype : Prototype
         var procedureCallable = GetCallableOrClose(_realm, o, procedure);
 
         // Then get the iterator
-        var iterated = new IteratorRecord(GetIteratorDirect(o));
+        var iterated = new IteratorRecord(IteratorInstance.GetIteratorDirect(o));
 
         var counter = 0;
         Exception? interruption = null;
@@ -902,6 +901,7 @@ internal partial class IteratorPrototype : Prototype
             while (iterated.TryIteratorStepValue(out var value))
             {
                 procedureCallable.Call(Undefined, [value, counter]);
+                _engine.CheckAmortizedConstraintsAfterNativeStep();
                 counter++;
             }
         }
@@ -933,7 +933,7 @@ internal partial class IteratorPrototype : Prototype
         var predicateCallable = GetCallableOrClose(_realm, o, predicate);
 
         // Then get the iterator
-        var iterated = new IteratorRecord(GetIteratorDirect(o));
+        var iterated = new IteratorRecord(IteratorInstance.GetIteratorDirect(o));
 
         var counter = 0;
         Exception? interruption = null;
@@ -942,6 +942,7 @@ internal partial class IteratorPrototype : Prototype
             while (iterated.TryIteratorStepValue(out var value))
             {
                 var result = predicateCallable.Call(Undefined, [value, counter]);
+                _engine.CheckAmortizedConstraintsAfterNativeStep();
                 if (TypeConverter.ToBoolean(result))
                 {
                     // `Return ? IteratorClose(iterated, NormalCompletion(true))`, not the IfAbruptCloseIterator
@@ -1023,7 +1024,7 @@ internal partial class IteratorPrototype : Prototype
         var skipped = 0d;
 
         // 10. Set iterated to ? GetIteratorDirect(O).
-        var iterated = new IteratorRecord(GetIteratorDirect(o));
+        var iterated = new IteratorRecord(IteratorInstance.GetIteratorDirect(o));
 
         // 11. Repeat, stepping the iterator until it is exhausted or the search element is found. The step closes the
         //     iterator when a limit ends the loop, and nothing else in it throws.
@@ -1062,7 +1063,7 @@ internal partial class IteratorPrototype : Prototype
         var predicateCallable = GetCallableOrClose(_realm, o, predicate);
 
         // Then get the iterator
-        var iterated = new IteratorRecord(GetIteratorDirect(o));
+        var iterated = new IteratorRecord(IteratorInstance.GetIteratorDirect(o));
 
         var counter = 0;
         Exception? interruption = null;
@@ -1071,6 +1072,7 @@ internal partial class IteratorPrototype : Prototype
             while (iterated.TryIteratorStepValue(out var value))
             {
                 var result = predicateCallable.Call(Undefined, [value, counter]);
+                _engine.CheckAmortizedConstraintsAfterNativeStep();
                 if (!TypeConverter.ToBoolean(result))
                 {
                     // See Some: `Return ? IteratorClose(iterated, NormalCompletion(false))`.
@@ -1109,7 +1111,7 @@ internal partial class IteratorPrototype : Prototype
         var predicateCallable = GetCallableOrClose(_realm, o, predicate);
 
         // Then get the iterator
-        var iterated = new IteratorRecord(GetIteratorDirect(o));
+        var iterated = new IteratorRecord(IteratorInstance.GetIteratorDirect(o));
 
         var counter = 0;
         Exception? interruption = null;
@@ -1118,6 +1120,7 @@ internal partial class IteratorPrototype : Prototype
             while (iterated.TryIteratorStepValue(out var value))
             {
                 var result = predicateCallable.Call(Undefined, [value, counter]);
+                _engine.CheckAmortizedConstraintsAfterNativeStep();
                 if (TypeConverter.ToBoolean(result))
                 {
                     // See Some: `Return ? IteratorClose(iterated, NormalCompletion(value))`.
@@ -1185,7 +1188,7 @@ internal partial class IteratorPrototype : Prototype
 
         // 5. Let iterated be ? GetIteratorDirect(O). Reading "next" deliberately happens only after
         // the separator has been coerced, and an abrupt lookup here does NOT close the receiver.
-        var iterated = new IteratorRecord(GetIteratorDirect(o));
+        var iterated = new IteratorRecord(IteratorInstance.GetIteratorDirect(o));
 
         // 6. Let R be the empty String. 7. Let first be true.
         using var sb = new ValueStringBuilder();

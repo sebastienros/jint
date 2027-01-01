@@ -61,6 +61,8 @@ public class HostNativeStepConstraintTests
     [TestCase("[1, 2, 3, 4, 5, 6].values().reduce(step, 0)")]
     [TestCase("[1, 2, 3, 4, 5, 6].values().filter(step).toArray()")]
     [TestCase("[1, 2, 3, 4, 5, 6].values().map(step).toArray()")]
+    [TestCase("[1, 2, 3, 4, 5, 6].values().flatMap(list).toArray()")]
+    [TestCase("Iterator.concat(...Array(6).fill({ [Symbol.iterator]: open })).toArray()")]
     [TestCase("JSON.stringify([1, 2, 3, 4, 5, 6], echo)")]
     [TestCase("JSON.parse('[1, 2, 3, 4, 5, 6]', step)")]
     [TestCase("'aaaaaa'.replaceAll('a', step)")]
@@ -551,6 +553,10 @@ public class HostNativeStepConstraintTests
         engine.SetValue("step", Callback("step", static _ => JsNumber.Create(0)));
         engine.SetValue("pass", Callback("pass", static _ => JsBoolean.True));
         engine.SetValue("echo", Callback("echo", static arguments => arguments[1]));
+        var list = engine.Evaluate("[]");
+        engine.SetValue("list", Callback("list", _ => list));
+        var iterator = engine.Evaluate("[].values()");
+        engine.SetValue("open", Callback("open", _ => iterator));
         return () => calls;
 
         ClrFunction Callback(string name, Func<JsValue[], JsValue> answer) => new(engine, name, (_, arguments) =>

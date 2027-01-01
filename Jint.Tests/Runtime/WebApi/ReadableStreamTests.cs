@@ -665,12 +665,13 @@ public class ReadableStreamTests
               await drain(ReadableStream.from(new Set(['c'])), 'set');
               await drain(ReadableStream.from((async function* () { yield 'd'; })()), 'gen');
               await drain(ReadableStream.from([Promise.resolve('e')]), 'promise');
+              await drain(ReadableStream.from({ [Symbol.asyncIterator]() { return ['f'].values(); } }), 'built-in');
             })();
             """);
 
         // A synchronous iterable is adapted through CreateAsyncFromSyncIterator, so a promise it yields is
         // awaited rather than handed on.
-        Log(engine).Should().Be("array:a,array:b,array:done,set:c,set:done,gen:d,gen:done,promise:e,promise:done");
+        Log(engine).Should().Be("array:a,array:b,array:done,set:c,set:done,gen:d,gen:done,promise:e,promise:done,built-in:f,built-in:done");
     }
 
     [Test]
