@@ -133,6 +133,63 @@ public class StringAppendPartsTests
         }
     }
 
+    /// <summary>
+    /// <c>s = s + t</c> and a template that begins with <c>s</c> append as <c>s += t</c> does, and convert and read as the
+    /// operator and the template do.
+    /// </summary>
+    [TestCase("s = s + 'b'; s = s + 1.5; s = `${s}<${2000}>`; s = s + 'c';", "ab1.5<2000>c|undefined")]
+    [TestCase("s = s + 'b'; r = s; s = s + 'c'; s = `${s}d`;", "abcd|ab")]
+    [TestCase("s = `${s}b`; r = s; s = `${s}c`; s = s + 'd';", "abcd|ab")]
+    [TestCase("s = s + 'b'; r = (s = s + 'c'); s = s + 'd';", "abcd|abc")]
+    [TestCase("s = s + 'b'; r = (s = `${s}c`); s = `${s}d`;", "abcd|abc")]
+    [TestCase("s = s + 'b'; s = s + (r = s); s = `${s}${s}`;", "abababab|ab")]
+    [TestCase("s = s + 'b'; s = s + s; s = s + s;", "abababab|undefined")]
+    [TestCase("s = s + 'b'; s = s + (s += 'z', r = s, 3);", "ab3|abz")]
+    [TestCase("s = s + 'b'; s = s + (s = 'q');", "abq|undefined")]
+    [TestCase("s = s + 'b'; s = `${s}${(s = s + 'z', r = s, 3)}${s}`;", "ab3abz|abz")]
+    [TestCase("s = s + (s = 'q', r = s, 1);", "a1|q")]
+    [TestCase("s = `${s}${(s = 'q', r = s, 1)}`;", "a1|q")]
+    [TestCase("s = s + 'b'; s = s + { valueOf() { r = s; return 7; }, toString() { return 't'; } };", "ab7|ab")]
+    [TestCase("s = s + 'b'; s = `${s}${{ valueOf() { return 7; }, toString() { r = s; return 't'; } }}`;", "abt|ab")]
+    [TestCase("s = s + 'b'; s = s + ''; s = `${s}`; r = s; s = s + ''; s = s + 'c';", "abc|ab")]
+    [TestCase("s = s + 'b'; try { s = s + Symbol(); } catch (e) { r = e.name; } s = s + 'c';", "abc|TypeError")]
+    [TestCase("s = s + 'b'; try { s = `${s}1${Symbol()}`; } catch (e) { r = e.name; } s = s + 'c';", "abc|TypeError")]
+    [TestCase("s = 1; s = s + 2; s = s + 'b'; s = s + 3; r = null; r = r + 1; s = s + r;", "3b31|1")]
+    [TestCase("s = ''; r = 'b'.concat('c'); s = s + r; s = s + 'd';", "bcd|bc")]
+    [TestCase("s = ''; r = ''; r += 'b'; r += 'c'; s = s + r; s = s + 'd'; s = '' ; s = `${s}${r}`; s = s + 'e';", "bce|bc")]
+    [TestCase("var big = 'x'.repeat(600); s = ''; s = s + big; s = s + 'd'; r = s === big + 'd' && big.length; s = s.length;", "601|600")]
+    [TestCase("var big = ''; big += 'x'.repeat(600); big += 'y'; s = ''; s = s + big; s = s + 'd'; s = `${s}e`; r = big.length; s = s.slice(-3);", "yde|601")]
+    public void AnAssignmentThatBeginsWithTheVariableIsAnAppend(string statements, string expected)
+    {
+        foreach (var scope in _scopes)
+        {
+            new Engine().Evaluate(InScope(scope, statements + " return s + '|' + r;")).AsString().Should().Be(expected, scope);
+        }
+    }
+
+    /// <summary>The first operand of the <c>+</c> is a string here, so the operator of the CLR type still decides.</summary>
+    [Test]
+    public void AnOverloadedOperatorStillAppliesToAnAssignmentThatBeginsWithTheVariable()
+    {
+        var engine = new Engine(options => options.Interop.AllowOperatorOverloading = true);
+        engine.SetValue("tag", new Tag());
+
+        engine.Evaluate("(function () { var s = 'a'; s = s + 'b'; s = s + tag; return s; })()").AsString().Should().Be("[ab]");
+    }
+
+    private sealed class Tag
+    {
+        public static string operator +(string left, Tag right) => "[" + left + "]";
+    }
+
+    /// <summary>Doubling a long string joins it without copying, so 28 steps cost 28 nodes, not half a gigabyte.</summary>
+    [Test]
+    public void DoublingAStringDoesNotCopyIt()
+    {
+        new Engine().Evaluate("(function () { var s = 'x'; for (var i = 0; i < 28; i++) { s = s + s; } return s; })()")
+            .Should().BeOfType<JsString.RopeString>().Which.Length.Should().Be(1 << 28);
+    }
+
     /// <summary>A called function that changes a captured variable: it replaces its value, or the array of its scope.</summary>
     [TestCase("function f() { let s = 'a'; const g = () => { s += 'z'; return 1; }; s += 'b'; s += `<${g()}>`; s += g(); return s; } f()", "ab<1>1")]
     [TestCase("function f() { let s = 'a'; const g = () => { s = 'z'; return 1; }; s += 'b'; s += `<${g()}>`; s += g(); return s; } f()", "ab<1>1")]
@@ -209,6 +266,8 @@ public class StringAppendPartsTests
     [TestCase("s += `${big}${12}${log += 'y'}`;", "")]
     [TestCase("s += `${big}${'12'}${log += 'y'}`;", "")]
     [TestCase("s += `${big}12${log += 'y'}`;", "")]
+    [TestCase("s = `${s}${big}${log += 'y'}`;", "")]
+    [TestCase("s = ''; s = `${s}${big}${log += 'x'}${1}${log += 'y'}`;", "x")]
     public void AnAppendPastTheLengthLimitIsACatchableRangeError(string append, string log)
     {
         var engine = new Engine();
@@ -243,6 +302,8 @@ public class StringAppendPartsTests
     [TestCase("s += i;", 7, TestName = "{m}(number)")]
     [TestCase("s += `<${i}>`;", 9, TestName = "{m}(template)")]
     [TestCase("s += `${i},${i}`;", 15, TestName = "{m}(template of two numbers)")]
+    [TestCase("s = s + i;", 7, TestName = "{m}(plus)")]
+    [TestCase("s = `${s}${i},`;", 8, TestName = "{m}(template that begins with the variable)")]
     public void AnAppendOfNumbersAllocatesNoTemporaryText(string append, int characters)
     {
         if (!GCPolyfills.AllocatedBytesForCurrentThreadIsSupported)
@@ -250,7 +311,9 @@ public class StringAppendPartsTests
             return;
         }
 
-        foreach (var declaration in new[] { "var s = '';", "eval(\"var s = ''\");" })
+        // an assignment appends in place only to a variable with a slot
+        string[] declarations = append.StartsWith("s =", StringComparison.Ordinal) ? ["var s = '';"] : ["var s = '';", "eval(\"var s = ''\");"];
+        foreach (var declaration in declarations)
         {
             var engine = new Engine();
             engine.Execute("function f(n) { " + declaration + " for (var i = 1000000; i < n; i++) { " + append + " } return s.length; }");

@@ -17,6 +17,7 @@ namespace Jint.Native;
 internal ref struct ConcatenationBuilder
 {
     private readonly EvaluationContext _context;
+    private readonly int _precedingLength;
 
     // The result is _deferred followed by the text of _buffer from _pending on; what is before that is part of _deferred
     // already. _offset is the length of _deferred minus _pending, so the result is _offset + _buffer.Length long.
@@ -25,9 +26,12 @@ internal ref struct ConcatenationBuilder
     private int _pending;
     private long _offset;
 
-    public ConcatenationBuilder(EvaluationContext context)
+    /// <param name="context">The context of the running script.</param>
+    /// <param name="precedingLength">The length of a first part that the caller holds, which counts for the length limit.</param>
+    public ConcatenationBuilder(EvaluationContext context, int precedingLength = 0)
     {
         _context = context;
+        _precedingLength = precedingLength;
         _buffer = default;
         _deferred = null;
         _pending = 0;
@@ -119,7 +123,7 @@ internal ref struct ConcatenationBuilder
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private readonly void CheckLength(int added)
     {
-        if (_offset + _buffer.Length + added > JsString.MaxLength)
+        if (_precedingLength + _offset + _buffer.Length + added > JsString.MaxLength)
         {
             Throw.RangeError(_context.Engine.Realm, "Invalid string length");
         }

@@ -36,12 +36,17 @@ internal sealed class JintTemplateLiteralExpression : JintExpression
     /// <summary>
     /// Evaluates the template into <paramref name="parts"/>, which is new, and returns false when a substitution suspended.
     /// </summary>
-    internal bool EvaluateParts(EvaluationContext context, ref ConcatenationBuilder parts)
+    /// <param name="context">The context of the running script.</param>
+    /// <param name="parts">Receives the parts.</param>
+    /// <param name="startIndex">
+    /// How many substitutions, each with the text before it, the caller has evaluated itself. Only for a template that
+    /// cannot suspend.
+    /// </param>
+    internal bool EvaluateParts(EvaluationContext context, ref ConcatenationBuilder parts, int startIndex = 0)
     {
         var suspendable = context.Engine.ExecutionContext.Suspendable;
         ref readonly var elements = ref _templateLiteralExpression.Quasis;
 
-        int startIndex = 0;
         bool resumeMidIteration = false;
         if (suspendable is { IsResuming: true }
             && suspendable.Data.TryTake(this, out TemplateLiteralSuspendData? suspendData))
