@@ -54,11 +54,6 @@ public static class TypeConverter
         // guards its receiver and arguments to Number/String/Date, none of which land here.
         Native.Function.LeafCallGuard.AssertNotInLeafCall("an object-to-primitive conversion (TypeConverter.ToPrimitive)");
 
-        // The script that converts moves the node errors are reported at. What fails after it, here or in the caller,
-        // belongs to whoever asked for the conversion, so each way out of that script puts the node back.
-        var engine = oi.Engine;
-        var node = engine._lastSyntaxElement;
-
         var exoticToPrim = oi.GetMethod(GlobalSymbolRegistry.ToPrimitive);
         if (exoticToPrim is not null)
         {
@@ -69,6 +64,9 @@ public static class TypeConverter
                 _ => JsString.DefaultString
             };
 
+            // see CallConversion
+            var engine = oi.Engine;
+            var node = engine._lastSyntaxElement;
             var str = exoticToPrim.Call(oi, hint);
             engine._lastSyntaxElement = node;
             if (str.IsPrimitive())
@@ -82,8 +80,6 @@ public static class TypeConverter
             }
         }
 
-        // a getter of the method is script too
-        engine._lastSyntaxElement = node;
         return OrdinaryToPrimitive(oi, preferredType == Types.Empty ? Types.Number : preferredType);
     }
 
@@ -111,33 +107,35 @@ public static class TypeConverter
             return null;
         }
 
-        // see ToPrimitiveObjectInstance
+        var result = CallConversion(input, property1) ?? CallConversion(input, property2);
+        if (result is null)
+        {
+            Throw.TypeError(input.Engine.Realm);
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Calls <c>valueOf</c> or <c>toString</c>: a primitive, or null when there is no such method or it gives an object.
+    /// Both the getter and the method may be script, which moves the node errors are reported at. What fails after
+    /// either belongs to whoever asked for the conversion, so the node is put back after each.
+    /// </summary>
+    private static JsValue? CallConversion(ObjectInstance input, JsString property)
+    {
         var engine = input.Engine;
         var node = engine._lastSyntaxElement;
 
-        if (input.Get(property1) is ICallable method1)
-        {
-            var val = method1.Call(input, Arguments.Empty);
-            engine._lastSyntaxElement = node;
-            if (val.IsPrimitive())
-            {
-                return val;
-            }
-        }
-
-        if (input.Get(property2) is ICallable method2)
-        {
-            var val = method2.Call(input, Arguments.Empty);
-            engine._lastSyntaxElement = node;
-            if (val.IsPrimitive())
-            {
-                return val;
-            }
-        }
-
+        var method = input.Get(property) as ICallable;
         engine._lastSyntaxElement = node;
-        Throw.TypeError(engine.Realm);
-        return null;
+        if (method is null)
+        {
+            return null;
+        }
+
+        var value = method.Call(input, Arguments.Empty);
+        engine._lastSyntaxElement = node;
+        return value.IsPrimitive() ? value : null;
     }
 
     /// <summary>

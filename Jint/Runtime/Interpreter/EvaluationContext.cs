@@ -264,6 +264,9 @@ internal sealed class EvaluationContext
     /// <summary>
     /// An operator is about to convert its operands, and what that throws is reported at <paramref name="node"/>, the
     /// operator's own expression. Folding constants runs operators without an engine, where nothing is reported.
+    /// The node sets the stack trace, and <see cref="JavaScriptException.Location"/> too where the error is made with a
+    /// realm. <see cref="Throw.TypeErrorNoEngine"/> without a node, as for a symbol or a mix with BigInt, leaves
+    /// that Location to the statement.
     /// </summary>
     public void ReportErrorsAt(Node node)
     {

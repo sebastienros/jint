@@ -300,6 +300,10 @@ public class OperatorFormsTests
     [TestCase("exotic", "Symbol()")]
     [TestCase("exoticReturnsObject", "1")]
     [TestCase("getsNoMethod", "1")]
+    [TestCase("getsNumberToPrimitive", "1")]
+    [TestCase("1", "getsNumberToPrimitive")]
+    [TestCase("getsValueOfThatThrows", "1")]
+    [TestCase("getsNumberValueOf", "1")]
     public void AnErrorAfterAnOperandRanScriptIsReportedAtTheOperator(string left, string right)
     {
         string[] arithmetic = ["+", "-", "*", "/", "%", "**", "&", "|", "^", "<<", ">>", ">>>"];
@@ -336,8 +340,11 @@ public class OperatorFormsTests
                 var returnsObjects = { valueOf: returns({}), toString: returns({}) };
                 var exotic = { [Symbol.toPrimitive]: returns(2) };
                 var exoticReturnsObject = { [Symbol.toPrimitive]: returns({}) };
-                var getsNoMethod = Object.defineProperty({ valueOf: returns({}), toString: returns({}) },
-                    Symbol.toPrimitive, { get: returns(undefined) });
+                function gets(key, value, rest) { return Object.defineProperty(rest, key, { get: returns(value) }); }
+                var getsNoMethod = gets(Symbol.toPrimitive, undefined, { valueOf: returns({}), toString: returns({}) });
+                var getsNumberToPrimitive = gets(Symbol.toPrimitive, 1, {});
+                var getsValueOfThatThrows = gets('valueOf', Symbol.prototype.valueOf, {});
+                var getsNumberValueOf = gets('valueOf', 1, { toString: Symbol.prototype.toString });
                 function run(l, r) {
                 {{text}} }
                 """);
@@ -351,9 +358,23 @@ public class OperatorFormsTests
                 }
 
                 var error = Invoking(() => engine.Execute($"run({left}, {right})")).Should().ThrowExactly<JavaScriptException>(text).Which;
-                error.JavaScriptStackTrace.Should().StartWith($"    at run (<anonymous>:14:{text.IndexOf(expression, StringComparison.Ordinal) + 1})", text);
+                error.JavaScriptStackTrace.Should().StartWith($"    at run (<anonymous>:17:{text.IndexOf(expression, StringComparison.Ordinal) + 1})", text);
             }
         }
+    }
+
+    [TestCase("1")]
+    [TestCase("undefined")]
+    public void AnErrorAfterAGetterOfHasInstanceIsReportedAtTheOperator(string handler)
+    {
+        var engine = new Engine();
+        engine.Execute($$"""
+            var target = { get [Symbol.hasInstance]() {
+                return {{handler}}; } };
+            """);
+
+        var error = Invoking(() => engine.Execute("var r =   1 instanceof target;")).Should().ThrowExactly<JavaScriptException>().Which;
+        error.JavaScriptStackTrace.Should().StartWith("    at <anonymous>:1:11");
     }
 
     private static int ErrorPosition(string statement)

@@ -148,15 +148,7 @@ public sealed class JsNumber : JsValue, IEquatable<JsNumber>
         return _intToJsValue[value];
     }
 
-    internal static JsNumber Create(sbyte value)
-    {
-        var temp = _intToJsValue;
-        if ((uint) value < (uint) temp.Length)
-        {
-            return temp[value];
-        }
-        return new JsNumber(value);
-    }
+    internal static JsNumber Create(sbyte value) => Create((int) value);
 
     public static JsNumber Create(int value)
     {

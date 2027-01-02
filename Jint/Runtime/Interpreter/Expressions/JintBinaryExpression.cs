@@ -1315,8 +1315,8 @@ internal abstract class JintBinaryExpression : JintExpression
 
     /// <summary>
     /// Converts both operands with ToNumeric, the left one first. True when they are Numbers, false when they are
-    /// BigInts; a mixed pair throws, an error whose <see cref="JavaScriptException.Location"/> is that of the statement
-    /// unless <paramref name="location"/> names another node.
+    /// BigInts; a mixed pair throws, with <paramref name="location"/> as the node of its
+    /// <see cref="JavaScriptException.Location"/>, if given (see <see cref="EvaluationContext.ReportErrorsAt(Node)"/>).
     /// </summary>
     private static bool ToNumericOperands(EvaluationContext context, Node node, ref JsValue left, ref JsValue right, Node? location = null)
     {
