@@ -202,13 +202,14 @@ public class ArrowStackTraceTests
         reports.Should().Equal(Run(block: true).Select(report => AtExpression(report, source, failure)));
     }
 
-    [Test]
-    public void AnExceptionOfTheHostInAnAsyncExpressionBodyHasItsLocation()
+    [TestCase("hostFails()")]
+    [TestCase("hostFails(await a)")]
+    public void AnExceptionOfTheHostInAnAsyncExpressionBodyHasItsLocation(string failure)
     {
         string Run(bool block)
         {
-            var engine = CreateEngine(Source("(a)", "hostFails()", block, "async "));
-            return Describe(() => engine.Invoke("f", 1));
+            var engine = CreateEngine(Source("(a)", failure, block, "async "));
+            return Describe(() => engine.Evaluate("f(1)", "b.js").UnwrapIfPromise(TestBudgets.WedgeCeiling));
         }
 
         Run(block: false).Should().Be(Run(block: true)).And.Contain("at f (a.js:2:");
