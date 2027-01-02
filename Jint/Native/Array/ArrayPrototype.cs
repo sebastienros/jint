@@ -1170,15 +1170,16 @@ public sealed partial class ArrayPrototype : ArrayInstance
         var instance = _realm.Intrinsics.Array.ArraySpeciesCreate(obj, actualDeleteCount);
         var a = ArrayOperations.For(instance, forWrite: true);
 
-        // Fast path: dense JsArray with default prototype, fits in uint, and the result array
-        // is also a fresh dense JsArray we can fill via Array.Copy. Replaces three O(n) loops
+        // Fast path: dense JsArray with default prototype, whose stored elements still fit a dense store
+        // afterwards, and the result array is also a fresh JsArray. Replaces three O(n) loops
         // (capture deleted, shift tail, write inserts) with up to three Array.Copy calls.
         // Growing the array, moving an element into a hole and filling the result create properties, so a
         // non-extensible array on either side takes the loops, which refuse it.
-        if (len + (ulong) items.Length <= uint.MaxValue
+        if (len - actualDeleteCount + (ulong) items.Length <= uint.MaxValue
             && actualStart <= uint.MaxValue && actualDeleteCount <= uint.MaxValue
             && o.Target is JsArray { Extensible: true } jsArr && jsArr._dense is { } srcDense && jsArr.CanUseFastAccess
-            && a.Target is JsArray { Extensible: true } resultArr && resultArr._dense is not null)
+            && System.Math.Min(len, (ulong) srcDense.Length) + (ulong) items.Length <= ArrayInstance.MaxDenseArrayLengthInternal + actualDeleteCount
+            && a.Target is JsArray { Extensible: true } resultArr)
         {
             var startU = (uint) actualStart;
             var deleteU = (uint) actualDeleteCount;
@@ -1186,16 +1187,30 @@ public sealed partial class ArrayPrototype : ArrayInstance
             var lenU = (uint) len;
             var newLenU = (uint) (len - actualDeleteCount + (ulong) items.Length);
 
-            // 1. Copy deleted slots into the result array.
-            if (deleteU > 0)
+            // 1. Copy deleted slots into the result array. What lies behind the store is a hole.
+            if (deleteU > 0 && startU < (uint) srcDense.Length)
             {
-                resultArr.EnsureCapacity(deleteU);
-                var availableInSource = startU < (uint) srcDense.Length
-                    ? System.Math.Min(deleteU, (uint) srcDense.Length - startU)
-                    : 0u;
-                if (availableInSource > 0)
+                var availableInSource = System.Math.Min(deleteU, (uint) srcDense.Length - startU);
+                if (resultArr._dense is not null)
                 {
-                    System.Array.Copy(srcDense, startU, resultArr._dense!, 0, availableInSource);
+                    resultArr.EnsureCapacity(availableInSource);
+                    System.Array.Copy(srcDense, startU, resultArr._dense, 0, availableInSource);
+                }
+                else
+                {
+                    // a result too long for a dense store
+                    for (uint k = 0; k < availableInSource; k++)
+                    {
+                        if (k > 0 && k % ConstraintCheckInterval == 0)
+                        {
+                            _engine.Constraints.Check();
+                        }
+
+                        if (srcDense[startU + k] is { } deleted)
+                        {
+                            a.CreateDataPropertyOrThrow(k, deleted);
+                        }
+                    }
                 }
             }
             resultArr.SetLength(deleteU);
@@ -1205,7 +1220,7 @@ public sealed partial class ArrayPrototype : ArrayInstance
             var tailCount = lenU - tailStart;
             if (tailCount > 0 && insertU != deleteU)
             {
-                jsArr.TryMoveDenseRange(sourceIndex: tailStart, destIndex: startU + insertU, count: tailCount);
+                jsArr.MoveDenseRange(sourceIndex: tailStart, destIndex: startU + insertU, count: tailCount);
             }
 
             // 3. Clear stale slots when shrinking.
@@ -1215,13 +1230,14 @@ public sealed partial class ArrayPrototype : ArrayInstance
             }
 
             // 4. Write the inserted items. Amortized grow for the case where step 2 didn't
-            // run (insertU == deleteU or tailCount == 0) yet we still need write capacity.
+            // run (insertU == deleteU or tailCount == 0) yet we still need write capacity. An index that no
+            // dense store reaches makes the array sparse.
             if (insertU > 0)
             {
                 jsArr.EnsureCapacityAmortized(startU + insertU);
                 for (uint k = 0; k < insertU; k++)
                 {
-                    jsArr._dense![startU + k] = items[(int) k];
+                    jsArr.SetIndexValue(startU + k, items[(int) k], updateLength: false);
                 }
             }
 
@@ -1332,19 +1348,18 @@ public sealed partial class ArrayPrototype : ArrayInstance
         // Fast path: dense JsArray with default prototype — bulk Array.Copy right by argCount
         // then write the new front slots, instead of O(n) per-element Set/HasProperty. Extensible,
         // because every unshift creates a property.
-        if (argCount > 0 && len <= uint.MaxValue && o.Target is JsArray { Extensible: true } jsArr
-            && jsArr._dense is not null && jsArr.CanUseFastAccess
-            && len + argCount <= ArrayInstance.MaxDenseArrayLengthInternal)
+        if (argCount > 0 && len + argCount <= uint.MaxValue && o.Target is JsArray { Extensible: true } jsArr
+            && jsArr._dense is { } dense && jsArr.CanUseFastAccess
+            && System.Math.Min(len, (ulong) dense.Length) is var held
+            && held + argCount <= ArrayInstance.MaxDenseArrayLengthInternal)
         {
-            var lenU = (uint) len;
-            var newLenU = lenU + argCount;
+            var heldU = (uint) held;
+            var newLenU = (uint) len + argCount;
             // Amortized grow so back-to-back unshift loops don't incur O(N²) Array.Resize work
-            // (matches the doubling growth that the slow path's per-element Set() relies on).
-            jsArr.EnsureCapacityAmortized(newLenU);
-            if (lenU > 0)
-            {
-                System.Array.Copy(jsArr._dense!, 0, jsArr._dense!, argCount, lenU);
-            }
+            // (matches the doubling growth that the slow path's per-element Set() relies on). What lies
+            // behind the store is holes, which need no capacity.
+            jsArr.EnsureCapacityAmortized(heldU + argCount);
+            jsArr.MoveDenseRange(sourceIndex: 0, destIndex: argCount, count: heldU);
             for (uint j = 0; j < argCount; j++)
             {
                 jsArr._dense![j] = arguments[(int) j];
@@ -1366,7 +1381,9 @@ public sealed partial class ArrayPrototype : ArrayInstance
             o.EnsureCapacity(len + argCount);
         }
 
+        // The holes in front of the first element move too: they delete what was at the indexes they arrive at.
         var minIndex = o.GetSmallestIndex(len);
+        minIndex = minIndex > argCount ? minIndex - argCount : 0;
         for (var k = len; k > minIndex; k--)
         {
             if (k % ConstraintCheckInterval == 0)
@@ -1621,8 +1638,8 @@ public sealed partial class ArrayPrototype : ArrayInstance
             // An array exotic object caps its own "length" at 2^32-1, so LengthOfArrayLike of one is
             // always an index. The narrowing is safe inside this guard and nowhere outside it.
             var indexLen = (uint) len;
-            var first = (indexLen <= (uint) dense.Length ? dense[0] : null) ?? Undefined;
-            jsArr.TryMoveDenseRange(sourceIndex: 1, destIndex: 0, count: indexLen - 1);
+            var first = (dense.Length > 0 ? dense[0] : null) ?? Undefined;
+            jsArr.MoveDenseRange(sourceIndex: 1, destIndex: 0, count: indexLen - 1);
             jsArr.ClearDenseRange(indexLen - 1, 1);
             jsArr.SetLength((ulong) (indexLen - 1));
             return first;
