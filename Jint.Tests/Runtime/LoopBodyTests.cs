@@ -183,6 +183,12 @@ public class LoopBodyTests
     [TestCase("for (const x of iterable(n, () => { throw 'return'; })) {\n if (x === 1) {\n null.y; } }")]
     [TestCase("for (const x of iterable(n, () => { throw 'return'; })) {\n if (x === 1)\n return 1; }")]
     [TestCase("function f() {\n throw 'deep'; } for (const x of iterable(n, () => missing())) {\n if (x === 1)\n f(); }")]
+    // the missing super() is found at the end of the constructor, and is placed at what ran last
+    [TestCase("class P { } class C extends P { constructor(p) {\n if (p) super();\n for (var j = 0; ; j++) {\n if (j > 2)\n break;\n log.push(j); }\n } } new C(0);")]
+    [TestCase("class P { } class C extends P { constructor(p) {\n if (p) super();\n var j = 0; while (true) {\n log.push(j);\n if (j++ > 2)\n break; }\n } } new C(0);")]
+    [TestCase("class P { } class C extends P { constructor(p) {\n if (p) super();\n for (var j = 0; j < 3; j++) {\n if (j > 1)\n continue;\n log.push(j); }\n } } new C(0);")]
+    [TestCase("class P { } class C extends P { constructor(p) {\n if (p) super();\n for (const j of [0, 1, 2]) {\n if (j > 1)\n continue;\n log.push(j); }\n } } new C(0);")]
+    [TestCase("class P { } class C extends P { constructor(p) {\n if (p) super();\n for (const j of [0, 1, 2]) {\n if (j > 1)\n break;\n log.push(j); }\n } } new C(0);")]
     public void AnErrorIsTheSameOneAtTheSamePlace(string body)
     {
         var outcome = Outcome(body, general: false);

@@ -608,8 +608,6 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
     /// </summary>
     private Completion ForBodyEvaluation(EvaluationContext context, JsValue initialValue, bool skipTestOnce, bool resumeUpdateOnce, bool restoredIterationEnv, bool flattenActive = false)
     {
-        var v = initialValue;
-
         // A flattened body needs the environment that has its names (flattenActive). It is there: the loop cannot suspend,
         // and CanRun says that there is no debugger.
         if (_loopBody is not null
@@ -620,6 +618,15 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
         {
             return RunLoop(context, _loopBody, _test, _increment, testFirst: true);
         }
+
+        return ExecuteStatements(context, initialValue, skipTestOnce, resumeUpdateOnce, restoredIterationEnv, flattenActive);
+    }
+
+    // Out of line, because its frame is large, and a body that runs through RunLoop may call this function again.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private Completion ExecuteStatements(EvaluationContext context, JsValue initialValue, bool skipTestOnce, bool resumeUpdateOnce, bool restoredIterationEnv, bool flattenActive)
+    {
+        var v = initialValue;
 
         // CreatePerIterationEnvironment runs once before the first iteration (spec ForBodyEvaluation
         // step 2). A resume into the loop lands MID-iteration, where the spec creates no new

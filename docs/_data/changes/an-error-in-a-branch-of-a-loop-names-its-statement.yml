@@ -1,4 +1,4 @@
 page: errors
 kind: fix
-title: "An error in the body of a loop names its own statement"
+title: "An error in a block of a loop names the statement there"
 refs: [5359, 5360]

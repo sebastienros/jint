@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Jint.Native;
 using Jint.Runtime.Interpreter.Expressions;
 
@@ -31,6 +32,13 @@ internal sealed class JintWhileStatement : JintIterationStatement<WhileStatement
             return RunLoop(context, _loopBody, _test, update: null, testFirst: true);
         }
 
+        return ExecuteStatements(context);
+    }
+
+    // Out of line, because its frame is large, and a body that runs through RunLoop may call this function again.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private Completion ExecuteStatements(EvaluationContext context)
+    {
         var v = JsValue.Undefined;
         var suspensionNode = GetSuspensionNode(context.Engine.ExecutionContext.Suspendable);
         var skipTestOnce = suspensionNode is not null && IsNodeInsideRange(suspensionNode, _statement.Body.Range);

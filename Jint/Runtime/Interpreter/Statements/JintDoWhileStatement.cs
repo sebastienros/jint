@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Jint.Native;
 using Jint.Runtime.Interpreter.Expressions;
 
@@ -29,6 +30,13 @@ internal sealed class JintDoWhileStatement : JintIterationStatement<DoWhileState
             return RunLoop(context, _loopBody, _test, update: null, testFirst: false);
         }
 
+        return ExecuteStatements(context);
+    }
+
+    // Out of line, because its frame is large, and a body that runs through RunLoop may call this function again.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private Completion ExecuteStatements(EvaluationContext context)
+    {
         JsValue v = JsValue.Undefined;
         bool iterating;
         var suspensionNode = GetSuspensionNode(context.Engine.ExecutionContext.Suspendable);

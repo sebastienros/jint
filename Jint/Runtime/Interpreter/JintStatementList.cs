@@ -179,6 +179,21 @@ internal sealed class JintStatementList
         context.PrepareFor(_statement!);
         context.RunBeforeExecuteStatementChecks(_statement!);
 
+        return RunDirect(context, ref position, checkEach: true);
+    }
+
+    /// <summary>
+    /// <see cref="ExecuteDirect"/> for one pass of a loop over its body, which has made the checks for the list and the
+    /// amortized ones, once for the whole pass.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal JsValue? ExecuteDirectPass(EvaluationContext context, ref Node? position)
+        => RunDirect(context, ref position, checkEach: false);
+
+    // checkEach is a constant at both calls, so each gets the loop without the branch.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private JsValue? RunDirect(EvaluationContext context, ref Node? position, bool checkEach)
+    {
         foreach (ref readonly var pair in _jintStatements.AsSpan())
         {
             if (pair.Value is not null)
@@ -189,34 +204,12 @@ internal sealed class JintStatementList
 
             var statement = pair.Statement;
             position = statement._statement;
-            context.PrepareFor(statement._statement);
-            context.RunAmortizedConstraintChecks();
-
-            if (statement.ExecuteDirect(context) is { } end)
+            if (checkEach)
             {
-                return end;
-            }
-        }
-
-        return null;
-    }
-
-    /// <summary>
-    /// <see cref="ExecuteDirect"/> for one pass of a loop over its body, which has made the checks for the list and the
-    /// amortized ones, once for the whole pass.
-    /// </summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal JsValue? ExecuteDirectPass(EvaluationContext context, ref Node? position)
-    {
-        foreach (ref readonly var pair in _jintStatements.AsSpan())
-        {
-            if (pair.Value is not null)
-            {
-                return pair.Value;
+                context.PrepareFor(statement._statement);
+                context.RunAmortizedConstraintChecks();
             }
 
-            var statement = pair.Statement;
-            position = statement._statement;
             if (statement.ExecuteDirect(context) is { } end)
             {
                 return end;
