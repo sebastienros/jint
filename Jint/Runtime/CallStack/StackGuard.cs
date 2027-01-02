@@ -56,9 +56,9 @@ internal sealed class StackGuard
     public StackGuard(Engine engine)
     {
         _engine = engine;
-        _maxExecutionStackCount = engine.Options.Constraints.MaxExecutionStackCount;
+        _maxExecutionStackCount = engine.Options.ConfiguredConstraints.MaxExecutionStackCount;
         _enabled = _maxExecutionStackCount != Disabled;
-        _backstopEnabled = engine.Options.Constraints.StackOverflowGuard;
+        _backstopEnabled = engine.Options.ConfiguredConstraints.StackOverflowGuard;
         _probeEnabled = _enabled || _backstopEnabled;
     }
 

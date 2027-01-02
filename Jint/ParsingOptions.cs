@@ -130,7 +130,7 @@ public sealed record ScriptParsingOptions : IParsingOptions, IParsingLimitOption
         : ApplyTo(_defaultParserOptions, fallbackRegexTimeout: null);
 
     internal ParserOptions GetParserOptions(Options engineOptions)
-        => ApplyTo(_defaultParserOptions, engineOptions.Constraints.RegexTimeout);
+        => ApplyTo(_defaultParserOptions, engineOptions.ConfiguredConstraints.RegexTimeout);
 }
 
 public sealed record class ModuleParsingOptions : IParsingOptions, IParsingLimitOptions
@@ -199,5 +199,5 @@ public sealed record class ModuleParsingOptions : IParsingOptions, IParsingLimit
         : ApplyTo(_defaultParserOptions, fallbackRegexTimeout: null);
 
     internal ParserOptions GetParserOptions(Options engineOptions)
-        => ApplyTo(_defaultParserOptions, engineOptions.Constraints.RegexTimeout);
+        => ApplyTo(_defaultParserOptions, engineOptions.ConfiguredConstraints.RegexTimeout);
 }

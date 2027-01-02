@@ -2042,7 +2042,7 @@ public sealed partial class Engine : IDisposable
 
         // A first reading, so that interop reached from a configuration callback has a lookup to consult.
         // Options.Apply takes it again once those callbacks have run - see RefreshExtensionMethods.
-        _extensionMethods = ExtensionMethodCache.Build(Options.Interop.ExtensionMethodTypes);
+        _extensionMethods = ExtensionMethodCache.Build(Options.ConfiguredInterop.ExtensionMethodTypes);
 
         Reset();
 
@@ -2060,7 +2060,7 @@ public sealed partial class Engine : IDisposable
 
         Options.Apply(this);
 
-        ValidateModuleOptions(Options.Modules);
+        ValidateModuleOptions(Options.ConfiguredModules);
 
         // Everything from here down is derived from an option, and every one of those readings is taken
         // here rather than above Options.Apply on purpose. Apply runs the host's Options.Configure
@@ -2068,13 +2068,13 @@ public sealed partial class Engine : IDisposable
         // first point at which the options are final; a reading hoisted above it silently ignores a
         // callback that writes it (sebastienros/jint#3583). See the Options.Configure rule in
         // Jint/AGENTS.md.
-        _isDebugMode = Options.Debugger.Enabled;
+        _isDebugMode = Options.ConfiguredDebugger.Enabled;
         _isStrict = Options.Strict;
-        _jobCallbacks = Options.Host.JobCallbacks;
+        _jobCallbacks = Options.ConfiguredHost.JobCallbacks;
 
         // Must be settled before the EvaluationContext below is built: the context folds this into the
         // per-statement-lane decision, and that lane is the only thing that ever reaches the counters.
-        _coverage = Options.Coverage.Enabled ? new CoverageCollector(Options.Coverage.Granularity) : null;
+        _coverage = Options.ConfiguredCoverage.Enabled ? new CoverageCollector(Options.ConfiguredCoverage.Granularity) : null;
 
         TakeInteropConversionState();
 
@@ -2082,10 +2082,10 @@ public sealed partial class Engine : IDisposable
         // Resolved once, here, rather than at each wait: Resolve is what rejects a clock that cannot measure
         // anything, and a named error at engine construction beats a promise budget that expires the instant
         // it is armed. Reading it costs nothing on an engine that named no clock — the fold hands back null.
-        _waitClock = ConstraintClock.Resolve(Options.Constraints.TimeProvider);
+        _waitClock = ConstraintClock.Resolve(Options.ConfiguredConstraints.TimeProvider);
 #endif
 
-        _constraints = BuildConstraints(Options.Constraints);
+        _constraints = BuildConstraints(Options.ConfiguredConstraints);
 #if NET8_0_OR_GREATER
         // The same resolved provider the blocking promise drain reads, handed to the execution timeout, so
         // one engine cannot run its two time budgets against two clocks. It has to happen here rather than
@@ -2139,10 +2139,10 @@ public sealed partial class Engine : IDisposable
         _nullishPropagatesInline = _resolverWatchesNullishBase
             && ReferenceEquals(_referenceResolver, NullPropagatingReferenceResolver.Instance);
 
-        _maxRecursionDepth = Options.Constraints.EffectiveMaxRecursionDepth;
-        _hasMaxArraySize = Options.Constraints.MaxArraySize != uint.MaxValue;
+        _maxRecursionDepth = Options.ConfiguredConstraints.EffectiveMaxRecursionDepth;
+        _hasMaxArraySize = Options.ConfiguredConstraints.MaxArraySize != uint.MaxValue;
 
-        _operatorOverloadingAllowed = Options.Interop.AllowOperatorOverloading;
+        _operatorOverloadingAllowed = Options.ConfiguredInterop.AllowOperatorOverloading;
 
         // The installed ClrTypeConverter is deliberately not part of this: the one
         // question resolution asks it is whether a member name converts to an index key, which only a type
@@ -2150,11 +2150,11 @@ public sealed partial class Engine : IDisposable
         // shared cache in both directions instead - see TypeResolver.IsConverterNeutral. Partitioning on the
         // converter here would have cost every engine with one the whole shared cache.
         _interopResolutionProfile = new InteropResolutionProfile(
-            Options.Interop.AllowGetType,
-            Options.Interop.AllowSystemReflection,
-            Options.Interop.ObjectWrapperReportedFieldBindingFlags,
-            Options.Interop.ObjectWrapperReportedPropertyBindingFlags,
-            Options.Interop.ObjectWrapperReportedMethodBindingFlags,
+            Options.ConfiguredInterop.AllowGetType,
+            Options.ConfiguredInterop.AllowSystemReflection,
+            Options.ConfiguredInterop.ObjectWrapperReportedFieldBindingFlags,
+            Options.ConfiguredInterop.ObjectWrapperReportedPropertyBindingFlags,
+            Options.ConfiguredInterop.ObjectWrapperReportedMethodBindingFlags,
             _extensionMethods);
 
         CallStack = new JintCallStack(_executionContexts, _maxRecursionDepth >= 0);
@@ -2163,7 +2163,7 @@ public sealed partial class Engine : IDisposable
         var scriptParsingDefaults = Options.RetainFunctionSourceText
             ? ScriptParsingOptions.RetainingDefault
             : ScriptParsingOptions.Default;
-        _parsingConstraints = ParsingConstraints.From(Options.Parsing);
+        _parsingConstraints = ParsingConstraints.From(Options.ConfiguredParsing);
         _defaultParserOptions = scriptParsingDefaults.GetParserOptions(Options);
         _defaultParser = JintParser.Create(_defaultParserOptions, in _parsingConstraints);
         _securityConfigurationSnapshot = EngineSecurityConfigurationSnapshot.Capture(this);
@@ -2207,12 +2207,12 @@ public sealed partial class Engine : IDisposable
     /// </remarks>
     private void TakeInteropConversionState()
     {
-        _objectConverters = Options.Interop.ObjectConverters.Count > 0
-            ? Options.Interop.ObjectConverters.ToArray()
+        _objectConverters = Options.ConfiguredInterop.ObjectConverters.Count > 0
+            ? Options.ConfiguredInterop.ObjectConverters.ToArray()
             : null;
         _objectConverterTypeFilter = ObjectConverterTypeFilter.Create(_objectConverters);
-        _immutableCrossingFilter = ImmutableCrossingTypeFilter.Create(Options.Interop.ImmutableCrossingTypes);
-        _enumsAsStrings = Options.Interop.EnumConversion == EnumConversionMode.String;
+        _immutableCrossingFilter = ImmutableCrossingTypeFilter.Create(Options.ConfiguredInterop.ImmutableCrossingTypes);
+        _enumsAsStrings = Options.ConfiguredInterop.EnumConversion == EnumConversionMode.String;
     }
 
     /// <summary>
@@ -2283,7 +2283,7 @@ public sealed partial class Engine : IDisposable
     /// </remarks>
     internal void RefreshExtensionMethods()
     {
-        _extensionMethods = ExtensionMethodCache.Build(Options.Interop.ExtensionMethodTypes);
+        _extensionMethods = ExtensionMethodCache.Build(Options.ConfiguredInterop.ExtensionMethodTypes);
     }
 
     private static void ValidateModuleOptions(Options.ModuleOptions modules)
@@ -2311,7 +2311,7 @@ public sealed partial class Engine : IDisposable
 
     private void Reset()
     {
-        _host = Options.Host.Factory(this);
+        _host = Options.ConfiguredHost.Factory(this);
         _host.Initialize(this);
 
         // InitializeHostDefinedRealm has just pushed the base execution context, and nothing pops it, so the

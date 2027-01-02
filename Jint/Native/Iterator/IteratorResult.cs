@@ -92,32 +92,30 @@ internal sealed class IteratorResult : ObjectInstance
         return base.GetOwnProperty(property);
     }
 
+    /// <summary>
+    /// An inline value has no descriptor yet, so it is a writable data property and an assignment to this object replaces
+    /// it. Everything else, a property with a descriptor or an assignment that only passes through this object, takes the
+    /// steps of https://tc39.es/ecma262/#sec-ordinarysetwithowndescriptor.
+    /// </summary>
     public override bool Set(JsValue property, JsValue value, JsValue receiver)
     {
-        if (CommonProperties.Value.Equals(property))
+        if (ReferenceEquals(this, receiver))
         {
-            if (_valueDesc is not null)
+            if (CommonProperties.Value.Equals(property))
             {
-                _valueDesc.Value = value;
-                return true;
+                if (_valueDesc is null && _value is not null)
+                {
+                    _value = value;
+                    return true;
+                }
             }
-            if (_value is not null)
+            else if (CommonProperties.Done.Equals(property))
             {
-                _value = value;
-                return true;
-            }
-        }
-        else if (CommonProperties.Done.Equals(property))
-        {
-            if (_doneDesc is not null)
-            {
-                _doneDesc.Value = value;
-                return true;
-            }
-            if (_done is not null)
-            {
-                _done = value;
-                return true;
+                if (_doneDesc is null && _done is not null)
+                {
+                    _done = value;
+                    return true;
+                }
             }
         }
 

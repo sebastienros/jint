@@ -49,7 +49,7 @@ internal sealed class NativeHostInterop : HostInterop
 
     internal override void ApplyOptions(Options options, Engine engine)
     {
-        if (options.Interop.Enabled || options.Interop.AllowOperatorOverloading)
+        if (options.ConfiguredInterop.Enabled || options.ConfiguredInterop.AllowOperatorOverloading)
         {
             Throw.NotSupportedException(BroadInteropMessage);
         }

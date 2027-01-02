@@ -84,7 +84,7 @@ public sealed partial class Options
     /// Materializes an option group on first access.
     /// </summary>
     /// <remarks>
-    /// Every group accessor on <see cref="Options"/> and on its web-API group has this one shape,
+    /// Every group accessor on <see cref="Options"/> (through <see cref="Group{T}"/>) and on its web-API group ends here,
     /// so a default <see cref="Options"/> allocates no group at all and a host pays only for the groups it
     /// touches. The interlocked publication is not decoration: <see cref="Options"/> is documented as safe to
     /// share between engines being constructed concurrently, and every engine build reads several of these
@@ -135,65 +135,109 @@ public sealed partial class Options
     }
 
     /// <summary>
+    /// The one instance of a group that stands for "the host never touched it", so that an engine with options of its own
+    /// does not create groups only to read their defaults. Frozen, so engines can share it.
+    /// </summary>
+    private static class Untouched<T> where T : class, IOptionsGroup, new()
+    {
+        internal static readonly T Group = Create();
+
+        private static T Create()
+        {
+            var group = new T();
+            group.SetReadOnly(true);
+            return group;
+        }
+    }
+
+    /// <summary>
+    /// <see cref="Materialize{T}"/> for the groups of <see cref="Options"/> itself: after the freeze nobody can write to a
+    /// group, so one that the host never touched is the shared instance. The web API groups cannot share one, because
+    /// <c>Engine.WebApi.Enable</c> writes to frozen ones.
+    /// </summary>
+    private static T Group<T>(ref T? field, ref bool readOnly) where T : class, IOptionsGroup, new()
+        => field ?? CreateGroup(ref field, ref readOnly);
+
+    private static T CreateGroup<T>(ref T? field, ref bool readOnly) where T : class, IOptionsGroup, new()
+    {
+        if (Volatile.Read(ref readOnly))
+        {
+            return Interlocked.CompareExchange(ref field, Untouched<T>.Group, null) ?? Untouched<T>.Group;
+        }
+
+        return Materialize(ref field, ref readOnly);
+    }
+
+    // The groups as an engine reads them while it is built. The options are not frozen yet, so a callback of the host can still
+    // write to a group through the public property, and the next read here sees it.
+    internal ConstraintOptions ConfiguredConstraints => _constraints ?? Untouched<ConstraintOptions>.Group;
+    internal ParsingOptions ConfiguredParsing => _parsing ?? Untouched<ParsingOptions>.Group;
+    internal InteropOptions ConfiguredInterop => _interop ?? Untouched<InteropOptions>.Group;
+    internal DebuggerOptions ConfiguredDebugger => _debugger ?? Untouched<DebuggerOptions>.Group;
+    internal CoverageOptions ConfiguredCoverage => _coverage ?? Untouched<CoverageOptions>.Group;
+    internal HostOptions ConfiguredHost => _host ?? Untouched<HostOptions>.Group;
+    internal ModuleOptions ConfiguredModules => _modules ?? Untouched<ModuleOptions>.Group;
+
+    /// <summary>
     /// Execution constraints for the engine.
     /// </summary>
-    public ConstraintOptions Constraints => Materialize(ref _constraints, ref _readOnly);
+    public ConstraintOptions Constraints => Group(ref _constraints, ref _readOnly);
 
     private ConstraintOptions? _constraints;
 
     /// <summary>
     /// Resource limits applied while parsing scripts and modules.
     /// </summary>
-    public ParsingOptions Parsing => Materialize(ref _parsing, ref _readOnly);
+    public ParsingOptions Parsing => Group(ref _parsing, ref _readOnly);
 
     private ParsingOptions? _parsing;
 
     /// <summary>
     /// CLR interop related options.
     /// </summary>
-    public InteropOptions Interop => Materialize(ref _interop, ref _readOnly);
+    public InteropOptions Interop => Group(ref _interop, ref _readOnly);
 
     private InteropOptions? _interop;
 
     /// <summary>
     /// Debugger configuration.
     /// </summary>
-    public DebuggerOptions Debugger => Materialize(ref _debugger, ref _readOnly);
+    public DebuggerOptions Debugger => Group(ref _debugger, ref _readOnly);
 
     private DebuggerOptions? _debugger;
 
     /// <summary>
     /// Script code coverage configuration. Off by default.
     /// </summary>
-    public CoverageOptions Coverage => Materialize(ref _coverage, ref _readOnly);
+    public CoverageOptions Coverage => Group(ref _coverage, ref _readOnly);
 
     private CoverageOptions? _coverage;
 
     /// <summary>
     /// Host options.
     /// </summary>
-    public HostOptions Host => Materialize(ref _host, ref _readOnly);
+    public HostOptions Host => Group(ref _host, ref _readOnly);
 
     private HostOptions? _host;
 
     /// <summary>
     /// Module options
     /// </summary>
-    public ModuleOptions Modules => Materialize(ref _modules, ref _readOnly);
+    public ModuleOptions Modules => Group(ref _modules, ref _readOnly);
 
     private ModuleOptions? _modules;
 
     /// <summary>
     /// Internationalization (Intl) options.
     /// </summary>
-    public IntlOptions Intl => Materialize(ref _intl, ref _readOnly);
+    public IntlOptions Intl => Group(ref _intl, ref _readOnly);
 
     private IntlOptions? _intl;
 
     /// <summary>
     /// Temporal API options.
     /// </summary>
-    public TemporalOptions Temporal => Materialize(ref _temporal, ref _readOnly);
+    public TemporalOptions Temporal => Group(ref _temporal, ref _readOnly);
 
     private TemporalOptions? _temporal;
 
@@ -320,7 +364,7 @@ public sealed partial class Options
     /// Options for the built-in JSON (de)serializer which
     /// gets used using <c>JSON.parse</c> or <c>JSON.stringify</c>
     /// </summary>
-    public JsonOptions Json => Materialize(ref _json, ref _readOnly);
+    public JsonOptions Json => Group(ref _json, ref _readOnly);
 
     private JsonOptions? _json;
 
@@ -649,8 +693,8 @@ public sealed partial class Options
         // rather than in UseNodeBuiltinModules so that the order of that call and UseModules cannot
         // matter, and so that options.Modules.ModuleLoader keeps reading back what the host set.
         var moduleLoader = _addNodeBuiltinModules is null
-            ? Modules.ModuleLoader
-            : _addNodeBuiltinModules(Modules.ModuleLoader);
+            ? ConfiguredModules.ModuleLoader
+            : _addNodeBuiltinModules(ConfiguredModules.ModuleLoader);
 
         engine.Modules = new Engine.ModuleOperations(engine, moduleLoader);
 
@@ -702,12 +746,12 @@ public sealed partial class Options
         // used to reach neither (sebastienros/jint#3568).
         engine.RefreshExtensionMethods();
 
-        if (Interop.ExtensionMethodTypes.Count > 0)
+        if (ConfiguredInterop.ExtensionMethodTypes.Count > 0)
         {
             HostInterop.Instance.AttachExtensionMethods(engine);
         }
 
-        if (Modules.RegisterRequire)
+        if (ConfiguredModules.RegisterRequire)
         {
             // Node js like loading of modules. The import runs the host's module loader, whose exceptions are redacted as
             // those of any function of the host; only the conversion of the specifier is the built-in's own step.
@@ -725,7 +769,7 @@ public sealed partial class Options
         // The lambda below captures the engine parameter, and C# allocates that closure on entry to the
         // method that owns the parameter. Keeping it in its own method means an engine without
         // Interop.Enabled allocates nothing here.
-        if (Interop.Enabled)
+        if (ConfiguredInterop.Enabled)
         {
             InstallClrGlobals(engine);
         }

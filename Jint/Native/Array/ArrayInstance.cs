@@ -878,19 +878,20 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
         }
 
         var length = (uint) number._value;
-        if (_dense is { } dense && length < (uint) dense.Length)
+        if (_dense is { } dense)
         {
-            System.Array.Clear(dense, (int) length, dense.Length - (int) length);
+            if (length < (uint) dense.Length)
+            {
+                ClearDenseRange(length, (uint) dense.Length - length);
+            }
         }
-
-        // also beside dense values, where a materialized descriptor would pass its attributes on to a later element
-        if (_sparse is { } sparse)
+        else
         {
-            foreach (var index in new List<uint>(sparse.Keys))
+            foreach (var index in new List<uint>(_sparse!.Keys))
             {
                 if (index >= length)
                 {
-                    sparse.Remove(index);
+                    _sparse.Remove(index);
                 }
             }
         }
@@ -1103,6 +1104,11 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
                 {
                     deletedValue = temp[index];
                     temp[index] = null;
+                    if (desc is not null)
+                    {
+                        ForgetDescriptorsOfHoles(index, index + 1);
+                    }
+
                     return true;
                 }
             }
@@ -1128,23 +1134,25 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
         return false;
     }
 
-    internal bool DeleteAt(uint index)
+    /// <summary>
+    /// Drops the materialized descriptors of the slots from <paramref name="start"/> up to <paramref name="end"/> that hold
+    /// no element any more. Whatever empties a slot of the dense store calls it; otherwise an element that is put there
+    /// later gets the attributes of the one that is gone.
+    /// </summary>
+    private void ForgetDescriptorsOfHoles(uint start, uint end)
     {
-        var temp = _dense;
-        if (temp != null)
+        if (_sparse is not { Count: > 0 } sparse || _dense is not { } dense)
         {
-            if (index < (uint) temp.Length)
-            {
-                temp[index] = null;
-                return true;
-            }
-        }
-        else
-        {
-            return _sparse!.Remove(index);
+            return;
         }
 
-        return false;
+        for (var i = start; i < end; i++)
+        {
+            if (dense[i] is null)
+            {
+                sparse.Remove(i);
+            }
+        }
     }
 
     private bool TryGetDescriptor(uint index, bool createIfMissing, [NotNullWhen(true)] out PropertyDescriptor? descriptor)
@@ -1652,6 +1660,9 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
         }
 
         System.Array.Copy(dense, sourceIndex, dense, destIndex, count);
+
+        // a hole that moved has emptied the slot it moved to
+        ForgetDescriptorsOfHoles(destIndex, destIndex + count);
         return true;
     }
 
@@ -1690,6 +1701,7 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
         if (startIndex < end)
         {
             System.Array.Clear(dense, (int) startIndex, (int) (end - startIndex));
+            ForgetDescriptorsOfHoles(startIndex, end);
         }
     }
 
