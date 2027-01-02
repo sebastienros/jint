@@ -412,6 +412,21 @@ public class ArrayCopyValuesTests
                 a.constructor = { [Symbol.species]: function (n) { var r = new Array(n); Object.defineProperty(r, 'length', { writable: false }); return r; } };
                 try { a.slice(1, 1); 'returned'; } catch (e) { e instanceof TypeError ? 'TypeError' : 'other ' + e.name; }
                 """, "TypeError");
+            rows.Add("SliceIntoItsOwnSource", """
+                var a = [1, 2, 3, 4];
+                a.constructor = { [Symbol.species]: function () { return a; } };
+                show(a.slice(1));
+                """, "3[v:2,v:3,v:4]");
+            rows.Add("SliceHoleyIntoItsOwnSource", """
+                var a = [1, 2, , 4];
+                a.constructor = { [Symbol.species]: function () { return a; } };
+                show(a.slice(1));
+                """, "3[v:2,v:2,v:4]");
+            rows.Add("ConcatOfTheSpeciesTargetReadsWhatItWrote", """
+                var a = [9], b = [1, 2, 3];
+                a.constructor = { [Symbol.species]: function () { return b; } };
+                show(a.concat(b));
+                """, "4[v:9,v:9,v:9,v:9]");
             rows.Add("ConcatIntoPrefilledSpeciesTarget", """
                 var a = [1, 2];
                 a.constructor = { [Symbol.species]: function (n) { var r = []; r[0] = 'x'; r[1] = 'y'; return r; } };
@@ -476,5 +491,42 @@ public class ArrayCopyValuesTests
 
         result._dense.Should().NotBeNull();
         result._dense!.Length.Should().BeLessThanOrEqualTo(8);
+    }
+
+    /// <summary>
+    /// A copy that goes one element at a time asks the constraints as it goes, so a limit ends it. Counted, not timed:
+    /// the same script over a source of three elements shows what the calls around the copy ask.
+    /// </summary>
+    [TestCase("a.constructor = { [Symbol.species]: function () { return b; } };", "a.concat(b)")]
+    [TestCase("Object.defineProperty(b, 0, { get: function () { return 1; } });", "a.concat(b)")]
+    [TestCase("Object.defineProperty(b, 0, { get: function () { return 1; } });", "b.slice()")]
+    public void ACopyOfSingleElementsChecksTheConstraints(string setup, string expression)
+    {
+        var few = CountChecks(3);
+        var many = CountChecks(30_001);
+
+        (many - few).Should().BeGreaterThanOrEqualTo(3);
+
+        int CountChecks(int length)
+        {
+            var constraint = new CountingConstraint();
+            var engine = new Engine(options => options.AddConstraint(constraint));
+            engine.Execute($"var a = [9], b = new Array({length}).fill(1); {setup}");
+
+            var before = constraint.Count;
+            engine.Evaluate(expression);
+            return constraint.Count - before;
+        }
+    }
+
+    private sealed class CountingConstraint : Constraint
+    {
+        public int Count { get; private set; }
+
+        public override void Check() => Count++;
+
+        public override void Reset()
+        {
+        }
     }
 }

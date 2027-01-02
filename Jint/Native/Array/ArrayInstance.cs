@@ -2213,15 +2213,26 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
             }
 
             var dense = _dense;
-            if (fastAccess && dense is not null && (ulong) dense.Length >= needed)
+
+            // A species constructor can return the source itself. A copy upwards inside it reads elements that it has
+            // already written, so it goes one element at a time.
+            var readsWhatItWrote = ReferenceEquals(source, this) && targetStartIndex > sourceStartIndex;
+            if (fastAccess && !readsWhatItWrote && dense is not null && (ulong) dense.Length >= needed)
             {
+                // without a hole there is nothing to skip, and the range moves as a block
+                if (System.Array.IndexOf(sourceDense, null, (int) sourceStartIndex, (int) count) < 0)
+                {
+                    System.Array.Copy(sourceDense, (int) sourceStartIndex, dense, (int) targetStartIndex, (int) count);
+                    return;
+                }
+
                 var targetIndex = targetStartIndex;
                 for (var i = sourceStartIndex; i < sourceStartIndex + count; ++i, ++targetIndex)
                 {
                     var sourceValue = sourceDense[i];
                     if (sourceValue is not null)
                     {
-                        dense[targetIndex] = sourceValue;
+                        WriteDenseUnchecked(dense, targetIndex, sourceValue);
                     }
                 }
 
@@ -2233,6 +2244,11 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
         // whatever the start, and the end cannot wrap
         for (uint c = 0; c < length; c++)
         {
+            if (c > 0 && c % Engine.ConstraintCheckInterval == 0)
+            {
+                _engine.Constraints.Check();
+            }
+
             if (source.TryGetValue(sourceStartIndex + c, out var subElement))
             {
                 SetIndexValue(targetStartIndex, subElement, updateLength: false);
