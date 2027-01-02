@@ -1,0 +1,4 @@
+page: host-objects
+kind: fix
+title: "A new array element is writable after a read-only one was removed"
+refs: [5355]
