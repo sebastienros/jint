@@ -57,7 +57,17 @@ public sealed partial class Options
     /// change. Building further engines from a frozen instance keeps working: an engine only ever reads it.
     /// </para>
     /// </remarks>
-    public void MakeReadOnly() => SetReadOnly(true);
+    public void MakeReadOnly()
+    {
+        // An engine freezes the options it is built from, also when many engines share them.
+        if (!Volatile.Read(ref _frozen))
+        {
+            SetReadOnly(true);
+        }
+    }
+
+    /// <summary>Whether a freeze has reached every group, which <see cref="_readOnly"/> says before it has.</summary>
+    private bool _frozen;
 
     /// <summary>
     /// Cascades the read-only state to every materialized group. Thawing is used in exactly one place —
@@ -101,6 +111,8 @@ public sealed partial class Options
 #if NET8_0_OR_GREATER
         SetReadOnly(_webApi, value);
 #endif
+
+        Volatile.Write(ref _frozen, value);
     }
 
     private static void SetReadOnly(IOptionsGroup? group, bool value) => group?.SetReadOnly(value);

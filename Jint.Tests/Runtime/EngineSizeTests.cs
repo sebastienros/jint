@@ -15,20 +15,34 @@ public class EngineSizeTests
     [Test]
     public void AnEngineAllocatesOnlyWhatEveryEngineNeeds()
     {
+        BytesPerEngine(static () => new Engine()).Should().BeLessThan(8500);
+    }
+
+    /// <summary>The engine reads the defaults of the groups that the host left alone, and creates none of them.</summary>
+    [Test]
+    public void OptionsOfItsOwnAddNoGroupsToAnEngine()
+    {
+        var ofDefaultEngine = BytesPerEngine(static () => new Engine());
+        var ofConfiguredEngine = BytesPerEngine(static () => new Engine(static options => options.Strict = true));
+
+        (ofConfiguredEngine - ofDefaultEngine).Should().BeLessThan(600);
+    }
+
+    private static long BytesPerEngine(Func<Engine> create)
+    {
         const int Count = 100;
         for (var i = 0; i < Count; i++)
         {
-            _ = new Engine();
+            create();
         }
 
         var before = GC.GetAllocatedBytesForCurrentThread();
         for (var i = 0; i < Count; i++)
         {
-            _ = new Engine();
+            create();
         }
 
-        var perEngine = (GC.GetAllocatedBytesForCurrentThread() - before) / Count;
-        perEngine.Should().BeLessThan(8500);
+        return (GC.GetAllocatedBytesForCurrentThread() - before) / Count;
     }
 #endif
 

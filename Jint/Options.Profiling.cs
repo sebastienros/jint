@@ -11,7 +11,7 @@ public sealed partial class Options
     /// </summary>
     /// <seealso cref="Engine.DiagnosticOperations.StartProfiling"/>
     /// <seealso cref="Engine.DiagnosticOperations.StartSampling"/>
-    public ProfilingOptions Profiling => Materialize(ref _profiling, ref _readOnly);
+    public ProfilingOptions Profiling => Group(ref _profiling, ref _readOnly);
 
     private ProfilingOptions? _profiling;
 

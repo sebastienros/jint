@@ -31,9 +31,12 @@ Governs everything under `Jint/`. The folders below have their own files for the
   | `Configure` | run a callback on the engine being built |
   | `Validate`, `Ensure` | check, and change nothing |
 
-- **A new option group** is created through `Options.Materialize`, has a `Clone()` that `CreateEngineOptions` calls, implements
-  `IOptionsGroup` and joins both lists in `Options.ReadOnly.cs`. Its setters call `ThrowIfReadOnly()`, and its lists are
-  `OptionsList<T>`. Engines share one `Options`, also while they are being built, and an engine freezes the options it has read.
+- **A new option group** is created through `Options.Group` (a web API group: `Materialize`), has a `Clone()` that
+  `CreateEngineOptions` calls, implements `IOptionsGroup` and joins both lists in `Options.ReadOnly.cs`. Its setters call
+  `ThrowIfReadOnly()`, and its lists are `OptionsList<T>`. Engines share one `Options`, also while they are being built, and an
+  engine freezes the options it has read.
+- **While an engine is built, read a group through `Options.Configured…`.** The public property creates a group that the host
+  never touched, and every engine with options of its own pays for it.
 - **Reading an option does not write to it.** A setting that computes its value on the first read computes it in `SetReadOnly` too.
 - **Read an option into a field of the engine only after `Options.Apply`.** That call runs the host's `Configure` callbacks, and a
   value read earlier misses what they set. The comments in the `Engine` constructor name the one group that is read twice.

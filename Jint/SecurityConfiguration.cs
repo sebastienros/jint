@@ -43,22 +43,22 @@ internal readonly record struct EngineSecurityConfigurationSnapshot(
 {
     internal static EngineSecurityConfigurationSnapshot Capture(Engine engine)
     {
-        var interop = engine.Options.Interop;
+        var interop = engine.Options.ConfiguredInterop;
         return new EngineSecurityConfigurationSnapshot(
             engine._isDebugMode,
             interop.Enabled,
             interop.AllowGetType,
             interop.AllowSystemReflection,
             interop.ExposeDetailedResolutionErrors,
-            engine.Options.Parsing.MaxSourceLength,
-            engine.Options.Parsing.MaxNodeCount,
+            engine.Options.ConfiguredParsing.MaxSourceLength,
+            engine.Options.ConfiguredParsing.MaxNodeCount,
             engine.Options.RetainFunctionSourceText,
-            engine.Options.Constraints.RegexTimeout,
+            engine.Options.ConfiguredConstraints.RegexTimeout,
             // The configured depth, not the engine's normalized one: a saturated limit and no limit at all
             // produce the same engine, and the two are still worth telling a host apart.
-            engine.Options.Constraints.MaxRecursionDepth,
-            engine.Options.Constraints.StackOverflowGuard,
-            engine.Options.Constraints.MaxExecutionStackCount,
+            engine.Options.ConfiguredConstraints.MaxRecursionDepth,
+            engine.Options.ConfiguredConstraints.StackOverflowGuard,
+            engine.Options.ConfiguredConstraints.MaxExecutionStackCount,
             interop.Enabled && interop.ClrAccessConfiguration == ClrAccessConfiguration.Compatibility,
             interop.Enabled && ReferenceEquals(interop.TypeResolver, TypeResolver.Default),
             !ReferenceEquals(

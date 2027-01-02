@@ -85,4 +85,60 @@ public class OptionsCloneReadOnlyTests
         forEngine.Constraints.Constraints.IsReadOnly.Should().BeFalse();
         forEngine.Constraints.ConstraintFactories.IsReadOnly.Should().BeFalse();
     }
+
+    /// <summary>
+    /// Engines read a group that no host touched from one shared instance, so nothing may ever write to it: not the host, and
+    /// not the profile that an engine applies to its own copy.
+    /// </summary>
+    [Test]
+    public void TheSharedDefaultsOfUntouchedGroupsStayAsTheyAre()
+    {
+        var source = new Options().ForUntrustedCode(new UntrustedCodeLimits
+        {
+            TimeoutInterval = TimeSpan.FromMinutes(1),
+            MaxStatements = 100_000,
+            MemoryLimit = 16_000_000,
+            MaxRecursionDepth = 64,
+            MaxArraySize = 10_000,
+            RegexTimeout = TimeSpan.FromSeconds(1),
+            PromiseTimeout = TimeSpan.FromSeconds(1),
+            MaxOperationDuration = TimeSpan.FromMinutes(1),
+        });
+        _ = new Engine(source);
+        source.Interop.Should().BeSameAs(new Engine(static o => o.Strict = true).Options.Interop);
+
+        // Built from options that hold the shared groups by now.
+        var hardened = new Engine(source);
+        hardened.Options.Constraints.MaxRecursionDepth.Should().Be(64);
+        hardened.Options.Interop.Should().NotBeSameAs(source.Interop);
+
+        var plain = new Engine(static o => o.Strict = true).Options;
+        plain.Constraints.MaxRecursionDepth.Should().Be(-1);
+        plain.Constraints.ConstraintFactories.Should().BeEmpty();
+        plain.Host.StringCompilationAllowed.Should().BeTrue();
+        plain.Interop.ObjectConverters.IsReadOnly.Should().BeTrue();
+        Invoking(() => plain.Interop.AllowGetType = true).Should().Throw<InvalidOperationException>();
+
+        new Options().Interop.AllowGetType = true;
+        plain.Interop.AllowGetType.Should().BeFalse();
+    }
+
+    [Test]
+    public void ACallbackThatWritesToAnUntouchedGroupReachesTheEngineOnly()
+    {
+        var engine = new Engine(static o => o.Configure(static e =>
+        {
+            e.Options.Constraints.MaxRecursionDepth = 7;
+            e.Options.Debugger.Enabled = true;
+            e.Options.Interop.EnumConversion = EnumConversionMode.String;
+        }));
+
+        engine._maxRecursionDepth.Should().Be(7);
+        engine._isDebugMode.Should().BeTrue();
+        engine.SetValue("day", DayOfWeek.Friday).Evaluate("day").AsString().Should().Be("Friday");
+
+        var other = new Engine(static o => o.Strict = true);
+        other._maxRecursionDepth.Should().Be(-1);
+        other._isDebugMode.Should().BeFalse();
+    }
 }
