@@ -98,6 +98,25 @@ internal sealed class ExecutionContextStack
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Push(in ExecutionContext context) => context.WriteTo(ref _stack.Push());
 
+    /// <summary>
+    /// Adds the context of a call, written straight to its place.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void PushFunction(Native.Function.Function function, Environment environment, bool strict)
+        => ExecutionContext.Write(
+            ref _stack.Push(),
+            function._scriptOrModule,
+            lexicalEnvironment: environment,
+            variableEnvironment: environment,
+            function._privateEnvironment,
+            function._realm,
+            function,
+            generator: null,
+            parserOptions: null,
+            asyncFunction: null,
+            asyncGenerator: null,
+            strict);
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Pop() => _stack.Pop();
 

@@ -188,44 +188,69 @@ internal sealed class JintFunctionDefinition
     }
 
     /// <summary>
-    /// The synchronous, fast-FDI arms of <see cref="EvaluateBody"/>, generic over where the argument
-    /// values live. Callers must have established that the function is neither a generator nor async
-    /// and that <see cref="State.CanUseFastFDI"/> holds, which removes both async extractions, the
-    /// generator arms, and the arguments-object bookkeeping (fixed slots require
-    /// <c>!ArgumentsObjectNeeded</c>, so <c>FunctionWasCalled</c> has nothing to notify).
+    /// The value that the body of a synchronous function returns, for <c>ScriptFunction.CallCore</c>, which has bound the
+    /// parameters and has the exception handler. A throw leaves as an exception.
     /// </summary>
+    /// <param name="context">The context of the engine.</param>
+    /// <param name="environment">The environment of the activation, or <see langword="null"/> when it has none of its own.</param>
+    /// <param name="position">
+    /// Receives the statement or expression that runs, where nothing but the caller can locate a throw in it.
+    /// </param>
     [MethodImpl(MethodImplOptions.AggressiveInlining | (MethodImplOptions) 512)]
-    internal Completion EvaluateBodyFast<TArgs>(EvaluationContext context, in TArgs argumentsList, State state)
-        where TArgs : struct, IArgumentSource
+    internal JsValue EvaluateBodyFast(EvaluationContext context, FunctionEnvironment? environment, ref Node? position)
     {
         System.Diagnostics.Debug.Assert(!Function.Generator && !Function.Async);
 
-        if (Function.Body is not FunctionBody)
+        var list = _bodyStatementList;
+        if (list is null)
         {
-            // https://tc39.es/ecma262/#sec-runtime-semantics-evaluateconcisebody
-            var bodyExpression = _bodyExpression ?? BuildBodyExpression(context);
+            if (Function.Body is not FunctionBody)
+            {
+                // https://tc39.es/ecma262/#sec-runtime-semantics-evaluateconcisebody
+                position = Function.Body;
+                var bodyExpression = _bodyExpression ?? BuildBodyExpression(context);
+                // Not the node of the handler: an empty object literal shares one handler, whose node has no location.
+                context.RunBeforeExecuteStatementChecks(Function.Body);
+                return bodyExpression.GetValue(context);
+            }
 
-            context.Engine.FunctionDeclarationInstantiationFast(state, in argumentsList);
-            context.RunBeforeExecuteStatementChecks(Function.Body);
-            var jsValue = bodyExpression.GetValue(context);
-            return new Completion(CompletionType.Return, jsValue, Function.Body);
+            list = BuildBodyStatementList(context);
         }
 
         // https://tc39.es/ecma262/#sec-runtime-semantics-evaluatefunctionbody
-        context.Engine.FunctionDeclarationInstantiationFast(state, in argumentsList);
-        return (_bodyStatementList ?? BuildBodyStatementList(context)).ExecuteFunctionBody(context);
+        if (list.CanExecuteDirect(context))
+        {
+            // No statement of such a body declares a resource, so nothing is to be disposed.
+            var end = list.ExecuteDirect(context, ref position);
+            if (end is ThrownValue thrown)
+            {
+                // It has its location and is the throw of this body, so the handler of the caller has nothing to add.
+                position = null;
+                Throw.JavaScriptException(context.Engine, thrown._completion.Value, in thrown._completion);
+            }
+
+            return end ?? JsValue.Undefined;
+        }
+
+        return ExecuteStatementList(list, context, environment);
     }
 
     /// <summary>
-    /// Body evaluation for env-less leaf calls (<see cref="State.SupportsLeafCall"/>): FDI is a
-    /// no-op by the flag's gate and the body is a plain synchronous statement list, so nothing
-    /// remains but executing it.
+    /// The body of statements that do not run directly. A method of its own, because its completions would make the frame
+    /// of every call larger.
     /// </summary>
-    internal Completion EvaluateLeafBody(EvaluationContext context)
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static JsValue ExecuteStatementList(JintStatementList list, EvaluationContext context, FunctionEnvironment? environment)
     {
-        System.Diagnostics.Debug.Assert(Function.Body is FunctionBody && !Function.Generator && !Function.Async);
-        var list = _bodyStatementList ?? BuildBodyStatementList(context);
-        return list.ExecuteFunctionBody(context);
+        var result = list.Execute(context);
+        if (environment is not null)
+        {
+            // Without an environment of its own the function has no resources either, and those of the captured one are not
+            // its to dispose.
+            result = environment.DisposeResources(result);
+        }
+
+        return result.GetReturnValueOrThrow(context.Engine) ?? JsValue.Undefined;
     }
 
     /// <summary>
@@ -242,8 +267,8 @@ internal sealed class JintFunctionDefinition
         // The resume re-runs the delegate below, so it holds the handler it started on rather than reading the
         // field again: DiscardBody may have released the field in between, and the suspended position is parked
         // on this handler's nodes anyway, the way a generator or an async body holds its statement list. The
-        // handler's node is Function.Body itself, so the delegate captures it in place of `this` and its closure
-        // is no larger than before.
+        // handler's node is not always Function.Body: an empty object literal shares one handler, whose node has no
+        // location. The delegate reaches the body through the function, which it captures anyway.
         var promiseCapability = PromiseConstructor.NewPromiseCapability(context.Engine, context.Engine.Realm.Intrinsics.Promise);
         var bodyExpression = _bodyExpression;
         if (bodyExpression is null)
@@ -270,7 +295,7 @@ internal sealed class JintFunctionDefinition
                 jsValues = null;
             }
 
-            return EvaluateAsyncExpressionBody(context, bodyExpression);
+            return EvaluateAsyncExpressionBody(context, bodyExpression, function._functionDefinition!.Function.Body);
         });
         return new Completion(CompletionType.Return, promiseCapability.PromiseInstance, Function.Body);
     }
@@ -280,25 +305,24 @@ internal sealed class JintFunctionDefinition
     /// here, as the catches in <see cref="JintStatementList.Execute"/> make it one for a body in braces: what starts or
     /// resumes the function only rejects the promise, and would tell no debugger.
     /// </summary>
-    private static Completion EvaluateAsyncExpressionBody(EvaluationContext context, JintExpression body)
+    private static Completion EvaluateAsyncExpressionBody(EvaluationContext context, JintExpression handler, StatementOrExpression body)
     {
-        var expression = body._expression;
         Exception? abrupt = null;
         try
         {
-            context.RunBeforeExecuteStatementChecks(expression);
-            var value = body.GetValue(context);
+            context.RunBeforeExecuteStatementChecks(body);
+            var value = handler.GetValue(context);
 
             // Check for async suspension - if suspended, return early to allow resumption
-            return new Completion(context.IsSuspended() ? CompletionType.Normal : CompletionType.Return, value, expression);
+            return new Completion(context.IsSuspended() ? CompletionType.Normal : CompletionType.Return, value, body);
         }
         catch (Exception ex) when (JintStatementList.IsAbruptCompletion(ex, ref abrupt))
         {
-            return JintStatementList.HandleException(context, abrupt, expression);
+            return JintStatementList.HandleException(context, abrupt, body);
         }
         catch (Exception ex) when (JintStatementList.LacksLocation(ex))
         {
-            JintStatementList.AttachLocation(context.Engine, ex, expression);
+            JintStatementList.AttachLocation(context.Engine, ex, body);
             throw;
         }
     }
@@ -772,24 +796,22 @@ internal sealed class JintFunctionDefinition
         /// <summary>
         /// True when a plain [[Call]] can run without a callee FunctionEnvironment at all: the
         /// ExecutionContext's lexical/variable environment is the function's captured environment
-        /// directly. Requires <see cref="CanUseEmptyFDI"/> (no bindings to create),
-        /// <see cref="CanSkipThisBinding"/> (no this/super/new.target route; implies
-        /// !EnvironmentMayEscape — no closures/classes/with/direct-eval that could resolve
-        /// through or capture the frame — and non-arrow/non-generator/non-async), and a statement
-        /// body. Callers must additionally gate on !Engine._isDebugMode (the debugger walks the
-        /// frame) and !_isClassConstructor at runtime.
+        /// directly. Requires <see cref="SupportsRegisterCall"/>, whose lane makes such calls, <see cref="CanUseEmptyFDI"/>
+        /// (no bindings to create), !<see cref="EnvironmentMayEscape"/> (no closures/classes/with/direct-eval that could
+        /// resolve through or capture the frame), and no this/super/new.target that the frame would answer:
+        /// <see cref="CanSkipThisBinding"/>, or an arrow function, which asks the captured environment anyway.
         /// </summary>
         public bool SupportsLeafCall;
 
         /// <summary>
         /// The static half of the register-lane gate (<c>ScriptFunction.CallCore</c>): a plain
-        /// synchronous call whose instantiation is the fixed-slot fast path. Requires
-        /// <see cref="CanUseFastFDI"/> (so there is no arguments object and no parameter-default
-        /// evaluation) plus non-generator and non-async (so there is no suspension machinery and
+        /// synchronous call whose instantiation is the fixed-slot fast path or nothing at all. Requires
+        /// <see cref="CanUseFastFDI"/> or <see cref="CanUseEmptyFDI"/> (so there is no arguments object and no
+        /// parameter-default evaluation) plus non-generator and non-async (so there is no suspension machinery and
         /// no deferred DisposeResources). Precomputed rather than re-derived per call because
         /// <c>IFunction.Generator</c>/<c>.Async</c> are interface properties on a polymorphic AST
         /// node. Callers additionally gate on !Engine._isDebugMode and !_isClassConstructor at
-        /// runtime, exactly as <see cref="SupportsLeafCall"/>'s callers do.
+        /// runtime (<c>ScriptFunction.GetRegisterCallState</c>).
         /// </summary>
         public bool SupportsRegisterCall;
 
@@ -1207,7 +1229,7 @@ internal sealed class JintFunctionDefinition
             && varsToInitialize.Count == 0
             && state.LexicalDeclarations is null;
 
-        state.SupportsRegisterCall = state.CanUseFastFDI && !function.Generator && !function.Async;
+        state.SupportsRegisterCall = (state.CanUseFastFDI || state.CanUseEmptyFDI) && !function.Generator && !function.Async;
 
         // Compute EnvironmentMayEscape unconditionally so consumers (e.g. FunctionEnvironment pooling)
         // can rely on it without first checking UseFixedSlots. Generators / async functions / direct eval
@@ -1241,16 +1263,17 @@ internal sealed class JintFunctionDefinition
         if (!state.EnvironmentMayEscape && function.Type != NodeType.ArrowFunctionExpression)
         {
             state.CanSkipThisBinding = !ThisSuperNewTargetAstVisitor.HasReference(function);
-
-            // ...and when instantiation is additionally a complete no-op, the callee environment
-            // itself is dead: it would hold no bindings and an unread this-binding, existing only
-            // as a chain pointer to the environment the function captured. Such calls push that
-            // captured environment directly (identifier resolution already skips the empty env —
-            // this removes its allocation/reset/write-back and the extra hop).
-            state.SupportsLeafCall = state.CanSkipThisBinding
-                && state.CanUseEmptyFDI
-                && function.Body is FunctionBody;
         }
+
+        // ...and when instantiation is additionally a complete no-op, the callee environment itself is dead: it would hold
+        // no bindings and an unread this-binding, existing only as a chain pointer to the environment the function captured.
+        // Such calls push that captured environment directly (identifier resolution already skips the empty env — this
+        // removes its allocation/reset/write-back and the extra hop). An arrow function has no this-binding of its own
+        // (https://tc39.es/ecma262/#sec-getthisenvironment).
+        state.SupportsLeafCall = state.SupportsRegisterCall
+            && state.CanUseEmptyFDI
+            && !state.EnvironmentMayEscape
+            && (state.CanSkipThisBinding || function.Type == NodeType.ArrowFunctionExpression);
 
         // Detect direct named self-call (function fib(n) { ...fib(n-1)... }). For these, the single-env
         // reuse cache is useless — only the topmost frame would ever be reusable, every deeper frame

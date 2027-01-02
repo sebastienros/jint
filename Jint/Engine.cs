@@ -2648,27 +2648,13 @@ public sealed partial class Engine : IDisposable
     }
 
     /// <summary>
-    /// Pushes the execution context for an env-less leaf call (State.SupportsLeafCall): both
-    /// environment slots point at the function's captured environment — no callee
-    /// FunctionEnvironment exists for such frames.
+    /// Pushes the execution context of a call or construction of <paramref name="function"/>. A call that needs no
+    /// environment of its own (State.SupportsLeafCall) runs in the one that the function captured.
     /// </summary>
-    internal void EnterLeafCallExecutionContext(
-        IScriptOrModule? scriptOrModule,
-        Environment environment,
-        PrivateEnvironment? privateEnvironment,
-        Realm realm,
-        Native.Function.Function function,
-        bool strict)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void EnterFunctionExecutionContext(Native.Function.Function function, Environment environment, bool strict)
     {
-        _executionContexts.Push(new ExecutionContext(
-            scriptOrModule,
-            lexicalEnvironment: environment,
-            variableEnvironment: environment,
-            privateEnvironment,
-            realm,
-            generator: null,
-            function: function,
-            strict: strict));
+        _executionContexts.PushFunction(function, environment, strict);
         if (_beginsImplicitOperations)
         {
             BeginImplicitOperation();
@@ -5673,12 +5659,11 @@ public sealed partial class Engine : IDisposable
     /// unnecessary here: fixed slots require <c>!ArgumentsObjectNeeded</c>, so there is never one.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal void FunctionDeclarationInstantiationFast<TArgs>(JintFunctionDefinition.State configuration, in TArgs argumentsList)
+    internal static void FunctionDeclarationInstantiationFast<TArgs>(FunctionEnvironment environment, JintFunctionDefinition.State configuration, in TArgs argumentsList)
         where TArgs : struct, IArgumentSource
     {
-        var fastEnv = (FunctionEnvironment) ExecutionContext.LexicalEnvironment;
-        fastEnv.InitializeParametersFast(configuration.ParameterNames, in argumentsList);
-        CompleteFastInstantiation(fastEnv, configuration);
+        environment.InitializeParametersFast(configuration.ParameterNames, in argumentsList);
+        CompleteFastInstantiation(environment, configuration);
     }
 
     /// <summary>

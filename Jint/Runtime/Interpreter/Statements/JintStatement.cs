@@ -46,22 +46,104 @@ internal abstract class JintStatement
     internal Completion ExecuteWithoutStatementChecks(EvaluationContext context) => ExecuteInternal(context);
 
     /// <summary>
-    /// Tight-loop entry: executes the statement for side effects only, skipping the per-statement
-    /// ceremony (PrepareFor, constraint checks, Completion materialization) where an override can
-    /// prove it dead. Callers guarantee that the statement cannot suspend, no exact constraint/debug checks
-    /// (amortized constraints stay live via the caller's own countdown-driven cadence), dead
-    /// completion values, and a statement shape vetted by <see cref="JintForStatement"/>'s tight-body
-    /// predicate (no break/continue/return/labels, so only Normal completions can occur). The base
-    /// implementation falls back to the full <see cref="Execute"/> ceremony.
-    /// <para>
-    /// Overrides must call <see cref="EvaluationContext.ChargeStatement"/> first: it stands in for the
-    /// statement-counting constraint that <see cref="Execute"/> would have charged here, and its cadence
-    /// decides where a statement limit throws.
-    /// </para>
+    /// Runs the statement without a <see cref="Completion"/> and without the checks of <see cref="Execute"/>, for a loop or a
+    /// function body whose statements all have an override of this (<see cref="CanExecuteDirect(Statement, bool)"/>).
     /// </summary>
-    internal virtual void ExecuteDiscarded(EvaluationContext context)
+    /// <returns>
+    /// <see langword="null"/> when the statement completed normally, whose value nothing can observe there, and otherwise
+    /// the value that it returns from the function, or a <see cref="ThrownValue"/> for a throw that is not an exception yet.
+    /// Whoever leaves the last of these statements asks for that one.
+    /// </returns>
+    /// <remarks>
+    /// The caller guarantees that the statement cannot suspend, that neither coverage nor a debugger is there, and that
+    /// the amortized constraints are checked at a bounded rate. An override calls
+    /// <see cref="EvaluationContext.ChargeStatement(StatementOrExpression)"/> first: it stands in for the checks of
+    /// <see cref="Execute"/>, and decides at which statement a limit throws.
+    /// </remarks>
+    internal virtual JsValue? ExecuteDirect(EvaluationContext context)
     {
-        Execute(context);
+        Throw.InvalidOperationException($"{GetType().Name} has no direct execution, but CanExecuteDirect admits it.");
+        return null;
+    }
+
+    /// <summary>
+    /// Whether <see cref="ExecuteDirect"/> can run <paramref name="statement"/>. With
+    /// <paramref name="mayEndFunction"/> it may hold a <c>return</c> or a <c>throw</c>, which the caller then looks for.
+    /// </summary>
+    internal static bool CanExecuteDirect(Statement statement, bool mayEndFunction)
+    {
+        switch (statement.Type)
+        {
+            case NodeType.ExpressionStatement:
+            case NodeType.EmptyStatement:
+                return true;
+
+            case NodeType.ReturnStatement:
+            case NodeType.ThrowStatement:
+                return mayEndFunction;
+
+            case NodeType.VariableDeclaration:
+                // using/await using declarations register dispose resources
+                return ((VariableDeclaration) statement).Kind
+                    is VariableDeclarationKind.Var
+                    or VariableDeclarationKind.Let
+                    or VariableDeclarationKind.Const;
+
+            case NodeType.IfStatement:
+                // A chain of else if can have thousands of arms, so it is walked in a loop.
+                var ifStatement = (IfStatement) statement;
+                while (CanExecuteBranchDirect(ifStatement.Consequent, mayEndFunction))
+                {
+                    if (ifStatement.Alternate is not IfStatement elseIf)
+                    {
+                        return ifStatement.Alternate is null || CanExecuteBranchDirect(ifStatement.Alternate, mayEndFunction);
+                    }
+
+                    ifStatement = elseIf;
+                }
+
+                return false;
+
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>
+    /// The same for every statement of a list.
+    /// </summary>
+    internal static bool CanExecuteDirect(in NodeList<Statement> statements, bool mayEndFunction)
+    {
+        foreach (var statement in statements.AsSpan())
+        {
+            if (!CanExecuteDirect(statement, mayEndFunction))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool CanExecuteBranchDirect(Statement branch, bool mayEndFunction)
+    {
+        // sloppy-mode `if (c) function f() {}` takes the AnnexB var-scope copy path at runtime
+        if (branch is NestedBlockStatement block)
+        {
+            foreach (var statement in block.Body)
+            {
+                // a lexical declaration would require the nested block's own environment
+                if (statement is VariableDeclaration { Kind: not VariableDeclarationKind.Var }
+                    || !CanExecuteDirect(statement, mayEndFunction))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        return CanExecuteDirect(branch, mayEndFunction);
     }
 
     /// <summary>

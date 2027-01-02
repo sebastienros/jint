@@ -1,3 +1,4 @@
+using Jint.Native;
 using Jint.Runtime.Interpreter.Expressions;
 
 namespace Jint.Runtime.Interpreter.Statements;
@@ -39,20 +40,13 @@ internal sealed class JintStackProbeStatement : JintStatement
         return _wrapped.ExecuteWithoutStatementChecks(context);
     }
 
-    internal override void ExecuteDiscarded(EvaluationContext context)
+    internal override JsValue? ExecuteDirect(EvaluationContext context)
     {
         if (JintStackProbeExpression.MustMoveToFreshStack(context))
         {
-            context.Engine._stackGuard.RunOnEmptyStack(ExecuteDiscardedOnFreshStack, context);
-            return;
+            return context.Engine._stackGuard.RunOnEmptyStack(_wrapped.ExecuteDirect, context);
         }
 
-        _wrapped.ExecuteDiscarded(context);
-    }
-
-    private bool ExecuteDiscardedOnFreshStack(EvaluationContext context)
-    {
-        _wrapped.ExecuteDiscarded(context);
-        return true;
+        return _wrapped.ExecuteDirect(context);
     }
 }

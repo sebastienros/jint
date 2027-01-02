@@ -62,20 +62,39 @@ internal readonly struct ExecutionContext : IRefStackElement
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void WriteTo(ref ExecutionContext target)
+        => Write(ref target, ScriptOrModule, LexicalEnvironment, VariableEnvironment, PrivateEnvironment, Realm, Function, Generator, ParserOptions, AsyncFunction, AsyncGenerator, Strict);
+
+    /// <summary>
+    /// Writes every field of the context at <paramref name="target"/>, a place in the array of a stack.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void Write(
+        ref ExecutionContext target,
+        IScriptOrModule? scriptOrModule,
+        Environment lexicalEnvironment,
+        Environment variableEnvironment,
+        PrivateEnvironment? privateEnvironment,
+        Realm realm,
+        Function? function,
+        GeneratorInstance? generator,
+        ParserOptions? parserOptions,
+        AsyncFunctionInstance? asyncFunction,
+        AsyncGeneratorInstance? asyncGenerator,
+        bool strict)
     {
-        ReferenceField.SetReadOnly(in target.ScriptOrModule, ScriptOrModule);
-        ReferenceField.SetReadOnly(in target.LexicalEnvironment, LexicalEnvironment);
-        ReferenceField.SetReadOnly(in target.VariableEnvironment, VariableEnvironment);
-        ReferenceField.SetReadOnly(in target.PrivateEnvironment, PrivateEnvironment);
-        ReferenceField.SetReadOnly(in target.Realm, Realm);
-        ReferenceField.SetReadOnly(in target.Function, Function);
-        ReferenceField.SetReadOnly(in target.Generator, Generator);
-        ReferenceField.SetReadOnly(in target.ParserOptions, ParserOptions);
-        ReferenceField.SetReadOnly(in target.AsyncFunction, AsyncFunction);
-        ReferenceField.SetReadOnly(in target.AsyncGenerator, AsyncGenerator);
+        ReferenceField.SetReadOnly(in target.ScriptOrModule, scriptOrModule);
+        ReferenceField.SetReadOnly(in target.LexicalEnvironment, lexicalEnvironment);
+        ReferenceField.SetReadOnly(in target.VariableEnvironment, variableEnvironment);
+        ReferenceField.SetReadOnly(in target.PrivateEnvironment, privateEnvironment);
+        ReferenceField.SetReadOnly(in target.Realm, realm);
+        ReferenceField.SetReadOnly(in target.Function, function);
+        ReferenceField.SetReadOnly(in target.Generator, generator);
+        ReferenceField.SetReadOnly(in target.ParserOptions, parserOptions);
+        ReferenceField.SetReadOnly(in target.AsyncFunction, asyncFunction);
+        ReferenceField.SetReadOnly(in target.AsyncGenerator, asyncGenerator);
         // MA0168: see ExecutionContextStack.ReplaceTopStrict.
 #pragma warning disable MA0168
-        Unsafe.AsRef(in target.Strict) = Strict;
+        Unsafe.AsRef(in target.Strict) = strict;
 #pragma warning restore MA0168
     }
 

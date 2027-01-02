@@ -55,14 +55,11 @@ internal sealed class JintExpressionStatement : JintStatement<ExpressionStatemen
     }
 
     /// <summary>
-    /// Tight-loop entry: evaluates the expression for side effects only, skipping the
-    /// per-statement ceremony (PrepareFor, constraint checks, Completion construction).
-    /// Callers guarantee that the statement cannot suspend, no constraint/debug checks and dead
-    /// completion values; expression evaluation still tracks the current node for errors.
+    /// Evaluates the expression for its side effects only. Its evaluation tracks the current node for errors.
     /// </summary>
-    internal override void ExecuteDiscarded(EvaluationContext context)
+    internal override JsValue? ExecuteDirect(EvaluationContext context)
     {
-        context.ChargeStatement();
+        context.ChargeStatement(_statement);
 
         if (_expressionCanDiscard)
         {
@@ -70,7 +67,11 @@ internal sealed class JintExpressionStatement : JintStatement<ExpressionStatemen
         }
         else
         {
+            // Some of these, such as a property read, do not say where they are before they evaluate an operand.
+            context.LastSyntaxElement = _statement;
             _expression.GetValue(context);
         }
+
+        return null;
     }
 }

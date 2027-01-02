@@ -87,22 +87,17 @@ internal sealed class JintIfStatement : JintStatement<IfStatement>
     }
 
     /// <summary>
-    /// Tight-loop entry. The enclosing loop's shape predicate guarantees neither branch is a
-    /// FunctionDeclaration (no AnnexB handling) and the frame cannot suspend (no resume probes);
-    /// the branch statements are themselves tight, so no Completion needs materializing.
+    /// See <see cref="JintStatement.ExecuteDirect"/>. <see cref="JintStatement.CanExecuteDirect(Statement, bool)"/> guarantees that
+    /// neither branch is a FunctionDeclaration (no AnnexB handling) and that the branches can run this way too; the
+    /// frame cannot suspend (no resume probes).
     /// </summary>
-    internal override void ExecuteDiscarded(EvaluationContext context)
+    internal override JsValue? ExecuteDirect(EvaluationContext context)
     {
-        context.ChargeStatement();
+        context.ChargeStatement(_statement);
 
-        if (_test.GetBooleanValue(context))
-        {
-            _statementConsequent.ExecuteDiscarded(context);
-        }
-        else
-        {
-            _alternate?.ExecuteDiscarded(context);
-        }
+        return _test.GetBooleanValue(context)
+            ? _statementConsequent.ExecuteDirect(context)
+            : _alternate?.ExecuteDirect(context);
     }
 
     /// <summary>

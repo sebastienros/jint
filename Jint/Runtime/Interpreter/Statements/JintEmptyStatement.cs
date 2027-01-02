@@ -13,8 +13,9 @@ internal sealed class JintEmptyStatement : JintStatement<EmptyStatement>
         return new Completion(CompletionType.Normal, JsEmpty.Instance, _statement);
     }
 
-    internal override void ExecuteDiscarded(EvaluationContext context)
+    internal override JsValue? ExecuteDirect(EvaluationContext context)
     {
-        context.ChargeStatement();
+        context.ChargeStatement(_statement);
+        return null;
     }
 }

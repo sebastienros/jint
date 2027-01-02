@@ -148,14 +148,14 @@ internal sealed class JintDoWhileStatement : JintIterationStatement<DoWhileState
 
             if (single is not null)
             {
-                single.ExecuteDiscarded(context);
+                single.ExecuteDirect(context);
             }
             else if (list is not null)
             {
                 for (var i = 0; i < list.Count; i++)
                 {
                     var statement = list.GetStatement(i);
-                    statement.ExecuteDiscarded(context);
+                    statement.ExecuteDirect(context);
                 }
             }
         } while (test.GetBooleanValue(context));

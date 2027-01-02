@@ -126,10 +126,11 @@ public class CallApplyLaneTests
     public void TheStackTraceIsTheSame(string script)
         => Run(script, array: false).Should().Be(Run(script, array: true)).And.Contain("<anonymous>");
 
-    [TestCase("(function f(n) { return n === 0 ? 'done' : f.call(null, n - 1); })(20000)")]
-    [TestCase("(function f(n) { return n === 0 ? 'done' : f.apply(null, [n - 1]); })(20000)")]
+    // No stack holds a million levels, however small the frames of one are.
+    [TestCase("(function f(n) { return n === 0 ? 'done' : f.call(null, n - 1); })(1000000)")]
+    [TestCase("(function f(n) { return n === 0 ? 'done' : f.apply(null, [n - 1]); })(1000000)")]
     public void ATailCallThroughThemEndsAsBefore(string script)
-        => Run(script, array: false)[..5].Should().Be(Run(script, array: true)[..5]);
+        => ShouldBeOnBothPaths(script, "threw RangeError: Maximum call stack size exceeded");
 
     [TestCase("(function f(n) { return n === 0 ? 0 : 1 + f.call(null, n - 1); })(20)")]
     [TestCase("(function f(n) { return n === 0 ? 0 : 1 + f.apply(null, [n - 1]); })(20)")]

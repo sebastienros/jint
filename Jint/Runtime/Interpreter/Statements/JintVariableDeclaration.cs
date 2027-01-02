@@ -101,15 +101,15 @@ internal sealed class JintVariableDeclaration : JintStatement<VariableDeclaratio
     }
 
     /// <summary>
-    /// Tight-loop entry; see <see cref="JintStatement.ExecuteDiscarded"/>. Declarations complete
+    /// See <see cref="JintStatement.ExecuteDirect"/>. Declarations complete
     /// with an Empty Normal value on every path, so only the Execute wrapper ceremony is skipped;
     /// the current node still needs tracking for error locations. Skipping PrepareFor is safe
     /// because PrepareFor no longer does anything else: it only tracks the node, which this lane
     /// does itself below.
     /// </summary>
-    internal override void ExecuteDiscarded(EvaluationContext context)
+    internal override JsValue? ExecuteDirect(EvaluationContext context)
     {
-        context.ChargeStatement();
+        context.ChargeStatement(_statement);
         context.LastSyntaxElement = _statement;
 
         if (_singleVarSlotDeclaration is { } singleVar)
@@ -117,11 +117,12 @@ internal sealed class JintVariableDeclaration : JintStatement<VariableDeclaratio
             var engine = context.Engine;
             if (TryExecuteVarSlot(context, engine, engine.ExecutionContext.LexicalEnvironment, singleVar))
             {
-                return;
+                return null;
             }
         }
 
         ExecuteInternalSlow(context);
+        return null;
     }
 
     /// <summary>

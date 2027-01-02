@@ -22,4 +22,11 @@ internal sealed class JintReturnStatement : JintStatement<ReturnStatement>
         var value = _argument is not null ? _argument.GetValue(context) : JsValue.Undefined;
         return new Completion(CompletionType.Return, value, _statement);
     }
+
+    internal override JsValue? ExecuteDirect(EvaluationContext context)
+    {
+        context.PrepareFor(_statement);
+        context.ChargeStatement(_statement);
+        return _argument is not null ? _argument.GetValue(context) : JsValue.Undefined;
+    }
 }

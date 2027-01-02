@@ -1,6 +1,5 @@
 ﻿using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
-using System.Runtime.ExceptionServices;
 using System.Threading;
 using Jint.Native.Object;
 using Jint.Native.Promise;
@@ -373,21 +372,9 @@ public sealed class ScriptFunction : Function, IConstructor
         var strict = _strict;
         _functionDefinition.EnsureTailCallMarkers(state, strict);
 
-        // Env-less leaf call: no bindings to create, no this/arguments/new.target route, no
-        // closures — the callee FunctionEnvironment would exist only as a chain pointer, so the
-        // frame runs against the captured environment directly. `arguments` are intentionally
-        // ignored (0 params, no arguments object). Strictness rides on the pushed execution
-        // context (set in CallLeaf), so no separate scope is needed here.
-        if (state.SupportsLeafCall && !_engine._isDebugMode && !_isClassConstructor)
-        {
-            return CallLeaf(strict);
-        }
-
-        // Fixed-slot synchronous call: shares its whole body with the register-argument entry point
-        // (CallFromRegisters) through CallCore, which the ArrayArguments source specializes back to
-        // reading this very array. Disjoint from the leaf arm above — SupportsLeafCall requires
-        // CanUseEmptyFDI (no slots at all) while SupportsRegisterCall requires CanUseFastFDI (at
-        // least one). Anything else falls through to the general arm below unchanged.
+        // Fixed-slot or binding-free synchronous call: shares its whole body with the register-argument entry point
+        // (CallFromRegisters) through CallCore, which the ArrayArguments source specializes back to reading this very
+        // array. Anything else falls through to the general arm below.
         if (state.SupportsRegisterCall && !_engine._isDebugMode && !_isClassConstructor)
         {
             return CallCore(thisObject, new ArrayArguments(arguments), state);
@@ -430,7 +417,7 @@ public sealed class ScriptFunction : Function, IConstructor
 
             if (abrupt is not null)
             {
-                RaiseFromExpressionBody(context, abrupt);
+                JintStatementList.RaiseAt(context, abrupt, _functionDefinition!.Function.Body);
             }
 
             environmentIsReusable = state.EnvironmentIsReusable(_engine);
@@ -491,33 +478,8 @@ public sealed class ScriptFunction : Function, IConstructor
         }
 
         // With a debugger each level takes the throw, because HandleException reports it.
-        var isThrow = _engine._isDebugMode
-            ? JintStatementList.IsAbruptCompletion(exception, ref abrupt)
-            : JintStatementList.IsThrowWithoutLocation(exception, ref abrupt);
-
-        return isThrow || JintStatementList.LacksLocation(exception) && ExceptionFilter.Keep(exception, ref abrupt);
-    }
-
-    /// <summary>
-    /// Raises again what <see cref="IsRaisedByExpressionBody"/> took: a throw as the end of a body with a statement list
-    /// raises it, and an exception of .NET as it is, with its location.
-    /// </summary>
-    /// <remarks>
-    /// Called behind the catch and not in it. Only leaving the catch gives back the stack that the exception unwound, and a
-    /// catch that does something makes the frame of every call larger, which costs recursion depth.
-    /// </remarks>
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private void RaiseFromExpressionBody(EvaluationContext context, Exception exception)
-    {
-        var body = _functionDefinition!.Function.Body;
-        if (!ThrowCompletion.Is(exception))
-        {
-            JintStatementList.AttachLocation(_engine, exception, body);
-            ExceptionDispatchInfo.Capture(exception).Throw();
-        }
-
-        var completion = JintStatementList.HandleException(context, exception, body);
-        Throw.JavaScriptException(_engine, completion.Value, in completion);
+        return _engine._isDebugMode && JintStatementList.IsAbruptCompletion(exception, ref abrupt)
+               || JintStatementList.NeedsLocation(exception, ref abrupt);
     }
 
     /// <summary>
@@ -591,7 +553,7 @@ public sealed class ScriptFunction : Function, IConstructor
             // recursive pool so another simultaneously live frame can reuse env + slots.
             if (funcEnv._slots is { } recursiveSlots)
             {
-                System.Array.Clear(recursiveSlots, 0, recursiveSlots.Length);
+                ClearSlots(recursiveSlots);
             }
             var pool = _envReuse as RecursiveEnvPool;
             if (pool is null)
@@ -609,7 +571,7 @@ public sealed class ScriptFunction : Function, IConstructor
             var definition = _functionDefinition!;
             if (funcEnv._slots is { } slots)
             {
-                System.Array.Clear(slots, 0, slots.Length);
+                ClearSlots(slots);
                 definition.ParkSlots(slots);
             }
 
@@ -640,6 +602,24 @@ public sealed class ScriptFunction : Function, IConstructor
     }
 
     /// <summary>
+    /// Clears the slots of an activation. Most functions have a few, for which a loop costs less than the call.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void ClearSlots(Binding[] slots)
+    {
+        if (slots.Length > 4)
+        {
+            System.Array.Clear(slots, 0, slots.Length);
+            return;
+        }
+
+        for (var i = 0; i < slots.Length; i++)
+        {
+            slots[i] = default;
+        }
+    }
+
+    /// <summary>
     /// The shared body behind this function's two fast synchronous [[Call]] entry points — the
     /// array-backed <see cref="Call"/> arm and the register-backed <see cref="CallFromRegisters"/> —
     /// generic over where the argument values live, so the JIT specializes it per source and the
@@ -647,77 +627,78 @@ public sealed class ScriptFunction : Function, IConstructor
     /// </summary>
     /// <remarks>
     /// Covers only what both callers gate on: <see cref="JintFunctionDefinition.State.SupportsRegisterCall"/>
-    /// (fixed-slot FDI, neither generator nor async), not in debug mode, not a class constructor.
-    /// Those preconditions are exactly what removes the three things <see cref="Call"/>'s general arm
-    /// still carries — the async DisposeResources deferral, the JsArguments materialization (fixed
-    /// slots require !ArgumentsObjectNeeded) and the debugger's OnReturnPoint hook. Everything else
+    /// (an instantiation with fixed slots or none at all, neither generator nor async), not in debug mode, not a class
+    /// constructor. Those preconditions are exactly what removes the three things <see cref="Call"/>'s general arm
+    /// still carries — the async DisposeResources deferral, the JsArguments materialization (the gate
+    /// requires !ArgumentsObjectNeeded) and the debugger's OnReturnPoint hook. Everything else
     /// is step for step the general arm.
     /// </remarks>
     private JsValue CallCore<TArgs>(JsValue thisObject, in TArgs args, JintFunctionDefinition.State state)
         where TArgs : struct, IArgumentSource
     {
-        FunctionEnvironment? funcEnv = null;
+        var engine = _engine;
+        FunctionEnvironment? localEnv = null;
+        Node? position = null;
         Exception? abrupt = null;
 
         try
         {
-            var localEnv = PrepareForOrdinaryCall(Undefined, state, _strict);
-
-            // Capture funcEnv for end-of-call pool return when bindings can't escape.
-            if (!state.EnvironmentMayEscape)
+            if (state.SupportsLeafCall)
             {
-                funcEnv = localEnv;
+                // No binding to create and nothing that would ask this activation for its this value, so its environment
+                // would only point to the captured one. Arguments have no parameter to go to.
+                engine.EnterFunctionExecutionContext(this, _environment!, _strict);
             }
-
-            // Bodies that provably never resolve this/super/new.target leave the this-binding
-            // Uninitialized. Debug mode, which always binds, is excluded by the gate.
-            if (!state.CanSkipThisBinding)
+            else
             {
-                OrdinaryCallBindThis(localEnv, thisObject);
+                localEnv = PrepareForOrdinaryCall(Undefined, state, _strict);
+
+                // Bodies that provably never resolve this/super/new.target leave the this-binding
+                // Uninitialized. Debug mode, which always binds, is excluded by the gate.
+                if (!state.CanSkipThisBinding)
+                {
+                    OrdinaryCallBindThis(localEnv, thisObject);
+                }
+
+                if (state.CanUseFastFDI)
+                {
+                    Engine.FunctionDeclarationInstantiationFast(localEnv, state, in args);
+                }
             }
 
             // actual call
-            var context = _engine._evaluationContext;
-
-            // The value is returned in here because a completion that leaves the try would be one more copy for each call.
+            var context = engine._evaluationContext;
             try
             {
-                var result = _functionDefinition!.EvaluateBodyFast(context, in args, state);
-
-                // Not async by the gate, so disposal is never deferred to AsyncBlockStart. Fixed slots also mean that the
-                // body has no environment but the function's own (see DisposeBodyResources).
-                result = localEnv.DisposeResources(result);
-
-                if (result.Type == CompletionType.Throw)
-                {
-                    Throw.JavaScriptException(_engine, result.Value, in result);
-                }
-
-                if (result.Type == CompletionType.Return)
-                {
-                    return result.Value;
-                }
+                return _functionDefinition!.EvaluateBodyFast(context, localEnv, ref position);
             }
-            catch (Exception e) when (IsRaisedByExpressionBody(e, ref abrupt))
+            catch (Exception e) when (position is not null && LeavesBody(context, e, position, ref abrupt))
             {
             }
 
-            if (abrupt is not null)
-            {
-                RaiseFromExpressionBody(context, abrupt);
-            }
+            JintStatementList.RaiseAt(context, abrupt!, position!);
+            return Undefined;
         }
         finally
         {
-            if (funcEnv is not null)
+            // Hand the environment back when its bindings can't escape.
+            if (localEnv is not null && !state.EnvironmentMayEscape)
             {
-                ReturnEnvironment(funcEnv, state);
+                ReturnEnvironment(localEnv, state);
             }
-            _engine.LeaveExecutionContext();
-        }
 
-        return Undefined;
+            engine.LeaveExecutionContext();
+        }
     }
+
+    /// <summary>
+    /// The exception filter around a body that has no handler of its own: an expression, or statements that run directly.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool LeavesBody(EvaluationContext context, Exception exception, Node position, [NotNullWhen(true)] ref Exception? abrupt)
+        => position is Statement
+            ? JintStatementList.LeavesDirectBody(context, exception, ref abrupt)
+            : IsRaisedByExpressionBody(exception, ref abrupt);
 
     /// <summary>
     /// The register-argument [[Call]] entry point: same observable behaviour as <see cref="Call"/>,
@@ -904,38 +885,6 @@ public sealed class ScriptFunction : Function, IConstructor
                     callStack.ReleaseTailRetention(entry.Key, entry.Value);
                 }
             }
-        }
-    }
-
-    /// <summary>
-    /// The env-less [[Call]] arm for <see cref="JintFunctionDefinition.State.SupportsLeafCall"/>
-    /// functions: pushes an execution context whose environments are the captured environment
-    /// itself, runs the body statement list, and maps the completion exactly like the ordinary
-    /// arm (Return → value, fall-through → undefined, Throw → JavaScriptException).
-    /// Function-level DisposeResources is skipped deliberately: a leaf body cannot register
-    /// function-level dispose resources (no lexical declarations), and running dispose against
-    /// the CAPTURED environment would drain the enclosing function's pending `using` resources
-    /// mid-lifetime. Nested blocks own their disposal end-to-end.
-    /// </summary>
-    private JsValue CallLeaf(bool strict)
-    {
-        var engine = _engine;
-        engine.EnterLeafCallExecutionContext(_scriptOrModule, _environment!, _privateEnvironment, _realm, this, strict);
-        try
-        {
-            var context = engine._evaluationContext;
-            var result = _functionDefinition!.EvaluateLeafBody(context);
-
-            if (result.Type == CompletionType.Throw)
-            {
-                Throw.JavaScriptException(engine, result.Value, in result);
-            }
-
-            return result.Type == CompletionType.Return ? result.Value : Undefined;
-        }
-        finally
-        {
-            engine.LeaveExecutionContext();
         }
     }
 
@@ -1132,7 +1081,7 @@ public sealed class ScriptFunction : Function, IConstructor
     private ObjectInstance ConstructSynthesized(JsCallArguments arguments, JsValue newTarget, ObjectInstance? instance)
     {
         var engine = _engine;
-        engine.EnterLeafCallExecutionContext(_scriptOrModule, _environment!, _privateEnvironment, _realm, this, strict: true);
+        engine.EnterFunctionExecutionContext(this, _environment!, strict: true);
         try
         {
             var context = engine._evaluationContext;

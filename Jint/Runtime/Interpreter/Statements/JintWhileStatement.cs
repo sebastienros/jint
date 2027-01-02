@@ -14,7 +14,7 @@ internal sealed class JintWhileStatement : JintIterationStatement<WhileStatement
     private readonly bool _testMaySuspend;
 
     // Tight-lane state, mirroring JintForStatement: a structurally-Normal body executes via
-    // ExecuteDiscarded with no per-statement ceremony, in a loop that cannot suspend. While has
+    // ExecuteDirect with no per-statement ceremony, in a loop that cannot suspend. While has
     // no loop-env flattening machinery, so bodies with lexical declarations (which need a fresh
     // block environment per iteration) stay on the generic path.
     private readonly bool _tightBodyEligible;
@@ -153,14 +153,14 @@ internal sealed class JintWhileStatement : JintIterationStatement<WhileStatement
 
             if (single is not null)
             {
-                single.ExecuteDiscarded(context);
+                single.ExecuteDirect(context);
             }
             else if (list is not null)
             {
                 for (var i = 0; i < list.Count; i++)
                 {
                     var statement = list.GetStatement(i);
-                    statement.ExecuteDiscarded(context);
+                    statement.ExecuteDirect(context);
                 }
             }
         }

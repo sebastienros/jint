@@ -307,30 +307,37 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
         => _statementList is not null ? _statementList.Execute(context) : ExecuteSingle(context);
 
     /// <summary>
-    /// Tight-loop entry; see <see cref="JintStatement.ExecuteDiscarded"/>. Valid only for blocks
-    /// without lexical declarations (enforced by the enclosing loop's shape predicate), so no block
-    /// environment is created or attached.
+    /// See <see cref="JintStatement.ExecuteDirect"/>. Only for a block without lexical declarations, which
+    /// <see cref="JintStatement.CanExecuteDirect(Statement, bool)"/> ensures, so no environment is created or attached.
     /// </summary>
-    internal void ExecuteDiscardedContents(EvaluationContext context)
+    internal JsValue? ExecuteDirectContents(EvaluationContext context)
     {
-        if (_singleStatement is not null)
+        Node? position = null;
+        Exception? abrupt = null;
+        JsValue? end = null;
+        try
         {
-            // ExecuteSingle runs the statement directly, so only that statement is charged — matched here
-            // by its own ExecuteDiscarded.
-            _singleStatement.ExecuteDiscarded(context);
-            return;
+            if (_singleStatement is not null)
+            {
+                // Charged as ExecuteSingle charges it: the statement, and not the block.
+                position = _singleStatement._statement;
+                end = _singleStatement.ExecuteDirect(context);
+            }
+            else
+            {
+                end = _statementList!.ExecuteDirect(context, ref position);
+            }
+        }
+        catch (Exception e) when (position is not null && JintStatementList.NeedsLocation(e, ref abrupt))
+        {
         }
 
-        // The list form runs through JintStatementList.Execute, which charges once for the block itself
-        // before charging each contained statement; reproduce that first charge here.
-        context.ChargeStatement();
-
-        var list = _statementList!;
-        var count = list.Count;
-        for (var i = 0; i < count; i++)
+        if (abrupt is not null)
         {
-            list.GetStatement(i).ExecuteDiscarded(context);
+            JintStatementList.RaiseAt(context, abrupt, position!);
         }
+
+        return end;
     }
 
     private Completion ExecuteSingle(EvaluationContext context)

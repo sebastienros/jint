@@ -64,9 +64,12 @@ internal sealed class FunctionEnvironment : DeclarativeEnvironment
         // The last `this` stays until the next one is bound: most calls of a function have the same, and nothing reads
         // it while the status says that there is none.
         ReferenceField.Set(ref _outerEnv, outerEnv);
-        _thisBindingStatus = functionObject._functionDefinition?.Function.Type is NodeType.ArrowFunctionExpression
-            ? ThisBindingStatus.Lexical
-            : ThisBindingStatus.Uninitialized;
+        if (_thisBindingStatus != ThisBindingStatus.Lexical)
+        {
+            // An environment serves one definition, so that of an arrow function stays one.
+            _thisBindingStatus = ThisBindingStatus.Uninitialized;
+        }
+
         // Keep the dictionary's grown capacity: a pooled env is reused for the same State (same binding
         // names), so the next call refills it with an identical key count. Dropping back to the dummy
         // arrays would force the dictionary to re-grow on every call (see 3d-cube's DrawLine: 2 params
