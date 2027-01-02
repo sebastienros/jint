@@ -54,6 +54,9 @@ internal sealed class JintIdentifierExpression : JintExpression
 
     public Environment.BindingName Identifier => _identifier;
 
+    /// <summary>Whether the last read found the variable in a slot, which may hold a number unboxed.</summary>
+    internal bool ReadsSlot => _slotCache.HasLocation;
+
     /// <summary>
     /// Reads this identifier as a raw double when it resolves to a slot-stored number binding,
     /// without materializing a JsNumber. Returns false for everything else (binding not slot-stored,

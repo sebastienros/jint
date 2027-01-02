@@ -154,6 +154,19 @@ public class StringAppendInPlaceTests
         held!.AsString().Should().Be("abc");
     }
 
+    [Test]
+    public void ADebuggerReadOfAScriptLevelLetKeepsItsText()
+    {
+        JsValue? held = null;
+        Engine? engine = null;
+        TestHelpers.TestAtBreak(
+            e => (engine = e).Execute("let s = 'a'; s += 'b'; s += 'c'; debugger; s += 'd'; s += 'e';"),
+            (_, info) => held = info.CurrentScopeChain.First(scope => scope.BindingNames.Contains("s")).GetBindingValue("s"));
+
+        held!.AsString().Should().Be("abc");
+        engine!.Evaluate("s").AsString().Should().Be("abcde");
+    }
+
     /// <summary>
     /// A binding that owned a string comes to hold a number: through a numeric compound assignment and an increment,
     /// and through a <c>+=</c> whose right-hand side makes the binding own a string after the lane read its number and

@@ -78,6 +78,8 @@ public class SuspensionAtEveryOperandTests
     [TestCase("let x = 1, y; y = x = «t(2)»; r = [x, y];")]
     [TestCase("let x = 1; x += «t(2)»; x = x * «t(5)»; x -= «t(1)» * «t(2)»; r = x;")]
     [TestCase("let s = 'a'; s += «t('b')»; s += «t('c')» + «t('d')»; s = s + «t('e')»; r = s;")]
+    [TestCase("let s = 'a', i = 5; s += 'b'; s += `<${i}${«t(1.5)»}${i}>`; s += i; s += «t(2)»; s += `${«t('c')»}${i}`; r = s;")]
+    [TestCase("let s = 'a', i = 5; s = s + 'b'; s = s + «t(1.5)»; s = `${s}<${i}${«t((s = 'z', 2))»}>`; s = s + i; s = `${s}${i}`; r = s;")]
     [TestCase("const q = { p: 1 }; «o('a', q)».p += «t(2)»; «o('b', q)»[«key('k', 'p')»] **= «num('n', 2)»; r = q;")]
     [TestCase("const q = { p: 0, n: null }; «o('a', q)».p ||= «t(2)»; «o('b', q)»[«key('k', 'n')»] ??= «t(3)»; «o('c', q)».p &&= «t(4)»; r = q;")]
     [TestCase("const q = { p: 1 }; «o('a', q)».p ||= «t(2)»; «o('b', q)»[«key('k', 'p')»] ??= «t(3)»; r = q;")]

@@ -111,7 +111,7 @@ public sealed class JsNumber : JsValue, IEquatable<JsNumber>
         var longValue = (long) value;
         if (longValue == value && value is > long.MinValue and < long.MaxValue && !NumberInstance.IsNegativeZero(value))
         {
-            return longValue == -1 ? IntegerNegativeOne : Create(longValue);
+            return Create(longValue);
         }
 
         return CreateNumberUnlikely(value);
@@ -148,15 +148,7 @@ public sealed class JsNumber : JsValue, IEquatable<JsNumber>
         return _intToJsValue[value];
     }
 
-    internal static JsNumber Create(sbyte value)
-    {
-        var temp = _intToJsValue;
-        if ((uint) value < (uint) temp.Length)
-        {
-            return temp[value];
-        }
-        return new JsNumber(value);
-    }
+    internal static JsNumber Create(sbyte value) => Create((int) value);
 
     public static JsNumber Create(int value)
     {
@@ -200,6 +192,11 @@ public sealed class JsNumber : JsValue, IEquatable<JsNumber>
         if ((ulong) value < (ulong) _intToJsValue.Length)
         {
             return _intToJsValue[value];
+        }
+
+        if (value == -1)
+        {
+            return IntegerNegativeOne;
         }
 
         return new JsNumber(value);

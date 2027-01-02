@@ -22,6 +22,7 @@ public class PlainNumericAssignBenchmark
     private IsolatedScript _sumAssign;
     private IsolatedScript _divAssign;
     private IsolatedScript _mixed;
+    private IsolatedScript _sumElements;
 
     [GlobalSetup]
     public void Setup()
@@ -41,9 +42,16 @@ public class PlainNumericAssignBenchmark
             function f() { var a = 0.0, b = 0.25, d = 0.0; for (var i = 0; i < 1000000; i++) { a = a + b; d = a - b; } return d; }
             f();
             """);
+
+        // an operand that is neither a variable nor a literal, so the assignment leaves the lane of the rows above
+        _sumElements = IsolatedScript.Warm("""
+            function f() { var s = 0.5, a = [1, 2, 3, 4, 5, 6, 7, 8]; for (var i = 0; i < 1000000; i++) { s = s + a[i & 7]; } return s; }
+            f();
+            """);
     }
 
     [Benchmark] public JsValue SumAssign() => _sumAssign.Run();
     [Benchmark] public JsValue DivAssign() => _divAssign.Run();
     [Benchmark] public JsValue Mixed() => _mixed.Run();
+    [Benchmark] public JsValue SumElements() => _sumElements.Run();
 }

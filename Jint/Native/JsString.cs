@@ -90,6 +90,9 @@ public class JsString : JsValue, IEquatable<JsString>, IEquatable<string>
         }
     }
 
+    /// <summary>Room for the text of any number, which has 26 characters at most.</summary>
+    internal const int MaxNumberLength = 32;
+
     private const int AsciiMax = 126;
     private static readonly JsString[] _charToJsValue;
     private static readonly JsString[] _charToStringJsValue;
@@ -718,7 +721,7 @@ public class JsString : JsValue, IEquatable<JsString>, IEquatable<string>
     /// <c>+=</c> whose result went into a declarative binding (a function or block variable, a catch or eval
     /// variable) stores it <em>owned</em> (<see cref="Runtime.Environments.BindingFlags.OwnsString"/>) and marks it
     /// <see cref="IsExtensibleInPlace"/>; the binding's next <c>+=</c> then extends that instance itself
-    /// (<see cref="AppendInPlace"/>) instead of allocating, and stores nothing. That is sound because nothing but
+    /// (<see cref="AppendInPlace(Realm, string)"/>) instead of allocating, and stores nothing. That is sound because nothing but
     /// the binding can hold it: the value of the <c>+=</c> expression is marked shared when it is used, and every
     /// read of a binding's value — <see cref="Runtime.Environments.Binding.Value"/>, an identifier read (through the
     /// <see cref="Runtime.InternalTypes.ReadHook"/> bit an owned instance carries), or a slot reader's out-of-line
@@ -782,6 +785,13 @@ public class JsString : JsValue, IEquatable<JsString>, IEquatable<string>
         /// binding since the <c>+=</c> that produced it.
         /// </summary>
         internal bool IsExtensibleInPlace => _ownership == Ownership.Owned;
+
+        /// <summary>
+        /// <see cref="IsExtensibleInPlace"/>, and nothing has been appended since the string was read at
+        /// <paramref name="length"/>: a right-hand side may append to the variable itself, which leaves it owning this
+        /// same instance, only longer.
+        /// </summary>
+        internal bool IsExtensibleFrom(int length) => IsExtensibleInPlace && _length == length;
 
         /// <summary>
         /// Taken by a binding storing a value its <c>+=</c> has just created, which nothing else holds. Refused for an
@@ -956,6 +966,61 @@ public class JsString : JsValue, IEquatable<JsString>, IEquatable<string>
             _value = null!;
         }
 
+        /// <summary><see cref="AppendInPlace(Realm, string)"/> for text that no string holds.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal void AppendInPlace(Realm realm, ReadOnlySpan<char> value)
+        {
+            Debug.Assert(_ownership == Ownership.Owned, "only an instance a binding owns, and nothing has read, is extended in place");
+
+            var length = _length;
+            ThrowIfLengthExceeded(realm, (long) length + value.Length);
+            if (value.Length == 0)
+            {
+                return;
+            }
+
+            _chunk = ExtendWithText(realm, value);
+            _length = length + value.Length;
+            _value = null!;
+        }
+
+        /// <summary><see cref="AppendInPlace(Realm, string)"/> for the text of a number.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal void AppendInPlace(Realm realm, double value)
+        {
+            if (TypeConverter.CachedText(value) is { } cached)
+            {
+                AppendInPlace(realm, cached);
+                return;
+            }
+
+            // Into the chunk itself where that is this value's own to extend; see Extend.
+            var chunk = _chunk;
+            if (chunk is not null)
+            {
+                var used = _length - chunk.Offset;
+                if (chunk.Used == used
+                    && chunk.Chars.Length - used >= MaxNumberLength
+                    && ReferenceEquals(chunk.Owner, realm._concatenationOwner))
+                {
+                    var end = new ValueStringBuilder(chunk.Chars.AsSpan(used));
+                    TypeConverter.AppendUncachedNumber(ref end, value);
+                    var length = end.Length;
+                    Debug.Assert(length <= MaxNumberLength, "the builder would have moved on to a buffer of its own");
+                    ThrowIfLengthExceeded(realm, (long) _length + length);
+                    chunk.Used = used + length;
+                    _length += length;
+                    _value = null!;
+                    return;
+                }
+            }
+
+            var text = new ValueStringBuilder(stackalloc char[MaxNumberLength]);
+            TypeConverter.AppendUncachedNumber(ref text, value);
+            AppendInPlace(realm, text.AsSpan());
+            text.Dispose();
+        }
+
         /// <summary>
         /// This value as a compound assignment read it, when it was <paramref name="length"/> characters long. The
         /// right-hand side runs after that read and may append to the same binding, which extends this very instance.
@@ -1030,9 +1095,9 @@ public class JsString : JsValue, IEquatable<JsString>, IEquatable<string>
 
         /// <summary>
         /// <see cref="Extend"/> for text no string holds: the operand <see cref="Append(Realm, ConcatenatedString)"/>
-        /// has copied into a buffer. Apart from Extend, which the <c>+=</c> lanes inline, so that their helper calls
-        /// keep passing a string: a span argument costs the method that makes the call a zeroed stack slot on every
-        /// call, the in-place append's included.
+        /// has copied into a buffer, a number, or the parts of a template. Apart from Extend, which the <c>+=</c> lanes
+        /// inline, so that their helper calls keep passing a string: a span argument costs the method that makes the call
+        /// a zeroed stack slot on every call, the in-place append's included.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         private Chunk ExtendWithText(Realm realm, ReadOnlySpan<char> value)

@@ -137,8 +137,7 @@ public class HostStringImmutabilityTests
 
     /// <summary>
     /// A script-level <c>let</c> lives in the global environment's declarative record, which the host, every later
-    /// script and a snapshot all read. A <c>+=</c> on it never extends the string in place, so each of them keeps the
-    /// text it read.
+    /// script and a snapshot all read. Each of them keeps the text it read.
     /// </summary>
     [Test]
     public void AGlobalLetReadByTheHostDoesNotChangeWhenScriptAppendsToIt()
@@ -165,6 +164,41 @@ public class HostStringImmutabilityTests
         engine.Execute("s += 'd'; s += 'e';");
 
         engine.Evaluate("t + '|' + o.p + '|' + s").AsString().Should().Be("abc|abc|abcde");
+    }
+
+    [Test]
+    public void AGlobalLetReadByAModuleDoesNotChangeWhenScriptAppendsToIt()
+    {
+        using var engine = new Engine();
+        engine.Execute("let s = 'a'; s += 'b'; s += 'c'; 0;");
+        engine.Modules.Add("m", "export const copy = s; export function read() { return s; }");
+        var ns = engine.Modules.Import("m");
+
+        engine.Execute("s += 'd'; s += 'e'; 0;");
+        var read = engine.Invoke(ns.Get("read"));
+        engine.Execute("s += 'f'; s += 'g'; 0;");
+
+        ns.Get("copy").AsString().Should().Be("abc");
+        read.AsString().Should().Be("abcde");
+        engine.Evaluate("s").AsString().Should().Be("abcdefg");
+    }
+
+    /// <summary>
+    /// The global object holds no lexical binding: <see cref="Engine.GetValue(string)"/> does not find one, and
+    /// <see cref="Engine.SetValue(string, JsValue)"/> defines a property that the binding hides.
+    /// </summary>
+    [Test]
+    public void AHostValueOfTheSameNameLeavesAGlobalLetAsItIs()
+    {
+        using var engine = new Engine();
+        engine.Execute("let s = 'a'; s += 'b'; s += 'c'; 0;");
+
+        engine.GetValue("s").IsUndefined().Should().BeTrue();
+        engine.SetValue("s", "host");
+        engine.Execute("s += 'd'; s += 'e'; 0;");
+
+        engine.GetValue("s").AsString().Should().Be("host");
+        engine.Evaluate("s").AsString().Should().Be("abcde");
     }
 
     [Test]

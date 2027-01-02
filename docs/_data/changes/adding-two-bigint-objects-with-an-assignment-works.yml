@@ -1,0 +1,4 @@
+page: language
+kind: fix
+title: "`+=` adds two BigInt objects, as `+` does"
+refs: [5370]

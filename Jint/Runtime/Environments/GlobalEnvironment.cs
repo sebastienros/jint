@@ -824,8 +824,7 @@ internal sealed class GlobalDeclarativeEnvironment : Environment
 /// </summary>
 /// <remarks>
 /// The slot array is made with the segment and stays the same one: a lane holds a reference into it while the right-hand
-/// side of an assignment runs, and that may run another script, which gets a segment of its own. A binding never owns the
-/// string it holds (<see cref="BindingFlags.NeverOwnsString"/>), because a host, every later script and a snapshot read it.
+/// side of an assignment runs, and that may run another script, which gets a segment of its own.
 /// </remarks>
 internal sealed class GlobalLexicalSegment : DeclarativeEnvironment
 {

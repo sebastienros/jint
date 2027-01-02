@@ -572,7 +572,7 @@ internal sealed class CachedHoistingScope
     /// the same time build the same.
     /// </summary>
     internal SlotLayout? GlobalLexicals
-        => LexNames.Declarations.Count == 0 ? null : _globalLexicals ??= SlotLayout.Build(LexNames.Declarations, isGlobal: true);
+        => LexNames.Declarations.Count == 0 ? null : _globalLexicals ??= SlotLayout.Build(LexNames.Declarations);
 
     private SlotLayout? _globalLexicals;
 }
@@ -628,6 +628,6 @@ internal static class AstPreparationExtensions
     /// </summary>
     internal static SlotLayout? GetGlobalLexicals(this Script script, List<ScopedDeclaration> lexNames)
     {
-        return script.UserData is CachedHoistingScope cached ? cached.GlobalLexicals : SlotLayout.Build(lexNames, isGlobal: true);
+        return script.UserData is CachedHoistingScope cached ? cached.GlobalLexicals : SlotLayout.Build(lexNames);
     }
 }

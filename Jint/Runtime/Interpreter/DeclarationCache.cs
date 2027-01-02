@@ -130,7 +130,7 @@ internal static class DeclarationCacheBuilder
     /// The names of <paramref name="declarations"/>, which are <paramref name="count"/> in all, and the uninitialized
     /// binding that each of them has when its scope is entered, in slot order.
     /// </summary>
-    internal static void BuildSlots(List<ScopedDeclaration> declarations, int count, bool isGlobal, out Key[] names, out Binding[] templates)
+    internal static void BuildSlots(List<ScopedDeclaration> declarations, int count, out Key[] names, out Binding[] templates)
     {
         names = new Key[count];
         templates = new Binding[count];
@@ -140,7 +140,7 @@ internal static class DeclarationCacheBuilder
             foreach (var name in declaration.BoundNames)
             {
                 names[index] = name;
-                templates[index] = Binding.ForLexicalDeclaration(declaration.IsConstantDeclaration, isGlobal);
+                templates[index] = Binding.ForLexicalDeclaration(declaration.IsConstantDeclaration);
                 index++;
             }
         }

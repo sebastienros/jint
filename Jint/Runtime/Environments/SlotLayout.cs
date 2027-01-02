@@ -23,7 +23,7 @@ internal sealed class SlotLayout
     /// <summary>
     /// The layout of a scope's lexical declarations, or null when they declare no name.
     /// </summary>
-    internal static SlotLayout? Build(List<ScopedDeclaration> declarations, bool isGlobal)
+    internal static SlotLayout? Build(List<ScopedDeclaration> declarations)
     {
         var count = 0;
         foreach (var declaration in declarations)
@@ -36,7 +36,7 @@ internal sealed class SlotLayout
             return null;
         }
 
-        DeclarationCacheBuilder.BuildSlots(declarations, count, isGlobal, out var names, out var templates);
+        DeclarationCacheBuilder.BuildSlots(declarations, count, out var names, out var templates);
         return new SlotLayout(names, templates);
     }
 
@@ -53,14 +53,14 @@ internal sealed class SlotLayout
         }
 
         // const, using and await using all create immutable bindings
-        var template = Binding.ForLexicalDeclaration(isConstant: declaration.Kind != VariableDeclarationKind.Let, isGlobal: false);
+        var template = Binding.ForLexicalDeclaration(isConstant: declaration.Kind != VariableDeclarationKind.Let);
         var templates = new Binding[names.Count];
         templates.AsSpan().Fill(template);
         return new SlotLayout(names.ToArray(), templates);
     }
 
     internal static SlotLayout ForGlobalName(Key name, bool isConstant)
-        => new([name], [Binding.ForLexicalDeclaration(isConstant, isGlobal: true)]);
+        => new([name], [Binding.ForLexicalDeclaration(isConstant)]);
 
     internal Key[] Names { get; }
 

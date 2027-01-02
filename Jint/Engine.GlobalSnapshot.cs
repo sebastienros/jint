@@ -605,9 +605,18 @@ public sealed class GlobalSnapshot
         var captured = new List<LexicalSegmentState>();
         for (var segment = declarativeRecord.LastSegment; segment is not null; segment = segment.Previous)
         {
-            // A copy of the bindings as they are, which reads no value. That is enough because no binding of the global
-            // record owns a string (BindingFlags.NeverOwnsString), so nothing extends one behind the snapshot.
-            captured.Add(new LexicalSegmentState(segment, (Binding[]) segment._slots!.Clone()));
+            // The bindings as they are. A string that one owns is read, which ends the ownership, so that no append
+            // extends it behind the snapshot.
+            var slots = segment._slots!;
+            for (var i = 0; i < slots.Length; i++)
+            {
+                if (slots[i].OwnsString)
+                {
+                    DeclarativeEnvironment.ReadSlot(ref slots[i]);
+                }
+            }
+
+            captured.Add(new LexicalSegmentState(segment, (Binding[]) slots.Clone()));
         }
 
         return captured.Count == 0 ? [] : captured.ToArray();
