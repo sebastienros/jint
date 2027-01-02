@@ -1,8 +1,8 @@
 ﻿namespace Jint.Tests.Runtime;
 
 /// <summary>
-/// Pins the semantics of the for-statement tight loop (JintForStatement.TightForBody): it engages
-/// for expression-statements-only bodies in frames where completion values are dead, and must be
+/// Pins the semantics of the for-statement tight loop (LoopBody): it engages
+/// for bodies of simple statements in frames where completion values are dead, and must be
 /// indistinguishable from the generic path.
 /// </summary>
 public class TightLoopTests
@@ -125,7 +125,7 @@ public class TightLoopTests
     {
         var engine = new Engine();
         // same computation twice: the first shape is tight-eligible (if/else chain + var decls),
-        // the second carries a never-taken break that structurally disqualifies it, forcing the
+        // the second carries a labelled statement that structurally disqualifies it, forcing the
         // generic path — both must agree
         var result = engine.Evaluate("""
             (function () {
@@ -152,7 +152,7 @@ public class TightLoopTests
                         else if (z % 7 == 0) counts[3]++;
                         else counts[4]++;
                         var v = counts.length;
-                        if (x > 100000) break;
+                        never: ;
                     }
                     return counts.join(',');
                 }
@@ -244,8 +244,7 @@ public class TightLoopTests
     public void BreakContinueReturnBodiesKeepExactSemantics()
     {
         var engine = new Engine();
-        // break/continue/return statements structurally disqualify the tight path; semantics
-        // must be untouched
+        // a break/continue/return ends the pass of the tight path; LoopBodyTests has the other loops
         var result = engine.Evaluate("""
             (function () {
                 var s = '';

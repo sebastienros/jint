@@ -23,10 +23,10 @@ Governs `Jint/Runtime/Interpreter/` and `Jint/Runtime/Coverage/`.
 
 - **A lane that skips `RunBeforeExecuteStatementChecks` owes three things:**
   1. It stands down while `ShouldRunPerStatementChecks` is set.
-  2. It calls `RunAmortizedConstraintChecks` at a bounded rate.
+  2. It calls `RunAmortizedConstraintChecks` at a bounded rate, with the number of statements that run until the next call.
   3. It calls `ChargeStatement` once per statement.
 
-  The first alone is not enough: with only a statement limit set, that flag is false. `JintForStatement` is the model. A function body
+  The first alone is not enough: with only a statement limit set, that flag is false. `LoopBody` is the model. A function body
   that runs through `ExecuteDirect` does not stand down: `ChargeStatement(statement)` runs the exact constraints as well.
 - **A lane that gives a statement's result without running it also asks `BypassStatementFastPaths`**, or coverage and the debugger
   miss the statement.

@@ -14,6 +14,12 @@ namespace Jint.Benchmark;
 /// declares a <c>const</c>, so that every iteration has a scope of its own.
 /// <see cref="GuardThrowLoop"/> has a guard whose <c>throw</c> never runs. In <see cref="CaughtThrowLoop"/> every tenth
 /// iteration throws to a <c>catch</c> around the loop in the same function.
+/// <see cref="BranchConstLoop"/> declares a <c>const</c> in the block of an <c>if</c>, which every second iteration enters.
+/// <see cref="BranchVarLoop"/> is its control: the same work with a <c>var</c>, which needs no scope.
+/// <see cref="CallWithLoop"/> calls a function with a loop of one iteration, 20,000 times, so what it costs to get into and
+/// out of the loop counts. <see cref="CallWithoutLoop"/> is its control: the same call without the loop.
+/// <see cref="WhileIncrement"/> is a <c>while</c> loop with one small statement. It is set up last: it showed that the JIT
+/// can build a loop from what it saw in the loops before, which a row that runs first cannot show.
 ///
 /// <para><b>Engine isolation.</b> Every row gets its own engine, warmed with its own script and
 /// nothing else (see <see cref="IsolatedScript"/>). It used to be one engine warmed with all
@@ -50,6 +56,11 @@ public class LoopDispatchBenchmarks
     private IsolatedScript _forOfConstBody;
     private IsolatedScript _guardThrowLoop;
     private IsolatedScript _caughtThrowLoop;
+    private IsolatedScript _branchConstLoop;
+    private IsolatedScript _branchVarLoop;
+    private IsolatedScript _callWithLoop;
+    private IsolatedScript _callWithoutLoop;
+    private IsolatedScript _whileIncrement;
 
     /// <summary>
     /// The base64 decoder shape: a table of 128 numbers in which every fourth entry is -1 and is skipped.
@@ -62,6 +73,16 @@ public class LoopDispatchBenchmarks
             for (var i = 0; i < 100000; i++) { {{body}} }
             if (acc !== 2399616) { throw new Error('wrong result: ' + acc); }
             return acc;
+        }
+        f();
+        """));
+
+    private static IsolatedScript WarmBranchLoop(string declaration) => IsolatedScript.Warm(Engine.PrepareScript($$"""
+        function f() {
+            var n = 0;
+            for (var i = 0; i < 100000; i++) { if (i & 1) { {{declaration}} x = i & 63; n += x; } }
+            if (n !== 1599744) { throw new Error('wrong result: ' + n); }
+            return n;
         }
         f();
         """));
@@ -219,7 +240,29 @@ public class LoopDispatchBenchmarks
             }
             f();
             """));
+
+        _branchConstLoop = WarmBranchLoop("const");
+        _branchVarLoop = WarmBranchLoop("var");
+
+        _callWithLoop = WarmCalls("for (var i = 0; i < n; i++) { s += i; }");
+        _callWithoutLoop = WarmCalls("var i = 0; s += i;");
+
+        _whileIncrement = IsolatedScript.Warm(Engine.PrepareScript("""
+            function f() { var i = 0; while (i < 100000) { i++; } return i; }
+            f();
+            """));
     }
+
+    private static IsolatedScript WarmCalls(string body) => IsolatedScript.Warm(Engine.PrepareScript($$"""
+        function g(n) { var s = 1; {{body}} return s; }
+        function f() {
+            var s = 0;
+            for (var k = 0; k < 20000; k++) { s += g(1); }
+            if (s !== 20000) { throw new Error('wrong result: ' + s); }
+            return s;
+        }
+        f();
+        """));
 
     [Benchmark(Baseline = true)]
     public JsValue EmptyLoop() => _emptyLoop.Run();
@@ -280,4 +323,19 @@ public class LoopDispatchBenchmarks
 
     [Benchmark]
     public JsValue CaughtThrowLoop() => _caughtThrowLoop.Run();
+
+    [Benchmark]
+    public JsValue BranchConstLoop() => _branchConstLoop.Run();
+
+    [Benchmark]
+    public JsValue BranchVarLoop() => _branchVarLoop.Run();
+
+    [Benchmark]
+    public JsValue CallWithLoop() => _callWithLoop.Run();
+
+    [Benchmark]
+    public JsValue CallWithoutLoop() => _callWithoutLoop.Run();
+
+    [Benchmark]
+    public JsValue WhileIncrement() => _whileIncrement.Run();
 }

@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Jint.Native;
 using Jint.Native.Disposable;
 using Jint.Runtime.Environments;
@@ -11,6 +12,7 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
     private readonly JintStatementList? _statementList;
     private readonly JintStatement? _singleStatement;
     private readonly BlockState _blockState;
+    private readonly bool _hasOwnScope;
 
     // Whether a throw that only passes the single statement may go on as the exception it is; see JintStatementList.OnlyPasses.
     private readonly bool _letsThrowsPass;
@@ -35,7 +37,7 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
     {
         _blockState = GetState(blockStatement);
         var letsThrowsPass = !takesThrows && !_blockState.MaySuspend;
-        var hasOwnScope = _blockState.Declarations.Count > 0;
+        _hasOwnScope = _blockState.Declarations.Count > 0;
 
         if (blockStatement.Body.Count == 1)
         {
@@ -43,12 +45,12 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
             // function declaration its var-scope alias in - see JintFunctionDeclarationStatement.
             _singleStatement = BuildBlockLevel(blockStatement.Body[0]);
             // A declaration that is alone in its block has no use, so its throw may cost more: nothing here restores the scope.
-            _letsThrowsPass = letsThrowsPass && !hasOwnScope;
+            _letsThrowsPass = letsThrowsPass && !_hasOwnScope;
             (_singleStatement as JintExpressionStatement)?.MarkStatementPosition(YieldStatementPosition.SingleStatementBlock);
         }
         else
         {
-            _statementList = new JintStatementList(blockStatement, blockStatement.Body, blockLevel: true, letsThrowsPass: letsThrowsPass, hasOwnScope: hasOwnScope);
+            _statementList = new JintStatementList(blockStatement, blockStatement.Body, blockLevel: true, letsThrowsPass: letsThrowsPass, hasOwnScope: _hasOwnScope);
         }
     }
 
@@ -109,37 +111,7 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
             else
             {
                 oldEnv = engine.ExecutionContext.LexicalEnvironment;
-
-                if (blockState.Layout is { } layout)
-                {
-                    // Try to reuse this handler's cached environment (per engine by construction)
-                    var cachedEnv = _cachedEnv;
-
-                    if (cachedEnv is not null)
-                    {
-                        _cachedEnv = null;
-                        // Reuse environment: re-attach the outer reference (slots were already reset
-                        // and the outer chain detached when the env was parked).
-                        cachedEnv._outerEnv = oldEnv;
-                        blockEnv = cachedEnv;
-                    }
-                    else
-                    {
-                        // Create new environment with fixed-slot storage
-                        blockEnv = layout.CreateEnvironment(engine, oldEnv);
-                        if (blockState.DeclaresFunction)
-                        {
-                            JintStatementList.InstantiateBlockFunctions(blockEnv, blockState.DeclarationCache);
-                        }
-                    }
-                }
-                else
-                {
-                    blockEnv = JintEnvironment.NewDeclarativeEnvironment(engine, oldEnv);
-                    JintStatementList.BlockDeclarationInstantiation(blockEnv, blockState.DeclarationCache);
-                }
-
-                engine.UpdateLexicalEnvironment(blockEnv);
+                blockEnv = EnterScope(engine, oldEnv);
             }
         }
 
@@ -207,11 +179,57 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
     }
 
     /// <summary>
+    /// Makes the environment of the block current, with its declarations instantiated.
+    /// https://tc39.es/ecma262/#sec-block-runtime-semantics-evaluation steps 2 to 4
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private DeclarativeEnvironment EnterScope(Engine engine, Environment outer)
+    {
+        DeclarativeEnvironment blockEnv;
+        var blockState = _blockState;
+        if (blockState.Layout is { } layout)
+        {
+            blockEnv = TakeEnvironment(engine, layout, outer);
+            if (blockState.DeclaresFunction)
+            {
+                // always a new environment, because a function can keep the one it is in
+                JintStatementList.InstantiateBlockFunctions(blockEnv, blockState.DeclarationCache);
+            }
+        }
+        else
+        {
+            blockEnv = JintEnvironment.NewDeclarativeEnvironment(engine, outer);
+            JintStatementList.BlockDeclarationInstantiation(blockEnv, blockState.DeclarationCache);
+        }
+
+        engine.UpdateLexicalEnvironment(blockEnv);
+        return blockEnv;
+    }
+
+    /// <summary>
+    /// The environment that <see cref="Park"/> kept, or a new one, with every binding as it is when the block is entered.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal DeclarativeEnvironment TakeEnvironment(Engine engine, SlotLayout layout, Environment outer)
+    {
+        // Per engine by construction. Its slots were reset and its outer chain detached when it was parked.
+        var cachedEnv = _cachedEnv;
+        if (cachedEnv is null)
+        {
+            return layout.CreateEnvironment(engine, outer);
+        }
+
+        _cachedEnv = null;
+        cachedEnv._outerEnv = outer;
+        return cachedEnv;
+    }
+
+    /// <summary>
     /// Keeps the environment for the next run of this block, once the block has been left. It is reset here, so that it
     /// does not root the scope chain and the values of the last run until then. With the debugger on nothing is kept:
     /// a host can hold the environment since a breakpoint, as a scope or in a closure.
     /// </summary>
-    private void Park(Engine engine, DeclarativeEnvironment blockEnv)
+    internal void Park(Engine engine, DeclarativeEnvironment blockEnv)
     {
         if (_blockState.CanReuseEnvironment && !engine._isDebugMode)
         {
@@ -307,10 +325,34 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
         => _statementList is not null ? _statementList.Execute(context) : ExecuteSingle(context);
 
     /// <summary>
-    /// See <see cref="JintStatement.ExecuteDirect"/>. Only for a block without lexical declarations, which
-    /// <see cref="JintStatement.CanExecuteDirect(Statement, bool)"/> ensures, so no environment is created or attached.
+    /// See <see cref="JintStatement.ExecuteDirect"/>. A block is not charged for here: its list does that, and a single
+    /// statement is charged for in place of the block, as in <see cref="ExecuteBlock"/>.
     /// </summary>
-    internal JsValue? ExecuteDirectContents(EvaluationContext context)
+    internal override JsValue? ExecuteDirect(EvaluationContext context)
+        => _hasOwnScope ? ExecuteDirectInScope(context) : ExecuteDirectContents(context);
+
+    /// <summary>
+    /// The same in an environment of its own. The <c>finally</c> leaves it after an exception too: what takes that may be in
+    /// the same function, and goes on in the environment that is current then. There is no resource to dispose
+    /// (<see cref="JintStatement.CanExecuteDirect(Statement, bool)"/>).
+    /// </summary>
+    private JsValue? ExecuteDirectInScope(EvaluationContext context)
+    {
+        var engine = context.Engine;
+        var outer = engine.ExecutionContext.LexicalEnvironment;
+        var scope = EnterScope(engine, outer);
+        try
+        {
+            return ExecuteDirectContents(context);
+        }
+        finally
+        {
+            engine.UpdateLexicalEnvironment(outer);
+            Park(engine, scope);
+        }
+    }
+
+    private JsValue? ExecuteDirectContents(EvaluationContext context)
     {
         Node? position = null;
         Exception? abrupt = null;

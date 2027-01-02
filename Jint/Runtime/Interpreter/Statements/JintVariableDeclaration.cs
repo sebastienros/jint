@@ -10,6 +10,7 @@ internal sealed class JintVariableDeclaration : JintStatement<VariableDeclaratio
 {
     private readonly ResolvedDeclaration[] _declarations;
     private readonly ResolvedDeclaration? _singleVarSlotDeclaration;
+    private readonly ResolvedDeclaration? _singleLexicalSlotDeclaration;
 
     /// <summary>
     /// Whether a suspension can leave the list part-way through: more than one declarator, and one of
@@ -96,6 +97,10 @@ internal sealed class JintVariableDeclaration : JintStatement<VariableDeclaratio
         {
             _singleVarSlotDeclaration = _declarations[0];
         }
+        else if (_declarations.Length == 1 && _declarations[0].CanUseSlotLane)
+        {
+            _singleLexicalSlotDeclaration = _declarations[0];
+        }
 
         _tracksDeclaratorIndex = _declarations.Length > 1 && SuspensionPoints.AnyMaySuspend(statement.Declarations.AsSpan());
     }
@@ -120,9 +125,47 @@ internal sealed class JintVariableDeclaration : JintStatement<VariableDeclaratio
                 return null;
             }
         }
+        else if (_singleLexicalSlotDeclaration is { } singleLexical && TryInitializeLexicalSlot(context, singleLexical))
+        {
+            return null;
+        }
 
         ExecuteInternalSlow(context);
         return null;
+    }
+
+    /// <summary>
+    /// <c>let x = expr</c> or <c>const x = expr</c> in a scope with slots, for an initializer that cannot suspend. A number
+    /// goes into the slot as it is, as <see cref="JintExpression.EvaluateAndDiscard"/> of an assignment stores it.
+    /// </summary>
+    private static bool TryInitializeLexicalSlot(EvaluationContext context, ResolvedDeclaration declaration)
+    {
+        if (context.Engine.ExecutionContext.LexicalEnvironment is not DeclarativeEnvironment { _slotNames: not null } environment)
+        {
+            return false;
+        }
+
+        var slot = SlotLane.Find(ref declaration.Lane, environment, declaration.LeftIdentifierExpression!.Identifier.Key);
+        if (slot < 0)
+        {
+            return false;
+        }
+
+        if (declaration.Init is null)
+        {
+            environment.InitializeSlotBinding(slot, JsValue.Undefined);
+        }
+        else if (declaration.Init.EvaluateNumberOrValue(context, out var number) is { } value)
+        {
+            environment.InitializeSlotBinding(slot, value);
+        }
+        else
+        {
+            ref var binding = ref environment._slots![slot];
+            binding = binding.WithUnboxedNumber(number);
+        }
+
+        return true;
     }
 
     /// <summary>
