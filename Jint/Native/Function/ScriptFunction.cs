@@ -1,4 +1,6 @@
-﻿using System.Runtime.CompilerServices;
+﻿using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using Jint.Native.Object;
 using Jint.Native.Promise;
@@ -280,6 +282,7 @@ public sealed class ScriptFunction : Function, IConstructor
         }
 
         FunctionEnvironment? funcEnv = null;
+        Exception? abrupt = null;
 
         try
         {
@@ -311,7 +314,21 @@ public sealed class ScriptFunction : Function, IConstructor
             // actual call
             var context = _engine._evaluationContext;
 
-            var result = _functionDefinition.EvaluateBody(context, this, arguments, state);
+            Completion result;
+            try
+            {
+                result = _functionDefinition.EvaluateBody(context, this, arguments, state);
+            }
+            catch (Exception e) when (IsRaisedByExpressionBody(e, ref abrupt))
+            {
+                result = Completion.Empty();
+            }
+
+            if (abrupt is not null)
+            {
+                RaiseFromExpressionBody(context, abrupt);
+            }
+
             if (state.EnvironmentIsReusable(_engine))
             {
                 funcEnv = localEnv;
@@ -356,6 +373,50 @@ public sealed class ScriptFunction : Function, IConstructor
         }
 
         return Undefined;
+    }
+
+    /// <summary>
+    /// The exception filter around the body of a call. An arrow function whose body is an expression has no statement list
+    /// that says where a throw was while the function is still on the call stack, so the call does it. It costs next to
+    /// nothing there until something is thrown, unlike a method with a catch around the expression.
+    /// https://tc39.es/ecma262/#sec-runtime-semantics-evaluateconcisebody
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool IsRaisedByExpressionBody(Exception exception, [NotNullWhen(true)] ref Exception? abrupt)
+    {
+        if (_functionDefinition!.Function.Body is FunctionBody)
+        {
+            return false;
+        }
+
+        // With a debugger each level takes the throw, because HandleException reports it.
+        var isThrow = _engine._isDebugMode
+            ? ThrowCompletion.Is(exception)
+            : JintStatementList.IsThrowWithoutLocation(exception);
+
+        return (isThrow || JintStatementList.LacksLocation(exception)) && ExceptionFilter.Keep(exception, ref abrupt);
+    }
+
+    /// <summary>
+    /// Raises again what <see cref="IsRaisedByExpressionBody"/> took: a throw as the end of a body with a statement list
+    /// raises it, and an exception of .NET as it is, with its location.
+    /// </summary>
+    /// <remarks>
+    /// Called behind the catch and not in it. Only leaving the catch gives back the stack that the exception unwound, and a
+    /// catch that does something makes the frame of every call larger, which costs recursion depth.
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void RaiseFromExpressionBody(EvaluationContext context, Exception exception)
+    {
+        var body = _functionDefinition!.Function.Body;
+        if (!ThrowCompletion.Is(exception))
+        {
+            JintStatementList.AttachLocation(_engine, exception, body);
+            ExceptionDispatchInfo.Capture(exception).Throw();
+        }
+
+        var completion = JintStatementList.HandleException(context, exception, body);
+        Throw.JavaScriptException(_engine, completion.Value, in completion);
     }
 
     /// <summary>
@@ -472,6 +533,7 @@ public sealed class ScriptFunction : Function, IConstructor
         where TArgs : struct, IArgumentSource
     {
         FunctionEnvironment? funcEnv = null;
+        Exception? abrupt = null;
 
         try
         {
@@ -493,20 +555,32 @@ public sealed class ScriptFunction : Function, IConstructor
             // actual call
             var context = _engine._evaluationContext;
 
-            var result = _functionDefinition!.EvaluateBodyFast(context, in args, state);
-
-            // Not async by the gate, so disposal is never deferred to AsyncBlockStart. Fixed slots also mean that the
-            // body has no environment but the function's own (see DisposeBodyResources).
-            result = localEnv.DisposeResources(result);
-
-            if (result.Type == CompletionType.Throw)
+            // The value is returned in here because a completion that leaves the try would be one more copy for each call.
+            try
             {
-                Throw.JavaScriptException(_engine, result.Value, in result);
+                var result = _functionDefinition!.EvaluateBodyFast(context, in args, state);
+
+                // Not async by the gate, so disposal is never deferred to AsyncBlockStart. Fixed slots also mean that the
+                // body has no environment but the function's own (see DisposeBodyResources).
+                result = localEnv.DisposeResources(result);
+
+                if (result.Type == CompletionType.Throw)
+                {
+                    Throw.JavaScriptException(_engine, result.Value, in result);
+                }
+
+                if (result.Type == CompletionType.Return)
+                {
+                    return result.Value;
+                }
+            }
+            catch (Exception e) when (IsRaisedByExpressionBody(e, ref abrupt))
+            {
             }
 
-            if (result.Type == CompletionType.Return)
+            if (abrupt is not null)
             {
-                return result.Value;
+                RaiseFromExpressionBody(context, abrupt);
             }
         }
         finally

@@ -228,12 +228,11 @@ internal sealed class JintStatementList
         {
             if (thrown is JintException)
             {
-                c = HandleException(context, thrown, temp[i].Statement);
+                c = HandleException(context, thrown, temp[i].Statement._statement);
             }
             else
             {
-                var locationNode = (Node?) context.Engine._lastSyntaxElement ?? temp[i].Statement._statement;
-                ExceptionDataHelper.TryAttachJavaScriptLocation(thrown, context.Engine, locationNode.Location);
+                AttachLocation(context.Engine, thrown, temp[i].Statement._statement);
                 throw;
             }
         }
@@ -308,22 +307,40 @@ internal sealed class JintStatementList
     internal static bool ShouldCatch(Exception exception)
         => exception is GeneratorReturnException
            || ThrowCompletion.Is(exception)
-           || (exception is not JintException && !ExceptionDataHelper.HasJavaScriptLocation(exception));
+           || LacksLocation(exception);
 
-    internal static Completion HandleException(EvaluationContext context, Exception exception, JintStatement? s)
+    /// <summary>
+    /// The exception filter of code that has no statement list around it and only has to say where a throw was: the
+    /// expression that is the body of an arrow function. It takes a throw that has no location yet. One that has a location
+    /// passes, because rethrowing it at each level would cost a nested dispatch.
+    /// </summary>
+    internal static bool IsThrowWithoutLocation(Exception exception)
+        => (exception is not JavaScriptException error || error.Location == default) && ThrowCompletion.Is(exception);
+
+    /// <summary>
+    /// Whether <paramref name="exception"/> is one of .NET that has no JavaScript location yet, which the innermost
+    /// statement list, block or arrow function attaches.
+    /// </summary>
+    internal static bool LacksLocation(Exception exception)
+        => exception is not JintException && !ExceptionDataHelper.HasJavaScriptLocation(exception);
+
+    internal static void AttachLocation(Engine engine, Exception exception, Node statement)
+        => ExceptionDataHelper.TryAttachJavaScriptLocation(exception, engine, (engine._lastSyntaxElement ?? statement).Location);
+
+    internal static Completion HandleException(EvaluationContext context, Exception exception, Node node)
     {
         // A return() resumption that a yield inside this statement received: the statement ends with that return
         // completion, exactly as it would had the yield been the whole statement (the ReturnRequested test in
         // Execute). It is not an exception as far as the script or the debugger is concerned.
         if (exception is GeneratorReturnException generatorReturn)
         {
-            return new Completion(CompletionType.Return, generatorReturn.Value, s!._statement);
+            return new Completion(CompletionType.Return, generatorReturn.Value, node);
         }
 
         var completion = exception switch
         {
-            JavaScriptException javaScriptException => CreateThrowCompletion(s, javaScriptException),
-            _ => new Completion(CompletionType.Throw, ThrowCompletion.ValueOf(exception, context.Engine.Realm), (exception as TypeErrorException)?.Node ?? s!._statement)
+            JavaScriptException javaScriptException => CreateThrowCompletion(node, javaScriptException),
+            _ => new Completion(CompletionType.Throw, ThrowCompletion.ValueOf(exception, context.Engine.Realm), (exception as TypeErrorException)?.Node ?? node)
         };
 
         // A throw raised while a return() resumption is on its way out - an iterator's return() failing as the loop
@@ -360,9 +377,8 @@ internal sealed class JintStatementList
         }
     }
 
-    private static Completion CreateThrowCompletion(JintStatement? s, JavaScriptException v)
+    private static Completion CreateThrowCompletion(Node source, JavaScriptException v)
     {
-        Node source = s!._statement;
         if (v.Location != default)
         {
             source = AstExtensions.CreateLocationNode(v.Location);
