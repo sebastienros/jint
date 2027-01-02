@@ -30,6 +30,7 @@ public class MethodCallBenchmark
     private IsolatedScript _methodCallThis;
     private IsolatedScript _methodCallCaptured;
     private IsolatedScript _freeFunctionCall;
+    private IsolatedScript _earlyReturnCall;
 
     /// <summary>Also the script of the recursion-limit pair in <see cref="ConstrainedExecutionBenchmark"/>.</summary>
     internal const string FreeFunctionCallSource = """
@@ -67,6 +68,13 @@ public class MethodCallBenchmark
 
         _freeFunctionCall = IsolatedScript.Warm(Engine.PrepareScript(FreeFunctionCallSource, strict: true), CreateEngine);
 
+        _earlyReturnCall = IsolatedScript.Warm(Engine.PrepareScript("""
+            function f(a) { if (a < 0) return 0; return a; }
+            var s = 0;
+            for (var i = 0; i < 1000000; i++) { s = f(i & 1023); }
+            s;
+            """, strict: true), CreateEngine);
+
         _arrayPushPop = IsolatedScript.Warm(Engine.PrepareScript(
             "var a = []; for (var i = 0; i < 1000000; i++) { a.push(i); a.pop(); } a.length;", strict: true), CreateEngine);
         _userProtoMethod = IsolatedScript.Warm(Engine.PrepareScript("""
@@ -86,6 +94,12 @@ public class MethodCallBenchmark
 
     [Benchmark]
     public JsValue FreeFunctionCall() => _freeFunctionCall.Run();
+
+    /// <summary>
+    /// <see cref="FreeFunctionCall"/> with a body of two statements, of which the first may return.
+    /// </summary>
+    [Benchmark]
+    public JsValue EarlyReturnCall() => _earlyReturnCall.Run();
 
     // Prototype-method calls — resolved on the receiver's prototype, the case the prototype-method inline
     // cache targets (own-method calls above already hit the own-property cache). Prepared in Setup().
