@@ -2244,6 +2244,11 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
         // whatever the start, and the end cannot wrap
         for (uint c = 0; c < length; c++)
         {
+            if (c > 0 && c % Engine.ConstraintCheckInterval == 0)
+            {
+                _engine.Constraints.Check();
+            }
+
             if (source.TryGetValue(sourceStartIndex + c, out var subElement))
             {
                 SetIndexValue(targetStartIndex, subElement, updateLength: false);
