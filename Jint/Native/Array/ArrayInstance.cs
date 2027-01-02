@@ -1630,9 +1630,10 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
     /// <summary>
     /// Bulk-moves a contiguous range of dense slots: equivalent to
     /// <c>Array.Copy(_dense, sourceIndex, _dense, destIndex, count)</c>, growing the backing
-    /// if needed. Returns <c>false</c> if the array is sparse, the prototype chain can observe
-    /// element access (so per-element semantics differ from a memmove), or the move would
-    /// overflow <see cref="MaxDenseArrayLength"/>. Caller is responsible for clearing any
+    /// if needed. Returns <c>false</c> if the array is sparse or the move would
+    /// overflow <see cref="MaxDenseArrayLength"/>. The caller must have already verified
+    /// <see cref="CanUseFastAccess"/>, without which the prototype chain can observe element access and
+    /// per-element semantics differ from a memmove, and is responsible for clearing any
     /// vacated tail slots and updating <c>_length</c>.
     /// </summary>
     internal bool TryMoveDenseRange(uint sourceIndex, uint destIndex, uint count)
@@ -1643,7 +1644,7 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
         }
 
         var dense = _dense;
-        if (dense is null || !CanUseFastAccess)
+        if (dense is null)
         {
             return false;
         }
@@ -1659,10 +1660,14 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
             dense = _dense!;
         }
 
-        System.Array.Copy(dense, sourceIndex, dense, destIndex, count);
+        System.Array.Copy(dense, (int) sourceIndex, dense, (int) destIndex, (int) count);
 
-        // a hole that moved has emptied the slot it moved to
-        ForgetDescriptorsOfHoles(destIndex, destIndex + count);
+        if (_sparse is not null)
+        {
+            // a hole that moved has emptied the slot it moved to
+            ForgetDescriptorsOfHoles(destIndex, destIndex + count);
+        }
+
         return true;
     }
 
@@ -1701,7 +1706,10 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
         if (startIndex < end)
         {
             System.Array.Clear(dense, (int) startIndex, (int) (end - startIndex));
-            ForgetDescriptorsOfHoles(startIndex, end);
+            if (_sparse is not null)
+            {
+                ForgetDescriptorsOfHoles(startIndex, end);
+            }
         }
     }
 
