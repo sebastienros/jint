@@ -438,6 +438,59 @@ public class DirectBodyTests
         }
         try { f(3); } catch (e) { e }
         """,
+        """
+        function g() { return 1; }
+        function f(n) {
+            if (n) {
+                for (const x of g()) { }
+            }
+        }
+        f(3)
+        """,
+        """
+        function g() { return 1; }
+        function f(n) {
+            if (n)
+                for (const x of g()) { }
+        }
+        f(3)
+        """,
+        """
+        function g() { return 1; }
+        function f(n) {
+            {
+                for (const [x] of [g()]) { }
+            }
+        }
+        f(3)
+        """,
+        """
+        function g() { return { [Symbol.iterator]() { return { next() { return 1; } }; } }; }
+        function f(n) {
+            if (n) {
+                for (var x of g()) { }
+            }
+        }
+        f(3)
+        """,
+        """
+        function g() { return {}; }
+        function f(n) {
+            if (n) {
+                if (g().x.y) { }
+            }
+        }
+        f(3)
+        """,
+        """
+        function g() { return {}; }
+        function f(n) {
+            if (n) {
+                while (g().x.y) { }
+            }
+        }
+        f(3)
+        """,
     ];
 
     private static Engine CreateEngine(Action<Options>? configure = null)
