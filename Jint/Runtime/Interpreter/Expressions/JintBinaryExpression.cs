@@ -153,8 +153,9 @@ internal abstract class JintBinaryExpression : JintExpression
         /// A host <see cref="ArrayLikeObject"/> answers from its own O(1) count, but only while
         /// <c>ArrayLikeObject.TryReadLength</c>'s guard proves that read is the one <c>[[Get]]</c> would
         /// make — a tampered accessor, an own `length`, or a re-pointed prototype declines here and the
-        /// generic path invokes the accessor. Everything else — typed arrays, proxies, arguments, plain
-        /// objects — declines.
+        /// generic path invokes the accessor. A typed array answers under the guard of
+        /// <see cref="JsTypedArray.TryReadLength"/>, unless a reference resolver wants to see the read.
+        /// Everything else — proxies, arguments, plain objects — declines.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static bool TryReadLengthBound(JintIdentifierExpression baseIdentifier, ref SlotLocationCache cache, Engine engine, Environments.Environment env, out double value)
@@ -181,6 +182,14 @@ internal abstract class JintBinaryExpression : JintExpression
             if (baseValue is ArrayLikeObject arrayLike && arrayLike.TryReadLength(out var arrayLikeLength))
             {
                 value = arrayLikeLength;
+                return true;
+            }
+
+            if (baseValue is JsTypedArray typedArray
+                && !engine._resolverWatchesValueBase
+                && typedArray.TryReadLength(out var typedArrayLength))
+            {
+                value = typedArrayLength;
                 return true;
             }
 

@@ -3,8 +3,8 @@
 /// <summary>
 /// Pins the semantics of the member-bound arm of the comparison lane (`i &lt; arr.length` /
 /// `i &lt; s.length` in JintBinaryExpression): the length is re-read live every iteration,
-/// only JsArray and JsString bases engage, and every other base (plain objects with getters,
-/// proxies, typed arrays, arguments, null/undefined) declines to the generic path with its
+/// only bases whose length needs no script engage (see <see cref="TypedArrayLengthTests"/> for typed
+/// arrays), and every other base (plain objects with getters, proxies, arguments, null/undefined) declines to the generic path with its
 /// observable behavior intact.
 /// </summary>
 public class LengthBoundLaneTests
@@ -160,7 +160,7 @@ public class LengthBoundLaneTests
     }
 
     [Test]
-    public void TypedArrayAndArgumentsBasesDeclineButStayCorrect()
+    public void TypedArrayAndArgumentsBasesStayCorrect()
     {
         var engine = new Engine();
         var result = engine.Evaluate("""

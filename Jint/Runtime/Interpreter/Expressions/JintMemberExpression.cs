@@ -1090,11 +1090,20 @@ internal sealed class JintMemberExpression : JintExpression
         // A host collection's `length`, answered from its own O(1) count with no descriptor and no accessor
         // invocation - but only while ArrayLikeObject's guard proves that read is the one [[Get]] would make.
         // The build-time name test is what keeps this off every other member node.
-        if (_readsLengthName
-            && baseObject is ArrayLikeObject arrayLikeReceiver
-            && arrayLikeReceiver.TryReadLength(out var arrayLikeLength))
+        if (_readsLengthName)
         {
-            return JsNumber.Create(arrayLikeLength);
+            if (baseObject is ArrayLikeObject arrayLikeReceiver
+                && arrayLikeReceiver.TryReadLength(out var arrayLikeLength))
+            {
+                return JsNumber.Create(arrayLikeLength);
+            }
+
+            // The same for a typed array, whose `length` is a getter two prototypes up.
+            if (baseObject is JsTypedArray typedArray
+                && typedArray.TryReadLength(out var typedArrayLength))
+            {
+                return JsNumber.Create(typedArrayLength);
+            }
         }
 
         if ((baseObject._type & InternalTypes.OrdinaryGet) != InternalTypes.Empty)
