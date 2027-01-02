@@ -60,7 +60,7 @@ internal sealed class JintUnaryExpression : JintExpression
             if (value is not null)
             {
                 // valid for caching
-                var evaluatedValue = EvaluateMinus(value);
+                var evaluatedValue = BoxNumber(Negate(value, out var number), number);
                 return new JintConstantExpression(expression, evaluatedValue);
             }
         }
@@ -202,12 +202,7 @@ internal sealed class JintUnaryExpression : JintExpression
                 }
                 else
                 {
-                    var intVal = (int) argNum;
-                    if (intVal != argNum)
-                    {
-                        intVal = TypeConverter.ToInt32(argNum);
-                    }
-                    number = ~intVal;
+                    number = ~TypeConverter.ToInt32(argNum);
                 }
 
                 return null;
@@ -222,26 +217,12 @@ internal sealed class JintUnaryExpression : JintExpression
             switch (_operator)
             {
                 case Operator.UnaryPlus:
-                    number = TypeConverter.ToNumber(argVal);
+                    number = ToNumber(context, _expression, argVal);
                     return null;
                 case Operator.UnaryNegation:
-                    var minusRes = EvaluateMinus(argVal);
-                    if (minusRes.IsNumber())
-                    {
-                        number = Unsafe.As<JsNumber>(minusRes)._value;
-                        return null;
-                    }
-                    number = 0;
-                    return minusRes;
+                    return Negate(context, _expression, argVal, out number);
                 case Operator.BitwiseNot:
-                    var numeric = TypeConverter.ToNumeric(argVal);
-                    if (numeric.IsNumber())
-                    {
-                        number = ~TypeConverter.ToInt32(numeric);
-                        return null;
-                    }
-                    number = 0;
-                    return JsBigInt.Create(~numeric.AsBigInt());
+                    return BitwiseNot(context, _expression, argVal, out number);
             }
         }
 
@@ -267,7 +248,7 @@ internal sealed class JintUnaryExpression : JintExpression
                         return result;
                     }
 
-                    return TypeConverter.ToNumber(v);
+                    return ToNumber(context, _expression, v);
                 }
             case Operator.UnaryNegation:
                 {
@@ -278,7 +259,7 @@ internal sealed class JintUnaryExpression : JintExpression
                         {
                             return JsNumber.Create(-argNum);
                         }
-                        return EvaluateMinus(argVal);
+                        return BoxNumber(Negate(context, _expression, argVal, out argNum), argNum);
                     }
 
                     var v = _argument.GetValue(context);
@@ -293,7 +274,7 @@ internal sealed class JintUnaryExpression : JintExpression
                         return result;
                     }
 
-                    return EvaluateMinus(v);
+                    return BoxNumber(Negate(context, _expression, v, out var number), number);
                 }
             case Operator.BitwiseNot:
                 {
@@ -302,17 +283,10 @@ internal sealed class JintUnaryExpression : JintExpression
                         var argVal = _argument.EvaluateNumberOrValue(context, out var argNum);
                         if (argVal is null)
                         {
-                            var intVal = (int) argNum;
-                            if (intVal != argNum)
-                            {
-                                intVal = TypeConverter.ToInt32(argNum);
-                            }
-                            return JsNumber.Create(~intVal);
+                            return JsNumber.Create(~TypeConverter.ToInt32(argNum));
                         }
-                        var numeric = TypeConverter.ToNumeric(argVal);
-                        return numeric.IsNumber()
-                            ? JsNumber.Create(~TypeConverter.ToInt32(numeric))
-                            : JsBigInt.Create(~numeric.AsBigInt());
+
+                        return BoxNumber(BitwiseNot(context, _expression, argVal, out argNum), argNum);
                     }
 
                     var v = _argument.GetValue(context);
@@ -327,13 +301,7 @@ internal sealed class JintUnaryExpression : JintExpression
                         return result;
                     }
 
-                    var value = TypeConverter.ToNumeric(v);
-                    if (value.IsNumber())
-                    {
-                        return JsNumber.Create(~TypeConverter.ToInt32(value));
-                    }
-
-                    return JsBigInt.Create(~value.AsBigInt());
+                    return BoxNumber(BitwiseNot(context, _expression, v, out var number), number);
                 }
             case Operator.LogicalNot:
                 {
@@ -433,27 +401,55 @@ internal sealed class JintUnaryExpression : JintExpression
         }
     }
 
-    internal static JsValue EvaluateMinus(JsValue value)
+    /// <summary>
+    /// <c>+value</c> on an evaluated operand (https://tc39.es/ecma262/#sec-unary-plus-operator-runtime-semantics-evaluation).
+    /// An error is reported at <paramref name="node"/>.
+    /// </summary>
+    internal static double ToNumber(EvaluationContext context, Node node, JsValue value)
     {
-        if (value.IsInteger())
-        {
-            var asInteger = value.AsInteger();
-            if (asInteger != 0)
-            {
-                // long math: -int.MinValue overflows int32
-                return JsNumber.Create(-(long) asInteger);
-            }
-        }
+        context.ReportErrorsAt(node, value);
+        return TypeConverter.ToNumber(value);
+    }
 
+    /// <summary>
+    /// <c>-value</c> on an evaluated operand (https://tc39.es/ecma262/#sec-unary-minus-operator-runtime-semantics-evaluation):
+    /// a Number in <paramref name="number"/> with null returned, or a BigInt. An error is reported at <paramref name="node"/>.
+    /// </summary>
+    internal static JsBigInt? Negate(EvaluationContext context, Node node, JsValue value, out double number)
+    {
+        context.ReportErrorsAt(node, value);
+        return Negate(value, out number);
+    }
+
+    private static JsBigInt? Negate(JsValue value, out double number)
+    {
         value = TypeConverter.ToNumeric(value);
         if (value.IsNumber())
         {
-            var n = Unsafe.As<JsNumber>(value)._value;
-            return double.IsNaN(n) ? JsNumber.DoubleNaN : JsNumber.Create(n * -1);
+            number = -Unsafe.As<JsNumber>(value)._value;
+            return null;
         }
 
-        var bigInt = value.AsBigInt();
-        return JsBigInt.Create(BigInteger.Negate(bigInt));
+        number = 0;
+        return JsBigInt.Create(BigInteger.Negate(value.AsBigInt()));
+    }
+
+    /// <summary>
+    /// <c>~value</c> on an evaluated operand (https://tc39.es/ecma262/#sec-bitwise-not-operator-runtime-semantics-evaluation):
+    /// a Number in <paramref name="number"/> with null returned, or a BigInt. An error is reported at <paramref name="node"/>.
+    /// </summary>
+    internal static JsBigInt? BitwiseNot(EvaluationContext context, Node node, JsValue value, out double number)
+    {
+        context.ReportErrorsAt(node, value);
+        value = TypeConverter.ToNumeric(value);
+        if (value.IsNumber())
+        {
+            number = ~TypeConverter.ToInt32(Unsafe.As<JsNumber>(value)._value);
+            return null;
+        }
+
+        number = 0;
+        return JsBigInt.Create(~value.AsBigInt());
     }
 
     /// <summary>

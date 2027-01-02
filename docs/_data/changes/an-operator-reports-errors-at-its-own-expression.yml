@@ -1,0 +1,4 @@
+page: errors
+kind: fix
+title: "The stack trace of an operator's error names the operator's own expression"
+refs: [5370]
