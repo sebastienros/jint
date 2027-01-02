@@ -241,6 +241,71 @@ public class HostNativeStepConstraintTests
     }
 
     /// <summary>
+    /// The spread of an array reads each element from the first hole on by itself, and a hole costs a script nothing to
+    /// make. The limit is passed while the first hole is read, and nobody may read the last one.
+    /// </summary>
+    [Theory]
+    [InlineData("[...holes]")]
+    [InlineData("[0, ...holes, 1]")]
+    [InlineData("f(...holes)")]
+    [InlineData("new Base(...holes)")]
+    [InlineData("new Derived()")]
+    public void ACancellationStopsTheSpreadOfAnArrayWithHoles(string script)
+    {
+        using var cancellation = new CancellationTokenSource();
+        var engine = new Engine(options => options.CancellationToken(cancellation.Token));
+
+        SpreadHoles(engine, script, onFirst: cancellation.Cancel).Should().BeOfType<ExecutionCanceledException>();
+    }
+
+    [Theory]
+    [InlineData("[...holes]")]
+    [InlineData("f(...holes)")]
+    [InlineData("new Derived()")]
+    public void ATimeLimitStopsTheSpreadOfAnArrayWithHoles(string script)
+    {
+        // Each script that SpreadHoles runs before the spread has to end within the limit on a busy machine too.
+        var limit = TimeSpan.FromSeconds(1);
+        var engine = new Engine(options => options.TimeoutInterval(limit));
+
+        SpreadHoles(engine, script, onFirst: () => Thread.Sleep(limit + PastAClockTick)).Should().BeOfType<TimeoutException>();
+    }
+
+    [Theory]
+    [InlineData("[...holes]")]
+    [InlineData("f(...holes)")]
+    [InlineData("new Derived()")]
+    public void AStatementBudgetBoundsTheSpreadOfAnArrayWithHoles(string script)
+    {
+        var engine = new Engine(options => options.MaxStatements(5));
+
+        SpreadHoles(engine, script, onFirst: static () => { }).Should().BeOfType<StatementsCountOverflowException>();
+    }
+
+    private static Exception? SpreadHoles(Engine engine, string script, Action onFirst)
+    {
+        var lastWasRead = false;
+        engine.SetValue("first", new ClrFunction(engine, "first", (_, _) =>
+        {
+            onFirst();
+            return JsValue.Undefined;
+        }));
+        engine.SetValue("last", new ClrFunction(engine, "last", (_, _) =>
+        {
+            lastWasRead = true;
+            return JsValue.Undefined;
+        }));
+        engine.Execute("const holes = new Array(100000); function f() { }");
+        engine.Execute("class Base { } class Derived extends Base { constructor() { super(...holes); } }");
+        engine.Execute("Object.defineProperty(Array.prototype, 0, { get: first }); Object.defineProperty(Array.prototype, 99999, { get: last });");
+
+        var exception = Record.Exception(() => engine.Evaluate(script));
+
+        lastWasRead.Should().BeFalse("the spread has to stop, but ended with {0}", exception?.Message);
+        return exception;
+    }
+
+    /// <summary>
     /// A getter the host reads between two entries runs with the deadline the last entry left behind, so a
     /// match in it has no budget to be measured against.
     /// </summary>
