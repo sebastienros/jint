@@ -269,18 +269,38 @@ internal sealed class JintFunctionDefinition
                 context.Engine.FunctionDeclarationInstantiation(context, function, jsValues);
                 jsValues = null;
             }
-            context.RunBeforeExecuteStatementChecks(bodyExpression._expression);
-            var jsValue = bodyExpression.GetValue(context);
 
-            // Check for async suspension - if suspended, return early to allow resumption
-            if (context.IsSuspended())
-            {
-                return new Completion(CompletionType.Normal, jsValue, bodyExpression._expression);
-            }
-
-            return new Completion(CompletionType.Return, jsValue, bodyExpression._expression);
+            return EvaluateAsyncExpressionBody(context, bodyExpression);
         });
         return new Completion(CompletionType.Return, promiseCapability.PromiseInstance, Function.Body);
+    }
+
+    /// <summary>
+    /// Evaluates the expression body of an async arrow function, at its start and at each resume. A throw becomes a completion
+    /// here, as the catches in <see cref="JintStatementList.Execute"/> make it one for a body in braces: what starts or
+    /// resumes the function only rejects the promise, and would tell no debugger.
+    /// </summary>
+    private static Completion EvaluateAsyncExpressionBody(EvaluationContext context, JintExpression body)
+    {
+        var expression = body._expression;
+        Exception? abrupt = null;
+        try
+        {
+            context.RunBeforeExecuteStatementChecks(expression);
+            var value = body.GetValue(context);
+
+            // Check for async suspension - if suspended, return early to allow resumption
+            return new Completion(context.IsSuspended() ? CompletionType.Normal : CompletionType.Return, value, expression);
+        }
+        catch (Exception ex) when (JintStatementList.IsAbruptCompletion(ex, ref abrupt))
+        {
+            return JintStatementList.HandleException(context, abrupt, expression);
+        }
+        catch (Exception ex) when (JintStatementList.LacksLocation(ex))
+        {
+            JintStatementList.AttachLocation(context.Engine, ex, expression);
+            throw;
+        }
     }
 
     /// <summary>
