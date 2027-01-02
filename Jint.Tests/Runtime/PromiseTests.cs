@@ -497,7 +497,8 @@ return Promise.all(promiseArray);") // Returning and array through Promise.any()
         // Calling this method will execute the JavaScript again.
         promise.Resolve(JsValue.Undefined);
 
-        (logMessage?.Trim()).Should().Be("at <anonymous>:1:56");
+        // No code called the function: the last line says where it is declared, as for one that the host invokes.
+        logMessage.Should().Be($"    at (anonymous) (<anonymous>:1:56){Environment.NewLine}    at <anonymous>:1:50");
     }
 
     [Test]

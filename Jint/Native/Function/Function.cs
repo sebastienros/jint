@@ -591,14 +591,14 @@ public abstract partial class Function : ObjectInstance, ICallable
     /// execution context stack, which a call from the body replaces when it makes the stack grow.
     /// </returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal FunctionEnvironment PrepareForOrdinaryCall(JsValue newTarget, JintFunctionDefinition.State state, bool strict)
+    internal FunctionEnvironment PrepareForOrdinaryCall(JsValue newTarget, JintFunctionDefinition.State state, bool strict, bool ownsFrame)
     {
         var localEnv = JintEnvironment.NewFunctionEnvironment(_engine, this, newTarget, state);
 
         // If callerContext is not already suspended, suspend callerContext.
         // Push calleeContext onto the execution context stack; calleeContext is now the running execution context.
         // NOTE: Any exception objects produced after this point are associated with calleeRealm.
-        _engine.EnterFunctionExecutionContext(this, localEnv, strict);
+        _engine.EnterFunctionExecutionContext(this, localEnv, strict, ownsFrame);
         return localEnv;
     }
 

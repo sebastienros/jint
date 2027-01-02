@@ -74,7 +74,8 @@ internal readonly struct CallStackElement : IEquatable<CallStackElement>, IRefSt
     {
         var name = Function.GetOwnFunctionNameForDisplay();
 
-        if (string.IsNullOrWhiteSpace(name) && Expression is not null)
+        // A CallSite says where the caller is, not what it called.
+        if (string.IsNullOrWhiteSpace(name) && Expression is not (null or CallSite))
         {
             name = JintExpression.ToString(Expression._expression);
         }

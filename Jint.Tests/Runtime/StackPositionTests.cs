@@ -34,7 +34,7 @@ public class StackPositionTests
     [TestCase("const a = {};\na\n  .b();", ":3:4")]
     [TestCase("const a = {};\na\n  .b\n    .c = 1;", ":4:6")]
     [TestCase("const n = { K: class { constructor() { throw new Error(); } } };\nnew n\n  .K(\n1);", "K (:1:46)|:3:4")]
-    [TestCase("[1].map(\n  function (v) {\n    throw new Error();\n  });", "map (:3:11)|:1:5")]
+    [TestCase("[1].map(\n  function (v) {\n    throw new Error();\n  });", "(anonymous) (:3:11)|map (:1:5)|:1:5")]
     // a function that is called where it is written: its end
     [TestCase("(function () {\n  throw new Error();\n}());", "(anonymous) (:2:9)|:3:2")]
     [TestCase("  (() => {\n  throw new Error();\n    })();", "(anonymous) (:2:9)|:3:6")]

@@ -2615,6 +2615,11 @@ public sealed partial class Engine : IDisposable
     internal ParsingConstraints CombineParsingConstraints(in ParsingConstraints parsingConstraints)
         => GetActiveParsingConstraints().Combine(in parsingConstraints);
 
+    /// <summary>
+    /// The first context is pushed while the engine is being built, before there is a call stack.
+    /// </summary>
+    private int RunningCalls => CallStack?.Count ?? 0;
+
     internal void EnterExecutionContext(
         Environment lexicalEnvironment,
         Environment variableEnvironment,
@@ -2631,16 +2636,21 @@ public sealed partial class Engine : IDisposable
             null,
             strict: strict);
 
-        _executionContexts.Push(in context);
+        _executionContexts.Push(in context, RunningCalls);
         if (_beginsImplicitOperations)
         {
             BeginImplicitOperation();
         }
     }
 
-    internal void EnterExecutionContext(in ExecutionContext context)
+    internal void EnterExecutionContext(in ExecutionContext context) => EnterExecutionContext(in context, RunningCalls);
+
+    /// <summary>
+    /// Pushes a context that takes the place of one with the given <see cref="ExecutionContext.Calls"/>.
+    /// </summary>
+    internal void EnterExecutionContext(in ExecutionContext context, int calls)
     {
-        _executionContexts.Push(in context);
+        _executionContexts.Push(in context, calls);
         if (_beginsImplicitOperations)
         {
             BeginImplicitOperation();
@@ -2651,10 +2661,21 @@ public sealed partial class Engine : IDisposable
     /// Pushes the execution context of a call or construction of <paramref name="function"/>. A call that needs no
     /// environment of its own (State.SupportsLeafCall) runs in the one that the function captured.
     /// </summary>
+    /// <param name="function">The function.</param>
+    /// <param name="environment">The environment it runs in.</param>
+    /// <param name="strict">Whether its code is strict.</param>
+    /// <param name="ownsFrame">
+    /// Whether the innermost frame of the call stack is the one of this call. A built-in or an operation pushes none for the
+    /// function it runs.
+    /// </param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal void EnterFunctionExecutionContext(Native.Function.Function function, Environment environment, bool strict)
+    internal void EnterFunctionExecutionContext(
+        Native.Function.Function function,
+        Environment environment,
+        bool strict,
+        bool ownsFrame)
     {
-        _executionContexts.PushFunction(function, environment, strict);
+        _executionContexts.PushFunction(function, environment, strict, ownsFrame ? ExecutionContext.HasOwnCall : CallStack.Count);
         if (_beginsImplicitOperations)
         {
             BeginImplicitOperation();

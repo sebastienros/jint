@@ -96,13 +96,13 @@ internal sealed class ExecutionContextStack
     public ref readonly ExecutionContext Peek(int fromTop) => ref _stack.Peek(fromTop);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void Push(in ExecutionContext context) => context.WriteTo(ref _stack.Push());
+    public void Push(in ExecutionContext context, int calls) => context.WriteTo(ref _stack.Push(), calls);
 
     /// <summary>
     /// Adds the context of a call, written straight to its place.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void PushFunction(Native.Function.Function function, Environment environment, bool strict)
+    public void PushFunction(Native.Function.Function function, Environment environment, bool strict, int calls)
         => ExecutionContext.Write(
             ref _stack.Push(),
             function._scriptOrModule,
@@ -115,7 +115,8 @@ internal sealed class ExecutionContextStack
             parserOptions: null,
             asyncFunction: null,
             asyncGenerator: null,
-            strict);
+            strict,
+            calls);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Pop() => _stack.Pop();

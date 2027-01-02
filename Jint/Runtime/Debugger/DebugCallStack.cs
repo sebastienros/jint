@@ -14,14 +14,15 @@ public sealed class DebugCallStack : IReadOnlyList<CallFrame>
         _stack = new List<CallFrame>(frames.Count + 1);
         var position = location.Start;
         var executionContext = new CallStackExecutionContext(engine.ExecutionContext);
-        foreach (var (element, resumedFrom) in frames)
+        foreach (var (element, calledFrom) in frames)
         {
             _stack.Add(new CallFrame(element, in executionContext, in location, position, returnValue, _stack.Count, generation));
             location = element.Location;
             position = element.Position;
-            if (resumedFrom >= 0 && engine.Debugger.TryGetLastStep(resumedFrom, out var step))
+            if (calledFrom >= 0 && engine.Debugger.TryGetLastStep(calledFrom, out var step))
             {
-                // No call expression says where the caller is: a loop, a spread or a yield* can have resumed the function.
+                // No call expression says where the caller is: a loop or a spread can have resumed the function, and a read
+                // of a property or a conversion can have called it.
                 location = step;
                 position = step.Start;
             }
