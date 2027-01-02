@@ -53,6 +53,13 @@ internal sealed class JintCallExpression : JintExpression
     private Function? _fastCallee;
     private FastCallShape _fastShape;
 
+    // `array.push(x)` whose result nobody reads, which a statement says through EvaluateAndDiscard: the built-in would
+    // make a number object for the new length. _resultIsUnused is set right before Evaluate and taken by the first
+    // lines of EvaluateInternal, so neither the callee nor an argument that runs this node again can meet it.
+    private readonly bool _mayDiscardPush;
+    private bool _fastCalleeIsPush;
+    private bool _resultIsUnused;
+
     // Argument shape is fixed at build time; only sites the fast lane could ever serve pay any probe.
     private readonly int _argCount;
     private readonly bool _fastArgsEligible;
@@ -132,6 +139,8 @@ internal sealed class JintCallExpression : JintExpression
 
         _argumentsMaySuspend = SuspensionPoints.AnyMaySuspend(expression.Arguments.AsSpan());
         _delegatesEvaluation = _calleeIsSuper || _argumentsMaySuspend;
+        _mayDiscardPush = _calleeMemberFastEligible && _fastArgsEligible && !_delegatesEvaluation && _argCount == 1
+                          && expression.Callee is MemberExpression { Property: Identifier { Name: "push" } };
     }
 
     /// <summary>
@@ -166,8 +175,22 @@ internal sealed class JintCallExpression : JintExpression
         return EvaluateInternal(context);
     }
 
+    internal override bool HasDiscardFastPath => _mayDiscardPush;
+
+    internal override void EvaluateAndDiscard(EvaluationContext context)
+    {
+        _resultIsUnused = true;
+        Evaluate(context);
+    }
+
     protected override object EvaluateInternal(EvaluationContext context)
     {
+        var discardPush = false;
+        if (_mayDiscardPush)
+        {
+            discardPush = _resultIsUnused;
+            _resultIsUnused = false;
+        }
 
         if (!context.Engine._stackGuard.TryEnterOnCurrentStack())
         {
@@ -365,6 +388,17 @@ internal sealed class JintCallExpression : JintExpression
                 engine._referencePool.Return(referenceRecord);
             }
 
+            // Asked after the argument, which may have frozen the array, changed a prototype or given this site another
+            // callee. An array that cannot simply take the element goes to the built-in, which reports why.
+            if (discardPush
+                && _fastCalleeIsPush
+                && ReferenceEquals(func, _fastCallee)
+                && thisObject is JsArray { CanUseFastAccess: true } array
+                && array.TryAppendDense(array.GetLength(), arg0))
+            {
+                return JsValue.Undefined;
+            }
+
             return FastCall(engine, Unsafe.As<Function>(func), shape, thisObject, arg0, arg1);
         }
 
@@ -473,6 +507,8 @@ internal sealed class JintCallExpression : JintExpression
             {
                 _fastCallee = functionInstance;
                 _fastShape = functionInstance.GetFastCallShape(_argCount);
+                _fastCalleeIsPush = _mayDiscardPush
+                                    && ReferenceEquals(functionInstance, engine.Realm.Intrinsics.Array.PrototypeObject._originalPushFunction);
             }
 
             // Same deal for the register lane, in its own slots. Recorded against _regProbedCallee

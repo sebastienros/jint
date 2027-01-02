@@ -779,7 +779,7 @@ public sealed partial class ArrayConstructor : Constructor
                     break;
                 default:
                     instance = ArrayCreate(capacity, prototypeObject);
-                    instance.SetLengthValue(JsNumber.PositiveZero);
+                    instance.SetLengthValue(0);
                     instance.Push(arguments);
                     break;
             }
@@ -787,7 +787,7 @@ public sealed partial class ArrayConstructor : Constructor
         else
         {
             instance = ArrayCreate((ulong) arguments.Length, prototypeObject);
-            instance.SetLengthValue(JsNumber.PositiveZero);
+            instance.SetLengthValue(0);
             if (arguments.Length > 0)
             {
                 instance.Push(arguments);

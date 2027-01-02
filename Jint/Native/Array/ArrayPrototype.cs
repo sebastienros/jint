@@ -35,6 +35,10 @@ public sealed partial class ArrayPrototype : ArrayInstance
     private readonly ObjectTraverseStack _joinStack;
     internal JsValue? _originalIteratorFunction;
 
+    // The built-in push, whatever the property holds now: a call site has to know it, and reading the property could
+    // run a getter.
+    internal JsValue? _originalPushFunction;
+
     // What ArrayIteratorsStepNatively last validated: this realm's %ArrayIteratorPrototype%, its own `next` data
     // descriptor with that prototype's own-property version, and the built-in `next`. _nextDescriptor is null while
     // nothing is validated, which is also every `next` that is not a plain data property.
@@ -2461,7 +2465,7 @@ public sealed partial class ArrayPrototype : ArrayInstance
     // at all — `arr.push(x)` has a statically known arity of one, which the variadic entry point
     // carries as a one-element span. Declared separately from the public array-taking overload above,
     // whose signature is a shipped contract and stays as it is.
-    [JsFunction(Length = 1, FastCall = true)]
+    [JsFunction(Length = 1, FastCall = true, CaptureField = nameof(_originalPushFunction))]
     private JsValue Push(JsValue thisObject, [Rest] ReadOnlySpan<JsValue> arguments)
     {
         // Every push creates a property, so a non-extensible array takes the generic path, whose [[Set]] refuses it.
