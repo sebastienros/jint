@@ -491,6 +491,45 @@ public class DirectBodyTests
         }
         f(3)
         """,
+        """
+        function g() { return 1; }
+        function f(n) {
+            while (n) {
+                for (const x of g()) { }
+            }
+        }
+        f(3)
+        """,
+        """
+        function g() { return 1; }
+        function f(n) {
+            while (n)
+                for (const x of g()) { }
+        }
+        f(3)
+        """,
+        """
+        function g() { return 1; }
+        function f(n) {
+            for (let i = 0; i < n; i++) {
+                i;
+                for (const x of g()) { }
+            }
+        }
+        f(3)
+        """,
+        """
+        function g() { return 1; }
+        function f(n) {
+            for (const y of [1, 2]) {
+                const z = y;
+                if (z === n) {
+                    for (const x of g()) { }
+                }
+            }
+        }
+        f(2)
+        """,
     ];
 
     private static Engine CreateEngine(Action<Options>? configure = null)
