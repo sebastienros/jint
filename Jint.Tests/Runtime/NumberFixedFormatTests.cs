@@ -94,6 +94,23 @@ public class NumberFixedFormatTests
     public void TheShortPathTakesUsualValues(double x, int fractionDigits, string expected)
         => NumberPrototype.TryFormatFixed(x, fractionDigits).Should().Be(expected);
 
+    [TestCase(0.5, "1")]
+    [TestCase(1.5, "2")]
+    [TestCase(2.5, "3")]
+    [TestCase(-2.5, "-3")]
+    [TestCase(0.49999999999999994, "0")]
+    [TestCase(-0.49999999999999994, "-0")]
+    [TestCase(1e-30, "0")]
+    [TestCase(-double.Epsilon, "-0")]
+    [TestCase(4503599627370495.5, "4503599627370496")]
+    [TestCase(-0d, "0")]
+    public void ToFixedWithoutDigitsRoundsTiesAwayFromZero(double x, string expected)
+    {
+        var engine = new Engine();
+
+        engine.Invoke(engine.Evaluate("x => x.toFixed(0)"), x).AsString().Should().Be(expected);
+    }
+
     [TestCase(0.5, 20)]
     [TestCase(1e-30, 2)]
     [TestCase(double.Epsilon, 2)]

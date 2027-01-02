@@ -175,6 +175,7 @@ internal sealed partial class NumberPrototype : NumberInstance
             // range of long. Round-half-away-from-zero on the magnitude is exactly step 10a's "as
             // close to zero as possible, ties taking the larger n" applied to the negated value, and
             // the sign is carried separately so a value rounding to zero still reports "-0".
+            // TryFormatFixed gives the same text, but formats an integer more slowly than the base library does.
             if (fractionDigits == 0)
             {
                 var rounded = ((long) System.Math.Round(System.Math.Abs(x), MidpointRounding.AwayFromZero)).ToString(CultureInfo.InvariantCulture);
