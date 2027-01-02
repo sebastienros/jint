@@ -12,6 +12,7 @@ using Jint.Pooling;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
 using Jint.Runtime.Descriptors.Specialized;
+using Jint.Runtime.Interpreter;
 using Jint.Runtime.Interop;
 
 namespace Jint.Native.Array;
@@ -1482,11 +1483,7 @@ public sealed partial class ArrayPrototype : ArrayInstance
         }
         else
         {
-            var comparer = ArrayComparer.WithFunction(_engine, compareFn);
-            // StableOrder, not List<T>.Sort: the spec has required stability since ES2019, and the
-            // sort must terminate however inconsistent the script's comparison function is. See
-            // SortExtensions.StableOrder.
-            items = items.StableOrder(comparer).ToList();
+            items = SortArray(items, compareFn).ToList();
         }
 
         for (uint j = 0; j < itemCount; j++)
@@ -2359,8 +2356,18 @@ public sealed partial class ArrayPrototype : ArrayInstance
         return a;
     }
 
-    private JsValue[] SortArray(IEnumerable<JsValue> array, ICallable? compareFn)
+    private JsValue[] SortArray(ICollection<JsValue> array, ICallable? compareFn)
     {
+        if (compareFn is not null)
+        {
+            var order = SortExtensions.GetDirectOrder(_engine, compareFn, array.Count);
+            if (order != ParameterDifference.None && SortExtensions.TryOrderNumbers(array, order) is { } ordered)
+            {
+                _engine.CheckAmortizedConstraintsAfterNativeStep();
+                return ordered;
+            }
+        }
+
         var comparer = ArrayComparer.WithFunction(_engine, compareFn);
 
         // StableOrder, not a BCL sort: the sort must be stable (spec, since ES2019) and must

@@ -858,6 +858,11 @@ internal sealed class JintFunctionDefinition
         /// </summary>
         public byte CtorBodyShapeEligibility;
 
+        /// <summary>
+        /// What <see cref="GetParameterDifference"/> found, shared and filled in as <see cref="CtorBodyShapeEligibility"/> is.
+        /// </summary>
+        public ParameterDifference ParameterDifference;
+
         // Exception to the "no environments on State" rule above, for Function-constructor
         // definitions only (JintFunctionDefinition.IsDynamic): their definition lives in the
         // per-realm dynamic-function cache and is never shared across engines, while every
@@ -885,6 +890,53 @@ internal sealed class JintFunctionDefinition
             /// </summary>
             public int Slot { get; init; } = -1;
         }
+    }
+
+    /// <summary>
+    /// Whether the function returns the difference of its two parameters and does nothing else, as most comparison functions
+    /// for numbers do. Looked up once per <paramref name="state"/>, which has to be that of this definition.
+    /// </summary>
+    internal ParameterDifference GetParameterDifference(State state)
+    {
+        if (state.ParameterDifference == ParameterDifference.Unknown)
+        {
+            state.ParameterDifference = FindParameterDifference(Function);
+        }
+
+        return state.ParameterDifference;
+    }
+
+    private static ParameterDifference FindParameterDifference(IFunction function)
+    {
+        if (function.Async
+            || function.Generator
+            || function.Params.Count != 2
+            || function.Params[0] is not Identifier first
+            || function.Params[1] is not Identifier second
+            || string.Equals(first.Name, second.Name, StringComparison.Ordinal))
+        {
+            return ParameterDifference.None;
+        }
+
+        Node? result = function.Body;
+        if (result is FunctionBody body)
+        {
+            result = body.Body.Count == 1 && body.Body[0] is ReturnStatement statement ? statement.Argument : null;
+        }
+
+        if (result is not NonLogicalBinaryExpression { Operator: Operator.Subtraction, Left: Identifier left, Right: Identifier right })
+        {
+            return ParameterDifference.None;
+        }
+
+        if (string.Equals(left.Name, first.Name, StringComparison.Ordinal) && string.Equals(right.Name, second.Name, StringComparison.Ordinal))
+        {
+            return ParameterDifference.FirstMinusSecond;
+        }
+
+        return string.Equals(left.Name, second.Name, StringComparison.Ordinal) && string.Equals(right.Name, first.Name, StringComparison.Ordinal)
+            ? ParameterDifference.SecondMinusFirst
+            : ParameterDifference.None;
     }
 
     internal static State BuildState(IFunction function, string? fullSourceText = null)
@@ -2386,4 +2438,22 @@ Start:
             return false;
         }
     }
+}
+
+/// <summary>
+/// What <see cref="JintFunctionDefinition.GetParameterDifference"/> says about a function of two parameters.
+/// </summary>
+internal enum ParameterDifference : byte
+{
+    /// <summary>Not looked at yet.</summary>
+    Unknown,
+
+    /// <summary>The function does something else.</summary>
+    None,
+
+    /// <summary><c>(a, b) => a - b</c></summary>
+    FirstMinusSecond,
+
+    /// <summary><c>(a, b) => b - a</c></summary>
+    SecondMinusFirst,
 }

@@ -2,7 +2,9 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using Jint.Native;
+using Jint.Native.Function;
 using Jint.Runtime;
+using Jint.Runtime.Interpreter;
 
 namespace Jint;
 
@@ -32,6 +34,59 @@ internal static class SortExtensions
         }
 
         return result > 0 ? 1 : 0;
+    }
+
+    /// <summary>
+    /// The order that <paramref name="compare"/> asks for, when it returns the difference of its parameters and nothing can
+    /// tell whether it is called; <see cref="ParameterDifference.None"/> when it has to be called.
+    /// </summary>
+    internal static ParameterDifference GetDirectOrder(Engine engine, ICallable compare, int count)
+    {
+        // a function that CallFromRegisters cannot run, such as a class constructor, does something else when it is called
+        return compare is ScriptFunction function
+               && engine.MayLeaveOutScriptCalls(count)
+               && function.GetRegisterCallState() is { } state
+            ? function._functionDefinition!.GetParameterDifference(state)
+            : ParameterDifference.None;
+    }
+
+    /// <summary>
+    /// Orders the items by their difference, without a call, when each of them is a Number and none is NaN. The result is
+    /// what <see cref="StableOrder{T}"/> gives with the function: the difference of two Numbers is 0 or NaN only when they
+    /// are equal, and of equal Numbers only 0 and -0 can be told apart, which stay in the order they had.
+    /// </summary>
+    /// <returns>The ordered items, or <see langword="null"/> when one of them needs the function.</returns>
+    internal static JsValue[]? TryOrderNumbers(ICollection<JsValue> source, ParameterDifference order)
+    {
+        var items = new JsValue[source.Count];
+        source.CopyTo(items, 0);
+
+        // No constraint check in here: with a limit there are at most Engine.MaxElementsWithoutCalls items.
+        var keys = new double[items.Length];
+        var hasNegativeZero = false;
+        for (var i = 0; i < items.Length; i++)
+        {
+            if (items[i] is not JsNumber number || double.IsNaN(number._value))
+            {
+                return null;
+            }
+
+            keys[i] = number._value;
+            hasNegativeZero |= number.IsNegativeZero();
+        }
+
+        var zeros = hasNegativeZero ? System.Array.FindAll(items, static item => ((JsNumber) item)._value == 0) : null;
+
+        System.Array.Sort(keys, items);
+        var firstZero = zeros is null ? 0 : System.Array.IndexOf(keys, 0d);
+        if (order == ParameterDifference.SecondMinusFirst)
+        {
+            System.Array.Reverse(items);
+            firstZero = zeros is null ? 0 : items.Length - firstZero - zeros.Length;
+        }
+
+        zeros?.CopyTo(items, firstZero);
+        return items;
     }
 
     /// <summary>
