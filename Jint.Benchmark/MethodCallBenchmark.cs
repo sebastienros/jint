@@ -77,7 +77,7 @@ public class MethodCallBenchmark
             """, strict: true), CreateEngine);
 
         _arrowWithoutParametersCall = IsolatedScript.Warm(Engine.PrepareScript("""
-            const f = () => 1;
+            var f = () => 1;
             var s = 0;
             for (var i = 0; i < 1000000; i++) { s = f(); }
             s;
