@@ -188,32 +188,51 @@ internal sealed class JintFunctionDefinition
     }
 
     /// <summary>
-    /// The synchronous, fast-FDI arms of <see cref="EvaluateBody"/>, generic over where the argument
-    /// values live. Callers must have established that the function is neither a generator nor async
-    /// and that <see cref="State.CanUseFastFDI"/> holds, which removes both async extractions, the
-    /// generator arms, and the arguments-object bookkeeping (fixed slots require
-    /// <c>!ArgumentsObjectNeeded</c>, so <c>FunctionWasCalled</c> has nothing to notify).
+    /// The value that the body of a synchronous function returns, for <c>ScriptFunction.CallCore</c>, which has bound the
+    /// parameters and has the exception handler. A throw leaves as an exception.
     /// </summary>
+    /// <param name="context">The context of the engine.</param>
+    /// <param name="environment">The environment of the activation.</param>
+    /// <param name="position">
+    /// Receives the statement or expression that runs, where nothing but the caller can locate a throw in it.
+    /// </param>
     [MethodImpl(MethodImplOptions.AggressiveInlining | (MethodImplOptions) 512)]
-    internal Completion EvaluateBodyFast<TArgs>(EvaluationContext context, in TArgs argumentsList, State state)
-        where TArgs : struct, IArgumentSource
+    internal JsValue EvaluateBodyFast(EvaluationContext context, FunctionEnvironment environment, ref Node? position)
     {
         System.Diagnostics.Debug.Assert(!Function.Generator && !Function.Async);
 
-        if (Function.Body is not FunctionBody)
+        var list = _bodyStatementList;
+        if (list is null)
         {
-            // https://tc39.es/ecma262/#sec-runtime-semantics-evaluateconcisebody
-            var bodyExpression = _bodyExpression ?? BuildBodyExpression(context);
+            if (Function.Body is not FunctionBody)
+            {
+                // https://tc39.es/ecma262/#sec-runtime-semantics-evaluateconcisebody
+                position = Function.Body;
+                var bodyExpression = _bodyExpression ?? BuildBodyExpression(context);
+                context.RunBeforeExecuteStatementChecks(bodyExpression._expression);
+                return bodyExpression.GetValue(context);
+            }
 
-            context.Engine.FunctionDeclarationInstantiationFast(state, in argumentsList);
-            context.RunBeforeExecuteStatementChecks(Function.Body);
-            var jsValue = bodyExpression.GetValue(context);
-            return new Completion(CompletionType.Return, jsValue, Function.Body);
+            list = BuildBodyStatementList(context);
         }
 
         // https://tc39.es/ecma262/#sec-runtime-semantics-evaluatefunctionbody
-        context.Engine.FunctionDeclarationInstantiationFast(state, in argumentsList);
-        return (_bodyStatementList ?? BuildBodyStatementList(context)).ExecuteFunctionBody(context);
+        if (list.CanExecuteDirect(context))
+        {
+            // No statement of such a body declares a resource, so nothing is to be disposed.
+            var end = list.ExecuteDirect(context, ref position);
+            if (end is ThrownValue thrown)
+            {
+                // It has its location and is the throw of this body, so the handler of the caller has nothing to add.
+                position = null;
+                Throw.JavaScriptException(context.Engine, thrown._completion.Value, in thrown._completion);
+            }
+
+            return end ?? JsValue.Undefined;
+        }
+
+        // Fixed slots also mean that the body has no environment but the function's own.
+        return environment.DisposeResources(list.Execute(context)).GetReturnValueOrThrow(context.Engine) ?? JsValue.Undefined;
     }
 
     /// <summary>

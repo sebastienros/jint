@@ -128,9 +128,9 @@ internal enum InternalTypes
     // (Function and StringInstance do), which suppresses this flag at derivation. Derived in
     // InitializeBuiltinShape, cleared on deopt, and only meaningful while BuiltinShapeMode is set.
     BuiltinShapeIndexAuthoritative = 33554432,
-    // Internal trampoline payload. Deliberately neither Undefined nor any other ECMAScript type:
-    // if a tail request escapes its completion-only path, ordinary value operations must fail
-    // rather than silently observing a pooled request as `undefined`.
+    // Internal payload in the place of a returned value: a tail call for its trampoline, or a ThrownValue.
+    // Deliberately neither Undefined, Empty nor any other ECMAScript type: if one escapes its path, ordinary value
+    // operations must fail rather than silently observing it as `undefined`.
     TailCall = 67108864,
 
     // the object is a JsMap. Set by the JsMap constructor, which every Map goes through — including one

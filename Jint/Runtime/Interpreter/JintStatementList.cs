@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using Jint.Collections;
 using Jint.Native;
 using Jint.Runtime.Environments;
@@ -34,8 +35,8 @@ internal sealed class JintStatementList
     // Whether the list runs in an environment of its block, which it has to leave when an exception passes.
     private readonly bool _leavesScopeOnThrow;
 
-    // Whether the list is a function body that is one return statement; see ExecuteFunctionBody.
-    private readonly bool _isOneReturn;
+    // Whether the list is a function body that ExecuteDirect can run.
+    private readonly bool _isDirectBody;
 
     // This class must stay immutable after construction: instances are cached on shared
     // interpreter handlers (function definitions, blocks, switch cases) and executed by
@@ -120,27 +121,88 @@ internal sealed class JintStatementList
         }
 
         _jintStatements = jintStatements;
-        _isOneReturn = statement is FunctionBody && jintStatements.Length == 1 && statements[0] is ReturnStatement;
+        _isDirectBody = letsThrowsPass && statement is FunctionBody && JintStatement.CanExecuteDirect(in statements, mayEndFunction: true);
     }
 
     /// <summary>
-    /// <see cref="Execute"/> for the body of a function that is neither async nor a generator. A body that is one return
-    /// statement needs nothing of the loop there, as a concise body does not: it cannot suspend, has no other value to
-    /// keep and no completion value that anything can observe. A throw still becomes what it becomes in any other body.
+    /// Whether <see cref="ExecuteDirect"/> can run this list as the body of a function. A debugger has to stop at the
+    /// statements, and coverage has to count them.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool CanExecuteDirect(EvaluationContext context) => _isDirectBody && !context.BypassStatementFastPaths;
+
+    /// <summary>
+    /// <see cref="Execute"/> for the body of a function that is neither async nor a generator, where the caller needs its
+    /// completion: a constructor, or a function with an arguments object.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal Completion ExecuteFunctionBody(EvaluationContext context)
-        => _isOneReturn && !context.BypassStatementFastPaths ? ExecuteOneReturn(context) : Execute(context);
+        => CanExecuteDirect(context) ? ExecuteDirectBody(context) : Execute(context);
 
-    private Completion ExecuteOneReturn(EvaluationContext context)
+    private Completion ExecuteDirectBody(EvaluationContext context)
+    {
+        Node? position = null;
+        Exception? abrupt = null;
+        JsValue? end = null;
+        try
+        {
+            end = ExecuteDirect(context, ref position);
+        }
+        catch (Exception e) when (position is not null && LeavesDirectBody(context, e, ref abrupt))
+        {
+        }
+
+        if (abrupt is not null)
+        {
+            if (ThrowCompletion.Is(abrupt))
+            {
+                return HandleException(context, abrupt, position!);
+            }
+
+            RaiseAt(context, abrupt, position!);
+        }
+
+        return end is null
+            ? new Completion(CompletionType.Normal, JsValue.Undefined, _statement!)
+            : ThrownValue.ToCompletion(end, _statement!);
+    }
+
+    /// <summary>
+    /// Runs the statements until one returns or throws, without a <see cref="Completion"/> for each: see
+    /// <see cref="JintStatement.ExecuteDirect"/>, also for the result. The list cannot suspend, and nothing can observe the
+    /// completion values of its statements.
+    /// </summary>
+    /// <param name="context">The context of the engine.</param>
+    /// <param name="position">
+    /// Receives the statement that runs. The caller has the exception handler, and a throw that does not say where it was
+    /// raised is located there (<see cref="RaiseAt"/>).
+    /// </param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal JsValue? ExecuteDirect(EvaluationContext context, ref Node? position)
     {
         context.PrepareFor(_statement!);
         context.RunBeforeExecuteStatementChecks(_statement!);
 
-        ref readonly var pair = ref _jintStatements[0];
-        return pair.Value is not null
-            ? new Completion(CompletionType.Return, pair.Value, pair.Statement._statement)
-            : ExecuteOnlyStatement(context);
+        foreach (ref readonly var pair in _jintStatements.AsSpan())
+        {
+            if (pair.Value is not null)
+            {
+                // A literal is returned without running the statement, and no limit counts it, as in Execute.
+                return pair.Value;
+            }
+
+            var statement = pair.Statement;
+            position = statement._statement;
+            context.PrepareFor(statement._statement);
+            context.RunAmortizedConstraintChecks();
+
+            if (statement.ExecuteDirect(context) is { } end)
+            {
+                return end;
+            }
+        }
+
+        return null;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining | (MethodImplOptions) 512)]
@@ -307,14 +369,14 @@ internal sealed class JintStatementList
         => engine.UpdateLexicalEnvironment(engine.ExecutionContext.LexicalEnvironment._outerEnv!);
 
     /// <summary>
-    /// Runs the only statement of a list without the loop of <see cref="Execute"/>: the expression statement of a script or
-    /// the return statement of a function. An exception the statement raised is handled as the catch in
-    /// <see cref="Execute"/> handles it. A script list inherits <see cref="EvaluationContext.CompletionValuesObservable"/>,
-    /// so the caller must have set it. The completion is never empty, so nothing is left to update.
+    /// Runs the only statement of a script, an expression statement, without the loop of <see cref="Execute"/>. An exception
+    /// the statement raised is handled as the catch in <see cref="Execute"/> handles it. The list inherits
+    /// <see cref="EvaluationContext.CompletionValuesObservable"/>, so the caller must have set it. The completion is never
+    /// empty, so nothing is left to update.
     /// </summary>
     internal Completion ExecuteOnlyStatement(EvaluationContext context)
     {
-        Debug.Assert(_isOneReturn || _statement is null && _jintStatements.Length == 1 && _jintStatements[0].Statement is JintExpressionStatement);
+        Debug.Assert(_statement is null && _jintStatements.Length == 1 && _jintStatements[0].Statement is JintExpressionStatement);
 
         var statement = _jintStatements[0].Statement;
         Exception? abrupt = null;
@@ -454,6 +516,45 @@ internal sealed class JintStatementList
     /// </summary>
     internal static bool LacksLocation(Exception exception)
         => exception is not JintException && !ExceptionDataHelper.HasJavaScriptLocation(exception);
+
+    /// <summary>
+    /// The exception filter of code that has no <see cref="Completion"/> for a throw and only has to say where it was: it
+    /// takes what <see cref="IsThrowWithoutLocation"/> or <see cref="LacksLocation"/> accepts, for <see cref="RaiseAt"/>.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static bool NeedsLocation(Exception exception, [NotNullWhen(true)] ref Exception? abrupt)
+        => IsThrowWithoutLocation(exception, ref abrupt) || LacksLocation(exception) && ExceptionFilter.Keep(exception, ref abrupt);
+
+    /// <summary>
+    /// The exception filter of a function body that <see cref="ExecuteDirect"/> runs. It takes what the filters of
+    /// <see cref="Execute"/> take for a body, for <see cref="RaiseAt"/>.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static bool LeavesDirectBody(EvaluationContext context, Exception exception, [NotNullWhen(true)] ref Exception? abrupt)
+        => TakesAbruptCompletion(context, letsThrowsPass: true, exception, ref abrupt)
+           || LacksLocation(exception) && ExceptionFilter.Keep(exception, ref abrupt);
+
+    /// <summary>
+    /// Raises again what one of these filters took: a throw as the end of a function body raises it, and an exception of
+    /// .NET as it is, both located at <paramref name="node"/> unless they say where they were raised.
+    /// </summary>
+    /// <remarks>
+    /// Called behind the catch and not in it. Only leaving the catch gives back the stack that the exception unwound, and a
+    /// catch that does something makes the frame of every call larger, which costs recursion depth.
+    /// </remarks>
+    [DoesNotReturn]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static void RaiseAt(EvaluationContext context, Exception exception, Node node)
+    {
+        if (!ThrowCompletion.Is(exception))
+        {
+            AttachLocation(context.Engine, exception, node);
+            ExceptionDispatchInfo.Capture(exception).Throw();
+        }
+
+        var completion = HandleException(context, exception, node);
+        Throw.JavaScriptException(context.Engine, completion.Value, in completion);
+    }
 
     /// <summary>
     /// Tells a CLR exception that leaves script where the script was: at the last node that ran, or else at

@@ -5673,12 +5673,11 @@ public sealed partial class Engine : IDisposable
     /// unnecessary here: fixed slots require <c>!ArgumentsObjectNeeded</c>, so there is never one.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal void FunctionDeclarationInstantiationFast<TArgs>(JintFunctionDefinition.State configuration, in TArgs argumentsList)
+    internal static void FunctionDeclarationInstantiationFast<TArgs>(FunctionEnvironment environment, JintFunctionDefinition.State configuration, in TArgs argumentsList)
         where TArgs : struct, IArgumentSource
     {
-        var fastEnv = (FunctionEnvironment) ExecutionContext.LexicalEnvironment;
-        fastEnv.InitializeParametersFast(configuration.ParameterNames, in argumentsList);
-        CompleteFastInstantiation(fastEnv, configuration);
+        environment.InitializeParametersFast(configuration.ParameterNames, in argumentsList);
+        CompleteFastInstantiation(environment, configuration);
     }
 
     /// <summary>

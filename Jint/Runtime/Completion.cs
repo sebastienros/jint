@@ -68,6 +68,20 @@ public readonly struct Completion
     public bool IsAbrupt() => Type != CompletionType.Normal;
 
     /// <summary>
+    /// What a function body that ended with this completion hands on: the value of a <c>return</c>, <see langword="null"/>
+    /// when it ran to its end, or the exception of a throw.
+    /// </summary>
+    internal JsValue? GetReturnValueOrThrow(Engine engine)
+    {
+        if (Type == CompletionType.Throw)
+        {
+            Throw.JavaScriptException(engine, Value, in this);
+        }
+
+        return Type == CompletionType.Return ? Value : null;
+    }
+
+    /// <summary>
     /// https://tc39.es/ecma262/#sec-updateempty
     /// </summary>
     internal Completion UpdateEmpty(JsValue value)

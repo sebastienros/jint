@@ -1,6 +1,5 @@
 ﻿using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
-using System.Runtime.ExceptionServices;
 using System.Threading;
 using Jint.Native.Object;
 using Jint.Native.Promise;
@@ -430,7 +429,7 @@ public sealed class ScriptFunction : Function, IConstructor
 
             if (abrupt is not null)
             {
-                RaiseFromExpressionBody(context, abrupt);
+                JintStatementList.RaiseAt(context, abrupt, _functionDefinition!.Function.Body);
             }
 
             environmentIsReusable = state.EnvironmentIsReusable(_engine);
@@ -491,33 +490,8 @@ public sealed class ScriptFunction : Function, IConstructor
         }
 
         // With a debugger each level takes the throw, because HandleException reports it.
-        var isThrow = _engine._isDebugMode
-            ? JintStatementList.IsAbruptCompletion(exception, ref abrupt)
-            : JintStatementList.IsThrowWithoutLocation(exception, ref abrupt);
-
-        return isThrow || JintStatementList.LacksLocation(exception) && ExceptionFilter.Keep(exception, ref abrupt);
-    }
-
-    /// <summary>
-    /// Raises again what <see cref="IsRaisedByExpressionBody"/> took: a throw as the end of a body with a statement list
-    /// raises it, and an exception of .NET as it is, with its location.
-    /// </summary>
-    /// <remarks>
-    /// Called behind the catch and not in it. Only leaving the catch gives back the stack that the exception unwound, and a
-    /// catch that does something makes the frame of every call larger, which costs recursion depth.
-    /// </remarks>
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private void RaiseFromExpressionBody(EvaluationContext context, Exception exception)
-    {
-        var body = _functionDefinition!.Function.Body;
-        if (!ThrowCompletion.Is(exception))
-        {
-            JintStatementList.AttachLocation(_engine, exception, body);
-            ExceptionDispatchInfo.Capture(exception).Throw();
-        }
-
-        var completion = JintStatementList.HandleException(context, exception, body);
-        Throw.JavaScriptException(_engine, completion.Value, in completion);
+        return _engine._isDebugMode && JintStatementList.IsAbruptCompletion(exception, ref abrupt)
+               || JintStatementList.NeedsLocation(exception, ref abrupt);
     }
 
     /// <summary>
@@ -656,18 +630,14 @@ public sealed class ScriptFunction : Function, IConstructor
     private JsValue CallCore<TArgs>(JsValue thisObject, in TArgs args, JintFunctionDefinition.State state)
         where TArgs : struct, IArgumentSource
     {
-        FunctionEnvironment? funcEnv = null;
+        var engine = _engine;
+        FunctionEnvironment? localEnv = null;
+        Node? position = null;
         Exception? abrupt = null;
 
         try
         {
-            var localEnv = PrepareForOrdinaryCall(Undefined, state, _strict);
-
-            // Capture funcEnv for end-of-call pool return when bindings can't escape.
-            if (!state.EnvironmentMayEscape)
-            {
-                funcEnv = localEnv;
-            }
+            localEnv = PrepareForOrdinaryCall(Undefined, state, _strict);
 
             // Bodies that provably never resolve this/super/new.target leave the this-binding
             // Uninitialized. Debug mode, which always binds, is excluded by the gate.
@@ -676,48 +646,41 @@ public sealed class ScriptFunction : Function, IConstructor
                 OrdinaryCallBindThis(localEnv, thisObject);
             }
 
-            // actual call
-            var context = _engine._evaluationContext;
+            Engine.FunctionDeclarationInstantiationFast(localEnv, state, in args);
 
-            // The value is returned in here because a completion that leaves the try would be one more copy for each call.
+            // actual call
+            var context = engine._evaluationContext;
             try
             {
-                var result = _functionDefinition!.EvaluateBodyFast(context, in args, state);
-
-                // Not async by the gate, so disposal is never deferred to AsyncBlockStart. Fixed slots also mean that the
-                // body has no environment but the function's own (see DisposeBodyResources).
-                result = localEnv.DisposeResources(result);
-
-                if (result.Type == CompletionType.Throw)
-                {
-                    Throw.JavaScriptException(_engine, result.Value, in result);
-                }
-
-                if (result.Type == CompletionType.Return)
-                {
-                    return result.Value;
-                }
+                return _functionDefinition!.EvaluateBodyFast(context, localEnv, ref position);
             }
-            catch (Exception e) when (IsRaisedByExpressionBody(e, ref abrupt))
+            catch (Exception e) when (position is not null && LeavesBody(context, e, position, ref abrupt))
             {
             }
 
-            if (abrupt is not null)
-            {
-                RaiseFromExpressionBody(context, abrupt);
-            }
+            JintStatementList.RaiseAt(context, abrupt!, position!);
+            return Undefined;
         }
         finally
         {
-            if (funcEnv is not null)
+            // Hand the environment back when its bindings can't escape.
+            if (localEnv is not null && !state.EnvironmentMayEscape)
             {
-                ReturnEnvironment(funcEnv, state);
+                ReturnEnvironment(localEnv, state);
             }
-            _engine.LeaveExecutionContext();
-        }
 
-        return Undefined;
+            engine.LeaveExecutionContext();
+        }
     }
+
+    /// <summary>
+    /// The exception filter around a body that has no handler of its own: an expression, or statements that run directly.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool LeavesBody(EvaluationContext context, Exception exception, Node position, [NotNullWhen(true)] ref Exception? abrupt)
+        => position is Statement
+            ? JintStatementList.LeavesDirectBody(context, exception, ref abrupt)
+            : IsRaisedByExpressionBody(exception, ref abrupt);
 
     /// <summary>
     /// The register-argument [[Call]] entry point: same observable behaviour as <see cref="Call"/>,

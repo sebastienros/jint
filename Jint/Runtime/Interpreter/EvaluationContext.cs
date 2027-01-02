@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using Jint.Constraints;
 using Jint.Native.Generator;
+using Jint.Runtime.Interpreter.Statements;
 
 namespace Jint.Runtime.Interpreter;
 
@@ -85,7 +86,7 @@ internal sealed class EvaluationContext
     /// Frozen per context (exact constraints or debug mode at creation); statement fast paths
     /// that skip <see cref="RunBeforeExecuteStatementChecks"/> must be gated on this AND keep
     /// amortized constraints live by driving <see cref="RunAmortizedConstraintChecks"/> at a
-    /// bounded cadence (e.g. once per loop iteration), AND charge <see cref="ChargeStatement"/>
+    /// bounded cadence (e.g. once per loop iteration), AND charge <see cref="ChargeStatement()"/>
     /// once per statement they execute.
     /// </summary>
     internal bool ShouldRunPerStatementChecks => _shouldRunPerStatementChecks;
@@ -206,6 +207,24 @@ internal sealed class EvaluationContext
     internal void ChargeStatement()
     {
         _statementCounter?.Check();
+    }
+
+    /// <summary>
+    /// The checks that <see cref="JintStatement.ExecuteDirect"/> owes for a statement: all but the amortized ones, which its
+    /// caller makes.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void ChargeStatement(StatementOrExpression statement)
+    {
+        if (_shouldRunPerStatementChecks)
+        {
+            // A constraint of the host may throw, and the exception then says where.
+            LastSyntaxElement = statement;
+            Engine.RunPerStatementChecks(statement);
+            return;
+        }
+
+        ChargeStatement();
     }
 
     /// <summary>

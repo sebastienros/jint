@@ -14,4 +14,11 @@ internal sealed class ConstantStatement : JintStatement
     }
 
     protected override Completion ExecuteInternal(EvaluationContext context) => new(_completionType, _value, _statement);
+
+    internal override JsValue? ExecuteDirect(EvaluationContext context)
+    {
+        context.PrepareFor(_statement);
+        context.ChargeStatement(_statement);
+        return _completionType == CompletionType.Return ? _value : null;
+    }
 }

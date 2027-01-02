@@ -170,76 +170,9 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
     /// </summary>
     internal static bool IsTightBodyShape(Statement body)
     {
-        if (body is NestedBlockStatement block)
-        {
-            foreach (var statement in block.Body)
-            {
-                if (!IsTightStatement(statement))
-                {
-                    return false;
-                }
-            }
-
-            return true;
-        }
-
-        return IsTightStatement(body);
-    }
-
-    private static bool IsTightStatement(Statement statement)
-    {
-        switch (statement.Type)
-        {
-            case NodeType.ExpressionStatement:
-            case NodeType.EmptyStatement:
-                return true;
-
-            case NodeType.VariableDeclaration:
-                // using/await using declarations register dispose resources — not tight
-                return ((VariableDeclaration) statement).Kind
-                    is VariableDeclarationKind.Var
-                    or VariableDeclarationKind.Let
-                    or VariableDeclarationKind.Const;
-
-            case NodeType.IfStatement:
-                var ifStatement = (IfStatement) statement;
-                return IsTightBranch(ifStatement.Consequent)
-                    && (ifStatement.Alternate is null || IsTightBranch(ifStatement.Alternate));
-
-            default:
-                return false;
-        }
-    }
-
-    private static bool IsTightBranch(Statement branch)
-    {
-        // sloppy-mode `if (c) function f() {}` takes the AnnexB var-scope copy path at runtime
-        if (branch.Type == NodeType.FunctionDeclaration)
-        {
-            return false;
-        }
-
-        if (branch is NestedBlockStatement block)
-        {
-            foreach (var statement in block.Body)
-            {
-                // a lexical declaration would require the nested block's own environment
-                if (statement.Type is NodeType.ClassDeclaration or NodeType.FunctionDeclaration
-                    || statement is VariableDeclaration { Kind: not VariableDeclarationKind.Var })
-                {
-                    return false;
-                }
-
-                if (!IsTightStatement(statement))
-                {
-                    return false;
-                }
-            }
-
-            return true;
-        }
-
-        return IsTightStatement(branch);
+        return body is NestedBlockStatement block
+            ? CanExecuteDirect(in block.Body, mayEndFunction: false)
+            : CanExecuteDirect(body, mayEndFunction: false);
     }
 
     protected override Completion ExecuteInternal(EvaluationContext context)
@@ -921,14 +854,14 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
 
             if (single is not null)
             {
-                single.ExecuteDiscarded(context);
+                single.ExecuteDirect(context);
             }
             else if (list is not null)
             {
                 for (var i = 0; i < list.Count; i++)
                 {
                     var statement = list.GetStatement(i);
-                    statement.ExecuteDiscarded(context);
+                    statement.ExecuteDirect(context);
                 }
             }
 

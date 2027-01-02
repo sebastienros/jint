@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Jint.Native;
 
 namespace Jint.Runtime.Interpreter.Statements;
 
@@ -48,20 +49,12 @@ internal readonly struct ProbablyBlockStatement
     }
 
     /// <summary>
-    /// Tight-loop entry; see <see cref="JintStatement.ExecuteDiscarded"/>. The enclosing loop's
-    /// shape predicate admits block targets only when they carry no lexical declarations, so the
-    /// block-env ceremony is skipped along with the per-statement bookkeeping.
+    /// See <see cref="JintStatement.ExecuteDirect"/>. <see cref="JintStatement.CanExecuteDirect(Statement, bool)"/> admits a block
+    /// only when it has no lexical declarations, so it needs no environment.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void ExecuteDiscarded(EvaluationContext context)
-    {
-        if (_blockStatement is not null)
-        {
-            _blockStatement.ExecuteDiscardedContents(context);
-        }
-        else
-        {
-            _statement!.ExecuteDiscarded(context);
-        }
-    }
+    public JsValue? ExecuteDirect(EvaluationContext context)
+        => _blockStatement is not null
+            ? _blockStatement.ExecuteDirectContents(context)
+            : _statement!.ExecuteDirect(context);
 }
