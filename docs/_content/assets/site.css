@@ -112,73 +112,59 @@ body:has(.home)::before { content: ""; position: absolute; inset: 0 0 auto; heig
 /* The note on the pages of an older version. */
 .version-banner { margin-block-end: 1.25rem; padding: .6rem 1rem; border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border)); border-radius: 10px; background: color-mix(in srgb, var(--accent) 7%, transparent); font-size: .925rem; }
 .version-banner a { white-space: nowrap; }
-/* Ranks of the engine comparison. */
-:root { --benchmark-rank-1-bg: light-dark(#5f35ad, #7c3aed); --benchmark-rank-1-text: #fff; --benchmark-rank-2-bg: light-dark(#9b82ca, #634b87); --benchmark-rank-2-text: light-dark(#211333, #fff); --benchmark-rank-3-bg: light-dark(#bca9dc, #493b5c); --benchmark-rank-3-text: light-dark(#211333, #fff); --benchmark-rank-4-bg: light-dark(#d9d0eb, #352f3e); --benchmark-rank-4-text: light-dark(#211333, #f5f2f8); --benchmark-rank-5-bg: light-dark(#f0ecf7, #29262e); --benchmark-rank-5-text: light-dark(#211333, #f5f2f8); }
-.benchmark-rank-legend {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 14px;
-  margin: 16px 0 12px;
-  color: var(--muted);
-  font-size: 13px;
+/* The engine comparison. One hue for Jint, gray for the others; the matrix has a second hue for engines that are faster. */
+:root {
+  --bench-jint: var(--accent); --bench-jint4x: light-dark(#b9a3e3, #6a569c); --bench-other: light-dark(#a9a4b5, #6d677d); --bench-native: light-dark(#5d586b, #aaa4ba);
+  --bench-ahead: light-dark(#6f42c1, #8f6be0); --bench-behind: light-dark(#c2570c, #d9772b);
+  --bench-cell: light-dark(#fff, #0e0b16);
 }
-
-.benchmark-rank-legend > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.benchmark-rank-swatch {
-  width: 13px;
-  height: 13px;
-  border: 1px solid var(--border);
-  border-radius: 3px;
-}
-
-.prose td:has(> .benchmark-result) {
-  padding: 0;
-}
-
-.benchmark-result {
-  display: block;
-  min-width: 88px;
-  padding: 8px 12px;
-  color: var(--benchmark-rank-text);
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-  white-space: nowrap;
-}
-
-.benchmark-rank-1 {
-  --benchmark-rank-text: var(--benchmark-rank-1-text);
-  background: var(--benchmark-rank-1-bg);
-}
-
-.benchmark-result.benchmark-rank-1 {
-  font-weight: 700;
-}
-
-.benchmark-rank-2 {
-  --benchmark-rank-text: var(--benchmark-rank-2-text);
-  background: var(--benchmark-rank-2-bg);
-}
-
-.benchmark-rank-3 {
-  --benchmark-rank-text: var(--benchmark-rank-3-text);
-  background: var(--benchmark-rank-3-bg);
-}
-
-.benchmark-rank-4 {
-  --benchmark-rank-text: var(--benchmark-rank-4-text);
-  background: var(--benchmark-rank-4-bg);
-}
-
-.benchmark-rank-5 {
-  --benchmark-rank-text: var(--benchmark-rank-5-text);
-  background: var(--benchmark-rank-5-bg);
-}
+.bench-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr)); gap: .9rem; margin-block: 1.5rem 1.75rem; }
+.bench-tile { display: flex; flex-direction: column; gap: .3rem; padding: 1.1rem 1.2rem; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }
+.bench-tile strong { font-size: 1.9rem; font-weight: 700; line-height: 1.1; letter-spacing: -.03em; }
+.bench-tile span { font-size: .9rem; line-height: 1.4; }
+.bench-tile small { margin-block-start: auto; padding-block-start: .3rem; color: var(--muted); font-size: .85rem; }
+.bench-legend { display: flex; flex-wrap: wrap; gap: .4rem 1.1rem; margin-block: 1rem; color: var(--muted); font-size: .85rem; }
+.bench-legend span { display: inline-flex; align-items: center; gap: .4rem; }
+.bench-legend i { width: .85rem; height: .85rem; border-radius: 3px; box-shadow: inset 0 0 0 1px var(--border); }
+.bench-key--jint, .bench-bar--jint .bench-bar__fill { background: var(--bench-jint); }
+.bench-key--jint4x, .bench-bar--jint4x .bench-bar__fill { background: var(--bench-jint4x); }
+.bench-key--other, .bench-bar--other .bench-bar__fill { background: var(--bench-other); }
+.bench-key--native, .bench-bar--native .bench-bar__fill { background: var(--bench-native); }
+.bench-tone--jint { font-weight: 650; }
+.bench-tone--ahead-1 { --bench-tone: color-mix(in srgb, var(--bench-ahead) 12%, var(--bench-cell)); background: var(--bench-tone); }
+.bench-tone--ahead-2 { --bench-tone: color-mix(in srgb, var(--bench-ahead) 26%, var(--bench-cell)); background: var(--bench-tone); }
+.bench-tone--ahead-3 { --bench-tone: color-mix(in srgb, var(--bench-ahead) 44%, var(--bench-cell)); background: var(--bench-tone); }
+.bench-tone--same { --bench-tone: var(--surface); background: var(--bench-tone); }
+.bench-tone--behind-1 { --bench-tone: color-mix(in srgb, var(--bench-behind) 14%, var(--bench-cell)); background: var(--bench-tone); }
+.bench-tone--behind-2 { --bench-tone: color-mix(in srgb, var(--bench-behind) 30%, var(--bench-cell)); background: var(--bench-tone); }
+.bench-tone--behind-3 { --bench-tone: color-mix(in srgb, var(--bench-behind) 48%, var(--bench-cell)); background: var(--bench-tone); }
+.bench-tone--none { color: var(--muted); }
+.prose .bench-matrix { border-collapse: separate; border-spacing: 2px; font-size: .8rem; line-height: 1.3; }
+.prose .bench-matrix td { white-space: nowrap; }
+.prose .bench-matrix :is(th, td) { padding: .45rem .5rem; border: 0; }
+.prose .bench-matrix td { border-radius: 4px; font-variant-numeric: tabular-nums; }
+.prose .bench-matrix td[class*="ahead-"], .prose .bench-matrix td[class*="behind-"], .prose .bench-matrix td.bench-tone--same { background: var(--bench-tone); }
+.prose .bench-matrix tbody th { color: var(--text); font-size: .85rem; text-align: start; }
+.bench-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(21rem, 100%), 1fr)); gap: 1rem; margin-block: 1.25rem 2rem; }
+.bench-card { padding: 1.1rem 1.2rem; border: 1px solid var(--border); border-radius: 14px; }
+.bench-card__title { font-size: 1.05rem; font-weight: 650; }
+.bench-card__text { min-height: 2.6em; margin-block: .15rem .6rem; color: var(--muted); font-size: .85rem; line-height: 1.4; }
+.bench-card__note { margin-block-start: .5rem; color: var(--muted); font-size: .8rem; line-height: 1.4; }
+.prose .bench-bars { display: table; width: 100%; margin: 0; font-size: .85rem; }
+.bench-bars thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.bench-bars tr { position: relative; }
+.prose .bench-bars :is(th, td) { padding: .16rem 0; border: 0; }
+.prose .bench-bars tbody th { width: 6.3rem; color: var(--text); font-size: .85rem; font-weight: 450; text-align: start; white-space: nowrap; }
+.prose .bench-bars .bench-bar--jint th, .bench-bar--jint .bench-bar__value { font-weight: 700; }
+.bench-bars td:nth-child(2) { display: flex; align-items: center; gap: .5rem; }
+.bench-bar__track { flex: 1; }
+.bench-bar__fill { display: block; min-width: 2px; height: .8rem; border-radius: 0 4px 4px 0; }
+.bench-bar__value { flex: none; width: 4.9rem; font-variant-numeric: tabular-nums; text-align: end; white-space: nowrap; }
+.bench-bar__none { color: var(--muted); }
+/* The details of a bar, over the row below it. Without a pointer they stay in the table for a screen reader. */
+.prose .bench-bars .bench-bar__tip { position: absolute; inset: 100% 0 auto auto; z-index: 2; padding: .3rem .6rem; border: 1px solid var(--border); border-radius: 8px; background: var(--background); box-shadow: 0 8px 24px -10px rgb(0 0 0 / 45%); font-size: .8rem; white-space: nowrap; opacity: 0; pointer-events: none; }
+.bench-bars tr:hover .bench-bar__tip { opacity: 1; }
+@media (forced-colors: active) { .bench-bar__fill, .bench-legend i { forced-color-adjust: none; } }
 
 .sponsor-grid {
   display: grid;

@@ -1,14 +1,20 @@
 using BenchmarkDotNet.Attributes;
 using BenchmarkDotNet.Configs;
+using BenchmarkDotNet.Exporters.Json;
 using BenchmarkDotNet.Order;
 using BenchmarkDotNet.Reports;
-using Microsoft.ClearScript.V8;
-using Okojo.Parsing;
-using Okojo.Runtime;
-using OkojoCompiler = Okojo.Compiler.JsCompiler;
 
 namespace Jint.Benchmark;
 
+/// <summary>
+/// Runs each script in a new engine, from the form that the engine can keep between runs: what an
+/// application does that runs the same script many times. <see cref="EngineComparisonFirstRunBenchmark"/> has
+/// the cost of a script that the engine has not seen.
+/// </summary>
+/// <remarks>
+/// The setup of a row prepares only the script and the engine of that row.
+/// The Jint4x rows exist when run-engine-comparison.ps1 has built the 4.x branch under another assembly name.
+/// </remarks>
 [Config(typeof(Config))]
 [RankColumn]
 [MemoryDiagnoser]
@@ -18,156 +24,75 @@ namespace Jint.Benchmark;
 [BenchmarkCategory("EngineComparison")]
 public class EngineComparisonBenchmark
 {
-    // Widen the parameter column so full script names such as "dromaeo-object-string-modern"
-    // are printed instead of BenchmarkDotNet's default 20-char truncation ("droma(...)odern [28]").
     public sealed class Config : ManualConfig
     {
-        public Config() => WithSummaryStyle(SummaryStyle.Default.WithMaxParameterColumnWidth(40));
-    }
-
-    private static readonly Dictionary<string, Prepared<Script>> _parsedScripts = new();
-
-    // Okojo has no engine-level strict switch and V8 has no strict flag either (unlike the other
-    // engines); their whole program is made strict by a leading "use strict" directive, so both
-    // run in global strict mode like the rest.
-    private static readonly Dictionary<string, string> _strictFiles = new();
-
-    // Okojo's realm-independent prepared artifact is the parsed program (JsProgram). Bytecode
-    // (JsScript) is compiled against a specific realm, so — mirroring the fresh-engine-per-iteration
-    // rule — Okojo_Prepared reuses the parsed program and compiles+runs it against each run's own
-    // realm. The gap to the Okojo lane is parsing cost, matching Jint_ParsedScript.
-    private static readonly Dictionary<string, JsProgram> _okojoPrograms = new();
-
-    // ClearScript's realm-independent prepared artifact is a V8Script compiled once by a shared
-    // V8Runtime; each ClearScript_Compiled operation runs it in a fresh script engine (a fresh V8
-    // context) created from that runtime, mirroring the cached-artifact + fresh-engine rule of the
-    // Jint_ParsedScript and Okojo_Prepared lanes.
-    private static readonly Dictionary<string, V8Script> _compiledScripts = new();
-    private static V8Runtime _v8Runtime;
-
-    private static readonly Dictionary<string, string> _files = new()
-    {
-        { "array-stress", null },
-        { "evaluation-modern", null },
-        { "json-parse-modern", null },
-        { "linq-js", null },
-        { "minimal", null },
-        { "stopwatch-modern", null },
-        { "dromaeo-3d-cube-modern", null },
-        { "dromaeo-core-eval-modern", null },
-        { "dromaeo-object-array-modern", null },
-        { "dromaeo-object-regexp-modern", null },
-        { "dromaeo-object-string-modern", null },
-        { "dromaeo-string-base64-modern", null },
-    };
-
-    private static readonly string _dromaeoHelpers = @"
-        var startTest = function () { };
-        var test = function (name, fn) { fn(); };
-        var endTest = function () { };
-        var prep = function (fn) { fn(); };";
-
-    [GlobalSetup]
-    public void Setup()
-    {
-        _v8Runtime = new V8Runtime();
-
-        foreach (var fileName in _files.Keys.ToList())
+        public Config()
         {
-            var script = File.ReadAllText($"Scripts/{fileName}.js");
-            if (fileName.Contains("dromaeo"))
-            {
-                script = _dromaeoHelpers + Environment.NewLine + Environment.NewLine + script;
-            }
-            _files[fileName] = script;
-            _parsedScripts[fileName] = Engine.PrepareScript(script, strict: true);
-
-            var strictSource = "\"use strict\";" + Environment.NewLine + script;
-            _strictFiles[fileName] = strictSource;
-            _okojoPrograms[fileName] = JavaScriptParser.ParseScript(strictSource);
-            _compiledScripts[fileName] = _v8Runtime.Compile(strictSource);
+            // The full names of the scripts instead of "droma(...)odern [28]".
+            WithSummaryStyle(SummaryStyle.Default.WithMaxParameterColumnWidth(40));
+            // What collect-engine-comparison.ps1 reads: every measurement, and the process it comes from.
+            AddExporter(JsonExporter.Full);
         }
     }
 
-    [GlobalCleanup]
-    public void Cleanup()
-    {
-        foreach (var compiled in _compiledScripts.Values)
-        {
-            compiled.Dispose();
-        }
-        _compiledScripts.Clear();
-        _v8Runtime?.Dispose();
-        _v8Runtime = null;
-    }
+    private Action _run;
+    private IDisposable _isolate;
 
-    [ParamsSource(nameof(FileNames))]
+    [Params(
+        "minimal",
+        "evaluation-modern",
+        "linq-queries",
+        "modern-language",
+        "json-parse-modern",
+        "stopwatch-modern",
+        "dromaeo-3d-cube-modern",
+        "dromaeo-core-eval-modern",
+        "dromaeo-object-array-modern",
+        "dromaeo-object-regexp-modern",
+        "dromaeo-object-string-modern",
+        "dromaeo-string-base64-modern")]
     public string FileName { get; set; }
 
-    public IEnumerable<string> FileNames()
-    {
-        return _files.Select(entry => entry.Key);
-    }
+    private string Source(string engine) => ComparisonScripts.Load(FileName, engine);
+
+    [GlobalSetup(Target = nameof(Jint))]
+    public void SetupJint() => _run = ComparisonEngines.Jint(Source(nameof(Jint)));
 
     [Benchmark]
-    public void Jint()
-    {
-        var engine = new Engine(static options => options.Strict = true);
-        engine.Execute(_files[FileName]);
-    }
+    public void Jint() => _run();
+
+#if JINT_4X
+    [GlobalSetup(Target = nameof(Jint4x))]
+    public void SetupJint4x() => _run = ComparisonEngines.Jint4x(Source(nameof(Jint4x)));
 
     [Benchmark]
-    public void Jint_ParsedScript()
-    {
-        var engine = new Engine(static options => options.Strict = true);
-        engine.Execute(_parsedScripts[FileName]);
-    }
+    public void Jint4x() => _run();
+#endif
+
+    [GlobalSetup(Target = nameof(NilJS))]
+    public void SetupNilJS() => _run = ComparisonEngines.NilJS(Source(nameof(NilJS)));
 
     [Benchmark]
-    public void Okojo()
-    {
-        using var runtime = JsRuntime.Create();
-        runtime.Execute(_strictFiles[FileName]);
-    }
+    public void NilJS() => _run();
+
+    [GlobalSetup(Target = nameof(Okojo))]
+    public void SetupOkojo() => _run = ComparisonEngines.Okojo(Source(nameof(Okojo)));
 
     [Benchmark]
-    public void Okojo_Prepared()
-    {
-        using var runtime = JsRuntime.Create();
-        var script = OkojoCompiler.Compile(runtime.MainRealm, _okojoPrograms[FileName]);
-        runtime.Execute(script);
-    }
+    public void Okojo() => _run();
+
+    [GlobalSetup(Target = nameof(YantraJS))]
+    public void SetupYantraJS() => _run = ComparisonEngines.YantraJS(Source(nameof(YantraJS)));
 
     [Benchmark]
-    public void NilJS()
-    {
-        var engine = new NiL.JS.Core.Context(strict: true);
-        engine.Eval(_files[FileName]);
-    }
+    public void YantraJS() => _run();
+
+    [GlobalSetup(Target = nameof(ClearScript))]
+    public void SetupClearScript() => _run = ComparisonEngines.ClearScript(Source(nameof(ClearScript)), out _isolate);
 
     [Benchmark]
-    public void YantraJS()
-    {
-        var engine = new YantraJS.Core.JSContext();
-        // By default YantraJS is strict mode only, in strict mode
-        // we need to pass `this` explicitly in global context
-        // if script is expecting global context as `this`
-        engine.Eval(_files[FileName], null, engine);
-    }
+    public void ClearScript() => _run();
 
-    [Benchmark]
-    public void ClearScript()
-    {
-        // A fresh V8ScriptEngine is a fresh V8 isolate + context; disposal is mandatory as the
-        // isolate lives on the native heap that the CLR garbage collector never observes.
-        using var engine = new V8ScriptEngine();
-        engine.Execute(_strictFiles[FileName]);
-    }
-
-    [Benchmark]
-    public void ClearScript_Compiled()
-    {
-        using var engine = _v8Runtime.CreateScriptEngine();
-        engine.Execute(_compiledScripts[FileName]);
-    }
+    [GlobalCleanup(Target = nameof(ClearScript))]
+    public void CleanupClearScript() => _isolate.Dispose();
 }

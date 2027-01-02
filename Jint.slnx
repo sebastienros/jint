@@ -21,6 +21,7 @@
   <Project Path="Jint.AotExample/Jint.AotExample.csproj" />
   <Project Path="Jint.AotExample.UnrootedHost/Jint.AotExample.UnrootedHost.csproj" />
   <Project Path="Jint.Benchmark/Jint.Benchmark.csproj" />
+  <Project Path="Jint.Benchmark.NativeAot/Jint.Benchmark.NativeAot.csproj" />
   <Project Path="Jint.Browser/Jint.Browser.csproj" />
   <Project Path="Jint.Browser.Mcp/Jint.Browser.Mcp.csproj" />
   <Project Path="Jint.Browser.Tool/Jint.Browser.Tool.csproj" />
