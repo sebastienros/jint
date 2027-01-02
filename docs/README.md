@@ -5,7 +5,7 @@ The pages of <https://sebastienros.github.io/jint/>, built with [Douze](https://
 | Folder | What is in it |
 |---|---|
 | `_content/` | The pages. `guide/`, `packages/`, `reference/` and `architecture/` describe Jint 5, `4.x/` the stable version, `upgrade/` the way from one to the other |
-| `_data/` | Menus (`sidebar.yml`, `sidebars/`), versions, redirects, and `changes/`, one file per change from 4.x to 5 |
+| `_data/` | Menus (`sidebar.yml`, `sidebars/`), versions, redirects, `changes/`, one file per change from 4.x to 5, and `comparison.json`, which `Jint.Benchmark/write-engine-comparison.ps1` writes |
 | `_includes/` | What differs from the theme of Douze |
 | `_scripts/` | The code editor of the playground, made with CodeMirror. The build downloads the packages of `package-lock.json`, without Node.js |
 | `snippets/` | The samples that the pages show. They compile |

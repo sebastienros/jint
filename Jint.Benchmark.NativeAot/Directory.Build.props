@@ -1,0 +1,9 @@
+<Project>
+  <Import Project="..\Directory.Build.props" />
+  <PropertyGroup>
+    <ComparisonEngine Condition="'$(ComparisonEngine)' == ''">Jint</ComparisonEngine>
+    <!-- Each engine is a program of its own, with its own output. Set here because the SDK reads it before the project. -->
+    <ArtifactsProjectName>Jint.Benchmark.NativeAot.$(ComparisonEngine)</ArtifactsProjectName>
+    <ArtifactsProjectName Condition="'$(ComparisonAot)' == 'False'">$(ArtifactsProjectName).Jit</ArtifactsProjectName>
+  </PropertyGroup>
+</Project>

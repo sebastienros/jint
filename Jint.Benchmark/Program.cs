@@ -78,56 +78,24 @@ if (args.Length > 0 && args[0] == "--smoke-webapi")
 
 if (args.Length > 0 && args[0] == "--smoke-comparison")
 {
-    // Runs one Scripts/<name>.js once per comparison engine and reports pass/fail + wall time.
-    // Validates that a new comparison script is compatible with every engine before it joins the table.
-    var name = args.Length > 1 ? args[1] : "json-parse";
-    var path = Path.Combine(AppContext.BaseDirectory, "Scripts", name + ".js");
-    if (!File.Exists(path))
-    {
-        Console.Error.WriteLine($"Script not found: {path}");
-        return 2;
-    }
+    // Runs every row of the engine comparison once, in this process, without measuring: does each engine run
+    // each script and get the right result? An argument limits it to the rows whose name contains it.
+    return ComparisonSmoke.Run(args.ElementAtOrDefault(1) ?? "");
+}
 
-    var source = File.ReadAllText(path);
-    if (name.Contains("dromaeo", StringComparison.Ordinal))
+if (args is ["--export-comparison", var folder, .. var names])
+{
+    // The sources as the engines get them, for the programs of Jint.Benchmark.NativeAot: <folder>/<engine>/<script>.js
+    foreach (var engine in new[] { "Jint", "Jint4x", "NilJS", "Okojo", "YantraJS", "ClearScript" })
     {
-        source = """
-            var startTest = function () { };
-            var test = function (name, fn) { fn(); };
-            var endTest = function () { };
-            var prep = function (fn) { fn(); };
-            """ + Environment.NewLine + source;
-    }
-
-    var failures = 0;
-    RunSmoke("Jint", () => new Engine(static options => options.Strict = true).Execute(source));
-    RunSmoke("Okojo", () =>
-    {
-        using var runtime = Okojo.Runtime.JsRuntime.Create();
-        runtime.Execute("\"use strict\";" + Environment.NewLine + source);
-    });
-    RunSmoke("NiL.JS", () => new NiL.JS.Core.Context(strict: true).Eval(source));
-    RunSmoke("YantraJS", () =>
-    {
-        var engine = new YantraJS.Core.JSContext();
-        engine.Eval(source, null, engine);
-    });
-    return failures == 0 ? 0 : 1;
-
-    void RunSmoke(string engineName, Action run)
-    {
-        var sw = System.Diagnostics.Stopwatch.StartNew();
-        try
+        Directory.CreateDirectory(Path.Combine(folder, engine));
+        foreach (var name in names)
         {
-            run();
-            Console.WriteLine($"  {engineName,-10} OK    {sw.ElapsedMilliseconds,6} ms");
-        }
-        catch (Exception ex)
-        {
-            failures++;
-            Console.WriteLine($"  {engineName,-10} FAIL  {sw.ElapsedMilliseconds,6} ms  {ex.GetType().Name}: {ex.Message.Split('\n')[0]}");
+            File.WriteAllText(Path.Combine(folder, engine, name + ".js"), ComparisonScripts.Load(name, engine));
         }
     }
+
+    return 0;
 }
 
 if (args.Length > 0 && args[0] is "--disasm" or "--disasm-hw")
