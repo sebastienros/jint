@@ -9,7 +9,7 @@ internal sealed class ThrowTypeError : Function
         : base(engine, realm, null)
     {
         _length = PropertyDescriptor.AllForbiddenDescriptor.NumberZero;
-        _nameDescriptor = new PropertyDescriptor(JsString.Empty, PropertyFlag.AllForbidden);
+        SetOwnName(new PropertyDescriptor(JsString.Empty, PropertyFlag.AllForbidden));
         _environment = realm.GlobalEnv;
         PreventExtensions();
     }

@@ -18,9 +18,13 @@ public abstract partial class Function : ObjectInstance, ICallable
     protected PropertyDescriptor? _prototypeDescriptor;
 
     protected internal PropertyDescriptor? _length;
-    internal PropertyDescriptor? _nameDescriptor;
 
-    // Shared sentinel marking a script function's own name/length/prototype property as
+    // The own "name" property: null when it is absent, its value while nobody has asked for the descriptor, or the
+    // descriptor. Most functions are never asked for it, so the value alone saves an object for each. Every reader has to
+    // accept both; OwnNameValue and PlainOwnName do.
+    private object? _ownName;
+
+    // Shared sentinel marking a script function's own length/prototype property as
     // "exists, but its descriptor has not been materialized yet". Descriptors cannot be shared
     // across function instances (DefineOwnProperty mutates them in place), so instead of
     // allocating per instantiation — nested function declarations re-instantiate on every call
@@ -81,16 +85,10 @@ public abstract partial class Function : ObjectInstance, ICallable
         JintFunctionDefinition function,
         Environment env,
         FunctionThisMode thisMode)
-        : this(engine, realm, name: null, thisMode)
+        : this(engine, realm, function.JsName, thisMode)
     {
         _functionDefinition = function;
         _environment = env;
-        if (function.JsName is not null)
-        {
-            // The own "name" property exists from birth, but its descriptor is materialized
-            // lazily from the definition's cached JsName on first read (see _pendingDescriptor).
-            _nameDescriptor = _pendingDescriptor;
-        }
     }
 
     internal Function(
@@ -103,10 +101,7 @@ public abstract partial class Function : ObjectInstance, ICallable
         // every Function is an ICallable; the flags let call sites skip the interface-map scan and,
         // for Function specifically, the class-hierarchy walk that decides call-stack framing
         _type |= InternalTypes.Callable | InternalTypes.Function;
-        if (name is not null)
-        {
-            _nameDescriptor = new PropertyDescriptor(name, PropertyFlag.Configurable);
-        }
+        _ownName = name;
         _realm = realm;
         _thisMode = thisMode;
         _scriptOrModule = _engine.GetActiveScriptOrModule();
@@ -151,22 +146,38 @@ public abstract partial class Function : ObjectInstance, ICallable
     }
 
     /// <summary>
-    /// True when the function already carries a non-empty own name, materialized or pending
-    /// (a pending descriptor stands for the definition's own name, which is never empty).
+    /// True when the function already carries a non-empty own name.
     /// </summary>
     internal bool HasNonEmptyOwnName
+        => !string.IsNullOrWhiteSpace((_ownName is PropertyDescriptor descriptor ? descriptor._value : (JsValue?) _ownName)?.ToString());
+
+    /// <summary>
+    /// The value of the own <c>name</c> property, or <see langword="null"/> when it is absent.
+    /// </summary>
+    private JsValue? OwnNameValue
+        => _ownName is PropertyDescriptor descriptor ? UnwrapJsValue(descriptor) : (JsValue?) _ownName;
+
+    /// <summary>
+    /// The own <c>name</c> when it is a string that can be read without running code of a script or of the host, or else
+    /// <see langword="null"/>.
+    /// </summary>
+    internal JsString? PlainOwnName
     {
         get
         {
-            var nameDescriptor = _nameDescriptor;
-            if (nameDescriptor is null)
+            if (_ownName is not PropertyDescriptor descriptor)
             {
-                return false;
+                return _ownName as JsString;
             }
-            return ReferenceEquals(nameDescriptor, _pendingDescriptor)
-                   || !string.IsNullOrWhiteSpace(nameDescriptor._value?.ToString());
+
+            return (descriptor.Flags & PropertyFlag.CustomJsValue) == PropertyFlag.None ? descriptor.Value as JsString : null;
         }
     }
+
+    /// <summary>
+    /// Gives the function an own <c>name</c> property with this descriptor.
+    /// </summary>
+    private protected void SetOwnName(PropertyDescriptor descriptor) => _ownName = descriptor;
 
     /// <summary>
     /// Every <see cref="Function"/> has <c>[[Call]]</c>. Sealed because the accessor-read lane in
@@ -233,7 +244,7 @@ public abstract partial class Function : ObjectInstance, ICallable
             yield return CommonProperties.Length;
         }
 
-        if (_nameDescriptor != null)
+        if (_ownName != null)
         {
             yield return CommonProperties.Name;
         }
@@ -245,12 +256,12 @@ public abstract partial class Function : ObjectInstance, ICallable
 
         if (this is ScriptFunction scriptFunction)
         {
-            if (scriptFunction._argumentsDescriptor is not null)
+            if (scriptFunction.HasOwnArguments)
             {
                 yield return CommonProperties.Arguments;
             }
 
-            if (scriptFunction._callerDescriptor is not null)
+            if (scriptFunction.HasOwnCaller)
             {
                 yield return CommonProperties.Caller;
             }
@@ -279,28 +290,17 @@ public abstract partial class Function : ObjectInstance, ICallable
         }
         if (CommonProperties.Name.Equals(property))
         {
-            var nameDescriptor = _nameDescriptor;
-            if (ReferenceEquals(nameDescriptor, _pendingDescriptor))
+            return _ownName switch
             {
-                nameDescriptor = MaterializeNameDescriptor();
-            }
-            return nameDescriptor ?? PropertyDescriptor.Undefined;
+                null => PropertyDescriptor.Undefined,
+                PropertyDescriptor descriptor => descriptor,
+                _ => MaterializeNameDescriptor(),
+            };
         }
 
-        if (this is ScriptFunction scriptFunction)
+        if (this is ScriptFunction scriptFunction && scriptFunction.TryGetRestrictedOwnProperty(property, out var restricted))
         {
-            if (scriptFunction._argumentsDescriptor is { } argumentsDescriptor && CommonProperties.Arguments.Equals(property))
-            {
-                return ReferenceEquals(argumentsDescriptor, _pendingDescriptor)
-                    ? scriptFunction.MaterializeArgumentsDescriptor()
-                    : argumentsDescriptor;
-            }
-            if (scriptFunction._callerDescriptor is { } callerDescriptor && CommonProperties.Caller.Equals(property))
-            {
-                return ReferenceEquals(callerDescriptor, _pendingDescriptor)
-                    ? scriptFunction.MaterializeCallerDescriptor()
-                    : callerDescriptor;
-            }
+            return restricted;
         }
 
         return base.GetOwnProperty(property);
@@ -308,7 +308,9 @@ public abstract partial class Function : ObjectInstance, ICallable
 
     private PropertyDescriptor MaterializeNameDescriptor()
     {
-        return _nameDescriptor = new PropertyDescriptor(_functionDefinition!.JsName!, PropertyFlag.Configurable);
+        var descriptor = new PropertyDescriptor((JsValue) _ownName!, PropertyFlag.Configurable);
+        _ownName = descriptor;
+        return descriptor;
     }
 
     private PropertyDescriptor MaterializeLengthDescriptor()
@@ -347,7 +349,7 @@ public abstract partial class Function : ObjectInstance, ICallable
         }
         else if (CommonProperties.Name.Equals(property))
         {
-            _nameDescriptor = desc;
+            _ownName = desc;
         }
         else if (this is ScriptFunction scriptFunction && scriptFunction.TrySetRestrictedOwnProperty(property, desc))
         {
@@ -379,19 +381,9 @@ public abstract partial class Function : ObjectInstance, ICallable
         }
         if (CommonProperties.Name.Equals(property))
         {
-            _nameDescriptor = null;
+            _ownName = null;
         }
-        if (this is ScriptFunction scriptFunction)
-        {
-            if (scriptFunction._argumentsDescriptor is not null && CommonProperties.Arguments.Equals(property))
-            {
-                scriptFunction._argumentsDescriptor = null;
-            }
-            if (scriptFunction._callerDescriptor is not null && CommonProperties.Caller.Equals(property))
-            {
-                scriptFunction._callerDescriptor = null;
-            }
-        }
+        (this as ScriptFunction)?.RemoveRestrictedOwnProperty(property);
 
         base.RemoveOwnProperty(property);
     }
@@ -401,10 +393,7 @@ public abstract partial class Function : ObjectInstance, ICallable
     /// </summary>
     internal void SetFunctionName(JsValue name, string? prefix = null, bool force = false)
     {
-        var nameDescriptor = _nameDescriptor;
-        if (!force && nameDescriptor != null
-            // a pending descriptor stands for the definition's own (never empty) name
-            && (ReferenceEquals(nameDescriptor, _pendingDescriptor) || UnwrapJsValue(nameDescriptor) != JsString.Empty))
+        if (!force && !ReferenceEquals(_ownName, JsString.Empty) && OwnNameValue is { } current && current != JsString.Empty)
         {
             return;
         }
@@ -425,7 +414,7 @@ public abstract partial class Function : ObjectInstance, ICallable
             name = PrefixName(prefix!, name, _engine._evaluationContext);
         }
 
-        _nameDescriptor = new PropertyDescriptor(name, PropertyFlag.Configurable);
+        _ownName = name;
     }
 
     // The three prefixes SetFunctionName is ever called with, each already carrying the separating
@@ -715,9 +704,8 @@ public abstract partial class Function : ObjectInstance, ICallable
 
     /// <summary>
     /// The function's own <c>name</c> as a string, or the empty string when it has none. Resolved off the
-    /// descriptor field rather than through <c>Get</c> so the answer is the function's
-    /// own name and not something inherited, and a pending descriptor stands for the definition's
-    /// own name (see <see cref="_pendingDescriptor"/>).
+    /// field rather than through <c>Get</c> so the answer is the function's
+    /// own name and not something inherited.
     /// <para>
     /// This is where a name reaches a function object however it was acquired — a declaration's binding, an
     /// expression's own identifier, or the target NamedEvaluation gave an anonymous one — which makes it the
@@ -726,21 +714,7 @@ public abstract partial class Function : ObjectInstance, ICallable
     /// </summary>
     internal string GetOwnFunctionName()
     {
-        var nameDescriptor = _nameDescriptor;
-        JsValue nameValue;
-        if (nameDescriptor is null)
-        {
-            nameValue = JsString.Empty;
-        }
-        else if (ReferenceEquals(nameDescriptor, _pendingDescriptor))
-        {
-            nameValue = _functionDefinition!.JsName!;
-        }
-        else
-        {
-            nameValue = UnwrapJsValue(nameDescriptor);
-        }
-
+        var nameValue = OwnNameValue ?? JsString.Empty;
         return nameValue.IsUndefined() ? "" : TypeConverter.ToString(nameValue);
     }
 
@@ -748,10 +722,7 @@ public abstract partial class Function : ObjectInstance, ICallable
     /// The function's own <c>name</c> for a diagnostic rendering — the console's <c>[Function: foo]</c> tag —
     /// or <see langword="null"/> when it cannot be read without running script.
     /// <para>
-    /// This is <see cref="GetOwnFunctionName"/>'s pending-descriptor handling with
-    /// <see cref="GetOwnFunctionNameForMessage"/>'s refusal to coerce. The pending sentinel is answered from
-    /// the definition's cached <c>JsName</c>, exactly as materializing it would, so an ordinary
-    /// <c>function foo() {}</c> reports <c>foo</c> without its descriptor being allocated. Past that, a
+    /// This is <see cref="GetOwnFunctionName"/> with <see cref="GetOwnFunctionNameForMessage"/>'s refusal to coerce. A
     /// script may have replaced <c>name</c> — it is configurable on every function — with an accessor or with
     /// an object whose <c>toString</c> is observable, and a console that renders a function must never be a
     /// way to run either. Both answer <see langword="null"/>, which the caller renders as anonymous.
@@ -759,23 +730,17 @@ public abstract partial class Function : ObjectInstance, ICallable
     /// </summary>
     internal string? GetOwnFunctionNameForDisplay()
     {
-        var descriptor = _nameDescriptor;
-        if (descriptor is null)
+        if (_ownName is null)
         {
             return string.Empty;
         }
 
-        if (ReferenceEquals(descriptor, _pendingDescriptor))
+        if (_ownName is not PropertyDescriptor descriptor)
         {
-            return _functionDefinition?.JsName?.ToString() ?? string.Empty;
+            return (_ownName as JsString)?.ToString();
         }
 
-        if (descriptor.IsAccessorDescriptor())
-        {
-            return null;
-        }
-
-        return descriptor.Value is JsString name ? name.ToString() : null;
+        return descriptor.IsAccessorDescriptor() ? null : (descriptor.Value as JsString)?.ToString();
     }
 
     /// <summary>
@@ -788,20 +753,10 @@ public abstract partial class Function : ObjectInstance, ICallable
     /// here; anything else falls back to the CLR type's name, which no script can influence. A descriptor
     /// carrying <see cref="PropertyFlag.CustomJsValue"/> is skipped for the same reason: its
     /// <see cref="PropertyDescriptor.Value"/> routes through the <c>CustomValue</c> accessor rather than the
-    /// raw field, and one of those accessors — the shared pending-lazy sentinel a script function's name
-    /// starts with — throws by design. An error-message path must never introduce a throw of its own.
+    /// raw field. An error-message path must never introduce a throw of its own.
     /// </para>
     /// </summary>
-    internal string GetOwnFunctionNameForMessage()
-    {
-        var descriptor = _nameDescriptor;
-        if (descriptor is null || (descriptor.Flags & PropertyFlag.CustomJsValue) != PropertyFlag.None)
-        {
-            return GetType().Name;
-        }
-
-        return descriptor.Value is JsString name ? name.ToString() : GetType().Name;
-    }
+    internal string GetOwnFunctionNameForMessage() => PlainOwnName?.ToString() ?? GetType().Name;
 
     internal static bool IsDefaultPrototypeObject(ObjectInstance obj) => obj is ObjectInstanceWithConstructor;
 

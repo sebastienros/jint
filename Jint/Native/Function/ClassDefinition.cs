@@ -474,8 +474,7 @@ internal sealed class ClassDefinition
                 classEnv.InitializeBinding(_className, F, DisposeHint.Normal);
             }
 
-            F._privateMethods = instancePrivateMethods;
-            F._fields = instanceFields;
+            F.SetInstanceElements(instancePrivateMethods, instanceFields);
 
             for (var i = 0; i < staticPrivateMethods.Count; i++)
             {
@@ -1295,7 +1294,7 @@ internal sealed class ClassDefinition
 
         var initializer = intrinsics.Function.OrdinaryFunctionCreate(intrinsics.Function.PrototypeObject, definition, FunctionThisMode.Global, env, privateEnv);
         initializer.MakeMethod(homeObject);
-        initializer._classFieldInitializerName = name;
+        initializer.ClassFieldInitializerName = name;
 
         // NamedEvaluation applies only to an initializer that is itself an anonymous function definition, which is a
         // question about its syntax and answered here once rather than for every instance the class constructs.
@@ -1827,13 +1826,11 @@ internal sealed class ClassDefinition
                 definitions.Add(field.Definition);
             }
 
-            constructor._privateMethods = privateMethods ?? [];
-            constructor._fields = definitions;
+            constructor.SetInstanceElements(privateMethods ?? [], definitions);
             return;
         }
 
-        constructor._privateMethods = new DecoratedInstanceElements(privateMethods, methodInitializers, fields.ToArray());
-        constructor._fields = null;
+        constructor.SetInstanceElements(new DecoratedInstanceElements(privateMethods, methodInitializers, fields.ToArray()), fields: null);
     }
 
     /// <summary>

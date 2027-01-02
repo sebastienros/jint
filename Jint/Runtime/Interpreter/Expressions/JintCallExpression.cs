@@ -96,12 +96,6 @@ internal sealed class JintCallExpression : JintExpression
     private ScriptFunction? _regCallee;
     private JintFunctionDefinition.State? _regState;
 
-    /// <summary>
-    /// Widest arity the register lane serves, matching <see cref="ScriptFunction.CallFromRegisters"/>'s
-    /// register count.
-    /// </summary>
-    private const int MaxRegisterArguments = 4;
-
     // Set by the next link of the same optional chain (see JintExpression.EnableShortCircuitPropagation):
     // true means this node's short circuit is consumed by its parent link, false means this node is the
     // outermost link and its short circuit is the chain's value, i.e. a real undefined.
@@ -136,7 +130,7 @@ internal sealed class JintCallExpression : JintExpression
 
         _argCount = expression.Arguments.Count;
         _fastArgsEligible = !_arguments.HasSpreads && _argCount <= 2;
-        _regLaneEligible = !_arguments.HasSpreads && _argCount is >= 1 and <= MaxRegisterArguments;
+        _regLaneEligible = !_arguments.HasSpreads && _argCount is >= 1 and <= RegisterArguments.Capacity;
 
         _argumentsMaySuspend = SuspensionPoints.AnyMaySuspend(expression.Arguments.AsSpan());
         _delegatesEvaluation = _calleeIsSuper || _argumentsMaySuspend;
@@ -425,7 +419,7 @@ internal sealed class JintCallExpression : JintExpression
             var tailTarget = (ScriptFunction) func;
             if (_regLaneEligible && !ReferenceEquals(tailTarget, _regProbedCallee))
             {
-                ProbeRegisterCallee(engine, tailTarget);
+                ProbeRegisterCallee(tailTarget);
             }
 
             return engine.RentTailCallRequest(
@@ -494,7 +488,7 @@ internal sealed class JintCallExpression : JintExpression
             // exchange for a lane it can never take.
             if (_regLaneEligible && !ReferenceEquals(functionInstance, _regProbedCallee))
             {
-                ProbeRegisterCallee(engine, functionInstance);
+                ProbeRegisterCallee(functionInstance);
             }
         }
         else
@@ -576,7 +570,7 @@ internal sealed class JintCallExpression : JintExpression
 
             if (_regLaneEligible && !ReferenceEquals(function, _regProbedCallee))
             {
-                ProbeRegisterCallee(engine, function);
+                ProbeRegisterCallee(function);
             }
         }
 
@@ -809,38 +803,15 @@ internal sealed class JintCallExpression : JintExpression
     /// <remarks>
     /// Only reached for a site whose argument shape can arm the lane at all — see
     /// <see cref="_regLaneEligible"/>, which the caller tests first — so what is left to settle is
-    /// the callee, plus <c>Engine._isDebugMode</c>. That one is <c>readonly</c> on an engine whose
-    /// handler trees are its own, so an engine that debugs simply never arms the lane: the same
-    /// answer a per-dispatch test would give, reached once per callee instead of per call.
+    /// the callee.
     /// </remarks>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private void ProbeRegisterCallee(Engine engine, Function functionInstance)
+    private void ProbeRegisterCallee(Function functionInstance)
     {
         _regProbedCallee = functionInstance;
-        _regCallee = null;
-        _regState = null;
-
-        if (engine._isDebugMode)
-        {
-            return;
-        }
-
-        if (functionInstance is not ScriptFunction { _isClassConstructor: false } scriptFunction)
-        {
-            return;
-        }
-
-        // Initialize() is what the callee's own [[Call]] would do first anyway, and the State it
-        // returns is stored on the (immutable) AST node, so the reference stays valid for as long as
-        // this callee does.
-        var state = scriptFunction.TryInitializeDefinition();
-        if (state is null || !state.SupportsRegisterCall)
-        {
-            return;
-        }
-
-        _regState = state;
-        _regCallee = scriptFunction;
+        var scriptFunction = functionInstance as ScriptFunction;
+        _regState = scriptFunction?.GetRegisterCallState();
+        _regCallee = _regState is null ? null : scriptFunction;
     }
 
     /// <summary>

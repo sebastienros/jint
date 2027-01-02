@@ -40,13 +40,9 @@ internal sealed partial class ReflectInstance : BuiltinShapeObject
             Throw.TypeError(_realm, "Reflect.apply requires the first argument to be a function");
         }
 
-        var args = _engine._hasMaxArraySize
-            ? FunctionPrototype.CreateListFromArrayLikeWithinLimit(_realm, argumentsList, FunctionPrototype.AnyElementType)
-            : FunctionPrototype.CreateListFromArrayLike(_realm, argumentsList);
-
         // 3. Perform PrepareForTailCall().
 
-        return ((ICallable) target).Call(thisArgument, args);
+        return FunctionPrototype.CallWithArrayLike(_engine, _realm, (ICallable) target, thisArgument, argumentsList);
     }
 
     /// <summary>

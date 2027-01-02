@@ -345,7 +345,7 @@ public sealed class EvalFunction : Function
                     inDerivedConstructor = true;
                 }
 
-                var classFieldInitializerName = (F as ScriptFunction)?._classFieldInitializerName;
+                var classFieldInitializerName = (F as ScriptFunction)?.ClassFieldInitializerName;
                 if (!string.IsNullOrEmpty(classFieldInitializerName?.ToString()))
                 {
                     inClassFieldInitializer = true;
