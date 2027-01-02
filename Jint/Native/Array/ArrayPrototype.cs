@@ -422,7 +422,7 @@ public sealed partial class ArrayPrototype : ArrayInstance
         // last dense slot within the requested range.
         if (array is { CanUseFastAccess: true, _dense: { } dense })
         {
-            return JsNumber.Create(FindStrictlyEqual(dense, searchElement, (int) System.Math.Min(k, dense.Length - 1), end: -1, step: -1));
+            return JsNumber.Create(FindStrictlyEqual<Backwards>(dense, searchElement, (int) System.Math.Min(k, dense.Length - 1), end: -1));
         }
 
         o ??= ArrayOperations.For(_realm, thisObject, forWrite: false);
@@ -908,7 +908,7 @@ public sealed partial class ArrayPrototype : ArrayInstance
             // SameValueZero is IsStrictlyEqual but for NaN, and only undefined is found in a hole.
             if (!searchElement.IsUndefined() && searchElement is not JsNumber { _value: double.NaN })
             {
-                return FindStrictlyEqual(dense, searchElement, (int) System.Math.Min(k, actualLen), actualLen, step: 1) >= 0;
+                return FindStrictlyEqual<Forwards>(dense, searchElement, (int) System.Math.Min(k, actualLen), actualLen) >= 0;
             }
 
             for (var i = (int) System.Math.Min(k, actualLen); i < actualLen; i++)
@@ -1024,7 +1024,7 @@ public sealed partial class ArrayPrototype : ArrayInstance
             var actualLen = (int) System.Math.Min((uint) dense.Length, (uint) len);
             var start = (int) System.Math.Min(k, (ulong) actualLen);
 
-            return JsNumber.Create(FindStrictlyEqual(dense, searchElement, start, actualLen, step: 1));
+            return JsNumber.Create(FindStrictlyEqual<Forwards>(dense, searchElement, start, actualLen));
         }
 
         o ??= ArrayOperations.For(_realm, thisObject, forWrite: false);
@@ -1077,15 +1077,19 @@ public sealed partial class ArrayPrototype : ArrayInstance
     /// strictly equal to <paramref name="searchElement"/> (https://tc39.es/ecma262/#sec-isstrictlyequal), or -1. A hole is
     /// equal to nothing. Nothing here runs script.
     /// </summary>
-    private static int FindStrictlyEqual(JsValue?[] dense, JsValue searchElement, int start, int end, int step)
+    private static int FindStrictlyEqual<TDirection>(JsValue?[] dense, JsValue searchElement, int start, int end)
+        where TDirection : struct, IScanDirection
     {
+        // a struct, so that each direction gets a loop compiled for it
+        var direction = default(TDirection);
+
         // IsStrictlyEqual of an object is identity (step 2 -> SameValueNonNumber step 7), so searching for one needs
         // no virtual Equals per element. Searching an array of DOM nodes for a node is how axe-core deduplicates, and
         // this loop is the scan. Not for a type whose Equals says more than identity: two ObjectWrappers of one CLR
         // object are ===. An element of such a type compares itself to an identity-equal search value by identity too.
         if (searchElement is ObjectInstance { EqualityIsIdentity: true })
         {
-            for (var i = start; i != end; i += step)
+            for (var i = start; direction.IsBefore(i, end); i += direction.Step)
             {
                 if (ReferenceEquals(dense[i], searchElement))
                 {
@@ -1099,7 +1103,7 @@ public sealed partial class ArrayPrototype : ArrayInstance
         if (searchElement is JsNumber searchNumber)
         {
             var number = searchNumber._value;
-            for (var i = start; i != end; i += step)
+            for (var i = start; direction.IsBefore(i, end); i += direction.Step)
             {
                 var element = dense[i];
                 if (element is JsNumber elementNumber)
@@ -1118,7 +1122,7 @@ public sealed partial class ArrayPrototype : ArrayInstance
             return -1;
         }
 
-        for (var i = start; i != end; i += step)
+        for (var i = start; direction.IsBefore(i, end); i += direction.Step)
         {
             var element = dense[i];
             if (element is not null && element.Equals(searchElement))
@@ -1128,6 +1132,27 @@ public sealed partial class ArrayPrototype : ArrayInstance
         }
 
         return -1;
+    }
+
+    private interface IScanDirection
+    {
+        int Step { get; }
+
+        bool IsBefore(int index, int end);
+    }
+
+    private readonly struct Forwards : IScanDirection
+    {
+        public int Step => 1;
+
+        public bool IsBefore(int index, int end) => index < end;
+    }
+
+    private readonly struct Backwards : IScanDirection
+    {
+        public int Step => -1;
+
+        public bool IsBefore(int index, int end) => index > end;
     }
 
     /// <summary>
