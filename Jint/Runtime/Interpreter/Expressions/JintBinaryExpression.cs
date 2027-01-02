@@ -1246,32 +1246,25 @@ internal abstract class JintBinaryExpression : JintExpression
             return false;
         }
 
-        // Collect all operands by walking the left-recursive chain
-        var operands = new List<Expression>();
-        CollectAdditionOperands(expression, operands);
-
-        // The early return above guarantees at least 3 operands.
-        if (operands.Count < 3)
-        {
-            return false;
-        }
+        // At least two, for the three operands or more that the test above guarantees.
+        var additions = CollectAdditions(expression);
 
         // A chain whose opening pair is statically numeric can never become a string concatenation,
         // so leave it on PlusBinaryExpression and keep that node's unboxed numeric lanes
         // (BoxedNumericOperandLane / AreIntegerOperands) which the flattened form does not have.
-        if (IsStaticallyNumeric(operands[0]) && IsStaticallyNumeric(operands[1]))
+        if (IsStaticallyNumeric(additions[0].Left) && IsStaticallyNumeric(additions[0].Right))
         {
             return false;
         }
 
-        result = new AdditionChainExpression(expression, operands.ToArray());
+        result = new AdditionChainExpression(expression, additions);
 
         // The flattened lane evaluates every operand from this node, past where the nested tree would have carried
         // probes on its spine, and the hoisting walk counts an operand below such a place as just past one, even in
         // a short chain that ends a longer one (`a + b + … || x || …`). So a chain whose nested form would have
         // carried one carries a probe of its own, ahead of all its operands: one level per nested addition, and one
         // for the deepest operand. Every chain over the interval does; a short one only at a depth near a multiple.
-        if (SyntaxNesting.SpansEvaluationProbeDepth(operands.Count - 1))
+        if (SyntaxNesting.SpansEvaluationProbeDepth(additions.Length))
         {
             result = JintStackProbeExpression.Around(result);
         }
@@ -1286,40 +1279,24 @@ internal abstract class JintBinaryExpression : JintExpression
     private static bool IsStaticallyNumeric(Expression expression)
         => expression is NumericLiteral;
 
-    private static void CollectAdditionOperands(Expression expression, List<Expression> operands)
+    /// <summary>
+    /// The additions of a chain, the first one to run first. Its operands are the left one of the first addition and the
+    /// right one of each.
+    /// </summary>
+    private static NonLogicalBinaryExpression[] CollectAdditions(NonLogicalBinaryExpression expression)
     {
         // A loop down the left spine rather than a recursion: the chain is as deep as it has operands, and
         // the parser builds one of any length.
-        var current = expression;
-        while (current is NonLogicalBinaryExpression { Operator: Operator.Addition } binary)
+        var additions = new List<NonLogicalBinaryExpression>();
+        Expression current = expression;
+        while (current is NonLogicalBinaryExpression { Operator: Operator.Addition } addition)
         {
-            operands.Add(binary.Right);
-            current = binary.Left;
+            additions.Add(addition);
+            current = addition.Left;
         }
 
-        operands.Add(current);
-        operands.Reverse();
-    }
-
-    /// <summary>
-    /// The relational operators' lane for two evaluated number operands: their doubles compare
-    /// directly, with IEEE semantics giving false for NaN exactly as the generic path does. It
-    /// declines when operator overloading is allowed, like the other number lanes: overload
-    /// resolution sees a JS number as a CLR double, and its result goes through the object converters.
-    /// </summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool TryGetNumberOperands(EvaluationContext context, JsValue left, JsValue right, out double leftNumber, out double rightNumber)
-    {
-        if (left.IsNumber() && right.IsNumber() && !context.OperatorOverloadingAllowed)
-        {
-            leftNumber = Unsafe.As<JsNumber>(left)._value;
-            rightNumber = Unsafe.As<JsNumber>(right)._value;
-            return true;
-        }
-
-        leftNumber = 0;
-        rightNumber = 0;
-        return false;
+        additions.Reverse();
+        return additions.ToArray();
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1328,12 +1305,31 @@ internal abstract class JintBinaryExpression : JintExpression
         return left._type != InternalTypes.BigInt && right._type != InternalTypes.BigInt;
     }
 
-    internal static void AssertValidBigIntArithmeticOperands(JsValue left, JsValue right)
+    private static void AssertValidBigIntArithmeticOperands(JsValue left, JsValue right, Node? location = null)
     {
         if (left.Type != right.Type)
         {
-            Throw.TypeErrorNoEngine("Cannot mix BigInt and other types, use explicit conversions");
+            Throw.TypeErrorNoEngine("Cannot mix BigInt and other types, use explicit conversions", location);
         }
+    }
+
+    /// <summary>
+    /// Converts both operands with ToNumeric, the left one first. True when they are Numbers, false when they are
+    /// BigInts; a mixed pair throws, with <paramref name="location"/> as the node of its
+    /// <see cref="JavaScriptException.Location"/>, if given (see <see cref="EvaluationContext.ReportErrorsAt(Node)"/>).
+    /// </summary>
+    private static bool ToNumericOperands(EvaluationContext context, Node node, ref JsValue left, ref JsValue right, Node? location = null)
+    {
+        context.ReportErrorsAt(node, left, right);
+        left = TypeConverter.ToNumeric(left);
+        right = TypeConverter.ToNumeric(right);
+        if (AreNonBigIntOperands(left, right))
+        {
+            return true;
+        }
+
+        AssertValidBigIntArithmeticOperands(left, right, location);
+        return false;
     }
 
     /// <summary>
@@ -1604,11 +1600,7 @@ internal abstract class JintBinaryExpression : JintExpression
                 return JsValue.FromObject(context.Engine, opResult);
             }
 
-            var equality = left.Type == right.Type
-                ? left.Equals(right)
-                : left.IsLooselyEqual(right);
-
-            return equality != _invert ? JsBoolean.True : JsBoolean.False;
+            return AreLooselyEqual(context, _expression, left, right) != _invert ? JsBoolean.True : JsBoolean.False;
         }
     }
 
@@ -1781,20 +1773,13 @@ internal abstract class JintBinaryExpression : JintExpression
                 return JsValue.Undefined;
             }
 
-            if (TryGetNumberOperands(context, left, right, out var leftNumber, out var rightNumber))
-            {
-                return leftNumber < rightNumber ? JsBoolean.True : JsBoolean.False;
-            }
-
             if (context.OperatorOverloadingAllowed
                 && TryOperatorOverloading(context, left, right, "op_LessThan", out var opResult))
             {
                 return JsValue.FromObject(context.Engine, opResult);
             }
 
-            var value = Compare(left, right);
-
-            return value._type == InternalTypes.Undefined ? JsBoolean.False : value;
+            return IsLess(context, _expression, left, right) ? JsBoolean.True : JsBoolean.False;
         }
 
         public override bool GetBooleanValue(EvaluationContext context)
@@ -1813,18 +1798,12 @@ internal abstract class JintBinaryExpression : JintExpression
                     return leftNum < rightNum;
                 }
 
-                var cmpVal = Compare(leftVal ?? JsNumber.Create(leftNum), rightVal ?? JsNumber.Create(rightNum));
-                return cmpVal._type != InternalTypes.Undefined && Unsafe.As<JsBoolean>(cmpVal)._value;
+                return IsLess(context, _expression, leftVal ?? JsNumber.Create(leftNum), rightVal ?? JsNumber.Create(rightNum));
             }
 
             if (!TryEvaluateOperands(context, out var left, out var right))
             {
                 return false;
-            }
-
-            if (TryGetNumberOperands(context, left, right, out var leftNumber, out var rightNumber))
-            {
-                return leftNumber < rightNumber;
             }
 
             if (context.OperatorOverloadingAllowed
@@ -1833,9 +1812,7 @@ internal abstract class JintBinaryExpression : JintExpression
                 return TypeConverter.ToBoolean(JsValue.FromObject(context.Engine, opResult));
             }
 
-            var value = Compare(left, right);
-            // Compare only ever returns JsBoolean.True/False or undefined
-            return value._type != InternalTypes.Undefined && Unsafe.As<JsBoolean>(value)._value;
+            return IsLess(context, _expression, left, right);
         }
     }
 
@@ -1860,20 +1837,13 @@ internal abstract class JintBinaryExpression : JintExpression
                 return JsValue.Undefined;
             }
 
-            if (TryGetNumberOperands(context, left, right, out var leftNumber, out var rightNumber))
-            {
-                return leftNumber > rightNumber ? JsBoolean.True : JsBoolean.False;
-            }
-
             if (context.OperatorOverloadingAllowed
                 && TryOperatorOverloading(context, left, right, "op_GreaterThan", out var opResult))
             {
                 return JsValue.FromObject(context.Engine, opResult);
             }
 
-            var value = Compare(right, left, false);
-
-            return value._type == InternalTypes.Undefined ? JsBoolean.False : value;
+            return IsGreater(context, _expression, left, right) ? JsBoolean.True : JsBoolean.False;
         }
 
         public override bool GetBooleanValue(EvaluationContext context)
@@ -1892,18 +1862,12 @@ internal abstract class JintBinaryExpression : JintExpression
                     return leftNum > rightNum;
                 }
 
-                var cmpVal = Compare(rightVal ?? JsNumber.Create(rightNum), leftVal ?? JsNumber.Create(leftNum), false);
-                return cmpVal._type != InternalTypes.Undefined && Unsafe.As<JsBoolean>(cmpVal)._value;
+                return IsGreater(context, _expression, leftVal ?? JsNumber.Create(leftNum), rightVal ?? JsNumber.Create(rightNum));
             }
 
             if (!TryEvaluateOperands(context, out var left, out var right))
             {
                 return false;
-            }
-
-            if (TryGetNumberOperands(context, left, right, out var leftNumber, out var rightNumber))
-            {
-                return leftNumber > rightNumber;
             }
 
             if (context.OperatorOverloadingAllowed
@@ -1912,9 +1876,7 @@ internal abstract class JintBinaryExpression : JintExpression
                 return TypeConverter.ToBoolean(JsValue.FromObject(context.Engine, opResult));
             }
 
-            var value = Compare(right, left, false);
-            // Compare only ever returns JsBoolean.True/False or undefined
-            return value._type != InternalTypes.Undefined && Unsafe.As<JsBoolean>(value)._value;
+            return IsGreater(context, _expression, left, right);
         }
     }
 
@@ -1986,18 +1948,7 @@ internal abstract class JintBinaryExpression : JintExpression
                 return null;
             }
 
-            context.LastSyntaxElement = _expression;
-            var lprim = TypeConverter.ToPrimitive(leftVal ?? JsNumber.Create(leftNum));
-            var rprim = TypeConverter.ToPrimitive(rightVal ?? JsNumber.Create(rightNum));
-            var result = ApplyAdditionToPrimitives(context, lprim, rprim);
-            if (result.IsNumber())
-            {
-                number = Unsafe.As<JsNumber>(result)._value;
-                return null;
-            }
-
-            number = 0;
-            return result;
+            return Add(context, _expression, leftVal ?? JsNumber.Create(leftNum), rightVal ?? JsNumber.Create(rightNum), out number);
         }
 
         protected override object EvaluateInternal(EvaluationContext context)
@@ -2009,8 +1960,7 @@ internal abstract class JintBinaryExpression : JintExpression
 
             if (!_maySuspend && context.CanEvaluateUnboxed)
             {
-                var val = EvaluatePlusNumberOrValue(context, out var num);
-                return val ?? JsNumber.Create(num);
+                return BoxNumber(EvaluatePlusNumberOrValue(context, out var num), num);
             }
 
             if (!TryEvaluateOperands(context, out var left, out var right))
@@ -2024,21 +1974,33 @@ internal abstract class JintBinaryExpression : JintExpression
                 return JsValue.FromObject(context.Engine, opResult);
             }
 
-            if (AreIntegerOperands(left, right))
-            {
-                return JsNumber.Create((long) left.AsInteger() + right.AsInteger());
-            }
-
-            if (left._type == InternalTypes.Number && right._type == InternalTypes.Number)
-            {
-                return JsNumber.Create(Unsafe.As<JsNumber>(left)._value + Unsafe.As<JsNumber>(right)._value);
-            }
-
-            var lprim = TypeConverter.ToPrimitive(left);
-            var rprim = TypeConverter.ToPrimitive(right);
-
-            return ApplyAdditionToPrimitives(context, lprim, rprim);
+            return BoxNumber(Add(context, _expression, left, right, out var number), number);
         }
+    }
+
+    /// <summary>
+    /// <c>left + right</c> on evaluated operands: a Number in <paramref name="number"/> with null returned, or a string or
+    /// BigInt (https://tc39.es/ecma262/#sec-applystringornumericbinaryoperator). An error is reported at
+    /// <paramref name="node"/>.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static JsValue? Add(EvaluationContext context, Node node, JsValue left, JsValue right, out double number)
+    {
+        if (left.IsNumber() && right.IsNumber())
+        {
+            number = Unsafe.As<JsNumber>(left)._value + Unsafe.As<JsNumber>(right)._value;
+            return null;
+        }
+
+        return AddConverted(context, node, left, right, out number);
+    }
+
+    private static JsValue? AddConverted(EvaluationContext context, Node node, JsValue left, JsValue right, out double number)
+    {
+        context.ReportErrorsAt(node);
+        var lprim = TypeConverter.ToPrimitive(left);
+        var rprim = TypeConverter.ToPrimitive(right);
+        return NumberOrValue(ApplyAdditionToPrimitives(context, lprim, rprim), out number);
     }
 
     /// <summary>
@@ -2162,7 +2124,9 @@ internal abstract class JintBinaryExpression : JintExpression
             NotString,
         }
 
-        private readonly Expression[] _operandExpressions;
+        // See CollectAdditions. An error is reported at the addition it belongs to, as in the nested tree: operand i, but
+        // for the first, is the right one of addition i - 1.
+        private readonly NonLogicalBinaryExpression[] _additions;
         private JintExpression[]? _operands;
 
         // The depth, as probes are placed, this node was built at: its operands are built lazily, from the top of a
@@ -2183,10 +2147,10 @@ internal abstract class JintBinaryExpression : JintExpression
         /// </summary>
         private ChainKind _kind;
 
-        public AdditionChainExpression(NonLogicalBinaryExpression expression, Expression[] operandExpressions)
+        public AdditionChainExpression(NonLogicalBinaryExpression expression, NonLogicalBinaryExpression[] additions)
             : base(expression)
         {
-            _operandExpressions = operandExpressions;
+            _additions = additions;
             _probeDepth = SyntaxNesting.ProbeDepth;
         }
 
@@ -2209,13 +2173,13 @@ internal abstract class JintBinaryExpression : JintExpression
         [MethodImpl(MethodImplOptions.NoInlining)]
         private JintExpression[] BuildOperands()
         {
-            var count = _operandExpressions.Length;
+            var count = _additions.Length + 1;
             var operands = new JintExpression[count];
             for (var i = 0; i < count; i++)
             {
                 using (SyntaxNesting.BuildAsIfAt(_probeDepth + count - Math.Max(i, 1)))
                 {
-                    operands[i] = Build(_operandExpressions[i]);
+                    operands[i] = Build(i == 0 ? _additions[0].Left : _additions[i - 1].Right);
                 }
             }
 
@@ -2324,6 +2288,8 @@ internal abstract class JintBinaryExpression : JintExpression
                         nextEvaluate++;
                     }
 
+                    // nothing is evaluated from here to the end of this round
+                    context.ReportErrorsAt(_additions[Math.Max(nextFold - 1, 0)]);
                     while (nextPrimitive < target)
                     {
                         buffer[nextPrimitive] = TypeConverter.ToPrimitive(buffer[nextPrimitive]);
@@ -2407,6 +2373,7 @@ internal abstract class JintBinaryExpression : JintExpression
             // Opening pair: both evaluated before either is coerced.
             var raw0 = operands[0].GetValue(context);
             var raw1 = operands[1].GetValue(context);
+            context.ReportErrorsAt(_additions[0], raw0, raw1);
             var p0 = TypeConverter.ToPrimitive(raw0);
             var p1 = TypeConverter.ToPrimitive(raw1);
 
@@ -2416,7 +2383,9 @@ internal abstract class JintBinaryExpression : JintExpression
                 var accumulator = ApplyAdditionToPrimitives(context, p0, p1);
                 for (var i = 2; i < count; i++)
                 {
-                    accumulator = ApplyAdditionToPrimitives(context, accumulator, TypeConverter.ToPrimitive(operands[i].GetValue(context)));
+                    var raw = operands[i].GetValue(context);
+                    context.ReportErrorsAt(_additions[i - 1], accumulator, raw);
+                    accumulator = ApplyAdditionToPrimitives(context, accumulator, TypeConverter.ToPrimitive(raw));
                 }
 
                 return accumulator;
@@ -2428,14 +2397,14 @@ internal abstract class JintBinaryExpression : JintExpression
 
             if (count == 3)
             {
-                var s2 = NextOperandCoerced(context, operands[2]);
+                var s2 = NextOperandCoerced(context, operands, 2);
                 return ConcatThree(context, s0, s1, s2);
             }
 
             if (count == 4)
             {
-                var s2 = NextOperandCoerced(context, operands[2]);
-                var s3 = NextOperandCoerced(context, operands[3]);
+                var s2 = NextOperandCoerced(context, operands, 2);
+                var s3 = NextOperandCoerced(context, operands, 3);
                 return ConcatFour(context, s0, s1, s2, s3);
             }
 
@@ -2445,7 +2414,7 @@ internal abstract class JintBinaryExpression : JintExpression
             long total = LengthOf(s0) + (long) LengthOf(s1);
             for (var i = 2; i < count; i++)
             {
-                var next = NextOperandCoerced(context, operands[i]);
+                var next = NextOperandCoerced(context, operands, i);
                 parts[i] = next;
                 total += LengthOf(next);
             }
@@ -2459,8 +2428,12 @@ internal abstract class JintBinaryExpression : JintExpression
         /// operand is coerced before the next one is evaluated.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static object NextOperandCoerced(EvaluationContext context, JintExpression operand)
-            => Coerce(TypeConverter.ToPrimitive(operand.GetValue(context)));
+        private object NextOperandCoerced(EvaluationContext context, JintExpression[] operands, int index)
+        {
+            var value = operands[index].GetValue(context);
+            context.ReportErrorsAt(_additions[index - 1], value);
+            return Coerce(TypeConverter.ToPrimitive(value));
+        }
 
         /// <summary>
         /// One operand's ToString, held in whichever of two forms costs nothing to produce: the
@@ -2656,18 +2629,7 @@ internal abstract class JintBinaryExpression : JintExpression
                 return null;
             }
 
-            context.LastSyntaxElement = _expression;
-            var left = TypeConverter.ToNumeric(leftVal ?? JsNumber.Create(leftNum));
-            var right = TypeConverter.ToNumeric(rightVal ?? JsNumber.Create(rightNum));
-            if (AreNonBigIntOperands(left, right))
-            {
-                number = left.AsNumber() - right.AsNumber();
-                return null;
-            }
-
-            AssertValidBigIntArithmeticOperands(left, right);
-            number = 0;
-            return JsBigInt.Create(TypeConverter.ToBigInt(left) - TypeConverter.ToBigInt(right));
+            return Subtract(context, _expression, leftVal ?? JsNumber.Create(leftNum), rightVal ?? JsNumber.Create(rightNum), out number);
         }
 
         protected override object EvaluateInternal(EvaluationContext context)
@@ -2679,8 +2641,7 @@ internal abstract class JintBinaryExpression : JintExpression
 
             if (!_maySuspend && context.CanEvaluateUnboxed)
             {
-                var val = EvaluateMinusNumberOrValue(context, out var num);
-                return (JsValue?) val ?? JsNumber.Create(num);
+                return BoxNumber(EvaluateMinusNumberOrValue(context, out var num), num);
             }
 
             if (!TryEvaluateOperands(context, out var left, out var right))
@@ -2694,32 +2655,36 @@ internal abstract class JintBinaryExpression : JintExpression
                 return JsValue.FromObject(context.Engine, opResult);
             }
 
-            if (AreIntegerOperands(left, right))
-            {
-                return JsNumber.Create((long) left.AsInteger() - right.AsInteger());
-            }
-
-            if (left._type == InternalTypes.Number && right._type == InternalTypes.Number)
-            {
-                return JsNumber.Create(Unsafe.As<JsNumber>(left)._value - Unsafe.As<JsNumber>(right)._value);
-            }
-
-            left = TypeConverter.ToNumeric(left);
-            right = TypeConverter.ToNumeric(right);
-
-            JsValue number;
-            if (AreNonBigIntOperands(left, right))
-            {
-                number = JsNumber.Create(left.AsNumber() - right.AsNumber());
-            }
-            else
-            {
-                JintBinaryExpression.AssertValidBigIntArithmeticOperands(left, right);
-                number = JsBigInt.Create(TypeConverter.ToBigInt(left) - TypeConverter.ToBigInt(right));
-            }
-
-            return number;
+            return BoxNumber(Subtract(context, _expression, left, right, out var number), number);
         }
+    }
+
+    /// <summary>
+    /// <c>left - right</c> on evaluated operands: a Number in <paramref name="number"/> with null returned, or a BigInt
+    /// (https://tc39.es/ecma262/#sec-applystringornumericbinaryoperator). An error is reported at <paramref name="node"/>.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static JsBigInt? Subtract(EvaluationContext context, Node node, JsValue left, JsValue right, out double number)
+    {
+        if (left.IsNumber() && right.IsNumber())
+        {
+            number = Unsafe.As<JsNumber>(left)._value - Unsafe.As<JsNumber>(right)._value;
+            return null;
+        }
+
+        return SubtractConverted(context, node, left, right, out number);
+    }
+
+    private static JsBigInt? SubtractConverted(EvaluationContext context, Node node, JsValue left, JsValue right, out double number)
+    {
+        if (ToNumericOperands(context, node, ref left, ref right))
+        {
+            number = Unsafe.As<JsNumber>(left)._value - Unsafe.As<JsNumber>(right)._value;
+            return null;
+        }
+
+        number = 0;
+        return JsBigInt.Create(left.AsBigInt() - right.AsBigInt());
     }
 
     private sealed class TimesBinaryExpression : JintBinaryExpression
@@ -2757,18 +2722,7 @@ internal abstract class JintBinaryExpression : JintExpression
                 return null;
             }
 
-            context.LastSyntaxElement = _expression;
-            var leftNumeric = TypeConverter.ToNumeric(leftVal ?? JsNumber.Create(leftNum));
-            var rightNumeric = TypeConverter.ToNumeric(rightVal ?? JsNumber.Create(rightNum));
-            if (leftNumeric.IsNumber() && rightNumeric.IsNumber())
-            {
-                number = leftNumeric.AsNumber() * rightNumeric.AsNumber();
-                return null;
-            }
-
-            AssertValidBigIntArithmeticOperands(leftNumeric, rightNumeric);
-            number = 0;
-            return JsBigInt.Create(leftNumeric.AsBigInt() * rightNumeric.AsBigInt());
+            return Multiply(context, _expression, leftVal ?? JsNumber.Create(leftNum), rightVal ?? JsNumber.Create(rightNum), out number);
         }
 
         protected override object EvaluateInternal(EvaluationContext context)
@@ -2782,8 +2736,7 @@ internal abstract class JintBinaryExpression : JintExpression
 
             if (!_maySuspend && context.CanEvaluateUnboxed)
             {
-                var val = EvaluateTimesNumberOrValue(context, out var num);
-                return (JsValue?) val ?? JsNumber.Create(num);
+                return BoxNumber(EvaluateTimesNumberOrValue(context, out var num), num);
             }
 
             if (!TryEvaluateOperands(context, out var left, out var right))
@@ -2791,43 +2744,42 @@ internal abstract class JintBinaryExpression : JintExpression
                 return JsValue.Undefined;
             }
 
-            JsValue result;
             if (context.OperatorOverloadingAllowed
                 && TryOperatorOverloading(context, left, right, "op_Multiply", out var opResult))
             {
-                result = JsValue.FromObject(context.Engine, opResult);
-            }
-            else if (AreIntegerOperands(left, right))
-            {
-                var product = (long) left.AsInteger() * right.AsInteger();
-                // Number::multiply gives -0 for zero products of opposite signs (0 * -5), which
-                // integer math cannot represent — route zero products through double arithmetic
-                result = product != 0
-                    ? JsNumber.Create(product)
-                    : JsNumber.Create((double) left.AsInteger() * right.AsInteger());
-            }
-            else if (left._type == InternalTypes.Number && right._type == InternalTypes.Number)
-            {
-                result = JsNumber.Create(Unsafe.As<JsNumber>(left)._value * Unsafe.As<JsNumber>(right)._value);
-            }
-            else
-            {
-                var leftNumeric = TypeConverter.ToNumeric(left);
-                var rightNumeric = TypeConverter.ToNumeric(right);
-
-                if (leftNumeric.IsNumber() && rightNumeric.IsNumber())
-                {
-                    result = JsNumber.Create(leftNumeric.AsNumber() * rightNumeric.AsNumber());
-                }
-                else
-                {
-                    AssertValidBigIntArithmeticOperands(leftNumeric, rightNumeric);
-                    result = JsBigInt.Create(leftNumeric.AsBigInt() * rightNumeric.AsBigInt());
-                }
+                return JsValue.FromObject(context.Engine, opResult);
             }
 
-            return result;
+            return BoxNumber(Multiply(context, _expression, left, right, out var number), number);
         }
+    }
+
+    /// <summary>
+    /// <c>left * right</c> on evaluated operands: a Number in <paramref name="number"/> with null returned, or a BigInt
+    /// (https://tc39.es/ecma262/#sec-applystringornumericbinaryoperator). An error is reported at <paramref name="node"/>.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static JsBigInt? Multiply(EvaluationContext context, Node node, JsValue left, JsValue right, out double number)
+    {
+        if (left.IsNumber() && right.IsNumber())
+        {
+            number = Unsafe.As<JsNumber>(left)._value * Unsafe.As<JsNumber>(right)._value;
+            return null;
+        }
+
+        return MultiplyConverted(context, node, left, right, out number);
+    }
+
+    private static JsBigInt? MultiplyConverted(EvaluationContext context, Node node, JsValue left, JsValue right, out double number)
+    {
+        if (ToNumericOperands(context, node, ref left, ref right))
+        {
+            number = Unsafe.As<JsNumber>(left)._value * Unsafe.As<JsNumber>(right)._value;
+            return null;
+        }
+
+        number = 0;
+        return JsBigInt.Create(left.AsBigInt() * right.AsBigInt());
     }
 
     private sealed class DivideBinaryExpression : JintBinaryExpression
@@ -2855,7 +2807,7 @@ internal abstract class JintBinaryExpression : JintExpression
             return base.EvaluateNumberOrValue(context, out number);
         }
 
-        private JsValue? EvaluateDivideNumberOrValue(EvaluationContext context, out double number)
+        private JsBigInt? EvaluateDivideNumberOrValue(EvaluationContext context, out double number)
         {
             var leftVal = _left.EvaluateNumberOrValue(context, out var leftNum);
             var rightVal = _right.EvaluateNumberOrValue(context, out var rightNum);
@@ -2865,18 +2817,7 @@ internal abstract class JintBinaryExpression : JintExpression
                 return null;
             }
 
-            context.LastSyntaxElement = _expression;
-            var left = TypeConverter.ToNumeric(leftVal ?? JsNumber.Create(leftNum));
-            var right = TypeConverter.ToNumeric(rightVal ?? JsNumber.Create(rightNum));
-            var res = Divide(context, left, right);
-            if (res.IsNumber())
-            {
-                number = Unsafe.As<JsNumber>(res)._value;
-                return null;
-            }
-
-            number = 0;
-            return res;
+            return Divide(context, _expression, leftVal ?? JsNumber.Create(leftNum), rightVal ?? JsNumber.Create(rightNum), out number);
         }
 
         protected override object EvaluateInternal(EvaluationContext context)
@@ -2888,8 +2829,7 @@ internal abstract class JintBinaryExpression : JintExpression
 
             if (!_maySuspend && context.CanEvaluateUnboxed)
             {
-                var val = EvaluateDivideNumberOrValue(context, out var num);
-                return val ?? JsNumber.Create(num);
+                return BoxNumber(EvaluateDivideNumberOrValue(context, out var num), num);
             }
 
             if (!TryEvaluateOperands(context, out var left, out var right))
@@ -2903,15 +2843,47 @@ internal abstract class JintBinaryExpression : JintExpression
                 return JsValue.FromObject(context.Engine, opResult);
             }
 
-            if (left._type == InternalTypes.Number && right._type == InternalTypes.Number)
-            {
-                return JsNumber.Create(Unsafe.As<JsNumber>(left)._value / Unsafe.As<JsNumber>(right)._value);
-            }
-
-            left = TypeConverter.ToNumeric(left);
-            right = TypeConverter.ToNumeric(right);
-            return Divide(context, left, right);
+            return BoxNumber(Divide(context, _expression, left, right, out var number), number);
         }
+    }
+
+    /// <summary>
+    /// <c>left / right</c> on evaluated operands: a Number in <paramref name="number"/> with null returned, or a BigInt
+    /// (https://tc39.es/ecma262/#sec-applystringornumericbinaryoperator). An error is reported at <paramref name="node"/>.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static JsBigInt? Divide(EvaluationContext context, Node node, JsValue left, JsValue right, out double number)
+    {
+        if (left.IsNumber() && right.IsNumber())
+        {
+            number = Unsafe.As<JsNumber>(left)._value / Unsafe.As<JsNumber>(right)._value;
+            return null;
+        }
+
+        return DivideConverted(context, node, left, right, out number);
+    }
+
+    private static JsBigInt? DivideConverted(EvaluationContext context, Node node, JsValue left, JsValue right, out double number)
+    {
+        if (ToNumericOperands(context, node, ref left, ref right))
+        {
+            number = Unsafe.As<JsNumber>(left)._value / Unsafe.As<JsNumber>(right)._value;
+            return null;
+        }
+
+        number = 0;
+        return JsBigInt.Create(left.AsBigInt() / GetDivisor(context, right));
+    }
+
+    private static BigInteger GetDivisor(EvaluationContext context, JsValue right)
+    {
+        var divisor = right.AsBigInt();
+        if (divisor.IsZero)
+        {
+            Throw.RangeError(context.Engine.Realm, "Division by zero");
+        }
+
+        return divisor;
     }
 
     private sealed class EqualBinaryExpression : JintBinaryExpression
@@ -2950,12 +2922,7 @@ internal abstract class JintBinaryExpression : JintExpression
                 return JsValue.FromObject(context.Engine, opResult);
             }
 
-            // if types match, we can take faster strict equality
-            var equality = left.Type == right.Type
-                ? left.Equals(right)
-                : left.IsLooselyEqual(right);
-
-            return equality == !_invert ? JsBoolean.True : JsBoolean.False;
+            return AreLooselyEqual(context, _expression, left, right) != _invert ? JsBoolean.True : JsBoolean.False;
         }
 
         public override bool GetBooleanValue(EvaluationContext context)
@@ -2982,12 +2949,24 @@ internal abstract class JintBinaryExpression : JintExpression
                 return TypeConverter.ToBoolean(JsValue.FromObject(context.Engine, opResult));
             }
 
-            var equality = left.Type == right.Type
-                ? left.Equals(right)
-                : left.IsLooselyEqual(right);
-
-            return _invert ? !equality : equality;
+            return AreLooselyEqual(context, _expression, left, right) != _invert;
         }
+    }
+
+    /// <summary>
+    /// <c>left == right</c> on evaluated operands (https://tc39.es/ecma262/#sec-islooselyequal). An error is reported at
+    /// <paramref name="node"/>.
+    /// </summary>
+    internal static bool AreLooselyEqual(EvaluationContext context, Node node, JsValue left, JsValue right)
+    {
+        // if types match, we can take faster strict equality
+        if (left.Type == right.Type)
+        {
+            return left.Equals(right);
+        }
+
+        context.ReportErrorsAt(node, left, right);
+        return left.IsLooselyEqual(right);
     }
 
     private sealed class CompareBinaryExpression : JintBinaryExpression
@@ -3016,24 +2995,13 @@ internal abstract class JintBinaryExpression : JintExpression
                 return JsValue.Undefined;
             }
 
-            if (TryGetNumberOperands(context, leftValue, rightValue, out var leftNumber, out var rightNumber))
-            {
-                var result = _leftFirst ? leftNumber >= rightNumber : leftNumber <= rightNumber;
-                return result ? JsBoolean.True : JsBoolean.False;
-            }
-
             if (context.OperatorOverloadingAllowed
                 && TryOperatorOverloading(context, leftValue, rightValue, _leftFirst ? "op_GreaterThanOrEqual" : "op_LessThanOrEqual", out var opResult))
             {
                 return JsValue.FromObject(context.Engine, opResult);
             }
 
-            var left = _leftFirst ? leftValue : rightValue;
-            var right = _leftFirst ? rightValue : leftValue;
-
-            var value = Compare(left, right, _leftFirst);
-            // Compare only ever returns JsBoolean.True/False or undefined
-            return value.IsUndefined() || Unsafe.As<JsBoolean>(value)._value ? JsBoolean.False : JsBoolean.True;
+            return CompareOperands(context, leftValue, rightValue) ? JsBoolean.True : JsBoolean.False;
         }
 
         public override bool GetBooleanValue(EvaluationContext context)
@@ -3052,20 +3020,12 @@ internal abstract class JintBinaryExpression : JintExpression
                     return _leftFirst ? leftNum >= rightNum : leftNum <= rightNum;
                 }
 
-                var l = leftVal ?? JsNumber.Create(leftNum);
-                var r = rightVal ?? JsNumber.Create(rightNum);
-                var cmpVal = Compare(_leftFirst ? l : r, _leftFirst ? r : l, _leftFirst);
-                return !cmpVal.IsUndefined() && !Unsafe.As<JsBoolean>(cmpVal)._value;
+                return CompareOperands(context, leftVal ?? JsNumber.Create(leftNum), rightVal ?? JsNumber.Create(rightNum));
             }
 
             if (!TryEvaluateOperands(context, out var leftValue, out var rightValue))
             {
                 return false;
-            }
-
-            if (TryGetNumberOperands(context, leftValue, rightValue, out var leftNumber, out var rightNumber))
-            {
-                return _leftFirst ? leftNumber >= rightNumber : leftNumber <= rightNumber;
             }
 
             if (context.OperatorOverloadingAllowed
@@ -3074,13 +3034,177 @@ internal abstract class JintBinaryExpression : JintExpression
                 return TypeConverter.ToBoolean(JsValue.FromObject(context.Engine, opResult));
             }
 
-            var left = _leftFirst ? leftValue : rightValue;
-            var right = _leftFirst ? rightValue : leftValue;
-
-            var value = Compare(left, right, _leftFirst);
-            // Compare only ever returns JsBoolean.True/False or undefined
-            return !value.IsUndefined() && !Unsafe.As<JsBoolean>(value)._value;
+            return CompareOperands(context, leftValue, rightValue);
         }
+
+        private bool CompareOperands(EvaluationContext context, JsValue left, JsValue right)
+            => _leftFirst ? IsGreaterOrEqual(context, _expression, left, right) : IsLessOrEqual(context, _expression, left, right);
+    }
+
+    /// <summary>
+    /// <c>left &lt; right</c> on evaluated operands
+    /// (https://tc39.es/ecma262/#sec-relational-operators-runtime-semantics-evaluation). An error is reported at
+    /// <paramref name="node"/>. The left operand is converted first here and in the three below.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool IsLess(EvaluationContext context, Node node, JsValue left, JsValue right)
+    {
+        if (left.IsNumber() && right.IsNumber())
+        {
+            return Unsafe.As<JsNumber>(left)._value < Unsafe.As<JsNumber>(right)._value;
+        }
+
+        return IsLessThan(context, node, left, right, leftFirst: true) == true;
+    }
+
+    /// <summary>
+    /// <c>left &gt; right</c> on evaluated operands.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool IsGreater(EvaluationContext context, Node node, JsValue left, JsValue right)
+    {
+        if (left.IsNumber() && right.IsNumber())
+        {
+            return Unsafe.As<JsNumber>(left)._value > Unsafe.As<JsNumber>(right)._value;
+        }
+
+        return IsLessThan(context, node, right, left, leftFirst: false) == true;
+    }
+
+    /// <summary>
+    /// <c>left &lt;= right</c> on evaluated operands.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool IsLessOrEqual(EvaluationContext context, Node node, JsValue left, JsValue right)
+    {
+        if (left.IsNumber() && right.IsNumber())
+        {
+            return Unsafe.As<JsNumber>(left)._value <= Unsafe.As<JsNumber>(right)._value;
+        }
+
+        return IsLessThan(context, node, right, left, leftFirst: false) == false;
+    }
+
+    /// <summary>
+    /// <c>left &gt;= right</c> on evaluated operands.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool IsGreaterOrEqual(EvaluationContext context, Node node, JsValue left, JsValue right)
+    {
+        if (left.IsNumber() && right.IsNumber())
+        {
+            return Unsafe.As<JsNumber>(left)._value >= Unsafe.As<JsNumber>(right)._value;
+        }
+
+        return IsLessThan(context, node, left, right, leftFirst: true) == false;
+    }
+
+    /// <summary>
+    /// https://tc39.es/ecma262/#sec-islessthan: whether <paramref name="x"/> is less than <paramref name="y"/>, or null
+    /// when one of them is NaN.
+    /// </summary>
+    private static bool? IsLessThan(EvaluationContext context, Node node, JsValue x, JsValue y, bool leftFirst)
+    {
+        context.ReportErrorsAt(node, x, y);
+
+        JsValue px, py;
+        if (leftFirst)
+        {
+            px = TypeConverter.ToPrimitive(x, Types.Number);
+            py = TypeConverter.ToPrimitive(y, Types.Number);
+        }
+        else
+        {
+            py = TypeConverter.ToPrimitive(y, Types.Number);
+            px = TypeConverter.ToPrimitive(x, Types.Number);
+        }
+
+        var typea = px.Type;
+        var typeb = py.Type;
+
+        if (typea != Types.String || typeb != Types.String)
+        {
+            if (typea == Types.BigInt || typeb == Types.BigInt)
+            {
+                if (typea == typeb)
+                {
+                    return TypeConverter.ToBigInt(px) < TypeConverter.ToBigInt(py);
+                }
+
+                if (typea == Types.BigInt)
+                {
+                    if (py is JsString jsStringY)
+                    {
+                        if (!TypeConverter.TryStringToBigInt(jsStringY.ToString(), out var temp))
+                        {
+                            return null;
+                        }
+                        return TypeConverter.ToBigInt(px) < temp;
+                    }
+
+                    var numberB = TypeConverter.ToNumber(py);
+                    if (double.IsNaN(numberB))
+                    {
+                        return null;
+                    }
+
+                    if (double.IsPositiveInfinity(numberB))
+                    {
+                        return true;
+                    }
+
+                    if (double.IsNegativeInfinity(numberB))
+                    {
+                        return false;
+                    }
+
+                    var normalized = new BigInteger(Math.Ceiling(numberB));
+                    return TypeConverter.ToBigInt(px) < normalized;
+                }
+
+                if (px is JsString jsStringX)
+                {
+                    if (!TypeConverter.TryStringToBigInt(jsStringX.ToString(), out var temp))
+                    {
+                        return null;
+                    }
+                    return temp < TypeConverter.ToBigInt(py);
+                }
+
+                var numberA = TypeConverter.ToNumber(px);
+                if (double.IsNaN(numberA))
+                {
+                    return null;
+                }
+
+                if (double.IsPositiveInfinity(numberA))
+                {
+                    return false;
+                }
+
+                if (double.IsNegativeInfinity(numberA))
+                {
+                    return true;
+                }
+
+                var normalizedA = new BigInteger(Math.Floor(numberA));
+                return normalizedA < TypeConverter.ToBigInt(py);
+            }
+
+            var nx = TypeConverter.ToNumber(px);
+            var ny = TypeConverter.ToNumber(py);
+
+            if (double.IsNaN(nx) || double.IsNaN(ny))
+            {
+                return null;
+            }
+
+            return nx < ny;
+        }
+
+        // Both primitives are strings: compare them, not the operands, which would run an object's toString again
+        // (https://tc39.es/ecma262/#sec-islessthan step 3).
+        return string.CompareOrdinal(px.ToString(), py.ToString()) < 0;
     }
 
     private sealed class InstanceOfBinaryExpression : JintBinaryExpression
@@ -3096,6 +3220,7 @@ internal abstract class JintBinaryExpression : JintExpression
                 return JsValue.Undefined;
             }
 
+            context.ReportErrorsAt(_expression);
             return leftValue.InstanceofOperator(rightValue) ? JsBoolean.True : JsBoolean.False;
         }
     }
@@ -3108,26 +3233,23 @@ internal abstract class JintBinaryExpression : JintExpression
 
         protected override object EvaluateInternal(EvaluationContext context)
         {
-            if (!TryEvaluateOperands(context, out var leftReference, out var rightReference))
+            if (!TryEvaluateOperands(context, out var left, out var right))
             {
                 return JsValue.Undefined;
             }
 
-            var left = TypeConverter.ToNumeric(leftReference);
-            var right = TypeConverter.ToNumeric(rightReference);
-
-            return Exponentiate(context, left, right);
+            return Exponentiate(context, _expression, left, right);
         }
     }
 
     /// <summary>
     /// https://tc39.es/ecma262/#sec-numeric-types-number-exponentiate (+ BigInt variant).
-    /// Operands must already be numeric (ToNumeric applied). Shared by ** and **=.
+    /// The operands are evaluated, and converted here. An error is reported at <paramref name="node"/>. Shared by ** and **=.
     /// </summary>
-    internal static JsValue Exponentiate(EvaluationContext context, JsValue left, JsValue right)
+    internal static JsValue Exponentiate(EvaluationContext context, Node node, JsValue left, JsValue right)
     {
         JsValue result;
-        if (AreNonBigIntOperands(left, right))
+        if (ToNumericOperands(context, node, ref left, ref right))
         {
             // validation
             var baseNumber = (JsNumber) left;
@@ -3220,8 +3342,6 @@ internal abstract class JintBinaryExpression : JintExpression
         }
         else
         {
-            AssertValidBigIntArithmeticOperands(left, right);
-
             var exponent = right.AsBigInt();
             if (exponent < 0)
             {
@@ -3255,34 +3375,45 @@ internal abstract class JintBinaryExpression : JintExpression
                 return JsValue.Undefined;
             }
 
-            var oi = right as ObjectInstance;
-            if (oi is null)
-            {
-                // left is the property name the reader needs and is not coerced before this check, so it
-                // may be an arbitrary object -- hence the safe renderer. right is interpolated directly:
-                // this throw fires precisely because right is not an object, so its ToString() is its own.
-                Throw.TypeError(context.Engine.Realm, $"Cannot use 'in' operator to search for '{Throw.SafeToDisplayString(left)}' in {right}");
-            }
-
-            if (left.IsPrivateName())
-            {
-                var privateEnv = context.Engine.ExecutionContext.PrivateEnvironment!;
-                var privateName = privateEnv.ResolvePrivateIdentifier(((PrivateName) left).ToString());
-                return privateName is not null && oi.PrivateElementFind(privateName) is not null ? JsBoolean.True : JsBoolean.False;
-            }
-
-            // ? HasProperty(rval, ? ToPropertyKey(lval)): an Object key is converted exactly once, here, so an
-            // exotic HasProperty (an Array's, a typed array's) cannot convert it a second time. A primitive key
-            // converts without a side effect, and HasProperty keeps its own number fast lanes (an array index), so
-            // only an Object pays for the conversion. A CLR wrapper is the exception: a Dictionary<TKey, _> it
-            // wraps answers `model in obj` by the host key object, which the conversion would turn into its string.
-            if (left.IsObject() && oi is not ObjectWrapper)
-            {
-                left = TypeConverter.ToPropertyKey(left);
-            }
-
-            return oi.HasProperty(left) ? JsBoolean.True : JsBoolean.False;
+            return HasProperty(context, _expression, left, right) ? JsBoolean.True : JsBoolean.False;
         }
+    }
+
+    /// <summary>
+    /// <c>left in right</c> on evaluated operands, a private name on the left included
+    /// (https://tc39.es/ecma262/#sec-relational-operators-runtime-semantics-evaluation). An error is reported at
+    /// <paramref name="node"/>.
+    /// </summary>
+    internal static bool HasProperty(EvaluationContext context, Node node, JsValue left, JsValue right)
+    {
+        context.ReportErrorsAt(node);
+        var oi = right as ObjectInstance;
+        if (oi is null)
+        {
+            // left is the property name the reader needs and is not coerced before this check, so it
+            // may be an arbitrary object -- hence the safe renderer. right is interpolated directly:
+            // this throw fires precisely because right is not an object, so its ToString() is its own.
+            Throw.TypeError(context.Engine.Realm, $"Cannot use 'in' operator to search for '{Throw.SafeToDisplayString(left)}' in {right}");
+        }
+
+        if (left.IsPrivateName())
+        {
+            var privateEnv = context.Engine.ExecutionContext.PrivateEnvironment!;
+            var privateName = privateEnv.ResolvePrivateIdentifier(((PrivateName) left).ToString());
+            return privateName is not null && oi.PrivateElementFind(privateName) is not null;
+        }
+
+        // ? HasProperty(rval, ? ToPropertyKey(lval)): an Object key is converted exactly once, here, so an
+        // exotic HasProperty (an Array's, a typed array's) cannot convert it a second time. A primitive key
+        // converts without a side effect, and HasProperty keeps its own number fast lanes (an array index), so
+        // only an Object pays for the conversion. A CLR wrapper is the exception: a Dictionary<TKey, _> it
+        // wraps answers `model in obj` by the host key object, which the conversion would turn into its string.
+        if (left.IsObject() && oi is not ObjectWrapper)
+        {
+            left = TypeConverter.ToPropertyKey(left);
+        }
+
+        return oi.HasProperty(left);
     }
 
     private sealed class ModuloBinaryExpression : JintBinaryExpression
@@ -3310,7 +3441,7 @@ internal abstract class JintBinaryExpression : JintExpression
             return base.EvaluateNumberOrValue(context, out number);
         }
 
-        private JsValue? EvaluateModuloNumberOrValue(EvaluationContext context, out double number)
+        private JsBigInt? EvaluateModuloNumberOrValue(EvaluationContext context, out double number)
         {
             var leftVal = _left.EvaluateNumberOrValue(context, out var leftNum);
             var rightVal = _right.EvaluateNumberOrValue(context, out var rightNum);
@@ -3320,16 +3451,7 @@ internal abstract class JintBinaryExpression : JintExpression
                 return null;
             }
 
-            context.LastSyntaxElement = _expression;
-            var res = Remainder(context, leftVal ?? JsNumber.Create(leftNum), rightVal ?? JsNumber.Create(rightNum));
-            if (res.IsNumber())
-            {
-                number = Unsafe.As<JsNumber>(res)._value;
-                return null;
-            }
-
-            number = 0;
-            return res;
+            return Remainder(context, _expression, leftVal ?? JsNumber.Create(leftNum), rightVal ?? JsNumber.Create(rightNum), out number);
         }
 
         protected override object EvaluateInternal(EvaluationContext context)
@@ -3343,8 +3465,7 @@ internal abstract class JintBinaryExpression : JintExpression
 
             if (!_maySuspend && context.CanEvaluateUnboxed)
             {
-                var val = EvaluateModuloNumberOrValue(context, out var num);
-                return val ?? JsNumber.Create(num);
+                return BoxNumber(EvaluateModuloNumberOrValue(context, out var num), num);
             }
 
             if (!TryEvaluateOperands(context, out var left, out var right))
@@ -3358,29 +3479,40 @@ internal abstract class JintBinaryExpression : JintExpression
                 return JsValue.FromObject(context.Engine, opResult);
             }
 
-            return Remainder(context, left, right);
+            return BoxNumber(Remainder(context, _expression, left, right, out var number), number);
         }
+    }
+
+    /// <summary>
+    /// <c>left % right</c> on evaluated operands: a Number in <paramref name="number"/> with null returned, or a BigInt
+    /// (https://tc39.es/ecma262/#sec-applystringornumericbinaryoperator). An error is reported at <paramref name="node"/>.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static JsBigInt? Remainder(EvaluationContext context, Node node, JsValue left, JsValue right, out double number)
+    {
+        if (left.IsNumber() && right.IsNumber())
+        {
+            number = RemainderUnboxed(Unsafe.As<JsNumber>(left)._value, Unsafe.As<JsNumber>(right)._value);
+            return null;
+        }
+
+        return RemainderConverted(context, node, left, right, out number);
+    }
+
+    private static JsBigInt? RemainderConverted(EvaluationContext context, Node node, JsValue left, JsValue right, out double number)
+    {
+        if (ToNumericOperands(context, node, ref left, ref right))
+        {
+            number = RemainderUnboxed(Unsafe.As<JsNumber>(left)._value, Unsafe.As<JsNumber>(right)._value);
+            return null;
+        }
+
+        number = 0;
+        return JsBigInt.Create(left.AsBigInt() % GetDivisor(context, right));
     }
 
     private sealed class BitwiseBinaryExpression : JintBinaryExpression
     {
-        private string? OperatorClrName
-        {
-            get
-            {
-                return _operator switch
-                {
-                    Operator.BitwiseAnd => "op_BitwiseAnd",
-                    Operator.BitwiseOr => "op_BitwiseOr",
-                    Operator.BitwiseXor => "op_ExclusiveOr",
-                    Operator.LeftShift => "op_LeftShift",
-                    Operator.RightShift => "op_RightShift",
-                    Operator.UnsignedRightShift => "op_UnsignedRightShift",
-                    _ => null
-                };
-            }
-        }
-
         private readonly Operator _operator;
         private BitwiseIdentifierLane _lane;
 
@@ -3394,7 +3526,7 @@ internal abstract class JintBinaryExpression : JintExpression
         {
             if (_lane.TryGetInt32Operands(context, out var leftInt, out var rightInt))
             {
-                number = EvaluateIntegerBitwiseDouble(_operator, leftInt, rightInt);
+                number = EvaluateIntegerBitwise(_operator, leftInt, rightInt);
                 return null;
             }
 
@@ -3406,7 +3538,7 @@ internal abstract class JintBinaryExpression : JintExpression
             return base.EvaluateNumberOrValue(context, out number);
         }
 
-        private JsValue? EvaluateBitwiseNumberOrValue(EvaluationContext context, out double number)
+        private JsBigInt? EvaluateBitwiseNumberOrValue(EvaluationContext context, out double number)
         {
             var leftVal = _left.EvaluateNumberOrValue(context, out var leftNum);
             var rightVal = _right.EvaluateNumberOrValue(context, out var rightNum);
@@ -3416,18 +3548,7 @@ internal abstract class JintBinaryExpression : JintExpression
                 return null;
             }
 
-            context.LastSyntaxElement = _expression;
-            var lnum = TypeConverter.ToNumeric(leftVal ?? JsNumber.Create(leftNum));
-            var rnum = TypeConverter.ToNumeric(rightVal ?? JsNumber.Create(rightNum));
-            var res = EvaluateBitwiseOperation(context.Engine, _operator, lnum, rnum, _left._expression);
-            if (res.IsNumber())
-            {
-                number = Unsafe.As<JsNumber>(res)._value;
-                return null;
-            }
-
-            number = 0;
-            return res;
+            return EvaluateBitwiseOperation(context, _expression, _operator, leftVal ?? JsNumber.Create(leftNum), rightVal ?? JsNumber.Create(rightNum), out number);
         }
 
         protected override object EvaluateInternal(EvaluationContext context)
@@ -3437,13 +3558,12 @@ internal abstract class JintBinaryExpression : JintExpression
             // re-evaluate generically — the lane reads are pure.
             if (_lane.TryGetInt32Operands(context, out var leftInt, out var rightInt))
             {
-                return EvaluateIntegerBitwise(_operator, leftInt, rightInt);
+                return JsNumber.Create(EvaluateIntegerBitwise(_operator, leftInt, rightInt));
             }
 
             if (!_maySuspend && context.CanEvaluateUnboxed)
             {
-                var val = EvaluateBitwiseNumberOrValue(context, out var num);
-                return val ?? JsNumber.Create(num);
+                return BoxNumber(EvaluateBitwiseNumberOrValue(context, out var num), num);
             }
 
             if (!TryEvaluateOperands(context, out var lval, out var rval))
@@ -3452,15 +3572,12 @@ internal abstract class JintBinaryExpression : JintExpression
             }
 
             if (context.OperatorOverloadingAllowed
-                && TryOperatorOverloading(context, lval, rval, OperatorClrName, out var opResult))
+                && TryOperatorOverloading(context, lval, rval, GetClrOperatorName(_operator), out var opResult))
             {
                 return JsValue.FromObject(context.Engine, opResult);
             }
 
-            var lnum = TypeConverter.ToNumeric(lval);
-            var rnum = TypeConverter.ToNumeric(rval);
-
-            return EvaluateBitwiseOperation(context.Engine, _operator, lnum, rnum, _left._expression);
+            return BoxNumber(EvaluateBitwiseOperation(context, _expression, _operator, lval, rval, out var number), number);
         }
     }
 
@@ -3470,7 +3587,7 @@ internal abstract class JintBinaryExpression : JintExpression
     /// which agree with ToInt32 exactly).
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static double EvaluateIntegerBitwiseDouble(Operator op, int leftValue, int rightValue)
+    internal static long EvaluateIntegerBitwise(Operator op, int leftValue, int rightValue)
     {
         return op switch
         {
@@ -3499,45 +3616,14 @@ internal abstract class JintBinaryExpression : JintExpression
             rightInt = TypeConverter.ToInt32(rightNum);
         }
 
-        return EvaluateIntegerBitwiseDouble(op, leftInt, rightInt);
+        return EvaluateIntegerBitwise(op, leftInt, rightInt);
     }
 
     [DoesNotReturn]
-    private static double ThrowUnknownBitwiseOp(Operator op)
+    private static long ThrowUnknownBitwiseOp(Operator op)
     {
         Throw.ArgumentOutOfRangeException(nameof(op), "unknown shift operator");
         return 0;
-    }
-
-    internal static JsValue EvaluateIntegerBitwise(Operator op, int leftValue, int rightValue)
-    {
-        JsValue? result = null;
-        switch (op)
-        {
-            case Operator.BitwiseAnd:
-                result = JsNumber.Create(leftValue & rightValue);
-                break;
-            case Operator.BitwiseOr:
-                result = JsNumber.Create(leftValue | rightValue);
-                break;
-            case Operator.BitwiseXor:
-                result = JsNumber.Create(leftValue ^ rightValue);
-                break;
-            case Operator.LeftShift:
-                result = JsNumber.Create(leftValue << (int) ((uint) rightValue & 0x1F));
-                break;
-            case Operator.RightShift:
-                result = JsNumber.Create(leftValue >> (int) ((uint) rightValue & 0x1F));
-                break;
-            case Operator.UnsignedRightShift:
-                result = JsNumber.Create((uint) leftValue >> (int) ((uint) rightValue & 0x1F));
-                break;
-            default:
-                Throw.ArgumentOutOfRangeException(nameof(op), "unknown shift operator");
-                break;
-        }
-
-        return result!;
     }
 
     /// <summary>
@@ -3570,85 +3656,64 @@ internal abstract class JintBinaryExpression : JintExpression
     }
 
     /// <summary>
-    /// https://tc39.es/ecma262/#sec-numberbitwiseop (+ BigInt variants and shift operators).
-    /// Operands must already be numeric (ToNumeric applied). Shared by the bitwise/shift
-    /// binary operators and their compound assignment forms.
+    /// https://tc39.es/ecma262/#sec-numberbitwiseop (+ BigInt variants and shift operators), on evaluated operands: a
+    /// Number in <paramref name="number"/> with null returned, or a BigInt. An error is reported at
+    /// <paramref name="node"/>. Shared by the bitwise/shift binary operators and their compound assignment forms.
     /// </summary>
-    internal static JsValue EvaluateBitwiseOperation(Engine engine, Operator op, JsValue left, JsValue right, Node? location)
+    internal static JsBigInt? EvaluateBitwiseOperation(EvaluationContext context, Node node, Operator op, JsValue left, JsValue right, out double number)
     {
-        if (left.Type != right.Type)
+        if (left.IsNumber() && right.IsNumber())
         {
-            Throw.TypeErrorNoEngine("Cannot mix BigInt and other types, use explicit conversions", location);
+            number = EvaluateBitwiseDouble(op, Unsafe.As<JsNumber>(left)._value, Unsafe.As<JsNumber>(right)._value);
+            return null;
         }
 
-        if (AreIntegerOperands(left, right))
+        if (ToNumericOperands(context, node, ref left, ref right, location: node))
         {
-            return EvaluateIntegerBitwise(op, left.AsInteger(), right.AsInteger());
+            number = EvaluateBitwiseDouble(op, Unsafe.As<JsNumber>(left)._value, Unsafe.As<JsNumber>(right)._value);
+            return null;
         }
 
+        number = 0;
+        var x = left.AsBigInt();
+        var y = right.AsBigInt();
         switch (op)
         {
             case Operator.BitwiseAnd:
-                {
-                    if (!left.IsBigInt())
-                    {
-                        return JsNumber.Create(TypeConverter.ToInt32(left) & TypeConverter.ToInt32(right));
-                    }
-
-                    return JsBigInt.Create(TypeConverter.ToBigInt(left) & TypeConverter.ToBigInt(right));
-                }
-
+                return JsBigInt.Create(x & y);
             case Operator.BitwiseOr:
-                {
-                    if (!left.IsBigInt())
-                    {
-                        return JsNumber.Create(TypeConverter.ToInt32(left) | TypeConverter.ToInt32(right));
-                    }
-                    return JsBigInt.Create(TypeConverter.ToBigInt(left) | TypeConverter.ToBigInt(right));
-                }
-
+                return JsBigInt.Create(x | y);
             case Operator.BitwiseXor:
-                {
-                    if (!left.IsBigInt())
-                    {
-                        return JsNumber.Create(TypeConverter.ToInt32(left) ^ TypeConverter.ToInt32(right));
-                    }
-                    return JsBigInt.Create(TypeConverter.ToBigInt(left) ^ TypeConverter.ToBigInt(right));
-                }
-
+                return JsBigInt.Create(x ^ y);
             case Operator.LeftShift:
-                {
-                    if (!left.IsBigInt())
-                    {
-                        return JsNumber.Create(TypeConverter.ToInt32(left) << (int) (TypeConverter.ToUint32(right) & 0x1F));
-                    }
-                    return JsBigInt.Create(BigIntLeftShift(engine, TypeConverter.ToBigInt(left), TypeConverter.ToBigInt(right)));
-                }
-
+                return JsBigInt.Create(BigIntLeftShift(context.Engine, x, y));
             case Operator.RightShift:
-                {
-                    if (!left.IsBigInt())
-                    {
-                        return JsNumber.Create(TypeConverter.ToInt32(left) >> (int) (TypeConverter.ToUint32(right) & 0x1F));
-                    }
-                    return JsBigInt.Create(BigIntLeftShift(engine, TypeConverter.ToBigInt(left), -TypeConverter.ToBigInt(right)));
-                }
-
+                return JsBigInt.Create(BigIntLeftShift(context.Engine, x, -y));
             case Operator.UnsignedRightShift:
-                {
-                    if (!left.IsBigInt())
-                    {
-                        return JsNumber.Create((uint) TypeConverter.ToInt32(left) >> (int) (TypeConverter.ToUint32(right) & 0x1F));
-                    }
-                    Throw.TypeErrorNoEngine("BigInts have no unsigned right shift, use >> instead", location);
-                    return null;
-                }
-
+                Throw.TypeErrorNoEngine("BigInts have no unsigned right shift, use >> instead", node);
+                return null;
             default:
-                {
-                    Throw.ArgumentOutOfRangeException(nameof(op), "unknown shift operator");
-                    return null;
-                }
+                Throw.ArgumentOutOfRangeException(nameof(op), "unknown shift operator");
+                return null;
         }
     }
+
+    /// <summary>
+    /// The CLR method that overloads a binary operator, or null for one that a CLR type cannot overload here.
+    /// </summary>
+    internal static string? GetClrOperatorName(Operator op) => op switch
+    {
+        Operator.Addition => "op_Addition",
+        Operator.Subtraction => "op_Subtraction",
+        Operator.Multiplication => "op_Multiply",
+        Operator.Division => "op_Division",
+        Operator.Remainder => "op_Modulus",
+        Operator.BitwiseAnd => "op_BitwiseAnd",
+        Operator.BitwiseOr => "op_BitwiseOr",
+        Operator.BitwiseXor => "op_ExclusiveOr",
+        Operator.LeftShift => "op_LeftShift",
+        Operator.RightShift => "op_RightShift",
+        Operator.UnsignedRightShift => "op_UnsignedRightShift",
+        _ => null
+    };
 }

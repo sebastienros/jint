@@ -285,7 +285,7 @@ internal abstract partial class IteratorInstance : ObjectInstance
                 JsValue innerResult;
                 try
                 {
-                    innerResult = callable.Call(iterator, Arguments.Empty);
+                    innerResult = CallKeepingNode(iterator.Engine, callable, iterator, Arguments.Empty);
                 }
                 catch (Exception e) when (CloseDiscards(completion, interruption, e))
                 {
@@ -513,7 +513,7 @@ internal abstract partial class IteratorInstance : ObjectInstance
 
             // Step 4.c: Set innerResult to Completion(Call(return, iterator)). The caller awaits it, and releases the
             // native state once it has settled (CloseNativeStateAfterReturn).
-            innerResult = callable is null ? Undefined : callable.Call(iterator, Arguments.Empty);
+            innerResult = callable is null ? Undefined : CallKeepingNode(iterator.Engine, callable, iterator, Arguments.Empty);
             started = true;
         }
         catch (Exception e) when (Interruption.Note(e, out raised))
@@ -618,7 +618,10 @@ internal abstract partial class IteratorInstance : ObjectInstance
         {
             if (_resumesTarget)
             {
+                // As CallKeepingNode does for a call of next.
+                var node = _engine._lastSyntaxElement;
                 var step = ((GeneratorInstance) _target).GeneratorResume(Undefined, generatorBrand: null);
+                _engine._lastSyntaxElement = node;
 
                 // As after a call of next: what the consumer ran since the last step may have been native.
                 _engine.CheckAmortizedConstraintsAfterNativeStep();
@@ -673,9 +676,7 @@ internal abstract partial class IteratorInstance : ObjectInstance
                 return null!;
             }
 
-            var jsValue = value is not null
-                ? _nextMethod.Call(_target, [value])
-                : _nextMethod.Call(_target, Arguments.Empty);
+            var jsValue = CallKeepingNode(_target.Engine, _nextMethod, _target, value is not null ? [value] : Arguments.Empty);
 
             // Both next and the callback a consumer ran since the last step may be native, and then this is the
             // only place the loop over them is sure to pass.
@@ -702,7 +703,7 @@ internal abstract partial class IteratorInstance : ObjectInstance
                 return null!;
             }
 
-            return _nextMethod.Call(_target, Arguments.Empty);
+            return CallKeepingNode(_target.Engine, _nextMethod, _target, Arguments.Empty);
         }
 
         /// <summary>

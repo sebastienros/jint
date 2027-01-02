@@ -428,7 +428,7 @@ internal sealed class TemplateLiteralSuspendData : SuspendData
 {
     public Jint.Native.JsString? Deferred { get; set; }
 
-    public System.Text.StringBuilder Accumulator { get; set; } = new();
+    public string Accumulator { get; set; } = "";
 
     public int NextExpressionIndex { get; set; }
 }

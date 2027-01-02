@@ -1071,22 +1071,8 @@ internal class JsProxy : ObjectInstance
     /// null the field mid-dispatch: the spec captures handler and target before GetMethod.
     /// https://tc39.es/ecma262/#sec-getmethod
     /// </summary>
-    private ICallable? GetTrap(ObjectInstance handler, JsString trapName)
-    {
-        var handlerFunction = handler.Get(trapName);
-        if (handlerFunction.IsNullOrUndefined())
-        {
-            return null;
-        }
-
-        var callable = handlerFunction as ICallable;
-        if (callable is null)
-        {
-            Throw.TypeError(_engine.Realm, $"'{trapName}' trap of proxy handler is not a function");
-        }
-
-        return callable;
-    }
+    private static ICallable? GetTrap(ObjectInstance handler, JsString trapName)
+        => AsMethod(realm: null, handler.Get(trapName), trapName, handler);
 
     // trap argument arrays are rented and returned after the call completes, following the
     // interpreter call-site pattern (no finally: an exception lets the array fall to the GC,
@@ -1097,7 +1083,7 @@ internal class JsProxy : ObjectInstance
         var pool = _engine._jsValueArrayPool;
         var args = pool.RentArray(1);
         args[0] = arg0;
-        var result = trap.Call(handler, args);
+        var result = CallKeepingNode(_engine, trap, handler, args);
         pool.ReturnArray(args);
         return result;
     }
@@ -1108,7 +1094,7 @@ internal class JsProxy : ObjectInstance
         var args = pool.RentArray(2);
         args[0] = arg0;
         args[1] = arg1;
-        var result = trap.Call(handler, args);
+        var result = CallKeepingNode(_engine, trap, handler, args);
         pool.ReturnArray(args);
         return result;
     }
@@ -1120,7 +1106,7 @@ internal class JsProxy : ObjectInstance
         args[0] = arg0;
         args[1] = arg1;
         args[2] = arg2;
-        var result = trap.Call(handler, args);
+        var result = CallKeepingNode(_engine, trap, handler, args);
         pool.ReturnArray(args);
         return result;
     }
@@ -1133,7 +1119,7 @@ internal class JsProxy : ObjectInstance
         args[1] = arg1;
         args[2] = arg2;
         args[3] = arg3;
-        var result = trap.Call(handler, args);
+        var result = CallKeepingNode(_engine, trap, handler, args);
         pool.ReturnArray(args);
         return result;
     }

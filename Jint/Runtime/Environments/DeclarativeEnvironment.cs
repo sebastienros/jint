@@ -279,7 +279,7 @@ internal class DeclarativeEnvironment : Environment
     internal bool StillOwns(Key name, JsString.ConcatenatedString value)
     {
         ref var binding = ref FindBinding(name);
-        return !Unsafe.IsNullRef(ref binding) && binding.OwnsString && ReferenceEquals(binding.PeekValue, value);
+        return !Unsafe.IsNullRef(ref binding) && binding.Owns(value);
     }
 
     /// <summary>

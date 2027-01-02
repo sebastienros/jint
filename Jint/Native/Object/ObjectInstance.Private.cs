@@ -178,8 +178,7 @@ public partial class ObjectInstance
             Throw.TypeError(_engine.Realm, $"'#{property}' was defined without a getter");
         }
 
-        var callable = (ICallable) getter;
-        return _engine.Call(callable, this, Arguments.Empty, null);
+        return CallGetter(_engine, (ICallable) getter, this);
     }
 
     /// <summary>

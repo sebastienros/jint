@@ -103,7 +103,7 @@ public abstract partial class JsValue : IEquatable<JsValue>
     [Pure]
     internal IteratorRecord GetIteratorFromMethod(Realm realm, ICallable method)
     {
-        var iterator = method.Call(this);
+        var iterator = CallKeepingNode(realm.GlobalObject.Engine, method, this, Arguments.Empty);
         if (iterator is not ObjectInstance objectInstance)
         {
             Throw.TypeError(realm, "Result of the Symbol.iterator method is not an object");
@@ -158,7 +158,7 @@ public abstract partial class JsValue : IEquatable<JsValue>
             return false;
         }
 
-        var iteratorResult = method.Call(this, Arguments.Empty) as ObjectInstance;
+        var iteratorResult = CallKeepingNode(obj.Engine, method, this, Arguments.Empty) as ObjectInstance;
         if (iteratorResult is null)
         {
             Throw.TypeError(realm, "Result of the Symbol.iterator method is not an object");
@@ -194,15 +194,9 @@ public abstract partial class JsValue : IEquatable<JsValue>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private bool TryGetIteratorFromMethodRead(Realm realm, JsValue iteratorMethod, [NotNullWhen(true)] out IteratorInstance? iterator)
     {
-        if (iteratorMethod.IsNullOrUndefined())
+        var method = AsMethod(realm, iteratorMethod, GlobalSymbolRegistry.Iterator);
+        if (method is null)
         {
-            iterator = null;
-            return false;
-        }
-
-        if (iteratorMethod is not ICallable method)
-        {
-            Throw.TypeError(realm, $"Value returned for property '{GlobalSymbolRegistry.Iterator}' of object is not a function");
             iterator = null;
             return false;
         }
@@ -572,19 +566,54 @@ public abstract partial class JsValue : IEquatable<JsValue>
     /// had to build.
     /// </summary>
     internal static ICallable? GetMethod(Realm realm, ObjectInstance target, JsValue receiver, JsValue p)
+        => AsMethod(realm, target.Get(p, receiver), p);
+
+    /// <summary>
+    /// Steps 2 to 4 of https://tc39.es/ecma262/#sec-getmethod, for a caller that has read <paramref name="value"/>
+    /// from <paramref name="p"/> already. For a trap the <paramref name="proxyHandler"/> takes the place of the
+    /// <paramref name="realm"/>, which is then looked up only for the error.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static ICallable? AsMethod(Realm? realm, JsValue value, JsValue p, ObjectInstance? proxyHandler = null)
     {
-        var jsValue = target.Get(p, receiver);
-        if (jsValue.IsNullOrUndefined())
+        if (value.IsNullOrUndefined())
         {
             return null;
         }
 
-        var callable = jsValue as ICallable;
+        var callable = value as ICallable;
         if (callable is null)
         {
-            Throw.TypeError(realm, $"Value returned for property '{p}' of object is not a function");
+            ThrowNotAMethod(realm, p, proxyHandler);
         }
+
         return callable;
+    }
+
+    [DoesNotReturn]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ThrowNotAMethod(Realm? realm, JsValue p, ObjectInstance? proxyHandler)
+    {
+        if (proxyHandler is not null)
+        {
+            Throw.TypeError(proxyHandler.Engine.Realm, $"'{p}' trap of proxy handler is not a function");
+        }
+
+        Throw.TypeError(realm!, $"Value returned for property '{p}' of object is not a function");
+    }
+
+    /// <summary>
+    /// Calls <paramref name="method"/>, which may be script, for an operation that is none: a read through a getter, a
+    /// trap, a conversion, a step of an iterator. Script moves the node errors are reported at, and what fails after the
+    /// call belongs to whoever asked for the operation, so the node is put back.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static JsValue CallKeepingNode(Engine engine, ICallable method, JsValue thisObject, JsCallArguments arguments)
+    {
+        var node = engine._lastSyntaxElement;
+        var value = method.Call(thisObject, arguments);
+        engine._lastSyntaxElement = node;
+        return value;
     }
 
     public override string ToString()
