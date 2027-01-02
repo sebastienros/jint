@@ -83,6 +83,22 @@ public class PassingThrowTests
         Thrown(10).Should().Be(Thrown(2));
     }
 
+    [TestCase("for (let i = 0; i < 5; i++) { if (i === 2) throw i; }")]
+    [TestCase("for (let i = 0; i < 5; i++) { const m = i; if (m === 2) { log.length; throw m; } }")]
+    [TestCase("let i = 0; while (true) if (i++ === 2) throw i - 1;")]
+    [TestCase("let i = 0; do { if (i === 2) { throw i; } i++; } while (true);")]
+    [TestCase("for (const i of [1, 2]) { if (i === 2) throw i; }")]
+    [TestCase("for (const i of [1, 2]) { for (const x of closes('a')) { const m = i + x; if (m === 3) throw i; break; } }")]
+    [TestCase("for (const i in [0, 1, 2]) { if (i === '2') throw +i; }")]
+    public void AThrowInALoopReachesACatchInTheSameFunctionWithoutAnException(string loop)
+    {
+        var engine = new Engine();
+        engine.Execute(Prelude + "function caught() { try { " + loop + " } catch (e) { return e; } } function passed() { " + loop + " }");
+
+        CountThrown(() => engine.Evaluate("caught()").Should().Be(2)).Should().Be(0);
+        CountThrown(() => engine.Evaluate("var r; try { passed(); } catch (e) { r = e; } r").Should().Be(2)).Should().Be(1);
+    }
+
     [TestCaseSource(nameof(_levels))]
     public void TheHostGetsTheSameErrorWithAndWithoutADebugger(string level)
     {

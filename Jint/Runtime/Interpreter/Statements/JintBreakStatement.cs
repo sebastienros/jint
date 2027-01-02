@@ -16,4 +16,10 @@ internal sealed class JintBreakStatement : JintStatement<BreakStatement>
         // The label travels on the completion, read back from _statement by Completion.Target.
         return new Completion(CompletionType.Break, JsEmpty.Instance, _statement);
     }
+    // One with a label does not get here (CanExecuteDirect).
+    internal override JsValue? ExecuteDirect(EvaluationContext context)
+    {
+        context.ChargeStatement(_statement);
+        return LoopJump.Break;
+    }
 }

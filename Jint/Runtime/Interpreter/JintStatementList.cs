@@ -44,10 +44,6 @@ internal sealed class JintStatementList
     // resume positions live on the suspendable (SuspendDataDictionary), not here.
     private readonly Pair[] _jintStatements;
 
-    // exposed so enclosing loop fast paths can iterate the exact handler instances of this list
-    internal int Count => _jintStatements.Length;
-    internal JintStatement GetStatement(int index) => _jintStatements[index].Statement;
-
     // What starts a generator or an async function makes something of the throw completion of its body.
     public JintStatementList(IFunction function)
         : this((FunctionBody) function.Body, ((FunctionBody) function.Body).Body, letsThrowsPass: !function.Generator && !function.Async)
@@ -121,7 +117,7 @@ internal sealed class JintStatementList
         }
 
         _jintStatements = jintStatements;
-        _isDirectBody = letsThrowsPass && statement is FunctionBody && JintStatement.CanExecuteDirect(in statements, mayEndFunction: true);
+        _isDirectBody = letsThrowsPass && statement is FunctionBody && JintStatement.CanExecuteDirect(in statements);
     }
 
     /// <summary>
@@ -196,6 +192,31 @@ internal sealed class JintStatementList
             context.PrepareFor(statement._statement);
             context.RunAmortizedConstraintChecks();
 
+            if (statement.ExecuteDirect(context) is { } end)
+            {
+                return end;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// <see cref="ExecuteDirect"/> for one pass of a loop over its body, which has made the checks for the list and the
+    /// amortized ones, once for the whole pass.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal JsValue? ExecuteDirectPass(EvaluationContext context, ref Node? position)
+    {
+        foreach (ref readonly var pair in _jintStatements.AsSpan())
+        {
+            if (pair.Value is not null)
+            {
+                return pair.Value;
+            }
+
+            var statement = pair.Statement;
+            position = statement._statement;
             if (statement.ExecuteDirect(context) is { } end)
             {
                 return end;

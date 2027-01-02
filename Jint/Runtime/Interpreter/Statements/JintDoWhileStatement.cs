@@ -9,53 +9,24 @@ namespace Jint.Runtime.Interpreter.Statements;
 internal sealed class JintDoWhileStatement : JintIterationStatement<DoWhileStatement>
 {
     private readonly ProbablyBlockStatement _body;
-    private readonly string? _labelSetName;
     private readonly JintExpression _test;
 
-    // Tight-lane state, mirroring JintWhileStatement (see there for the eligibility rationale).
-    private readonly bool _tightBodyEligible;
-    private readonly JintStatement? _tightSingleStatement;
-    private readonly JintStatementList? _tightBodyList;
+    // Null for a body that has to run as the statement it is.
+    private readonly LoopBody? _loopBody;
 
     public JintDoWhileStatement(DoWhileStatement statement) : base(statement)
     {
         _body = new ProbablyBlockStatement(statement.Body);
         _test = JintExpression.Build(statement.Test);
-        _labelSetName = statement.LabelSet?.Name;
 
-        if (!SuspensionPoints.MaySuspend(statement) && JintForStatement.IsTightBodyShape(statement.Body))
-        {
-            if (_body.BlockStatement is { } bodyBlock)
-            {
-                if (bodyBlock.State.Declarations.Count == 0)
-                {
-                    _tightBodyEligible = true;
-                    // single-statement blocks live in SingleStatement, larger (and empty) ones in the list
-                    _tightSingleStatement = bodyBlock.SingleStatement;
-                    _tightBodyList = _tightSingleStatement is null ? bodyBlock.StatementList : null;
-                }
-            }
-            else
-            {
-                _tightBodyEligible = true;
-                if (_body.Statement is not JintEmptyStatement)
-                {
-                    // an EmptyStatement body leaves both references null (nothing to run per iteration)
-                    _tightSingleStatement = _body.Statement;
-                }
-            }
-        }
+        _loopBody = SuspensionPoints.MaySuspend(statement) ? null : LoopBody.TryCreate(in _body, statement.Body);
     }
 
     protected override Completion ExecuteInternal(EvaluationContext context)
     {
-        // Same gate as the while/for tight lanes; see JintWhileStatement.ExecuteInternal.
-        if (_tightBodyEligible
-            && !context.CompletionValuesObservable
-            && !context.ShouldRunPerStatementChecks
-            && !context.DebugMode)
+        if (_loopBody is not null && LoopBody.CanRun(context))
         {
-            return TightDoWhileBody(context);
+            return RunLoop(context, _loopBody, _test, update: null, testFirst: false);
         }
 
         JsValue v = JsValue.Undefined;
@@ -81,17 +52,14 @@ internal sealed class JintDoWhileStatement : JintIterationStatement<DoWhileState
                     return new Completion(CompletionType.Return, suspendedValue, _statement);
                 }
 
-                if (completion.Type != CompletionType.Continue || (completion.Target is { } target && !LabelSetContains(target)))
+                if (BreaksLoop(in completion))
                 {
-                    if (completion.Type == CompletionType.Break && (completion.Target == null || string.Equals(completion.Target, _labelSetName, StringComparison.Ordinal)))
-                    {
-                        return new Completion(CompletionType.Normal, v, _statement);
-                    }
+                    return new Completion(CompletionType.Normal, v, _statement);
+                }
 
-                    if (completion.Type != CompletionType.Normal)
-                    {
-                        return completion;
-                    }
+                if (completion.Type != CompletionType.Normal && !ContinuesLoop(in completion))
+                {
+                    return completion;
                 }
             }
             else
@@ -119,47 +87,5 @@ internal sealed class JintDoWhileStatement : JintIterationStatement<DoWhileState
         } while (iterating);
 
         return new Completion(CompletionType.Normal, v, ((JintStatement) this)._statement);
-    }
-
-    /// <summary>
-    /// The bare per-iteration loop for structurally-Normal bodies — the do-while twin of
-    /// <see cref="JintWhileStatement"/>'s tight lane (body first, then test); see there for the
-    /// amortized-constraint reasoning.
-    /// </summary>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-    private Completion TightDoWhileBody(EvaluationContext context)
-    {
-        var test = _test;
-        var single = _tightSingleStatement;
-        var list = _tightBodyList;
-
-        // See JintForStatement.TightForBody: a non-single body costs the generic lane one extra
-        // statement-counter charge per iteration (the block, or the bare EmptyStatement body).
-        var chargeBodyEnvelope = single is null;
-
-        do
-        {
-            context.RunAmortizedConstraintChecks();
-
-            if (chargeBodyEnvelope)
-            {
-                context.ChargeStatement();
-            }
-
-            if (single is not null)
-            {
-                single.ExecuteDirect(context);
-            }
-            else if (list is not null)
-            {
-                for (var i = 0; i < list.Count; i++)
-                {
-                    var statement = list.GetStatement(i);
-                    statement.ExecuteDirect(context);
-                }
-            }
-        } while (test.GetBooleanValue(context));
-
-        return new Completion(CompletionType.Normal, JsValue.Undefined, _statement);
     }
 }

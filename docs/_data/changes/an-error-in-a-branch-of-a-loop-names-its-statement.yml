@@ -1,4 +1,4 @@
 page: errors
 kind: fix
-title: "An error in an `if` inside a loop names its own statement"
-refs: [5359]
+title: "An error in the body of a loop names its own statement"
+refs: [5359, 5360]

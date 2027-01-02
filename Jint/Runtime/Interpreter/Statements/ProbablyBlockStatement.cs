@@ -49,7 +49,7 @@ internal readonly struct ProbablyBlockStatement
     }
 
     /// <summary>
-    /// See <see cref="JintStatement.ExecuteDirect"/>. <see cref="JintStatement.CanExecuteDirect(Statement, bool)"/> admits a block
+    /// See <see cref="JintStatement.ExecuteDirect"/>. <see cref="JintStatement.CanExecuteDirect(Statement)"/> admits a block
     /// only when it has no lexical declarations, so it needs no environment.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

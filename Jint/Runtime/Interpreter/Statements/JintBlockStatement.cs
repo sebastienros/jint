@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Jint.Native;
 using Jint.Native.Disposable;
 using Jint.Runtime.Environments;
@@ -112,25 +113,11 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
 
                 if (blockState.Layout is { } layout)
                 {
-                    // Try to reuse this handler's cached environment (per engine by construction)
-                    var cachedEnv = _cachedEnv;
-
-                    if (cachedEnv is not null)
+                    blockEnv = TakeEnvironment(engine, layout, oldEnv);
+                    if (blockState.DeclaresFunction)
                     {
-                        _cachedEnv = null;
-                        // Reuse environment: re-attach the outer reference (slots were already reset
-                        // and the outer chain detached when the env was parked).
-                        cachedEnv._outerEnv = oldEnv;
-                        blockEnv = cachedEnv;
-                    }
-                    else
-                    {
-                        // Create new environment with fixed-slot storage
-                        blockEnv = layout.CreateEnvironment(engine, oldEnv);
-                        if (blockState.DeclaresFunction)
-                        {
-                            JintStatementList.InstantiateBlockFunctions(blockEnv, blockState.DeclarationCache);
-                        }
+                        // always a new environment, because a function can keep the one it is in
+                        JintStatementList.InstantiateBlockFunctions(blockEnv, blockState.DeclarationCache);
                     }
                 }
                 else
@@ -207,11 +194,29 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
     }
 
     /// <summary>
+    /// The environment that <see cref="Park"/> kept, or a new one, with every binding as it is when the block is entered.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal DeclarativeEnvironment TakeEnvironment(Engine engine, SlotLayout layout, Environment outer)
+    {
+        // Per engine by construction. Its slots were reset and its outer chain detached when it was parked.
+        var cachedEnv = _cachedEnv;
+        if (cachedEnv is null)
+        {
+            return layout.CreateEnvironment(engine, outer);
+        }
+
+        _cachedEnv = null;
+        cachedEnv._outerEnv = outer;
+        return cachedEnv;
+    }
+
+    /// <summary>
     /// Keeps the environment for the next run of this block, once the block has been left. It is reset here, so that it
     /// does not root the scope chain and the values of the last run until then. With the debugger on nothing is kept:
     /// a host can hold the environment since a breakpoint, as a scope or in a closure.
     /// </summary>
-    private void Park(Engine engine, DeclarativeEnvironment blockEnv)
+    internal void Park(Engine engine, DeclarativeEnvironment blockEnv)
     {
         if (_blockState.CanReuseEnvironment && !engine._isDebugMode)
         {
@@ -308,7 +313,7 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
 
     /// <summary>
     /// See <see cref="JintStatement.ExecuteDirect"/>. Only for a block without lexical declarations, which
-    /// <see cref="JintStatement.CanExecuteDirect(Statement, bool)"/> ensures, so no environment is created or attached.
+    /// <see cref="JintStatement.CanExecuteDirect(Statement)"/> ensures, so no environment is created or attached.
     /// </summary>
     internal JsValue? ExecuteDirectContents(EvaluationContext context)
     {

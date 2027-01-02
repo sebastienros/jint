@@ -36,6 +36,10 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
     private readonly bool _loopMaySuspend;
     private readonly JintExpression _right;
 
+    // Null for a body that has to run as the statement it is, when the loop can suspend, and when the head registers
+    // resources, which are disposed with the completion of the body.
+    private readonly LoopBody? _loopBody;
+
     // The names that a lexical head declares (TDZnames, and the names of each iteration's scope). Null for any other
     // head, and for one that declares none, as `const {} of list`.
     private readonly SlotLayout? _headLayout;
@@ -80,6 +84,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
         InitializeLhs(out _lhsKind, out _disposeHint, out _headLayout, out _destructuring, out _assignmentPattern, out _expr);
         _loopMaySuspend = SuspensionPoints.MaySuspend(_leftNode) || SuspensionPoints.MaySuspend(_forBody);
         _body = new ProbablyBlockStatement(_forBody);
+        _loopBody = _loopMaySuspend ? null : LoopBody.TryCreate(in _body, _forBody);
         _right = JintExpression.Build(_rightExpression);
 
         // AnnexB B.3.6: for-in with initializer
@@ -113,6 +118,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
         _body = _disposeHint != DisposeHint.Normal && _forBody is not NestedBlockStatement
             ? new ProbablyBlockStatement(new DisposingIterationBody(JintStatement.Build(_forBody)))
             : new ProbablyBlockStatement(_forBody, takesThrows: _disposeHint != DisposeHint.Normal);
+        _loopBody = _loopMaySuspend || _disposeHint != DisposeHint.Normal ? null : LoopBody.TryCreate(in _body, _forBody);
         _right = JintExpression.Build(_rightExpression);
 
         _canReuseIterationEnv = CanReuseIterationEnv();
@@ -469,6 +475,10 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
             }
         }
 
+        var loopBody = LoopBody.CanRun(context) ? _loopBody : null;
+        var bodyBlock = loopBody?.Scope;
+        var bodyScope = bodyBlock?.TakeEnvironment(engine, bodyBlock.State.Layout!, oldEnv);
+
         // Restore accumulated value if resuming
         var v = suspendData?.AccumulatedValue ?? JsValue.Undefined;
         var destructuring = _destructuring;
@@ -479,6 +489,10 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
         Exception? interruption = null;
         var close = false;
         Exception? thrownOutOfAsyncLoop = null;
+
+        // What runs in a body that is a block and runs through _loopBody; see LoopBody.Run.
+        Node? position = null;
+        Exception? abrupt = null;
 
         try
         {
@@ -854,7 +868,38 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
                     }
                 }
 
-                var result = stmt.Execute(context);
+                Completion result;
+                if (loopBody is null)
+                {
+                    result = stmt.Execute(context);
+                }
+                else
+                {
+                    if (bodyScope is not null)
+                    {
+                        bodyScope._outerEnv = iterationEnv ?? oldEnv;
+                    }
+
+                    var end = loopBody.RunOutOfLine(context, bodyScope, ref position);
+                    position = null;
+                    engine.UpdateLexicalEnvironment(oldEnv);
+                    if (end is null || ReferenceEquals(end, LoopJump.Continue))
+                    {
+                        continue;
+                    }
+
+                    interruption = null;
+                    if (ReferenceEquals(end, LoopJump.Break))
+                    {
+                        completionType = CompletionType.Normal;
+                        return new Completion(CompletionType.Normal, v, _statement!);
+                    }
+
+                    // A return, or a throw, which closes the iterator as the completion that it is.
+                    result = ThrownValue.ToCompletion(end, _statement!);
+                    completionType = result.Type;
+                    return result;
+                }
 
                 if (suspendable is not null)
                 {
@@ -941,7 +986,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
                     return LeaveOnReturnRequest(context, suspendable, iteratorRecord, iteratorKind, suspendable.SuspendedValue ?? result.Value);
                 }
 
-                if (result.Type == CompletionType.Break && (result.Target == null || string.Equals(result.Target, _statement?.LabelSet?.Name, StringComparison.Ordinal)))
+                if (BreaksLoop(in result))
                 {
                     completionType = CompletionType.Normal;
                     interruption = null;
@@ -957,25 +1002,22 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
                     return new Completion(CompletionType.Normal, v, _statement!);
                 }
 
-                if (result.Type != CompletionType.Continue || (result.Target is { } target && !LabelSetContains(target)))
+                if (result.IsAbrupt() && !ContinuesLoop(in result))
                 {
-                    if (result.IsAbrupt())
+                    completionType = result.Type;
+                    interruption = null;
+
+                    // Same step, for a throw, a return or a jump naming an enclosing label. A
+                    // throw completion awaits the close too, even though step 5 then returns it
+                    // whatever the close did (sebastienros/jint#4354).
+                    if (iteratorKind == IteratorKind.Async)
                     {
-                        completionType = result.Type;
-                        interruption = null;
-
-                        // Same step, for a throw, a return or a jump naming an enclosing label. A
-                        // throw completion awaits the close too, even though step 5 then returns it
-                        // whatever the close did (sebastienros/jint#4354).
-                        if (iteratorKind == IteratorKind.Async)
-                        {
-                            close = false;
-                            return CloseAsyncIterator(context, iteratorRecord, result);
-                        }
-
-                        close = true;
-                        return result;
+                        close = false;
+                        return CloseAsyncIterator(context, iteratorRecord, result);
                     }
+
+                    close = true;
+                    return result;
                 }
             }
         }
@@ -987,6 +1029,13 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
             // already reads it.)
             close = false;
         }
+        catch (Exception exception) when (position is not null
+                                          && JintStatementList.TakesAbruptCompletion(context, letsThrowsPass: true, exception, ref abrupt))
+        {
+            // The body's block would have made the throw its completion, before the iterator is closed with it.
+            interruption = null;
+            return JintStatementList.HandleException(context, abrupt, position!);
+        }
         catch (GeneratorReturnException generatorReturn)
         {
             // A generator's return() resumption at a `yield` in the head or in a body that is no block: the return completion
@@ -997,6 +1046,12 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
         }
         catch (Exception exception) when (Interruption.Note(exception, out interruption))
         {
+            throw;
+        }
+        catch (Exception exception) when (position is not null && JintStatementList.LacksLocation(exception))
+        {
+            // Also as the block would have, before the close can run script.
+            JintStatementList.AttachLocation(engine, exception, position!);
             throw;
         }
         finally
@@ -1024,6 +1079,11 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
                 // what is for the host; under any other completion what it raises is the loop's
                 // (https://tc39.es/ecma262/#sec-iteratorclose).
                 iteratorRecord.Close(completionType, interruption);
+            }
+
+            if (bodyScope is not null)
+            {
+                bodyBlock!.Park(engine, bodyScope);
             }
 
             // Park the reusable iteration environment for the next loop entry; reset at park
@@ -1805,9 +1865,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
 
         // Step 8.m: LoopContinues is false for a continue naming a label this loop does not carry as well, which
         // continues an enclosing loop and so leaves this one, exactly as BodyEvaluation treats it.
-        if (result.IsAbrupt()
-            && (result.Type != CompletionType.Continue
-                || (result.Target is { } target && !LabelSetContains(target))))
+        if (result.IsAbrupt() && !ContinuesLoop(in result))
         {
             suspendable.Data.Clear(this);
             if (iteratorKind == IteratorKind.Async)
