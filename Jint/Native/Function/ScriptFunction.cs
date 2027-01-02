@@ -1,4 +1,5 @@
-﻿using System.Runtime.CompilerServices;
+﻿using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using Jint.Native.Object;
 using Jint.Native.Promise;
@@ -16,7 +17,6 @@ namespace Jint.Native.Function;
 public sealed class ScriptFunction : Function, IConstructor
 {
     internal bool _isClassConstructor;
-    internal JsValue? _classFieldInitializerName;
 
     // Whether this function's code is strict, resolved once at creation. Normally that is a static
     // property of the AST: the parser marks the FunctionBody, propagating an enclosing "use strict"
@@ -26,16 +26,15 @@ public sealed class ScriptFunction : Function, IConstructor
     // strictness of the running context it was created from.
     internal bool _strict;
 
-    // Own restricted "arguments"/"caller" properties of non-strict, non-arrow, non-generator,
-    // non-async functions. Dedicated fields (like Function's name/length/prototype) instead of
-    // dictionary entries, so a plain sloppy function's instantiation allocates neither the
-    // property dictionary nor the two descriptors: the fields start at the pending sentinel and
-    // materialize on first read. null means absent (strict functions, methods after MakeMethod,
-    // or deleted); a deleted-then-redefined property goes to the dictionary, which preserves the
-    // previous key order after resurrection. Enumeration order (length, name, prototype,
-    // arguments, caller) matches the old ctor-time dictionary inserts.
-    internal PropertyDescriptor? _argumentsDescriptor;
-    internal PropertyDescriptor? _callerDescriptor;
+    // Which of the own restricted properties "arguments" and "caller" the function has: both for a function that is not
+    // strict, an arrow function, a generator or async, until they are deleted or the function becomes a method. Their
+    // descriptors are made when somebody asks for one, so a plain function allocates neither them nor a property
+    // dictionary. One that was deleted and is defined again goes to the dictionary. Enumeration order: length, name,
+    // prototype, arguments, caller.
+    private RestrictedProperties _restrictedProperties;
+
+    // What only few functions have: constructors, classes, and a function whose restricted properties were read.
+    private RareState? _rare;
 
     // Reuse cache for this function's call environments, populated on a pool-eligible call's return.
     // Interpreted via State.IsDirectRecursive: a FunctionEnvironment (the next call reuses it directly)
@@ -45,34 +44,8 @@ public sealed class ScriptFunction : Function, IConstructor
     // parked on the definition (JintFunctionDefinition.ParkSlots), which all instances of it share.
     internal object? _envReuse;
 
-    // [[PrivateMethods]] and [[Fields]] of a class constructor, both lists even when empty; an ordinary function has
-    // neither. A class whose decorators added instance initializers keeps its fields in its private-methods list, a
-    // DecoratedInstanceElements, and has no fields list: ObjectInstance.InitializeInstanceElements relies on all three.
-    internal List<PrivateElement>? _privateMethods;
-    internal List<ClassFieldDefinition>? _fields;
-
-    // Allocation-site feedback for shaping `new T()` instances. A constructor's first
-    // CtorShapePromoteThreshold instances build dictionaries (so a constructor called once or twice — the
-    // overwhelming norm, e.g. across the Test262 suite — never grows the shared per-prototype transition
-    // tree); once it proves "hot" it is promoted to shape mode so repeated `new T()` with a stable layout
-    // reuse one interned hidden class. _ctorEmptyShape caches the prototype's empty root to avoid a
-    // per-construct lookup (revalidated when .prototype is reassigned).
+    // A constructor's first CtorShapePromoteThreshold instances build dictionaries; see RareState.CtorShaped.
     private const int CtorShapePromoteThreshold = 16;
-    private bool _ctorShaped;
-
-    // Static eligibility verdict for this function instance: 0 = not yet analyzed, 1 = eligible
-    // (body statically clean AND every class field name shape-compatible), 2 = ineligible. Provably
-    // clean constructors skip the sampling window and shape from instance #3 — a short-lived engine
-    // constructing 3-15 instances of each type otherwise never promotes — while instances #1 and #2
-    // stay on the dictionary path: the shared per-prototype transition tree only pays off from about
-    // three instances of a layout, so constructors of unrepeated layouts intern no shape state at
-    // all. Combines the AST-pure State.CtorBodyShapeEligibility with the per-function class-fields
-    // check; the combined verdict cannot live on the shared State because the shared
-    // empty-constructor AST serves classes with different fields.
-    private byte _ctorStaticEligibility;
-    private int _ctorSampleCount;
-    private Shape? _ctorEmptyShape;
-    private ObjectInstance? _ctorEmptyShapeProto;
 
     /// <summary>
     /// http://www.ecma-international.org/ecma-262/5.1/#sec-13.2
@@ -110,53 +83,165 @@ public sealed class ScriptFunction : Function, IConstructor
             && !function.Function.Generator
             && !function.Function.Async)
         {
-            _argumentsDescriptor = _pendingDescriptor;
-            _callerDescriptor = _pendingDescriptor;
+            _restrictedProperties = RestrictedProperties.Arguments | RestrictedProperties.Caller;
         }
     }
 
-    // A plain data property holding null, which is what a browser answers for a function that is not
-    // currently executing. %ThrowTypeError% belongs on Function.prototype — where AddRestrictedFunctionProperties
-    // puts it, and where a *strict* function's read still lands; a thrower on the own property is reachable by
-    // a read no browser makes throw. Real code walks it:
-    // Object.getOwnPropertyNames(fn).reduce((acc, k) => (acc[k] = fn[k], acc), {}) is how a Flux-era
-    // library copies a store's statics, and its skip-list is built from a *strict* function, which has no
-    // own "arguments" to list — so the copy reads it off every sloppy one it is given.
-    internal PropertyDescriptor MaterializeArgumentsDescriptor()
+    [Flags]
+    private enum RestrictedProperties : byte
     {
-        return _argumentsDescriptor = new PropertyDescriptor(Null, PropertyFlag.Configurable);
-    }
-
-    // Deliberately undefined rather than the null a browser answers: undefined is test262's sentinel for
-    // "this implementation does not offer the caller extension" (language/arguments-object/10.6-13-a-2 and
-    // -3), and the alternative is a value the suite then requires to be callable.
-    internal PropertyDescriptor MaterializeCallerDescriptor()
-    {
-        return _callerDescriptor = new PropertyDescriptor(Undefined, PropertyFlag.Configurable);
+        None = 0,
+        Arguments = 1,
+        Caller = 2,
     }
 
     /// <summary>
-    /// Stores a replacement descriptor for a currently field-backed restricted property. Returns
-    /// false when the property is not field-backed (never was, or was deleted), in which case the
-    /// caller stores it in the property dictionary — putting a resurrected property at the end of
-    /// the key order exactly like the previous dictionary-backed representation did.
+    /// The state of a function that few functions have. It is one object, created on demand, so that the many closures
+    /// without any of it stay small.
+    /// </summary>
+    private sealed class RareState
+    {
+        // See TryGetRestrictedOwnProperty.
+        internal PropertyDescriptor? ArgumentsDescriptor;
+        internal PropertyDescriptor? CallerDescriptor;
+
+        internal JsValue? ClassFieldInitializerName;
+        internal List<PrivateElement>? PrivateMethods;
+        internal List<ClassFieldDefinition>? Fields;
+
+        // Allocation-site feedback for shaping `new T()` instances. A constructor's first
+        // CtorShapePromoteThreshold instances build dictionaries (so a constructor called once or twice — the
+        // overwhelming norm, e.g. across the Test262 suite — never grows the shared per-prototype transition
+        // tree); once it proves "hot" it is promoted to shape mode so repeated `new T()` with a stable layout
+        // reuse one interned hidden class. CtorEmptyShape caches the prototype's empty root to avoid a
+        // per-construct lookup (revalidated when .prototype is reassigned).
+        internal bool CtorShaped;
+
+        // Static eligibility verdict for this function instance: 0 = not yet analyzed, 1 = eligible
+        // (body statically clean AND every class field name shape-compatible), 2 = ineligible. Provably
+        // clean constructors skip the sampling window and shape from instance #3 — a short-lived engine
+        // constructing 3-15 instances of each type otherwise never promotes — while instances #1 and #2
+        // stay on the dictionary path: the shared per-prototype transition tree only pays off from about
+        // three instances of a layout, so constructors of unrepeated layouts intern no shape state at
+        // all. Combines the AST-pure State.CtorBodyShapeEligibility with the per-function class-fields
+        // check; the combined verdict cannot live on the shared State because the shared
+        // empty-constructor AST serves classes with different fields.
+        internal byte CtorStaticEligibility;
+        internal int CtorSampleCount;
+        internal Shape? CtorEmptyShape;
+        internal ObjectInstance? CtorEmptyShapeProto;
+    }
+
+    private RareState Rare => _rare ??= new RareState();
+
+    /// <summary>
+    /// The name of the class field whose initializer this function is, or <see langword="null"/>.
+    /// </summary>
+    internal JsValue? ClassFieldInitializerName
+    {
+        get => _rare?.ClassFieldInitializerName;
+        set => Rare.ClassFieldInitializerName = value;
+    }
+
+    /// <summary>
+    /// [[PrivateMethods]] of a class constructor; <see langword="null"/> for an ordinary function.
+    /// </summary>
+    internal List<PrivateElement>? PrivateMethods => _rare?.PrivateMethods;
+
+    /// <summary>
+    /// [[Fields]] of a class constructor; <see langword="null"/> for an ordinary function.
+    /// </summary>
+    internal List<ClassFieldDefinition>? Fields => _rare?.Fields;
+
+    /// <summary>
+    /// Gives a class constructor both its lists, even when they are empty. A class whose decorators added instance
+    /// initializers keeps its fields in its private-methods list, a <see cref="DecoratedInstanceElements"/>, and has no
+    /// fields list: <see cref="ObjectInstance.InitializeInstanceElements"/> relies on all three.
+    /// </summary>
+    internal void SetInstanceElements(List<PrivateElement> privateMethods, List<ClassFieldDefinition>? fields)
+    {
+        var rare = Rare;
+        rare.PrivateMethods = privateMethods;
+        rare.Fields = fields;
+    }
+
+    internal bool HasOwnArguments => (_restrictedProperties & RestrictedProperties.Arguments) != RestrictedProperties.None;
+
+    internal bool HasOwnCaller => (_restrictedProperties & RestrictedProperties.Caller) != RestrictedProperties.None;
+
+    /// <summary>
+    /// Which own restricted property <paramref name="property"/> names, if the function has it.
+    /// </summary>
+    private RestrictedProperties FindRestrictedOwnProperty(JsValue property)
+    {
+        if (_restrictedProperties == RestrictedProperties.None)
+        {
+            return RestrictedProperties.None;
+        }
+
+        if (HasOwnArguments && CommonProperties.Arguments.Equals(property))
+        {
+            return RestrictedProperties.Arguments;
+        }
+
+        return HasOwnCaller && CommonProperties.Caller.Equals(property) ? RestrictedProperties.Caller : RestrictedProperties.None;
+    }
+
+    /// <summary>
+    /// The descriptor of an own restricted property, which the first read makes.
+    /// </summary>
+    internal bool TryGetRestrictedOwnProperty(JsValue property, [NotNullWhen(true)] out PropertyDescriptor? descriptor)
+    {
+        switch (FindRestrictedOwnProperty(property))
+        {
+            case RestrictedProperties.Arguments:
+                // A plain data property holding null, which is what a browser answers for a function that is not
+                // currently executing. %ThrowTypeError% belongs on Function.prototype — where AddRestrictedFunctionProperties
+                // puts it, and where a *strict* function's read still lands; a thrower on the own property is reachable by
+                // a read no browser makes throw. Real code walks it:
+                // Object.getOwnPropertyNames(fn).reduce((acc, k) => (acc[k] = fn[k], acc), {}) is how a Flux-era
+                // library copies a store's statics, and its skip-list is built from a *strict* function, which has no
+                // own "arguments" to list — so the copy reads it off every sloppy one it is given.
+                descriptor = Rare.ArgumentsDescriptor ??= new PropertyDescriptor(Null, PropertyFlag.Configurable);
+                return true;
+
+            case RestrictedProperties.Caller:
+                // Deliberately undefined rather than the null a browser answers: undefined is test262's sentinel for
+                // "this implementation does not offer the caller extension" (language/arguments-object/10.6-13-a-2 and
+                // -3), and the alternative is a value the suite then requires to be callable.
+                descriptor = Rare.CallerDescriptor ??= new PropertyDescriptor(Undefined, PropertyFlag.Configurable);
+                return true;
+
+            default:
+                descriptor = null;
+                return false;
+        }
+    }
+
+    /// <summary>
+    /// Stores a replacement descriptor for an own restricted property. Returns false when the function does not have it
+    /// (never had it, or it was deleted), in which case the caller stores it in the property dictionary, which puts a
+    /// resurrected property at the end of the key order.
     /// </summary>
     internal bool TrySetRestrictedOwnProperty(JsValue property, PropertyDescriptor desc)
     {
-        if (_argumentsDescriptor is not null && CommonProperties.Arguments.Equals(property))
+        switch (FindRestrictedOwnProperty(property))
         {
-            _argumentsDescriptor = desc;
-            return true;
-        }
+            case RestrictedProperties.Arguments:
+                Rare.ArgumentsDescriptor = desc;
+                return true;
 
-        if (_callerDescriptor is not null && CommonProperties.Caller.Equals(property))
-        {
-            _callerDescriptor = desc;
-            return true;
-        }
+            case RestrictedProperties.Caller:
+                Rare.CallerDescriptor = desc;
+                return true;
 
-        return false;
+            default:
+                return false;
+        }
     }
+
+    internal void RemoveRestrictedOwnProperty(JsValue property)
+        => _restrictedProperties &= ~FindRestrictedOwnProperty(property);
 
     /// <summary>
     /// https://tc39.es/ecma262/#sec-ecmascript-function-objects-call-thisargument-argumentslist
@@ -855,14 +940,15 @@ public sealed class ScriptFunction : Function, IConstructor
             // body is statically provably clean, in which case shaping starts already at instance #3.
             if (thisArgument is JsObject thisObject && thisObject.Prototype is { } proto)
             {
-                if (_ctorShaped || CheckCtorShapeEligibility(state))
+                var rare = Rare;
+                if (rare.CtorShaped || CheckCtorShapeEligibility(rare, state))
                 {
-                    if (!ReferenceEquals(_ctorEmptyShapeProto, proto))
+                    if (!ReferenceEquals(rare.CtorEmptyShapeProto, proto))
                     {
-                        _ctorEmptyShape = _engine.GetEmptyShape(proto);
-                        _ctorEmptyShapeProto = proto;
+                        rare.CtorEmptyShape = _engine.GetEmptyShape(proto);
+                        rare.CtorEmptyShapeProto = proto;
                     }
-                    thisObject.StartShapeBuilding(_ctorEmptyShape!);
+                    thisObject.StartShapeBuilding(rare.CtorEmptyShape!);
                 }
             }
         }
@@ -1070,33 +1156,33 @@ public sealed class ScriptFunction : Function, IConstructor
     /// 200-distinct-one-shot-ctor guard ~20% time/alloc; shaping at instance #2 still lost ~3% time /
     /// ~440 B per eval on re-evaluated class declarations constructing exactly two instances — the
     /// interned tree pays off at ≥3 instances of a layout. (Documented alternatives: shape from #1 =
-    /// `return true` from the eligible branch; from #2 = set _ctorShaped unconditionally there.)
+    /// `return true` from the eligible branch; from #2 = set CtorShaped unconditionally there.)
     /// Ineligible bodies keep the sampling threshold with its pre-existing pacing (the
     /// threshold-tripping instance itself stays on the dictionary path; the next construct starts
     /// shaped). Returns whether the CURRENT instance should start in shape-building mode.
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private bool CheckCtorShapeEligibility(JintFunctionDefinition.State state)
+    private bool CheckCtorShapeEligibility(RareState rare, JintFunctionDefinition.State state)
     {
-        var eligibility = _ctorStaticEligibility;
+        var eligibility = rare.CtorStaticEligibility;
         if (eligibility == 0)
         {
-            _ctorStaticEligibility = eligibility = ComputeCtorStaticEligibility(state);
+            rare.CtorStaticEligibility = eligibility = ComputeCtorStaticEligibility(state);
         }
 
         if (eligibility == 1)
         {
             // dictionaries for the first two instances; shape from the THIRD construction on
-            if (++_ctorSampleCount >= 2)
+            if (++rare.CtorSampleCount >= 2)
             {
-                _ctorShaped = true;
+                rare.CtorShaped = true;
             }
             return false;
         }
 
-        if (++_ctorSampleCount >= CtorShapePromoteThreshold)
+        if (++rare.CtorSampleCount >= CtorShapePromoteThreshold)
         {
-            _ctorShaped = true;
+            rare.CtorShaped = true;
         }
 
         return false;
@@ -1126,12 +1212,12 @@ public sealed class ScriptFunction : Function, IConstructor
             return 2;
         }
 
-        if (_privateMethods is DecoratedInstanceElements)
+        if (PrivateMethods is DecoratedInstanceElements)
         {
             return 2;
         }
 
-        var fields = _fields;
+        var fields = Fields;
         if (fields is not null)
         {
             for (var i = 0; i < fields.Count; i++)
