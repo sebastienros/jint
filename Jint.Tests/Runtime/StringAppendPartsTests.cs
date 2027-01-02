@@ -133,6 +133,49 @@ public class StringAppendPartsTests
         }
     }
 
+    /// <summary>
+    /// A symbol is reported at the statement, and a result that is too long at the part that made it so. Both are where
+    /// they are reported when the variable does not own its string.
+    /// </summary>
+    [TestCase("s += `<${1}${bad}>${2}`;", "s += `<", "TypeError")]
+    [TestCase("s += bad;", "s += bad", "TypeError")]
+    [TestCase("s += `${1}${big}${second}${2}`;", "second", "RangeError")]
+    public void AnErrorOfAnAppendIsReportedWhereItWas(string append, string place, string error)
+    {
+        foreach (var declaration in new[] { "var s = 'a';", "eval(\"var s = 'a'\");" })
+        {
+            var engine = new Engine();
+            var big = new LengthOnlyString(JsString.MaxLength - 1);
+            engine.SetValue("big", big);
+            engine.SetValue("second", big);
+            engine.Execute("var bad = Symbol('x');");
+            var script = "(function () { " + declaration + " s += 'b'; s += 'c'; " + append + " })()";
+
+            var exception = Invoking(() => engine.Evaluate(script)).Should().Throw<JavaScriptException>().Which;
+
+            exception.Error.Get("name").AsString().Should().Be(error);
+            exception.Location.Start.Column.Should().Be(script.IndexOf(place, StringComparison.Ordinal), declaration);
+        }
+    }
+
+    /// <summary>A long part is kept as it is rather than copied, so what extends the variable later must not reach it.</summary>
+    [TestCase("s += `${s}${(s += 'z', 1)}`;")]
+    [TestCase("s += `${(s += 'z', 1)}${s}`;")]
+    public void ALongStringReadAndExtendedWithinOneTemplateKeepsTheTextThatWasRead(string append)
+    {
+        foreach (var scope in _scopes)
+        {
+            new Engine().Evaluate(InScope(scope, "s = ''; for (var i = 0; i < 200; i++) { s += 'abc'; } " + append + " return s;")).AsString()
+                .Should().Be(LongResult(append), scope);
+        }
+
+        static string LongResult(string append)
+        {
+            var text = string.Concat(Enumerable.Repeat("abc", 200));
+            return append.StartsWith("s += `${s}", StringComparison.Ordinal) ? text + text + "1" : text + "1" + text + "z";
+        }
+    }
+
     /// <summary>A called function that changes a captured variable: it replaces its value, or the array of its scope.</summary>
     [TestCase("function f() { let s = 'a'; const g = () => { s += 'z'; return 1; }; s += 'b'; s += `<${g()}>`; s += g(); return s; } f()", "ab<1>1")]
     [TestCase("function f() { let s = 'a'; const g = () => { s = 'z'; return 1; }; s += 'b'; s += `<${g()}>`; s += g(); return s; } f()", "ab<1>1")]

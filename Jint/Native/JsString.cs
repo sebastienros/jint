@@ -784,6 +784,13 @@ public class JsString : JsValue, IEquatable<JsString>, IEquatable<string>
         internal bool IsExtensibleInPlace => _ownership == Ownership.Owned;
 
         /// <summary>
+        /// <see cref="IsExtensibleInPlace"/>, and nothing has been appended since the string was read at
+        /// <paramref name="length"/>: a right-hand side may append to the variable itself, which leaves it owning this
+        /// same instance, only longer.
+        /// </summary>
+        internal bool IsExtensibleFrom(int length) => IsExtensibleInPlace && _length == length;
+
+        /// <summary>
         /// Taken by a binding storing a value its <c>+=</c> has just created, which nothing else holds. Refused for an
         /// instance that has ever been handed on: shared is final, so even a caller that wrongly took an existing
         /// value for a new one cannot make it extensible again.

@@ -381,40 +381,14 @@ internal sealed class JintAssignmentExpression : JintExpression
         JsValue result;
         if (left is JsString.ConcatenatedString concatenated)
         {
-            // ComputeCompound's string path, taken here so the string can be extended in place: the left operand is a
-            // string, so ToPrimitive leaves it as it is and the integer lane cannot apply. The right-hand side and its
-            // ToPrimitive may run user code, which may read the binding (ending its ownership) or assign it, so
-            // ownership is checked after them - by a second lookup, unless the right-hand side is a literal and ran
-            // nothing. It may also append to the binding, which leaves it owning the same string, only longer: the
-            // length says so, and the append then starts from the text as it was read.
-            var length = concatenated.Length;
-            string? text;
-            double number = 0;
-            if (_rightTemplate is null)
+            var appended = AppendRight(context, environment, slots: null, slotIndex: -1, concatenated, ownsString);
+            if (appended is null)
             {
-                text = EvaluateRightText(context, out number);
-            }
-            else
-            {
-                text = AppendTemplate(context, _rightTemplate, environment, slots: null, slotIndex: -1, concatenated);
-                if (text is null)
-                {
-                    stored = true;
-                    return concatenated;
-                }
-            }
-
-            if (ownsString
-                && concatenated.IsExtensibleInPlace
-                && concatenated.Length == length
-                && (_rightIsLiteral || environment.StillOwns(name, concatenated)))
-            {
-                Append(concatenated, context, text, number);
                 stored = true;
                 return concatenated;
             }
 
-            result = concatenated.AsReadAt(length).Append(context.Engine.Realm, text ?? TypeConverter.ToString(number));
+            result = appended;
         }
         else
         {
@@ -675,49 +649,74 @@ internal sealed class JintAssignmentExpression : JintExpression
     }
 
     /// <summary>
-    /// The right-hand side of <c>s += t</c> as text, or null and a number, which the append then writes without a string of
-    /// its own. Only for a node whose operands cannot suspend, without operator overloading.
+    /// <c>s += t</c> where <c>s</c> holds a <see cref="JsString.ConcatenatedString"/>, for both lanes that may extend it in
+    /// place: runs the right-hand side, then extends the string and returns null while its binding still owns it, and
+    /// otherwise returns a new string for the caller to store.
     /// </summary>
-    private string? EvaluateRightText(EvaluationContext context, out double number)
+    /// <remarks>
+    /// This is <see cref="ComputeCompound"/>'s string path: the left operand is a string, so ToPrimitive leaves it as it is
+    /// and the integer lane cannot apply. The right-hand side and its ToPrimitive may run user code, which may read the
+    /// binding, assign it or append to it, so the ownership is checked after them, and an append that makes a new string
+    /// starts from the text as it was read.
+    /// </remarks>
+    /// <param name="context">The context of the running script.</param>
+    /// <param name="environment">The environment of the binding.</param>
+    /// <param name="slots">The slots the binding was found in, or null when it was looked up by name.</param>
+    /// <param name="slotIndex">Its index in <paramref name="slots"/>.</param>
+    /// <param name="left">The string the binding holds.</param>
+    /// <param name="ownsString">
+    /// Whether the binding is known to own the string now, which spares a literal right-hand side the second lookup by name.
+    /// </param>
+    private JsString? AppendRight(
+        EvaluationContext context,
+        DeclarativeEnvironment environment,
+        Binding[]? slots,
+        int slotIndex,
+        JsString.ConcatenatedString left,
+        bool ownsString)
     {
-        var rval = EvaluateOperandNumberOrValue(context, _right, _rightIsBinary, out number);
-        return rval is null ? null : TypeConverter.ToString(TypeConverter.ToPrimitive(rval));
-    }
+        var length = left.Length;
+        if (_rightTemplate is not null)
+        {
+            return AppendTemplate(context, _rightTemplate, environment, slots, slotIndex, left, length);
+        }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void Append(JsString.ConcatenatedString owned, EvaluationContext context, string? text, double number)
-    {
+        // Text, or null and a number, which the append then writes without a string of its own.
+        var rval = EvaluateOperandNumberOrValue(context, _right, _rightIsBinary, out var number);
+        var text = rval is null ? null : TypeConverter.ToString(TypeConverter.ToPrimitive(rval));
+
+        var realm = context.Engine.Realm;
+        if (!(ownsString && _rightIsLiteral && left.IsExtensibleFrom(length))
+            && !StillOwns(environment, slots, slotIndex, left, length))
+        {
+            return left.AsReadAt(length).Append(realm, text ?? TypeConverter.ToString(number));
+        }
+
         if (text is null)
         {
-            owned.AppendInPlace(context.Engine.Realm, number);
+            left.AppendInPlace(realm, number);
         }
         else
         {
-            owned.AppendInPlace(context.Engine.Realm, text);
+            left.AppendInPlace(realm, text);
         }
+
+        return null;
     }
 
     /// <summary>
-    /// Evaluates <paramref name="template"/>, the right-hand side of <c>s += `…`</c>, and appends its parts to
-    /// <paramref name="owned"/> without making a string of them. Returns the text instead when the string can no longer be
-    /// extended in place, or when a long part was joined rather than copied, and null when it has appended it.
+    /// <see cref="AppendRight"/> for a template, whose parts an append in place writes without making a string of them.
     /// </summary>
-    /// <param name="context">The context of the running script.</param>
-    /// <param name="template">The right-hand side.</param>
-    /// <param name="environment">The environment of the binding.</param>
-    /// <param name="slots">The slots the binding was found in, or null to look it up by name.</param>
-    /// <param name="slotIndex">Its index in <paramref name="slots"/>.</param>
-    /// <param name="owned">The string the binding held before the template ran.</param>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private string? AppendTemplate(
+    private JsString? AppendTemplate(
         EvaluationContext context,
         JintTemplateLiteralExpression template,
         DeclarativeEnvironment environment,
         Binding[]? slots,
         int slotIndex,
-        JsString.ConcatenatedString owned)
+        JsString.ConcatenatedString left,
+        int length)
     {
-        var length = owned.Length;
         var oldSyntaxElement = context.LastSyntaxElement;
         context.PrepareFor(template._expression);
 
@@ -727,18 +726,23 @@ internal sealed class JintAssignmentExpression : JintExpression
             template.EvaluateParts(context, ref parts);
             context.LastSyntaxElement = oldSyntaxElement;
 
-            if (parts.Deferred is null
-                && owned.IsExtensibleInPlace
-                && owned.Length == length
-                && (slots is null
-                    ? environment.StillOwns(_leftIdentifier!.Identifier.Key, owned)
-                    : SlotStillOwns(environment, slots, slotIndex, owned)))
+            var realm = context.Engine.Realm;
+            if (!StillOwns(environment, slots, slotIndex, left, length))
             {
-                owned.AppendInPlace(context.Engine.Realm, parts.Text);
-                return null;
+                return left.AsReadAt(length).Append(realm, parts.ToJsString().ToString());
             }
 
-            return parts.ToJsString().ToString();
+            if (parts.Deferred is null)
+            {
+                left.AppendInPlace(realm, parts.Text);
+            }
+            else
+            {
+                // a long part was joined rather than copied, so the text is made here
+                left.AppendInPlace(realm, parts.ToJsString().ToString());
+            }
+
+            return null;
         }
         finally
         {
@@ -746,11 +750,17 @@ internal sealed class JintAssignmentExpression : JintExpression
         }
     }
 
+    /// <summary>
+    /// Whether the binding still owns <paramref name="left"/> and nothing has read or extended it since it was read at
+    /// <paramref name="length"/>. A right-hand side may also have replaced the slot array.
+    /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool SlotStillOwns(DeclarativeEnvironment environment, Binding[] slots, int slotIndex, JsString.ConcatenatedString owned)
+    private bool StillOwns(DeclarativeEnvironment environment, Binding[]? slots, int slotIndex, JsString.ConcatenatedString left, int length)
     {
-        ref var binding = ref slots[slotIndex];
-        return ReferenceEquals(environment._slots, slots) && binding.OwnsString && ReferenceEquals(binding.PeekValue, owned);
+        return left.IsExtensibleFrom(length)
+               && (slots is null
+                   ? environment.StillOwns(_leftIdentifier!.Identifier.Key, left)
+                   : ReferenceEquals(environment._slots, slots) && slots[slotIndex].Owns(left));
     }
 
     /// <summary>
@@ -844,36 +854,14 @@ internal sealed class JintAssignmentExpression : JintExpression
         JsValue newLeftValue;
         if (concatenated is not null && _operator == Operator.AdditionAssignment)
         {
-            // ComputeCompound's string path, taken here so the string can be extended in place: the left operand is
-            // a string, so ToPrimitive leaves it as it is and the integer lane cannot apply. ToPrimitive of the
-            // right-hand side may run user code, which may read the binding (ending its ownership) or assign it, so
-            // ownership is checked after it, against the slot itself.
-            string? text;
-            double number = 0;
-            if (_rightTemplate is null)
+            var appended = AppendRight(context, environment, slots, slotIndex, concatenated, ownsString: false);
+            if (appended is null)
             {
-                text = EvaluateRightText(context, out number);
-            }
-            else
-            {
-                text = AppendTemplate(context, _rightTemplate, environment, slots, slotIndex, concatenated);
-                if (text is null)
-                {
-                    result = concatenated;
-                    return CompoundOutcome.DoneOwned;
-                }
-            }
-
-            if (concatenated.IsExtensibleInPlace
-                && concatenated.Length == length
-                && SlotStillOwns(environment, slots, slotIndex, concatenated))
-            {
-                Append(concatenated, context, text, number);
                 result = concatenated;
                 return CompoundOutcome.DoneOwned;
             }
 
-            newLeftValue = concatenated.AsReadAt(length).Append(context.Engine.Realm, text ?? TypeConverter.ToString(number));
+            newLeftValue = appended;
         }
         else
         {
