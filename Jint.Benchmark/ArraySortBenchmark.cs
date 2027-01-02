@@ -30,6 +30,7 @@ var random1k = makeRandom(1000);
 var random10k = makeRandom(10000);
 var sorted1k = makeSorted(1000);
 var reverse1k = makeReverse(1000);
+var random1kAndString = random1k.concat('7');
 ";
 
     private Engine _engine = null!;
@@ -39,6 +40,10 @@ var reverse1k = makeReverse(1000);
     private Prepared<Script> _sortAlreadySorted1k;
     private Prepared<Script> _sortReverseSorted1k;
     private Prepared<Script> _sortWithComparer1k;
+    private Prepared<Script> _sortWithComparerDescending1k;
+    private Prepared<Script> _sortWithComparerAlreadySorted1k;
+    private Prepared<Script> _sortWithOtherComparer1k;
+    private Prepared<Script> _sortWithComparerAndString1k;
 
     [GlobalSetup]
     public void Setup()
@@ -53,6 +58,10 @@ var reverse1k = makeReverse(1000);
         _sortAlreadySorted1k = Engine.PrepareScript("for (var n = 0; n < 50; n++) { sorted1k.slice().sort(); }");
         _sortReverseSorted1k = Engine.PrepareScript("for (var n = 0; n < 50; n++) { reverse1k.slice().sort(); }");
         _sortWithComparer1k = Engine.PrepareScript("for (var n = 0; n < 50; n++) { random1k.slice().sort(function(a,b){return a-b;}); }");
+        _sortWithComparerDescending1k = Engine.PrepareScript("for (var n = 0; n < 50; n++) { random1k.slice().sort((a, b) => b - a); }");
+        _sortWithComparerAlreadySorted1k = Engine.PrepareScript("for (var n = 0; n < 50; n++) { sorted1k.slice().sort((a, b) => a - b); }");
+        _sortWithOtherComparer1k = Engine.PrepareScript("for (var n = 0; n < 50; n++) { random1k.slice().sort((a, b) => a < b ? -1 : 1); }");
+        _sortWithComparerAndString1k = Engine.PrepareScript("for (var n = 0; n < 50; n++) { random1kAndString.slice().sort((a, b) => a - b); }");
     }
 
     [Benchmark]
@@ -72,4 +81,18 @@ var reverse1k = makeReverse(1000);
 
     [Benchmark]
     public void SortWithComparer_1K() => _engine.Execute(_sortWithComparer1k);
+
+    [Benchmark]
+    public void SortWithComparerDescending_1K() => _engine.Execute(_sortWithComparerDescending1k);
+
+    [Benchmark]
+    public void SortWithComparerAlreadySorted_1K() => _engine.Execute(_sortWithComparerAlreadySorted1k);
+
+    /// <summary>A control: this function is called for every comparison.</summary>
+    [Benchmark]
+    public void SortWithOtherComparer_1K() => _engine.Execute(_sortWithOtherComparer1k);
+
+    /// <summary>A control: one string at the end, so the function is called after all.</summary>
+    [Benchmark]
+    public void SortWithComparerAndString_1K() => _engine.Execute(_sortWithComparerAndString1k);
 }

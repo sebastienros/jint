@@ -4536,6 +4536,42 @@ public sealed partial class Engine : IDisposable
     internal bool ObservesNativeSteps => _evaluationContext.RunsAmortizedChecks || _memoryLimitConstraint is not null;
 
     /// <summary>
+    /// How many elements a built-in may work on without calling the script function that it was given, while a time limit
+    /// or a cancellation is waiting. Nothing can stop such a step once it runs. A sort of this many numbers is
+    /// short, and leaves out more than a million calls; for more elements the calls are made, and the limits seen in them.
+    /// </summary>
+    internal const int MaxElementsWithoutCalls = 100_000;
+
+    /// <summary>
+    /// Whether a built-in that knows what a function of the script computes may leave out its calls for
+    /// <paramref name="elements"/> elements. Not where something counts or sees them: a statement or memory limit, a
+    /// constraint of the host, the debugger, coverage or the sampling profiler. A recursion limit does not: a built-in
+    /// calls through <see cref="ICallable.Call"/>, which pushes no frame on the <see cref="CallStack"/> that is counted.
+    /// The profiler of <see cref="DiagnosticOperations.StartProfiling"/> records those pushes and so has no such call
+    /// either: whoever makes built-ins push a frame for their callbacks adds <c>CallStack._profiler</c> to the tests here.
+    /// </summary>
+    internal bool MayLeaveOutScriptCalls(int elements)
+    {
+        if (_evaluationContext.BypassStatementFastPaths
+            || _exactConstraints.Length > 0
+            || _sampler is not null)
+        {
+            return false;
+        }
+
+        foreach (var constraint in _amortizedConstraints)
+        {
+            // one of the host can say that it is amortizable too, and it still counts as one of the host
+            if (constraint is not (TimeConstraint or CancellationConstraint or OperationDeadlineConstraint))
+            {
+                return false;
+            }
+        }
+
+        return elements <= MaxElementsWithoutCalls || !_evaluationContext.RunsAmortizedChecks;
+    }
+
+    /// <summary>
     /// Re-checks the constraints that only observe state after a built-in has run one step whose cost the
     /// script chose: a regular expression match, or a call to a function that may itself be native.
     /// </summary>

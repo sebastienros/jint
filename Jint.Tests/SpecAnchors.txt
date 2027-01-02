@@ -219,6 +219,8 @@ ecma262 sec-class-definitions-runtime-semantics-evaluation
 ecma262 sec-cleanup-finalization-registry
 ecma262 sec-clonearraybuffer
 ecma262 sec-codepointat
+ecma262 sec-comparearrayelements
+ecma262 sec-comparetypedarrayelements
 ecma262 sec-completepropertydescriptor
 ecma262 sec-completion-record-specification-type
 ecma262 sec-construct

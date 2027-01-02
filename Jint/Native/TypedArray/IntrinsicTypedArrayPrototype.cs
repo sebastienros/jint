@@ -1677,18 +1677,9 @@ internal sealed partial class IntrinsicTypedArrayPrototype : Prototype
 
             if (_compare is not null)
             {
-                Arguments.WriteNoTypeCheck(_comparableArray, 0, x);
-                Arguments.WriteNoTypeCheck(_comparableArray, 1, y);
-
-                var v = TypeConverter.ToNumber(_compare.Call(Undefined, _comparableArray));
+                var order = SortExtensions.CompareWithFunction(_compare, _comparableArray, x, y);
                 _buffer.Engine.CheckAmortizedConstraintsAfterNativeStep();
-
-                if (double.IsNaN(v))
-                {
-                    return 0;
-                }
-
-                return (int) v;
+                return order;
             }
 
             if (x.Type == Types.BigInt || y.Type == Types.BigInt)
