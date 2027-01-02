@@ -12,6 +12,8 @@ var notInData = -1;
 var middleHit = 500;
 var startHit = 0;
 var strings = data.map(x => 's' + x);
+var objects = data.map(x => ({ x }));
+var notInObjects = { x: 0 };
 ";
 
     private Engine _engine = null!;
@@ -22,6 +24,7 @@ var strings = data.map(x => 's' + x);
     private Prepared<Script> _includesMiss;
     private Prepared<Script> _lastIndexOfMiss;
     private Prepared<Script> _indexOfStringMiss;
+    private Prepared<Script> _indexOfObjectMiss;
 
     [GlobalSetup]
     public void Setup()
@@ -36,6 +39,7 @@ var strings = data.map(x => 's' + x);
         _includesMiss = Engine.PrepareScript("for (var n = 0; n < 1000; n++) { data.includes(notInData); }");
         _lastIndexOfMiss = Engine.PrepareScript("for (var n = 0; n < 1000; n++) { data.lastIndexOf(notInData); }");
         _indexOfStringMiss = Engine.PrepareScript("for (var n = 0; n < 1000; n++) { strings.indexOf('missing'); }");
+        _indexOfObjectMiss = Engine.PrepareScript("for (var n = 0; n < 1000; n++) { objects.indexOf(notInObjects); }");
     }
 
     [Benchmark]
@@ -59,4 +63,8 @@ var strings = data.map(x => 's' + x);
     /// <summary>A control: a string has to be compared through its <c>Equals</c>.</summary>
     [Benchmark]
     public void IndexOf_String_Miss() => _engine.Execute(_indexOfStringMiss);
+
+    /// <summary>An object is compared by identity, so the loop itself is most of the cost.</summary>
+    [Benchmark]
+    public void IndexOf_Object_Miss() => _engine.Execute(_indexOfObjectMiss);
 }
