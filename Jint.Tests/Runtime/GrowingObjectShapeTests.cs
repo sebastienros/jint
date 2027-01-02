@@ -52,6 +52,52 @@ public class GrowingObjectShapeTests
         engine.GetEmptyShape(engine.Realm.Intrinsics.Object.PrototypeObject).TreeSize.Should().Be(0);
     }
 
+    [TestCase("for (var i = 0; i < 70; i++) { var f = new Function('var o = {}; o.name' + i + ' = 1; return o;'); f(); f(); }", true)]
+    [TestCase("function m(k) { var o = {}; o.__proto__ = null; o[k] = 1; return o; } for (var i = 0; i < 100; i++) m('k' + i);", false)]
+    [TestCase("function m(k) { var o = {}; o.__proto__ = { p: 1 }; o[k] = 1; return o; } for (var i = 0; i < 100; i++) m('k' + i);", false)]
+    public void TheWritesOfAProgramLeaveRoomForNamesFromData(string script, bool shaped)
+    {
+        var engine = new Engine();
+        engine.Execute(script);
+
+        var late = engine.Evaluate("[JSON.parse('{\"late\":1}'), { ...{ late2: 1 } }, Object.fromEntries([['late3', 1]])]").AsArray();
+
+        late.Select(x => HasShape((JsObject) x)).Should().AllBeEquivalentTo(true);
+        HasShape((JsObject) engine.Evaluate(shaped ? "f()" : "m('k5')")).Should().Be(shaped);
+    }
+
+    [Test]
+    public void AShapeComesFromTheTreeOfObjectPrototype()
+    {
+        var engine = new Engine();
+        engine.Execute("""
+            function set(o) { o.a = 1; return o; }
+            function Other() { this.__proto__ = Object.prototype; }
+            set({});
+            for (var i = 0; i < 5; i++) set(new Other());
+            """);
+
+        var result = (JsObject) engine.Evaluate("set({})");
+
+        HasShape(result).Should().BeTrue();
+        result.ShapeOf.Parent.Should().BeSameAs(engine.GetEmptyShape(engine.Realm.Intrinsics.Object.PrototypeObject));
+    }
+
+    [Test]
+    public void FirstNamesStopAtTheBudgetOfTheLiterals()
+    {
+        var engine = new Engine();
+        var prototype = engine.Realm.Intrinsics.Object.PrototypeObject;
+        engine.Execute("function make() { var o = {}; o.first = 1; return o; } make();");
+        for (var i = 0; i < Engine.LiteralShapeBudget; i++)
+        {
+            engine.TryGetLiteralShape(prototype, ["n" + i], hasFunctions: false);
+        }
+
+        HasShape((JsObject) engine.Evaluate("make(); make();")).Should().BeFalse();
+        engine.GetEmptyShape(prototype).TreeSize.Should().Be(Engine.LiteralShapeBudget);
+    }
+
     [TestCase("o.a = 1; o.b = 2; o.a = 3;", "a,b|3,2")]
     [TestCase("o.b = 1; o[2] = 2; o.a = 3; o[1] = 4;", "1,2,b,a|4,2,1,3")]
     [TestCase("o.a = 1; o.b = 2; delete o.a; o.a = 3;", "b,a|2,3")]

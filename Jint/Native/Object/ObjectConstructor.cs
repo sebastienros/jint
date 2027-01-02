@@ -201,19 +201,20 @@ public sealed partial class ObjectConstructor : Constructor
         return obj;
     }
 
-    /// <summary>
-    /// Starts shape building for an untouched object whose prototype is this realm's <c>Object.prototype</c>.
-    /// </summary>
-    internal void StartShapeBuilding(JsObject obj) => StartShapeBuilding(obj, PrototypeObject);
+    /// <summary>The shape of an object without properties whose prototype is this realm's <c>Object.prototype</c>.</summary>
+    internal Shape EmptyShape => GetEmptyShape(PrototypeObject);
 
-    private void StartShapeBuilding(JsObject obj, ObjectInstance proto)
+    private void StartShapeBuilding(JsObject obj, ObjectInstance proto) => obj.StartShapeBuilding(GetEmptyShape(proto));
+
+    private Shape GetEmptyShape(ObjectInstance proto)
     {
         if (!ReferenceEquals(_emptyShapeRootProto, proto))
         {
             _emptyShapeRoot = _engine.GetEmptyShape(proto);
             _emptyShapeRootProto = proto;
         }
-        obj.StartShapeBuilding(_emptyShapeRoot!);
+
+        return _emptyShapeRoot!;
     }
 
     /// <summary>

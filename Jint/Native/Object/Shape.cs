@@ -58,6 +58,8 @@ internal sealed class Shape
     //   JsonParser.ShapeTransitionBudget per call, Engine.HostShapeTransitionBudget.
     // - a whole layout at once goes through AddRange, which refuses nothing. Engine.LiteralShapeBudget bounds object
     //   literals, and Engine.HostShapeTransitionBudget a JsObjectLayout.
+    // - the first property that a write with a fixed name adds to {} goes the way of the literals, see
+    //   Engine.TryEnsureFirstShape.
     internal const int MaxTreeSize = 16 * 1024;
 
     // The root of this tree, itself for the root. A reference, because a literal may have thousands of names and
@@ -232,7 +234,7 @@ internal sealed class Shape
         return Add(in key, out created);
     }
 
-    private bool TryGetChild(in Key key, [NotNullWhen(true)] out Shape? child)
+    internal bool TryGetChild(in Key key, [NotNullWhen(true)] out Shape? child)
     {
         child = null;
         return _transitions is not null && _transitions.TryGetValue(key, out child);

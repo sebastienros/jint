@@ -26,8 +26,9 @@ public partial class Engine
     internal const int HostShapeTransitionBudget = 16 * 1024;
     private int _hostShapeTransitions;
 
-    // Bounds how many new shapes object literals may intern over this engine's lifetime: a host that evaluates one
-    // program text after the other must not grow the tree without bound. Literals of plain data and literals with
+    // Bounds how many new shapes object literals, and the writes that start to fill {} (TryEnsureFirstShape), may intern
+    // over this engine's lifetime: a host that evaluates one program text after the other must not grow the tree
+    // without bound. Literals of plain data and literals with
     // functions have a budget of this size each, apart from that of the host, and a full tree does not refuse them, so
     // that the data of a program does not take the shapes of its factories. The other way round it can: the shapes of
     // literals count for Shape.MaxTreeSize, so literals that spend a whole budget on one prototype fill its tree, and
@@ -73,6 +74,19 @@ public partial class Engine
         var shape = root.AddRange(keys, out var created);
         spent += created;
         return shape;
+    }
+
+    /// <summary>
+    /// Whether an object that a write with the fixed name <paramref name="name"/> starts to fill can have a shape. The
+    /// name comes from the program text, as those of a literal do, so a new shape is charged to the same budget. It does
+    /// not count for <see cref="Shape.MaxFanout"/>: a program has many such writes, and they would take the room that
+    /// objects with names from data share. A full tree has no shapes for the next properties, so it gets no new one here.
+    /// </summary>
+    internal bool TryEnsureFirstShape(ObjectInstance prototype, Key name)
+    {
+        var root = GetEmptyShape(prototype);
+        return root.TryGetChild(in name, out _)
+               || root.TreeSize < Shape.MaxTreeSize && TryGetLiteralShape(prototype, [name], hasFunctions: false) is not null;
     }
 
     /// <summary>
