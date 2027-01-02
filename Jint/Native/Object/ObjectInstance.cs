@@ -3084,8 +3084,8 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
         // Array.prototype.concat/sort. Two PlainObjects override [[DefineOwnProperty]] without also overriding
         // SetOwnProperty, and skipping either's here loses nothing. %ArrayIteratorPrototype%'s sets
         // Engine._arrayIteratorNextMayBeReplaced: it cannot reach this lane while it is in built-in-shape mode, which
-        // the mask below excludes, and it leaves that mode only through a DefineOwnProperty or a RemoveOwnProperty, both
-        // of which set the flag, or a host's raw SetProperty (see that field). %Promise.prototype%'s moves
+        // the mask below excludes, and it leaves that mode only through a DefineOwnProperty, a RemoveOwnProperty or a
+        // host's unchecked define, all of which set the flag. %Promise.prototype%'s moves
         // _propertiesVersion, which storing a new property does as well. For every other PlainObject this routing is
         // equivalent to the full path.
         //

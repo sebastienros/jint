@@ -2402,13 +2402,11 @@ public sealed partial class Engine : IDisposable
     // this engine, or a built-in iterator prototype's [[Prototype]] has been changed. Until then every built-in
     // iterator's chain - its kind's prototype, %Iterator.prototype%, Object.prototype - has no `return` to find, so
     // closing an untouched iterator, and reading an array by index in place of its iterator, need no lookup: one load of
-    // this field answers it (sebastienros/jint#4406). IteratorPrototype.SetOwnProperty and SetPrototypeOf and
+    // this field answers it (sebastienros/jint#4406). IteratorPrototype.TrySetFieldProperty and SetPrototypeOf and
     // ObjectPrototype's TrackChanges set it; every script route to a new descriptor on those prototypes passes through
-    // SetOwnProperty (see ObjectInstance.CreateDataProperty). Once it is set, IteratorPrototype's version-checked
-    // lookup answers instead. A host's DefineOwnPropertyUnchecked / DefineOwnDataPropertyUnchecked stores through the
-    // raw SetProperty and bypasses it, exactly as it bypasses ObjectPrototype's ArrayIndex tracking: a `return` a host
-    // writes that way onto Object.prototype or a built-in iterator prototype is not one closing a built-in iterator is
-    // guaranteed to find, and a host must not rely on it.
+    // SetOwnProperty (see ObjectInstance.CreateDataProperty), and that and a host's DefineOwnPropertyUnchecked /
+    // DefineOwnDataPropertyUnchecked call TrySetFieldProperty. Once it is set, IteratorPrototype's version-checked
+    // lookup answers instead.
     internal bool _builtinIteratorChainMayHaveReturn;
 
     // Set, and never cleared, once anything has been defined on, assigned to or deleted from an %ArrayIteratorPrototype%
@@ -2420,13 +2418,12 @@ public sealed partial class Engine : IDisposable
     // stores into a writable data descriptor directly (JintMemberExpression.TryAssignFast) leaves that descriptor alone,
     // because it carries PropertyDescriptor.WritesThroughDefineOwnProperty. A [[Prototype]] change needs no flag: the
     // prototype's own `next` shadows whatever is above it, and only a delete, which sets this, removes it. Once it is set,
-    // ArrayPrototype.ArrayIteratorsStepNatively answers from what it validated. A host writing through the raw
-    // SetProperty (DefineOwnPropertyUnchecked) or a fetched descriptor's Value bypasses it, as it bypasses
-    // _builtinIteratorChainMayHaveReturn.
+    // ArrayPrototype.ArrayIteratorsStepNatively answers from what it validated. A host's unchecked define sets it through
+    // TrySetFieldProperty. A host writing to a fetched descriptor's Value bypasses it.
     //
     // The invariant three lanes that skip DefineOwnProperty rest on: an %ArrayIteratorPrototype% stays in built-in-shape
-    // mode until a DefineOwnProperty, a RemoveOwnProperty or a host's raw SetProperty takes it out. The first two set this
-    // field, and the third is the host caveat above; nothing in the engine writes to the prototype after initializing it.
+    // mode until a DefineOwnProperty, a RemoveOwnProperty or a host's unchecked define takes it out. All three set this
+    // field; nothing in the engine writes to the prototype after initializing it.
     // The dictionary-mode in-place stores of ObjectInstance.Set (its two-argument and three-argument fast paths) and the
     // brand-new-key lane of ObjectInstance.CreateDataProperty all exclude a built-in-shape object, so by the time one of
     // them can reach this prototype, this field is already set.

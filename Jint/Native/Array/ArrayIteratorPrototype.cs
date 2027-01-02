@@ -46,6 +46,15 @@ internal sealed partial class ArrayIteratorPrototype : IteratorPrototype
         return base.DefineOwnProperty(property, desc);
     }
 
+    /// <summary>
+    /// An unchecked define of a host comes here and not to <see cref="DefineOwnProperty"/>.
+    /// </summary>
+    private protected override bool TrySetFieldProperty(JsValue property, PropertyDescriptor desc)
+    {
+        _engine._arrayIteratorNextMayBeReplaced = true;
+        return base.TrySetFieldProperty(property, desc);
+    }
+
     /// <inheritdoc cref="DefineOwnProperty"/>
     public override void RemoveOwnProperty(JsValue property)
     {

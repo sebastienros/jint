@@ -66,8 +66,17 @@ public sealed partial class ObjectPrototype : Prototype
 
     protected internal override void SetOwnProperty(JsValue property, PropertyDescriptor desc)
     {
-        TrackChanges(property);
+        TrySetFieldProperty(property, desc);
         base.SetOwnProperty(property, desc);
+    }
+
+    /// <summary>
+    /// Nothing is stored here: every new descriptor, also one of an unchecked define, is noticed.
+    /// </summary>
+    private protected override bool TrySetFieldProperty(JsValue property, PropertyDescriptor desc)
+    {
+        TrackChanges(property);
+        return false;
     }
 
     private void TrackChanges(JsValue property)

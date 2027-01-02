@@ -168,6 +168,16 @@ public sealed class JsError : ErrorInstance, IErrorData
     }
 
     /// <summary>
+    /// Nothing is stored here: the virtual message moves to the dictionary first, so that the store replaces it there, or
+    /// comes after it in the key order.
+    /// </summary>
+    private protected override bool TrySetFieldProperty(JsValue property, PropertyDescriptor desc)
+    {
+        MaterializeMessage();
+        return false;
+    }
+
+    /// <summary>
     /// Deopts the virtual <c>message</c> into ordinary dictionary storage, reproducing the exact
     /// construction-time descriptor. No-op once the message is already materialized or was never set.
     /// </summary>
