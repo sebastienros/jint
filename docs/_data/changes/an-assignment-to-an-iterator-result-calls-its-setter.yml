@@ -1,4 +1,4 @@
 page: language
 kind: fix
 title: "An assignment to an iterator result respects setters, read-only and the receiver"
-refs: [5355]
+refs: [5356]
