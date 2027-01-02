@@ -259,6 +259,17 @@ public sealed class ScriptFunction : Function, IConstructor
         }
     }
 
+    /// <summary>
+    /// The State with which <see cref="CallFromRegisters"/> can run this function, or <see langword="null"/> when only
+    /// <see cref="Call"/> can. This is the one place that decides it. The answer holds for the life of the function, so
+    /// a caller may keep it: the State is on the immutable syntax tree, and neither a class constructor nor the debug
+    /// mode of an engine changes.
+    /// </summary>
+    internal JintFunctionDefinition.State? GetRegisterCallState()
+        => !_engine._isDebugMode && !_isClassConstructor && TryInitializeDefinition() is { SupportsRegisterCall: true } state
+            ? state
+            : null;
+
     private JsValue CallOnce(JsValue thisObject, JsCallArguments arguments)
     {
         var state = _functionDefinition!.BuiltState;
@@ -558,10 +569,8 @@ public sealed class ScriptFunction : Function, IConstructor
     /// it are never read.
     /// </summary>
     /// <remarks>
-    /// Only valid when <paramref name="state"/> is this function's own state, its
-    /// <see cref="JintFunctionDefinition.State.SupportsRegisterCall"/> holds, and the caller has
-    /// established !Engine._isDebugMode and !_isClassConstructor — the same gate <see cref="Call"/>
-    /// applies before taking the array-backed arm. Deliberately not named CallFast: that name belongs
+    /// Only valid when <paramref name="state"/> is what <see cref="GetRegisterCallState"/> returned — the same gate
+    /// <see cref="Call"/> applies before taking the array-backed arm. Deliberately not named CallFast: that name belongs
     /// to <see cref="Function.CallFast"/>, the arity-specialized built-in lane, which this is not.
     /// </remarks>
     internal JsValue CallFromRegisters(
@@ -574,10 +583,11 @@ public sealed class ScriptFunction : Function, IConstructor
         JintFunctionDefinition.State state,
         bool ownsFrame)
     {
-        // The register lane is dispatched straight from JintCallExpression or a built-in's CallbackInvoker,
-        // so it never passes through Call above and needs a probe of its own. As there, the probe sits on the
-        // entry that adds the native frame, not on the CallCore the trampoline re-enters. Only the backstop: the
-        // call expression, or the one that called the built-in, has just asked whether to move.
+        // The register lane is dispatched straight from JintCallExpression, a built-in's CallbackInvoker, or call, apply
+        // and Reflect.apply, so it never passes through Call above and needs a probe of its own. As there, the probe sits
+        // on the entry that adds the native frame, not on the CallCore the trampoline re-enters. Only the backstop: the
+        // call expression, the one that called the built-in with the callback, or FunctionPrototype.GetRegisterCallState
+        // has just asked whether to move.
         _engine._stackGuard.EnsureNativeStackHeadroom();
 
         _functionDefinition!.EnsureTailCallMarkers(state, _strict);

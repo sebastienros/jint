@@ -179,17 +179,9 @@ public sealed class JsArguments : ObjectInstance
         {
             if (Array.ArrayInstance.IsArrayIndex(property, out var index))
             {
-                if (index < (uint) _args.Length)
+                if (TryGetVirtualElement(index, out var element))
                 {
-                    // the parameter map binds the LAST index carrying each name (earlier duplicates
-                    // read the positional argument), matching CreateMappedArgumentsObject; once the
-                    // call returned the map is detached and the snapshot is authoritative
-                    if (_func is not null && !_mapDetached && TryGetMappedName(index, out var mappedName))
-                    {
-                        return _env.GetBindingValue(mappedName, strict: false);
-                    }
-
-                    return _args[index];
+                    return element;
                 }
             }
             else if (CommonProperties.Length.Equals(property))
@@ -255,6 +247,35 @@ public sealed class JsArguments : ObjectInstance
         }
 
         return UnwrapJsValue(descriptor, this);
+    }
+
+    /// <summary>
+    /// What the property <c>length</c> says while the object is virtual, which nothing can see being read.
+    /// </summary>
+    internal bool TryGetVirtualLength(out uint length)
+    {
+        length = (uint) _args.Length;
+        return _virtualMode;
+    }
+
+    /// <summary>
+    /// The element at <paramref name="index"/> while the object is virtual, which nothing can see being read.
+    /// </summary>
+    internal bool TryGetVirtualElement(uint index, out JsValue value)
+    {
+        if (!_virtualMode || index >= (uint) _args.Length)
+        {
+            value = Undefined;
+            return false;
+        }
+
+        // the parameter map binds the LAST index carrying each name (earlier duplicates
+        // read the positional argument), matching CreateMappedArgumentsObject; once the
+        // call returned the map is detached and the snapshot is authoritative
+        value = _func is not null && !_mapDetached && TryGetMappedName(index, out var mappedName)
+            ? _env.GetBindingValue(mappedName, strict: false)
+            : _args[index];
+        return true;
     }
 
     private bool TryGetMappedName(uint index, out Key name)
