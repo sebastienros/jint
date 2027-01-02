@@ -1,6 +1,8 @@
 using System.Runtime.CompilerServices;
 using Jint.Native;
 using Jint.Runtime.Environments;
+using Jint.Runtime.Interpreter.Expressions;
+using Environment = Jint.Runtime.Environments.Environment;
 
 namespace Jint.Runtime.Interpreter.Statements;
 
@@ -15,7 +17,7 @@ namespace Jint.Runtime.Interpreter.Statements;
 /// </remarks>
 internal sealed class LoopBody
 {
-    // The handlers of the body itself. Both are null for an empty statement.
+    // The handlers of the body itself. Both are null for a body without a statement.
     private readonly JintStatement? _single;
     private readonly JintStatementList? _list;
     private readonly bool _isBlock;
@@ -31,7 +33,7 @@ internal sealed class LoopBody
     {
         _isBlock = isBlock;
         _single = single;
-        _list = list;
+        _list = list is { Count: > 0 } ? list : null;
         _steps = Math.Max(1, list?.Count ?? 1);
         Scope = scope;
         _resetLayout = resetLayout;
@@ -96,18 +98,144 @@ internal sealed class LoopBody
     internal static bool CanRun(EvaluationContext context)
         => !context.CompletionValuesObservable && !context.ShouldRunPerStatementChecks && !context.DebugMode;
 
+    /// <summary>A body of one statement or none that declares nothing.</summary>
+    private readonly struct SmallBody;
+
+    private readonly struct AnyBody;
+
     /// <summary>
-    /// Runs the body once. Returns null when it ended normally, and otherwise what ended the pass. With a
-    /// <paramref name="scope"/> the caller puts the environment back after that.
+    /// What the position stands for that <see cref="RunPasses"/> or <see cref="RunPass"/> has written: the statement of the
+    /// body's block where the block would locate a throw that does not say where it was raised.
     /// </summary>
+    internal Node NodeAt(int position) => _single is not null ? _single._statement : _list!.NodeAt(position);
+
+    /// <summary>
+    /// Runs the passes of a <c>for</c>, <c>while</c> or <c>do-while</c> loop: the body, <paramref name="update"/> and
+    /// <paramref name="test"/> in turn, and with <paramref name="testFirst"/> the test once before. Returns null when the loop
+    /// ended normally or with a <c>break</c>, and otherwise what ended it.
+    /// </summary>
+    /// <remarks>
+    /// This method has no exception handler, and must not get one. What a handler or its filter uses lives on the stack and not
+    /// in a register, and for a body of one small statement that is a good part of the pass. The caller has the handler.
+    /// </remarks>
     /// <param name="context">The context of the engine.</param>
     /// <param name="scope">The environment of <see cref="Scope"/>.</param>
+    /// <param name="outer">The environment of the test and the update, when there is a <paramref name="scope"/>.</param>
+    /// <param name="test">The test of the loop.</param>
+    /// <param name="update">What runs after each pass.</param>
+    /// <param name="testFirst">Whether the test runs before the first pass.</param>
     /// <param name="position">
-    /// Receives the statement of the body's block that runs, where the block would locate a throw that does not say where it
-    /// was raised. It stays null for a body that is no block, which lets every exception go on.
+    /// Receives what runs, for <see cref="NodeAt"/>. It is negative while the test or the update runs, whose throw is no
+    /// completion of the body, and always for a body that is no block, which lets every exception go on.
     /// </param>
+    internal JsValue? RunPasses(
+        EvaluationContext context,
+        DeclarativeEnvironment? scope,
+        Environment? outer,
+        JintExpression? test,
+        JintExpression? update,
+        bool testFirst,
+        ref int position)
+        => _list is null && scope is null && _resetLayout is null
+            ? RunPasses<SmallBody>(context, scope, outer, test, update, testFirst, ref position)
+            : RunPasses<AnyBody>(context, scope, outer, test, update, testFirst, ref position);
+
+    /// <typeparam name="TBody">
+    /// <see cref="SmallBody"/> or <see cref="AnyBody"/>. Each gets machine code of its own, and the first has so few values
+    /// to keep that they fit into registers.
+    /// </typeparam>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private JsValue? RunPasses<TBody>(
+        EvaluationContext context,
+        DeclarativeEnvironment? scope,
+        Environment? outer,
+        JintExpression? test,
+        JintExpression? update,
+        bool testFirst,
+        ref int position) where TBody : struct
+    {
+        if (typeof(TBody) == typeof(SmallBody))
+        {
+            scope = null;
+        }
+
+        if (testFirst && test is not null && !test.GetBooleanValue(context))
+        {
+            return null;
+        }
+
+        // In locals, because the JIT reads a field again after each call.
+        var single = _single;
+        var list = typeof(TBody) == typeof(SmallBody) ? null : _list;
+        var resetLayout = typeof(TBody) == typeof(SmallBody) ? null : _resetLayout;
+        var singlePosition = _isBlock ? 0 : -1;
+        var discardsUpdate = update is { HasDiscardFastPath: true };
+        do
+        {
+            var end = typeof(TBody) == typeof(SmallBody)
+                ? RunSmall(context, single, singlePosition, ref position)
+                : Run(context, scope, single, list, resetLayout, singlePosition, ref position);
+            if (end is not null && !ReferenceEquals(end, LoopJump.Continue))
+            {
+                return ReferenceEquals(end, LoopJump.Break) ? null : end;
+            }
+
+            position = -1;
+
+            if (scope is not null)
+            {
+                // The test and the update do not see the names of the body.
+                context.Engine.UpdateLexicalEnvironment(outer!);
+            }
+
+            if (update is not null)
+            {
+                if (discardsUpdate)
+                {
+                    update.EvaluateAndDiscard(context);
+                }
+                else
+                {
+                    update.Evaluate(context);
+                }
+            }
+        } while (test is null || test.GetBooleanValue(context));
+
+        return null;
+    }
+
+    /// <summary>
+    /// Runs the body once, for a loop with a driver of its own. Returns null when it ended normally, and otherwise what ended
+    /// the pass. With a <paramref name="scope"/> the caller puts the environment back after that.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal JsValue? RunPass(EvaluationContext context, DeclarativeEnvironment? scope, ref int position)
+        => Run(context, scope, _single, _list, _resetLayout, _isBlock ? 0 : -1, ref position);
+
+    // What Run does for such a body. It is written out, because Run with constants came out slower.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal JsValue? Run(EvaluationContext context, DeclarativeEnvironment? scope, ref Node? position)
+    private static JsValue? RunSmall(EvaluationContext context, JintStatement? single, int singlePosition, ref int position)
+    {
+        context.RunAmortizedConstraintChecks();
+        if (single is null)
+        {
+            context.ChargeStatement();
+            return null;
+        }
+
+        position = singlePosition;
+        return single.ExecuteDirect(context);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private JsValue? Run(
+        EvaluationContext context,
+        DeclarativeEnvironment? scope,
+        JintStatement? single,
+        JintStatementList? list,
+        SlotLayout? resetLayout,
+        int singlePosition,
+        ref int position)
     {
         if (context.RunsAmortizedChecks)
         {
@@ -115,7 +243,6 @@ internal sealed class LoopBody
             context.RunAmortizedConstraintChecks(_steps);
         }
 
-        var single = _single;
         if (single is null)
         {
             // Run as a statement, a list charges once for its block, and an empty statement for itself.
@@ -127,30 +254,19 @@ internal sealed class LoopBody
             context.Engine.UpdateLexicalEnvironment(scope);
         }
 
-        if (_resetLayout is { } layout)
+        if (resetLayout is not null)
         {
-            layout.Reset(scope ?? (DeclarativeEnvironment) context.Engine.ExecutionContext.LexicalEnvironment, _firstResetSlot);
+            resetLayout.Reset(scope ?? (DeclarativeEnvironment) context.Engine.ExecutionContext.LexicalEnvironment, _firstResetSlot);
         }
 
         if (single is not null)
         {
-            if (_isBlock)
-            {
-                position = single._statement;
-            }
-
+            position = singlePosition;
             return single.ExecuteDirect(context);
         }
 
-        return _list?.ExecuteDirectPass(context, ref position);
+        return list?.ExecuteDirectPass(context, ref position);
     }
-
-    /// <summary>
-    /// <see cref="Run"/> for a caller that is too large to take it in.
-    /// </summary>
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    internal JsValue? RunOutOfLine(EvaluationContext context, DeclarativeEnvironment? scope, ref Node? position)
-        => Run(context, scope, ref position);
 }
 
 /// <summary>

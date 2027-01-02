@@ -60,61 +60,27 @@ internal abstract class JintIterationStatement<T> : JintStatement<T> where T : S
         JintExpression? update,
         bool testFirst)
     {
-        var discardsUpdate = update is { HasDiscardFastPath: true };
-
-        // Null while the test or the update runs, whose throw is no completion of the body.
-        Node? position = null;
+        var position = -1;
         Exception? abrupt = null;
+        JsValue? end = null;
         try
         {
-            if (!testFirst || test is null || test.GetBooleanValue(context))
-            {
-                do
-                {
-                    if (body.Run(context, scope, ref position) is { } end && !ReferenceEquals(end, LoopJump.Continue))
-                    {
-                        if (ReferenceEquals(end, LoopJump.Break))
-                        {
-                            break;
-                        }
-
-                        return ThrownValue.ToCompletion(end, _statement);
-                    }
-
-                    position = null;
-
-                    if (scope is not null)
-                    {
-                        // The test and the update do not see the names of the body.
-                        context.Engine.UpdateLexicalEnvironment(outer!);
-                    }
-
-                    if (update is not null)
-                    {
-                        if (discardsUpdate)
-                        {
-                            update.EvaluateAndDiscard(context);
-                        }
-                        else
-                        {
-                            update.Evaluate(context);
-                        }
-                    }
-                } while (test is null || test.GetBooleanValue(context));
-            }
+            end = body.RunPasses(context, scope, outer, test, update, testFirst, ref position);
         }
-        catch (Exception ex) when (position is not null && JintStatementList.TakesAbruptCompletion(context, letsThrowsPass: true, ex, ref abrupt))
+        catch (Exception ex) when (position >= 0 && JintStatementList.TakesAbruptCompletion(context, letsThrowsPass: true, ex, ref abrupt))
         {
             // Made a completion behind the catch, which gives back the stack that the exception unwound.
         }
 
         if (abrupt is not null)
         {
-            return JintStatementList.HandleException(context, abrupt, position!);
+            return JintStatementList.HandleException(context, abrupt, body.NodeAt(position));
         }
 
-        // LoopBody.CanRun: nobody reads the value of the loop
-        return new Completion(CompletionType.Normal, JsValue.Undefined, _statement);
+        // LoopBody.CanRun: nobody reads the value of a loop that ended normally
+        return end is null
+            ? new Completion(CompletionType.Normal, JsValue.Undefined, _statement)
+            : ThrownValue.ToCompletion(end, _statement);
     }
 
     /// <summary>

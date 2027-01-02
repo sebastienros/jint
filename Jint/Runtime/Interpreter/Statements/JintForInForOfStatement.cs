@@ -490,8 +490,8 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
         var close = false;
         Exception? thrownOutOfAsyncLoop = null;
 
-        // What runs in a body that is a block and runs through _loopBody; see LoopBody.Run.
-        Node? position = null;
+        // What runs in a body that is a block and runs through _loopBody; see LoopBody.NodeAt.
+        var position = -1;
         Exception? abrupt = null;
 
         try
@@ -880,8 +880,8 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
                         bodyScope._outerEnv = iterationEnv ?? oldEnv;
                     }
 
-                    var end = loopBody.RunOutOfLine(context, bodyScope, ref position);
-                    position = null;
+                    var end = loopBody.RunPass(context, bodyScope, ref position);
+                    position = -1;
                     engine.UpdateLexicalEnvironment(oldEnv);
                     if (end is null || ReferenceEquals(end, LoopJump.Continue))
                     {
@@ -1029,12 +1029,12 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
             // already reads it.)
             close = false;
         }
-        catch (Exception exception) when (position is not null
+        catch (Exception exception) when (position >= 0
                                           && JintStatementList.TakesAbruptCompletion(context, letsThrowsPass: true, exception, ref abrupt))
         {
             // The body's block would have made the throw its completion, before the iterator is closed with it.
             interruption = null;
-            return JintStatementList.HandleException(context, abrupt, position!);
+            return JintStatementList.HandleException(context, abrupt, loopBody!.NodeAt(position));
         }
         catch (GeneratorReturnException generatorReturn)
         {
@@ -1048,10 +1048,10 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
         {
             throw;
         }
-        catch (Exception exception) when (position is not null && JintStatementList.LacksLocation(exception))
+        catch (Exception exception) when (position >= 0 && JintStatementList.LacksLocation(exception))
         {
             // Also as the block would have, before the close can run script.
-            JintStatementList.AttachLocation(engine, exception, position!);
+            JintStatementList.AttachLocation(engine, exception, loopBody!.NodeAt(position));
             throw;
         }
         finally

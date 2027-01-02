@@ -181,21 +181,6 @@ internal sealed class JintStatementList
         context.PrepareFor(_statement!);
         context.RunBeforeExecuteStatementChecks(_statement!);
 
-        return RunDirect(context, ref position, checkEach: true);
-    }
-
-    /// <summary>
-    /// <see cref="ExecuteDirect"/> for one pass of a loop over its body, which has made the checks for the list and the
-    /// amortized ones, once for the whole pass.
-    /// </summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal JsValue? ExecuteDirectPass(EvaluationContext context, ref Node? position)
-        => RunDirect(context, ref position, checkEach: false);
-
-    // checkEach is a constant at both calls, so each gets the loop without the branch.
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private JsValue? RunDirect(EvaluationContext context, ref Node? position, bool checkEach)
-    {
         foreach (ref readonly var pair in _jintStatements.AsSpan())
         {
             if (pair.Value is not null)
@@ -206,11 +191,8 @@ internal sealed class JintStatementList
 
             var statement = pair.Statement;
             position = statement._statement;
-            if (checkEach)
-            {
-                context.PrepareFor(statement._statement);
-                context.RunAmortizedConstraintChecks();
-            }
+            context.PrepareFor(statement._statement);
+            context.RunAmortizedConstraintChecks();
 
             if (statement.ExecuteDirect(context) is { } end)
             {
@@ -220,6 +202,39 @@ internal sealed class JintStatementList
 
         return null;
     }
+
+    /// <summary>
+    /// <see cref="ExecuteDirect"/> for one pass of a loop over its body, which has made the checks for the list and the
+    /// amortized ones, once for the whole pass.
+    /// </summary>
+    /// <param name="context">The context of the engine.</param>
+    /// <param name="position">
+    /// Receives the index of the statement that runs (<see cref="NodeAt"/>). A number, because a node written through a
+    /// reference costs a write barrier, here for each statement of each pass.
+    /// </param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal JsValue? ExecuteDirectPass(EvaluationContext context, ref int position)
+    {
+        var statements = _jintStatements;
+        for (var i = 0; i < statements.Length; i++)
+        {
+            ref readonly var pair = ref statements[i];
+            if (pair.Value is not null)
+            {
+                return pair.Value;
+            }
+
+            position = i;
+            if (pair.Statement.ExecuteDirect(context) is { } end)
+            {
+                return end;
+            }
+        }
+
+        return null;
+    }
+
+    internal Node NodeAt(int index) => _jintStatements[index].Statement._statement;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining | (MethodImplOptions) 512)]
     public Completion Execute(EvaluationContext context)
