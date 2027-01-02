@@ -120,6 +120,13 @@ internal readonly struct Binding
 
     public bool OwnsString => (_flags & BindingFlags.OwnsString) != BindingFlags.None;
 
+    /// <summary>
+    /// Whether the binding still holds and owns <paramref name="value"/>, which its <c>+=</c> read before it ran the
+    /// right-hand side. Whether that has read the string since is for the string to say
+    /// (<see cref="JsString.ConcatenatedString.IsExtensibleFrom"/>).
+    /// </summary>
+    public bool Owns(JsString.ConcatenatedString value) => OwnsString && ReferenceEquals(_value, value);
+
     public bool HasReferenceValue => _value is not null;
 
     public double UnboxedNumber

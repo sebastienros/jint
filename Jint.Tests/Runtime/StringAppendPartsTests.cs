@@ -142,6 +142,49 @@ public class StringAppendPartsTests
     }
 
     /// <summary>
+    /// A symbol is reported at the statement, and a result that is too long at the part that made it so. Both are where
+    /// they are reported when the variable does not own its string.
+    /// </summary>
+    [TestCase("s += `<${1}${bad}>${2}`;", "s += `<", "TypeError")]
+    [TestCase("s += bad;", "s += bad", "TypeError")]
+    [TestCase("s += `${1}${big}${second}${2}`;", "second", "RangeError")]
+    public void AnErrorOfAnAppendIsReportedWhereItWas(string append, string place, string error)
+    {
+        foreach (var declaration in new[] { "var s = 'a';", "eval(\"var s = 'a'\");" })
+        {
+            var engine = new Engine();
+            var big = new LengthOnlyString(JsString.MaxLength - 1);
+            engine.SetValue("big", big);
+            engine.SetValue("second", big);
+            engine.Execute("var bad = Symbol('x');");
+            var script = "(function () { " + declaration + " s += 'b'; s += 'c'; " + append + " })()";
+
+            var exception = Invoking(() => engine.Evaluate(script)).Should().Throw<JavaScriptException>().Which;
+
+            exception.Error.Get("name").AsString().Should().Be(error);
+            exception.Location.Start.Column.Should().Be(script.IndexOf(place, StringComparison.Ordinal), declaration);
+        }
+    }
+
+    /// <summary>A long part is kept as it is rather than copied, so what extends the variable later must not reach it.</summary>
+    [TestCase("s += `${s}${(s += 'z', 1)}`;")]
+    [TestCase("s += `${(s += 'z', 1)}${s}`;")]
+    public void ALongStringReadAndExtendedWithinOneTemplateKeepsTheTextThatWasRead(string append)
+    {
+        foreach (var scope in _scopes)
+        {
+            new Engine().Evaluate(InScope(scope, "s = ''; for (var i = 0; i < 200; i++) { s += 'abc'; } " + append + " return s;")).AsString()
+                .Should().Be(LongResult(append), scope);
+        }
+
+        static string LongResult(string append)
+        {
+            var text = string.Concat(Enumerable.Repeat("abc", 200));
+            return append.StartsWith("s += `${s}", StringComparison.Ordinal) ? text + text + "1" : text + "1" + text + "z";
+        }
+    }
+
+    /// <summary>
     /// <c>s = s + t</c> and a template that begins with <c>s</c> append as <c>s += t</c> does, and convert and read as the
     /// operator and the template do.
     /// </summary>
@@ -173,6 +216,54 @@ public class StringAppendPartsTests
         {
             new Engine().Evaluate(InScope(scope, statements + " return s + '|' + r;")).AsString().Should().Be(expected, scope);
         }
+    }
+
+    /// <summary>
+    /// The variable is a number for two passes and a string from then on, which changes how the assignment runs. What the
+    /// operand keeps from one pass to the next has to survive that: the strings object of a tagged template is the same
+    /// one in every pass, and everything else is as in an assignment that is not an append.
+    /// </summary>
+    [TestCase("(seen.add((strings => strings)`x${i}y`), add(i))", 1)]
+    [TestCase("add((function () { seen.add(this); return i; }).call(i))", 6)]
+    [TestCase("add((() => i)())", 0)]
+    [TestCase("add((seen.add(class { static v = i; }), new (class { v = i; })().v))", 6)]
+    [TestCase("(seen.add(/a/g), add(/a/g.exec('ba').index))", 6)]
+    [TestCase("(t = add(i))", 0)]
+    [TestCase("(t += add(i))", 0)]
+    [TestCase("(t = t + add(i))", 0)]
+    [TestCase("o.p++", 0)]
+    [TestCase("o[i % 2 ? 'p' : 'q']", 0)]
+    public void AnOperandKeepsItsStateWhenTheVariableBecomesAString(string operand, int distinct)
+    {
+        Run("s").Should().Be(Run("[s][0]"));
+
+        string Run(string left)
+        {
+            var engine = new Engine();
+            engine.Execute("""
+                var seen = new Set(), o = { p: 1, q: 2 };
+                function add(v) { return calls++ < 2 ? v : 'v' + v; }
+                var calls = 0;
+                """);
+            var result = engine.Evaluate("(function () { var s = 1, t = 2; for (var i = 0; i < 6; i++) { s = " + left + " + " + operand + "; if (i === 1) { s = s + ''; } } return s + '|' + t + '|' + o.p; })()").AsString();
+            engine.Evaluate("seen.size").AsNumber().Should().Be(distinct);
+            return result;
+        }
+    }
+
+    [Test]
+    public void CoverageCountsAnOperandOncePerPass()
+    {
+        const string Code = "function f(i) { return i < 2 ? i : 'x'; } (function () { var s = 1; for (var i = 0; i < 6; i++) { s = s + f(i); } return s; })();";
+        var engine = new Engine(options => options.Coverage.Enabled = true);
+        engine.Execute(Code, "append.js");
+
+        var hits = engine.Diagnostics.GetCoverage().Sources.SelectMany(source => source.Entries)
+            .GroupBy(entry => Code.Substring(entry.Start.Index, entry.End.Index - entry.Start.Index))
+            .ToDictionary(group => group.Key, group => group.Sum(entry => entry.HitCount));
+
+        hits["return i < 2 ? i : 'x';"].Should().Be(6);
+        hits["s = s + f(i);"].Should().Be(6);
     }
 
     /// <summary>The first operand of the <c>+</c> is a string here, so the operator of the CLR type still decides.</summary>
