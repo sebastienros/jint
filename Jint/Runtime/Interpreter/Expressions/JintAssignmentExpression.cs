@@ -23,6 +23,9 @@ internal sealed class JintAssignmentExpression : JintExpression
     private readonly JintTemplateLiteralExpression? _rightTemplate;
     private readonly Operator _operator;
 
+    // The operator that a compound assignment applies, such as Addition for +=; Unknown for the logical ones.
+    private readonly Operator _binaryOperator;
+
     // A primitive literal right-hand side runs no code, evaluated or converted, so a binding that owned its string
     // before it still does after it. Not a regex literal: that is an object, and converting it runs its toString.
     private readonly bool _rightIsLiteral;
@@ -60,6 +63,7 @@ internal sealed class JintAssignmentExpression : JintExpression
         _right = Build(expression.Right);
         _rightTemplate = _right as JintTemplateLiteralExpression;
         _operator = expression.Operator;
+        _binaryOperator = GetBinaryOperator(_operator);
         _maySuspend = SuspensionPoints.MaySuspend(expression);
         _isCompoundMemberEligible = _leftMember is not null
             && !_maySuspend
@@ -83,6 +87,23 @@ internal sealed class JintAssignmentExpression : JintExpression
         Operator.NullishCoalescingAssignment => !value.IsNullOrUndefined(),
         Operator.LogicalAndAssignment => !TypeConverter.ToBoolean(value),
         _ => TypeConverter.ToBoolean(value),
+    };
+
+    private static Operator GetBinaryOperator(Operator compound) => compound switch
+    {
+        Operator.AdditionAssignment => Operator.Addition,
+        Operator.SubtractionAssignment => Operator.Subtraction,
+        Operator.MultiplicationAssignment => Operator.Multiplication,
+        Operator.DivisionAssignment => Operator.Division,
+        Operator.RemainderAssignment => Operator.Remainder,
+        Operator.ExponentiationAssignment => Operator.Exponentiation,
+        Operator.BitwiseAndAssignment => Operator.BitwiseAnd,
+        Operator.BitwiseOrAssignment => Operator.BitwiseOr,
+        Operator.BitwiseXorAssignment => Operator.BitwiseXor,
+        Operator.LeftShiftAssignment => Operator.LeftShift,
+        Operator.RightShiftAssignment => Operator.RightShift,
+        Operator.UnsignedRightShiftAssignment => Operator.UnsignedRightShift,
+        _ => Operator.Unknown,
     };
 
     internal static JintExpression Build(AssignmentExpression expression)
@@ -413,15 +434,17 @@ internal sealed class JintAssignmentExpression : JintExpression
     /// </summary>
     private JsValue ComputeCompound(EvaluationContext context, JsValue originalLeftValue, JsValue rval)
     {
+        double number;
         switch (_operator)
         {
             case Operator.AdditionAssignment:
                 {
                     if (originalLeftValue.IsNumber() && rval.IsNumber())
                     {
-                        return JsNumber.Create(((JsNumber) originalLeftValue)._value + ((JsNumber) rval)._value);
+                        return BoxNumber(JintBinaryExpression.Add(context, _expression, originalLeftValue, rval, out number), number);
                     }
 
+                    context.ReportErrorsAt(_expression, originalLeftValue, rval);
                     var lprim = TypeConverter.ToPrimitive(originalLeftValue);
                     var rprim = TypeConverter.ToPrimitive(rval);
 
@@ -443,107 +466,31 @@ internal sealed class JintAssignmentExpression : JintExpression
                             : jsString.Append(context.Engine.Realm, TypeConverter.ToString(rprim));
                     }
 
-                    if (JintBinaryExpression.AreNonBigIntOperands(originalLeftValue, rval))
-                    {
-                        return JsNumber.Create(TypeConverter.ToNumber(lprim) + TypeConverter.ToNumber(rprim));
-                    }
-
-                    JintBinaryExpression.AssertValidBigIntArithmeticOperands(lprim, rprim);
-                    return JsBigInt.Create(TypeConverter.ToBigInt(lprim) + TypeConverter.ToBigInt(rprim));
+                    return JintBinaryExpression.ApplyAdditionToPrimitives(context, lprim, rprim);
                 }
 
             case Operator.SubtractionAssignment:
-                {
-                    if (originalLeftValue.IsNumber() && rval.IsNumber())
-                    {
-                        return JsNumber.Create(((JsNumber) originalLeftValue)._value - ((JsNumber) rval)._value);
-                    }
-
-                    var leftNumeric = TypeConverter.ToNumeric(originalLeftValue);
-                    var rightNumeric = TypeConverter.ToNumeric(rval);
-
-                    if (JintBinaryExpression.AreNonBigIntOperands(leftNumeric, rightNumeric))
-                    {
-                        return JsNumber.Create(leftNumeric.AsNumber() - rightNumeric.AsNumber());
-                    }
-
-                    JintBinaryExpression.AssertValidBigIntArithmeticOperands(leftNumeric, rightNumeric);
-                    return JsBigInt.Create(TypeConverter.ToBigInt(leftNumeric) - TypeConverter.ToBigInt(rightNumeric));
-                }
+                return BoxNumber(JintBinaryExpression.Subtract(context, _expression, originalLeftValue, rval, out number), number);
 
             case Operator.MultiplicationAssignment:
-                {
-                    if (originalLeftValue.IsNumber() && rval.IsNumber())
-                    {
-                        return JsNumber.Create(((JsNumber) originalLeftValue)._value * ((JsNumber) rval)._value);
-                    }
-
-                    var leftNumeric = TypeConverter.ToNumeric(originalLeftValue);
-                    var rightNumeric = TypeConverter.ToNumeric(rval);
-
-                    if (JintBinaryExpression.AreNonBigIntOperands(leftNumeric, rightNumeric))
-                    {
-                        return leftNumeric.AsNumber() * rightNumeric.AsNumber();
-                    }
-
-                    JintBinaryExpression.AssertValidBigIntArithmeticOperands(leftNumeric, rightNumeric);
-                    return JsBigInt.Create(TypeConverter.ToBigInt(leftNumeric) * TypeConverter.ToBigInt(rightNumeric));
-                }
+                return BoxNumber(JintBinaryExpression.Multiply(context, _expression, originalLeftValue, rval, out number), number);
 
             case Operator.DivisionAssignment:
-                if (originalLeftValue.IsNumber() && rval.IsNumber())
-                {
-                    return JsNumber.Create(((JsNumber) originalLeftValue)._value / ((JsNumber) rval)._value);
-                }
-                return Divide(context, TypeConverter.ToNumeric(originalLeftValue), TypeConverter.ToNumeric(rval));
+                return BoxNumber(JintBinaryExpression.Divide(context, _expression, originalLeftValue, rval, out number), number);
 
             case Operator.RemainderAssignment:
-                return Remainder(context, originalLeftValue, rval);
+                return BoxNumber(JintBinaryExpression.Remainder(context, _expression, originalLeftValue, rval, out number), number);
 
             case Operator.BitwiseAndAssignment:
-                if (originalLeftValue.IsNumber() && rval.IsNumber())
-                {
-                    return JsNumber.Create(TypeConverter.ToInt32(((JsNumber) originalLeftValue)._value) & TypeConverter.ToInt32(((JsNumber) rval)._value));
-                }
-                return JintBinaryExpression.EvaluateBitwiseOperation(context.Engine, Operator.BitwiseAnd, TypeConverter.ToNumeric(originalLeftValue), TypeConverter.ToNumeric(rval), _left._expression);
-
             case Operator.BitwiseOrAssignment:
-                if (originalLeftValue.IsNumber() && rval.IsNumber())
-                {
-                    return JsNumber.Create(TypeConverter.ToInt32(((JsNumber) originalLeftValue)._value) | TypeConverter.ToInt32(((JsNumber) rval)._value));
-                }
-                return JintBinaryExpression.EvaluateBitwiseOperation(context.Engine, Operator.BitwiseOr, TypeConverter.ToNumeric(originalLeftValue), TypeConverter.ToNumeric(rval), _left._expression);
-
             case Operator.BitwiseXorAssignment:
-                if (originalLeftValue.IsNumber() && rval.IsNumber())
-                {
-                    return JsNumber.Create(TypeConverter.ToInt32(((JsNumber) originalLeftValue)._value) ^ TypeConverter.ToInt32(((JsNumber) rval)._value));
-                }
-                return JintBinaryExpression.EvaluateBitwiseOperation(context.Engine, Operator.BitwiseXor, TypeConverter.ToNumeric(originalLeftValue), TypeConverter.ToNumeric(rval), _left._expression);
-
             case Operator.LeftShiftAssignment:
-                if (originalLeftValue.IsNumber() && rval.IsNumber())
-                {
-                    return JsNumber.Create(TypeConverter.ToInt32(((JsNumber) originalLeftValue)._value) << (int) (TypeConverter.ToUint32(((JsNumber) rval)._value) & 0x1F));
-                }
-                return JintBinaryExpression.EvaluateBitwiseOperation(context.Engine, Operator.LeftShift, TypeConverter.ToNumeric(originalLeftValue), TypeConverter.ToNumeric(rval), _left._expression);
-
             case Operator.RightShiftAssignment:
-                if (originalLeftValue.IsNumber() && rval.IsNumber())
-                {
-                    return JsNumber.Create(TypeConverter.ToInt32(((JsNumber) originalLeftValue)._value) >> (int) (TypeConverter.ToUint32(((JsNumber) rval)._value) & 0x1F));
-                }
-                return JintBinaryExpression.EvaluateBitwiseOperation(context.Engine, Operator.RightShift, TypeConverter.ToNumeric(originalLeftValue), TypeConverter.ToNumeric(rval), _left._expression);
-
             case Operator.UnsignedRightShiftAssignment:
-                if (originalLeftValue.IsNumber() && rval.IsNumber())
-                {
-                    return JsNumber.Create(TypeConverter.ToUint32(((JsNumber) originalLeftValue)._value) >> (int) (TypeConverter.ToUint32(((JsNumber) rval)._value) & 0x1F));
-                }
-                return JintBinaryExpression.EvaluateBitwiseOperation(context.Engine, Operator.UnsignedRightShift, TypeConverter.ToNumeric(originalLeftValue), TypeConverter.ToNumeric(rval), _left._expression);
+                return BoxNumber(JintBinaryExpression.EvaluateBitwiseOperation(context, _expression, _binaryOperator, originalLeftValue, rval, out number), number);
 
             case Operator.ExponentiationAssignment:
-                return JintBinaryExpression.Exponentiate(context, TypeConverter.ToNumeric(originalLeftValue), TypeConverter.ToNumeric(rval));
+                return JintBinaryExpression.Exponentiate(context, _expression, originalLeftValue, rval);
 
             default:
                 Throw.NotImplementedException();
@@ -683,7 +630,12 @@ internal sealed class JintAssignmentExpression : JintExpression
 
         // Text, or null and a number, which the append then writes without a string of its own.
         var rval = EvaluateOperandNumberOrValue(context, _right, _rightIsBinary, out var number);
-        var text = rval is null ? null : TypeConverter.ToString(TypeConverter.ToPrimitive(rval));
+        string? text = null;
+        if (rval is not null)
+        {
+            // Text is what most scripts append, and taking it cannot fail, so only the rest reports where it is.
+            text = rval is JsString appended ? appended.ToString() : ConvertRight(context, rval);
+        }
 
         var realm = context.Engine.Realm;
         if (!(ownsString && _rightIsLiteral && left.IsExtensibleFrom(length))
@@ -702,6 +654,13 @@ internal sealed class JintAssignmentExpression : JintExpression
         }
 
         return null;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private string ConvertRight(EvaluationContext context, JsValue rval)
+    {
+        context.ReportErrorsAt(_expression, rval);
+        return TypeConverter.ToString(TypeConverter.ToPrimitive(rval));
     }
 
     /// <summary>
@@ -949,48 +908,7 @@ internal sealed class JintAssignmentExpression : JintExpression
     /// </summary>
     private JsValue? EvaluateOperatorOverloading(EvaluationContext context, JsValue originalLeftValue, JsValue rval)
     {
-        string? operatorClrName = null;
-        switch (_operator)
-        {
-            case Operator.AdditionAssignment:
-                operatorClrName = "op_Addition";
-                break;
-            case Operator.SubtractionAssignment:
-                operatorClrName = "op_Subtraction";
-                break;
-            case Operator.MultiplicationAssignment:
-                operatorClrName = "op_Multiply";
-                break;
-            case Operator.DivisionAssignment:
-                operatorClrName = "op_Division";
-                break;
-            case Operator.RemainderAssignment:
-                operatorClrName = "op_Modulus";
-                break;
-            case Operator.BitwiseAndAssignment:
-                operatorClrName = "op_BitwiseAnd";
-                break;
-            case Operator.BitwiseOrAssignment:
-                operatorClrName = "op_BitwiseOr";
-                break;
-            case Operator.BitwiseXorAssignment:
-                operatorClrName = "op_ExclusiveOr";
-                break;
-            case Operator.LeftShiftAssignment:
-                operatorClrName = "op_LeftShift";
-                break;
-            case Operator.RightShiftAssignment:
-                operatorClrName = "op_RightShift";
-                break;
-            case Operator.UnsignedRightShiftAssignment:
-                operatorClrName = "op_UnsignedRightShift";
-                break;
-            case Operator.ExponentiationAssignment:
-            case Operator.Assignment:
-            default:
-                break;
-        }
-
+        var operatorClrName = JintBinaryExpression.GetClrOperatorName(_binaryOperator);
         if (operatorClrName is not null
             && JintBinaryExpression.TryOperatorOverloading(context, originalLeftValue, rval, operatorClrName, out var result))
         {

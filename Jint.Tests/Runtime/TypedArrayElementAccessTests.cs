@@ -297,7 +297,7 @@ public class TypedArrayElementAccessTests
             """).Should().Be("0");
     }
 
-    [TestCase("t[i] += s;", "s")]
+    [TestCase("t[i] += s;", "t[i] += s")]
     [TestCase("t[i] += s * 1;", "s * 1")]
     [TestCase("t[i] = s;", "i]")]
     [TestCase("var x = 1 + t[s * 1];", "s * 1")]
