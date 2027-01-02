@@ -1360,10 +1360,7 @@ public sealed partial class ArrayPrototype : ArrayInstance
             // Amortized grow so back-to-back unshift loops don't incur O(N²) Array.Resize work
             // (matches the doubling growth that the slow path's per-element Set() relies on).
             jsArr.EnsureCapacityAmortized(newLenU);
-            if (lenU > 0)
-            {
-                System.Array.Copy(jsArr._dense!, 0, jsArr._dense!, argCount, lenU);
-            }
+            jsArr.TryMoveDenseRange(sourceIndex: 0, destIndex: argCount, count: lenU);
             for (uint j = 0; j < argCount; j++)
             {
                 jsArr._dense![j] = arguments[(int) j];
