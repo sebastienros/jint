@@ -1782,6 +1782,9 @@ internal abstract class JintBinaryExpression : JintExpression
             return IsLess(context, _expression, left, right) ? JsBoolean.True : JsBoolean.False;
         }
 
+        // Almost every loop ends with this test, and the loop is faster with the whole of it inside. The JIT took the
+        // method in by itself only as long as it was larger, so this asks for it.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public override bool GetBooleanValue(EvaluationContext context)
         {
             if (_numericLane.TryGetOperands(context, out var unboxedLeft, out var unboxedRight))
@@ -1846,6 +1849,8 @@ internal abstract class JintBinaryExpression : JintExpression
             return IsGreater(context, _expression, left, right) ? JsBoolean.True : JsBoolean.False;
         }
 
+        // As in LessBinaryExpression.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public override bool GetBooleanValue(EvaluationContext context)
         {
             if (_numericLane.TryGetOperands(context, out var unboxedLeft, out var unboxedRight))
@@ -1938,6 +1943,8 @@ internal abstract class JintBinaryExpression : JintExpression
             return base.EvaluateNumberOrValue(context, out number);
         }
 
+        // Not a part of EvaluateInternal, which would clear a stack frame of twice the size on every call.
+        [MethodImpl(MethodImplOptions.NoInlining)]
         private JsValue? EvaluatePlusNumberOrValue(EvaluationContext context, out double number)
         {
             var leftVal = _left.EvaluateNumberOrValue(context, out var leftNum);

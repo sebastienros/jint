@@ -633,8 +633,8 @@ internal sealed class JintAssignmentExpression : JintExpression
         string? text = null;
         if (rval is not null)
         {
-            context.ReportErrorsAt(_expression, rval);
-            text = TypeConverter.ToString(TypeConverter.ToPrimitive(rval));
+            // Text is what most scripts append, and taking it cannot fail, so only the rest reports where it is.
+            text = rval is JsString appended ? appended.ToString() : ConvertRight(context, rval);
         }
 
         var realm = context.Engine.Realm;
@@ -654,6 +654,13 @@ internal sealed class JintAssignmentExpression : JintExpression
         }
 
         return null;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private string ConvertRight(EvaluationContext context, JsValue rval)
+    {
+        context.ReportErrorsAt(_expression, rval);
+        return TypeConverter.ToString(TypeConverter.ToPrimitive(rval));
     }
 
     /// <summary>
