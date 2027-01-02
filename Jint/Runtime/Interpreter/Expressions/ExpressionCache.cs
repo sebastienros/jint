@@ -251,8 +251,22 @@ internal sealed class ExpressionCache
                         ArrayInstance.ValidateListLength(engine, (ulong) baseCount + length);
                     }
 
-                    for (uint j = 0; j < length; ++j)
+                    // Up to the first hole the spread copies values the array holds already, and owes no check.
+                    uint j = 0;
+                    while (j < length && ai.TryGetValueFast(j, out var present))
                     {
+                        target.Add(present);
+                        ++j;
+                    }
+
+                    for (uint steps = 1; j < length; ++j, ++steps)
+                    {
+                        // A hole costs a script nothing to make, and no step crosses a statement boundary.
+                        if (steps % Engine.ConstraintCheckInterval == 0)
+                        {
+                            engine.Constraints.Check();
+                        }
+
                         // A present dense element is a plain value, and reading it runs no code. Anything else (a
                         // hole read through the prototype chain, an accessor in sparse storage) may run a getter
                         // that changes the length, which %ArrayIteratorPrototype%.next reads again on every step
