@@ -202,6 +202,18 @@ public sealed partial class JsObject : ObjectInstance
     }
 
     /// <summary>
+    /// <see cref="StartShapeBuilding"/> for an object that script fills with writes such as <c>o.a = 1</c>. Only such
+    /// writes create new shapes for it. A name that may be computed takes a transition that exists, and otherwise the
+    /// object becomes a dictionary: word counts and other maps often start with a fixed name, and their keys would fill
+    /// the tree of <c>Object.prototype</c>, which every plain object shares for as long as the engine lives.
+    /// </summary>
+    internal void StartShapeBuildingWithFixedNames(Shape emptyRoot)
+    {
+        StartShapeBuilding(emptyRoot);
+        _newShapesForFixedNamesOnly = true;
+    }
+
+    /// <summary>
     /// Adds a brand-new configurable+enumerable+writable data property to a shape-mode object by
     /// transitioning to the interned child shape and storing the value in the next slot (in-object, or
     /// growing the overflow array). Returns <c>false</c> — leaving the object untouched — when a megamorphic
@@ -213,14 +225,24 @@ public sealed partial class JsObject : ObjectInstance
     internal bool TryShapeAdd(in Key key, JsValue value) => TryShapeAdd(in key, value, out _);
 
     /// <summary>
+    /// <see cref="TryShapeAdd(in Key, JsValue)"/> for a name that may come from data, see
+    /// <see cref="StartShapeBuildingWithFixedNames"/>.
+    /// </summary>
+    internal bool TryShapeAddData(in Key key, JsValue value)
+        => TryShapeAdd(in key, value, mayCreate: !_newShapesForFixedNamesOnly, out _);
+
+    /// <summary>
     /// Same as <see cref="TryShapeAdd(in Key, JsValue)"/>, additionally reporting whether the shape
     /// transition was newly interned rather than reused (see <see cref="Shape.Add(in Key, out bool)"/>)
     /// so callers can bound transition-tree growth.
     /// </summary>
     internal bool TryShapeAdd(in Key key, JsValue value, out bool created)
+        => TryShapeAdd(in key, value, mayCreate: true, out created);
+
+    private bool TryShapeAdd(in Key key, JsValue value, bool mayCreate, out bool created)
     {
         var shape = _shape!;
-        var child = shape.TryAdd(in key, out created);
+        var child = shape.TryAdd(in key, mayCreate, out created);
         if (child is null)
         {
             return false;

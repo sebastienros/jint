@@ -12,7 +12,7 @@ namespace Jint.Benchmark;
 /// allocation of building N small objects. Compare the Allocated column against the PropertyDescriptor
 /// share reported by --profile-propdesc to decide GO/NO-GO.
 ///
-/// <para><see cref="FactoryWithMethods"/> and <see cref="EmptyLiteralBuilder"/> build fewer objects per
+/// <para><see cref="FactoryWithMethods"/> and the two rows with <see cref="EmptyLiteralBuilder"/> build fewer objects per
 /// operation, so each runs on one warm engine of its own (<see cref="IsolatedScript"/>): a new engine would be
 /// a visible part of their time and allocation. Do not compare them with the other rows.</para>
 /// </summary>
@@ -22,6 +22,7 @@ public class PropertyAllocBenchmark
     private const int Iterations = 200_000;
     private const int FactoryIterations = 2_000;
     private const int BuilderIterations = 5_000;
+    private const int BuilderSites = 100;
 
     private readonly Prepared<Script> _constructor3;
     private readonly Prepared<Script> _literal3;
@@ -32,6 +33,7 @@ public class PropertyAllocBenchmark
 
     private IsolatedScript _factoryWithMethods;
     private IsolatedScript _emptyLiteralBuilder;
+    private IsolatedScript _emptyLiteralBuilderManySites;
 
     public PropertyAllocBenchmark()
     {
@@ -89,6 +91,19 @@ public class PropertyAllocBenchmark
         })();
         """);
 
+    [GlobalSetup(Target = nameof(EmptyLiteralBuilderManySites))]
+    public void SetupEmptyLiteralBuilderManySites() => _emptyLiteralBuilderManySites = IsolatedScript.Warm(
+        $$"""
+        (function () {
+            var last;
+            for (var i = 0; i < {{BuilderIterations / BuilderSites}}; ++i) {
+                {{string.Concat(Enumerable.Range(0, BuilderSites).Select(static x => $"{{ const o = {{}}; o.a{x} = i; o.b = i; o.c = i; last = o; }}\n"))}}
+            }
+            if (last.a{{BuilderSites - 1}} + last.b + last.c !== {{3 * (BuilderIterations / BuilderSites - 1)}}) throw new Error('unexpected object');
+            return last.c;
+        })();
+        """);
+
     [Benchmark]
     public void Constructor3() => new Engine().Evaluate(_constructor3);
 
@@ -114,4 +129,10 @@ public class PropertyAllocBenchmark
     /// <summary>An object that starts as <c>{}</c> and gets three properties by assignment.</summary>
     [Benchmark]
     public void EmptyLiteralBuilder() => _emptyLiteralBuilder.Run();
+
+    /// <summary>
+    /// The same number of objects from 100 places with a first name each, more than the 64 that data may add to a shape.
+    /// </summary>
+    [Benchmark]
+    public void EmptyLiteralBuilderManySites() => _emptyLiteralBuilderManySites.Run();
 }

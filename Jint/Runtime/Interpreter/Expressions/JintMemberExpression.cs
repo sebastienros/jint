@@ -58,6 +58,18 @@ internal sealed class JintMemberExpression : JintExpression
     // that actually add properties to ShapeBuilding objects so read-only member nodes stay compact.
     private ShapeAddCache? _shapeAddCache;
 
+    private FirstPropertyState _firstProperty;
+
+    /// <summary>What this write has learned about first properties; see <see cref="TryAddFirstProperty"/>.</summary>
+    private enum FirstPropertyState : byte
+    {
+        NotAdded,
+        Added,
+
+        /// <summary>No shape can start with this name, or there is no room for one. The write does not ask again.</summary>
+        Refused,
+    }
+
     private sealed class ShapeAddCache
     {
         public Shape FromShape = null!;
@@ -1740,6 +1752,14 @@ internal sealed class JintMemberExpression : JintExpression
                     return true;
                 }
             }
+            else if (baseObject._properties is null && baseObject is JsObject untouched)
+            {
+                if (TryAddFirstProperty(engine, untouched, determinedProperty, rval))
+                {
+                    result = rval;
+                    return true;
+                }
+            }
             else if ((baseObject._type & (InternalTypes.PlainObject | InternalTypes.BuiltinShapeMode)) != InternalTypes.Empty)
             {
                 PropertyDescriptor? descriptor;
@@ -2047,11 +2067,19 @@ internal sealed class JintMemberExpression : JintExpression
     private static bool TryApplyCachedShapeAdd(ShapeAddCache cache, JsObject shapeObj, JsValue value)
     {
         if ((shapeObj._type & InternalTypes.ShapeBuilding) == InternalTypes.Empty
-            || !shapeObj.IsOrdinaryExtensible)
+            || !shapeObj.IsOrdinaryExtensible
+            || !PrototypesAreUnchanged(cache, shapeObj))
         {
             return false;
         }
 
+        shapeObj.ApplyCachedShapeAdd(cache.ToShape, cache.Slot, value);
+        return true;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool PrototypesAreUnchanged(ShapeAddCache cache, JsObject shapeObj)
+    {
         var proto0 = cache.Proto0;
         if (!ReferenceEquals(shapeObj._prototype, proto0))
         {
@@ -2077,8 +2105,62 @@ internal sealed class JintMemberExpression : JintExpression
             }
         }
 
-        shapeObj.ApplyCachedShapeAdd(cache.ToShape, cache.Slot, value);
         return true;
+    }
+
+    /// <summary>
+    /// The first property of an object that <c>{}</c> created, from the second time that this write meets one: the object
+    /// gets a shape, so that the writes after this one find their transitions in their caches.
+    /// </summary>
+    /// <remarks>
+    /// The write decides it and not the literal, because an object that is used as a map starts with <c>{}</c> too, and
+    /// its keys are computed. A write that runs once, as in the set-up of a script, would create shapes that nothing
+    /// shares. An object with another prototype comes from a constructor, which decides for itself
+    /// (<c>ScriptFunction.CheckCtorShapeEligibility</c>), or from <c>Object.create</c>.
+    /// The shape starts only when this property is certain to get one: an object that stayed empty in shape mode would
+    /// take its computed keys into the tree.
+    /// </remarks>
+    private bool TryAddFirstProperty(Engine engine, JsObject target, JsString determinedProperty, JsValue value)
+    {
+        if (_firstProperty == FirstPropertyState.Refused)
+        {
+            return false;
+        }
+
+        var objectConstructor = engine.Realm.Intrinsics.Object;
+        var prototype = objectConstructor.PrototypeObject;
+        if (!ReferenceEquals(target._prototype, prototype) || !target.IsVirginPlainObject)
+        {
+            return false;
+        }
+
+        if (_firstProperty == FirstPropertyState.NotAdded)
+        {
+            _firstProperty = FirstPropertyState.Added;
+            return false;
+        }
+
+        var emptyShape = objectConstructor.EmptyShape;
+        if (_shapeAddCache is { } addCache
+            && ReferenceEquals(addCache.FromShape, emptyShape)
+            && PrototypesAreUnchanged(addCache, target))
+        {
+            target.StartShapeBuildingWithFixedNames(emptyShape);
+            target.ApplyCachedShapeAdd(addCache.ToShape, addCache.Slot, value);
+            return true;
+        }
+
+        var name = determinedProperty.ToString();
+        if (Shape.IsIntegerIndexLikeKey(name)
+            || !CanCacheShapeAddPrototypeLink(prototype, determinedProperty)
+            || !engine.TryEnsureFirstShape(prototype, name))
+        {
+            _firstProperty = FirstPropertyState.Refused;
+            return false;
+        }
+
+        target.StartShapeBuildingWithFixedNames(emptyShape);
+        return TryPopulateAndApplyShapeAdd(target, emptyShape, determinedProperty, value);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

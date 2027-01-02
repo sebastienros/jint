@@ -58,6 +58,9 @@ internal sealed class Shape
     //   JsonParser.ShapeTransitionBudget per call, Engine.HostShapeTransitionBudget.
     // - a whole layout at once goes through AddRange, which refuses nothing. Engine.LiteralShapeBudget bounds object
     //   literals, and Engine.HostShapeTransitionBudget a JsObjectLayout.
+    // - the first property that a write with a fixed name adds to {} goes the way of the literals, see
+    //   Engine.TryEnsureFirstShape. For such an object only writes with fixed names create shapes, see
+    //   JsObject.StartShapeBuildingWithFixedNames.
     internal const int MaxTreeSize = 16 * 1024;
 
     // The root of this tree, itself for the root. A reference, because a literal may have thousands of names and
@@ -208,9 +211,11 @@ internal sealed class Shape
     /// <see cref="Add(in Key, out bool)"/> for an object that grows one property at a time: <c>null</c> when the
     /// child would hold more than <see cref="MaxShapeProperties"/> properties, or when it does not exist yet and
     /// this shape has grown <see cref="MaxFanout"/> children or its tree has <see cref="MaxTreeSize"/> shapes already.
-    /// A layout that exists stays reachable, however large the tree is.
+    /// A layout that exists stays reachable, however large the tree is. Without <paramref name="mayCreate"/> only such a
+    /// layout is answered. <see cref="MaxShapeProperties"/> holds for it too: each shape that an object stops at may
+    /// build an index of all its names, and a literal may have made a chain of thousands.
     /// </summary>
-    internal Shape? TryAdd(in Key key, out bool created)
+    internal Shape? TryAdd(in Key key, bool mayCreate, out bool created)
     {
         created = false;
         if (SlotCount >= MaxShapeProperties)
@@ -223,7 +228,7 @@ internal sealed class Shape
             return child;
         }
 
-        if (_grownChildren >= MaxFanout || TreeSize >= MaxTreeSize)
+        if (!mayCreate || _grownChildren >= MaxFanout || TreeSize >= MaxTreeSize)
         {
             return null;
         }
@@ -232,7 +237,7 @@ internal sealed class Shape
         return Add(in key, out created);
     }
 
-    private bool TryGetChild(in Key key, [NotNullWhen(true)] out Shape? child)
+    internal bool TryGetChild(in Key key, [NotNullWhen(true)] out Shape? child)
     {
         child = null;
         return _transitions is not null && _transitions.TryGetValue(key, out child);
