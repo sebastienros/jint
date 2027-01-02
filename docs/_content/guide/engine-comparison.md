@@ -2,92 +2,142 @@
 title: "Engine comparison"
 description: "How fast Jint is next to other JavaScript engines for .NET."
 ---
-:::note[Benchmark snapshot]
-These results are for Jint 4.16.0, not for the Jint 5 preview.
+{%- assign scripts = comparison.groups[0] %}
+{% if comparison.practice %}
+:::caution[Practice run]
+These numbers only show the layout of the page.
 :::
+{% endif %}
+<div class="bench-tiles">
+{%- for tile in comparison.tiles %}
+<div class="bench-tile"><strong>{{ tile.value }}</strong><span>{{ tile.label }}</span><small>{{ tile.detail }}</small></div>
+{%- endfor %}
+</div>
 
-- **Short scripts:** Jint is the fastest of all on five workloads: small scripts, evaluation and regular expressions.
-- **Managed engines:** Jint is the fastest on 10 of 12 script workloads. YantraJS wins the other two, which compute
-  long enough to repay its compilation.
-- **Long loops:** V8 is the fastest on most of them.
-- **Memory:** Jint allocates the least managed memory on 10 of 12 script workloads.
-- **Calls into .NET:** Jint is 3.4 to 11.2 times as fast as ClearScript.
-
+{% for finding in comparison.findings %}- {{ finding | raw }}
+{% endfor %}
 Measure your own scripts and host objects before you choose. Standards support, limits, deployment and the host API
 can matter more than speed.
 
-## Compared engines
+## The scripts at a glance
 
-| Engine | Description |
+Each cell says how an engine compares with Jint 5 on that script.
+
+<div class="bench-legend"><span><i class="bench-tone--ahead-3"></i>10 times slower than Jint 5, or more</span><span><i class="bench-tone--ahead-2"></i>2 times slower</span><span><i class="bench-tone--ahead-1"></i>slower</span><span><i class="bench-tone--same"></i>within 10%</span><span><i class="bench-tone--behind-1"></i>faster</span><span><i class="bench-tone--behind-2"></i>2 times faster</span><span><i class="bench-tone--behind-3"></i>10 times faster, or more</span></div>
+
+<table class="bench-matrix"><thead><tr><th>Script</th>{% for name in scripts.columns %}<th>{{ name }}</th>{% endfor %}</tr></thead><tbody>
+{%- for script in scripts.scripts %}
+<tr><th scope="row">{{ script.title }}</th>{% for cell in script.engines %}<td class="bench-tone--{{ cell.tone }}">{% if cell.engine == "Jint" %}{{ cell.time }}{% else %}{{ cell.comparison }}{% if cell.wrong %}*{% endif %}{% endif %}</td>{% endfor %}</tr>
+{%- endfor %}
+</tbody></table>
+
+\* The engine gets a wrong result. The card of the script below says what is wrong.
+
+## Scripts
+
+{{ scripts.text }} Shorter is faster. Each card has its own scale.
+
+<div class="bench-legend"><span><i class="bench-key--jint"></i>Jint 5</span><span><i class="bench-key--jint4x"></i>Jint 4.x</span><span><i class="bench-key--other"></i>Other engines without native code</span><span><i class="bench-key--native"></i>V8, native</span></div>
+
+{% include "comparison", area: "scripts" %}
+
+## The first run
+
+{{ comparison.groups[1].text }} [Prepare a script](performance.md) that runs more than once, and only its first run
+costs this.
+
+{% include "comparison", area: "first" %}
+
+## Scripts that use .NET objects
+
+{{ comparison.groups[2].text }} ClearScript has two bars: ordinary host objects, and FastProxy, where you register each
+member. Okojo is missing because the measured version has no public way to use .NET objects.
+
+{% include "comparison", area: "interop" %}
+
+## .NET calls a function
+
+{{ comparison.groups[3].text }}
+
+{% include "comparison", area: "calls" %}
+
+## Memory
+
+What the engines without native code allocate for each script. The memory of V8 is native and cannot be measured the same way.
+
+<table class="bench-matrix"><thead><tr><th>Script</th>{% for cell in scripts.scripts[0].engines %}{% if cell.managed %}<th>{{ cell.name }}</th>{% endif %}{% endfor %}</tr></thead><tbody>
+{%- for script in scripts.scripts %}
+<tr><th scope="row">{{ script.title }}</th>{% for cell in script.engines %}{% if cell.managed %}<td{% if cell.engine == "Jint" %} class="bench-tone--jint"{% endif %}>{% if cell.time %}{{ cell.allocated }}{% else %}cannot run{% endif %}</td>{% endif %}{% endfor %}</tr>
+{%- endfor %}
+</tbody></table>
+
+{% if comparison.aot %}
+## Native AOT
+
+{{ comparison.groups[4].text }}
+
+{% include "comparison", area: "aot-start" %}
+
+{{ comparison.groups[5].text }}
+
+{% include "comparison", area: "aot-speed" %}
+
+These engines are missing:
+
+{% for reason in comparison.aot.missing %}- {{ reason | raw }}
+{% endfor %}
+What a .NET application has to do for its own types is on the page about [Native AOT](../reference/native-aot.md).
+{% endif %}
+## What each engine can do
+
+| | Jint 5 | NiL.JS | Okojo | YantraJS | V8 (ClearScript) |
+| --- | --- | --- | --- | --- | --- |
+| .NET | .NET Framework 4.7.2, .NET 10 | .NET Framework 4.6.1, .NET 8 | .NET 10 | .NET Standard 2.0, .NET 8 | .NET Framework 4.6.2, .NET 5 |
+| Native library | No | No | No | No | One for each platform |
+| Language | [99.9% of test262](../reference/ecmascript.md) | ES2015 | Without direct `eval`, `with` and legacy features | Strict mode only | As in Chrome |
+| `Intl`, `Temporal` | Both | Neither | `Intl` | Part of `Intl` | `Intl` |
+| .NET objects | [Any](clr-interop.md) | Any | In a package of its own | Any | Any |
+| ES modules | [Yes](modules.md) | Yes | Yes | Yes, and CommonJS | Yes, and CommonJS |
+| Limits | [Time, statements, memory, recursion](constraints.md) | Time | Time, instructions | None found | Memory and stack; the host can interrupt |
+| Debugger | [API and Chrome DevTools](debugging.md) | A callback for each statement | API | In progress | Chrome DevTools |
+| Web APIs, such as `fetch` | [Opt-in](web-apis.md) | No | In a package of its own | Timers, simple `fetch` | No |
+| Native AOT | [Yes](../reference/native-aot.md) | Most scripts fail | Yes | No | Yes |
+| License | BSD-2-Clause | BSD-3-Clause | MIT | Apache-2.0 | MIT |
+
+The .NET versions are the oldest that each engine supports. The rows come from the documentation of the engines at the
+measured versions; the rows for `Intl`, `Temporal` and Native AOT were tried out. The percentage is of the
+[test262](https://github.com/tc39/test262) cases that Jint runs.
+
+Jint 4.x is like Jint 5 in this table, but it also runs on .NET Framework 4.6.2 and has no Web APIs and no connection to
+Chrome DevTools.
+
+## How each engine runs code
+
+| Engine | How it runs JavaScript |
 | --- | --- |
-| [Jint](https://github.com/sebastienros/jint) | A fully managed tree-walking interpreter that executes prepared JavaScript syntax trees in-process. |
-| [NiL.JS](https://github.com/nilproject/NiL.JS) | A managed interpreter with an optimizing pass over its JavaScript syntax tree. |
-| [Okojo](https://github.com/akeit0/okojo) | A managed engine that compiles JavaScript to bytecode and executes it on a virtual machine. |
-| [YantraJS](https://github.com/yantrajs/yantra) | A managed compiler that emits .NET IL, which the CLR then compiles to native code. |
-| [ClearScript with V8](https://github.com/ClearFoundry/ClearScript) | A .NET binding to V8, Google's native multi-tier optimizing JavaScript JIT. |
+| [Jint](https://github.com/sebastienros/jint) 5 and 4.x | Interprets the syntax tree |
+| [NiL.JS](https://github.com/nilproject/NiL.JS) | Interprets an optimized syntax tree |
+| [Okojo](https://github.com/akeit0/okojo) | Interprets bytecode |
+| [YantraJS](https://github.com/yantrajs/yantra) | Compiles to .NET code |
+| [V8](https://v8.dev/) through [ClearScript](https://github.com/ClearFoundry/ClearScript) | Native: interprets bytecode, and compiles hot functions to machine code |
 
 Interpreters start quickly. Compilers need more time to prepare the code, and then run hot loops faster.
-
-## Script execution results
-
-Mean time in microseconds; lower is better. The colors rank the engines in each row. Results that are statistically
-tied share a color.
-
-<div class="benchmark-rank-legend" aria-label="Benchmark rank color scale">
-  <span><span class="benchmark-rank-swatch benchmark-rank-1"></span>Fastest</span>
-  <span><span class="benchmark-rank-swatch benchmark-rank-2"></span>Second</span>
-  <span><span class="benchmark-rank-swatch benchmark-rank-3"></span>Third</span>
-  <span><span class="benchmark-rank-swatch benchmark-rank-4"></span>Fourth</span>
-  <span><span class="benchmark-rank-swatch benchmark-rank-5"></span>Slowest</span>
-</div>
-
-| Workload | Jint prepared | NiL.JS | Okojo prepared | YantraJS | V8 compiled |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Minimal script | <span class="benchmark-result benchmark-rank-1">1.094</span> | <span class="benchmark-result benchmark-rank-2">2.883</span> | <span class="benchmark-result benchmark-rank-5">1,154.071</span> | <span class="benchmark-result benchmark-rank-3">126.579</span> | <span class="benchmark-result benchmark-rank-4">379.509</span> |
-| Expression evaluation | <span class="benchmark-result benchmark-rank-1">4.651</span> | <span class="benchmark-result benchmark-rank-2">25.992</span> | <span class="benchmark-result benchmark-rank-5">1,437.314</span> | <span class="benchmark-result benchmark-rank-3">129.352</span> | <span class="benchmark-result benchmark-rank-4">374.891</span> |
-| LINQ-style JavaScript | <span class="benchmark-result benchmark-rank-1">68.403</span> | <span class="benchmark-result benchmark-rank-4">3,865.936</span> | <span class="benchmark-result benchmark-rank-5">5,912.862</span> | <span class="benchmark-result benchmark-rank-2">316.724</span> | <span class="benchmark-result benchmark-rank-3">462.290</span> |
-| Dromaeo core evaluation | <span class="benchmark-result benchmark-rank-1">886.665</span> | <span class="benchmark-result benchmark-rank-3">1,382.077</span> | <span class="benchmark-result benchmark-rank-5">6,731.548</span> | <span class="benchmark-result benchmark-rank-4">4,839.609</span> | <span class="benchmark-result benchmark-rank-2">933.105</span> |
-| Array stress | <span class="benchmark-result benchmark-rank-2">2,212.058</span> | <span class="benchmark-result benchmark-rank-4">4,845.159</span> | <span class="benchmark-result benchmark-rank-5">5,546.651</span> | <span class="benchmark-result benchmark-rank-3">2,815.214</span> | <span class="benchmark-result benchmark-rank-1">2,035.717</span> |
-| Dromaeo 3D cube | <span class="benchmark-result benchmark-rank-3">4,607.760</span> | <span class="benchmark-result benchmark-rank-5">7,095.742</span> | <span class="benchmark-result benchmark-rank-4">6,826.450</span> | <span class="benchmark-result benchmark-rank-2">2,299.281</span> | <span class="benchmark-result benchmark-rank-1">1,361.995</span> |
-| JSON parsing | <span class="benchmark-result benchmark-rank-2">16,243.839</span> | <span class="benchmark-result benchmark-rank-5">126,595.546</span> | <span class="benchmark-result benchmark-rank-4">24,871.608</span> | <span class="benchmark-result benchmark-rank-3">24,030.128</span> | <span class="benchmark-result benchmark-rank-1">7,465.707</span> |
-| Dromaeo object arrays | <span class="benchmark-result benchmark-rank-2">14,574.726</span> | <span class="benchmark-result benchmark-rank-5">52,137.758</span> | <span class="benchmark-result benchmark-rank-4">40,069.776</span> | <span class="benchmark-result benchmark-rank-3">26,468.928</span> | <span class="benchmark-result benchmark-rank-1">13,511.360</span> |
-| Dromaeo regular expressions | <span class="benchmark-result benchmark-rank-1">71,958.764</span> | <span class="benchmark-result benchmark-rank-3">538,262.653</span> | <span class="benchmark-result benchmark-rank-5">1,873,094.293</span> | <span class="benchmark-result benchmark-rank-4">727,779.264</span> | <span class="benchmark-result benchmark-rank-2">105,206.432</span> |
-| Dromaeo object strings | <span class="benchmark-result benchmark-rank-2">38,511.691</span> | <span class="benchmark-result benchmark-rank-4">143,285.835</span> | <span class="benchmark-result benchmark-rank-3">55,635.516</span> | <span class="benchmark-result benchmark-rank-5">176,114.896</span> | <span class="benchmark-result benchmark-rank-1">5,837.141</span> |
-| Dromaeo Base64 strings | <span class="benchmark-result benchmark-rank-2">16,717.857</span> | <span class="benchmark-result benchmark-rank-4">32,092.329</span> | <span class="benchmark-result benchmark-rank-3">30,042.911</span> | <span class="benchmark-result benchmark-rank-5">35,415.762</span> | <span class="benchmark-result benchmark-rank-1">1,697.677</span> |
-| Stopwatch | <span class="benchmark-result benchmark-rank-3">85,204.309</span> | <span class="benchmark-result benchmark-rank-5">209,122.986</span> | <span class="benchmark-result benchmark-rank-4">155,504.922</span> | <span class="benchmark-result benchmark-rank-2">56,498.545</span> | <span class="benchmark-result benchmark-rank-1">14,161.990</span> |
-
-Each engine uses its cached form where it has one: `Prepared<Script>` for Jint, a parsed program for Okojo, and a
-compiled `V8Script` on a shared runtime for ClearScript. Every run gets a new engine or context.
-
-## Script-to-host interop results
-
-The same scripts call methods, read properties, pass strings and walk through an `int[]` of the host. Mean time in
-microseconds; lower is better.
-
-| Workload | Jint | NiL.JS | YantraJS | V8 FastProxy | V8 reflection |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Collection traversal | <span class="benchmark-result benchmark-rank-1">1,251.0</span> | <span class="benchmark-result benchmark-rank-1">1,242.7</span> | <span class="benchmark-result benchmark-rank-3">3,685.3</span> | <span class="benchmark-result benchmark-rank-4">8,779.5</span> | <span class="benchmark-result benchmark-rank-5">11,691.8</span> |
-| Method calls | <span class="benchmark-result benchmark-rank-2">1,440.0</span> | <span class="benchmark-result benchmark-rank-1">1,172.2</span> | <span class="benchmark-result benchmark-rank-3">2,102.4</span> | <span class="benchmark-result benchmark-rank-4">5,457.7</span> | <span class="benchmark-result benchmark-rank-5">16,108.5</span> |
-| Property access | <span class="benchmark-result benchmark-rank-2">1,489.8</span> | <span class="benchmark-result benchmark-rank-3">1,702.0</span> | <span class="benchmark-result benchmark-rank-1">1,451.9</span> | <span class="benchmark-result benchmark-rank-4">5,111.8</span> | <span class="benchmark-result benchmark-rank-5">12,875.7</span> |
-| String passing | <span class="benchmark-result benchmark-rank-1">522.4</span> | <span class="benchmark-result benchmark-rank-3">769.8</span> | <span class="benchmark-result benchmark-rank-2">577.5</span> | <span class="benchmark-result benchmark-rank-4">2,961.1</span> | <span class="benchmark-result benchmark-rank-5">5,263.2</span> |
-
-ClearScript has two columns: its ordinary host objects, which use reflection, and FastProxy, where you register each
-member. It has to cross from managed to native code for every call. Okojo is missing because the measured version has
-no public way to enable CLR access.
 
 ## How it was measured
 
 | | |
 | --- | --- |
-| Versions | Jint 4.16.0, NiL.JS 2.6.1722, Okojo 0.1.2-preview.1, YantraJS.Core 1.2.422, Microsoft.ClearScript.V8 7.5.1 |
-| Machine | AMD Ryzen 9 5950X, .NET 10.0.11, otherwise idle |
-| Tool | BenchmarkDotNet, all engines in one session |
-| Scripts | The same source for every engine, in strict mode |
-| Date | August 13, 2026 |
+| Jint | 5 at commit [{{ comparison.jint.commit }}](https://github.com/sebastienros/jint/commit/{{ comparison.jint.commit }}), 4.x at commit [{{ comparison.jint4x.commit }}](https://github.com/sebastienros/jint/commit/{{ comparison.jint4x.commit }}) ({{ comparison.jint4x.version }}) |
+| Other engines | NiL.JS {{ comparison.versions.niljs }}, Okojo {{ comparison.versions.okojo }}, YantraJS.Core {{ comparison.versions.yantrajs }}, Microsoft.ClearScript.V8 {{ comparison.versions.clearscript }} |
+| Machine | {{ comparison.machine }}. Jint 4.x and Okojo have no build for .NET 11 and run the one for .NET 10 |
+| Tool | {{ comparison.tool }}, all engines in one session. Times are medians |
+| Scripts | The same source for every engine, in strict mode, with a check of the result |
+| Equal | A difference below 10% counts as none: two runs of the same code can differ by that much |
+| Date | {{ comparison.date }} |
 
-Compare times only within a table. The memory of V8 itself is not in the allocation figures, and V8 also compiles and
-collects garbage on other threads.
+Compare times only within a card. V8 also compiles and collects garbage on other threads, which these times leave out.
 
-The [complete report](https://github.com/sebastienros/jint/blob/main/Jint.Benchmark/README.md) has the deviations,
-allocations, setup of each engine, older results and the commands to repeat it. To make your own scripts faster, see
-[Performance](performance.md).
+The [complete report](https://github.com/sebastienros/jint/blob/main/Jint.Benchmark/README.md) has the setup of each
+engine and the commands to repeat it, and
+[one file](https://github.com/sebastienros/jint/blob/main/Jint.Benchmark/engine-comparison-results.json) has every measured
+value. To make your own scripts faster, see [Performance](performance.md).

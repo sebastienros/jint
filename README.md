@@ -163,16 +163,14 @@ for engine lifetime, pooling, projection, and caching guidance.
 
 ## Benchmarks
 
-The repository's current default-job BenchmarkDotNet comparison uses each
-engine's recommended cached execution path:
+Each engine runs the same scripts in the form that it can keep between runs:
 
-- Jint is the fastest managed engine on 10 of 12 scripts and the fastest
-  interpreter on all 12.
-- Jint has the lowest managed allocation on 10 of 12 scripts.
-- Script-to-host interop is 3.4x to 11.2x faster than the measured ClearScript
-  lanes.
-- The startup-shaped minimal script runs in about 1.1 us with a prepared Jint
-  script, compared with about 380 us for the compiled V8 lane.
+<!-- comparison -->
+- **All engines:** Jint 5 is the fastest, or within 10% of it, in 3 of 12 scripts: eval, Arrays, Regular expressions. V8 is in 7: Modern JavaScript, Queries, JSON, Strings, Base64, 3D cube, Long loop.
+- **Engines without native code:** Jint 5 is the fastest, or within 10% of it, in 7 of 12, and allocates the least memory in 10.
+- **Jint 5 and 4.x:** Jint 5 is faster in 7 of 12 scripts, slower in 1 and about the same in 4.
+- **Scripts that use .NET objects:** V8 takes 11 to 12 times as long as Jint 5, because each access crosses into native code.
+<!-- endComparison -->
 
 Native V8 remains faster on long, compute-heavy loops. Managed allocation
 figures also cannot include V8's native heap. Read the

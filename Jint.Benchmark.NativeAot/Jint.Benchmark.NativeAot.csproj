@@ -1,0 +1,52 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- One engine of the comparison in a program of its own, for its size, its start and its speed as Native AOT.
+       Jint.Benchmark/run-aot-comparison.ps1 publishes it for each engine, and with ComparisonAot=False also as an
+       ordinary .NET program, to compare the start. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
+    <AssemblyName>$(ComparisonEngine)Comparison</AssemblyName>
+    <IsPackable>false</IsPackable>
+    <Nullable>enable</Nullable>
+    <PublishAot Condition="'$(ComparisonAot)' != 'False'">true</PublishAot>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <AssemblyOriginatorKeyFile>..\Jint\Jint.snk</AssemblyOriginatorKeyFile>
+    <SignAssembly>true</SignAssembly>
+    <NoWarn>$(NoWarn);CS8002</NoWarn>
+    <!-- The run shows what works. Some engines give many warnings. -->
+    <IlcTreatWarningsAsErrors>false</IlcTreatWarningsAsErrors>
+    <DefineConstants Condition="'$(ComparisonEngine)' != 'Jint4x'">$(DefineConstants);COMPARE_$(ComparisonEngine.ToUpperInvariant())</DefineConstants>
+    <DefineConstants Condition="'$(ComparisonEngine)' == 'Jint4x'">$(DefineConstants);JINT_4X</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\Jint.Benchmark\ComparisonEngines.cs" Link="ComparisonEngines.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(ComparisonEngine)' == 'Jint'">
+    <ProjectReference Include="..\Jint\Jint.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(ComparisonEngine)' == 'Jint4x'">
+    <Reference Include="Jint4x" HintPath="$(Jint4xAssembly)" Aliases="Jint4x" />
+  </ItemGroup>
+  <!-- Jint brings the parser. 4.x is a file here, so its packages are named. -->
+  <ItemGroup Condition="'$(ComparisonEngine)' == 'Jint4x'">
+    <PackageReference Include="Acornima" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(ComparisonEngine)' != 'Jint' and '$(ComparisonEngine)' != 'Jint4x'">
+    <Using Remove="Acornima" />
+    <Using Remove="Acornima.Ast" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(ComparisonEngine)' == 'NilJS'">
+    <PackageReference Include="NiL.JS" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(ComparisonEngine)' == 'Okojo'">
+    <PackageReference Include="Okojo" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(ComparisonEngine)' == 'YantraJS'">
+    <PackageReference Include="YantraJS.Core" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(ComparisonEngine)' == 'ClearScript'">
+    <PackageReference Include="Microsoft.ClearScript.V8" />
+    <PackageReference Include="Microsoft.ClearScript.V8.Native.win-x64" />
+    <PackageReference Include="Microsoft.ClearScript.V8.Native.linux-x64" />
+  </ItemGroup>
+</Project>

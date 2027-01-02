@@ -1,0 +1,10 @@
+[
+  { "engine": "NilJS", "script": "modern-language", "result": null, "reason": "no `super`, no generator methods and no nested destructuring" },
+  { "engine": "YantraJS", "script": "modern-language", "result": null, "reason": "a `Map` or an object with its own iterator gives no values" },
+  { "engine": "NilJS", "script": "dromaeo-object-regexp-modern", "result": "587736", "reason": "`match` without a match gives `undefined`, and `split` loses an empty part" },
+  { "engine": "YantraJS", "script": "dromaeo-object-array-modern", "result": "472750", "reason": "`unshift` leaves the array empty, so it does less work" },
+  { "engine": "YantraJS", "script": "dromaeo-object-string-modern", "result": "492200", "reason": "`substr` ignores the length" },
+  { "engine": "YantraJS", "script": "dromaeo-core-eval-modern", "result": "0", "reason": "code in `eval` cannot assign an outer variable" },
+  { "engine": "NilJS", "script": "native-aot", "result": null, "reason": "most scripts fail with an exception" },
+  { "engine": "YantraJS", "script": "native-aot", "result": null, "reason": "it does not start, and it compiles scripts to .NET code while it runs, which Native AOT does not allow" }
+]
