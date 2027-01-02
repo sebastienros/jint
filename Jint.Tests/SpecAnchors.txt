@@ -926,6 +926,7 @@ ecma262 sec-typedarraylength
 ecma262 sec-typedarraysetelement
 ecma262 sec-typeof-operator
 ecma262 sec-unary-minus-operator-runtime-semantics-evaluation
+ecma262 sec-unary-plus-operator-runtime-semantics-evaluation
 ecma262 sec-undefined
 ecma262 sec-updateempty
 ecma262 sec-utc-t

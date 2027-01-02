@@ -166,6 +166,42 @@ public class StringAppendPartsTests
         }
     }
 
+    /// <summary>
+    /// An assignment that appends to its variable reports an error where the same right-hand side does when another variable
+    /// takes the result: at the operator for <c>+</c>, and at the substitution for a template.
+    /// </summary>
+    [TestCase("s + bad")]
+    [TestCase("s + givesBad")]
+    [TestCase("s + givesObjects")]
+    [TestCase("s + big")]
+    [TestCase("`${s}<${bad}>`")]
+    [TestCase("`${s}<${givesBad}>`")]
+    [TestCase("`${s}<${givesObjects}>`")]
+    [TestCase("`${s}${1}${big}${2}`")]
+    public void AnAssignmentThatAppendsReportsAnErrorWhereItsRightSideDoes(string right)
+    {
+        // an operator makes one text of a right side before it extends a string in place, which this one cannot give
+        string[] appends = right == "s + big" ? [""] : ["", "s = s + 'b'; ", "s += 'b'; s += 'c'; "];
+        foreach (var scope in _scopes)
+        {
+            foreach (var append in appends)
+            {
+                ErrorPlace(scope, append + "s = " + right).Should().Be(ErrorPlace(scope, append + "r = " + right), scope + append);
+            }
+        }
+
+        static string ErrorPlace(string scope, string statements)
+        {
+            var engine = new Engine();
+            engine.SetValue("big", new LengthOnlyString(JsString.MaxLength));
+            engine.Execute("var bad = Symbol('x'), givesBad = { toString() { return bad; } }, givesObjects = { toString() { return {}; } };");
+
+            var exception = Invoking(() => engine.Evaluate(InScope(scope, statements + "; return s;"))).Should().Throw<JavaScriptException>().Which;
+
+            return exception.Message + exception.Location.Start + exception.Location.End + exception.JavaScriptStackTrace;
+        }
+    }
+
     /// <summary>A long part is kept as it is rather than copied, so what extends the variable later must not reach it.</summary>
     [TestCase("s += `${s}${(s += 'z', 1)}`;")]
     [TestCase("s += `${(s += 'z', 1)}${s}`;")]
