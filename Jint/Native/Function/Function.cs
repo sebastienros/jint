@@ -332,6 +332,14 @@ public abstract partial class Function : ObjectInstance, ICallable
 
     protected internal override void SetOwnProperty(JsValue property, PropertyDescriptor desc)
     {
+        if (!TrySetFieldProperty(property, desc))
+        {
+            base.SetOwnProperty(property, desc);
+        }
+    }
+
+    private protected override bool TrySetFieldProperty(JsValue property, PropertyDescriptor desc)
+    {
         if (CommonProperties.Prototype.Equals(property))
         {
             _prototypeDescriptor = desc;
@@ -349,8 +357,7 @@ public abstract partial class Function : ObjectInstance, ICallable
         }
         else
         {
-            base.SetOwnProperty(property, desc);
-            return;
+            return false;
         }
 
         // These own properties live in fields rather than in the property bag, so the base store's version
@@ -360,6 +367,7 @@ public abstract partial class Function : ObjectInstance, ICallable
         // Materializing a pending descriptor deliberately does not bump — that changes the descriptor, not
         // which names are own.
         unchecked { _propertiesVersion++; }
+        return true;
     }
 
     public override void RemoveOwnProperty(JsValue property)
