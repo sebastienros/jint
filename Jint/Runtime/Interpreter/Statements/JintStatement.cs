@@ -47,7 +47,7 @@ internal abstract class JintStatement
 
     /// <summary>
     /// Runs the statement without a <see cref="Completion"/> and without the checks of <see cref="Execute"/>, for a loop or a
-    /// function body whose statements all have an override of this (<see cref="CanExecuteDirect(Statement)"/>).
+    /// function body whose statements all have an override of this (<see cref="CanExecuteDirect(Statement, bool)"/>).
     /// </summary>
     /// <returns>
     /// <see langword="null"/> when the statement completed normally, whose value nothing can observe there, and otherwise
@@ -77,12 +77,12 @@ internal abstract class JintStatement
     /// statement and for all that are nested in it:
     /// </para>
     /// <list type="bullet">
-    /// <item>It is an expression, a declaration with <c>var</c>, <c>let</c> or <c>const</c>, an <c>if</c>, a block, a jump or
-    /// empty.</item>
-    /// <item>It is left at its end, or with a <c>return</c>, a throw, or a <c>break</c> or <c>continue</c> without a label. The
-    /// last two are for a loop around the statement, because no loop and no <c>switch</c> is in it.</item>
+    /// <item>It is an expression, a declaration with <c>var</c>, <c>let</c> or <c>const</c>, an <c>if</c>, a block, a loop without
+    /// a label, a jump or empty. The body of a loop has no loop in it.</item>
+    /// <item>It is left at its end, or with a <c>return</c>, a throw, or a <c>break</c> or <c>continue</c> without a label. Such a
+    /// jump is for the innermost loop around it, which takes it: no <c>switch</c> is there, and none leaves a loop.</item>
     /// <item>It registers no resource to dispose and declares no function or class. So nothing but the restored scope is due when
-    /// a block in it is left.</item>
+    /// a block in it is left. A loop restores its scopes and closes its iterator itself.</item>
     /// </list>
     /// <para>
     /// It does not promise that the statement cannot suspend (<see cref="SuspensionPoints.MaySuspend"/>), that no closure keeps a
@@ -90,7 +90,9 @@ internal abstract class JintStatement
     /// statements. The caller asks for those.
     /// </para>
     /// </remarks>
-    internal static bool CanExecuteDirect(Statement statement)
+    /// <param name="statement">The statement.</param>
+    /// <param name="insideLoop">Whether it is in the body of a loop, where no other loop is admitted.</param>
+    internal static bool CanExecuteDirect(Statement statement, bool insideLoop)
     {
         switch (statement.Type)
         {
@@ -110,19 +112,36 @@ internal abstract class JintStatement
 
             case NodeType.VariableDeclaration:
                 // using/await using declarations register dispose resources
-                return ((VariableDeclaration) statement).Kind
-                    is VariableDeclarationKind.Var
-                    or VariableDeclarationKind.Let
-                    or VariableDeclarationKind.Const;
+                return !DeclaresResource(statement);
+
+            case NodeType.ForStatement:
+                return !insideLoop
+                       && !DeclaresResource(((ForStatement) statement).Init)
+                       && CanExecuteDirect(((ForStatement) statement).Body, insideLoop: true);
+
+            case NodeType.ForInStatement:
+                return !insideLoop && CanExecuteDirect(((ForInStatement) statement).Body, insideLoop: true);
+
+            case NodeType.ForOfStatement:
+                return !insideLoop
+                       && !((ForOfStatement) statement).Await
+                       && !DeclaresResource(((ForOfStatement) statement).Left)
+                       && CanExecuteDirect(((ForOfStatement) statement).Body, insideLoop: true);
+
+            case NodeType.WhileStatement:
+                return !insideLoop && CanExecuteDirect(((WhileStatement) statement).Body, insideLoop: true);
+
+            case NodeType.DoWhileStatement:
+                return !insideLoop && CanExecuteDirect(((DoWhileStatement) statement).Body, insideLoop: true);
 
             case NodeType.IfStatement:
                 // A chain of else if can have thousands of arms, so it is walked in a loop.
                 var ifStatement = (IfStatement) statement;
-                while (CanExecuteDirect(ifStatement.Consequent))
+                while (CanExecuteDirect(ifStatement.Consequent, insideLoop))
                 {
                     if (ifStatement.Alternate is not IfStatement elseIf)
                     {
-                        return ifStatement.Alternate is null || CanExecuteDirect(ifStatement.Alternate);
+                        return ifStatement.Alternate is null || CanExecuteDirect(ifStatement.Alternate, insideLoop);
                     }
 
                     ifStatement = elseIf;
@@ -131,7 +150,7 @@ internal abstract class JintStatement
                 return false;
 
             case NodeType.BlockStatement:
-                return CanExecuteDirect(in ((BlockStatement) statement).Body);
+                return CanExecuteDirect(in ((BlockStatement) statement).Body, insideLoop);
 
             // Among them the function that sloppy code may declare as a branch: if (c) function f() {}
             default:
@@ -142,11 +161,11 @@ internal abstract class JintStatement
     /// <summary>
     /// The same for every statement of a list.
     /// </summary>
-    internal static bool CanExecuteDirect(in NodeList<Statement> statements)
+    internal static bool CanExecuteDirect(in NodeList<Statement> statements, bool insideLoop)
     {
         foreach (var statement in statements.AsSpan())
         {
-            if (!CanExecuteDirect(statement))
+            if (!CanExecuteDirect(statement, insideLoop))
             {
                 return false;
             }
@@ -154,6 +173,9 @@ internal abstract class JintStatement
 
         return true;
     }
+
+    private static bool DeclaresResource(Node? node)
+        => node is VariableDeclaration { Kind: VariableDeclarationKind.Using or VariableDeclarationKind.AwaitUsing };
 
     /// <summary>
     /// Adds the labels stacked above the innermost one to an iteration statement's label set, once, as the label stack

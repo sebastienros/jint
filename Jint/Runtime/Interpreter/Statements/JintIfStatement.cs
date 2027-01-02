@@ -87,7 +87,7 @@ internal sealed class JintIfStatement : JintStatement<IfStatement>
     }
 
     /// <summary>
-    /// See <see cref="JintStatement.ExecuteDirect"/>. <see cref="JintStatement.CanExecuteDirect(Statement)"/> guarantees that
+    /// See <see cref="JintStatement.ExecuteDirect"/>. <see cref="JintStatement.CanExecuteDirect(Statement, bool)"/> guarantees that
     /// neither branch is a FunctionDeclaration (no AnnexB handling) and that the branches can run this way too; the
     /// frame cannot suspend (no resume probes).
     /// </summary>

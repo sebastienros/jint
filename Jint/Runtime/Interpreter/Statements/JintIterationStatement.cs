@@ -25,6 +25,38 @@ internal abstract class JintIterationStatement<T> : JintStatement<T> where T : S
     internal sealed override void SetEnclosingLabels(string[] labels) => _enclosingLabels = labels;
 
     /// <summary>
+    /// See <see cref="JintStatement.ExecuteDirect"/>. The loop takes the jumps of its own body, so none comes out of here.
+    /// </summary>
+    internal sealed override JsValue? ExecuteDirect(EvaluationContext context)
+    {
+        context.ChargeStatement(_statement);
+
+        // A function body that runs directly leaves the flag as its caller has it, and the loop asks for it.
+        var completion = context.CompletionValuesObservable ? ExecuteUnobserved(context) : ExecuteInternal(context);
+        return completion.Type switch
+        {
+            CompletionType.Normal => null,
+            CompletionType.Throw => context.Thrown.With(in completion),
+            _ => completion.Value,
+        };
+    }
+
+    // Out of line for its handler: of the calls in each other, only the outermost comes here.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private Completion ExecuteUnobserved(EvaluationContext context)
+    {
+        context.CompletionValuesObservable = false;
+        try
+        {
+            return ExecuteInternal(context);
+        }
+        finally
+        {
+            context.CompletionValuesObservable = true;
+        }
+    }
+
+    /// <summary>
     /// Runs the whole loop over a <see cref="LoopBody"/>: the body, <paramref name="update"/> and <paramref name="test"/> in
     /// turn, and for <c>for</c> and <c>while</c> the test once before. A throw ends the loop as it does when the body runs as
     /// the statement it is.

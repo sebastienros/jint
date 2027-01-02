@@ -334,7 +334,7 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
     /// <summary>
     /// The same in an environment of its own. The <c>finally</c> leaves it after an exception too: what takes that may be in
     /// the same function, and goes on in the environment that is current then. There is no resource to dispose
-    /// (<see cref="JintStatement.CanExecuteDirect(Statement)"/>).
+    /// (<see cref="JintStatement.CanExecuteDirect(Statement, bool)"/>).
     /// </summary>
     private JsValue? ExecuteDirectInScope(EvaluationContext context)
     {

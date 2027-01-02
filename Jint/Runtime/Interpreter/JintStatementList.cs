@@ -117,7 +117,7 @@ internal sealed class JintStatementList
         }
 
         _jintStatements = jintStatements;
-        _isDirectBody = letsThrowsPass && statement is FunctionBody && JintStatement.CanExecuteDirect(in statements);
+        _isDirectBody = letsThrowsPass && statement is FunctionBody && JintStatement.CanExecuteDirect(in statements, insideLoop: false);
     }
 
     internal int Count => _jintStatements.Length;

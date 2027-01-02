@@ -61,7 +61,7 @@ internal sealed class LoopBody
     {
         if (body.BlockStatement is not { } block)
         {
-            if (!JintStatement.CanExecuteDirect(statement))
+            if (!JintStatement.CanExecuteDirect(statement, insideLoop: true))
             {
                 return null;
             }
@@ -69,7 +69,7 @@ internal sealed class LoopBody
             return new LoopBody(isBlock: false, body.Statement is JintEmptyStatement ? null : body.Statement, list: null, scope: null, resetLayout: null, firstResetSlot: 0);
         }
 
-        if (!JintStatement.CanExecuteDirect(in ((NestedBlockStatement) statement).Body))
+        if (!JintStatement.CanExecuteDirect(in ((NestedBlockStatement) statement).Body, insideLoop: true))
         {
             return null;
         }
