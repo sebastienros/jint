@@ -565,7 +565,7 @@ public sealed class ScriptFunction : Function, IConstructor
             // recursive pool so another simultaneously live frame can reuse env + slots.
             if (funcEnv._slots is { } recursiveSlots)
             {
-                System.Array.Clear(recursiveSlots, 0, recursiveSlots.Length);
+                ClearSlots(recursiveSlots);
             }
             var pool = _envReuse as RecursiveEnvPool;
             if (pool is null)
@@ -583,7 +583,7 @@ public sealed class ScriptFunction : Function, IConstructor
             var definition = _functionDefinition!;
             if (funcEnv._slots is { } slots)
             {
-                System.Array.Clear(slots, 0, slots.Length);
+                ClearSlots(slots);
                 definition.ParkSlots(slots);
             }
 
@@ -610,6 +610,24 @@ public sealed class ScriptFunction : Function, IConstructor
                 funcEnv._inUse = false;
                 ReferenceField.Set(ref _envReuse, funcEnv);
             }
+        }
+    }
+
+    /// <summary>
+    /// Clears the slots of an activation. Most functions have a few, for which a loop costs less than the call.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void ClearSlots(Binding[] slots)
+    {
+        if (slots.Length > 4)
+        {
+            System.Array.Clear(slots, 0, slots.Length);
+            return;
+        }
+
+        for (var i = 0; i < slots.Length; i++)
+        {
+            slots[i] = default;
         }
     }
 
@@ -883,7 +901,7 @@ public sealed class ScriptFunction : Function, IConstructor
     private JsValue CallLeaf(bool strict)
     {
         var engine = _engine;
-        engine.EnterLeafCallExecutionContext(_scriptOrModule, _environment!, _privateEnvironment, _realm, this, strict);
+        engine.EnterFunctionExecutionContext(this, _environment!, strict);
         try
         {
             var context = engine._evaluationContext;
@@ -1095,7 +1113,7 @@ public sealed class ScriptFunction : Function, IConstructor
     private ObjectInstance ConstructSynthesized(JsCallArguments arguments, JsValue newTarget, ObjectInstance? instance)
     {
         var engine = _engine;
-        engine.EnterLeafCallExecutionContext(_scriptOrModule, _environment!, _privateEnvironment, _realm, this, strict: true);
+        engine.EnterFunctionExecutionContext(this, _environment!, strict: true);
         try
         {
             var context = engine._evaluationContext;

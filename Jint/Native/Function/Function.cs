@@ -594,23 +594,11 @@ public abstract partial class Function : ObjectInstance, ICallable
     internal FunctionEnvironment PrepareForOrdinaryCall(JsValue newTarget, JintFunctionDefinition.State state, bool strict)
     {
         var localEnv = JintEnvironment.NewFunctionEnvironment(_engine, this, newTarget, state);
-        var calleeRealm = _realm;
-
-        var calleeContext = new ExecutionContext(
-            _scriptOrModule,
-            lexicalEnvironment: localEnv,
-            variableEnvironment: localEnv,
-            _privateEnvironment,
-            calleeRealm,
-            generator: null,
-            function: this,
-            strict: strict);
 
         // If callerContext is not already suspended, suspend callerContext.
         // Push calleeContext onto the execution context stack; calleeContext is now the running execution context.
         // NOTE: Any exception objects produced after this point are associated with calleeRealm.
-
-        _engine.EnterExecutionContext(in calleeContext);
+        _engine.EnterFunctionExecutionContext(this, localEnv, strict);
         return localEnv;
     }
 

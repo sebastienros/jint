@@ -2648,27 +2648,13 @@ public sealed partial class Engine : IDisposable
     }
 
     /// <summary>
-    /// Pushes the execution context for an env-less leaf call (State.SupportsLeafCall): both
-    /// environment slots point at the function's captured environment — no callee
-    /// FunctionEnvironment exists for such frames.
+    /// Pushes the execution context of a call or construction of <paramref name="function"/>. A call that needs no
+    /// environment of its own (State.SupportsLeafCall) runs in the one that the function captured.
     /// </summary>
-    internal void EnterLeafCallExecutionContext(
-        IScriptOrModule? scriptOrModule,
-        Environment environment,
-        PrivateEnvironment? privateEnvironment,
-        Realm realm,
-        Native.Function.Function function,
-        bool strict)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void EnterFunctionExecutionContext(Native.Function.Function function, Environment environment, bool strict)
     {
-        _executionContexts.Push(new ExecutionContext(
-            scriptOrModule,
-            lexicalEnvironment: environment,
-            variableEnvironment: environment,
-            privateEnvironment,
-            realm,
-            generator: null,
-            function: function,
-            strict: strict));
+        _executionContexts.PushFunction(function, environment, strict);
         if (_beginsImplicitOperations)
         {
             BeginImplicitOperation();
