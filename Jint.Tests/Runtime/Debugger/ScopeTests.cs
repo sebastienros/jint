@@ -749,6 +749,8 @@ last();";
         "Local: arguments=object x=3 | Block: l=2 | Closure: a=1 arguments=object g=function")]
     [TestCase("const f = a => { let l = 2;\nreturn a + l; }; f(1);",
         "Block: l=2 | Local: a=1")]
+    [TestCase("function f(a, b = 2) { var v = 3; function g() {}\nreturn a; } f(1);",
+        "Local: a=1 arguments=object b=2 g=function v=3")]
     public void LexicalNamesOfAFunctionAreListedInOneScope(string script, string expected)
     {
         var prepared = Engine.PrepareScript(script);
@@ -777,5 +779,22 @@ last();";
             ObjectInstance => "object",
             _ => value.ToString(),
         };
+    }
+
+    /// <summary>
+    /// A function without lexical names keeps its slots with a debugger, and they come before what is added later.
+    /// </summary>
+    [TestCase("function f(a, b) { var v = 3;\nreturn a; } f(1);", "a b v arguments")]
+    [TestCase("function f(a, b = 2) { var v = 3;\nreturn a; } f(1);", "a b v arguments")]
+    public void AFunctionWithoutLexicalNamesListsItsArgumentsObjectLast(string script, string expected)
+    {
+        string actual = null;
+        TestHelpers.TestAtBreak(engine =>
+        {
+            engine.Debugger.BreakPoints.Set(new BreakPoint(2, 0));
+            engine.Execute(script);
+        }, (_, info) => actual = string.Join(" ", info.CurrentScopeChain.Single(static x => x.ScopeType == DebugScopeType.Local).BindingNames));
+
+        actual.Should().Be(expected);
     }
 }
