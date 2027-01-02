@@ -1,0 +1,4 @@
+page: errors
+kind: fix
+title: "The debugger hears of a throw in `async () => expression`"
+refs: [5354]
