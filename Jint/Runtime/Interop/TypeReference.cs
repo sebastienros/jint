@@ -314,7 +314,11 @@ public sealed class TypeReference : Constructor, IObjectWrapper
         {
             var key = jsString.ToString();
 
-            if (_properties?.TryGetValue(key, out var descriptor) != true)
+            // These names belong to the function, also when they find a static member, as `name` finds `Name`.
+            if (_properties?.TryGetValue(key, out var descriptor) != true
+                && !CommonProperties.Name.Equals(property)
+                && !CommonProperties.Length.Equals(property)
+                && !CommonProperties.Prototype.Equals(property))
             {
                 descriptor = CreatePropertyDescriptor(key);
                 if (!ReferenceEquals(descriptor, PropertyDescriptor.Undefined))

@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using Jint.Runtime.Descriptors;
 
 namespace Jint.Native.Object;
@@ -16,6 +15,18 @@ namespace Jint.Native.Object;
 /// populating a fresh <see cref="JsObject"/> through these helpers: those build directly into the
 /// hidden-class representation instead of deoptimizing out of it.
 /// </para>
+/// <para>
+/// The write reaches a property wherever the object keeps it, such as the <c>name</c>, <c>length</c> and
+/// <c>prototype</c> of a function. Two kinds of object are exceptions:
+/// </para>
+/// <list type="bullet">
+/// <item><description>The <c>length</c> of an array stays an array length. The write takes the value and the
+/// writability, drops the elements past the new end, and raises a <c>RangeError</c> for any other value. An
+/// element past the end makes the array longer, also when its <c>length</c> is not writable.</description></item>
+/// <item><description>An object whose properties come from somewhere else, such as a wrapped CLR object, the
+/// characters of a string or a host type that overrides <see cref="ObjectInstance.GetOwnProperty(JsValue)"/>, goes on
+/// answering from there, whatever is written under such a name.</description></item>
+/// </list>
 /// </summary>
 public partial class ObjectInstance
 {
@@ -48,7 +59,15 @@ public partial class ObjectInstance
     /// </remarks>
     public void DefineOwnPropertyUnchecked(string name, PropertyDescriptor value)
     {
-        SetProperty(name, value);
+        // A plain object keeps every property in its storage, so it needs no JsString to ask for a field.
+        if (this is JsObject)
+        {
+            SetProperty(name, value);
+        }
+        else
+        {
+            DefineOwnPropertyUnchecked(JsString.Create(name), value);
+        }
     }
 
     /// <summary>
@@ -80,8 +99,21 @@ public partial class ObjectInstance
     /// </remarks>
     public void DefineOwnPropertyUnchecked(JsValue property, PropertyDescriptor value)
     {
-        SetProperty(property, value);
+        // As SetProperty does, and for the same reason: a pending Initialize() must not replace what is stored here.
+        EnsureInitialized();
+        if (!TrySetFieldProperty(property, value))
+        {
+            SetProperty(property, value);
+        }
     }
+
+    /// <summary>
+    /// Stores <paramref name="desc"/> when this object keeps <paramref name="property"/> in a field and not in the property
+    /// storage, and returns whether it did. An override raises <see cref="_propertiesVersion"/> when an inline cache can
+    /// depend on the field. An object that only has to prepare for the store, or to notice it, does so and returns
+    /// <see langword="false"/>.
+    /// </summary>
+    private protected virtual bool TrySetFieldProperty(JsValue property, PropertyDescriptor desc) => false;
 
     /// <summary>
     /// Stores <paramref name="value"/> as a configurable, enumerable, writable own data property named
@@ -120,9 +152,8 @@ public partial class ObjectInstance
     /// sharing a layout share one hidden class.
     /// </para>
     /// </remarks>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void DefineOwnDataPropertyUnchecked(string name, JsValue value)
     {
-        SetProperty(name, new PropertyDescriptor(value, PropertyFlag.ConfigurableEnumerableWritable));
+        DefineOwnPropertyUnchecked(name, new PropertyDescriptor(value, PropertyFlag.ConfigurableEnumerableWritable));
     }
 }

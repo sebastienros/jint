@@ -1,0 +1,4 @@
+page: clr
+kind: fix
+title: "A static `Prototype`, `Name` or `Length` leaves a type reference alone"
+refs: [5349]

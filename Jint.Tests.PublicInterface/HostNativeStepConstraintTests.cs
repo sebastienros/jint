@@ -274,6 +274,73 @@ public class HostNativeStepConstraintTests
         => Invoking(() => RunOverCollections(script, statements: 3)).Should().ThrowExactly<StatementsCountOverflowException>();
 
     /// <summary>
+    /// The spread of an array reads each element from the first hole on by itself, and a hole costs a script nothing to
+    /// make. The limit is passed while the first hole is read, and nobody may read the last one.
+    /// </summary>
+    [TestCase("[...holes]")]
+    [TestCase("[0, ...holes, 1]")]
+    [TestCase("f(...holes)")]
+    [TestCase("new Base(...holes)")]
+    [TestCase("new Derived()")]
+    public void ACancellationStopsTheSpreadOfAnArrayWithHoles(string script)
+    {
+        using var cancellation = new CancellationTokenSource();
+        var engine = new Engine(options => options.ObserveCancellation(cancellation.Token));
+
+        SpreadHoles(engine, script, onFirst: cancellation.Cancel).Should().BeOfType<ExecutionCanceledException>();
+    }
+
+#if NET8_0_OR_GREATER
+    [TestCase("[...holes]")]
+    [TestCase("f(...holes)")]
+    [TestCase("new Derived()")]
+    public void ATimeLimitStopsTheSpreadOfAnArrayWithHoles(string script)
+    {
+        var clock = new FakeTimeProvider();
+        var engine = new Engine(options =>
+        {
+            options.Constraints.TimeProvider = clock;
+            options.LimitExecutionTime(TimeSpan.FromSeconds(1));
+        });
+
+        SpreadHoles(engine, script, onFirst: () => clock.Advance(TimeSpan.FromSeconds(2))).Should().BeOfType<TimeoutException>();
+    }
+#endif
+
+    [TestCase("[...holes]")]
+    [TestCase("f(...holes)")]
+    [TestCase("new Derived()")]
+    public void AStatementBudgetBoundsTheSpreadOfAnArrayWithHoles(string script)
+    {
+        var engine = new Engine(options => options.LimitStatements(5));
+
+        SpreadHoles(engine, script, onFirst: static () => { }).Should().BeOfType<StatementsCountOverflowException>();
+    }
+
+    private static Exception? SpreadHoles(Engine engine, string script, Action onFirst)
+    {
+        var lastWasRead = false;
+        engine.SetValue("first", new ClrFunction(engine, "first", (_, _) =>
+        {
+            onFirst();
+            return JsValue.Undefined;
+        }));
+        engine.SetValue("last", new ClrFunction(engine, "last", (_, _) =>
+        {
+            lastWasRead = true;
+            return JsValue.Undefined;
+        }));
+        engine.Execute("const holes = new Array(100000); function f() { }");
+        engine.Execute("class Base { } class Derived extends Base { constructor() { super(...holes); } }");
+        engine.Execute("Object.defineProperty(Array.prototype, 0, { get: first }); Object.defineProperty(Array.prototype, 99999, { get: last });");
+
+        var exception = Caught.Exception(() => engine.Evaluate(script));
+
+        lastWasRead.Should().BeFalse("the spread has to stop, but ended with {0}", exception?.Message);
+        return exception;
+    }
+
+    /// <summary>
     /// What the charge comes to for 100,000 elements: ten statements for each loop over them, the consumer's and that
     /// of every lazy helper before it, and one for the script itself. Many short loops are charged as one long one is.
     /// </summary>
