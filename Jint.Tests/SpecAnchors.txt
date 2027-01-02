@@ -433,6 +433,7 @@ ecma262 sec-initializehostdefinedrealm
 ecma262 sec-initializeinstanceelements
 ecma262 sec-initializetypedarrayfromarraybuffer
 ecma262 sec-initializetypedarrayfromarraylike
+ecma262 sec-initializetypedarrayfromlist
 ecma262 sec-initializetypedarrayfromtypedarray
 ecma262 sec-innermoduleevaluation
 ecma262 sec-installerrorcause
