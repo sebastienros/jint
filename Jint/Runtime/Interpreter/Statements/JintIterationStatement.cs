@@ -29,6 +29,8 @@ internal abstract class JintIterationStatement<T> : JintStatement<T> where T : S
     /// </summary>
     internal sealed override JsValue? ExecuteDirect(EvaluationContext context)
     {
+        // The head can throw without saying where, and a branch or a block around the loop has not said it either.
+        context.PrepareFor(_statement);
         context.ChargeStatement(_statement);
 
         // A function body that runs directly leaves the flag as its caller has it, and the loop asks for it.
