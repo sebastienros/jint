@@ -58,6 +58,9 @@ internal sealed class JintMemberExpression : JintExpression
     // that actually add properties to ShapeBuilding objects so read-only member nodes stay compact.
     private ShapeAddCache? _shapeAddCache;
 
+    // Whether this write has added a property to an untouched object before; see TryAddFirstProperty.
+    private bool _addedFirstProperty;
+
     private sealed class ShapeAddCache
     {
         public Shape FromShape = null!;
@@ -1740,6 +1743,14 @@ internal sealed class JintMemberExpression : JintExpression
                     return true;
                 }
             }
+            else if (baseObject._properties is null && baseObject is JsObject untouched)
+            {
+                if (TryAddFirstProperty(engine, untouched, determinedProperty, rval))
+                {
+                    result = rval;
+                    return true;
+                }
+            }
             else if ((baseObject._type & (InternalTypes.PlainObject | InternalTypes.BuiltinShapeMode)) != InternalTypes.Empty)
             {
                 PropertyDescriptor? descriptor;
@@ -2079,6 +2090,40 @@ internal sealed class JintMemberExpression : JintExpression
 
         shapeObj.ApplyCachedShapeAdd(cache.ToShape, cache.Slot, value);
         return true;
+    }
+
+    /// <summary>
+    /// The first property of an object that <c>{}</c> created, from the second time that this write meets one: the object
+    /// gets a shape, so that the writes after this one find their transitions in their caches.
+    /// </summary>
+    /// <remarks>
+    /// The write decides it and not the literal, because an object that is used as a map starts with <c>{}</c> too, and
+    /// its keys are computed. A write that runs once, as in the set-up of a script, would create shapes that nothing
+    /// shares. An object with another prototype comes from a constructor, which decides for itself
+    /// (<c>ScriptFunction.CheckCtorShapeEligibility</c>), or from <c>Object.create</c>.
+    /// </remarks>
+    private bool TryAddFirstProperty(Engine engine, JsObject target, JsString determinedProperty, JsValue value)
+    {
+        var objectConstructor = engine.Realm.Intrinsics.Object;
+        if (!ReferenceEquals(target._prototype, objectConstructor.PrototypeObject)
+            || !target.IsVirginPlainObject
+            || Shape.IsIntegerIndexLikeKey(determinedProperty.ToString()))
+        {
+            return false;
+        }
+
+        if (!_addedFirstProperty)
+        {
+            _addedFirstProperty = true;
+            return false;
+        }
+
+        objectConstructor.StartShapeBuilding(target);
+
+        return _shapeAddCache is { } addCache
+               && ReferenceEquals(target.ShapeOf, addCache.FromShape)
+               && TryApplyCachedShapeAdd(addCache, target, value)
+               || TryPopulateAndApplyShapeAdd(target, target.ShapeOf, determinedProperty, value);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
