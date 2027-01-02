@@ -504,7 +504,7 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
             // A throw out of the declarations (step 8), the test, the update or a body that is not a block (step 12) is the
             // completion the resources are disposed with, as a throw out of a block's statements is the block's. So is a
             // return() resumption at a yield there, which HandleException turns into its return completion.
-            completion = JintStatementList.HandleException(context, abrupt, this);
+            completion = JintStatementList.HandleException(context, abrupt, _statement);
             unwinding = false;
         }
         finally

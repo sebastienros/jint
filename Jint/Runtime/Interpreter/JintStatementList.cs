@@ -270,7 +270,7 @@ internal sealed class JintStatementList
         }
         catch (Exception ex) when (LeavingOnException(context, suspendable, ex, ref abrupt))
         {
-            c = HandleException(context, abrupt, temp[i].Statement);
+            c = HandleException(context, abrupt, temp[i].Statement._statement);
             unwinding = false;
         }
         catch (Exception ex) when (LacksLocation(ex))
@@ -326,7 +326,7 @@ internal sealed class JintStatementList
         // resume position to clear.
         catch (Exception ex) when (TakesAbruptCompletion(context, _letsThrowsPass, ex, ref abrupt))
         {
-            return HandleException(context, abrupt, statement);
+            return HandleException(context, abrupt, statement._statement);
         }
         catch (Exception ex) when (LacksLocation(ex))
         {
@@ -437,6 +437,17 @@ internal sealed class JintStatementList
         => (exception is GeneratorReturnException || ThrowCompletion.Is(exception)) && ExceptionFilter.Keep(exception, ref abrupt);
 
     /// <summary>
+    /// The exception filter of code that has no statement list around it and only has to say where a throw was: the
+    /// initializer of a class element, or the expression that is the body of an arrow function. It takes a throw that has no
+    /// location yet. One that has a location passes, because rethrowing it at each level would cost a nested dispatch (see
+    /// <see cref="IsAbruptCompletion"/>).
+    /// </summary>
+    internal static bool IsThrowWithoutLocation(Exception exception, [NotNullWhen(true)] ref Exception? abrupt)
+        => (exception is not JavaScriptException error || error.Location == default)
+           && ThrowCompletion.Is(exception)
+           && ExceptionFilter.Keep(exception, ref abrupt);
+
+    /// <summary>
     /// Whether <paramref name="exception"/> is one of .NET that has no JavaScript location yet. Only the innermost statement
     /// list or block attaches it and throws again; for those further out <see cref="IsAbruptCompletion"/> says why that
     /// matters.
@@ -451,17 +462,17 @@ internal sealed class JintStatementList
     internal static void AttachLocation(Engine engine, Exception exception, Node statement)
         => ExceptionDataHelper.TryAttachJavaScriptLocation(exception, engine, engine._lastSyntaxElement ?? statement);
 
-    internal static Completion HandleException(EvaluationContext context, Exception exception, JintStatement? s)
+    internal static Completion HandleException(EvaluationContext context, Exception exception, Node node)
     {
         // A return() resumption that a yield inside this statement received: the statement ends with that return
         // completion, exactly as it would had the yield been the whole statement (the ReturnRequested test in
         // Execute). It is not an exception as far as the script or the debugger is concerned.
         if (exception is GeneratorReturnException generatorReturn)
         {
-            return new Completion(CompletionType.Return, generatorReturn.Value, s!._statement);
+            return new Completion(CompletionType.Return, generatorReturn.Value, node);
         }
 
-        var completion = CreateThrowCompletion(context.Engine, exception, s!._statement);
+        var completion = CreateThrowCompletion(context.Engine, exception, node);
 
         // A throw raised while a return() resumption is on its way out - an iterator's return() failing as the loop
         // or pattern it belongs to is closed (https://tc39.es/ecma262/#sec-iteratorclose) - replaces that return

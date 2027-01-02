@@ -344,7 +344,7 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
         // Keep in step with the catches in JintStatementList.Execute.
         catch (Exception ex) when (JintStatementList.TakesAbruptCompletion(context, _letsThrowsPass, ex, ref abrupt))
         {
-            blockValue = JintStatementList.HandleException(context, abrupt, _singleStatement);
+            blockValue = JintStatementList.HandleException(context, abrupt, _singleStatement!._statement);
         }
         catch (Exception ex) when (JintStatementList.LacksLocation(ex))
         {
