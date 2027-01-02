@@ -624,6 +624,25 @@ internal sealed partial class NumberPrototype : NumberInstance
             return double.IsNegativeInfinity(m) ? "-Infinity" : "Infinity";
         }
 
+        var stringBuilder = new ValueStringBuilder(stackalloc char[64]);
+        AppendFiniteNumber(ref stringBuilder, m);
+        return stringBuilder.ToString();
+    }
+
+    /// <summary>Appends the text that <see cref="ToNumberString(double)"/> gives for <paramref name="m"/>.</summary>
+    internal static void AppendNumberString(ref ValueStringBuilder stringBuilder, double m)
+    {
+        if (m == 0 || double.IsNaN(m) || double.IsInfinity(m))
+        {
+            stringBuilder.Append(ToNumberString(m));
+            return;
+        }
+
+        AppendFiniteNumber(ref stringBuilder, m);
+    }
+
+    private static void AppendFiniteNumber(ref ValueStringBuilder stringBuilder, double m)
+    {
         var builder = new DtoaBuilder(stackalloc char[SmallDtoaLength]);
 
         DtoaNumberFormatter.DoubleToAscii(
@@ -634,8 +653,6 @@ internal sealed partial class NumberPrototype : NumberInstance
             out var negative,
             out var decimal_point);
 
-
-        var stringBuilder = new ValueStringBuilder(stackalloc char[64]);
         if (negative)
         {
             stringBuilder.Append('-');
@@ -681,7 +698,5 @@ internal sealed partial class NumberPrototype : NumberInstance
 
             stringBuilder.Append(exponent);
         }
-
-        return stringBuilder.ToString();
     }
 }

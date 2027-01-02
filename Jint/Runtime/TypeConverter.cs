@@ -1,6 +1,7 @@
 ﻿using System.Globalization;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Text;
 using Jint.Native;
 using Jint.Native.Number;
 using Jint.Native.Object;
@@ -1016,6 +1017,42 @@ public static class TypeConverter
         }
 
         return NumberPrototype.ToNumberString(d);
+    }
+
+    /// <summary>The text of a small non-negative integer, which is made once; null for every other number.</summary>
+    internal static string? CachedText(double d)
+    {
+        var integer = (int) d;
+        var temp = intToString;
+        return integer == d && (uint) integer < (uint) temp.Length ? temp[integer] : null;
+    }
+
+    /// <summary>
+    /// Appends the text that <see cref="ToString(double)"/> gives for <paramref name="d"/>, without a string of its own.
+    /// </summary>
+    internal static void AppendNumber(ref ValueStringBuilder builder, double d)
+    {
+        if (CachedText(d) is { } cached)
+        {
+            builder.Append(cached);
+            return;
+        }
+
+        AppendUncachedNumber(ref builder, d);
+    }
+
+    /// <summary><see cref="AppendNumber"/> for a number that <see cref="CachedText"/> has no text for.</summary>
+    internal static void AppendUncachedNumber(ref ValueStringBuilder builder, double d)
+    {
+        if (!CanBeStringifiedAsLong(d))
+        {
+            NumberPrototype.AppendNumberString(ref builder, d);
+            return;
+        }
+
+        // Room for a sign and the 16 digits of a safe integer: the builder formats in place only where the text fits.
+        builder.EnsureCapacity(builder.Length + 20);
+        builder.Append((long) d);
     }
 
     /// <summary>
