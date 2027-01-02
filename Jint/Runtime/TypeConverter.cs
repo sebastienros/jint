@@ -1051,6 +1051,12 @@ public static class TypeConverter
             return;
         }
 
+        AppendUncachedNumber(ref builder, d);
+    }
+
+    /// <summary><see cref="AppendNumber"/> for a number that <see cref="CachedText"/> has no text for.</summary>
+    internal static void AppendUncachedNumber(ref ValueStringBuilder builder, double d)
+    {
         if (!CanBeStringifiedAsLong(d))
         {
             NumberPrototype.AppendNumberString(ref builder, d);

@@ -37,6 +37,10 @@ internal sealed class JintAssignmentExpression : JintExpression
     // variable, the `+` or the template. An error is reported there, as the operator or the template reports it. Null for +=.
     private readonly Expression? _appendingExpression;
 
+    // Whether the last right-hand side appended to a string was a number that may be stored or computed unboxed: the next
+    // one is then read so. Only a hint, both ways of reading it mean the same.
+    private bool _appendsUnboxed;
+
     // Slot-location cache for the discard-mode fast path; see SlotLocationCache for the
     // validity reasoning (with-statement shadowing, pooling, sharing by function instances).
     private SlotLocationCache _slotCache;
@@ -638,7 +642,7 @@ internal sealed class JintAssignmentExpression : JintExpression
         DeclarativeEnvironment environment,
         Binding[]? slots,
         int slotIndex,
-        JsString left,
+        JsString.ConcatenatedString left,
         bool ownsString)
     {
         var length = left.Length;
@@ -647,42 +651,149 @@ internal sealed class JintAssignmentExpression : JintExpression
             return AppendTemplate(context, _rightTemplate, environment, slots, slotIndex, left, length);
         }
 
-        var rval = EvaluateOperandNumberOrValue(context, _right, _rightIsBinary, out var number);
-        if (_appendingExpression is not null)
+        if (_appendsUnboxed)
         {
-            // as the operator does, whose left operand is a string here: also for a result that is too long
-            context.ReportErrorsAt(_appendingExpression);
-        }
-        else if (rval is not null)
-        {
-            context.ReportErrorsAt(_expression, rval);
+            return AppendNumber(context, environment, slots, slotIndex, left, length, ownsString, boxed: null);
         }
 
-        // null for a number, which an append in place writes without a string of its own
-        var right = rval is null ? null : TypeConverter.ToPrimitive(rval);
-        if (left is not JsString.ConcatenatedString appended)
+        var rval = _right.GetValue(context);
+        string? text;
+        if (rval.IsString())
         {
-            return AppendToFirst(context, left, TypeConverter.ToJsString(right ?? JsNumber.Create(number)));
+            text = rval.ToString();
         }
-
-        var realm = context.Engine.Realm;
-        var text = right is null ? null : TypeConverter.ToString(right);
-        if (!(ownsString && _rightIsLiteral && appended.IsExtensibleFrom(length))
-            && !StillOwns(environment, slots, slotIndex, appended, length))
+        else if (rval is JsNumber boxed)
         {
-            return appended.AsReadAt(length).Append(realm, text ?? TypeConverter.ToString(number));
-        }
-
-        if (text is null)
-        {
-            appended.AppendInPlace(realm, number);
+            // a small integer has a box and a text that are made once
+            text = TypeConverter.CachedText(boxed._value);
+            if (text is null)
+            {
+                // a variable that is not in a slot holds the box, so there is none to spare
+                _appendsUnboxed = _right is not JintIdentifierExpression { ReadsSlot: false };
+                return AppendNumber(context, environment, slots, slotIndex, left, length, ownsString, boxed);
+            }
         }
         else
         {
-            appended.AppendInPlace(realm, text);
+            text = ConvertToText(context, rval);
         }
 
+        return AppendText(context, environment, slots, slotIndex, left, length, ownsString, text);
+    }
+
+    /// <summary>
+    /// The first append of <c>s = s + t</c>, or of a template that begins with <c>s</c>: <c>s</c> holds a string that no
+    /// append has made. Apart from <see cref="AppendRight"/>, whose cost is that of every append after it.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private JsString AppendRightToFirst(EvaluationContext context, DeclarativeEnvironment environment, Binding[] slots, int slotIndex, JsString left)
+    {
+        if (_rightTemplate is not null)
+        {
+            // never null: there is nothing yet to extend in place
+            return AppendTemplate(context, _rightTemplate, environment, slots, slotIndex, left, left.Length)!;
+        }
+
+        var rval = _right.GetValue(context);
+
+        // also for a result that is too long
+        context.ReportErrorsAt(_appendingExpression!);
+        return AppendToFirst(context, left, TypeConverter.ToJsString(TypeConverter.ToPrimitive(rval)));
+    }
+
+    /// <summary>
+    /// The text of a right-hand side, whose conversion reports an error at the operator: the <c>+</c> or the <c>+=</c>.
+    /// </summary>
+    private string ConvertToText(EvaluationContext context, JsValue value)
+    {
+        context.ReportErrorsAt(_appendingExpression ?? _expression, value);
+        return TypeConverter.ToString(TypeConverter.ToPrimitive(value));
+    }
+
+    /// <summary>
+    /// The <c>+</c> reports a result that is too long at itself. Only then is the node set, not on every append.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void ReportTooLongAtOperator(EvaluationContext context, int length, int added)
+    {
+        if ((long) length + added > JsString.MaxLength && _appendingExpression is not null)
+        {
+            context.ReportErrorsAt(_appendingExpression);
+        }
+    }
+
+    /// <summary>
+    /// <see cref="AppendRight"/> for a right-hand side that is the number <paramref name="boxed"/>, or that was a number the
+    /// last time and is now read without a box. An append in place writes a number without a string of its own.
+    /// </summary>
+    /// <remarks>
+    /// Apart from <see cref="AppendRight"/>, which the JIT inlines into the lanes of <c>+=</c>: the unboxed read of every
+    /// kind of operand came with it, and tripled the frame that each append of a string sets up.
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private JsString? AppendNumber(
+        EvaluationContext context,
+        DeclarativeEnvironment environment,
+        Binding[]? slots,
+        int slotIndex,
+        JsString.ConcatenatedString left,
+        int length,
+        bool ownsString,
+        JsNumber? boxed)
+    {
+        double number;
+        if (boxed is not null)
+        {
+            number = boxed._value;
+        }
+        else if (EvaluateOperandNumberOrValue(context, _right, _rightIsBinary, out number) is { } rval)
+        {
+            _appendsUnboxed = false;
+            var text = ConvertToText(context, rval);
+            return AppendText(context, environment, slots, slotIndex, left, length, ownsString, text);
+        }
+
+        ReportTooLongAtOperator(context, length, JsString.MaxNumberLength);
+        var realm = context.Engine.Realm;
+        if (!MayExtend(environment, slots, slotIndex, left, length, ownsString))
+        {
+            return left.AsReadAt(length).Append(realm, TypeConverter.ToString(number));
+        }
+
+        left.AppendInPlace(realm, number);
         return null;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private JsString? AppendText(
+        EvaluationContext context,
+        DeclarativeEnvironment environment,
+        Binding[]? slots,
+        int slotIndex,
+        JsString.ConcatenatedString left,
+        int length,
+        bool ownsString,
+        string text)
+    {
+        ReportTooLongAtOperator(context, length, text.Length);
+        var realm = context.Engine.Realm;
+        if (!MayExtend(environment, slots, slotIndex, left, length, ownsString))
+        {
+            return left.AsReadAt(length).Append(realm, text);
+        }
+
+        left.AppendInPlace(realm, text);
+        return null;
+    }
+
+    /// <summary>
+    /// <see cref="StillOwns"/>, without the lookup when a literal right-hand side ran nothing that could end the ownership.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool MayExtend(DeclarativeEnvironment environment, Binding[]? slots, int slotIndex, JsString.ConcatenatedString left, int length, bool ownsString)
+    {
+        return (ownsString && _rightIsLiteral && left.IsExtensibleFrom(length))
+               || StillOwns(environment, slots, slotIndex, left, length);
     }
 
     /// <summary>
@@ -885,22 +996,45 @@ internal sealed class JintAssignmentExpression : JintExpression
         var length = concatenated is null ? 0 : concatenated.Length;
 
         JsValue newLeftValue;
-        if (_operator == Operator.AdditionAssignment && (concatenated is not null || _appendingExpression is not null))
+        if (concatenated is not null && _operator == Operator.AdditionAssignment)
         {
-            var appended = AppendRight(context, environment, slots, slotIndex, concatenated ?? (JsString) originalLeftValue, ownsString: false);
+            var appended = AppendRight(context, environment, slots, slotIndex, concatenated, ownsString: false);
             if (appended is null)
             {
-                result = originalLeftValue;
+                result = concatenated;
                 return CompoundOutcome.DoneOwned;
             }
 
             newLeftValue = appended;
+        }
+        else if (_appendingExpression is not null)
+        {
+            newLeftValue = AppendRightToFirst(context, environment, slots, slotIndex, (JsString) originalLeftValue);
         }
         else
         {
             var rval = _right.GetValue(context);
             newLeftValue = ComputeCompound(context, concatenated is null ? originalLeftValue : concatenated.AsReadAt(length), rval);
         }
+
+        result = newLeftValue;
+        return StoreCompound(context, environment, slots, slotIndex, originalLeftValue, newLeftValue);
+    }
+
+    /// <summary>
+    /// Stores the result of <see cref="TryCompoundSlotValue"/>. Apart from it, because an append in place stores nothing
+    /// and should not set up the frame for it.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private CompoundOutcome StoreCompound(
+        EvaluationContext context,
+        DeclarativeEnvironment environment,
+        Binding[] slots,
+        int slotIndex,
+        JsValue originalLeftValue,
+        JsValue newLeftValue)
+    {
+        ref var binding = ref slots[slotIndex];
 
         // Through the slot already resolved, re-validated as TryAssignSlot does; the full store only if the
         // right-hand side replaced the slot array or changed the binding's state. A string the append has just
@@ -926,7 +1060,6 @@ internal sealed class JintAssignmentExpression : JintExpression
             environment.SetMutableBinding(_leftIdentifier!.Identifier.Key, newLeftValue, context.Engine.ExecutionContext.Strict);
         }
 
-        result = newLeftValue;
         return outcome;
     }
 
@@ -1314,7 +1447,8 @@ internal sealed class JintAssignmentExpression : JintExpression
                 _initialized = true;
             }
 
-            if (_numericFastPath && TryAssignNumeric(context))
+            // not where the variable has held a string: that lane would read it again only to decline
+            if (_numericFastPath && _append is null && TryAssignNumeric(context))
             {
                 return;
             }
