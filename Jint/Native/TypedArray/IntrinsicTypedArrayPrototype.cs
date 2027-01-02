@@ -972,7 +972,6 @@ internal sealed partial class IntrinsicTypedArrayPrototype : Prototype
         var targetByteOffset = target._byteOffset;
 
         var srcType = source._arrayElementType;
-        var srcElementSize = srcType.GetElementSize();
         var srcLength = srcRecord.TypedArrayLength;
         var srcByteOffset = source._byteOffset;
 
@@ -1022,20 +1021,38 @@ internal sealed partial class IntrinsicTypedArrayPrototype : Prototype
                 srcByteIndex = srcByteOffset;
             }
 
-            var limit = targetByteIndex + targetElementSize * srcLength;
-            var processed = 0;
-            while (targetByteIndex < limit)
-            {
-                var value = srcBuffer.GetValueFromBuffer(srcByteIndex, srcType, isTypedArray: true, ArrayBufferOrder.Unordered);
-                targetBuffer.SetValueInBuffer(targetByteIndex, targetType, value, isTypedArray: true, ArrayBufferOrder.Unordered);
-                srcByteIndex += srcElementSize;
-                targetByteIndex += targetElementSize;
+            ConvertElements(_engine, srcBuffer, srcByteIndex, srcType, targetBuffer, targetByteIndex, targetType, srcLength);
+        }
+    }
 
-                if (++processed % ConstraintCheckInterval == 0)
-                {
-                    _engine.Constraints.Check();
-                }
+    /// <summary>
+    /// The loop that https://tc39.es/ecma262/#sec-settypedarrayfromtypedarray and
+    /// https://tc39.es/ecma262/#sec-initializetypedarrayfromtypedarray share: reads <paramref name="count"/> elements of
+    /// one type and writes them as another. The two buffers must not be the same one.
+    /// </summary>
+    internal static void ConvertElements(
+        Engine engine,
+        JsArrayBuffer source,
+        int sourceByteIndex,
+        TypedArrayElementType sourceType,
+        JsArrayBuffer target,
+        int targetByteIndex,
+        TypedArrayElementType targetType,
+        uint count)
+    {
+        var sourceElementSize = sourceType.GetElementSize();
+        var targetElementSize = targetType.GetElementSize();
+        for (uint i = 0; i < count; i++)
+        {
+            if (i > 0 && i % ConstraintCheckInterval == 0)
+            {
+                engine.Constraints.Check();
             }
+
+            var value = source.GetValueFromBuffer(sourceByteIndex, sourceType, isTypedArray: true, ArrayBufferOrder.Unordered);
+            target.SetValueInBuffer(targetByteIndex, targetType, value, isTypedArray: true, ArrayBufferOrder.Unordered);
+            sourceByteIndex += sourceElementSize;
+            targetByteIndex += targetElementSize;
         }
     }
 

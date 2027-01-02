@@ -89,6 +89,11 @@ internal sealed partial class IntrinsicTypedArrayConstructor : Constructor
         var invoker = mapping ? CallbackInvoker.Create(_engine, (ICallable) mapFunction, 2) : default;
         for (ulong k = 0; k < len; ++k)
         {
+            if (k > 0 && k % Engine.ConstraintCheckInterval == 0)
+            {
+                _engine.Constraints.Check();
+            }
+
             var Pk = JsNumber.Create(k);
             var kValue = arrayLike.Get(Pk);
             JsValue mappedValue;
