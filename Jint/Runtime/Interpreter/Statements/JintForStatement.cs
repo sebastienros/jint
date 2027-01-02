@@ -616,7 +616,7 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
             && (!_shouldCreatePerIterationEnvironment || _canReuseIterationEnvironment)
             && LoopBody.CanRun(context))
         {
-            return RunLoop(context, _loopBody, _test, _increment, testFirst: true);
+            return RunLoop<LoopBody.ForLoop>(context, _loopBody, _test, _increment);
         }
 
         return ExecuteStatements(context, initialValue, skipTestOnce, resumeUpdateOnce, restoredIterationEnv, flattenActive);

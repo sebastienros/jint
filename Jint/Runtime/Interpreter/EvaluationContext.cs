@@ -59,6 +59,13 @@ internal sealed class EvaluationContext
         _statementCounter = null;
     }
 
+    private ThrownValue? _thrown;
+
+    /// <summary>
+    /// What a <c>throw</c> gives to the statements around it when they run directly.
+    /// </summary>
+    internal ThrownValue Thrown => _thrown ??= new ThrownValue();
+
     public readonly Engine Engine;
     public bool DebugMode => Engine._isDebugMode;
 

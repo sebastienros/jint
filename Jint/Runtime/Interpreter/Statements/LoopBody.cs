@@ -22,6 +22,9 @@ internal sealed class LoopBody
     private readonly JintStatementList? _list;
     private readonly bool _isBlock;
 
+    // What _single evaluates, when it is a statement that only discards the value of an expression.
+    private readonly JintExpression? _expression;
+
     // The statements of a pass for the amortized checks. A block in an if makes its own.
     private readonly int _steps;
 
@@ -33,6 +36,7 @@ internal sealed class LoopBody
     {
         _isBlock = isBlock;
         _single = single;
+        _expression = (single as JintExpressionStatement)?.DiscardedExpression;
         _list = list is { Count: > 0 } ? list : null;
         _steps = Math.Max(1, list?.Count ?? 1);
         Scope = scope;
@@ -104,7 +108,23 @@ internal sealed class LoopBody
     /// </summary>
     private readonly struct SmallBody;
 
+    /// <summary>
+    /// A <see cref="SmallBody"/> that is an expression. The loop evaluates it without the statement around it. All loops share
+    /// the call in that statement, so what the JIT expects there is often the expression of another loop.
+    /// </summary>
+    private readonly struct ExpressionBody;
+
     private readonly struct AnyBody;
+
+    /// <summary>
+    /// The kinds of loops that <see cref="RunPasses"/> drives. Each gets machine code of its own, which the JIT makes from what
+    /// it saw in loops of that kind only.
+    /// </summary>
+    internal readonly struct ForLoop;
+
+    internal readonly struct WhileLoop;
+
+    internal readonly struct DoWhileLoop;
 
     /// <summary>
     /// What the position stands for that <see cref="RunPasses"/> or <see cref="RunPass"/> has written: the statement of the
@@ -114,70 +134,92 @@ internal sealed class LoopBody
 
     /// <summary>
     /// Runs the passes of a <c>for</c>, <c>while</c> or <c>do-while</c> loop: the body, <paramref name="update"/> and
-    /// <paramref name="test"/> in turn, and with <paramref name="testFirst"/> the test once before. Returns null when the loop
-    /// ended normally or with a <c>break</c>, and otherwise what ended it.
+    /// <paramref name="test"/> in turn, and for <c>for</c> and <c>while</c> the test once before. Returns null when the loop ended
+    /// normally or with a <c>break</c>, and otherwise what ended it.
     /// </summary>
     /// <remarks>
     /// This method has no exception handler, and must not get one. What a handler or its filter uses lives on the stack and not
     /// in a register, and for a body of one small statement that is a good part of the pass. The caller has the handler.
     /// </remarks>
+    /// <typeparam name="TLoop"><see cref="ForLoop"/>, <see cref="WhileLoop"/> or <see cref="DoWhileLoop"/>.</typeparam>
     /// <param name="context">The context of the engine.</param>
     /// <param name="scope">The environment of <see cref="Scope"/>.</param>
     /// <param name="outer">The environment of the test and the update, when there is a <paramref name="scope"/>.</param>
     /// <param name="test">The test of the loop.</param>
     /// <param name="update">What runs after each pass.</param>
-    /// <param name="testFirst">Whether the test runs before the first pass.</param>
     /// <param name="position">
     /// Receives what runs, for <see cref="NodeAt"/>. It is negative while the test or the update runs, whose throw is no
     /// completion of the body, and always for a body that is no block, which lets every exception go on.
     /// </param>
-    internal JsValue? RunPasses(
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal JsValue? RunPasses<TLoop>(
         EvaluationContext context,
         DeclarativeEnvironment? scope,
         Environment? outer,
         JintExpression? test,
         JintExpression? update,
-        bool testFirst,
-        ref int position)
-        => _list is null && scope is null && _resetLayout is null
-            ? RunPasses<SmallBody>(context, scope, outer, test, update, testFirst, ref position)
-            : RunPasses<AnyBody>(context, scope, outer, test, update, testFirst, ref position);
+        ref int position) where TLoop : struct
+    {
+        if (_list is not null || scope is not null || _resetLayout is not null)
+        {
+            return Drive<TLoop, AnyBody>(context, scope, outer, test, update, ref position);
+        }
 
+        return _expression is null
+            ? Drive<TLoop, SmallBody>(context, scope, outer, test, update, ref position)
+            : Drive<TLoop, ExpressionBody>(context, scope, outer, test, update, ref position);
+    }
+
+    /// <typeparam name="TLoop">The kind of the loop.</typeparam>
     /// <typeparam name="TBody">
-    /// <see cref="SmallBody"/> or <see cref="AnyBody"/>. Each gets machine code of its own, and the first has so few values
-    /// to keep that they fit into registers.
+    /// <see cref="ExpressionBody"/>, <see cref="SmallBody"/> or <see cref="AnyBody"/>. Each gets machine code of its own, and
+    /// the first two have so few values to keep that they fit into registers.
     /// </typeparam>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private JsValue? RunPasses<TBody>(
+    private JsValue? Drive<TLoop, TBody>(
         EvaluationContext context,
         DeclarativeEnvironment? scope,
         Environment? outer,
         JintExpression? test,
         JintExpression? update,
-        bool testFirst,
-        ref int position) where TBody : struct
+        ref int position)
+        where TLoop : struct
+        where TBody : struct
     {
-        if (typeof(TBody) == typeof(SmallBody))
+        if (typeof(TBody) != typeof(AnyBody))
         {
             scope = null;
         }
 
-        if (testFirst && test is not null && !test.GetBooleanValue(context))
+        if (typeof(TLoop) != typeof(ForLoop))
         {
-            return null;
+            update = null;
         }
 
         // In locals, because the JIT reads a field again after each call.
         var single = _single;
-        var list = typeof(TBody) == typeof(SmallBody) ? null : _list;
-        var resetLayout = typeof(TBody) == typeof(SmallBody) ? null : _resetLayout;
+        var expression = _expression;
+        var list = typeof(TBody) != typeof(AnyBody) ? null : _list;
+        var resetLayout = typeof(TBody) != typeof(AnyBody) ? null : _resetLayout;
         var singlePosition = _isBlock ? 0 : -1;
         var discardsUpdate = update is { HasDiscardFastPath: true };
-        do
+        for (var skipTest = typeof(TLoop) == typeof(DoWhileLoop); skipTest || test is null || test.GetBooleanValue(context); skipTest = false)
         {
-            var end = typeof(TBody) == typeof(SmallBody)
-                ? RunSmall(context, single, singlePosition, ref position)
-                : Run(context, scope, single, list, resetLayout, singlePosition, ref position);
+            JsValue? end = null;
+            if (typeof(TBody) == typeof(ExpressionBody))
+            {
+                context.RunAmortizedConstraintChecks();
+                position = singlePosition;
+                context.ChargeStatement(single!._statement);
+                expression!.EvaluateAndDiscard(context);
+            }
+            else
+            {
+                end = typeof(TBody) == typeof(SmallBody)
+                    ? RunSmall(context, single, singlePosition, ref position)
+                    : Run(context, scope, single, list, resetLayout, singlePosition, ref position);
+            }
+
             if (end is not null && !ReferenceEquals(end, LoopJump.Continue))
             {
                 return ReferenceEquals(end, LoopJump.Break) ? null : end;
@@ -202,7 +244,7 @@ internal sealed class LoopBody
                     update.Evaluate(context);
                 }
             }
-        } while (test is null || test.GetBooleanValue(context));
+        }
 
         return null;
     }

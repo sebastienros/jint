@@ -27,7 +27,7 @@ internal sealed class JintDoWhileStatement : JintIterationStatement<DoWhileState
     {
         if (_loopBody is not null && LoopBody.CanRun(context))
         {
-            return RunLoop(context, _loopBody, _test, update: null, testFirst: false);
+            return RunLoop<LoopBody.DoWhileLoop>(context, _loopBody, _test, update: null);
         }
 
         return ExecuteStatements(context);

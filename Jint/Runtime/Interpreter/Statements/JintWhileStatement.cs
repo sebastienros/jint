@@ -29,7 +29,7 @@ internal sealed class JintWhileStatement : JintIterationStatement<WhileStatement
     {
         if (_loopBody is not null && LoopBody.CanRun(context))
         {
-            return RunLoop(context, _loopBody, _test, update: null, testFirst: true);
+            return RunLoop<LoopBody.WhileLoop>(context, _loopBody, _test, update: null);
         }
 
         return ExecuteStatements(context);

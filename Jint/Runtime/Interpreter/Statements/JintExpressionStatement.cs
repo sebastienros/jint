@@ -55,6 +55,12 @@ internal sealed class JintExpressionStatement : JintStatement<ExpressionStatemen
     }
 
     /// <summary>
+    /// The expression when all that <see cref="ExecuteDirect"/> does is to charge for the statement and to discard the value of
+    /// this, and otherwise null.
+    /// </summary>
+    internal JintExpression? DiscardedExpression => _expressionCanDiscard ? _expression : null;
+
+    /// <summary>
     /// Evaluates the expression for its side effects only. Its evaluation tracks the current node for errors.
     /// </summary>
     internal override JsValue? ExecuteDirect(EvaluationContext context)

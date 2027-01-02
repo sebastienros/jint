@@ -30,11 +30,11 @@ internal abstract class JintIterationStatement<T> : JintStatement<T> where T : S
     /// the statement it is.
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private protected Completion RunLoop(EvaluationContext context, LoopBody body, JintExpression? test, JintExpression? update, bool testFirst)
+    private protected Completion RunLoop<TLoop>(EvaluationContext context, LoopBody body, JintExpression? test, JintExpression? update) where TLoop : struct
     {
         if (body.Scope is not { } block)
         {
-            return RunPasses(context, body, scope: null, outer: null, test, update, testFirst);
+            return RunPasses<TLoop>(context, body, scope: null, outer: null, test, update);
         }
 
         var engine = context.Engine;
@@ -42,7 +42,7 @@ internal abstract class JintIterationStatement<T> : JintStatement<T> where T : S
         var scope = block.TakeEnvironment(engine, block.State.Layout!, outer);
         try
         {
-            return RunPasses(context, body, scope, outer, test, update, testFirst);
+            return RunPasses<TLoop>(context, body, scope, outer, test, update);
         }
         finally
         {
@@ -51,21 +51,20 @@ internal abstract class JintIterationStatement<T> : JintStatement<T> where T : S
         }
     }
 
-    private Completion RunPasses(
+    private Completion RunPasses<TLoop>(
         EvaluationContext context,
         LoopBody body,
         DeclarativeEnvironment? scope,
         Environment? outer,
         JintExpression? test,
-        JintExpression? update,
-        bool testFirst)
+        JintExpression? update) where TLoop : struct
     {
         var position = -1;
         Exception? abrupt = null;
         JsValue? end = null;
         try
         {
-            end = body.RunPasses(context, scope, outer, test, update, testFirst, ref position);
+            end = body.RunPasses<TLoop>(context, scope, outer, test, update, ref position);
         }
         catch (Exception ex) when (position >= 0 && JintStatementList.TakesAbruptCompletion(context, letsThrowsPass: true, ex, ref abrupt))
         {
