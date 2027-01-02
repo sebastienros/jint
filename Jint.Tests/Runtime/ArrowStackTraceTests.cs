@@ -158,21 +158,60 @@ public class ArrowStackTraceTests
         Run(block: false).Should().Equal(Run(block: true).Select(report => AtExpression(report, source, failure)));
     }
 
-    [TestCase("a + 1n")]
-    [TestCase("a.missing.b")]
-    [TestCase("(1).toFixed(a + 200)")]
-    [TestCase("inner(a)")]
-    [TestCase("(await a) + 1n")]
-    [TestCase("(await a).missing.b")]
-    [TestCase("inner(await a)")]
-    [TestCase("[await a, await inner(a)]")]
+    private static readonly string[] _asyncFailures =
+    [
+        "a + 1n",
+        "a.missing.b",
+        "JSON.parse('{')",
+        "(1).toFixed(a + 200)",
+        "inner(a)",
+        "(await a) + 1n",
+        "(await a).missing.b",
+        "JSON.parse(await '{')",
+        "inner(await a)",
+        "[await a, await inner(a)]",
+    ];
+
+    [TestCaseSource(nameof(_asyncFailures))]
     public void AnErrorInAnAsyncExpressionBodyIsReportedAsInABlockBody(string failure)
     {
         string Run(bool block) => CreateEngine(Source("(a)", failure, block, "async "))
             .Evaluate("run(() => { return f(1).then(() => 'no error', e => e.stack); })", "b.js")
             .UnwrapIfPromise(TestBudgets.WedgeCeiling).ToString();
 
-        Run(block: false).Should().Be(Run(block: true)).And.Contain("at ");
+        Run(block: false).Should().Be(Run(block: true)).And.Contain("at f (a.js:2:");
+    }
+
+    [TestCaseSource(nameof(_asyncFailures))]
+    public void TheDebuggerIsToldOnceOfAnErrorInAnAsyncExpressionBody(string failure)
+    {
+        List<string> Run(bool block)
+        {
+            var reports = new List<string>();
+            var engine = CreateEngine(Source("(a)", failure, block, "async "), o => o.Debugger.Enabled = true);
+            engine.Debugger.ExceptionThrown += (_, e) => reports.Add($"{e.ThrownValue} at {e.Location} in {e.CallStack[0].FunctionName}");
+            engine.Evaluate("run(() => { return f(1).then(() => 'no error', e => 'rejected'); })", "b.js")
+                .UnwrapIfPromise(TestBudgets.WedgeCeiling).ToString().Should().Be("rejected");
+            return reports;
+        }
+
+        var source = Source("(a)", failure, block: true, "async ");
+        var reports = Run(block: false);
+
+        reports.Should().ContainSingle();
+        reports.Should().Equal(Run(block: true).Select(report => AtExpression(report, source, failure)));
+    }
+
+    [Test]
+    public void AnExceptionOfTheHostInAnAsyncExpressionBodyHasItsLocation()
+    {
+        string Run(bool block)
+        {
+            var engine = CreateEngine(Source("(a)", "hostFails()", block, "async "));
+            return Describe(() => engine.Invoke("f", 1));
+        }
+
+        Run(block: false).Should().Be(Run(block: true)).And.Contain("at f (a.js:2:");
     }
 
     [Test]
