@@ -403,8 +403,7 @@ public sealed partial class ArrayPrototype : ArrayInstance
     [JsFunction(Length = 1)]
     private JsValue LastIndexOf(JsValue thisObject, JsCallArguments arguments)
     {
-        var o = ArrayOperations.For(_realm, thisObject, forWrite: false);
-        var len = o.GetLongLength();
+        var len = GetSearchLength(thisObject, out var array, out var o);
         if (len == 0)
         {
             return JsNumber.IntegerNegativeOne;
@@ -420,22 +419,13 @@ public sealed partial class ArrayPrototype : ArrayInstance
 
         // Fast path: dense JsArray scan avoids the per-element HasProperty + Get virtual call pair,
         // mirroring indexOf's lane. Indices at or beyond _dense are holes, so the scan starts at the
-        // last dense slot within the requested range and a null slot is skipped as a hole.
-        if (thisObject is JsArray { CanUseFastAccess: true } fast && fast._dense is { } dense)
+        // last dense slot within the requested range.
+        if (array is { CanUseFastAccess: true, _dense: { } dense })
         {
-            var start = (int) System.Math.Min(k, dense.Length - 1);
-            for (var index = start; index >= 0; index--)
-            {
-                var v = dense[index];
-                if (v is not null && v == searchElement)
-                {
-                    return JsNumber.Create((uint) index);
-                }
-            }
-
-            return JsNumber.IntegerNegativeOne;
+            return JsNumber.Create(FindStrictlyEqual<Backwards>(dense, searchElement, (int) System.Math.Min(k, dense.Length - 1), end: -1));
         }
 
+        o ??= ArrayOperations.For(_realm, thisObject, forWrite: false);
         var i = (ulong) k;
         for (; ; i--)
         {
@@ -894,8 +884,7 @@ public sealed partial class ArrayPrototype : ArrayInstance
     [JsFunction(Length = 1, FastCall = true)]
     private JsValue Includes(JsValue thisObject, JsValue arg0, JsValue arg1)
     {
-        var o = ArrayOperations.For(_realm, thisObject, forWrite: false);
-        var len = (long) o.GetLongLength();
+        var len = (long) GetSearchLength(thisObject, out var array, out var o);
 
         if (len == 0)
         {
@@ -912,9 +901,16 @@ public sealed partial class ArrayPrototype : ArrayInstance
         }
 
         // Fast path: dense JsArray scan avoids the per-element virtual call through ArrayOperations.Get.
-        if (thisObject is JsArray { CanUseFastAccess: true } fast && fast._dense is { } dense)
+        if (array is { CanUseFastAccess: true, _dense: { } dense })
         {
             var actualLen = (int) System.Math.Min((uint) dense.Length, (uint) len);
+
+            // SameValueZero is IsStrictlyEqual but for NaN, and only undefined is found in a hole.
+            if (!searchElement.IsUndefined() && searchElement is not JsNumber { _value: double.NaN })
+            {
+                return FindStrictlyEqual<Forwards>(dense, searchElement, (int) System.Math.Min(k, actualLen), actualLen) >= 0;
+            }
+
             for (var i = (int) System.Math.Min(k, actualLen); i < actualLen; i++)
             {
                 var v = dense[i];
@@ -933,6 +929,7 @@ public sealed partial class ArrayPrototype : ArrayInstance
             return JsBoolean.False;
         }
 
+        o ??= ArrayOperations.For(_realm, thisObject, forWrite: false);
         while (k < len)
         {
             if (k > 0 && k % ConstraintCheckInterval == 0)
@@ -1007,8 +1004,7 @@ public sealed partial class ArrayPrototype : ArrayInstance
     [JsFunction(Length = 1, FastCall = true)]
     private JsValue IndexOf(JsValue thisObject, JsValue arg0, JsValue arg1)
     {
-        var o = ArrayOperations.For(_realm, thisObject, forWrite: false);
-        var len = o.GetLongLength();
+        var len = GetSearchLength(thisObject, out var array, out var o);
         if (len == 0)
         {
             return -1;
@@ -1020,47 +1016,22 @@ public sealed partial class ArrayPrototype : ArrayInstance
             return -1;
         }
 
-        ulong smallestIndex = o.GetSmallestIndex(len);
-        if (smallestIndex > k)
-        {
-            k = smallestIndex;
-        }
-
         var searchElement = arg0;
 
         // Fast path: dense JsArray scan avoids the per-element HasProperty + Get virtual call pair.
-        if (thisObject is JsArray { CanUseFastAccess: true } fast && fast._dense is { } dense)
+        if (array is { CanUseFastAccess: true, _dense: { } dense })
         {
             var actualLen = (int) System.Math.Min((uint) dense.Length, (uint) len);
             var start = (int) System.Math.Min(k, (ulong) actualLen);
 
-            // IsStrictlyEqual of an object is identity (https://tc39.es/ecma262/#sec-isstrictlyequal step 2 ->
-            // SameValueNonNumber step 7), so searching for one needs no virtual Equals per element. Searching
-            // an array of DOM nodes for a node is how axe-core deduplicates, and this loop is the scan. Not for
-            // a type whose Equals says more than identity: two ObjectWrappers of one CLR object are ===. An
-            // element of such a type compares itself to an identity-equal search value by identity too.
-            if (searchElement is ObjectInstance { EqualityIsIdentity: true })
-            {
-                for (var i = start; i < actualLen; i++)
-                {
-                    if (ReferenceEquals(dense[i], searchElement))
-                    {
-                        return JsNumber.Create((uint) i);
-                    }
-                }
+            return JsNumber.Create(FindStrictlyEqual<Forwards>(dense, searchElement, start, actualLen));
+        }
 
-                return JsNumber.IntegerNegativeOne;
-            }
-
-            for (var i = start; i < actualLen; i++)
-            {
-                var v = dense[i];
-                if (v is not null && v.Equals(searchElement))
-                {
-                    return JsNumber.Create((uint) i);
-                }
-            }
-            return JsNumber.IntegerNegativeOne;
+        o ??= ArrayOperations.For(_realm, thisObject, forWrite: false);
+        ulong smallestIndex = o.GetSmallestIndex(len);
+        if (smallestIndex > k)
+        {
+            k = smallestIndex;
         }
 
         for (; k < len; k++)
@@ -1082,6 +1053,106 @@ public sealed partial class ArrayPrototype : ArrayInstance
         }
 
         return -1;
+    }
+
+    /// <summary>
+    /// The length that <c>indexOf</c>, <c>lastIndexOf</c> and <c>includes</c> read first. An array answers it by itself, so
+    /// that a search which ends in its dense store needs no <see cref="ArrayOperations"/>.
+    /// </summary>
+    private ulong GetSearchLength(JsValue thisObject, out JsArray? array, out ArrayOperations? operations)
+    {
+        array = thisObject as JsArray;
+        if (array is not null)
+        {
+            operations = null;
+            return array.GetLength();
+        }
+
+        operations = ArrayOperations.For(_realm, thisObject, forWrite: false);
+        return operations.GetLongLength();
+    }
+
+    /// <summary>
+    /// The first index from <paramref name="start"/> towards <paramref name="end"/>, which is not visited, whose element is
+    /// strictly equal to <paramref name="searchElement"/> (https://tc39.es/ecma262/#sec-isstrictlyequal), or -1. A hole is
+    /// equal to nothing. Nothing here runs script.
+    /// </summary>
+    private static int FindStrictlyEqual<TDirection>(JsValue?[] dense, JsValue searchElement, int start, int end)
+        where TDirection : struct, IScanDirection
+    {
+        // a struct, so that each direction gets a loop compiled for it
+        var direction = default(TDirection);
+
+        // IsStrictlyEqual of an object is identity (step 2 -> SameValueNonNumber step 7), so searching for one needs
+        // no virtual Equals per element. Searching an array of DOM nodes for a node is how axe-core deduplicates, and
+        // this loop is the scan. Not for a type whose Equals says more than identity: two ObjectWrappers of one CLR
+        // object are ===. An element of such a type compares itself to an identity-equal search value by identity too.
+        if (searchElement is ObjectInstance { EqualityIsIdentity: true })
+        {
+            for (var i = start; direction.IsBefore(i, end); i += direction.Step)
+            {
+                if (ReferenceEquals(dense[i], searchElement))
+                {
+                    return i;
+                }
+            }
+
+            return -1;
+        }
+
+        if (searchElement is JsNumber searchNumber)
+        {
+            var number = searchNumber._value;
+            for (var i = start; direction.IsBefore(i, end); i += direction.Step)
+            {
+                var element = dense[i];
+                if (element is JsNumber elementNumber)
+                {
+                    if (elementNumber._value == number)
+                    {
+                        return i;
+                    }
+                }
+                else if (element is not null && element.Equals(searchElement))
+                {
+                    return i;
+                }
+            }
+
+            return -1;
+        }
+
+        for (var i = start; direction.IsBefore(i, end); i += direction.Step)
+        {
+            var element = dense[i];
+            if (element is not null && element.Equals(searchElement))
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    private interface IScanDirection
+    {
+        int Step { get; }
+
+        bool IsBefore(int index, int end);
+    }
+
+    private readonly struct Forwards : IScanDirection
+    {
+        public int Step => 1;
+
+        public bool IsBefore(int index, int end) => index < end;
+    }
+
+    private readonly struct Backwards : IScanDirection
+    {
+        public int Step => -1;
+
+        public bool IsBefore(int index, int end) => index > end;
     }
 
     /// <summary>
