@@ -1,10 +1,39 @@
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
+using Jint.Native;
+using Jint.Runtime;
 
 namespace Jint;
 
 internal static class SortExtensions
 {
+    /// <summary>
+    /// What a comparison function of a script says about two values: the steps that
+    /// https://tc39.es/ecma262/#sec-comparearrayelements and https://tc39.es/ecma262/#sec-comparetypedarrayelements share.
+    /// The sign alone counts, so a fraction orders as a whole number does, and NaN is +0.
+    /// </summary>
+    /// <param name="compare">The comparison function.</param>
+    /// <param name="arguments">A <see cref="JsValue"/> array of two that the caller keeps for all its comparisons.</param>
+    /// <param name="x">The first value.</param>
+    /// <param name="y">The second value.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static int CompareWithFunction(ICallable compare, JsValue[] arguments, JsValue x, JsValue y)
+    {
+        // The array is an exact JsValue[2]; bypass the per-comparison covariance check
+        // (stelem.ref -> CastHelpers.StelemRef) a plain store pays because JsValue is not sealed.
+        Arguments.WriteNoTypeCheck(arguments, 0, x);
+        Arguments.WriteNoTypeCheck(arguments, 1, y);
+
+        var result = TypeConverter.ToNumber(compare.Call(JsValue.Undefined, arguments));
+        if (result < 0)
+        {
+            return -1;
+        }
+
+        return result > 0 ? 1 : 0;
+    }
+
     /// <summary>
     /// Orders a sequence with the supplied comparer, stably, and terminating for any comparer at all.
     /// </summary>
