@@ -186,6 +186,37 @@ internal abstract class JintExpression
     }
 
     /// <summary>
+    /// <see cref="EvaluateNumberOrValue"/> of <paramref name="operand"/>, which leaves the current node where
+    /// <see cref="GetValue"/> leaves it, so that what the caller throws next is reported there.
+    /// </summary>
+    /// <param name="context">The context of the running script.</param>
+    /// <param name="operand">An operand that cannot suspend, without operator overloading.</param>
+    /// <param name="isBinary">Whether it is a binary operator, whose GetValue is Evaluate and so puts the node back.</param>
+    /// <param name="number">The number, when the result is null.</param>
+    private protected static JsValue? EvaluateOperandNumberOrValue(EvaluationContext context, JintExpression operand, bool isBinary, out double number)
+    {
+        if (isBinary)
+        {
+            var oldSyntaxElement = context.LastSyntaxElement;
+            context.PrepareFor(operand._expression);
+            var value = operand.EvaluateNumberOrValue(context, out number);
+            context.LastSyntaxElement = oldSyntaxElement;
+            return value;
+        }
+
+        if (operand is JintIdentifierExpression)
+        {
+            context.LastSyntaxElement = operand._expression;
+            return operand.EvaluateNumberOrValue(context, out number);
+        }
+
+        // The unboxed lane of a member read leaves the node where its GetValue does; that of a unary operator does not.
+        return operand is JintMemberExpression
+            ? operand.EvaluateNumberOrValue(context, out number)
+            : NumberOrValue(operand.GetValue(context), out number);
+    }
+
+    /// <summary>
     /// The answer of <see cref="EvaluateNumberOrValue"/> for a value that is evaluated already.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

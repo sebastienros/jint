@@ -244,16 +244,27 @@ internal ref struct ValueStringBuilder
         }
     }
 #else
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void Append(int value)
-    {
-        Append(value.ToString(CultureInfo.InvariantCulture));
-    }
+    public void Append(int value) => Append((long) value);
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    /// <summary>These targets cannot format an integer into a span, so this writes the digits itself.</summary>
     public void Append(long value)
     {
-        Append(value.ToString(CultureInfo.InvariantCulture));
+        Span<char> digits = stackalloc char[20];
+        var start = digits.Length;
+        var rest = value < 0 ? unchecked((ulong) -value) : (ulong) value;
+        do
+        {
+            digits[--start] = (char) ('0' + (int) (rest % 10));
+            rest /= 10;
+        }
+        while (rest != 0);
+
+        if (value < 0)
+        {
+            digits[--start] = '-';
+        }
+
+        Append(digits.Slice(start));
     }
 #endif
 
