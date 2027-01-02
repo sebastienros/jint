@@ -73,6 +73,10 @@ public class StatementLimitThrowPointTests
         {
             outcome = "limit";
         }
+        catch (JavaScriptException)
+        {
+            outcome = "thrown";
+        }
 
         return outcome + "|" + string.Join(",", sink);
     }
@@ -104,6 +108,19 @@ public class StatementLimitThrowPointTests
         // do-while
         "var i = 0; do { log('d' + i); i++; } while (i < 4);",
         "var i = 0; do i++; while (i < 4); log('i' + i);",
+        // jumps, which charge like any statement
+        "for (var i = 0; i < 6; i++) { if (i == 1) continue; log('a' + i); if (i == 3) { log('x'); break; } }",
+        "for (var i = 0; ; i++) if (i > 3) return; else log('a' + i);",
+        "for (var i = 0; i < 4; i++) { const t = i; if (t == 1) continue; log('c' + t); }",
+        "var i = 0; while (true) { const t = i++; if (t > 3) break; log('w' + t); }",
+        "var i = 0; do { let t = i++; if (t == 2) continue; log('d' + t); } while (i < 4);",
+        "for (const x of [1, 2, 3, 4]) { const t = x; if (t == 2) continue; if (t == 4) return t; log('o' + t); }",
+        "for (const x of [1, 2, 3]) { } for (const x of [1, 2, 3]) ; for (const x of [1, 2, 3]) log('o' + x);",
+        "for (const k in { a: 1, b: 2, c: 3 }) { if (k == 'c') { throw 1; } log(k); }",
+        // a literal that a list returns is not counted, and one that a branch returns is
+        "for (var i = 0; ; i++) { log('a' + i); return 5; }",
+        "for (var i = 0; ; i++) { log('a' + i); if (i == 2) return 5; }",
+        "for (const x of [1, 2]) { return 5; }",
         // nested loops
         "for (var i = 0; i < 3; i++) { for (var j = 0; j < 3; j++) { log(i + '' + j); } }",
     ];

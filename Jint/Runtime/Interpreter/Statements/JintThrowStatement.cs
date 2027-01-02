@@ -1,3 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 using Jint.Native;
 using Jint.Runtime.Interpreter.Expressions;
 
@@ -37,7 +39,7 @@ internal sealed class JintThrowStatement : JintStatement<ThrowStatement>
     {
         context.PrepareFor(_statement);
         context.ChargeStatement(_statement);
-        return new ThrownValue(new Completion(CompletionType.Throw, _argument.GetValue(context), _argument._expression));
+        return context.Thrown.With(new Completion(CompletionType.Throw, _argument.GetValue(context), _argument._expression));
     }
 }
 
@@ -48,22 +50,52 @@ internal sealed class JintThrowStatement : JintStatement<ThrowStatement>
 /// <remarks>
 /// A <c>try</c> in the same function then catches it without an exception of .NET. The statement does not raise one,
 /// because it cannot tell whether there is such a <c>try</c> around it.
+/// <para>
+/// An engine has one (<see cref="EvaluationContext.Thrown"/>), because no script runs between the <c>throw</c> and the place
+/// that takes its completion.
+/// </para>
 /// </remarks>
 internal sealed class ThrownValue : JsValue
 {
-    internal readonly Completion _completion;
+    private Completion _completion;
 
-    internal ThrownValue(in Completion completion)
+    internal ThrownValue()
         : base(InternalTypes.TailCall)
     {
+    }
+
+    internal ThrownValue With(in Completion completion)
+    {
         _completion = completion;
+        return this;
+    }
+
+    /// <summary>
+    /// The completion of the throw, which this does not keep alive any longer.
+    /// </summary>
+    internal Completion Take()
+    {
+        var completion = _completion;
+        _completion = default;
+        return completion;
+    }
+
+    /// <summary>
+    /// Raises the throw as an exception. A method of its own, because the completion would make the frame of the caller larger.
+    /// </summary>
+    [DoesNotReturn]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal void Raise(Engine engine)
+    {
+        var completion = Take();
+        Throw.JavaScriptException(engine, completion.Value, in completion);
     }
 
     /// <summary>
     /// The completion of statements that ended with <paramref name="end"/>, which one of them returned or threw.
     /// </summary>
     internal static Completion ToCompletion(JsValue end, Node source)
-        => end is ThrownValue thrown ? thrown._completion : new Completion(CompletionType.Return, end, source);
+        => end is ThrownValue thrown ? thrown.Take() : new Completion(CompletionType.Return, end, source);
 
     public override object? ToObject() => throw new InvalidOperationException("A thrown value escaped the statements that run directly.");
 }

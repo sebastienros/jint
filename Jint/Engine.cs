@@ -1773,7 +1773,8 @@ public sealed partial class Engine : IDisposable
     /// host calls. A cadence is not a budget: the amortized constraints only observe external state, so
     /// carrying the countdown across entries (and across nested re-entries, which share it rather than
     /// restarting it) is what makes the documented bound — at most
-    /// <see cref="EvaluationContext.AmortizedConstraintCheckInterval"/> statements of detection latency —
+    /// <see cref="EvaluationContext.AmortizedConstraintCheckInterval"/> statements of detection latency, and one
+    /// pass of a loop more —
     /// hold for the engine as a whole instead of only within one entry.
     /// </para>
     /// <para>

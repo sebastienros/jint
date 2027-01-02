@@ -4,6 +4,7 @@ using Jint.Native;
 using Jint.Runtime;
 using Jint.Runtime.Coverage;
 using Jint.Runtime.Debugger;
+using Jint.Runtime.Interpreter.Statements;
 
 namespace Jint.Tests.Runtime;
 
@@ -228,6 +229,37 @@ public class DirectBodyTests
         even(51)
         """,
         """
+        function f(a) { const t = 'outer'; if (a) { const t = a + 1; if (t > 2) { let t = 'deep'; return t; } a = t; } return a + t; }
+        [f(0), f(1), f(2)].join()
+        """,
+        """
+        function f(a) {
+            if (a) {
+                const t = a;
+                return t + 1n;
+            }
+        }
+        f(1)
+        """,
+        """
+        function f(a) {
+            {
+                early;
+                let early = a;
+            }
+        }
+        f(1)
+        """,
+        """
+        function keeps(a) { if (a) { const b = a; return () => b; } }
+        const first = keeps(1), second = keeps(2);
+        '' + first() + second() + first()
+        """,
+        """
+        function f(a) { if (a) { const t = a; hostFails(); } }
+        f(1)
+        """,
+        """
         function zero() { 'use strict'; if (left === 0) { return 'done'; } left--; return zero(); }
         let left = 30;
         zero()
@@ -265,6 +297,264 @@ public class DirectBodyTests
         """,
         """
         [3, 1, 2].map(() => 1).concat([1, 2].filter(() => { return true; })).join() + 'aab'.replace(/a/g, () => 'x')
+        """,
+        """
+        function f(n) { var s = 0; for (var i = 0; i < n; i++) { s += i; } return s; }
+        [f(0), f(1), f(4)].join()
+        """,
+        """
+        function f(n) { let s = ''; for (let i = 0; i < n; i++) { if (i === 1) continue; if (i === 3) break; s += i; } return s + n; }
+        [f(0), f(2), f(9)].join()
+        """,
+        """
+        function f(n) { while (true) { if (n-- === 0) return 'done'; } }
+        f(0) + f(3)
+        """,
+        """
+        function f(n) { do { n++; if (n > 5) return n; } while (n < 4); return 'end' + n; }
+        [f(0), f(5)].join()
+        """,
+        """
+        function f(list) { for (const x of list) { if (x > 1) return x; } }
+        [f([]), f([1]), f([1, 2, 3])].map(String).join()
+        """,
+        """
+        function f(o) { var s = ''; for (const k in o) { const t = k + o[k]; s += t; } return s; }
+        f({ a: 1, b: 2 }) + f({})
+        """,
+        """
+        function f(a) { if (a) for (var i = 0; i < a; i++) ; else while (a < 2) a++; return a + ',' + i; }
+        f(3) + ' ' + f(0)
+        """,
+        """
+        const log = [];
+        const list = { [Symbol.iterator]() { let i = 0; return { next() { return { value: i++, done: false }; }, return() { log.push('closed' + i); return {}; } }; } };
+        function f(a) { for (const x of list) { if (x === a) break; if (x === 2) return x; if (a < 0) throw a; } return 'end'; }
+        [f(1), f(5), (() => { try { f(-1); } catch (e) { return e; } })()].concat(log).join()
+        """,
+        """
+        function f(n) { 'use strict'; for (;;) { if (n === 0) return 'tail'; return f(n - 1); } }
+        f(60)
+        """,
+        """
+        function f(n) { const t = 'outer'; for (let t = 0; t < n; t++) { const u = t; if (u === 1) break; } return t; }
+        f(4)
+        """,
+        """
+        function f(n) { const keep = []; for (let i = 0; i < n; i++) { keep.push(() => i); } return keep; }
+        f(3).map(g => g()).join()
+        """,
+        """
+        function f(n) { let s = 0; for (let i = 0; i < n; i++) { s += eval('1; if (i) { 2; }') || 0; } return s; }
+        f(3)
+        """,
+        """
+        function F(n) { for (let i = 0; i < n; i++) { this['p' + i] = i; if (i === 2) return { other: i }; } }
+        JSON.stringify([new F(1), new F(5)])
+        """,
+        """
+        function f() { for (let i = 0; i < arguments.length; i++) { arguments[i]++; } return arguments; }
+        [...f(1, 2)].join()
+        """,
+        """
+        function f(n) {
+            for (let i = 0; i < n; i++) {
+                i;
+                n.x.y;
+            }
+        }
+        f(3)
+        """,
+        """
+        function f(n) {
+            for (let i = 0; i < n.x.y; i++) {
+                i;
+            }
+        }
+        f(3)
+        """,
+        """
+        function f(n) {
+            let i = 0;
+            while (i < 2) {
+                i++;
+                if (i === 2)
+                    throw new RangeError('made');
+            }
+        }
+        f(3)
+        """,
+        """
+        function f(n) {
+            for (const x of n) {
+                x;
+            }
+        }
+        f(3)
+        """,
+        """
+        function f(n) {
+            for (const x of [1, 2])
+                hostFails();
+        }
+        f(3)
+        """,
+        """
+        function f(n) {
+            for (let i = 0; i < 1; i++) {
+                if (n === 0) { throw 'text'; }
+                f(n - 1);
+            }
+        }
+        try { f(3); } catch (e) { e }
+        """,
+        """
+        function f(n) {
+            for (let i = 0; i < n; i++) {
+                for (const x of [1, 2]) {
+                    i;
+                    x.y.z;
+                }
+            }
+        }
+        f(3)
+        """,
+        """
+        function f(n) {
+            while (true)
+                for (const x of n)
+                    x;
+        }
+        f(3)
+        """,
+        """
+        function f(n) {
+            for (let i = 0; i < 2; i++) {
+                for (let j = 0; j < 1; j++) {
+                    if (n === 0) { throw 'text'; }
+                    f(n - 1);
+                }
+            }
+        }
+        try { f(3); } catch (e) { e }
+        """,
+        """
+        function g() { return 1; }
+        function f(n) {
+            if (n) {
+                for (const x of g()) { }
+            }
+        }
+        f(3)
+        """,
+        """
+        function g() { return 1; }
+        function f(n) {
+            if (n)
+                for (const x of g()) { }
+        }
+        f(3)
+        """,
+        """
+        function g() { return 1; }
+        function f(n) {
+            {
+                for (const [x] of [g()]) { }
+            }
+        }
+        f(3)
+        """,
+        """
+        function g() { return { [Symbol.iterator]() { return { next() { return 1; } }; } }; }
+        function f(n) {
+            if (n) {
+                for (var x of g()) { }
+            }
+        }
+        f(3)
+        """,
+        """
+        function g() { return {}; }
+        function f(n) {
+            if (n) {
+                if (g().x.y) { }
+            }
+        }
+        f(3)
+        """,
+        """
+        function g() { return {}; }
+        function f(n) {
+            if (n) {
+                while (g().x.y) { }
+            }
+        }
+        f(3)
+        """,
+        """
+        function g() { return 1; }
+        function f(n) {
+            while (n) {
+                for (const x of g()) { }
+            }
+        }
+        f(3)
+        """,
+        """
+        function g() { return 1; }
+        function f(n) {
+            while (n)
+                for (const x of g()) { }
+        }
+        f(3)
+        """,
+        """
+        function g() { return 1; }
+        function f(n) {
+            for (let i = 0; i < n; i++) {
+                i;
+                for (const x of g()) { }
+            }
+        }
+        f(3)
+        """,
+        """
+        function g() { return 1; }
+        function f(n) {
+            for (const y of [1, 2]) {
+                const z = y;
+                if (z === n) {
+                    for (const x of g()) { }
+                }
+            }
+        }
+        f(2)
+        """,
+        """
+        function g() { return 1; }
+        function f(n) {
+            for (let i = 0; i < 1; i++) {
+                n;
+                for (const x of g()) { }
+            }
+        }
+        f(3)
+        """,
+        """
+        function g() { return 1; }
+        function f(n) {
+            while (true)
+                for (const x of g()) ;
+        }
+        f(3)
+        """,
+        """
+        function g() { return 1; }
+        for (let i = 0; i < 1; i++) {
+            i;
+            for (const x of g()) { }
+        }
+        'nobody reads the value of the loop';
         """,
     ];
 
@@ -326,7 +616,18 @@ public class DirectBodyTests
     [TestCase("function f(a) { if (a) return 1; return 2; } f(0)", 4)]
     [TestCase("function f(a) { if (a) { return 1; } } f(1)", 5)]
     [TestCase("function f(a) { if (a) { a = 2; return 1; } } f(1)", 6)]
+    [TestCase("function f(a) { if (a) { const b = 2; return b; } } f(1)", 7)]
+    [TestCase("function f(a) { { const b = a; } { ; ; } } f(1)", 7)]
     [TestCase("function f(a) { if (a) { } else if (!a) { ; } const b = 1; throw b; } try { f(0); } catch { }", 10)]
+    [TestCase("function f(n) { for (var i = 0; i < n; i++) { n; } } f(0)", 5)]
+    [TestCase("function f(n) { for (var i = 0; i < n; i++) { n; } } f(3)", 8)]
+    [TestCase("function f(n) { for (let i = 0; i < n; i++) { const t = i; if (t === 1) return t; } } f(3)", 12)]
+    [TestCase("function f(n) { if (n) { while (true) { if (n-- === 0) break; } } return n; } f(3)", 11)]
+    [TestCase("function f(n) { do n--; while (n > 0); } f(3)", 7)]
+    [TestCase("function f(n) { for (const x of [1, 2]) { x; n; } } f(3)", 10)]
+    [TestCase("function f(n) { for (const k in { a: 1 }) ; throw n; } try { f(3); } catch { }", 8)]
+    [TestCase("function f(n) { for (var i = 0; i < n; i++) { for (const x of [1, 2]) { x; } } } f(2)", 11)]
+    [TestCase("function f(n) { while (n--) for (let j = 0; j < 2; j++) if (j) break; } f(2)", 14)]
     public void AStatementLimitCountsSimpleStatements(string script, int expected)
     {
         // The numbers of the engine before such bodies had a lane of their own, without the statements of the setup.
@@ -351,6 +652,9 @@ public class DirectBodyTests
     [TestCase("const f = () => 1;", "f(1, 2)")]
     [TestCase("function f(a) { if (a < 0) return 0; return a; }", "f(1)")]
     [TestCase("function f(a) { const b = a; let c = b; return c; }", "f(1)")]
+    [TestCase("function f(a) { if (a) { const b = a; return b; } }", "f(1)")]
+    [TestCase("function f(a) { for (var i = 0; i < a; i++) { a; } return a; }", "f(3)")]
+    [TestCase("function f(a) { while (true) { if (a-- === 0) return a; } }", "f(3)")]
     public void AWarmCallDoesNotAllocate(string setup, string call)
     {
         var engine = new Engine();
@@ -371,6 +675,62 @@ public class DirectBodyTests
         // The loop variable of the longer run may leave the cache of numbers, so both stay inside it.
         // A collection that something else triggers counts the rest of the allocation buffer, so the bound is not zero.
         (Allocated(1000) - Allocated(10)).Should().BeLessThan(1000, "990 calls allocate nothing each");
+    }
+
+    /// <summary>
+    /// The rule of <see cref="JintStatement.CanExecuteDirect(Statement)"/> for loops. Nothing else shows which way a
+    /// body runs, because the outcome is the same.
+    /// </summary>
+    [TestCase("for (var i = 0; i < 3; i++) { i; }", true)]
+    [TestCase("for (;;) ;", true)]
+    [TestCase("for (let i = 0; i < 3; i++) { const t = i; if (t) continue; break; }", true)]
+    [TestCase("while (true) { return 1; }", true)]
+    [TestCase("do { throw 1; } while (true);", true)]
+    [TestCase("for (const x of []) { x; }", true)]
+    [TestCase("for (const k in {}) k;", true)]
+    [TestCase("if (1) { while (0) { } } else for (;;) { }", true)]
+    [TestCase("while (1) { for (;;) { } }", true)]
+    [TestCase("for (const x of []) if (x) { do { } while (0); }", true)]
+    [TestCase("for (;;) for (const k in {}) { const t = k; while (t) return; }", true)]
+    [TestCase("for (;;) { a: while (1) { } }", false)]
+    [TestCase("while (1) { for (using x of []) { } }", false)]
+    [TestCase("while (1) { while (1) { switch (1) { } } }", false)]
+    [TestCase("a: while (1) { break a; }", false)]
+    [TestCase("a: { while (1) { break a; } }", false)]
+    [TestCase("for (using x = null; ;) { }", false)]
+    [TestCase("for (using x of []) { }", false)]
+    [TestCase("for (const x of []) { using y = null; }", false)]
+    [TestCase("for (;;) { switch (1) { } }", false)]
+    [TestCase("for (;;) { try { } finally { } }", false)]
+    [TestCase("for (;;) { function g() { } }", false)]
+    public void ALoopRunsDirectlyWithABodyThatDoes(string body, bool expected)
+    {
+        var script = new Parser().ParseScript("function f() { " + body + " }");
+        var statements = ((FunctionBody) ((FunctionDeclaration) script.Body[0]).Body).Body;
+
+        JintStatement.CanExecuteDirect(in statements).Should().Be(expected);
+    }
+
+    /// <summary>
+    /// A loop that runs directly says that nobody reads the values of its statements. That ends with the loop, also when an
+    /// exception leaves it, because the script around the call may have a value.
+    /// </summary>
+    [TestCase("for (let i = 0; i < 1; i++) { i; }")]
+    [TestCase("while (true) { return; }")]
+    [TestCase("while (true) { throw 1; }")]
+    [TestCase("for (;;) { null.x; }")]
+    [TestCase("while (null.x) { }")]
+    [TestCase("for (const x of [1]) { hostFails(); }")]
+    [TestCase("for (const x of 1) { }")]
+    public void TheScriptKeepsItsValueAfterALoopInACall(string body)
+    {
+        var engine = CreateEngine(o => o.CatchClrExceptions());
+        engine.Execute("function f() { " + body + " }");
+
+        // The constructor of the promise takes the exception, and no list of statements, which restores this too, is between.
+        // Only an assignment or an update drops its value.
+        engine.Evaluate("var two = 2; if (true) { new Promise(f).catch(() => { }); two += 3; }").Should().Be(5);
+        engine.Evaluate("if (true) { try { f(); } catch { } two += 3; }").Should().Be(8);
     }
 
     private static int SetupStatements => 19;
@@ -402,7 +762,12 @@ public class DirectBodyTests
     [TestCase("for (var i = 0; i < 3; i++) {\n if (i === 1) {\n  var q = 1n + 1;\n }\n}")]
     [TestCase("var i = 0; while (i < 3) {\n if (i++ === 1) {\n  Symbol() + '';\n }\n}")]
     [TestCase("function f() { for (var i = 0; i < 3; i++) {\n if (i === 1) {\n  1n + 1;\n }\n} }\nf();")]
-    public void AnErrorInABranchOfALoopNamesItsStatement(string script)
+    [TestCase("for (var i = 0; i < 3; i++) {\n i;\n  1n + 1;\n}")]
+    [TestCase("function f() { for (var i = 0; i < 3; i++) {\n i;\n  1n + 1;\n} }\nf();")]
+    [TestCase("function f() { var i = 0; while (i < 3) {\n i++;\n  const q = 1n + i;\n} }\nf();")]
+    [TestCase("function f() { var i = 0; do {\n i++;\n  var q = Symbol() + i;\n} while (i < 3); }\nf();")]
+    [TestCase("function f() { for (const i of [1, 2]) {\n i;\n  1n + i;\n} }\nf();")]
+    public void AnErrorInALoopNamesItsStatement(string script)
     {
         var exception = Invoking(() => new Engine().Execute(script, "loop.js")).Should().Throw<JavaScriptException>().Which;
 

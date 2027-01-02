@@ -25,18 +25,8 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
     // such a loop has no scope of its own.
     private readonly SlotLayout? _headLayout;
 
-    // Tight loop: a body of expression statements, var/let/const declarations and if/else chains
-    // over such statements cannot break/continue/label/return, so every body completion is
-    // structurally Normal and, when the loop additionally cannot suspend, debug or observe
-    // completion values, the per-iteration bookkeeping is dead. Bodies with lexical declarations
-    // additionally require the flattened pooled environment (their slots live there); without it
-    // the generic path creates the per-iteration block environment. The references reuse the
-    // body's own handler instances — building duplicates here would allocate a fresh subtree
-    // every time this handler is constructed.
-    private readonly bool _tightBodyEligible;
-    private readonly bool _tightBodyHasLexicalDeclarations;
-    private readonly JintStatement? _tightSingleStatement;
-    private readonly JintStatementList? _tightBodyList;
+    // Null for a body that has to run as the statement it is, and when the test, the update or the body can suspend.
+    private readonly LoopBody? _loopBody;
 
     // Body-lexical flattening: when the body block's bindings have slots (BlockState.SlotNames), contain
     // no using declarations and don't shadow the loop header's names, they fold into the pooled loop
@@ -138,41 +128,12 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
         }
 
         // The init runs before the loop does, so it may suspend.
-        if (statement.Test is not null
-            && !SuspensionPoints.MaySuspend(statement.Test)
-            && !SuspensionPoints.MaySuspend(statement.Body)
-            && (statement.Update is null || !SuspensionPoints.MaySuspend(statement.Update))
-            && IsTightBodyShape(statement.Body))
+        if (!SuspensionPoints.MaySuspend(statement.Body)
+            && (statement.Test is null || !SuspensionPoints.MaySuspend(statement.Test))
+            && (statement.Update is null || !SuspensionPoints.MaySuspend(statement.Update)))
         {
-            _tightBodyEligible = true;
-            if (_body.BlockStatement is { } bodyBlock)
-            {
-                // single-statement blocks live in SingleStatement, larger (and empty) ones in the list
-                _tightSingleStatement = bodyBlock.SingleStatement;
-                _tightBodyList = _tightSingleStatement is null ? bodyBlock.StatementList : null;
-                _tightBodyHasLexicalDeclarations = bodyBlock.State.Declarations.Count > 0;
-            }
-            else if (_body.Statement is not JintEmptyStatement)
-            {
-                // an EmptyStatement body leaves both references null (nothing to run per iteration)
-                _tightSingleStatement = _body.Statement;
-            }
+            _loopBody = LoopBody.TryCreate(in _body, statement.Body, _bodyFlattened ? _pooledLayout : null, _flattenedHeaderSlotCount);
         }
-    }
-
-    /// <summary>
-    /// A tight-loop body contains only statements whose completions are structurally Normal:
-    /// expression statements, empty statements, var/let/const declarations, and if/else chains
-    /// over such statements (including declaration-free brace blocks). Control flow that routes
-    /// completions (break/continue/return/labels/loops/switch/try), other declarations, and
-    /// AnnexB function-declaration branches all disqualify the body. Shared with the while and
-    /// do-while tight lanes, which apply the same predicate to their bodies.
-    /// </summary>
-    internal static bool IsTightBodyShape(Statement body)
-    {
-        return body is NestedBlockStatement block
-            ? CanExecuteDirect(in block.Body, mayEndFunction: false)
-            : CanExecuteDirect(body, mayEndFunction: false);
     }
 
     protected override Completion ExecuteInternal(EvaluationContext context)
@@ -647,27 +608,25 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
     /// </summary>
     private Completion ForBodyEvaluation(EvaluationContext context, JsValue initialValue, bool skipTestOnce, bool resumeUpdateOnce, bool restoredIterationEnv, bool flattenActive = false)
     {
-        var v = initialValue;
-
-        // Tight loop: with an expression-statements-only body that cannot suspend, no
-        // per-statement (exact) constraint/debug checks, dead completion values and no fresh
-        // per-iteration environment, nothing per iteration remains observable but test, body
-        // expressions and update. Amortized constraints (timeout, cancellation) do not disarm
-        // the lane: TightForBody drives the shared amortized countdown once per iteration,
-        // keeping their detection latency bounded. Exact constraints do disarm it, and the
-        // memory limit is exact — registering one sends the loop down the generic path below.
-        // The DebugMode probe is live (same coarseness as the debugHandler hoisting below).
-        if (_tightBodyEligible
+        // A flattened body needs the environment that has its names (flattenActive). It is there: the loop cannot suspend,
+        // and CanRun says that there is no debugger.
+        if (_loopBody is not null
             && !skipTestOnce
             && !resumeUpdateOnce
-            && !context.CompletionValuesObservable
-            && !context.ShouldRunPerStatementChecks
-            && !context.DebugMode
             && (!_shouldCreatePerIterationEnvironment || _canReuseIterationEnvironment)
-            && (!_tightBodyHasLexicalDeclarations || flattenActive))
+            && LoopBody.CanRun(context))
         {
-            return TightForBody(context, flattenActive);
+            return RunLoop<LoopBody.ForLoop>(context, _loopBody, _test, _increment);
         }
+
+        return ExecuteStatements(context, initialValue, skipTestOnce, resumeUpdateOnce, restoredIterationEnv, flattenActive);
+    }
+
+    // Out of line, because its frame is large, and a body that runs through RunLoop may call this function again.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private Completion ExecuteStatements(EvaluationContext context, JsValue initialValue, bool skipTestOnce, bool resumeUpdateOnce, bool restoredIterationEnv, bool flattenActive)
+    {
+        var v = initialValue;
 
         // CreatePerIterationEnvironment runs once before the first iteration (spec ForBodyEvaluation
         // step 2). A resume into the loop lands MID-iteration, where the spec creates no new
@@ -756,18 +715,15 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
                     return new Completion(CompletionType.Return, suspendedValue, ((JintStatement) this)._statement);
                 }
 
-                if (result.Type == CompletionType.Break && (result.Target == null || string.Equals(result.Target, _statement?.LabelSet?.Name, StringComparison.Ordinal)))
+                if (BreaksLoop(in result))
                 {
                     suspendable?.Data.Clear(this);
                     return new Completion(CompletionType.Normal, result.Value, ((JintStatement) this)._statement);
                 }
 
-                if (result.Type != CompletionType.Continue || (result.Target is { } target && !LabelSetContains(target)))
+                if (result.Type != CompletionType.Normal && !ContinuesLoop(in result))
                 {
-                    if (result.Type != CompletionType.Normal)
-                    {
-                        return result;
-                    }
+                    return result;
                 }
 
                 if (createPerIterationEnvironment)
@@ -807,78 +763,6 @@ internal sealed class JintForStatement : JintIterationStatement<ForStatement>
                 }
             }
         }
-    }
-
-    /// <summary>
-    /// The bare test → body-statements → update cycle. Exceptions propagate to the enclosing
-    /// statement list exactly as on the generic path (ForBodyEvaluation catches nothing); the
-    /// loop's Normal completion value is dead by the caller's gate, so Undefined stands in. Under
-    /// flattening the pooled loop environment carries the body's slots: their TDZ is re-established
-    /// per iteration before the body statements run, mirroring the generic flattened arm — skipped
-    /// when the block scan proved every slot initializes before any use (leftovers are unobservable).
-    /// Amortized constraints stay live through the context's shared countdown, driven once per
-    /// iteration (a tripped constraint throws and propagates like any other exception); exact
-    /// constraints and debug mode never reach this lane by the caller's gate.
-    /// </summary>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-    private Completion TightForBody(EvaluationContext context, bool flattenActive)
-    {
-        var test = _test!;
-        var increment = _increment;
-        var single = _tightSingleStatement;
-        var list = _tightBodyList;
-        var engine = context.Engine;
-        var resetBodySlotsPerIteration = flattenActive && !_flattenedBodySlotsInitBeforeUse;
-
-        // The generic lane charges the statement counter once more per iteration than the per-statement
-        // charges below account for, whenever the body is not a single statement: a block body whose
-        // contents run through JintStatementList charges for the block, and an EmptyStatement body (which
-        // leaves both references null) charges for the empty statement. Both are exactly the `single is
-        // null` shape.
-        var chargeBodyEnvelope = single is null;
-
-        while (test.GetBooleanValue(context))
-        {
-            context.RunAmortizedConstraintChecks();
-
-            if (chargeBodyEnvelope)
-            {
-                context.ChargeStatement();
-            }
-
-            if (resetBodySlotsPerIteration)
-            {
-                var env = (DeclarativeEnvironment) engine.ExecutionContext.LexicalEnvironment;
-                _pooledLayout!.Reset(env, _flattenedHeaderSlotCount);
-            }
-
-            if (single is not null)
-            {
-                single.ExecuteDirect(context);
-            }
-            else if (list is not null)
-            {
-                for (var i = 0; i < list.Count; i++)
-                {
-                    var statement = list.GetStatement(i);
-                    statement.ExecuteDirect(context);
-                }
-            }
-
-            if (increment is not null)
-            {
-                if (_incrementCanDiscard)
-                {
-                    increment.EvaluateAndDiscard(context);
-                }
-                else
-                {
-                    increment.Evaluate(context);
-                }
-            }
-        }
-
-        return new Completion(CompletionType.Normal, JsValue.Undefined, ((JintStatement) this)._statement);
     }
 
     private void SaveAccumulatedValue(EvaluationContext context, JsValue value)

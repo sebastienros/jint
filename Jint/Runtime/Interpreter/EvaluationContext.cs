@@ -12,7 +12,9 @@ internal sealed class EvaluationContext
 {
     /// <summary>
     /// How many statements may execute between checks of the amortized constraints (see
-    /// Engine.Constraints.cs for the partition rationale). Small enough that timeout /
+    /// Engine.Constraints.cs for the partition rationale). A loop that runs its body through
+    /// <see cref="LoopBody"/> checks only between two passes, so there it is fewer than this many and one pass
+    /// more. Small enough that timeout /
     /// cancellation detection latency stays far below anything observable at the granularity
     /// those constraints operate on, large enough that the per-statement cost collapses to a
     /// countdown decrement and branch. Nothing whose budget a single statement can blow past is
@@ -57,6 +59,13 @@ internal sealed class EvaluationContext
         _statementCounter = null;
     }
 
+    private ThrownValue? _thrown;
+
+    /// <summary>
+    /// What a <c>throw</c> gives to the statements around it when they run directly.
+    /// </summary>
+    internal ThrownValue Thrown => _thrown ??= new ThrownValue();
+
     public readonly Engine Engine;
     public bool DebugMode => Engine._isDebugMode;
 
@@ -86,7 +95,7 @@ internal sealed class EvaluationContext
     /// Frozen per context (exact constraints or debug mode at creation); statement fast paths
     /// that skip <see cref="RunBeforeExecuteStatementChecks"/> must be gated on this AND keep
     /// amortized constraints live by driving <see cref="RunAmortizedConstraintChecks"/> at a
-    /// bounded cadence (e.g. once per loop iteration), AND charge <see cref="ChargeStatement()"/>
+    /// bounded cadence (e.g. once per loop iteration, with the number of statements in it), AND charge <see cref="ChargeStatement()"/>
     /// once per statement they execute.
     /// </summary>
     internal bool ShouldRunPerStatementChecks => _shouldRunPerStatementChecks;
@@ -233,17 +242,18 @@ internal sealed class EvaluationContext
     /// per-statement cost, a countdown decrement and branch. The countdown is
     /// <em>per-engine</em> state (<see cref="Engine._amortizedConstraintCountdown"/>, which explains
     /// why), so detection latency stays bounded at <see cref="AmortizedConstraintCheckInterval"/>
-    /// statements regardless of which call sites drive it, of how many top-level entries the host
-    /// makes, and of how short each of them is.
+    /// statements, and at most one pass of a loop more, regardless of which call sites drive it, of how many
+    /// top-level entries the host makes, and of how short each of them is.
     /// <para>
     /// The <see cref="_runsAmortizedChecks"/> test must stay first: the parameterless
     /// constructor leaves <see cref="Engine"/> null and relies on it short-circuiting.
     /// </para>
     /// </summary>
+    /// <param name="steps">How many statements the caller runs before it calls this again.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal void RunAmortizedConstraintChecks()
+    internal void RunAmortizedConstraintChecks(int steps = 1)
     {
-        if (_runsAmortizedChecks && --Engine._amortizedConstraintCountdown <= 0)
+        if (_runsAmortizedChecks && (Engine._amortizedConstraintCountdown -= steps) <= 0)
         {
             Engine._amortizedConstraintCountdown = AmortizedConstraintCheckInterval;
             Engine.CheckAmortizedConstraints();

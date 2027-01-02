@@ -16,4 +16,12 @@ internal sealed class JintContinueStatement : JintStatement<ContinueStatement>
         // The label travels on the completion, read back from _statement by Completion.Target.
         return new Completion(CompletionType.Continue, JsEmpty.Instance, _statement);
     }
+
+    // One with a label does not get here (CanExecuteDirect).
+    internal override JsValue? ExecuteDirect(EvaluationContext context)
+    {
+        context.PrepareFor(_statement);
+        context.ChargeStatement(_statement);
+        return LoopJump.Continue;
+    }
 }

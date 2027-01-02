@@ -49,12 +49,11 @@ internal readonly struct ProbablyBlockStatement
     }
 
     /// <summary>
-    /// See <see cref="JintStatement.ExecuteDirect"/>. <see cref="JintStatement.CanExecuteDirect(Statement, bool)"/> admits a block
-    /// only when it has no lexical declarations, so it needs no environment.
+    /// See <see cref="JintStatement.ExecuteDirect"/>.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public JsValue? ExecuteDirect(EvaluationContext context)
         => _blockStatement is not null
-            ? _blockStatement.ExecuteDirectContents(context)
+            ? _blockStatement.ExecuteDirect(context)
             : _statement!.ExecuteDirect(context);
 }
