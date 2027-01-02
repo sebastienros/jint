@@ -88,7 +88,12 @@ internal abstract class IteratorProtocol
                 }
 
                 adder.Add(k, v);
-                engine.CheckAmortizedConstraintsAfterNativeStep();
+
+                // a callback has asked already, in its invoker
+                if (typeof(TAdder) != typeof(EntryCallback))
+                {
+                    engine.CheckAmortizedConstraintsAfterNativeStep();
+                }
             }
         }
         catch (Exception e) when (Interruption.Note(e, out interruption))

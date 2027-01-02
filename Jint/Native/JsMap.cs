@@ -68,11 +68,7 @@ public sealed class JsMap : ObjectInstance, IEnumerable<KeyValuePair<JsValue, Js
 
     public new void Set(JsValue key, JsValue value)
     {
-        if (key is JsNumber number && number.IsNegativeZero())
-        {
-            key = JsNumber.PositiveZero;
-        }
-        _data.Set(key, value);
+        _data.Set(key.CanonicalizeKeyedCollectionKey(), value);
     }
 
     /// <summary>
