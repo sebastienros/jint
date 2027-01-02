@@ -10,6 +10,7 @@ namespace Jint.Tests.Runtime;
 public class TypedArrayConstraintCheckTests
 {
     private const int Checks = 3;
+    private const int LongLength = Checks * Engine.ConstraintCheckInterval + 1;
 
     // https://tc39.es/ecma262/#sec-initializetypedarrayfromtypedarray
     [TestCase("new Int8Array(new Uint8Array(LENGTH))", Checks)]
@@ -24,18 +25,37 @@ public class TypedArrayConstraintCheckTests
     [TestCase("new Int8Array(new Set(Array(LENGTH).keys()).values())", 3 * Checks - 2)]
     // https://tc39.es/ecma262/#sec-%typedarray%.from
     [TestCase("Int8Array.from({ length: LENGTH })", Checks)]
+    // https://tc39.es/ecma262/#sec-%typedarray%.of: making the list of arguments is checked as well
+    [TestCase("Int8Array.of.apply(Int8Array, { length: LENGTH })", 2 * Checks)]
+    // https://tc39.es/ecma262/#sec-%typedarray%.prototype.sort: writing the result is checked as well
+    [TestCase("new Int8Array(LENGTH).sort()", 2 * Checks)]
+    [TestCase("new Float64Array(LENGTH).sort()", 2 * Checks)]
+    [TestCase("new BigInt64Array(LENGTH).sort()", 2 * Checks)]
+    // https://tc39.es/ecma262/#sec-%typedarray%.prototype.tosorted
+    [TestCase("new Int8Array(LENGTH).toSorted()", 2 * Checks)]
     public void ALongSourceIsChecked(string expression, int expected)
+    {
+        var baseline = CountChecks(expression, 3);
+
+        (CountChecks(expression, LongLength) - baseline).Should().BeGreaterThanOrEqualTo(expected);
+    }
+
+    // https://tc39.es/ecma262/#sec-%typedarray%.prototype.filter: each call of the function is checked as well, so a
+    // filter that keeps nothing says how many of the checks are not for the elements it keeps.
+    [Test]
+    public void TheElementsThatAFilterKeepsAreChecked()
+    {
+        var baseline = CountChecks("new Int8Array(LENGTH).filter(() => false)", LongLength);
+
+        (CountChecks("new Int8Array(LENGTH).filter(() => true)", LongLength) - baseline).Should().BeGreaterThanOrEqualTo(Checks);
+    }
+
+    private static int CountChecks(string expression, int length)
     {
         var constraint = new CountingConstraint();
         var engine = new Engine(options => options.AddConstraint(constraint));
-
-        engine.Evaluate(expression.Replace("LENGTH", "3"));
-        var baseline = constraint.Count;
-
-        constraint.Count = 0;
-        engine.Evaluate(expression.Replace("LENGTH", (Checks * Engine.ConstraintCheckInterval + 1).ToString()));
-
-        (constraint.Count - baseline).Should().BeGreaterThanOrEqualTo(expected);
+        engine.Evaluate(expression.Replace("LENGTH", length.ToString()));
+        return constraint.Count;
     }
 
     [TestCase("new Int16Array(new Uint8Array([1, 2, 255]).subarray(1)).join()", "2,255")]

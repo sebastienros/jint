@@ -130,6 +130,11 @@ internal sealed partial class IntrinsicTypedArrayConstructor : Constructor
 
         for (var k = 0; k < len; k++)
         {
+            if (k > 0 && k % Engine.ConstraintCheckInterval == 0)
+            {
+                _engine.Constraints.Check();
+            }
+
             newObj[k] = items[k];
         }
 

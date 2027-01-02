@@ -435,6 +435,11 @@ internal sealed partial class IntrinsicTypedArrayPrototype : Prototype
         var a = _realm.Intrinsics.TypedArray.TypedArraySpeciesCreate(o, [captured], isWrite: true);
         for (var n = 0; n < captured; ++n)
         {
+            if (n > 0 && n % ConstraintCheckInterval == 0)
+            {
+                _engine.Constraints.Check();
+            }
+
             a[n] = kept[n];
         }
 
@@ -1664,6 +1669,9 @@ internal sealed partial class IntrinsicTypedArrayPrototype : Prototype
         // measurably regressed the sort rows.
         private readonly JsValue[] _comparableArray = new JsValue[2];
 
+        // Comparisons without a function. They are all alike and cheap, so their number says when to check.
+        private uint _comparisons;
+
         private TypedArrayComparer(JsArrayBuffer buffer, ICallable? compare)
         {
             _buffer = buffer;
@@ -1706,6 +1714,11 @@ internal sealed partial class IntrinsicTypedArrayPrototype : Prototype
                 }
 
                 return (int) v;
+            }
+
+            if (++_comparisons % ConstraintCheckInterval == 0)
+            {
+                _buffer.Engine.Constraints.Check();
             }
 
             if (x.Type == Types.BigInt || y.Type == Types.BigInt)

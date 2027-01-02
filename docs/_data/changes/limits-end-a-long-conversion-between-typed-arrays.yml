@@ -1,4 +1,4 @@
 page: limits
 kind: fix
-title: "A limit also ends a long conversion into a typed array"
+title: "A limit also ends a long conversion into a typed array, and a long sort of one"
 refs: [5380]
