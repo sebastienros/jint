@@ -4,13 +4,12 @@ using System.Reflection;
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq.Expressions;
-using System.Runtime.CompilerServices;
 using Expression = System.Linq.Expressions.Expression;
 #endif
 
 // The delegates are compiled with System.Linq.Expressions and only reference the reflected declaring
-// type, whose visibility is checked before anything is emitted. The reflection and dynamic-code use is
-// gated behind RuntimeFeature.IsDynamicCodeCompiled.
+// type, whose visibility is checked before anything is emitted. Each Get method asks DynamicCode.CanCompile
+// before anything is built.
 
 namespace Jint.Runtime.Interop.Reflection;
 
@@ -76,7 +75,7 @@ internal static class CompiledKeyedAccessor
     internal static KeyedValueGetter? GetValueGetter(MethodInfo? tryGetValue)
     {
 #if NET8_0_OR_GREATER
-        if (tryGetValue is null)
+        if (tryGetValue is null || !DynamicCode.CanCompile)
         {
             return null;
         }
@@ -94,7 +93,7 @@ internal static class CompiledKeyedAccessor
     internal static KeyedIndexerGetter? GetIndexerGetter(MethodInfo? getMethod)
     {
 #if NET8_0_OR_GREATER
-        if (getMethod is null)
+        if (getMethod is null || !DynamicCode.CanCompile)
         {
             return null;
         }
@@ -112,7 +111,7 @@ internal static class CompiledKeyedAccessor
     internal static KeyedPredicate? GetKeyPredicate(MethodInfo? method)
     {
 #if NET8_0_OR_GREATER
-        if (method is null)
+        if (method is null || !DynamicCode.CanCompile)
         {
             return null;
         }
@@ -130,7 +129,7 @@ internal static class CompiledKeyedAccessor
     internal static KeyedValueSetter? GetValueSetter(MethodInfo? setMethod)
     {
 #if NET8_0_OR_GREATER
-        if (setMethod is null)
+        if (setMethod is null || !DynamicCode.CanCompile)
         {
             return null;
         }
@@ -152,10 +151,7 @@ internal static class CompiledKeyedAccessor
     {
         declaringType = method.DeclaringType;
 
-        // Under AOT and an interpreted-only Expression.Compile (e.g. the Mono interpreter) an interpreted
-        // lambda is slower than the reflection path it replaces, so decline entirely.
-        return RuntimeFeature.IsDynamicCodeCompiled
-               && declaringType is not null
+        return declaringType is not null
                && declaringType.IsVisible
                && !declaringType.IsValueType
                && !method.IsStatic;

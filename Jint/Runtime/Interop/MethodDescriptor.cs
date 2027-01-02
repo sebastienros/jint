@@ -340,7 +340,7 @@ internal sealed class MethodDescriptor
             return invoker;
         }
 
-        if (_compiledInvokerUnavailable)
+        if (_compiledInvokerUnavailable || !DynamicCode.CanCompile)
         {
             return null;
         }
@@ -349,12 +349,7 @@ internal sealed class MethodDescriptor
             Method,
             static (_, descriptor) =>
             {
-                // Build the delegate ONLY when the runtime will JIT it to native code. Under AOT and
-                // under an interpreted-only Expression.Compile (e.g. Mono interpreter)
-                // IsDynamicCodeCompiled is false, and an interpreted lambda is slower than the
-                // cached MethodInvoker reflection path, so we decline and keep that path.
-                if (!RuntimeFeature.IsDynamicCodeCompiled
-                    || !CompiledMethodInvoker.TryBuild(descriptor, out var compiled))
+                if (!CompiledMethodInvoker.TryBuild(descriptor, out var compiled))
                 {
                     return null;
                 }

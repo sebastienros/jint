@@ -2,14 +2,12 @@
 using System.Collections.Concurrent;
 using System.Linq.Expressions;
 using System.Reflection;
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Expression = System.Linq.Expressions.Expression;
 
 // The invoker is compiled with System.Linq.Expressions and only ever binds publicly visible types
 // (guarded below), so the generated dynamic method needs no reflection-visibility relaxation.
-// The reflection and dynamic-code use is gated behind RuntimeFeature.IsDynamicCodeCompiled before
-// anything is built.
+// For asks DynamicCode.CanCompile before anything is built.
 
 namespace Jint.Runtime.Interop;
 
@@ -76,12 +74,14 @@ internal static class CompiledDelegateInvoker
     /// <param name="delegateType">The concrete delegate type to build for.</param>
     internal static CompiledInvoker For(Type delegateType)
     {
+        if (!DynamicCode.CanCompile)
+        {
+            return default;
+        }
+
         return _cache.GetOrAdd(delegateType, static t =>
         {
-            // Build ONLY when the runtime will JIT the thunk. Under AOT and under an interpreted-only
-            // Expression.Compile (e.g. the Mono interpreter) an interpreted lambda is no faster than
-            // DynamicInvoke, so decline and keep the reflection path.
-            if (!RuntimeFeature.IsDynamicCodeCompiled || !TryBuild(t, out var built))
+            if (!TryBuild(t, out var built))
             {
                 return default;
             }

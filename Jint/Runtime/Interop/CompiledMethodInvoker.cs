@@ -2,16 +2,14 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Linq.Expressions;
 using System.Reflection;
-using System.Runtime.CompilerServices;
 using Jint.Native;
 using Expression = System.Linq.Expressions.Expression;
 using ConditionalExpression = System.Linq.Expressions.ConditionalExpression;
 
 // The delegate is compiled with System.Linq.Expressions; every member it references is public
 // (JsValue implicit operators, JsValueExtensions accessors, JsValue.Null) so the generated
-// dynamic method needs no reflection-visibility relaxation. The lane is gated on
-// RuntimeFeature.IsDynamicCodeCompiled at the call site in MethodDescriptor and on
-// IsDynamicCodeSupported again in TryCreateInvocationDelegate, which is what an AOT publish can see.
+// dynamic method needs no reflection-visibility relaxation. MethodDescriptor.GetCompiledInvoker asks
+// DynamicCode.CanCompile before anything is built.
 
 namespace Jint.Runtime.Interop;
 
@@ -209,10 +207,9 @@ internal static class CompiledMethodInvoker
         delegateType = null;
 
         // Expression.TryGetFuncType / TryGetActionType close Func<> and Action<> over the signature, which
-        // is [RequiresDynamicCode]. MethodDescriptor already declines this lane when the runtime will not
-        // JIT, but the guard has to be restated HERE for an AOT publish to see it: the analyzer and ILC
-        // reason one method at a time, and IsDynamicCodeSupported is a feature guard they fold.
-        if (!RuntimeFeature.IsDynamicCodeSupported)
+        // is [RequiresDynamicCode]. MethodDescriptor has asked already. This is for a program that keeps all of
+        // Jint: its AOT build sees this method too, and would warn about it.
+        if (!DynamicCode.CanCompile)
         {
             return false;
         }
