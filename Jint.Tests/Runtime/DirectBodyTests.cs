@@ -408,6 +408,36 @@ public class DirectBodyTests
         }
         try { f(3); } catch (e) { e }
         """,
+        """
+        function f(n) {
+            for (let i = 0; i < n; i++) {
+                for (const x of [1, 2]) {
+                    i;
+                    x.y.z;
+                }
+            }
+        }
+        f(3)
+        """,
+        """
+        function f(n) {
+            while (true)
+                for (const x of n)
+                    x;
+        }
+        f(3)
+        """,
+        """
+        function f(n) {
+            for (let i = 0; i < 2; i++) {
+                for (let j = 0; j < 1; j++) {
+                    if (n === 0) { throw 'text'; }
+                    f(n - 1);
+                }
+            }
+        }
+        try { f(3); } catch (e) { e }
+        """,
     ];
 
     private static Engine CreateEngine(Action<Options>? configure = null)
@@ -478,6 +508,8 @@ public class DirectBodyTests
     [TestCase("function f(n) { do n--; while (n > 0); } f(3)", 7)]
     [TestCase("function f(n) { for (const x of [1, 2]) { x; n; } } f(3)", 10)]
     [TestCase("function f(n) { for (const k in { a: 1 }) ; throw n; } try { f(3); } catch { }", 8)]
+    [TestCase("function f(n) { for (var i = 0; i < n; i++) { for (const x of [1, 2]) { x; } } } f(2)", 11)]
+    [TestCase("function f(n) { while (n--) for (let j = 0; j < 2; j++) if (j) break; } f(2)", 14)]
     public void AStatementLimitCountsSimpleStatements(string script, int expected)
     {
         // The numbers of the engine before such bodies had a lane of their own, without the statements of the setup.
@@ -528,7 +560,7 @@ public class DirectBodyTests
     }
 
     /// <summary>
-    /// The rule of <see cref="JintStatement.CanExecuteDirect(Statement, bool)"/> for loops. Nothing else shows which way a
+    /// The rule of <see cref="JintStatement.CanExecuteDirect(Statement)"/> for loops. Nothing else shows which way a
     /// body runs, because the outcome is the same.
     /// </summary>
     [TestCase("for (var i = 0; i < 3; i++) { i; }", true)]
@@ -539,8 +571,12 @@ public class DirectBodyTests
     [TestCase("for (const x of []) { x; }", true)]
     [TestCase("for (const k in {}) k;", true)]
     [TestCase("if (1) { while (0) { } } else for (;;) { }", true)]
-    [TestCase("while (1) { for (;;) { } }", false)]
-    [TestCase("for (const x of []) if (x) { do { } while (0); }", false)]
+    [TestCase("while (1) { for (;;) { } }", true)]
+    [TestCase("for (const x of []) if (x) { do { } while (0); }", true)]
+    [TestCase("for (;;) for (const k in {}) { const t = k; while (t) return; }", true)]
+    [TestCase("for (;;) { a: while (1) { } }", false)]
+    [TestCase("while (1) { for (using x of []) { } }", false)]
+    [TestCase("while (1) { while (1) { switch (1) { } } }", false)]
     [TestCase("a: while (1) { break a; }", false)]
     [TestCase("a: { while (1) { break a; } }", false)]
     [TestCase("for (using x = null; ;) { }", false)]
@@ -554,7 +590,7 @@ public class DirectBodyTests
         var script = new Parser().ParseScript("function f() { " + body + " }");
         var statements = ((FunctionBody) ((FunctionDeclaration) script.Body[0]).Body).Body;
 
-        JintStatement.CanExecuteDirect(in statements, insideLoop: false).Should().Be(expected);
+        JintStatement.CanExecuteDirect(in statements).Should().Be(expected);
     }
 
     /// <summary>

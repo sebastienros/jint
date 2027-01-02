@@ -47,7 +47,7 @@ internal abstract class JintStatement
 
     /// <summary>
     /// Runs the statement without a <see cref="Completion"/> and without the checks of <see cref="Execute"/>, for a loop or a
-    /// function body whose statements all have an override of this (<see cref="CanExecuteDirect(Statement, bool)"/>).
+    /// function body whose statements all have an override of this (<see cref="CanExecuteDirect(Statement)"/>).
     /// </summary>
     /// <returns>
     /// <see langword="null"/> when the statement completed normally, whose value nothing can observe there, and otherwise
@@ -78,7 +78,7 @@ internal abstract class JintStatement
     /// </para>
     /// <list type="bullet">
     /// <item>It is an expression, a declaration with <c>var</c>, <c>let</c> or <c>const</c>, an <c>if</c>, a block, a loop without
-    /// a label, a jump or empty. The body of a loop has no loop in it.</item>
+    /// a label, a jump or empty.</item>
     /// <item>It is left at its end, or with a <c>return</c>, a throw, or a <c>break</c> or <c>continue</c> without a label. Such a
     /// jump is for the innermost loop around it, which takes it: no <c>switch</c> is there, and none leaves a loop.</item>
     /// <item>It registers no resource to dispose and declares no function or class. So nothing but the restored scope is due when
@@ -90,9 +90,7 @@ internal abstract class JintStatement
     /// statements. The caller asks for those.
     /// </para>
     /// </remarks>
-    /// <param name="statement">The statement.</param>
-    /// <param name="insideLoop">Whether it is in the body of a loop, where no other loop is admitted.</param>
-    internal static bool CanExecuteDirect(Statement statement, bool insideLoop)
+    internal static bool CanExecuteDirect(Statement statement)
     {
         switch (statement.Type)
         {
@@ -115,33 +113,31 @@ internal abstract class JintStatement
                 return !DeclaresResource(statement);
 
             case NodeType.ForStatement:
-                return !insideLoop
-                       && !DeclaresResource(((ForStatement) statement).Init)
-                       && CanExecuteDirect(((ForStatement) statement).Body, insideLoop: true);
+                return !DeclaresResource(((ForStatement) statement).Init)
+                       && CanExecuteDirect(((ForStatement) statement).Body);
 
             case NodeType.ForInStatement:
-                return !insideLoop && CanExecuteDirect(((ForInStatement) statement).Body, insideLoop: true);
+                return CanExecuteDirect(((ForInStatement) statement).Body);
 
             case NodeType.ForOfStatement:
-                return !insideLoop
-                       && !((ForOfStatement) statement).Await
+                return !((ForOfStatement) statement).Await
                        && !DeclaresResource(((ForOfStatement) statement).Left)
-                       && CanExecuteDirect(((ForOfStatement) statement).Body, insideLoop: true);
+                       && CanExecuteDirect(((ForOfStatement) statement).Body);
 
             case NodeType.WhileStatement:
-                return !insideLoop && CanExecuteDirect(((WhileStatement) statement).Body, insideLoop: true);
+                return CanExecuteDirect(((WhileStatement) statement).Body);
 
             case NodeType.DoWhileStatement:
-                return !insideLoop && CanExecuteDirect(((DoWhileStatement) statement).Body, insideLoop: true);
+                return CanExecuteDirect(((DoWhileStatement) statement).Body);
 
             case NodeType.IfStatement:
                 // A chain of else if can have thousands of arms, so it is walked in a loop.
                 var ifStatement = (IfStatement) statement;
-                while (CanExecuteDirect(ifStatement.Consequent, insideLoop))
+                while (CanExecuteDirect(ifStatement.Consequent))
                 {
                     if (ifStatement.Alternate is not IfStatement elseIf)
                     {
-                        return ifStatement.Alternate is null || CanExecuteDirect(ifStatement.Alternate, insideLoop);
+                        return ifStatement.Alternate is null || CanExecuteDirect(ifStatement.Alternate);
                     }
 
                     ifStatement = elseIf;
@@ -150,7 +146,7 @@ internal abstract class JintStatement
                 return false;
 
             case NodeType.BlockStatement:
-                return CanExecuteDirect(in ((BlockStatement) statement).Body, insideLoop);
+                return CanExecuteDirect(in ((BlockStatement) statement).Body);
 
             // Among them the function that sloppy code may declare as a branch: if (c) function f() {}
             default:
@@ -161,11 +157,11 @@ internal abstract class JintStatement
     /// <summary>
     /// The same for every statement of a list.
     /// </summary>
-    internal static bool CanExecuteDirect(in NodeList<Statement> statements, bool insideLoop)
+    internal static bool CanExecuteDirect(in NodeList<Statement> statements)
     {
         foreach (var statement in statements.AsSpan())
         {
-            if (!CanExecuteDirect(statement, insideLoop))
+            if (!CanExecuteDirect(statement))
             {
                 return false;
             }

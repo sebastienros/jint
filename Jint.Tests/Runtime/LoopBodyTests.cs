@@ -115,6 +115,14 @@ public class LoopBodyTests
     [TestCase("const t = 'outer'; try { while (true) { const t = 1; throw t; } } catch (e) { return e + t; }", "value 1outer | ")]
     [TestCase("function f(x) { log.push(x); return 7; } for (const x of iterable(n)) { const y = x; if (y === 1) return f(y); }", "value 7 | 1,return")]
     [TestCase("'use strict'; function f(k) { while (true) { if (k === 0) return 'end'; return f(k - 1); } } return f(20);", "value end | ")]
+    [TestCase("let s = ''; for (let i = 0; i < 3; i++) { for (let j = 0; j < n; j++) { if (j === i) break; if (j === 1) continue; s += i + '' + j + ' '; } } return s;", "value 10 20  | ")]
+    [TestCase("for (let i = 0; i < n; i++) { let j = 0; while (true) { if (i + j > 4) return i + ',' + j; if (j++ === 1) break; } }", "value 4,1 | ")]
+    [TestCase("let i = 0; do { for (const x of iterable(3)) { log.push(x); if (x === i) break; } } while (++i < 2); return i;", "value 2 | 0,return,0,1,return")]
+    [TestCase("for (const x of iterable(3)) for (const y of iterable(2)) if (y) return x + y;", "value 1 | return,return")]
+    [TestCase("for (const x of iterable(3)) { for (const k in { a: 1, b: 2 }) { if (k === 'b') throw k + x; } }", "error b0 undefined | return")]
+    [TestCase("for (const x of iterable(3, () => missing())) { while (true) { if (x === 1) throw x; break; } }", "error 1 undefined | return")]
+    [TestCase("for (let i = 0; i < n; i++) { if (i === 2) { do { continue; } while (false); break; } log.push(i); }", "value undefined | 0,1")]
+    [TestCase("'use strict'; function f(k) { while (true) { for (;;) { if (k === 0) return 'end'; return f(k - 1); } } } return f(20);", "value end | ")]
     public void AJumpEndsThePassAsItAlwaysDid(string body, string expected)
     {
         Outcome(body, general: false).Should().Be(expected);
@@ -155,6 +163,10 @@ public class LoopBodyTests
     [TestCase("let s = 0; for (let i = 0; i < 2; i++) { if (n) { const { a, b: [c = 5] } = { a: i, b: [] }; s += a + c; } } return s;", "value 11 | ")]
     [TestCase("let s = 0; for (let i = 0; i < 2; i++) { if (n) { const a = 1, b = 1, c = 1, d = 1, e = 1, f = 1, g = 1, h = 1, j = 1, k = 1, l = 1, m = 1, o = 1, p = 1, q = 1, r = 1, t = i; s += a + r + t; } } return s;", "value 5 | ")]
     [TestCase("for (let i = 0; i < 2; i++) { if (n) { const t = i; log.push(eval('t + 1')); } }", "value undefined | 1,2")]
+    [TestCase("const t = 'o'; let s = ''; for (let i = 0; i < 2; i++) { const t = i; for (let j = 0; j < 2; j++) { const t = 'i' + j; s += t; } s += t; } return s + t;", "value i0i10i0i11o | ")]
+    [TestCase("const get = []; for (let i = 0; i < 2; i++) { for (let j = 0; j < 2; j++) { get.push(() => i * 10 + j); } } return get.map(f => f()).join();", "value 0,1,10,11 | ")]
+    [TestCase("const t = 'outer'; try { while (true) { const t = 1; for (const x of [1]) { const t = 2; null.x; } } } catch { return t; }", "value outer | ")]
+    [TestCase("function f(k) { let s = ''; for (let i = 0; i < 2; i++) { const a = k + i; for (let j = 0; j < 1; j++) { const b = a + j; if (k > 0) s += f(k - 1); s += b; } } return s; } return f(1);", "value 011012 | ")]
     public void ADeclarationInTheBodyIsNewInEveryPass(string body, string expected)
     {
         Outcome(body, general: false).Should().Be(expected);
@@ -275,11 +287,25 @@ public class LoopBodyTests
     [TestCase("for (const x of list) { if (x < 0) return; BODY }")]
     [TestCase("for (const k in list) { BODY }")]
     [TestCase("for (let i = 0; i < n; i++) { if (i >= 0) { BODY } }")]
+    [TestCase("for (let i = 0; i < n; i++) { for (let j = 0; j < 1; j++) { BODY } }")]
     public void ALongPassDoesNotPutOffALimit(string loop)
     {
         const int Passes = 20;
         CountChecks(loop.Replace("BODY", string.Concat(Enumerable.Repeat("s++; ", 400))), Passes, general: false).Should().BeGreaterThanOrEqualTo(Passes);
         CountChecks(loop.Replace("BODY", string.Concat(Enumerable.Repeat("s++; ", 40))), Passes, general: false).Should().BeGreaterThanOrEqualTo(Passes / 2);
+    }
+
+    /// <summary>
+    /// A pass with a loop in it counts that loop as one statement and its declaration as another, and the passes of that loop count their own. On the
+    /// general path each statement asks, and the block of a body as well.
+    /// </summary>
+    [TestCase("for (let i = 0; i < n; i++) { for (let j = 0; j < 2; j++) { s = i; s = j; } s = i; }", 7)]
+    [TestCase("let i = 0; while (i < n) { i++; for (const x of [1, 2]) { s = x; s = i; } }", 6)]
+    [TestCase("for (const x of list) { let j = 0; do { j++; s = x; } while (j < 2); }", 6)]
+    public void APassCountsALoopInItOnce(string loop, int statements)
+    {
+        CountChecks(loop, 6_400, general: false).Should().BeInRange(6_400 * statements / 72, 6_400 * statements / 64 + 5);
+        CountChecks(loop, 6_400, general: true).Should().BeGreaterThan(6_400 * (statements + 1) / 64);
     }
 
     private static int CountChecks(string loop, int passes, bool general)
@@ -311,6 +337,8 @@ public class LoopBodyTests
     [TestCase("for (let i = 0; i < n; i++) { if (i >= 0) { const t = i * 2; s = t; } }")]
     [TestCase("let i = 0; while (i < n) { const u = i * 2; i++; if (u >= 0) { const t = u * 2; if (t < 0) break; s = t; } }")]
     [TestCase("for (const x of list) { { let t = x * 2; s = t; } }")]
+    [TestCase("for (let i = 0; i < n; i++) { const t = i * 2; for (let j = 0; j < 2; j++) { const u = t; if (u < 0) break; s = u; } }")]
+    [TestCase("let i = 0; while (i < n) { const t = i * 2; i++; do { const u = t; s = u; } while (s < 0); }")]
     [NonParallelizable]
     public void ADeclarationInTheBodyAllocatesNothing(string loop)
     {

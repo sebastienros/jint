@@ -18,6 +18,8 @@ namespace Jint.Benchmark;
 /// <see cref="BranchVarLoop"/> is its control: the same work with a <c>var</c>, which needs no scope.
 /// <see cref="CallWithLoop"/> calls a function with a loop of one iteration, 20,000 times, so what it costs to get into and
 /// out of the loop counts. <see cref="CallWithoutLoop"/> is its control: the same call without the loop.
+/// <see cref="NestedLoop"/> has a loop of four iterations in each of 25,000, and <see cref="NestedLoopUnrolled"/> is its
+/// control: the same sum without the inner loop.
 /// <see cref="WhileIncrement"/> is a <c>while</c> loop with one small statement. It is set up last: it showed that the JIT
 /// can build a loop from what it saw in the loops before, which a row that runs first cannot show.
 ///
@@ -60,6 +62,8 @@ public class LoopDispatchBenchmarks
     private IsolatedScript _branchVarLoop;
     private IsolatedScript _callWithLoop;
     private IsolatedScript _callWithoutLoop;
+    private IsolatedScript _nestedLoop;
+    private IsolatedScript _nestedLoopUnrolled;
     private IsolatedScript _whileIncrement;
 
     /// <summary>
@@ -247,6 +251,9 @@ public class LoopDispatchBenchmarks
         _callWithLoop = WarmCalls("for (var i = 0; i < n; i++) { s += i; }");
         _callWithoutLoop = WarmCalls("var i = 0; s += i;");
 
+        _nestedLoop = WarmNested("for (var i = 0; i < 4; i++) { s += i; }");
+        _nestedLoopUnrolled = WarmNested("s += 0; s += 1; s += 2; s += 3;");
+
         _whileIncrement = IsolatedScript.Warm(Engine.PrepareScript("""
             function f() { var i = 0; while (i < 100000) { i++; } return i; }
             f();
@@ -259,6 +266,16 @@ public class LoopDispatchBenchmarks
             var s = 0;
             for (var k = 0; k < 20000; k++) { s += g(1); }
             if (s !== 20000) { throw new Error('wrong result: ' + s); }
+            return s;
+        }
+        f();
+        """));
+
+    private static IsolatedScript WarmNested(string body) => IsolatedScript.Warm(Engine.PrepareScript($$"""
+        function f() {
+            var s = 0;
+            for (var k = 0; k < 25000; k++) { {{body}} }
+            if (s !== 150000) { throw new Error('wrong result: ' + s); }
             return s;
         }
         f();
@@ -335,6 +352,12 @@ public class LoopDispatchBenchmarks
 
     [Benchmark]
     public JsValue CallWithoutLoop() => _callWithoutLoop.Run();
+
+    [Benchmark]
+    public JsValue NestedLoop() => _nestedLoop.Run();
+
+    [Benchmark]
+    public JsValue NestedLoopUnrolled() => _nestedLoopUnrolled.Run();
 
     [Benchmark]
     public JsValue WhileIncrement() => _whileIncrement.Run();
