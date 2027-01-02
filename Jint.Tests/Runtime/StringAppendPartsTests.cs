@@ -48,8 +48,44 @@ public class StringAppendPartsTests
 
             engine.Evaluate(InScope(scope, "s += 'b'; s += n; s += ','; s += `<${n}>`; s += `${n}${n}`; return s;")).AsString()
                 .Should().Be(engine.Evaluate("'ab' + text + ',<' + text + '>' + text + text").AsString());
+            engine.Evaluate(InScope(scope, "s += 'b'; var m = n; for (var k = 0; k < 3; k++) { s += n; s += m; s += m * 1; s += ','; } return s;")).AsString()
+                .Should().Be(engine.Evaluate("'ab' + (text + text + text + ',').repeat(3)").AsString());
             engine.Evaluate("`${n}` + `${n}|${-n}|${n}`").AsString()
                 .Should().Be(engine.Evaluate("text + text + '|' + String(-n) + '|' + text").AsString());
+        }
+    }
+
+    /// <summary>One assignment meets a number, which the next pass expects again, and then something else.</summary>
+    [TestCase("v")]
+    [TestCase("values[k]")]
+    [TestCase("(v, values[k])")]
+    [TestCase("give(v)")]
+    public void AnAppendThatMetANumberTakesAnyValueNext(string right)
+    {
+        foreach (var scope in _scopes)
+        {
+            var engine = new Engine();
+            engine.Execute("""
+                var values = [5000, 6000.5, 'x', 7, 7000, { valueOf() { return 8000; } }, -9000, null, 1e21, 10n, 2000, true, '', 3000, [1, 2], 4000];
+                function give(v) { return v; }
+                """);
+
+            engine.Evaluate(InScope(scope, "s += 'b'; for (var k = 0; k < values.length; k++) { var v = values[k]; s += " + right + "; s += ','; } return s;")).AsString()
+                .Should().Be("ab5000,6000.5,x,7,7000,8000,-9000,null,1e+21,10,2000,true,,3000,1,2,4000,", scope);
+        }
+    }
+
+    /// <summary>A number is written into the room that is left in a chunk, and goes on in the next one where that ends.</summary>
+    [TestCase("i * 1001", 0)]
+    [TestCase("i / 7", 0)]
+    [TestCase("-i * 1e13 / 3", 1)]
+    [TestCase("i * 1001", 3)]
+    public void ManyNumbersFillOneChunkAfterAnother(string number, int prefix)
+    {
+        foreach (var scope in _scopes)
+        {
+            new Engine().Evaluate(InScope(scope, $"s = ''; s += 'p'.repeat({prefix}); var all = []; for (var i = 0; i < 3000; i++) {{ s += {number}; all.push({number}); }} return s === 'p'.repeat({prefix}) + all.join('');"))
+                .Should().Be(JsBoolean.True, scope);
         }
     }
 
@@ -110,6 +146,9 @@ public class StringAppendPartsTests
         }
     }
 
+    [TestCase("for (var k = 0; k < 3; k++) { s += (r = s, 5000 + k); }", "ab500050015002|ab50005001")]
+    [TestCase("for (var k = 0; k < 3; k++) { s += (s += 'z', 5000 + k); }", "ab500050015002|undefined")]
+    [TestCase("for (var k = 0; k < 3; k++) { s += (s = 'z', 5000 + k); } r = s;", "ab500050015002|ab500050015002")]
     [TestCase("s += `1${r = s}2`;", "ab1ab2|ab")]
     [TestCase("s += `1${(r = s, 3)}2`;", "ab132|ab")]
     [TestCase("s += `1${(s = 'z', 3)}2`; r = s;", "ab132|ab132")]

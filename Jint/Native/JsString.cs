@@ -992,8 +992,31 @@ public class JsString : JsValue, IEquatable<JsString>, IEquatable<string>
             }
 
             // No number has a text longer than 26 characters.
-            var text = new ValueStringBuilder(stackalloc char[32]);
-            TypeConverter.AppendNumber(ref text, value);
+            const int Room = 32;
+
+            // Into the chunk itself where that is this value's own to extend; see Extend.
+            var chunk = _chunk;
+            if (chunk is not null)
+            {
+                var used = _length - chunk.Offset;
+                if (chunk.Used == used
+                    && chunk.Chars.Length - used >= Room
+                    && ReferenceEquals(chunk.Owner, realm._concatenationOwner))
+                {
+                    var end = new ValueStringBuilder(chunk.Chars.AsSpan(used));
+                    TypeConverter.AppendUncachedNumber(ref end, value);
+                    var length = end.Length;
+                    Debug.Assert(length <= Room, "the builder would have moved on to a buffer of its own");
+                    ThrowIfLengthExceeded(realm, (long) _length + length);
+                    chunk.Used = used + length;
+                    _length += length;
+                    _value = null!;
+                    return;
+                }
+            }
+
+            var text = new ValueStringBuilder(stackalloc char[Room]);
+            TypeConverter.AppendUncachedNumber(ref text, value);
             AppendInPlace(realm, text.AsSpan());
             text.Dispose();
         }

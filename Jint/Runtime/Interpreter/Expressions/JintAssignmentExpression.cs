@@ -30,6 +30,10 @@ internal sealed class JintAssignmentExpression : JintExpression
     // Whether the right-hand side is a binary operator, whose GetValue is Evaluate and so puts the current node back.
     private readonly bool _rightIsBinary;
 
+    // Whether the last right-hand side appended to a string was a number that may be stored or computed unboxed: the next
+    // one is then read so. Only a hint, both ways of reading it mean the same.
+    private bool _appendsUnboxed;
+
     // Slot-location cache for the discard-mode fast path; see SlotLocationCache for the
     // validity reasoning (with-statement shadowing, pooling, sharing by function instances).
     private SlotLocationCache _slotCache;
@@ -681,27 +685,106 @@ internal sealed class JintAssignmentExpression : JintExpression
             return AppendTemplate(context, _rightTemplate, environment, slots, slotIndex, left, length);
         }
 
-        // Text, or null and a number, which the append then writes without a string of its own.
-        var rval = EvaluateOperandNumberOrValue(context, _right, _rightIsBinary, out var number);
-        var text = rval is null ? null : TypeConverter.ToString(TypeConverter.ToPrimitive(rval));
-
-        var realm = context.Engine.Realm;
-        if (!(ownsString && _rightIsLiteral && left.IsExtensibleFrom(length))
-            && !StillOwns(environment, slots, slotIndex, left, length))
+        if (_appendsUnboxed)
         {
-            return left.AsReadAt(length).Append(realm, text ?? TypeConverter.ToString(number));
+            return AppendNumber(context, environment, slots, slotIndex, left, length, ownsString, boxed: null);
         }
 
-        if (text is null)
+        var rval = _right.GetValue(context);
+        string? text;
+        if (rval.IsString())
         {
-            left.AppendInPlace(realm, number);
+            text = rval.ToString();
+        }
+        else if (rval is JsNumber boxed)
+        {
+            // a small integer has a box and a text that are made once
+            text = TypeConverter.CachedText(boxed._value);
+            if (text is null)
+            {
+                // a variable that is not in a slot holds the box, so there is none to spare
+                _appendsUnboxed = _right is not JintIdentifierExpression { ReadsSlot: false };
+                return AppendNumber(context, environment, slots, slotIndex, left, length, ownsString, boxed);
+            }
         }
         else
         {
-            left.AppendInPlace(realm, text);
+            text = TypeConverter.ToString(TypeConverter.ToPrimitive(rval));
         }
 
+        return AppendText(context, environment, slots, slotIndex, left, length, ownsString, text);
+    }
+
+    /// <summary>
+    /// <see cref="AppendRight"/> for a right-hand side that is the number <paramref name="boxed"/>, or that was a number the
+    /// last time and is now read without a box. An append in place writes a number without a string of its own.
+    /// </summary>
+    /// <remarks>
+    /// Apart from <see cref="AppendRight"/>, which the JIT inlines into the lanes of <c>+=</c>: the unboxed read of every
+    /// kind of operand came with it, and tripled the frame that each append of a string sets up.
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private JsString? AppendNumber(
+        EvaluationContext context,
+        DeclarativeEnvironment environment,
+        Binding[]? slots,
+        int slotIndex,
+        JsString.ConcatenatedString left,
+        int length,
+        bool ownsString,
+        JsNumber? boxed)
+    {
+        double number;
+        if (boxed is not null)
+        {
+            number = boxed._value;
+        }
+        else if (EvaluateOperandNumberOrValue(context, _right, _rightIsBinary, out number) is { } rval)
+        {
+            _appendsUnboxed = false;
+            var text = TypeConverter.ToString(TypeConverter.ToPrimitive(rval));
+            return AppendText(context, environment, slots, slotIndex, left, length, ownsString, text);
+        }
+
+        var realm = context.Engine.Realm;
+        if (!MayExtend(environment, slots, slotIndex, left, length, ownsString))
+        {
+            return left.AsReadAt(length).Append(realm, TypeConverter.ToString(number));
+        }
+
+        left.AppendInPlace(realm, number);
         return null;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private JsString? AppendText(
+        EvaluationContext context,
+        DeclarativeEnvironment environment,
+        Binding[]? slots,
+        int slotIndex,
+        JsString.ConcatenatedString left,
+        int length,
+        bool ownsString,
+        string text)
+    {
+        var realm = context.Engine.Realm;
+        if (!MayExtend(environment, slots, slotIndex, left, length, ownsString))
+        {
+            return left.AsReadAt(length).Append(realm, text);
+        }
+
+        left.AppendInPlace(realm, text);
+        return null;
+    }
+
+    /// <summary>
+    /// <see cref="StillOwns"/>, without the lookup when a literal right-hand side ran nothing that could end the ownership.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool MayExtend(DeclarativeEnvironment environment, Binding[]? slots, int slotIndex, JsString.ConcatenatedString left, int length, bool ownsString)
+    {
+        return (ownsString && _rightIsLiteral && left.IsExtensibleFrom(length))
+               || StillOwns(environment, slots, slotIndex, left, length);
     }
 
     /// <summary>
