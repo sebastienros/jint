@@ -1817,10 +1817,11 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
     public void Push(JsValue value)
     {
         var initialLength = GetLength();
+        // wraps to 0 at the greatest length, so only the branch that rules that length out may use it
         var newLength = initialLength + 1;
 
         var temp = _dense;
-        var canUseDirectIndexSet = temp != null && newLength <= temp.Length;
+        var canUseDirectIndexSet = temp != null && initialLength < temp.Length;
 
         double n = initialLength;
         if (canUseDirectIndexSet)
@@ -1839,7 +1840,7 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
         }
         else
         {
-            if (!Set(CommonProperties.Length, newLength))
+            if (!Set(CommonProperties.Length, n + 1))
             {
                 Throw.TypeError(_engine.Realm);
             }
