@@ -3,7 +3,9 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using Jint.Native;
 using Jint.Native.Function;
+using Jint.Native.Object;
 using Jint.Runtime;
+using Jint.Runtime.Descriptors;
 using Jint.Runtime.Interpreter;
 
 namespace Jint;
@@ -37,56 +39,144 @@ internal static class SortExtensions
     }
 
     /// <summary>
-    /// The order that <paramref name="compare"/> asks for, when it returns the difference of its parameters and nothing can
-    /// tell whether it is called; <see cref="ParameterDifference.None"/> when it has to be called.
+    /// The order that <paramref name="compare"/> asks for, when it returns the difference of its parameters, or of
+    /// a property of them, and nothing can tell whether it is called. <see cref="ParameterDifference.None"/> when it has to
+    /// be called.
     /// </summary>
     internal static ParameterDifference GetDirectOrder(Engine engine, ICallable compare, int count)
     {
         // a function that CallFromRegisters cannot run, such as a class constructor, does something else when it is called
-        return compare is ScriptFunction function
-               && engine.MayLeaveOutScriptCalls(count)
-               && function.GetRegisterCallState() is { } state
-            ? function._functionDefinition!.GetParameterDifference(state)
-            : ParameterDifference.None;
+        if (compare is not ScriptFunction function
+            || !engine.MayLeaveOutScriptCalls(count)
+            || function.GetRegisterCallState() is not { } state)
+        {
+            return ParameterDifference.None;
+        }
+
+        // a resolver of the host can ask to see each read of a property
+        var difference = function._functionDefinition!.GetParameterDifference(state);
+        return difference.Property is not null && engine._resolverWatchesObjectBase ? ParameterDifference.None : difference;
     }
 
     /// <summary>
-    /// Orders the items by their difference, without a call, when each of them is a Number and none is NaN. The result is
-    /// what <see cref="StableOrder{T}"/> gives with the function: the difference of two Numbers is 0 or NaN only when they
-    /// are equal, and of equal Numbers only 0 and -0 can be told apart, which stay in the order they had.
+    /// Orders the items by <paramref name="difference"/> without a call, when each operand is a Number, none is NaN, and
+    /// reading them runs no code. The result is what <see cref="StableOrder{T}"/> gives with the function: the difference of
+    /// two Numbers is 0 or NaN only when they are equal, and equal ones stay in the order they had.
     /// </summary>
     /// <returns>The ordered items, or <see langword="null"/> when one of them needs the function.</returns>
-    internal static JsValue[]? TryOrderNumbers(ICollection<JsValue> source, ParameterDifference order)
+    internal static JsValue[]? TryOrderByDifference(ICollection<JsValue> source, ParameterDifference difference)
     {
         var items = new JsValue[source.Count];
         source.CopyTo(items, 0);
 
         // No constraint check in here: with a limit there are at most Engine.MaxElementsWithoutCalls items.
         var keys = new double[items.Length];
-        var hasNegativeZero = false;
+        if (!(difference.Property is null ? TryReadNumbers(items, keys) : TryReadProperties(items, difference.Property, keys)))
+        {
+            return null;
+        }
+
+        var indices = new int[items.Length];
+        for (var i = 0; i < indices.Length; i++)
+        {
+            indices[i] = i;
+        }
+
+        System.Array.Sort(keys, indices);
+        if (difference.Descending)
+        {
+            System.Array.Reverse(keys);
+            System.Array.Reverse(indices);
+        }
+
+        // The sort is not stable, so the items of each run of equal keys go back to their order. 0 equals -0 here.
+        for (var start = 0; start < keys.Length;)
+        {
+            var end = start + 1;
+            while (end < keys.Length && keys[end] == keys[start])
+            {
+                end++;
+            }
+
+            if (end - start > 1)
+            {
+                System.Array.Sort(indices, start, end - start);
+            }
+
+            start = end;
+        }
+
+        var ordered = new JsValue[items.Length];
+        for (var i = 0; i < ordered.Length; i++)
+        {
+            ordered[i] = items[indices[i]];
+        }
+
+        return ordered;
+    }
+
+    private static bool TryReadNumbers(JsValue[] items, double[] keys)
+    {
         for (var i = 0; i < items.Length; i++)
         {
             if (items[i] is not JsNumber number || double.IsNaN(number._value))
             {
-                return null;
+                return false;
             }
 
             keys[i] = number._value;
-            hasNegativeZero |= number.IsNegativeZero();
         }
 
-        var zeros = hasNegativeZero ? System.Array.FindAll(items, static item => ((JsNumber) item)._value == 0) : null;
+        return true;
+    }
 
-        System.Array.Sort(keys, items);
-        var firstZero = zeros is null ? 0 : System.Array.IndexOf(keys, 0d);
-        if (order == ParameterDifference.SecondMinusFirst)
+    /// <summary>
+    /// Reads an own data property of each item. Only of a <see cref="JsObject"/>, which no host can derive from: every other
+    /// object may answer a read in its own way.
+    /// </summary>
+    private static bool TryReadProperties(JsValue[] items, string property, double[] keys)
+    {
+        Key key = property;
+        Shape? shape = null;
+        var slot = 0;
+        for (var i = 0; i < items.Length; i++)
         {
-            System.Array.Reverse(items);
-            firstZero = zeros is null ? 0 : items.Length - firstZero - zeros.Length;
+            if (items[i] is not JsObject item)
+            {
+                return false;
+            }
+
+            JsValue? value = null;
+            if ((item._type & InternalTypes.ShapeMode) != InternalTypes.Empty)
+            {
+                if (!ReferenceEquals(item.ShapeOf, shape))
+                {
+                    shape = item.ShapeOf;
+                    if (!shape.TryGetSlot(in key, out slot))
+                    {
+                        return false;
+                    }
+                }
+
+                // a slot that is not computed yet holds no Number, so its factory does not run here
+                value = item.GetSlot(slot);
+            }
+            else if (item._properties is { } properties
+                     && properties.TryGetValue(key, out var descriptor)
+                     && (descriptor._flags & (PropertyFlag.CustomJsValue | PropertyFlag.NonData)) == PropertyFlag.None)
+            {
+                value = descriptor._value;
+            }
+
+            if (value is not JsNumber number || double.IsNaN(number._value))
+            {
+                return false;
+            }
+
+            keys[i] = number._value;
         }
 
-        zeros?.CopyTo(items, firstZero);
-        return items;
+        return true;
     }
 
     /// <summary>

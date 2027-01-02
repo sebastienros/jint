@@ -30,6 +30,8 @@ var random1k = makeRandom(1000);
 var random10k = makeRandom(10000);
 var sorted1k = makeSorted(1000);
 var reverse1k = makeReverse(1000);
+var products1k = random1k.map(price => ({ price }));
+var randomAndInherited1k = products1k.concat(Object.create({ price: 7 }));
 var random1kAndString = random1k.concat('7');
 ";
 
@@ -44,6 +46,9 @@ var random1kAndString = random1k.concat('7');
     private Prepared<Script> _sortWithComparerAlreadySorted1k;
     private Prepared<Script> _sortWithOtherComparer1k;
     private Prepared<Script> _sortWithComparerAndString1k;
+    private Prepared<Script> _sortByProperty1k;
+    private Prepared<Script> _sortByOtherProperty1k;
+    private Prepared<Script> _sortByPropertyAndInherited1k;
 
     [GlobalSetup]
     public void Setup()
@@ -62,6 +67,9 @@ var random1kAndString = random1k.concat('7');
         _sortWithComparerAlreadySorted1k = Engine.PrepareScript("for (var n = 0; n < 50; n++) { sorted1k.slice().sort((a, b) => a - b); }");
         _sortWithOtherComparer1k = Engine.PrepareScript("for (var n = 0; n < 50; n++) { random1k.slice().sort((a, b) => a < b ? -1 : 1); }");
         _sortWithComparerAndString1k = Engine.PrepareScript("for (var n = 0; n < 50; n++) { random1kAndString.slice().sort((a, b) => a - b); }");
+        _sortByProperty1k = Engine.PrepareScript("for (var n = 0; n < 50; n++) { products1k.slice().sort((a, b) => a.price - b.price); }");
+        _sortByOtherProperty1k = Engine.PrepareScript("for (var n = 0; n < 50; n++) { products1k.slice().sort((a, b) => a.price < b.price ? -1 : 1); }");
+        _sortByPropertyAndInherited1k = Engine.PrepareScript("for (var n = 0; n < 50; n++) { randomAndInherited1k.slice().sort((a, b) => a.price - b.price); }");
     }
 
     [Benchmark]
@@ -95,4 +103,15 @@ var random1kAndString = random1k.concat('7');
     /// <summary>A control: one string at the end, so the function is called after all.</summary>
     [Benchmark]
     public void SortWithComparerAndString_1K() => _engine.Execute(_sortWithComparerAndString1k);
+
+    [Benchmark]
+    public void SortByProperty_1K() => _engine.Execute(_sortByProperty1k);
+
+    /// <summary>A control: this function is called for every comparison.</summary>
+    [Benchmark]
+    public void SortByPropertyWithOtherComparer_1K() => _engine.Execute(_sortByOtherProperty1k);
+
+    /// <summary>A control: one object inherits the property, so the function is called after all.</summary>
+    [Benchmark]
+    public void SortByPropertyAndInherited_1K() => _engine.Execute(_sortByPropertyAndInherited1k);
 }

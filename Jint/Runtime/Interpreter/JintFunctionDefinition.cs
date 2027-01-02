@@ -861,7 +861,7 @@ internal sealed class JintFunctionDefinition
         /// <summary>
         /// What <see cref="GetParameterDifference"/> found, shared and filled in as <see cref="CtorBodyShapeEligibility"/> is.
         /// </summary>
-        public ParameterDifference ParameterDifference;
+        public ParameterDifference? ParameterDifference;
 
         // Exception to the "no environments on State" rule above, for Function-constructor
         // definitions only (JintFunctionDefinition.IsDynamic): their definition lives in the
@@ -893,18 +893,12 @@ internal sealed class JintFunctionDefinition
     }
 
     /// <summary>
-    /// Whether the function returns the difference of its two parameters and does nothing else, as most comparison functions
-    /// for numbers do. Looked up once per <paramref name="state"/>, which has to be that of this definition.
+    /// Whether the function returns the difference of its two parameters, or of the same property of both, and does nothing
+    /// else, as most comparison functions for numbers do. Looked up once per <paramref name="state"/>, which has to be that
+    /// of this definition.
     /// </summary>
     internal ParameterDifference GetParameterDifference(State state)
-    {
-        if (state.ParameterDifference == ParameterDifference.Unknown)
-        {
-            state.ParameterDifference = FindParameterDifference(Function);
-        }
-
-        return state.ParameterDifference;
-    }
+        => state.ParameterDifference ??= FindParameterDifference(Function);
 
     private static ParameterDifference FindParameterDifference(IFunction function)
     {
@@ -924,19 +918,34 @@ internal sealed class JintFunctionDefinition
             result = body.Body.Count == 1 && body.Body[0] is ReturnStatement statement ? statement.Argument : null;
         }
 
-        if (result is not NonLogicalBinaryExpression { Operator: Operator.Subtraction, Left: Identifier left, Right: Identifier right })
+        if (result is not NonLogicalBinaryExpression { Operator: Operator.Subtraction } difference)
         {
             return ParameterDifference.None;
         }
 
-        if (string.Equals(left.Name, first.Name, StringComparison.Ordinal) && string.Equals(right.Name, second.Name, StringComparison.Ordinal))
+        var (left, leftProperty) = ReadOperand(difference.Left);
+        var (right, rightProperty) = ReadOperand(difference.Right);
+        if (!string.Equals(leftProperty, rightProperty, StringComparison.Ordinal))
         {
-            return ParameterDifference.FirstMinusSecond;
+            return ParameterDifference.None;
         }
 
-        return string.Equals(left.Name, second.Name, StringComparison.Ordinal) && string.Equals(right.Name, first.Name, StringComparison.Ordinal)
-            ? ParameterDifference.SecondMinusFirst
+        if (string.Equals(left, first.Name, StringComparison.Ordinal) && string.Equals(right, second.Name, StringComparison.Ordinal))
+        {
+            return new ParameterDifference(leftProperty, descending: false);
+        }
+
+        return string.Equals(left, second.Name, StringComparison.Ordinal) && string.Equals(right, first.Name, StringComparison.Ordinal)
+            ? new ParameterDifference(leftProperty, descending: true)
             : ParameterDifference.None;
+
+        // `a` is the variable alone, and `a.price` the variable with the name of the property
+        static (string? Variable, string? Property) ReadOperand(Expression operand) => operand switch
+        {
+            Identifier variable => (variable.Name, null),
+            MemberExpression { Computed: false, Optional: false, Object: Identifier variable, Property: Identifier property } => (variable.Name, property.Name),
+            _ => (null, null),
+        };
     }
 
     internal static State BuildState(IFunction function, string? fullSourceText = null)
@@ -2441,19 +2450,23 @@ Start:
 }
 
 /// <summary>
-/// What <see cref="JintFunctionDefinition.GetParameterDifference"/> says about a function of two parameters.
+/// What <see cref="JintFunctionDefinition.GetParameterDifference"/> says about a function of two parameters. Immutable, and
+/// of no engine, because engines share it.
 /// </summary>
-internal enum ParameterDifference : byte
+internal sealed class ParameterDifference
 {
-    /// <summary>Not looked at yet.</summary>
-    Unknown,
-
     /// <summary>The function does something else.</summary>
-    None,
+    internal static readonly ParameterDifference None = new(property: null, descending: false);
 
-    /// <summary><c>(a, b) => a - b</c></summary>
-    FirstMinusSecond,
+    internal ParameterDifference(string? property, bool descending)
+    {
+        Property = property;
+        Descending = descending;
+    }
 
-    /// <summary><c>(a, b) => b - a</c></summary>
-    SecondMinusFirst,
+    /// <summary>The name in <c>a.name - b.name</c>, or <see langword="null"/> for <c>a - b</c>.</summary>
+    internal string? Property { get; }
+
+    /// <summary>Whether the first parameter is subtracted from the second, as in <c>(a, b) => b - a</c>.</summary>
+    internal bool Descending { get; }
 }

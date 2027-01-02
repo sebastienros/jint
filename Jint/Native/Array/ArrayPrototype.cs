@@ -2361,7 +2361,7 @@ public sealed partial class ArrayPrototype : ArrayInstance
         if (compareFn is not null)
         {
             var order = SortExtensions.GetDirectOrder(_engine, compareFn, array.Count);
-            if (order != ParameterDifference.None && SortExtensions.TryOrderNumbers(array, order) is { } ordered)
+            if (!ReferenceEquals(order, ParameterDifference.None) && SortExtensions.TryOrderByDifference(array, order) is { } ordered)
             {
                 _engine.CheckAmortizedConstraintsAfterNativeStep();
                 return ordered;
