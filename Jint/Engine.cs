@@ -2158,6 +2158,7 @@ public sealed partial class Engine : IDisposable
             _extensionMethods);
 
         CallStack = new JintCallStack(_executionContexts, _maxRecursionDepth >= 0);
+        _executionContexts._callStack = CallStack;
         _stackGuard = new StackGuard(this);
 
         var scriptParsingDefaults = Options.RetainFunctionSourceText
@@ -2648,8 +2649,18 @@ public sealed partial class Engine : IDisposable
     }
 
     /// <summary>
-    /// Pushes the execution context of a call or construction of <paramref name="function"/>. A call that needs no
-    /// environment of its own (State.SupportsLeafCall) runs in the one that the function captured.
+    /// <see cref="EnterFunctionExecutionContext"/> for a call that needs no environment of its own
+    /// (State.SupportsLeafCall) and runs in the one that the function captured.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void EnterFunctionExecutionContextWithoutEnvironment(Native.Function.Function function, bool strict)
+    {
+        EnterFunctionExecutionContext(function, function._environment!, strict);
+        _executionContexts.RememberCalls();
+    }
+
+    /// <summary>
+    /// Pushes the execution context of a call or construction of <paramref name="function"/>.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void EnterFunctionExecutionContext(Native.Function.Function function, Environment environment, bool strict)

@@ -20,7 +20,8 @@ internal readonly struct ExecutionContext : IRefStackElement
         ParserOptions? parserOptions = null,
         AsyncFunctionInstance? asyncFunction = null,
         AsyncGeneratorInstance? asyncGenerator = null,
-        bool strict = false)
+        bool strict = false,
+        int calls = 0)
     {
         ScriptOrModule = scriptOrModule;
         LexicalEnvironment = lexicalEnvironment;
@@ -33,6 +34,7 @@ internal readonly struct ExecutionContext : IRefStackElement
         AsyncFunction = asyncFunction;
         AsyncGenerator = asyncGenerator;
         Strict = strict;
+        Calls = calls;
     }
 
     public readonly IScriptOrModule? ScriptOrModule;
@@ -54,6 +56,19 @@ internal readonly struct ExecutionContext : IRefStackElement
     /// the whole struct, this survives suspend/resume automatically.
     /// </summary>
     public readonly bool Strict;
+
+    /// <summary>
+    /// How many calls were on the call stack when this context began. <see cref="ExecutionContextStack"/> keeps it for a
+    /// context that can share its environment with the one below; for the others it has no meaning, see
+    /// <see cref="RunsInOwnEnvironment"/>.
+    /// </summary>
+    public readonly int Calls;
+
+    /// <summary>
+    /// Whether this is the context of a function that has an environment of its own, so that the calls it made can be told
+    /// by their environment.
+    /// </summary>
+    public bool RunsInOwnEnvironment => Function is not null && !ReferenceEquals(VariableEnvironment, Function._environment);
 
     public bool IsVacant => Realm is null;
 
@@ -125,37 +140,37 @@ internal readonly struct ExecutionContext : IRefStackElement
 
     public ExecutionContext UpdateLexicalEnvironment(Environment lexicalEnvironment)
     {
-        return new ExecutionContext(ScriptOrModule, lexicalEnvironment, VariableEnvironment, PrivateEnvironment, Realm, Generator, Function, ParserOptions, AsyncFunction, AsyncGenerator, Strict);
+        return new ExecutionContext(ScriptOrModule, lexicalEnvironment, VariableEnvironment, PrivateEnvironment, Realm, Generator, Function, ParserOptions, AsyncFunction, AsyncGenerator, Strict, Calls);
     }
 
     public ExecutionContext UpdateVariableEnvironment(Environment variableEnvironment)
     {
-        return new ExecutionContext(ScriptOrModule, LexicalEnvironment, variableEnvironment, PrivateEnvironment, Realm, Generator, Function, ParserOptions, AsyncFunction, AsyncGenerator, Strict);
+        return new ExecutionContext(ScriptOrModule, LexicalEnvironment, variableEnvironment, PrivateEnvironment, Realm, Generator, Function, ParserOptions, AsyncFunction, AsyncGenerator, Strict, Calls);
     }
 
     public ExecutionContext UpdatePrivateEnvironment(PrivateEnvironment? privateEnvironment)
     {
-        return new ExecutionContext(ScriptOrModule, LexicalEnvironment, VariableEnvironment, privateEnvironment, Realm, Generator, Function, ParserOptions, AsyncFunction, AsyncGenerator, Strict);
+        return new ExecutionContext(ScriptOrModule, LexicalEnvironment, VariableEnvironment, privateEnvironment, Realm, Generator, Function, ParserOptions, AsyncFunction, AsyncGenerator, Strict, Calls);
     }
 
     public ExecutionContext UpdateStrict(bool strict)
     {
-        return new ExecutionContext(ScriptOrModule, LexicalEnvironment, VariableEnvironment, PrivateEnvironment, Realm, Generator, Function, ParserOptions, AsyncFunction, AsyncGenerator, strict);
+        return new ExecutionContext(ScriptOrModule, LexicalEnvironment, VariableEnvironment, PrivateEnvironment, Realm, Generator, Function, ParserOptions, AsyncFunction, AsyncGenerator, strict, Calls);
     }
 
     public ExecutionContext UpdateGenerator(GeneratorInstance generator)
     {
-        return new ExecutionContext(ScriptOrModule, LexicalEnvironment, VariableEnvironment, PrivateEnvironment, Realm, generator, Function, ParserOptions, AsyncFunction, AsyncGenerator, Strict);
+        return new ExecutionContext(ScriptOrModule, LexicalEnvironment, VariableEnvironment, PrivateEnvironment, Realm, generator, Function, ParserOptions, AsyncFunction, AsyncGenerator, Strict, Calls);
     }
 
     public ExecutionContext UpdateAsyncFunction(AsyncFunctionInstance asyncFunction)
     {
-        return new ExecutionContext(ScriptOrModule, LexicalEnvironment, VariableEnvironment, PrivateEnvironment, Realm, Generator, Function, ParserOptions, asyncFunction, AsyncGenerator, Strict);
+        return new ExecutionContext(ScriptOrModule, LexicalEnvironment, VariableEnvironment, PrivateEnvironment, Realm, Generator, Function, ParserOptions, asyncFunction, AsyncGenerator, Strict, Calls);
     }
 
     public ExecutionContext UpdateAsyncGenerator(AsyncGeneratorInstance asyncGenerator)
     {
-        return new ExecutionContext(ScriptOrModule, LexicalEnvironment, VariableEnvironment, PrivateEnvironment, Realm, Generator, Function, ParserOptions, AsyncFunction, asyncGenerator, Strict);
+        return new ExecutionContext(ScriptOrModule, LexicalEnvironment, VariableEnvironment, PrivateEnvironment, Realm, Generator, Function, ParserOptions, AsyncFunction, asyncGenerator, Strict, Calls);
     }
 
     /// <summary>

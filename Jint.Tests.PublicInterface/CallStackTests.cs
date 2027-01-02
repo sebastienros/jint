@@ -1,4 +1,5 @@
 ﻿using Jint.Runtime;
+using Jint.Runtime.Debugger;
 using SourceMaps;
 
 namespace Jint.Tests.PublicInterface;
@@ -26,6 +27,62 @@ Trace
 
         var actual = stringWriter.ToString();
         actual.Should().Be(Expected);
+    }
+
+    /// <summary>
+    /// The trace of an exception, the one of a host function, the lines that a handler builds and the frames of the debugger.
+    /// </summary>
+    [Test]
+    public void ACallbackOfABuiltInHasAFrame()
+    {
+        const string Script = """
+            const list = [1];
+            function run() {
+              return list.map(function twice(x) { stop(); return x.missing.value; });
+            }
+            run();
+            """;
+
+        var fromHost = "";
+        var names = new List<string>();
+        var debugged = new List<string>();
+        var engine = new Engine(options =>
+        {
+            options.Debugger.Enabled = true;
+            options.Debugger.StatementHandling = DebuggerStatementHandling.Script;
+            options.Interop.BuildCallStackHandler = (description, _, _) =>
+            {
+                names.Add(description);
+                return null;
+            };
+        });
+        engine.SetValue("stop", new Action(() => fromHost = engine.Diagnostics.StackTrace));
+        engine.Debugger.Break += (_, e) =>
+        {
+            debugged.AddRange(e.CallStack.Select(frame => $"{frame.FunctionName} {frame.Location.Start.Line}"));
+            return StepMode.None;
+        };
+
+        var exception = Caught.Exception(() => engine.Execute(Script, "app.js")).Should().BeOfType<JavaScriptException>().Subject;
+
+        Lines(exception.JavaScriptStackTrace).Should().Equal(
+            "at twice (app.js:3:64)",
+            "at map (app.js:3:15)",
+            "at run (app.js:3:15)",
+            "at app.js:5:1");
+        Lines(fromHost).Should().Equal(
+            "at delegate (app.js:3:39)",
+            "at twice (app.js:3:39)",
+            "at map (app.js:3:15)",
+            "at run (app.js:3:15)",
+            "at app.js:5:1");
+        names.Should().ContainInOrder("twice", "map", "run", "");
+
+        engine.SetValue("stop", new Action(() => { }));
+        Caught.Exception(() => engine.Execute(Script.Replace("stop();", "debugger;").Replace("const list", "var list2").Replace("list.map", "list2.map"), "app.js"));
+        debugged.Should().Equal("twice 3", "map 3", "run 3", "(anonymous) 5");
+
+        static string[] Lines(string trace) => trace.Split('\n').Select(line => line.Trim()).Where(line => line.Length > 0).ToArray();
     }
 
     private class Console

@@ -1,0 +1,7 @@
+page: errors
+kind: change
+title: "A callback of a built-in has its own stack frame"
+v4: "An error in the callback of `[1].map(cb)` showed `at map`, with the position inside `cb`."
+v5: "The trace shows `at cb`, then `at map` where it was called. The debugger lists the same frames."
+todo: "Expect more frames, also for a conversion, a proxy trap, `call`, `apply`, `super()` and a promise job."
+refs: [5359]

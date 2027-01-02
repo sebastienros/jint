@@ -80,8 +80,8 @@ public class CallableFlagTests
     }
 
     /// <summary>
-    /// What the flag buys, seen from the other side: a bound call now owns a call-stack frame, where before
-    /// the throw inside the target was attributed to the frame of whoever called the bound function.
+    /// What the flag buys, seen from the other side: a bound call owns a call-stack frame, between the one of its target
+    /// and the one of whoever called the bound function.
     /// </summary>
     [Test]
     public void ABoundCallOwnsACallStackFrame()
@@ -97,8 +97,9 @@ public class CallableFlagTests
         var stack = engine.Evaluate("outer()").AsObject().Get("stack").AsString();
         var frames = stack.Split(['\n'], StringSplitOptions.RemoveEmptyEntries).Select(line => line.Trim()).ToArray();
 
-        frames[0].Should().StartWith("at bound inner (app.js:");
-        frames[1].Should().StartWith("at outer (app.js:");
+        frames[0].Should().StartWith("at inner (app.js:1:");
+        frames[1].Should().StartWith("at bound inner (app.js:2:");
+        frames[2].Should().StartWith("at outer (app.js:2:");
     }
 
     private static void AssertFunctionFlag(Jint.Native.JsValue value, bool expected)

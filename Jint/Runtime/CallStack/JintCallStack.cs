@@ -254,22 +254,25 @@ internal sealed class JintCallStack
     }
 
     /// <summary>
-    /// The frames from the innermost one outwards, with one for each generator and async function that runs again after a
-    /// suspension. The call that created it has returned, so <see cref="_stack"/> has no element for it.
+    /// The frames from the innermost one outwards. <see cref="_stack"/> has an element only for a call that a call expression,
+    /// <c>new</c> or the host made. This adds a frame for each function that runs without one: because a built-in called it
+    /// (a callback, or the function of <c>call</c> and <c>apply</c>), because an operation did (a getter or setter, a
+    /// conversion, a trap of a proxy), or because a generator or async function runs again after a suspension.
     /// </summary>
     /// <remarks>
-    /// Such an activation is found by its execution context, so that resuming one costs nothing here.
+    /// Such a function is found by its execution context, so that calling one costs nothing here, and limits and the
+    /// profiler count calls as before.
     /// </remarks>
     internal List<ActiveFrame> CollectFrames(ExecutionContextStack contexts)
     {
         var elements = new CallStackElement[CountFrames(contexts)];
-        var resumedFrom = new int[elements.Length];
-        WalkFrames(contexts, _stack._size, elements, resumedFrom);
+        var calledFrom = new int[elements.Length];
+        WalkFrames(contexts, _stack._size, elements, calledFrom);
 
         var frames = new List<ActiveFrame>(elements.Length);
         for (var i = elements.Length - 1; i >= 0; i--)
         {
-            frames.Add(new ActiveFrame(elements[i], resumedFrom[i] - 1));
+            frames.Add(new ActiveFrame(elements[i], calledFrom[i] - 1));
         }
 
         return frames;
@@ -277,94 +280,105 @@ internal sealed class JintCallStack
 
     /// <summary>
     /// The frames of <see cref="CollectFrames"/> for a stack trace, from the outermost one, without the innermost
-    /// <paramref name="excludeTop"/> calls. The array is the live one when no function on the stack was resumed.
+    /// <paramref name="excludeTop"/> calls. The array is the live one when every function has an element there.
     /// </summary>
     private CallStackElement[] GetTraceFrames(ExecutionContextStack contexts, int excludeTop, out int count)
     {
-        count = Math.Max(0, _stack._size - excludeTop);
-        for (var i = contexts.Count - 1; i > 0; i--)
-        {
-            if (contexts[i].Suspendable is not null)
-            {
-                return GetTraceFramesWithResumed(contexts, ref count);
-            }
-        }
-
-        return _stack._array;
-    }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private CallStackElement[] GetTraceFramesWithResumed(ExecutionContextStack contexts, ref int count)
-    {
         // counted first, so that the only allocation is the array that the error keeps
-        var calls = count;
-        count = WalkFrames(contexts, calls, elements: null, resumedFrom: null);
+        var calls = Math.Max(0, _stack._size - excludeTop);
+        count = WalkFrames(contexts, calls, elements: null, calledFrom: null);
         if (count == calls)
         {
             return _stack._array;
         }
 
         var result = new CallStackElement[count];
-        WalkFrames(contexts, calls, result, resumedFrom: null);
+        WalkFrames(contexts, calls, result, calledFrom: null);
         return result;
     }
 
     /// <summary>
     /// How many frames <see cref="CollectFrames"/> has.
     /// </summary>
-    internal int CountFrames(ExecutionContextStack contexts) => WalkFrames(contexts, _stack._size, elements: null, resumedFrom: null);
+    internal int CountFrames(ExecutionContextStack contexts) => WalkFrames(contexts, _stack._size, elements: null, calledFrom: null);
 
     /// <summary>
     /// Counts the frames, given the outermost <paramref name="calls"/> elements of the stack. When there is an array of that
-    /// size, it is filled from its end, so that the outermost frame is the first. <paramref name="resumedFrom"/> gets one
-    /// more than the index of the execution context that resumed the function, and nothing for a call.
+    /// size, it is filled from its end, so that the outermost frame is the first. <paramref name="calledFrom"/> gets one
+    /// more than the index of the execution context whose code runs the function without a call expression, and nothing for
+    /// a frame whose call has a place.
     /// </summary>
-    private int WalkFrames(ExecutionContextStack contexts, int calls, CallStackElement[]? elements, int[]? resumedFrom)
+    private int WalkFrames(ExecutionContextStack contexts, int calls, CallStackElement[]? elements, int[]? calledFrom)
     {
         var count = calls;
-        var next = calls - 1;
+        var next = calls;
         var target = elements?.Length ?? 0;
-        for (var depth = contexts.Count - 1; depth > 0; depth--)
+        var last = contexts.Count - 1;
+        var begin = last > 0 ? CallsBefore(in contexts[last], _stack._size) : 0;
+        for (var depth = last; depth > 0; depth--)
         {
             ref readonly var context = ref contexts[depth];
+            ref readonly var caller = ref contexts[depth - 1];
+            var callerBegin = depth > 1 ? CallsBefore(in caller, begin) : 0;
 
-            // the calls that the code of this context has made
-            while (next >= 0 && ReferenceEquals(_stack._array[next].CallingExecutionContext.LexicalEnvironment, context.LexicalEnvironment))
-            {
-                if (elements is not null)
-                {
-                    elements[--target] = _stack._array[next];
-                }
-
-                next--;
-            }
-
-            // What is left was called from further out. While a function runs because it was called, its own call is next.
-            if (context.Function is { } function
-                && context.Suspendable is not null
-                && (next < 0 || !ReferenceEquals(_stack._array[next].Function, function)))
+            // the calls below this function that the code of the caller has made
+            var calledByCaller = begin > callerBegin;
+            if (begin <= calls
+                && context.Function is { } function
+                && !(calledByCaller && ReferenceEquals(_stack._array[begin - 1].Function, function))
+                && (context.Suspendable is not null || function._functionDefinition?.Function is not { } node || !ClassDefinition.IsSynthesizedConstructor(node)))
             {
                 count++;
                 if (elements is not null)
                 {
-                    ref readonly var caller = ref contexts[depth - 1];
-                    var delegation = (caller.Generator?._delegatingYieldNode ?? caller.AsyncGenerator?._delegatingYieldNode) as Expression;
-                    elements[--target] = new CallStackElement(function, delegation is null ? null : new CallSite(delegation), new CallStackExecutionContext(in caller));
-                    if (resumedFrom is not null)
+                    while (next > begin)
                     {
-                        resumedFrom[target] = depth;
+                        elements[--target] = _stack._array[--next];
+                    }
+
+                    // A built-in is shown where it was called. Nothing keeps the node of an operation, except for yield*.
+                    var place = calledByCaller
+                        ? _stack._array[begin - 1].Expression?._expression
+                        : (caller.Generator?._delegatingYieldNode ?? caller.AsyncGenerator?._delegatingYieldNode) as Expression;
+                    elements[--target] = new CallStackElement(function, place is null ? null : new CallSite(place), new CallStackExecutionContext(in caller));
+                    if (calledFrom is not null && !calledByCaller)
+                    {
+                        calledFrom[target] = depth;
                     }
                 }
             }
+
+            begin = callerBegin;
         }
 
         if (elements is not null)
         {
             // the calls that are left are the outermost ones, and both arrays begin with those
-            Array.Copy(_stack._array, 0, elements, 0, next + 1);
+            Array.Copy(_stack._array, 0, elements, 0, next);
         }
 
         return count;
+    }
+
+    /// <summary>
+    /// How many calls were running when <paramref name="context"/> began, given how many were when the context above it
+    /// began.
+    /// </summary>
+    private int CallsBefore(in ExecutionContext context, int callsBeforeNext)
+    {
+        if (!context.RunsInOwnEnvironment)
+        {
+            return Math.Min(context.Calls, callsBeforeNext);
+        }
+
+        // the calls that the code of this context has made
+        var calls = callsBeforeNext;
+        while (calls > 0 && ReferenceEquals(_stack._array[calls - 1].CallingExecutionContext.LexicalEnvironment, context.LexicalEnvironment))
+        {
+            calls--;
+        }
+
+        return calls;
     }
 
     /// <summary>
@@ -542,19 +556,19 @@ internal sealed class JintCallStack
 /// <summary>
 /// A frame of <see cref="JintCallStack.CollectFrames"/>.
 /// </summary>
-/// <param name="Element">The call, or what stands for it when the function was resumed.</param>
-/// <param name="ResumedFrom">
-/// The index of the execution context that resumed the function, or -1 when the function was called.
+/// <param name="Element">The call, or what stands for it when the function runs without one.</param>
+/// <param name="CalledFrom">
+/// The index of the execution context whose code runs the function without a call expression, or -1 when there is one.
 /// </param>
 [StructLayout(LayoutKind.Auto)]
-internal readonly record struct ActiveFrame(CallStackElement Element, int ResumedFrom);
+internal readonly record struct ActiveFrame(CallStackElement Element, int CalledFrom);
 
 /// <summary>
-/// The place of a <c>yield*</c> that resumed a generator, for the position of its frame. It is never evaluated.
+/// The place that is shown for the caller of a function that runs without a call expression. It is never evaluated.
 /// </summary>
 internal sealed class CallSite : JintExpression
 {
-    internal CallSite(Expression expression) : base(expression)
+    internal CallSite(Expression place) : base(place)
     {
     }
 

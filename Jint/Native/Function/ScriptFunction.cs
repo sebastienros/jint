@@ -647,7 +647,7 @@ public sealed class ScriptFunction : Function, IConstructor
             {
                 // No binding to create and nothing that would ask this activation for its this value, so its environment
                 // would only point to the captured one. Arguments have no parameter to go to.
-                engine.EnterFunctionExecutionContext(this, _environment!, _strict);
+                engine.EnterFunctionExecutionContextWithoutEnvironment(this, _strict);
             }
             else
             {
@@ -1081,7 +1081,7 @@ public sealed class ScriptFunction : Function, IConstructor
     private ObjectInstance ConstructSynthesized(JsCallArguments arguments, JsValue newTarget, ObjectInstance? instance)
     {
         var engine = _engine;
-        engine.EnterFunctionExecutionContext(this, _environment!, strict: true);
+        engine.EnterFunctionExecutionContextWithoutEnvironment(this, strict: true);
         try
         {
             var context = engine._evaluationContext;
