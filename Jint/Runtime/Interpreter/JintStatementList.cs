@@ -221,6 +221,7 @@ internal sealed class JintStatementList
             ref readonly var pair = ref statements[i];
             if (pair.Value is not null)
             {
+                // Not charged, by the rule in ExecuteDirect: keep the two in step.
                 return pair.Value;
             }
 

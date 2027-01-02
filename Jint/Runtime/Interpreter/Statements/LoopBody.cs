@@ -98,7 +98,10 @@ internal sealed class LoopBody
     internal static bool CanRun(EvaluationContext context)
         => !context.CompletionValuesObservable && !context.ShouldRunPerStatementChecks && !context.DebugMode;
 
-    /// <summary>A body of one statement or none that declares nothing.</summary>
+    /// <summary>
+    /// A body of one statement or none that has no environment of its own and nothing to reset. The statement may declare a
+    /// name that lives in the environment of the loop.
+    /// </summary>
     private readonly struct SmallBody;
 
     private readonly struct AnyBody;

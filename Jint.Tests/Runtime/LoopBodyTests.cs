@@ -136,6 +136,7 @@ public class LoopBodyTests
     [TestCase("const get = []; for (const x of [1, 2]) { get.push(() => x); if (x > 1) break; } return get.map(f => f()).join();", "value 1,2 | ")]
     [TestCase("const get = []; let i = 0; while (get.push(() => i) < 3) { const t = i; i++; } return get.map(f => f()).join();", "value 2,2,2 | ")]
     [TestCase("let i = 0, s = 'a'; while (i < 2) { let t = s; t += 'b'; i++; log.push(t, s); }", "value undefined | ab,a,ab,a")]
+    [TestCase("const t = 'outer'; try { while (true) { const t = 1; if (t) return 1; } } finally { log.push(t); }", "value 1 | outer")]
     public void ADeclarationInTheBodyIsNewInEveryPass(string body, string expected)
     {
         Outcome(body, general: false).Should().Be(expected);
@@ -183,6 +184,10 @@ public class LoopBodyTests
     [TestCase("for (const x of iterable(n, () => { throw 'return'; })) {\n if (x === 1) {\n null.y; } }")]
     [TestCase("for (const x of iterable(n, () => { throw 'return'; })) {\n if (x === 1)\n return 1; }")]
     [TestCase("function f() {\n throw 'deep'; } for (const x of iterable(n, () => missing())) {\n if (x === 1)\n f(); }")]
+    // an error in the head of the loop is not placed in the body that ran before it
+    [TestCase("for (const { a = Symbol() + 1 } of [{ a: 1 }, {}]) {\n a;\n a; }")]
+    [TestCase("while (Symbol() + 1) {\n n;\n n; }")]
+    [TestCase("for (let i = 0; i < n; i++, Symbol() + 1) {\n i;\n i; }")]
     // the missing super() is found at the end of the constructor, and is placed at what ran last
     [TestCase("class P { } class C extends P { constructor(p) {\n if (p) super();\n for (var j = 0; ; j++) {\n if (j > 2)\n break;\n log.push(j); }\n } } new C(0);")]
     [TestCase("class P { } class C extends P { constructor(p) {\n if (p) super();\n var j = 0; while (true) {\n log.push(j);\n if (j++ > 2)\n break; }\n } } new C(0);")]
