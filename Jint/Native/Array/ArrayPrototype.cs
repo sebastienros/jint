@@ -1220,6 +1220,11 @@ public sealed partial class ArrayPrototype : ArrayInstance
                     // a result too long for a dense store
                     for (uint k = 0; k < availableInSource; k++)
                     {
+                        if (k > 0 && k % ConstraintCheckInterval == 0)
+                        {
+                            _engine.Constraints.Check();
+                        }
+
                         if (srcDense[startU + k] is { } deleted)
                         {
                             a.CreateDataPropertyOrThrow(k, deleted);
