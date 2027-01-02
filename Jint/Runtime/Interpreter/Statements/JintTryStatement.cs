@@ -166,7 +166,7 @@ internal sealed class JintTryStatement : JintStatement<TryStatement>
             {
                 // The binding threw after the frame resumed (or a return() arrived at a yield in it): that is the
                 // catch clause's completion, and the finally block runs with it, outside this CLR handler.
-                bindingCompletion = JintStatementList.HandleException(context, abruptBinding, this);
+                bindingCompletion = JintStatementList.HandleException(context, abruptBinding, _statement);
             }
 
             if (bindingCompletion is { } abrupt)
@@ -339,7 +339,7 @@ internal sealed class JintTryStatement : JintStatement<TryStatement>
                     // A throwing binding is the catch clause's abrupt completion (step 6 of CatchClauseEvaluation):
                     // leave the catch environment and hand the throw back, so the finally block still runs first.
                     engine.UpdateLexicalEnvironment(oldEnv);
-                    return JintStatementList.HandleException(context, abruptBinding, this);
+                    return JintStatementList.HandleException(context, abruptBinding, _statement);
                 }
             }
 

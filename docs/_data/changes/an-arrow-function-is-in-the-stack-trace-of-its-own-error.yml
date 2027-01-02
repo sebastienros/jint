@@ -1,0 +1,4 @@
+page: errors
+kind: fix
+title: "An arrow function is in the stack trace of its own error"
+refs: [5350]

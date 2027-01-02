@@ -42,6 +42,8 @@ public class PassingThrowTests
         "with ({ m: n - 1 }) { f(m); }",
         "return arguments[0] + f(n - 1);",
         "return new f(n - 1);",
+        "return (m => 1 + f(m))(n - 1);",
+        "return [1].map(() => f(n - 1));",
     ];
 
     private static int CountThrown(Action action)

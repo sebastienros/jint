@@ -1121,7 +1121,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     private Completion CloseAsyncIteratorOnException(EvaluationContext context, IteratorInstance iteratorRecord, Exception exception)
     {
-        var completion = JintStatementList.HandleException(context, exception, this);
+        var completion = JintStatementList.HandleException(context, exception, _statement);
         return CloseAsyncIterator(context, iteratorRecord, completion);
     }
 
@@ -1903,7 +1903,7 @@ internal sealed class JintForInForOfStatement : JintIterationStatement<Statement
             {
                 // Reported to the debugger here, once, as a statement list reports it; the loop hands the throw on as the
                 // completion it now is.
-                return JintStatementList.HandleException(context, abrupt, _body);
+                return JintStatementList.HandleException(context, abrupt, _statement);
             }
         }
     }
