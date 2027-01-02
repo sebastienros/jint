@@ -14,19 +14,15 @@ internal static class DefaultObjectConverter
 {
     private static Dictionary<Type, Func<Engine, object, JsValue>> _typeMappers = new()
     {
-        { typeof(bool), (engine, v) => (bool)v ? JsBoolean.True : JsBoolean.False },
         { typeof(byte), (engine, v) => JsNumber.Create((byte)v) },
         { typeof(char), (engine, v) => JsString.Create((char)v) },
         { typeof(DateTime), (engine, v) => engine.Realm.Intrinsics.Date.Construct((DateTime)v) },
         { typeof(DateTimeOffset), (engine, v) => engine.Realm.Intrinsics.Date.Construct((DateTimeOffset)v) },
         { typeof(decimal), (engine, v) => (JsValue)(double)(decimal)v },
-        { typeof(double), (engine, v) => (JsValue)(double)v },
         { typeof(short), (engine, v) => JsNumber.Create((short)v) },
-        { typeof(int), (engine, v) => JsNumber.Create((int)v) },
         { typeof(long), (engine, v) => (JsValue)(long)v },
         { typeof(sbyte), (engine, v) => JsNumber.Create((sbyte)v) },
         { typeof(float), (engine, v) => (JsValue)(float)v },
-        { typeof(string), (engine, v) => JsString.Create((string)v) },
         { typeof(ushort), (engine, v) => JsNumber.Create((ushort)v) },
         { typeof(uint), (engine, v) => JsNumber.Create((uint)v) },
         { typeof(ulong), (engine, v) => JsNumber.Create((ulong)v) },
@@ -40,6 +36,31 @@ internal static class DefaultObjectConverter
     {
         result = null;
         Type valueType = ObjectWrapper.GetClrType(value, type);
+
+        // The most common types, without the lookup of the others.
+        if (valueType == typeof(string))
+        {
+            result = JsString.Create((string) value);
+            return true;
+        }
+
+        if (valueType == typeof(int))
+        {
+            result = JsNumber.Create((int) value);
+            return true;
+        }
+
+        if (valueType == typeof(double))
+        {
+            result = JsNumber.Create((double) value);
+            return true;
+        }
+
+        if (valueType == typeof(bool))
+        {
+            result = (bool) value ? JsBoolean.True : JsBoolean.False;
+            return true;
+        }
 
         var typeMappers = _typeMappers;
 
