@@ -209,7 +209,8 @@ internal sealed class JintFunctionDefinition
                 // https://tc39.es/ecma262/#sec-runtime-semantics-evaluateconcisebody
                 position = Function.Body;
                 var bodyExpression = _bodyExpression ?? BuildBodyExpression(context);
-                context.RunBeforeExecuteStatementChecks(bodyExpression._expression);
+                // Not the node of the handler: an empty object literal shares one handler, whose node has no location.
+                context.RunBeforeExecuteStatementChecks(Function.Body);
                 return bodyExpression.GetValue(context);
             }
 
@@ -231,6 +232,16 @@ internal sealed class JintFunctionDefinition
             return end ?? JsValue.Undefined;
         }
 
+        return ExecuteStatementList(list, context, environment);
+    }
+
+    /// <summary>
+    /// The body of statements that do not run directly. A method of its own, because its completions would make the frame
+    /// of every call larger.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static JsValue ExecuteStatementList(JintStatementList list, EvaluationContext context, FunctionEnvironment? environment)
+    {
         var result = list.Execute(context);
         if (environment is not null)
         {
@@ -256,8 +267,8 @@ internal sealed class JintFunctionDefinition
         // The resume re-runs the delegate below, so it holds the handler it started on rather than reading the
         // field again: DiscardBody may have released the field in between, and the suspended position is parked
         // on this handler's nodes anyway, the way a generator or an async body holds its statement list. The
-        // handler's node is Function.Body itself, so the delegate captures it in place of `this` and its closure
-        // is no larger than before.
+        // handler's node is not always Function.Body: an empty object literal shares one handler, whose node has no
+        // location. The delegate reaches the body through the function, which it captures anyway.
         var promiseCapability = PromiseConstructor.NewPromiseCapability(context.Engine, context.Engine.Realm.Intrinsics.Promise);
         var bodyExpression = _bodyExpression;
         if (bodyExpression is null)
@@ -283,16 +294,17 @@ internal sealed class JintFunctionDefinition
                 context.Engine.FunctionDeclarationInstantiation(context, function, jsValues);
                 jsValues = null;
             }
-            context.RunBeforeExecuteStatementChecks(bodyExpression._expression);
+            var body = function._functionDefinition!.Function.Body;
+            context.RunBeforeExecuteStatementChecks(body);
             var jsValue = bodyExpression.GetValue(context);
 
             // Check for async suspension - if suspended, return early to allow resumption
             if (context.IsSuspended())
             {
-                return new Completion(CompletionType.Normal, jsValue, bodyExpression._expression);
+                return new Completion(CompletionType.Normal, jsValue, body);
             }
 
-            return new Completion(CompletionType.Return, jsValue, bodyExpression._expression);
+            return new Completion(CompletionType.Return, jsValue, body);
         });
         return new Completion(CompletionType.Return, promiseCapability.PromiseInstance, Function.Body);
     }

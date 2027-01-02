@@ -470,6 +470,20 @@ public class DirectBodyTests
         returns.Should().Equal(3, 3);
     }
 
+    [TestCase("var a = () => ({}); var b = () => ({}); a(); b();", 15, 35)]
+    [TestCase("var a = () => 1; var b = () => [].length; a(); b();", 14, 31)]
+    [TestCase("var a = async () => ({}); var b = async () => ({}); a(); b();", 21, 47)]
+    public void CoverageCountsTheExpressionOfEachArrow(string script, int first, int second)
+    {
+        var engine = new Engine(o => o.Coverage.Enabled = true);
+        engine.Execute(script, "a.js");
+
+        engine.Diagnostics.GetCoverage().Sources.Single().Entries
+            .Where(e => e.Kind == CoverageEntryKind.Function)
+            .Select(e => (e.Start.Line, e.Start.Column, e.HitCount))
+            .Should().Equal((1, first, 1), (1, second, 1));
+    }
+
     [TestCase("function* g() { return (yield 1) + (yield 2); } const it = g(); [it.next(), it.next(3), it.next(4)].map(r => r.value + ':' + r.done).join()", "1:false,2:false,7:true")]
     [TestCase("function* g() { return 5; } const r = g().next(); r.value + ':' + r.done", "5:true")]
     [TestCase("function inner(x) { return x * 2; } function* g() { return inner(yield 1) + inner(yield 2); } const it = g(); it.next(); it.next(3); it.next(4).value", "14")]

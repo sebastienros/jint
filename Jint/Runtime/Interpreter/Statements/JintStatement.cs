@@ -62,13 +62,8 @@ internal abstract class JintStatement
     /// </remarks>
     internal virtual JsValue? ExecuteDirect(EvaluationContext context)
     {
-        var completion = Execute(context);
-        return completion.Type switch
-        {
-            CompletionType.Return => completion.Value,
-            CompletionType.Throw => new ThrownValue(in completion),
-            _ => null,
-        };
+        Throw.InvalidOperationException($"{GetType().Name} has no direct execution, but CanExecuteDirect admits it.");
+        return null;
     }
 
     /// <summary>
