@@ -55,33 +55,43 @@ internal sealed class JintExpressionStatement : JintStatement<ExpressionStatemen
     }
 
     /// <summary>
-    /// The expression when all that <see cref="ExecuteDirect"/> does is to charge for the statement and to discard the value of
-    /// this, and otherwise null.
+    /// Whether all that <see cref="ExecuteDirect"/> does is <see cref="Discard{TCaller}"/>.
     /// </summary>
-    internal JintExpression? DiscardedExpression => _expressionCanDiscard ? _expression : null;
+    internal bool DiscardsValue => _expressionCanDiscard;
+
+    private readonly struct AnyStatement;
 
     /// <summary>
     /// Evaluates the expression for its side effects only. Its evaluation tracks the current node for errors.
     /// </summary>
-    /// <remarks>
-    /// A loop whose body is a <see cref="DiscardedExpression"/> does the same in <c>LoopBody.Drive</c>: keep the two in step. A
-    /// method for both would give the call of the expression one JIT profile again, mixed from all loops and functions.
-    /// </remarks>
     internal override JsValue? ExecuteDirect(EvaluationContext context)
     {
-        context.ChargeStatement(_statement);
-
         if (_expressionCanDiscard)
         {
-            _expression.EvaluateAndDiscard(context);
+            Discard<AnyStatement>(context);
         }
         else
         {
+            context.ChargeStatement(_statement);
+
             // Some of these, such as a property read, do not say where they are before they evaluate an operand.
             context.LastSyntaxElement = _statement;
             _expression.GetValue(context);
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// <see cref="ExecuteDirect"/> when <see cref="DiscardsValue"/>.
+    /// </summary>
+    /// <typeparam name="TCaller">
+    /// A struct that stands for the caller, such as the kind of the loop. The JIT keeps a profile for each, so it does not
+    /// expect the expressions of the other callers here, and does not build those into a loop.
+    /// </typeparam>
+    internal void Discard<TCaller>(EvaluationContext context) where TCaller : struct
+    {
+        context.ChargeStatement(_statement);
+        _expression.EvaluateAndDiscard(context);
     }
 }

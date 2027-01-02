@@ -22,8 +22,8 @@ internal sealed class LoopBody
     private readonly JintStatementList? _list;
     private readonly bool _isBlock;
 
-    // What _single evaluates, when it is a statement that only discards the value of an expression.
-    private readonly JintExpression? _expression;
+    // The same as _single, when that only discards the value of an expression.
+    private readonly JintExpressionStatement? _expression;
 
     // The statements of a pass for the amortized checks. A block in an if makes its own.
     private readonly int _steps;
@@ -36,7 +36,7 @@ internal sealed class LoopBody
     {
         _isBlock = isBlock;
         _single = single;
-        _expression = (single as JintExpressionStatement)?.DiscardedExpression;
+        _expression = single is JintExpressionStatement { DiscardsValue: true } expression ? expression : null;
         _list = list is { Count: > 0 } ? list : null;
         _steps = Math.Max(1, list?.Count ?? 1);
         Scope = scope;
@@ -109,8 +109,7 @@ internal sealed class LoopBody
     private readonly struct SmallBody;
 
     /// <summary>
-    /// A <see cref="SmallBody"/> that is an expression. The loop evaluates it without the statement around it. All loops share
-    /// the call in that statement, so what the JIT expects there is often the expression of another loop.
+    /// A <see cref="SmallBody"/> that is an expression, which runs through <see cref="JintExpressionStatement.Discard{TCaller}"/>.
     /// </summary>
     private readonly struct ExpressionBody;
 
@@ -213,11 +212,7 @@ internal sealed class LoopBody
             {
                 context.RunAmortizedConstraintChecks();
                 position = singlePosition;
-
-                // What JintExpressionStatement.ExecuteDirect does for such an expression: keep the two in step. It is not
-                // called, because the JIT has one profile for a method, and in that one it sees the expressions of all loops.
-                context.ChargeStatement(single!._statement);
-                expression!.EvaluateAndDiscard(context);
+                expression!.Discard<TLoop>(context);
             }
             else
             {
