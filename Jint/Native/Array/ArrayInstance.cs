@@ -1565,39 +1565,35 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
     }
 
     /// <summary>
-    /// Bulk-moves a contiguous range of dense slots: equivalent to
-    /// <c>Array.Copy(_dense, sourceIndex, _dense, destIndex, count)</c>, growing the backing
-    /// if needed. Returns <c>false</c> if the array is sparse, the prototype chain can observe
-    /// element access (so per-element semantics differ from a memmove), or the move would
-    /// overflow <see cref="MaxDenseArrayLength"/>. Caller is responsible for clearing any
-    /// vacated tail slots and updating <c>_length</c>.
+    /// Moves the elements of <paramref name="count"/> slots from <paramref name="sourceIndex"/> to
+    /// <paramref name="destIndex"/>, holes included. Only what the dense store holds is copied: every slot behind it is
+    /// a hole and arrives as one, so a length far beyond the store costs nothing.
+    /// <para>
+    /// The caller must have verified that the array is dense and that <see cref="CanUseFastAccess"/> holds, without which
+    /// the prototype chain can observe element access and per-element semantics differ from a memmove, and that what the
+    /// store holds still fits <see cref="MaxDenseArrayLength"/> after the move. It is responsible for clearing any vacated
+    /// tail slots and updating <c>_length</c>.
+    /// </para>
     /// </summary>
-    internal bool TryMoveDenseRange(uint sourceIndex, uint destIndex, uint count)
+    internal void MoveDenseRange(uint sourceIndex, uint destIndex, uint count)
     {
-        if (count == 0)
+        var dense = _dense!;
+        var held = sourceIndex < (uint) dense.Length ? System.Math.Min(count, (uint) dense.Length - sourceIndex) : 0;
+        if (held > 0)
         {
-            return true;
+            if (destIndex + held > (uint) dense.Length)
+            {
+                EnsureCapacityAmortized(destIndex + held);
+                dense = _dense!;
+            }
+
+            System.Array.Copy(dense, (int) sourceIndex, dense, (int) destIndex, (int) held);
         }
 
-        var dense = _dense;
-        if (dense is null || !CanUseFastAccess)
+        if (held < count)
         {
-            return false;
+            ClearDenseRange(destIndex + held, count - held);
         }
-
-        var requiredCapacity = System.Math.Max(sourceIndex + count, destIndex + count);
-        if (requiredCapacity > MaxDenseArrayLength)
-        {
-            return false;
-        }
-        if (requiredCapacity > (uint) dense.Length)
-        {
-            EnsureCapacityAmortized(requiredCapacity);
-            dense = _dense!;
-        }
-
-        System.Array.Copy(dense, sourceIndex, dense, destIndex, count);
-        return true;
     }
 
     /// <summary>
