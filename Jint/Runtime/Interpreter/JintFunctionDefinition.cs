@@ -858,6 +858,11 @@ internal sealed class JintFunctionDefinition
         /// </summary>
         public byte CtorBodyShapeEligibility;
 
+        /// <summary>
+        /// What <see cref="GetParameterDifference"/> found, shared and filled in as <see cref="CtorBodyShapeEligibility"/> is.
+        /// </summary>
+        public ParameterDifference? ParameterDifference;
+
         // Exception to the "no environments on State" rule above, for Function-constructor
         // definitions only (JintFunctionDefinition.IsDynamic): their definition lives in the
         // per-realm dynamic-function cache and is never shared across engines, while every
@@ -885,6 +890,62 @@ internal sealed class JintFunctionDefinition
             /// </summary>
             public int Slot { get; init; } = -1;
         }
+    }
+
+    /// <summary>
+    /// Whether the function returns the difference of its two parameters, or of the same property of both, and does nothing
+    /// else, as most comparison functions for numbers do. Looked up once per <paramref name="state"/>, which has to be that
+    /// of this definition.
+    /// </summary>
+    internal ParameterDifference GetParameterDifference(State state)
+        => state.ParameterDifference ??= FindParameterDifference(Function);
+
+    private static ParameterDifference FindParameterDifference(IFunction function)
+    {
+        if (function.Async
+            || function.Generator
+            || function.Params.Count != 2
+            || function.Params[0] is not Identifier first
+            || function.Params[1] is not Identifier second
+            || string.Equals(first.Name, second.Name, StringComparison.Ordinal))
+        {
+            return ParameterDifference.None;
+        }
+
+        Node? result = function.Body;
+        if (result is FunctionBody body)
+        {
+            result = body.Body.Count == 1 && body.Body[0] is ReturnStatement statement ? statement.Argument : null;
+        }
+
+        if (result is not NonLogicalBinaryExpression { Operator: Operator.Subtraction } difference)
+        {
+            return ParameterDifference.None;
+        }
+
+        var (left, leftProperty) = ReadOperand(difference.Left);
+        var (right, rightProperty) = ReadOperand(difference.Right);
+        if (!string.Equals(leftProperty, rightProperty, StringComparison.Ordinal))
+        {
+            return ParameterDifference.None;
+        }
+
+        if (string.Equals(left, first.Name, StringComparison.Ordinal) && string.Equals(right, second.Name, StringComparison.Ordinal))
+        {
+            return new ParameterDifference(leftProperty, descending: false);
+        }
+
+        return string.Equals(left, second.Name, StringComparison.Ordinal) && string.Equals(right, first.Name, StringComparison.Ordinal)
+            ? new ParameterDifference(leftProperty, descending: true)
+            : ParameterDifference.None;
+
+        // `a` is the variable alone, and `a.price` the variable with the name of the property
+        static (string? Variable, string? Property) ReadOperand(Expression operand) => operand switch
+        {
+            Identifier variable => (variable.Name, null),
+            MemberExpression { Computed: false, Optional: false, Object: Identifier variable, Property: Identifier property } => (variable.Name, property.Name),
+            _ => (null, null),
+        };
     }
 
     internal static State BuildState(IFunction function, string? fullSourceText = null)
@@ -2386,4 +2447,26 @@ Start:
             return false;
         }
     }
+}
+
+/// <summary>
+/// What <see cref="JintFunctionDefinition.GetParameterDifference"/> says about a function of two parameters. Immutable, and
+/// of no engine, because engines share it.
+/// </summary>
+internal sealed class ParameterDifference
+{
+    /// <summary>The function does something else.</summary>
+    internal static readonly ParameterDifference None = new(property: null, descending: false);
+
+    internal ParameterDifference(string? property, bool descending)
+    {
+        Property = property;
+        Descending = descending;
+    }
+
+    /// <summary>The name in <c>a.name - b.name</c>, or <see langword="null"/> for <c>a - b</c>.</summary>
+    internal string? Property { get; }
+
+    /// <summary>Whether the first parameter is subtracted from the second, as in <c>(a, b) => b - a</c>.</summary>
+    internal bool Descending { get; }
 }
