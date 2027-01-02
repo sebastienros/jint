@@ -22,7 +22,7 @@ public class StringAppendPartsTests
     ];
 
     /// <summary>
-    /// A local's slot, a binding looked up by name, and a variable of the script, which never owns its string.
+    /// A local's slot, a binding looked up by name, a variable of the script, which never owns its string, and its <c>let</c>.
     /// </summary>
     private static readonly string[] _scopes =
     [
@@ -30,10 +30,18 @@ public class StringAppendPartsTests
         "(function () { eval(''); BODY })()",
         "(function () { eval(\"var s = 'a', r\"); return (function () { REST })(); })()",
         "(0, eval)(`BODY`.replace(/return ([^;]*);$/, '$1'))",
+        "let s = 'a', r; REST",
     ];
 
     private static string InScope(string scope, string rest)
     {
+        if (scope.StartsWith("let", StringComparison.Ordinal))
+        {
+            // a script's completion value in place of the result of a function
+            var end = rest.LastIndexOf("return ", StringComparison.Ordinal);
+            return scope.Replace("REST", rest.Substring(0, end) + rest.Substring(end + "return ".Length));
+        }
+
         rest = scope.Contains('`') ? rest.Replace("`", "\\`").Replace("${", "\\${") : rest;
         return scope.Replace("BODY", "var s = 'a', r; " + rest).Replace("REST", rest);
     }
@@ -89,7 +97,7 @@ public class StringAppendPartsTests
             engine.Evaluate("log.join()").AsString()
                 .Should().Be("get x,x default,get y,y string,get z,z string,get p,get q,p default,q default");
 
-            engine.Evaluate(InScope(scope, "var d = new Date(0); s += 'b'; s += d; s += `${d}`; return s === 'ab' + d.toString() + d.toString();"))
+            new Engine().Evaluate(InScope(scope, "var d = new Date(0); s += 'b'; s += d; s += `${d}`; return s === 'ab' + d.toString() + d.toString();"))
                 .AsBoolean().Should().BeTrue();
         }
     }

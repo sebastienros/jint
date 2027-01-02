@@ -137,8 +137,7 @@ public class HostStringImmutabilityTests
 
     /// <summary>
     /// A script-level <c>let</c> lives in the global environment's declarative record, which the host, every later
-    /// script and a snapshot all read. A <c>+=</c> on it never extends the string in place, so each of them keeps the
-    /// text it read.
+    /// script and a snapshot all read. Each of them keeps the text it read.
     /// </summary>
     [Test]
     public void AGlobalLetReadByTheHostDoesNotChangeWhenScriptAppendsToIt()

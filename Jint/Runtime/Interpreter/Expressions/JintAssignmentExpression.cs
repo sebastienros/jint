@@ -913,9 +913,9 @@ internal sealed class JintAssignmentExpression : JintExpression
         }
 
         ref var binding = ref slots[slotIndex];
-        if (!binding.MutableAndMayOwnString || !binding.HasReferenceValue)
+        if (!binding.Mutable || !binding.HasReferenceValue)
         {
-            return TryCompoundGlobalSlotValue(context, ref binding, out result) ? CompoundOutcome.Done : CompoundOutcome.Declined;
+            return CompoundOutcome.Declined;
         }
 
         // The lane's own read of its operand, which it hands nowhere but into its result: a string the slot owns
@@ -996,28 +996,6 @@ internal sealed class JintAssignmentExpression : JintExpression
 
         result = newLeftValue;
         return outcome;
-    }
-
-    /// <summary>
-    /// The part of <see cref="TryCompoundSlotValue"/> for what a script declares at its top level, which never owns a
-    /// string (<see cref="BindingFlags.NeverOwnsString"/>), so that every result is a new value. Declines, before
-    /// evaluating anything, every other binding that comes here: a constant or one in its temporal dead zone.
-    /// </summary>
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private bool TryCompoundGlobalSlotValue(EvaluationContext context, ref Binding binding, out JsValue result)
-    {
-        if (!binding.Mutable || !binding.HasReferenceValue)
-        {
-            result = null!;
-            return false;
-        }
-
-        // The binding is where it was, mutable and initialized, after the right-hand side has run: script cannot delete it,
-        // its segment keeps its slots, and RestoreGlobalSnapshot, which takes segments away, refuses to run during an
-        // evaluation.
-        result = ComputeCompound(context, binding.PeekValue!, _right.GetValue(context));
-        binding = binding.ChangeValue(result);
-        return true;
     }
 
     /// <summary>
@@ -1256,13 +1234,12 @@ internal sealed class JintAssignmentExpression : JintExpression
         }
 
         /// <summary>
-        /// Runs the assignment as an append, when the variable holds a string and may own one. Declines before it evaluates
-        /// anything.
+        /// Runs the assignment as an append, when the variable holds a string. Declines before it evaluates anything.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         private CompoundOutcome TryAppend(EvaluationContext context, DeclarativeEnvironment environment, int slotIndex, out JsValue result)
         {
-            if (context.OperatorOverloadingAllowed || !environment._slots![slotIndex].MutableAndMayOwnString)
+            if (context.OperatorOverloadingAllowed)
             {
                 result = null!;
                 return CompoundOutcome.Declined;

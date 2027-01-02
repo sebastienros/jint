@@ -31,14 +31,6 @@ internal enum BindingFlags : byte
     /// on the strength of the flag alone.
     /// </summary>
     OwnsString = 16,
-
-    /// <summary>
-    /// The binding is a script's top-level <c>let</c>, <c>const</c> or <c>class</c>, which a host, every later script and
-    /// a snapshot read, and which therefore never owns a string. Fixed when the binding is created. The <c>+=</c> lane
-    /// for slots tests it before it does anything (<see cref="Binding.MutableAndMayOwnString"/>), so no such binding
-    /// reaches <see cref="Binding.ChangeValueOwned"/>.
-    /// </summary>
-    NeverOwnsString = 32,
 }
 
 [DebuggerDisplay("Mutable: {Mutable}, Strict: {Strict}, CanBeDeleted: {CanBeDeleted}, Value: {_value}, Unboxed: {IsUnboxedNumber} ({_number})")]
@@ -65,11 +57,11 @@ internal readonly struct Binding
     /// What a <c>let</c>, <c>const</c> or <c>class</c> declaration creates, and a function declaration in a block: a binding in
     /// its temporal dead zone.
     /// </summary>
-    internal static Binding ForLexicalDeclaration(bool isConstant, bool isGlobal)
+    internal static Binding ForLexicalDeclaration(bool isConstant)
     {
         // a constant is a strict binding in sloppy code too: CreateImmutableBinding(dn, true)
         var flags = isConstant ? BindingFlags.Strict : BindingFlags.Mutable;
-        return new Binding(value: null, number: 0, isGlobal ? flags | BindingFlags.NeverOwnsString : flags);
+        return new Binding(value: null, number: 0, flags);
     }
 
     private Binding(JsValue? value, double number, BindingFlags flags)
@@ -124,11 +116,6 @@ internal readonly struct Binding
     public bool Mutable => (_flags & BindingFlags.Mutable) != BindingFlags.None;
     public bool Strict => (_flags & BindingFlags.Strict) != BindingFlags.None;
 
-    /// <summary>
-    /// <see cref="Mutable"/>, for a caller that goes on to make the binding own a string: one test of the flags for both.
-    /// </summary>
-    public bool MutableAndMayOwnString => (_flags & (BindingFlags.Mutable | BindingFlags.NeverOwnsString)) == BindingFlags.Mutable;
-
     public bool IsUnboxedNumber => (_flags & BindingFlags.UnboxedNumber) != BindingFlags.None;
 
     public bool OwnsString => (_flags & BindingFlags.OwnsString) != BindingFlags.None;
@@ -156,7 +143,6 @@ internal readonly struct Binding
     /// </summary>
     public Binding ChangeValueOwned(JsString.ConcatenatedString value)
     {
-        Debug.Assert((_flags & BindingFlags.NeverOwnsString) == BindingFlags.None, "a script-level binding never owns a string");
         return value.TryClaimForBinding()
             ? new Binding(value, 0, (_flags & ~BindingFlags.UnboxedNumber) | BindingFlags.OwnsString)
             : ChangeValue(value);

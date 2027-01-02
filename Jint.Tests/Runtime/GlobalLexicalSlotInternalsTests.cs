@@ -91,40 +91,33 @@ public class GlobalLexicalSlotInternalsTests
     }
 
     /// <summary>
-    /// A host, a later script and a snapshot read these bindings, so none of them ever holds a string that the next append
-    /// extends in place. A local of a function does, which is the control.
+    /// A host, a later script and a snapshot read these bindings. One that an append has written owns its string, so that
+    /// the next append extends it in place, until any of them reads it.
     /// </summary>
     [Test]
-    public void ABindingOfAScriptNeverOwnsAString()
+    public void ABindingOfAScriptOwnsItsStringUntilItIsRead()
     {
         var engine = new Engine();
-        engine.Execute("""
-            let s = '', t = 'x';
-            function append() { for (var i = 0; i < 50; i++) { s += 'abc'; var last = s += 'd'; t = s; t += '!'; } }
-            const nested = () => { for (let i = 0; i < 50; i++) { const y = i; s += y; } };
-            """);
-        Check();
-        engine.Execute("append(); nested();");
-        Check();
-        engine.Execute("for (var i = 0; i < 50; i++) { s += 'e'; t += s.length; } s += s;");
-        Check();
-        engine.Execute("s = 'fresh'; s += 'e'; s += 'f';");
-        Check();
-        engine.Evaluate("s").AsString().Should().Be("freshef");
+        engine.Execute("let s = ''; function append() { for (var i = 0; i < 50; i++) { s += 'a'; } }");
 
-        var closure = (ScriptFunction) engine.Evaluate("(function () { var own = ''; own += 'a'; own += 'b'; return () => own; })()");
-        ((DeclarativeEnvironment) closure._environment!)._slots.Should().Contain(binding => binding.OwnsString);
+        AfterAnAppend("s += 'b'; s += 'c';", () => engine.Evaluate("s"));
+        AfterAnAppend("append();", () => engine.Execute("var copy = s;"));
+        AfterAnAppend("s = s + 'b'; s = `${s}c`;", () => engine.Execute("(() => s)()"));
+        AfterAnAppend("append();", () => engine.Advanced.CaptureGlobalSnapshot());
+        AfterAnAppend("append();", () => Record(engine).TryGetBinding(new Environment.BindingName("s"), strict: true, out _));
+        AfterAnAppend("append();", () => Record(engine).GetBindingValue("s", strict: true));
 
-        void Check()
+        void AfterAnAppend(string append, Action read)
         {
-            for (var segment = Record(engine).LastSegment; segment is not null; segment = segment.Previous)
-            {
-                foreach (var binding in segment._slots!)
-                {
-                    binding.OwnsString.Should().BeFalse();
-                    binding.MutableAndMayOwnString.Should().BeFalse();
-                }
-            }
+            // the last statement keeps the append from being the completion value, which is a read as well
+            engine.Execute(append + " 0;");
+            BindingOf(engine, "s").OwnsString.Should().BeTrue(append);
+            var text = (JsString.ConcatenatedString) BindingOf(engine, "s").PeekValue!;
+            text.IsExtensibleInPlace.Should().BeTrue();
+
+            read();
+
+            text.IsExtensibleInPlace.Should().BeFalse();
         }
     }
 

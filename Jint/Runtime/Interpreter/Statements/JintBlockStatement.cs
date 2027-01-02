@@ -436,7 +436,7 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
                 return;
             }
 
-            var layout = SlotLayout.Build(Declarations, isGlobal: false)!;
+            var layout = SlotLayout.Build(Declarations)!;
             if (DeclaresFunction && HasDuplicates(layout.Names))
             {
                 // sloppy code may declare a function twice in one block, and a layout has a name once
