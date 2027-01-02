@@ -38,7 +38,13 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
     private protected bool _initialized;
     private protected bool _extensible;
 
-    /// <summary>See <see cref="JsObject.StartShapeBuildingWithFixedNames"/>. Here and not there, because it takes no room here.</summary>
+    /// <summary>See <see cref="JsObject.StartShapeBuildingWithFixedNames"/>.</summary>
+    /// <remarks>
+    /// It is here and not in <see cref="JsObject"/> because of the layout. This is the fourth of four fields of one byte, and
+    /// on 64-bit .NET they end at a multiple of four, where the runtime puts a field of four bytes of the derived type:
+    /// <c>_objectChangeFlags</c> of an array, <c>_thisMode</c> of a function. With three of them that field did not fit
+    /// there, and every array and script function was 8 bytes larger.
+    /// </remarks>
     private protected bool _newShapesForFixedNamesOnly;
 
     private readonly ObjectClass _class;

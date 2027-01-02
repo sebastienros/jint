@@ -229,20 +229,7 @@ public sealed partial class JsObject : ObjectInstance
     /// <see cref="StartShapeBuildingWithFixedNames"/>.
     /// </summary>
     internal bool TryShapeAddData(in Key key, JsValue value)
-    {
-        if (!_newShapesForFixedNamesOnly)
-        {
-            return TryShapeAdd(in key, value);
-        }
-
-        if (!_shape!.TryGetChild(in key, out var child))
-        {
-            return false;
-        }
-
-        ApplyCachedShapeAdd(child, _shape.SlotCount, value);
-        return true;
-    }
+        => TryShapeAdd(in key, value, mayCreate: !_newShapesForFixedNamesOnly, out _);
 
     /// <summary>
     /// Same as <see cref="TryShapeAdd(in Key, JsValue)"/>, additionally reporting whether the shape
@@ -250,9 +237,12 @@ public sealed partial class JsObject : ObjectInstance
     /// so callers can bound transition-tree growth.
     /// </summary>
     internal bool TryShapeAdd(in Key key, JsValue value, out bool created)
+        => TryShapeAdd(in key, value, mayCreate: true, out created);
+
+    private bool TryShapeAdd(in Key key, JsValue value, bool mayCreate, out bool created)
     {
         var shape = _shape!;
-        var child = shape.TryAdd(in key, out created);
+        var child = shape.TryAdd(in key, mayCreate, out created);
         if (child is null)
         {
             return false;

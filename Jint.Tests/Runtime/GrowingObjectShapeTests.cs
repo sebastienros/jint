@@ -87,6 +87,25 @@ public class GrowingObjectShapeTests
         engine.Evaluate("JSON.stringify([computed('b'), computed('c')])").AsString().Should().Be("""[{"a":1,"b":2},{"a":1,"c":2}]""");
     }
 
+    [TestCase(64, true)]
+    [TestCase(65, false)]
+    [TestCase(1000, false)]
+    public void AnObjectDoesNotFollowTheShapesOfAWideLiteralPastTheLimit(int names, bool shaped)
+    {
+        var engine = new Engine();
+        var literal = string.Join(",", Enumerable.Range(0, names).Select(x => $"name{x}: 1"));
+        engine.Execute($$"""
+            var keys = Object.keys({ {{literal}} });
+            function copy() { var o = {}; o.name0 = 1; for (var i = 1; i < keys.length; i++) o[keys[i]] = 1; return o; }
+            copy();
+            """);
+
+        var result = (JsObject) engine.Evaluate("copy()");
+
+        HasShape(result).Should().Be(shaped);
+        result.GetOwnPropertyKeys().Count.Should().Be(names);
+    }
+
     [Test]
     public void MapsThatStartWithAFixedNameLeaveTheTreeAlone()
     {
