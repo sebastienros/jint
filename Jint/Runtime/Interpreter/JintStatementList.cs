@@ -44,10 +44,6 @@ internal sealed class JintStatementList
     // resume positions live on the suspendable (SuspendDataDictionary), not here.
     private readonly Pair[] _jintStatements;
 
-    // exposed so enclosing loop fast paths can iterate the exact handler instances of this list
-    internal int Count => _jintStatements.Length;
-    internal JintStatement GetStatement(int index) => _jintStatements[index].Statement;
-
     // What starts a generator or an async function makes something of the throw completion of its body.
     public JintStatementList(IFunction function)
         : this((FunctionBody) function.Body, ((FunctionBody) function.Body).Body, letsThrowsPass: !function.Generator && !function.Async)
@@ -121,8 +117,10 @@ internal sealed class JintStatementList
         }
 
         _jintStatements = jintStatements;
-        _isDirectBody = letsThrowsPass && statement is FunctionBody && JintStatement.CanExecuteDirect(in statements, mayEndFunction: true);
+        _isDirectBody = letsThrowsPass && statement is FunctionBody && JintStatement.CanExecuteDirect(in statements);
     }
+
+    internal int Count => _jintStatements.Length;
 
     /// <summary>
     /// Whether <see cref="ExecuteDirect"/> can run this list as the body of a function. A debugger has to stop at the
@@ -204,6 +202,40 @@ internal sealed class JintStatementList
 
         return null;
     }
+
+    /// <summary>
+    /// <see cref="ExecuteDirect"/> for one pass of a loop over its body, which has made the checks for the list and the
+    /// amortized ones, once for the whole pass.
+    /// </summary>
+    /// <param name="context">The context of the engine.</param>
+    /// <param name="position">
+    /// Receives the index of the statement that runs (<see cref="NodeAt"/>). A number, because a node written through a
+    /// reference costs a write barrier, here for each statement of each pass.
+    /// </param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal JsValue? ExecuteDirectPass(EvaluationContext context, ref int position)
+    {
+        var statements = _jintStatements;
+        for (var i = 0; i < statements.Length; i++)
+        {
+            ref readonly var pair = ref statements[i];
+            if (pair.Value is not null)
+            {
+                // Not charged, by the rule in ExecuteDirect: keep the two in step.
+                return pair.Value;
+            }
+
+            position = i;
+            if (pair.Statement.ExecuteDirect(context) is { } end)
+            {
+                return end;
+            }
+        }
+
+        return null;
+    }
+
+    internal Node NodeAt(int index) => _jintStatements[index].Statement._statement;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining | (MethodImplOptions) 512)]
     public Completion Execute(EvaluationContext context)

@@ -55,23 +55,43 @@ internal sealed class JintExpressionStatement : JintStatement<ExpressionStatemen
     }
 
     /// <summary>
+    /// Whether all that <see cref="ExecuteDirect"/> does is <see cref="Discard{TCaller}"/>.
+    /// </summary>
+    internal bool DiscardsValue => _expressionCanDiscard;
+
+    private readonly struct AnyStatement;
+
+    /// <summary>
     /// Evaluates the expression for its side effects only. Its evaluation tracks the current node for errors.
     /// </summary>
     internal override JsValue? ExecuteDirect(EvaluationContext context)
     {
-        context.ChargeStatement(_statement);
-
         if (_expressionCanDiscard)
         {
-            _expression.EvaluateAndDiscard(context);
+            Discard<AnyStatement>(context);
         }
         else
         {
+            context.ChargeStatement(_statement);
+
             // Some of these, such as a property read, do not say where they are before they evaluate an operand.
             context.LastSyntaxElement = _statement;
             _expression.GetValue(context);
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// <see cref="ExecuteDirect"/> when <see cref="DiscardsValue"/>.
+    /// </summary>
+    /// <typeparam name="TCaller">
+    /// A struct that stands for the caller, such as the kind of the loop. The JIT keeps a profile for each, so it does not
+    /// expect the expressions of the other callers here, and does not build those into a loop.
+    /// </typeparam>
+    internal void Discard<TCaller>(EvaluationContext context) where TCaller : struct
+    {
+        context.ChargeStatement(_statement);
+        _expression.EvaluateAndDiscard(context);
     }
 }

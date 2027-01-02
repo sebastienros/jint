@@ -228,6 +228,37 @@ public class DirectBodyTests
         even(51)
         """,
         """
+        function f(a) { const t = 'outer'; if (a) { const t = a + 1; if (t > 2) { let t = 'deep'; return t; } a = t; } return a + t; }
+        [f(0), f(1), f(2)].join()
+        """,
+        """
+        function f(a) {
+            if (a) {
+                const t = a;
+                return t + 1n;
+            }
+        }
+        f(1)
+        """,
+        """
+        function f(a) {
+            {
+                early;
+                let early = a;
+            }
+        }
+        f(1)
+        """,
+        """
+        function keeps(a) { if (a) { const b = a; return () => b; } }
+        const first = keeps(1), second = keeps(2);
+        '' + first() + second() + first()
+        """,
+        """
+        function f(a) { if (a) { const t = a; hostFails(); } }
+        f(1)
+        """,
+        """
         function zero() { 'use strict'; if (left === 0) { return 'done'; } left--; return zero(); }
         let left = 30;
         zero()
@@ -326,6 +357,8 @@ public class DirectBodyTests
     [TestCase("function f(a) { if (a) return 1; return 2; } f(0)", 4)]
     [TestCase("function f(a) { if (a) { return 1; } } f(1)", 5)]
     [TestCase("function f(a) { if (a) { a = 2; return 1; } } f(1)", 6)]
+    [TestCase("function f(a) { if (a) { const b = 2; return b; } } f(1)", 7)]
+    [TestCase("function f(a) { { const b = a; } { ; ; } } f(1)", 7)]
     [TestCase("function f(a) { if (a) { } else if (!a) { ; } const b = 1; throw b; } try { f(0); } catch { }", 10)]
     public void AStatementLimitCountsSimpleStatements(string script, int expected)
     {
@@ -351,6 +384,7 @@ public class DirectBodyTests
     [TestCase("const f = () => 1;", "f(1, 2)")]
     [TestCase("function f(a) { if (a < 0) return 0; return a; }", "f(1)")]
     [TestCase("function f(a) { const b = a; let c = b; return c; }", "f(1)")]
+    [TestCase("function f(a) { if (a) { const b = a; return b; } }", "f(1)")]
     public void AWarmCallDoesNotAllocate(string setup, string call)
     {
         var engine = new Engine();
@@ -402,7 +436,12 @@ public class DirectBodyTests
     [TestCase("for (var i = 0; i < 3; i++) {\n if (i === 1) {\n  var q = 1n + 1;\n }\n}")]
     [TestCase("var i = 0; while (i < 3) {\n if (i++ === 1) {\n  Symbol() + '';\n }\n}")]
     [TestCase("function f() { for (var i = 0; i < 3; i++) {\n if (i === 1) {\n  1n + 1;\n }\n} }\nf();")]
-    public void AnErrorInABranchOfALoopNamesItsStatement(string script)
+    [TestCase("for (var i = 0; i < 3; i++) {\n i;\n  1n + 1;\n}")]
+    [TestCase("function f() { for (var i = 0; i < 3; i++) {\n i;\n  1n + 1;\n} }\nf();")]
+    [TestCase("function f() { var i = 0; while (i < 3) {\n i++;\n  const q = 1n + i;\n} }\nf();")]
+    [TestCase("function f() { var i = 0; do {\n i++;\n  var q = Symbol() + i;\n} while (i < 3); }\nf();")]
+    [TestCase("function f() { for (const i of [1, 2]) {\n i;\n  1n + i;\n} }\nf();")]
+    public void AnErrorInALoopNamesItsStatement(string script)
     {
         var exception = Invoking(() => new Engine().Execute(script, "loop.js")).Should().Throw<JavaScriptException>().Which;
 

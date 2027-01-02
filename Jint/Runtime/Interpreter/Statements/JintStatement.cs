@@ -47,12 +47,13 @@ internal abstract class JintStatement
 
     /// <summary>
     /// Runs the statement without a <see cref="Completion"/> and without the checks of <see cref="Execute"/>, for a loop or a
-    /// function body whose statements all have an override of this (<see cref="CanExecuteDirect(Statement, bool)"/>).
+    /// function body whose statements all have an override of this (<see cref="CanExecuteDirect(Statement)"/>).
     /// </summary>
     /// <returns>
     /// <see langword="null"/> when the statement completed normally, whose value nothing can observe there, and otherwise
-    /// the value that it returns from the function, or a <see cref="ThrownValue"/> for a throw that is not an exception yet.
-    /// Whoever leaves the last of these statements asks for that one.
+    /// the value that it returns from the function, a <see cref="LoopJump"/> for the loop around it, or a
+    /// <see cref="ThrownValue"/> for a throw that is not an exception yet. Whoever leaves the last of these statements asks
+    /// for that one.
     /// </returns>
     /// <remarks>
     /// The caller guarantees that the statement cannot suspend, that neither coverage nor a debugger is there, and that
@@ -67,10 +68,29 @@ internal abstract class JintStatement
     }
 
     /// <summary>
-    /// Whether <see cref="ExecuteDirect"/> can run <paramref name="statement"/>. With
-    /// <paramref name="mayEndFunction"/> it may hold a <c>return</c> or a <c>throw</c>, which the caller then looks for.
+    /// Whether <see cref="ExecuteDirect"/> can run <paramref name="statement"/>. This is the one place that decides it, for a
+    /// loop, a function body and every statement inside them.
     /// </summary>
-    internal static bool CanExecuteDirect(Statement statement, bool mayEndFunction)
+    /// <remarks>
+    /// <para>
+    /// The answer depends on the syntax alone, so it is the same for every engine and every run. True promises, for the
+    /// statement and for all that are nested in it:
+    /// </para>
+    /// <list type="bullet">
+    /// <item>It is an expression, a declaration with <c>var</c>, <c>let</c> or <c>const</c>, an <c>if</c>, a block, a jump or
+    /// empty.</item>
+    /// <item>It is left at its end, or with a <c>return</c>, a throw, or a <c>break</c> or <c>continue</c> without a label. The
+    /// last two are for a loop around the statement, because no loop and no <c>switch</c> is in it.</item>
+    /// <item>It registers no resource to dispose and declares no function or class. So nothing but the restored scope is due when
+    /// a block in it is left.</item>
+    /// </list>
+    /// <para>
+    /// It does not promise that the statement cannot suspend (<see cref="SuspensionPoints.MaySuspend"/>), that no closure keeps a
+    /// scope in it (<see cref="JintBlockStatement.BlockState.CanReuseEnvironment"/>), or that nobody watches the single
+    /// statements. The caller asks for those.
+    /// </para>
+    /// </remarks>
+    internal static bool CanExecuteDirect(Statement statement)
     {
         switch (statement.Type)
         {
@@ -80,7 +100,13 @@ internal abstract class JintStatement
 
             case NodeType.ReturnStatement:
             case NodeType.ThrowStatement:
-                return mayEndFunction;
+                return true;
+
+            case NodeType.BreakStatement:
+                return ((BreakStatement) statement).Label is null;
+
+            case NodeType.ContinueStatement:
+                return ((ContinueStatement) statement).Label is null;
 
             case NodeType.VariableDeclaration:
                 // using/await using declarations register dispose resources
@@ -92,11 +118,11 @@ internal abstract class JintStatement
             case NodeType.IfStatement:
                 // A chain of else if can have thousands of arms, so it is walked in a loop.
                 var ifStatement = (IfStatement) statement;
-                while (CanExecuteBranchDirect(ifStatement.Consequent, mayEndFunction))
+                while (CanExecuteDirect(ifStatement.Consequent))
                 {
                     if (ifStatement.Alternate is not IfStatement elseIf)
                     {
-                        return ifStatement.Alternate is null || CanExecuteBranchDirect(ifStatement.Alternate, mayEndFunction);
+                        return ifStatement.Alternate is null || CanExecuteDirect(ifStatement.Alternate);
                     }
 
                     ifStatement = elseIf;
@@ -104,6 +130,10 @@ internal abstract class JintStatement
 
                 return false;
 
+            case NodeType.BlockStatement:
+                return CanExecuteDirect(in ((BlockStatement) statement).Body);
+
+            // Among them the function that sloppy code may declare as a branch: if (c) function f() {}
             default:
                 return false;
         }
@@ -112,38 +142,17 @@ internal abstract class JintStatement
     /// <summary>
     /// The same for every statement of a list.
     /// </summary>
-    internal static bool CanExecuteDirect(in NodeList<Statement> statements, bool mayEndFunction)
+    internal static bool CanExecuteDirect(in NodeList<Statement> statements)
     {
         foreach (var statement in statements.AsSpan())
         {
-            if (!CanExecuteDirect(statement, mayEndFunction))
+            if (!CanExecuteDirect(statement))
             {
                 return false;
             }
         }
 
         return true;
-    }
-
-    private static bool CanExecuteBranchDirect(Statement branch, bool mayEndFunction)
-    {
-        // sloppy-mode `if (c) function f() {}` takes the AnnexB var-scope copy path at runtime
-        if (branch is NestedBlockStatement block)
-        {
-            foreach (var statement in block.Body)
-            {
-                // a lexical declaration would require the nested block's own environment
-                if (statement is VariableDeclaration { Kind: not VariableDeclarationKind.Var }
-                    || !CanExecuteDirect(statement, mayEndFunction))
-                {
-                    return false;
-                }
-            }
-
-            return true;
-        }
-
-        return CanExecuteDirect(branch, mayEndFunction);
     }
 
     /// <summary>

@@ -1,4 +1,8 @@
 using System.Runtime.CompilerServices;
+using Jint.Native;
+using Jint.Runtime.Environments;
+using Jint.Runtime.Interpreter.Expressions;
+using Environment = Jint.Runtime.Environments.Environment;
 
 namespace Jint.Runtime.Interpreter.Statements;
 
@@ -21,12 +25,87 @@ internal abstract class JintIterationStatement<T> : JintStatement<T> where T : S
     internal sealed override void SetEnclosingLabels(string[] labels) => _enclosingLabels = labels;
 
     /// <summary>
+    /// Runs the whole loop over a <see cref="LoopBody"/>: the body, <paramref name="update"/> and <paramref name="test"/> in
+    /// turn, and for <c>for</c> and <c>while</c> the test once before. A throw ends the loop as it does when the body runs as
+    /// the statement it is.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private protected Completion RunLoop<TLoop>(EvaluationContext context, LoopBody body, JintExpression? test, JintExpression? update) where TLoop : struct
+    {
+        if (body.Scope is not { } block)
+        {
+            return RunPasses<TLoop>(context, body, scope: null, outer: null, test, update);
+        }
+
+        var engine = context.Engine;
+        var outer = engine.ExecutionContext.LexicalEnvironment;
+        var scope = block.TakeEnvironment(engine, block.State.Layout!, outer);
+        try
+        {
+            return RunPasses<TLoop>(context, body, scope, outer, test, update);
+        }
+        finally
+        {
+            engine.UpdateLexicalEnvironment(outer);
+            block.Park(engine, scope);
+        }
+    }
+
+    private Completion RunPasses<TLoop>(
+        EvaluationContext context,
+        LoopBody body,
+        DeclarativeEnvironment? scope,
+        Environment? outer,
+        JintExpression? test,
+        JintExpression? update) where TLoop : struct
+    {
+        var position = -1;
+        Exception? abrupt = null;
+        JsValue? end = null;
+        try
+        {
+            end = body.RunPasses<TLoop>(context, scope, outer, test, update, ref position);
+        }
+        catch (Exception ex) when (position >= 0 && JintStatementList.TakesAbruptCompletion(context, letsThrowsPass: true, ex, ref abrupt))
+        {
+            // Made a completion behind the catch, which gives back the stack that the exception unwound.
+        }
+
+        if (abrupt is not null)
+        {
+            return JintStatementList.HandleException(context, abrupt, body.NodeAt(position));
+        }
+
+        // LoopBody.CanRun: nobody reads the value of a loop that ended normally
+        return end is null
+            ? new Completion(CompletionType.Normal, JsValue.Undefined, _statement)
+            : ThrownValue.ToCompletion(end, _statement);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="completion"/> of the body is a <c>break</c> that ends this loop.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private protected bool BreaksLoop(in Completion completion)
+        => completion.Type == CompletionType.Break
+           && (completion.Target is not { } target || string.Equals(target, _statement.LabelSet?.Name, StringComparison.Ordinal));
+
+    /// <summary>
+    /// Whether <paramref name="completion"/> of the body is a <c>continue</c> of this loop.
+    /// https://tc39.es/ecma262/#sec-loopcontinues
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private protected bool ContinuesLoop(in Completion completion)
+        => completion.Type == CompletionType.Continue
+           && (completion.Target is not { } target || LabelSetContains(target));
+
+    /// <summary>
     /// LoopContinues steps 4 and 5 for a <c>continue</c> that names a label: whether this loop's label set holds it.
     /// Out of line, because only a labelled <c>continue</c> reaches it and a loop's per-iteration path must not grow.
     /// https://tc39.es/ecma262/#sec-loopcontinues
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private protected bool LabelSetContains(string target)
+    private bool LabelSetContains(string target)
     {
         if (string.Equals(target, _statement.LabelSet?.Name, StringComparison.Ordinal))
         {

@@ -226,7 +226,7 @@ internal sealed class JintFunctionDefinition
             {
                 // It has its location and is the throw of this body, so the handler of the caller has nothing to add.
                 position = null;
-                Throw.JavaScriptException(context.Engine, thrown._completion.Value, in thrown._completion);
+                thrown.Raise(context.Engine);
             }
 
             return end ?? JsValue.Undefined;
