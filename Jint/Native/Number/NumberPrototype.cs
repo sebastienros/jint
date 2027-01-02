@@ -136,7 +136,8 @@ internal sealed partial class NumberPrototype : NumberInstance
     /// back in.
     /// </summary>
     /// <remarks>
-    /// The digits come from the exact-value bignum generator rather than from a BCL <c>"F"</c> format.
+    /// The digits come from exact integer arithmetic (<see cref="TryFormatFixed"/>) or from the exact-value bignum generator,
+    /// rather than from a BCL <c>"F"</c> format.
     /// The spec is written over the *exact* mathematical value of the double, and no target framework
     /// formats that on request: .NET Framework's <c>"F"</c> carries 15 significant digits and pads the
     /// rest with zeros (so <c>(3.141592653589793).toFixed(50)</c> lost everything past
@@ -179,8 +180,107 @@ internal sealed partial class NumberPrototype : NumberInstance
                 var rounded = ((long) System.Math.Round(System.Math.Abs(x), MidpointRounding.AwayFromZero)).ToString(CultureInfo.InvariantCulture);
                 return x < 0 ? "-" + rounded : rounded;
             }
+
+            if (TryFormatFixed(x, fractionDigits) is { } formatted)
+            {
+                return formatted;
+            }
         }
 
+        return GenerateFixedString(x, fractionDigits);
+    }
+
+    private static ReadOnlySpan<ulong> PowersOfTen =>
+    [
+        1, 10, 100, 1_000, 10_000, 100_000, 1_000_000, 10_000_000, 100_000_000, 1_000_000_000, 10_000_000_000,
+        100_000_000_000, 1_000_000_000_000, 10_000_000_000_000, 100_000_000_000_000, 1_000_000_000_000_000,
+        10_000_000_000_000_000, 100_000_000_000_000_000, 1_000_000_000_000_000_000, 10_000_000_000_000_000_000,
+    ];
+
+    /// <summary>
+    /// The text of <see cref="GenerateFixedString"/> without the digit generator, or <see langword="null"/> for a value
+    /// that does not fit. <paramref name="x"/> has a fractional part.
+    /// </summary>
+    /// <remarks>
+    /// It is exact. |x| is m / 2^e with integers m &lt; 2^53 and e &gt; 0, so the n of step 10a is
+    /// floor((m * 10^f + 2^(e-1)) / 2^e): adding the half takes the larger n for a tie. With f &lt;= 19 the product is below
+    /// 2^117 and with e &lt;= 120 the half is at most 2^119, so the sum fits into 128 bits and the division is a shift.
+    /// </remarks>
+    internal static string? TryFormatFixed(double x, int fractionDigits)
+    {
+        const int MaxShift = 120;
+
+        if ((uint) fractionDigits >= (uint) PowersOfTen.Length)
+        {
+            return null;
+        }
+
+        var bits = (ulong) BitConverter.DoubleToInt64Bits(x);
+        var shift = -DoubleHelper.Exponent(bits);
+        if (shift is <= 0 or > MaxShift)
+        {
+            return null;
+        }
+
+        var high = System.Math.BigMul(DoubleHelper.Significand(bits), PowersOfTen[fractionDigits], out var low);
+        ulong n;
+        if (shift > 64)
+        {
+            // The half lies in the upper part, and the lower part cannot carry into it.
+            n = (high + (1UL << (shift - 65))) >> (shift - 64);
+        }
+        else
+        {
+            var half = 1UL << (shift - 1);
+            low = unchecked(low + half);
+            if (low < half)
+            {
+                high++;
+            }
+
+            if (shift == 64)
+            {
+                n = high;
+            }
+            else if (high >> shift != 0)
+            {
+                // n has more than 64 bits
+                return null;
+            }
+            else
+            {
+                n = (high << (64 - shift)) | (low >> shift);
+            }
+        }
+
+        // 20 digits, the point and the sign
+        Span<char> text = stackalloc char[22];
+        var start = text.Length;
+        for (var digits = 0; n != 0 || digits <= fractionDigits; digits++)
+        {
+            if (digits == fractionDigits && digits != 0)
+            {
+                text[--start] = '.';
+            }
+
+            var quotient = n / 10;
+            text[--start] = (char) ('0' + (int) (n - quotient * 10));
+            n = quotient;
+        }
+
+        if (x < 0)
+        {
+            text[--start] = '-';
+        }
+
+        return text.Slice(start).ToString();
+    }
+
+    /// <summary>
+    /// <see cref="ToFixedString"/> for every finite value below 10^21, with the digits of the exact-value generator.
+    /// </summary>
+    internal static string GenerateFixedString(double x, int fractionDigits)
+    {
         // |x| < 10^21, so the integer part is at most 21 digits (22 if rounding carries out of the
         // leading digit) and the fraction contributes at most 100.
         var builder = new DtoaBuilder(stackalloc char[128]);
@@ -452,7 +552,8 @@ internal sealed partial class NumberPrototype : NumberInstance
 
         if (radix == 10)
         {
-            return ToNumberString(x);
+            // Not ToNumberString: a whole number needs no digit generation, and a small one has its text already.
+            return TypeConverter.ToString(x);
         }
 
         return ToRadixString(x, radix);

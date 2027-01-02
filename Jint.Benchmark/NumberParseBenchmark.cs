@@ -26,6 +26,7 @@ public class NumberParseBenchmark
     private IsolatedScript _numberCoerce;
     private IsolatedScript _toFixedLoop;
     private IsolatedScript _toStringRadix;
+    private IsolatedScript _toStringWhole;
 
     // Mixing is precomputed at setup into `order` (see ModernOperatorsBenchmark note): a
     // per-iteration JS LCG boxes JsNumber transients that would dominate these rows.
@@ -110,6 +111,17 @@ public class NumberParseBenchmark
 
         _toFixedLoop = IsolatedScript.Warm(ToFixedLoopSource, CreateEngine);
 
+        _toStringWhole = IsolatedScript.Warm("""
+            function f() {
+                var s = 0;
+                for (var i = 0; i < 100000; i++) {
+                    s += (radixNums[order[i & 8191]] * 1000).toString().length;
+                }
+                return s;
+            }
+            f();
+            """, CreateEngine);
+
         _toStringRadix = IsolatedScript.Warm("""
             function f() {
                 var s = 0;
@@ -136,4 +148,8 @@ public class NumberParseBenchmark
 
     [Benchmark]
     public JsValue ToStringRadix() => _toStringRadix.Run();
+
+    /// <summary>Whole numbers of up to ten digits, which need no shortest-digits search.</summary>
+    [Benchmark]
+    public JsValue ToStringWhole() => _toStringWhole.Run();
 }
