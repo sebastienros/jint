@@ -4526,6 +4526,8 @@ public sealed partial class Engine : IDisposable
     /// <paramref name="elements"/> elements. Not where something counts or sees them: a statement or memory limit, a
     /// constraint of the host, the debugger, coverage or the sampling profiler. A recursion limit does not: a built-in
     /// calls through <see cref="ICallable.Call"/>, which pushes no frame on the <see cref="CallStack"/> that is counted.
+    /// The profiler of <see cref="DiagnosticOperations.StartProfiling"/> records those pushes and so has no such call
+    /// either: whoever makes built-ins push a frame for their callbacks adds <c>CallStack._profiler</c> to the tests here.
     /// </summary>
     internal bool MayLeaveOutScriptCalls(int elements)
     {
