@@ -20,9 +20,12 @@
     <!-- BenchmarkTopology reads the processor topology through a [LibraryImport] stub. -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <NoWarn>$(NoWarn);CS8002</NoWarn>
+    <!-- The engines of ComparisonEngines.cs, which Jint.Benchmark.NativeAot compiles one at a time. -->
+    <DefineConstants>$(DefineConstants);COMPARE_JINT;COMPARE_NILJS;COMPARE_OKOJO;COMPARE_YANTRAJS;COMPARE_CLEARSCRIPT</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <None Include=".\Scripts\*.*" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="comparison-deviations.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include=".\Scripts\template-rendering\**\*.*" CopyToOutputDirectory="PreserveNewest" LinkBase="Scripts\template-rendering" />
     <None Include=".\ParserCorpus\**\*.*" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\Jint.Tests.CommonScripts\Scripts\**" CopyToOutputDirectory="PreserveNewest" LinkBase="Scripts" />
@@ -52,6 +55,23 @@
     <PackageReference Include="Okojo" />
     <PackageReference Include="YantraJS.Core" />
   </ItemGroup>
+  <!-- The 4.x lanes of the engine comparison. run-engine-comparison.ps1 builds the 4.x branch as Jint4x.dll and
+       passes its path in the environment, which also reaches the project BenchmarkDotNet generates. -->
+  <PropertyGroup Condition="'$(Jint4xAssembly)' != ''">
+    <DefineConstants>$(DefineConstants);JINT_4X</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(Jint4xAssembly)' != ''">
+    <Reference Include="Jint4x" HintPath="$(Jint4xAssembly)" Aliases="Jint4x" />
+  </ItemGroup>
+  <!-- The SDK does not write the .deps.json again when a file reference comes or goes, and the program then does not start. -->
+  <Target Name="RenewDependencyFile" BeforeTargets="GenerateBuildDependencyFile" Condition="Exists('$(ProjectDepsFilePath)')">
+    <PropertyGroup>
+      <_Has4x>$([System.IO.File]::ReadAllText('$(ProjectDepsFilePath)').Contains('Jint4x'))</_Has4x>
+      <_Needs4x>False</_Needs4x>
+      <_Needs4x Condition="'$(Jint4xAssembly)' != ''">True</_Needs4x>
+    </PropertyGroup>
+    <Delete Files="$(ProjectDepsFilePath)" Condition="'$(_Has4x)' != '$(_Needs4x)'" />
+  </Target>
   <ItemGroup>
     <Using Include="Acornima" />
     <Using Include="Acornima.Ast" />

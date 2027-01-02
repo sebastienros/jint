@@ -1,0 +1,19 @@
+{%- comment %}One group of the engine comparison as bars, from _data/comparison.json. No empty lines: Markdown would end the HTML there.{% endcomment -%}
+{%- for group in comparison.groups -%}{%- if group.id == area -%}
+<div class="bench-grid">
+{%- for script in group.scripts %}
+<section class="bench-card" aria-label="{{ script.title }}">
+<div class="bench-card__title" role="heading" aria-level="3">{{ script.title }}</div>
+<div class="bench-card__text">{{ script.text | replace: "`", "" }}</div>
+<table class="bench-bars"><thead><tr><th>Engine</th><th>Time</th><th>Against Jint 5</th></tr></thead><tbody>
+{%- for bar in script.bars %}
+<tr class="bench-bar bench-bar--{{ bar.kind }}"><th scope="row">{{ bar.name }}</th><td>{% if bar.time %}<span class="bench-bar__track"><span class="bench-bar__fill" style="width:{{ bar.width }}%"></span></span><span class="bench-bar__value">{{ bar.time }}{% if bar.wrong %}*{% endif %}</span>{% else %}<span class="bench-bar__none">cannot run</span>{% endif %}</td><td class="bench-bar__tip">{{ bar.comparison }}{% if bar.time %}{% if bar.deviation %}{% if bar.comparison != "" %} · {% endif %}± {{ bar.deviation }}{% endif %}{% if bar.allocated %} · {{ bar.allocated }}{% endif %}{% endif %}</td></tr>
+{%- endfor %}
+</tbody></table>
+{%- for note in script.notes %}
+<div class="bench-card__note">{{ note | replace: "`", "" }}</div>
+{%- endfor %}
+</section>
+{%- endfor %}
+</div>
+{%- endif -%}{%- endfor -%}
