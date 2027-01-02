@@ -105,7 +105,7 @@ public sealed class JsonParser
     // grow it without bound. Once exhausted, objects that have not yet started shaping build
     // dictionaries for the rest of the call. The cached empty-root pair avoids a per-object
     // ConditionalWeakTable lookup and is revalidated by prototype identity (mirrors
-    // ScriptFunction._ctorEmptyShape).
+    // ScriptFunction.RareState.CtorEmptyShape).
     private const int ShapeTransitionBudget = 1024;
     private int _shapeBudget;
     private Shape? _cachedEmptyRoot;

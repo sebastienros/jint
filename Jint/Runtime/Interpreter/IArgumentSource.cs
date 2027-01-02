@@ -54,6 +54,11 @@ internal readonly struct ArrayArguments(JsCallArguments arguments) : IArgumentSo
 [StructLayout(LayoutKind.Auto)]
 internal readonly struct RegisterArguments(JsValue a0, JsValue a1, JsValue a2, JsValue a3, int count) : IArgumentSource
 {
+    /// <summary>
+    /// How many values there is room for.
+    /// </summary>
+    internal const int Capacity = 4;
+
     private readonly JsValue _a0 = a0;
     private readonly JsValue _a1 = a1;
     private readonly JsValue _a2 = a2;

@@ -76,12 +76,9 @@ internal static class ProfileFrames
     /// <c>var f = function () {}</c> lives), else <see cref="AnonymousFrameName"/>.
     /// </summary>
     /// <remarks>
-    /// Two things decide the order. A frame is interned by definition, so the declared name is the one that
-    /// identifies all of its instances, and reading it first also means a script function's <em>pending</em>
-    /// name descriptor — the shared sentinel whose value accessors throw to make a leak loud — is never
-    /// touched, since that sentinel only stands in for a declared name in the first place. And a descriptor
-    /// carrying <see cref="PropertyFlag.CustomJsValue"/> is declined rather than read: resolving one runs
-    /// host code, which is a profiler's business least of all.
+    /// A frame is interned by definition, so the declared name comes first: it is the one that identifies all of its
+    /// instances. A name that only code of the host can tell is declined, because running that is a profiler's business
+    /// least of all.
     /// </remarks>
     internal static string ResolveName(Function function, JintFunctionDefinition? definition)
     {
@@ -91,19 +88,7 @@ internal static class ProfileFrames
             return declared!;
         }
 
-        var descriptor = function._nameDescriptor;
-        if (descriptor is not null
-            && (descriptor.Flags & PropertyFlag.CustomJsValue) == PropertyFlag.None
-            && descriptor.Value is JsString ownName)
-        {
-            var name = ownName.ToString();
-            if (name.Length > 0)
-            {
-                return name;
-            }
-        }
-
-        return AnonymousFrameName;
+        return function.PlainOwnName is { Length: > 0 } ownName ? ownName.ToString() : AnonymousFrameName;
     }
 
     /// <summary>

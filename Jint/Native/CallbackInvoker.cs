@@ -73,7 +73,7 @@ internal readonly struct CallbackInvoker
         _hasLastArgument = lastArgument is not null;
         _lastArgument = lastArgument ?? JsValue.Undefined;
 
-        if (TryGetRegisterTarget(engine, callable, out _registerTarget, out _registerState))
+        if (TryGetRegisterTarget(callable, out _registerTarget, out _registerState))
         {
             _pool = null;
             _arguments = [];
@@ -114,29 +114,21 @@ internal readonly struct CallbackInvoker
     }
 
     /// <summary>
-    /// Whether the register lane serves <paramref name="callable"/>: the one place that question is answered.
+    /// Whether the register lane serves <paramref name="callable"/>, asked once for the whole loop.
     /// </summary>
     private static bool TryGetRegisterTarget(
-        Engine engine,
         ICallable callable,
         [NotNullWhen(true)] out ScriptFunction? target,
         [NotNullWhen(true)] out JintFunctionDefinition.State? state)
     {
-        // Same gate ScriptFunction.Call applies before taking its own register-backed arm, asked
-        // here once for the whole loop. Initialize() is what the callee's [[Call]] does first
-        // anyway, and the State it returns lives on the AST node, so the reference stays valid.
-        if (!engine._isDebugMode
-            && callable is ScriptFunction { _isClassConstructor: false } scriptFunction
-            && scriptFunction.TryInitializeDefinition() is { SupportsRegisterCall: true } definition)
+        target = callable as ScriptFunction;
+        state = target?.GetRegisterCallState();
+        if (state is null)
         {
-            target = scriptFunction;
-            state = definition;
-            return true;
+            target = null;
         }
 
-        target = null;
-        state = null;
-        return false;
+        return target is not null;
     }
 
     /// <summary>
@@ -147,9 +139,9 @@ internal readonly struct CallbackInvoker
     /// <c>argumentCount</c> and <c>lastArgument</c> mean what they do for <see cref="Rent"/>. There is nothing to
     /// <see cref="Return"/>.
     /// </remarks>
-    public static bool TryCreateForRegisters(Engine engine, ICallable callable, int argumentCount, JsValue lastArgument, out CallbackInvoker invoker)
+    public static bool TryCreateForRegisters(ICallable callable, int argumentCount, JsValue lastArgument, out CallbackInvoker invoker)
     {
-        if (TryGetRegisterTarget(engine, callable, out var target, out var state))
+        if (TryGetRegisterTarget(callable, out var target, out var state))
         {
             invoker = new CallbackInvoker(target, state, argumentCount, lastArgument);
             return true;
