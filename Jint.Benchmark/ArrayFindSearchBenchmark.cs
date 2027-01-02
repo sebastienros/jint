@@ -11,6 +11,7 @@ for (var i = 0; i < 1000; i++) data[i] = i;
 var notInData = -1;
 var middleHit = 500;
 var startHit = 0;
+var strings = data.map(x => 's' + x);
 ";
 
     private Engine _engine = null!;
@@ -19,6 +20,8 @@ var startHit = 0;
     private Prepared<Script> _indexOfMiss;
     private Prepared<Script> _includesHitMid;
     private Prepared<Script> _includesMiss;
+    private Prepared<Script> _lastIndexOfMiss;
+    private Prepared<Script> _indexOfStringMiss;
 
     [GlobalSetup]
     public void Setup()
@@ -31,6 +34,8 @@ var startHit = 0;
         _indexOfMiss = Engine.PrepareScript("for (var n = 0; n < 1000; n++) { data.indexOf(notInData); }");
         _includesHitMid = Engine.PrepareScript("for (var n = 0; n < 1000; n++) { data.includes(middleHit); }");
         _includesMiss = Engine.PrepareScript("for (var n = 0; n < 1000; n++) { data.includes(notInData); }");
+        _lastIndexOfMiss = Engine.PrepareScript("for (var n = 0; n < 1000; n++) { data.lastIndexOf(notInData); }");
+        _indexOfStringMiss = Engine.PrepareScript("for (var n = 0; n < 1000; n++) { strings.indexOf('missing'); }");
     }
 
     [Benchmark]
@@ -47,4 +52,11 @@ var startHit = 0;
 
     [Benchmark]
     public void Includes_Miss() => _engine.Execute(_includesMiss);
+
+    [Benchmark]
+    public void LastIndexOf_Miss() => _engine.Execute(_lastIndexOfMiss);
+
+    /// <summary>A control: a string has to be compared through its <c>Equals</c>.</summary>
+    [Benchmark]
+    public void IndexOf_String_Miss() => _engine.Execute(_indexOfStringMiss);
 }
