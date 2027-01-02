@@ -63,6 +63,10 @@ internal sealed class JintExpressionStatement : JintStatement<ExpressionStatemen
     /// <summary>
     /// Evaluates the expression for its side effects only. Its evaluation tracks the current node for errors.
     /// </summary>
+    /// <remarks>
+    /// A loop whose body is a <see cref="DiscardedExpression"/> does the same in <c>LoopBody.Drive</c>: keep the two in step. A
+    /// method for both would give the call of the expression one JIT profile again, mixed from all loops and functions.
+    /// </remarks>
     internal override JsValue? ExecuteDirect(EvaluationContext context)
     {
         context.ChargeStatement(_statement);

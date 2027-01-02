@@ -137,10 +137,6 @@ internal sealed class LoopBody
     /// <paramref name="test"/> in turn, and for <c>for</c> and <c>while</c> the test once before. Returns null when the loop ended
     /// normally or with a <c>break</c>, and otherwise what ended it.
     /// </summary>
-    /// <remarks>
-    /// This method has no exception handler, and must not get one. What a handler or its filter uses lives on the stack and not
-    /// in a register, and for a body of one small statement that is a good part of the pass. The caller has the handler.
-    /// </remarks>
     /// <typeparam name="TLoop"><see cref="ForLoop"/>, <see cref="WhileLoop"/> or <see cref="DoWhileLoop"/>.</typeparam>
     /// <param name="context">The context of the engine.</param>
     /// <param name="scope">The environment of <see cref="Scope"/>.</param>
@@ -170,6 +166,13 @@ internal sealed class LoopBody
             : Drive<TLoop, ExpressionBody>(context, scope, outer, test, update, ref position);
     }
 
+    /// <summary>
+    /// The loop of <see cref="RunPasses"/>.
+    /// </summary>
+    /// <remarks>
+    /// This method has no exception handler, and must not get one. What a handler or its filter uses lives on the stack and not
+    /// in a register, and for a body of one small statement that is a good part of the pass. The caller has the handler.
+    /// </remarks>
     /// <typeparam name="TLoop">The kind of the loop.</typeparam>
     /// <typeparam name="TBody">
     /// <see cref="ExpressionBody"/>, <see cref="SmallBody"/> or <see cref="AnyBody"/>. Each gets machine code of its own, and
@@ -210,6 +213,9 @@ internal sealed class LoopBody
             {
                 context.RunAmortizedConstraintChecks();
                 position = singlePosition;
+
+                // What JintExpressionStatement.ExecuteDirect does for such an expression: keep the two in step. It is not
+                // called, because the JIT has one profile for a method, and in that one it sees the expressions of all loops.
                 context.ChargeStatement(single!._statement);
                 expression!.EvaluateAndDiscard(context);
             }

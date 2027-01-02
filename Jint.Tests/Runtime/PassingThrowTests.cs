@@ -134,9 +134,10 @@ public class PassingThrowTests
     }
 
     // What the code around a throw does, and what it logs.
-    [TestCase("try { while (true) { try { if (log) { throw 1; } } finally { try { if (log) { throw 2; } } catch (e) { log.push(e); } } } } catch (e) { log.push(e); }", "2,1")]
-    [TestCase("function inner() { try { if (log) { throw 2; } } catch (e) { return e; } } try { while (true) { throw [1, inner()]; } } catch (e) { log.push(e); }", "1,2")]
-    [TestCase("const it = { [Symbol.iterator]() { return this; }, next() { return { value: 1, done: false }; }, return() { try { if (log) { throw 2; } } catch (e) { log.push(e); } return {}; } }; try { for (const x of it) { throw x; } } catch (e) { log.push(e); }", "2,1")]
+    // thrower runs directly, so its throw and the one of the loop use the same ThrownValue
+    [TestCase("try { try { while (true) { throw 1; } } finally { try { thrower(2); } catch (e) { log.push(e); } } } catch (e) { log.push(e); }", "2,1")]
+    [TestCase("function inner() { try { thrower(2); } catch (e) { return e; } } try { while (true) { throw [1, inner()]; } } catch (e) { log.push(e); }", "1,2")]
+    [TestCase("const it = { [Symbol.iterator]() { return this; }, next() { return { value: 1, done: false }; }, return() { try { thrower(2); } catch (e) { log.push(e); } return {}; } }; try { for (const x of it) { throw x; } } catch (e) { log.push(e); }", "2,1")]
     [TestCase("let x = 'outer'; try { if (true) { let x = 'inner'; thrower(1); } } catch { log.push(x); }", "outer")]
     [TestCase("let x = 'outer'; try { if (true) { let x = 'inner'; log.push((() => x)()); thrower(1); } } catch { log.push(x); }", "inner,outer")]
     [TestCase("let x = 'outer'; try { { let x = 1; { let x = 2; thrower(x); } } } finally { log.push(x); return; }", "outer")]
