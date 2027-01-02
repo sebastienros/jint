@@ -112,6 +112,33 @@ public class ArrayLengthTests
             return r.join();
             """).Should().Be("1,1,2,TypeError,TypeError,TypeError,2");
 
+    /// <summary>
+    /// The site is warm and the argument makes the array refuse the element, so the built-in has to report it: with its
+    /// own message, in a frame of its own.
+    /// </summary>
+    [TestCase("Object.freeze(a)")]
+    [TestCase("Object.preventExtensions(a)")]
+    [TestCase("Object.defineProperty(a, 'length', { writable: false })")]
+    public void AnArrayThatRefusesTheElementIsReportedByTheBuiltIn(string refuse)
+    {
+        using var engine = new Engine();
+        engine.Execute($$"""
+            function site(a, f) {
+              a.push(f(a));
+            }
+            site([], () => 1); site([], () => 1); site([], () => 1);
+            function refuse(a) { {{refuse}}; return 9; }
+            """, "a.js");
+
+        var exception = Assert.Throws<JavaScriptException>(() => engine.Evaluate("site([1], refuse)", "b.js"))!;
+
+        exception.Error.Get("name").Should().Be("TypeError");
+        exception.Location.SourceFile.Should().Be("a.js");
+        exception.Location.Start.Should().Be(Position.From(2, 2));
+        exception.Message.Should().Be("Cannot assign to read only property '1' of object '#<Object>'");
+        exception.JavaScriptStackTrace!.Replace("\r\n", "\n").Should().Be("    at push (a.js:2:5)\n    at site (a.js:2:5)\n    at b.js:1:1");
+    }
+
     [Test]
     public void AReplacedPushIsCalled()
     {

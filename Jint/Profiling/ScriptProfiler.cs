@@ -19,11 +19,13 @@ namespace Jint.Profiling;
 /// touched while script is running on another thread — which the engine does not support anyway.
 /// </para>
 /// <para>
-/// <b>What is not recorded.</b> A built-in dispatched through the interpreter's frameless leaf lane
-/// (<c>FastCallShape.IsLeafFor</c>) never reaches the call stack and so never appears. That lane is entered
-/// only when the built-in provably cannot reach user code with these arguments, so no <em>script</em>
-/// function is ever missing from a profile and no recorded frame ever spans a gap: what is elided is the
-/// self time of some trivial built-in calls, which is attributed to their caller instead.
+/// <b>What is not recorded.</b> Two kinds of built-in call never reach the call stack and so never appear: one
+/// dispatched through the interpreter's frameless leaf lane (<c>FastCallShape.IsLeafFor</c>), and an
+/// <c>array.push(x)</c> statement whose element the call site appends itself
+/// (<c>JintCallExpression.EvaluateAndDiscard</c>). Both are taken only when the built-in provably cannot reach
+/// user code with these arguments, so no <em>script</em> function is ever missing from a profile and no recorded
+/// frame ever spans a gap: what is elided is the self time of some trivial built-in calls, which is attributed to
+/// their caller instead.
 /// </para>
 /// </remarks>
 internal sealed class ScriptProfiler
