@@ -573,7 +573,12 @@ public abstract partial class JsValue : IEquatable<JsValue>
     /// </summary>
     internal static ICallable? GetMethod(Realm realm, ObjectInstance target, JsValue receiver, JsValue p)
     {
+        // A getter moves the node errors are reported at. What fails after it belongs to whoever asked for the method.
+        var engine = target.Engine;
+        var node = engine._lastSyntaxElement;
         var jsValue = target.Get(p, receiver);
+        engine._lastSyntaxElement = node;
+
         if (jsValue.IsNullOrUndefined())
         {
             return null;

@@ -13,6 +13,9 @@
     <TrimmerSingleWarn>false</TrimmerSingleWarn>
     <ILLinkTreatWarningsAsErrors>true</ILLinkTreatWarningsAsErrors>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(DynamicCodeSupport)' == 'false'">
+    <DefineConstants>$(DefineConstants);NO_DYNAMIC_CODE</DefineConstants>
+  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Jint/Jint.csproj" />
     <ProjectReference Include="../Jint.Localization/Jint.Localization.csproj" />

@@ -217,15 +217,15 @@ public class CompoundMemberAssignmentTests
             """).AsString().Should().Be("1a,1ab,NaN,1,TypeError,1,TypeError,1,TypeError,1");
     }
 
-    [TestCase("o.x += s;", "s;")]
+    [TestCase("o.x += s;", "o.x")]
     [TestCase("o.x += s * 1;", "s * 1")]
-    [TestCase("a[0] -= s;", "s;")]
-    [TestCase("o.x += -s;", "s;")]
-    [TestCase("o.x += n;", "n;")]
-    [TestCase("o.x += n * n;", "x")]
-    [TestCase("a[0] += n * n;", "0]")]
+    [TestCase("a[0] -= s;", "a[0]")]
+    [TestCase("o.x += -s;", "-s")]
+    [TestCase("o.x += n;", "o.x")]
+    [TestCase("o.x += n * n;", "o.x")]
+    [TestCase("a[0] += n * n;", "a[0]")]
     [TestCase("f.x += (Object.freeze(f), 1) * 2;", "x")]
-    public void AnErrorIsReportedWhereItWas(string statement, string node)
+    public void AnErrorIsReportedAtTheOperatorThatThrows(string statement, string node)
     {
         var engine = new Engine(static options => options.Strict = true);
         engine.Execute("function run(s, n) { var o = { x: 1 }, f = { x: 1 }, a = [1];\n" + statement + " }");

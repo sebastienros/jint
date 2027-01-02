@@ -389,6 +389,7 @@ public class CallSlotReuseTests
         }
     }
 
+    [InterpreterOnly("compiled code has no environment whose slots could be used again")]
     [TestCase(1)]
     [TestCase(3)]
     public void ClosuresCreatedAgainPassOneArrayOn(int callsPerClosure)
@@ -447,6 +448,7 @@ public class CallSlotReuseTests
         engine.Evaluate("[one(), two(), three()].join()").Should().Be("1,2,3");
     }
 
+    [InterpreterOnly("compiled code has no environment whose slots could be used again")]
     [Test]
     public void EnginesSharingAPreparedScriptKeepDifferentArrays()
     {

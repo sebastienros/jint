@@ -12,7 +12,7 @@ namespace Jint.Benchmark;
 /// <para><b>Engine isolation.</b> Every row gets its own engine, built by <c>CreateEngine</c> (which
 /// installs the shared <see cref="SetupSource"/> fixture every row needs) and warmed with its own script
 /// and nothing else (see <see cref="IsolatedScript"/>). It used to be one shared engine warmed with all
-/// five scripts, so each row was measured on an engine carrying its siblings' globals (every script
+/// its scripts, so each row was measured on an engine carrying its siblings' globals (every script
 /// declares <c>f</c>, <c>s</c> and <c>i</c>) and their handler-tree and call-site state. The rows still
 /// measure warm dispatch, and engine construction and warm-up stay in <c>[GlobalSetup]</c>, outside the
 /// measurement. <b>Numbers from this class are not comparable to any published before the harness
@@ -27,6 +27,7 @@ public class ModernOperatorsBenchmark
     private IsolatedScript _nullishCoalesce;
     private IsolatedScript _nullishAssign;
     private IsolatedScript _logicalOrAssign;
+    private IsolatedScript _bitwiseAssignMember;
 
     // Mixing is precomputed at setup into `order` (8,192 small-int indices) because a per-iteration
     // JS LCG boxes JsNumber transients (~120 B/iter) that would dominate what these rows measure.
@@ -136,6 +137,19 @@ public class ModernOperatorsBenchmark
             }
             f();
             """, CreateEngine);
+
+        // |= and &= on a member, with small results so that nothing is allocated
+        _bitwiseAssignMember = IsolatedScript.Warm("""
+            function f() {
+                var o = { x: 0 };
+                for (var i = 0; i < 100000; i++) {
+                    o.x |= i & 255;
+                    o.x &= 170;
+                }
+                return o.x;
+            }
+            f();
+            """, CreateEngine);
     }
 
     [Benchmark]
@@ -152,4 +166,7 @@ public class ModernOperatorsBenchmark
 
     [Benchmark]
     public JsValue LogicalOrAssign() => _logicalOrAssign.Run();
+
+    [Benchmark]
+    public JsValue BitwiseAssignMember() => _bitwiseAssignMember.Run();
 }

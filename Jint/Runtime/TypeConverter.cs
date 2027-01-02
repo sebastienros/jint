@@ -1,6 +1,7 @@
 ﻿using System.Globalization;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Text;
 using Jint.Native;
 using Jint.Native.Number;
 using Jint.Native.Object;
@@ -64,7 +65,11 @@ public static class TypeConverter
                 _ => JsString.DefaultString
             };
 
+            // see CallConversion
+            var engine = oi.Engine;
+            var node = engine._lastSyntaxElement;
             var str = exoticToPrim.Call(oi, hint);
+            engine._lastSyntaxElement = node;
             if (str.IsPrimitive())
             {
                 return str;
@@ -72,7 +77,7 @@ public static class TypeConverter
 
             if (str.IsObject())
             {
-                Throw.TypeError(oi.Engine.Realm, "Cannot convert object to primitive value");
+                Throw.TypeError(engine.Realm, "Cannot convert object to primitive value");
             }
         }
 
@@ -103,26 +108,35 @@ public static class TypeConverter
             return null;
         }
 
-        if (input.Get(property1) is ICallable method1)
+        var result = CallConversion(input, property1) ?? CallConversion(input, property2);
+        if (result is null)
         {
-            var val = method1.Call(input, Arguments.Empty);
-            if (val.IsPrimitive())
-            {
-                return val;
-            }
+            Throw.TypeError(input.Engine.Realm);
         }
 
-        if (input.Get(property2) is ICallable method2)
+        return result;
+    }
+
+    /// <summary>
+    /// Calls <c>valueOf</c> or <c>toString</c>: a primitive, or null when there is no such method or it gives an object.
+    /// Both the getter and the method may be script, which moves the node errors are reported at. What fails after
+    /// either belongs to whoever asked for the conversion, so the node is put back after each.
+    /// </summary>
+    private static JsValue? CallConversion(ObjectInstance input, JsString property)
+    {
+        var engine = input.Engine;
+        var node = engine._lastSyntaxElement;
+
+        var method = input.Get(property) as ICallable;
+        engine._lastSyntaxElement = node;
+        if (method is null)
         {
-            var val = method2.Call(input, Arguments.Empty);
-            if (val.IsPrimitive())
-            {
-                return val;
-            }
+            return null;
         }
 
-        Throw.TypeError(input.Engine.Realm);
-        return null;
+        var value = method.Call(input, Arguments.Empty);
+        engine._lastSyntaxElement = node;
+        return value.IsPrimitive() ? value : null;
     }
 
     /// <summary>
@@ -1016,6 +1030,36 @@ public static class TypeConverter
         }
 
         return NumberPrototype.ToNumberString(d);
+    }
+
+    /// <summary>The text of a small non-negative integer, which is made once; null for every other number.</summary>
+    internal static string? CachedText(double d)
+    {
+        var integer = (int) d;
+        var temp = intToString;
+        return integer == d && (uint) integer < (uint) temp.Length ? temp[integer] : null;
+    }
+
+    /// <summary>
+    /// Appends the text that <see cref="ToString(double)"/> gives for <paramref name="d"/>, without a string of its own.
+    /// </summary>
+    internal static void AppendNumber(ref ValueStringBuilder builder, double d)
+    {
+        if (CachedText(d) is { } cached)
+        {
+            builder.Append(cached);
+            return;
+        }
+
+        if (!CanBeStringifiedAsLong(d))
+        {
+            NumberPrototype.AppendNumberString(ref builder, d);
+            return;
+        }
+
+        // Room for a sign and the 16 digits of a safe integer: the builder formats in place only where the text fits.
+        builder.EnsureCapacity(builder.Length + 20);
+        builder.Append((long) d);
     }
 
     /// <summary>

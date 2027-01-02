@@ -242,6 +242,7 @@ public class RuntimeUndefinedFoldTests
     /// execution context, here that of the script function calling the host: <c>plain</c>'s chain reaches the global
     /// <c>undefined</c>, <c>shadow</c>'s stops at its parameter, so the last answer is the parameter's 13.
     /// </summary>
+    [InterpreterOnly("without debug mode, a debugger evaluation does not see the variables of compiled code")]
     [TestCase(Preparation.Prepared)]
     [TestCase(Preparation.PreparedWithoutStaticAnalysis)]
     public void ADebuggerEvaluationOfAPreparedScriptIsNotFoldedAcrossEnvironments(Preparation preparation)

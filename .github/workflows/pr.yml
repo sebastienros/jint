@@ -153,6 +153,48 @@ jobs:
     - name: Test Jint.Tests.PublicInterface
       run: dotnet test --project "${{ github.workspace }}/Jint.Tests.PublicInterface/Jint.Tests.PublicInterface.csproj" --configuration Release --no-progress --report-github --report-github-summary-include-passed false --report-github-summary-include-skipped false
 
+  # Options.Compilation is off by default, so no leg above runs compiled code outside its own tests. Here each function that
+  # can be compiled is compiled at its first call, and the suites have to give the same results. The number is the least that
+  # has to be compiled: without it, a fault that keeps everything with the interpreter would pass. Raise it when more kinds
+  # of functions are compiled. One OS and one version of .NET are enough, as for the verification above.
+  test-compiled-code:
+
+    name: 'linux - compiled code'
+
+    runs-on: ubuntu-latest
+
+    env:
+      JINT_COMPILATION: always
+
+    steps:
+
+    - name: Checkout source code
+      uses: actions/checkout@v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Setup NET
+      uses: actions/setup-dotnet@v6.1.0
+      with:
+        global-json-file: global.json
+        # Also install .NET 10 for runtime coverage.
+        dotnet-version: 10.0
+
+    - name: Test Jint.Tests
+      env:
+        JINT_COMPILED_FUNCTIONS: 1
+      run: dotnet test --project "${{ github.workspace }}/Jint.Tests/Jint.Tests.csproj" --configuration Release --framework net10.0 --no-progress --report-github --report-github-summary-include-passed false --report-github-summary-include-skipped false
+
+    - name: Test Jint.Tests.PublicInterface
+      env:
+        JINT_COMPILED_FUNCTIONS: 1
+      run: dotnet test --project "${{ github.workspace }}/Jint.Tests.PublicInterface/Jint.Tests.PublicInterface.csproj" --configuration Release --framework net10.0 --no-progress --report-github --report-github-summary-include-passed false --report-github-summary-include-skipped false
+
+    - name: Test Jint.Tests.Test262
+      env:
+        JINT_COMPILED_FUNCTIONS: 1
+      run: dotnet test --project "${{ github.workspace }}/Jint.Tests.Test262/Jint.Tests.Test262.csproj" --configuration Release --no-progress --report-github --report-github-summary-include-passed false --report-github-summary-include-skipped false
+
   # Jint.Runtime.Interop.ReflectionEnabled=false is a different publication from every leg above, which all run
   # the default reflection implementation: HostInterop reads the switch once per process, so no test host can
   # exercise the native lane end to end. Jint.TrimmedExample is that publication — full managed trimming, linker
@@ -186,6 +228,18 @@ jobs:
         set -o pipefail
         "$RUNNER_TEMP/trimmed/Jint.TrimmedExample" | tee trimmed-run.log
         grep -q '^Reflection-free managed trimming: 11 checks passed\.$' trimmed-run.log
+
+    # DynamicCodeSupport is the switch that Native AOT turns off. The program then sets Options.Compilation.Enabled, and
+    # the compiler has to be gone all the same.
+    - name: Publish again for a runtime that cannot compile
+      run: dotnet publish Jint.TrimmedExample/Jint.TrimmedExample.csproj --configuration Release --runtime linux-x64 -p:DynamicCodeSupport=false --output "$RUNNER_TEMP/no-dynamic-code"
+
+    - name: Run that publication
+      shell: bash
+      run: |
+        set -o pipefail
+        "$RUNNER_TEMP/no-dynamic-code/Jint.TrimmedExample" | tee no-dynamic-code-run.log
+        grep -q '^Reflection-free managed trimming: 12 checks passed\.$' no-dynamic-code-run.log
 
     - name: Without the switch, default CLR interop is unchanged
       shell: bash

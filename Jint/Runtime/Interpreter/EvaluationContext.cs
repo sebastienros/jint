@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Jint.Constraints;
+using Jint.Native;
 using Jint.Native.Generator;
 using Jint.Runtime.Interpreter.Statements;
 
@@ -44,7 +45,7 @@ internal sealed class EvaluationContext
         _statementCounter = _bypassStatementFastPaths ? null : engine._inlineStatementCounter;
         _shouldRunPerStatementChecks = (engine._exactConstraints.Length > 0 || _bypassStatementFastPaths)
                                        && _statementCounter is null;
-        _runsAmortizedChecks = ResolveAmortizedChecks(engine);
+        RefreshAmortizedChecks();
     }
 
     // for fast evaluation checks only
@@ -74,13 +75,23 @@ internal sealed class EvaluationContext
     /// close during the engine's life, and so does an <c>*Async</c> entry's token; the context is built once
     /// per engine.
     /// </summary>
-    internal void RefreshAmortizedChecks() => _runsAmortizedChecks = ResolveAmortizedChecks(Engine);
+    internal void RefreshAmortizedChecks()
+    {
+        _runsAmortizedChecks = ResolveAmortizedChecks(Engine);
+        HasStatementChecks = _runsAmortizedChecks || _shouldRunPerStatementChecks || _statementCounter is not null;
+    }
 
     /// <summary>
     /// Whether the amortized cadence is currently driven at all. Read by tests pinning that a host token which
     /// can never be cancelled leaves the interpreter on the path it ran before.
     /// </summary>
     internal bool RunsAmortizedChecks => _runsAmortizedChecks;
+
+    /// <summary>
+    /// Whether <see cref="RunBeforeExecuteStatementChecks"/> has anything to do. Compiled code asks this before each
+    /// statement, in place of the call.
+    /// </summary>
+    internal bool HasStatementChecks { get; private set; }
 
     /// <summary>
     /// Frozen per context (exact constraints or debug mode at creation); statement fast paths
@@ -259,4 +270,38 @@ internal sealed class EvaluationContext
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void PrepareFor(Node node) => LastSyntaxElement = node;
+
+    /// <summary>
+    /// An operator is about to convert its operands, and what that throws is reported at <paramref name="node"/>, the
+    /// operator's own expression. Folding constants runs operators without an engine, where nothing is reported.
+    /// The node sets the stack trace, and <see cref="JavaScriptException.Location"/> too where the error is made with a
+    /// realm. <see cref="Throw.TypeErrorNoEngine"/> without a node, as for a symbol or a mix with BigInt, leaves
+    /// that Location to the statement.
+    /// </summary>
+    public void ReportErrorsAt(Node node)
+    {
+        var engine = Engine;
+        if (engine is not null)
+        {
+            engine._lastSyntaxElement = node;
+        }
+    }
+
+    /// <summary>
+    /// <see cref="ReportErrorsAt(Node)"/> where it costs nothing for the operands that most scripts have: converting one
+    /// throws or runs code only for an object, a symbol or a BigInt.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void ReportErrorsAt(Node node, JsValue left, JsValue right)
+    {
+        const InternalTypes MayThrow = InternalTypes.Object | InternalTypes.Symbol | InternalTypes.BigInt;
+        if (((left._type | right._type) & MayThrow) != InternalTypes.Empty)
+        {
+            ReportErrorsAt(node);
+        }
+    }
+
+    /// <inheritdoc cref="ReportErrorsAt(Node, JsValue, JsValue)"/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void ReportErrorsAt(Node node, JsValue operand) => ReportErrorsAt(node, operand, operand);
 }

@@ -111,6 +111,9 @@
       and fixtures parallel with each other. See the file for what each decision restores.
     -->
     <Compile Include="..\Jint.Tests\TestFrameworkConventions.cs" Link="TestFrameworkConventions.cs" />
+    <!-- Shared so that a whole suite can run compiled code: see JINT_COMPILATION in the first. -->
+    <Compile Include="..\Jint.Tests\CompilationSwitch.cs" Link="CompilationSwitch.cs" />
+    <Compile Include="..\Jint.Tests\CompilationFloor.cs" Link="CompilationFloor.cs" />
     <!-- Shared so that a conditional skip is spelled the same way in both suites. -->
     <Compile Include="..\Jint.Tests\IgnoreUnlessAttribute.cs" Link="IgnoreUnlessAttribute.cs" />
     <!-- Shared so that a typed set of test-case rows is spelled the same way in both suites. -->

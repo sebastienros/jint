@@ -58,6 +58,9 @@ public class StringConcatLargeBenchmark
     private IsolatedScript _assignPrependSmallChunks;
     private IsolatedScript _assignChainThree;
     private IsolatedScript _assignAppendThenScan;
+    private IsolatedScript _appendNumbers;
+    private IsolatedScript _appendNumberTemplates;
+    private IsolatedScript _appendNumberChains;
 
     private const string SetupSource = """
         var chunk16 = 'abcdefghijklmnop';
@@ -223,6 +226,35 @@ public class StringConcatLargeBenchmark
             }
             f();
             """), CreateEngine);
+
+        // appending numbers to about 100,000 characters: alone, in a template, and in a chain, whose text
+        // is made before it is appended
+        _appendNumbers = IsolatedScript.Warm(Engine.PrepareScript("""
+            function f() {
+                var s = '';
+                for (var i = 0; i < 20000; i++) { s += i; }
+                return s.length;
+            }
+            f();
+            """), CreateEngine);
+
+        _appendNumberTemplates = IsolatedScript.Warm(Engine.PrepareScript("""
+            function f() {
+                var s = '';
+                for (var i = 0; i < 14000; i++) { s += `<${i}>`; }
+                return s.length;
+            }
+            f();
+            """), CreateEngine);
+
+        _appendNumberChains = IsolatedScript.Warm(Engine.PrepareScript("""
+            function f() {
+                var s = '';
+                for (var i = 0; i < 17000; i++) { s += i + ','; }
+                return s.length;
+            }
+            f();
+            """), CreateEngine);
     }
 
     [Benchmark]
@@ -260,4 +292,13 @@ public class StringConcatLargeBenchmark
 
     [Benchmark]
     public JsValue AssignAppendThenScan() => _assignAppendThenScan.Run();
+
+    [Benchmark]
+    public JsValue AppendNumbers() => _appendNumbers.Run();
+
+    [Benchmark]
+    public JsValue AppendNumberTemplates() => _appendNumberTemplates.Run();
+
+    [Benchmark]
+    public JsValue AppendNumberChains() => _appendNumberChains.Run();
 }

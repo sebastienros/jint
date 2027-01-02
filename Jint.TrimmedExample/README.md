@@ -29,8 +29,12 @@ that only half-work: `SetValue(string, Delegate)` and `TypeReference`. Neither i
 probed here, because both reach Jint's reflection lanes directly and would bring
 linker warnings back into this publication.
 
-The PR workflow publishes this example for `linux-x64`, runs it, and runs the
-default-mode command at the end of this file.
+With `-p:DynamicCodeSupport=false`, the switch that Native AOT turns off, the
+program also sets `Options.Compilation.Enabled`. It checks that scripts still run
+and that the compiler is trimmed away all the same.
+
+The PR workflow publishes this example for `linux-x64` both ways, runs it, and
+runs the default-mode command at the end of this file.
 
 The Promise probe posts settlement from a worker to the engine queue. The worker
 does not enter JavaScript; the owning thread pumps and unwraps the result.
