@@ -12,6 +12,7 @@ namespace Jint.Tests.Runtime;
 /// and the debugger need the general way, so an engine with either of them runs each script that way, and nothing that a
 /// script or a host sees may differ.
 /// </summary>
+[NonParallelizable] // counts allocated bytes after forced collections
 public class DirectBodyTests
 {
     private const string Setup = """
@@ -361,13 +362,15 @@ public class DirectBodyTests
         {
             var count = JsNumber.Create(calls);
             engine.Call(run, count);
+            GC.Collect();
             var before = GC.GetAllocatedBytesForCurrentThread();
             engine.Call(run, count);
             return GC.GetAllocatedBytesForCurrentThread() - before;
         }
 
         // The loop variable of the longer run may leave the cache of numbers, so both stay inside it.
-        (Allocated(1000) - Allocated(10)).Should().Be(0);
+        // A collection that something else triggers counts the rest of the allocation buffer, so the bound is not zero.
+        (Allocated(1000) - Allocated(10)).Should().BeLessThan(1000, "990 calls allocate nothing each");
     }
 
     private static int SetupStatements => 19;
