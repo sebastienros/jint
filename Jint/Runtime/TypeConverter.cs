@@ -54,6 +54,11 @@ public static class TypeConverter
         // guards its receiver and arguments to Number/String/Date, none of which land here.
         Native.Function.LeafCallGuard.AssertNotInLeafCall("an object-to-primitive conversion (TypeConverter.ToPrimitive)");
 
+        // The script that converts moves the node errors are reported at. What fails after it, here or in the caller,
+        // belongs to whoever asked for the conversion, so each way out of that script puts the node back.
+        var engine = oi.Engine;
+        var node = engine._lastSyntaxElement;
+
         var exoticToPrim = oi.GetMethod(GlobalSymbolRegistry.ToPrimitive);
         if (exoticToPrim is not null)
         {
@@ -65,6 +70,7 @@ public static class TypeConverter
             };
 
             var str = exoticToPrim.Call(oi, hint);
+            engine._lastSyntaxElement = node;
             if (str.IsPrimitive())
             {
                 return str;
@@ -72,10 +78,12 @@ public static class TypeConverter
 
             if (str.IsObject())
             {
-                Throw.TypeError(oi.Engine.Realm, "Cannot convert object to primitive value");
+                Throw.TypeError(engine.Realm, "Cannot convert object to primitive value");
             }
         }
 
+        // a getter of the method is script too
+        engine._lastSyntaxElement = node;
         return OrdinaryToPrimitive(oi, preferredType == Types.Empty ? Types.Number : preferredType);
     }
 
@@ -103,9 +111,14 @@ public static class TypeConverter
             return null;
         }
 
+        // see ToPrimitiveObjectInstance
+        var engine = input.Engine;
+        var node = engine._lastSyntaxElement;
+
         if (input.Get(property1) is ICallable method1)
         {
             var val = method1.Call(input, Arguments.Empty);
+            engine._lastSyntaxElement = node;
             if (val.IsPrimitive())
             {
                 return val;
@@ -115,13 +128,15 @@ public static class TypeConverter
         if (input.Get(property2) is ICallable method2)
         {
             var val = method2.Call(input, Arguments.Empty);
+            engine._lastSyntaxElement = node;
             if (val.IsPrimitive())
             {
                 return val;
             }
         }
 
-        Throw.TypeError(input.Engine.Realm);
+        engine._lastSyntaxElement = node;
+        Throw.TypeError(engine.Realm);
         return null;
     }
 

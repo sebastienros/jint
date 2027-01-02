@@ -1,5 +1,6 @@
 #nullable enable
 
+using Jint.Native;
 using Jint.Runtime;
 
 namespace Jint.Tests.Runtime;
@@ -17,8 +18,23 @@ public class OperatorFormsTests
         "0", "-0", "1", "-7", "2.5", "-2.5", "33", "2147483647", "-2147483648", "4294967295", "1e300", "NaN", "Infinity", "-Infinity",
         "'5'", "'abc'", "''", "true", "false", "null", "undefined", "0n", "3n", "-7n", "'7n'", "Symbol.iterator", "Object(2n)", "Object(3)", "[4]", "{}",
         "new Date(5)", "({ valueOf() { log.push(side + 'v'); return 6; }, toString() { log.push(side + 's'); return 'text'; } })",
-        "({ valueOf() { log.push(side + 'v'); return 6n; } })", "({ valueOf() { log.push(side + 'v'); throw new RangeError(side); } })",
+        "({ valueOf() { log.push(side + 'v'); return 6n; } })", "({ valueOf() { log.push(side + 'v'); throw new RangeError(side); } })", "host",
     ];
+
+    /// <summary>A host operand, with a CLR operator for some of the operators and some of the operands.</summary>
+    public sealed class HostNumber(double value)
+    {
+        public static double operator +(HostNumber left, double right) => left.Value + right;
+        public static double operator -(HostNumber left, double right) => left.Value - right;
+        public static double operator *(HostNumber left, HostNumber right) => left.Value * right.Value;
+        public static bool operator <(HostNumber left, double right) => left.Value < right;
+        public static bool operator >(HostNumber left, double right) => left.Value > right;
+        public static double operator -(HostNumber operand) => -operand.Value;
+
+        private double Value { get; } = value;
+
+        public override string ToString() => "host";
+    }
 
     private const string Prelude = """
         var log = [], side = '', g;
@@ -35,7 +51,7 @@ public class OperatorFormsTests
         }
         function operand(name, make) {
             var value = make();
-            if (value !== null && typeof value === 'object') {
+            if (value !== null && typeof value === 'object' && value !== host) {
                 for (const key of ['valueOf', 'toString']) {
                     if (Object.hasOwn(value, key)) {
                         const original = value[key];
@@ -130,6 +146,66 @@ public class OperatorFormsTests
     }
 
     /// <summary>
+    /// What the specification says, so that the forms do not only agree with each other.
+    /// </summary>
+    [TestCase("a + b", "1", "'2'", "string 12")]
+    [TestCase("a + b", "null", "true", "number 1")]
+    [TestCase("a + b", "[1]", "{}", "string 1[object Object]")]
+    [TestCase("a - b", "'5'", "true", "number 4")]
+    [TestCase("a - b", "-0", "0", "number -0")]
+    [TestCase("a * b", "0", "-5", "number -0")]
+    [TestCase("a * b", "3n", "-7n", "bigint -21")]
+    [TestCase("a / b", "1", "-0", "number -Infinity")]
+    [TestCase("a / b", "0", "0", "number NaN")]
+    [TestCase("a / b", "-7n", "2n", "bigint -3")]
+    [TestCase("a / b", "1n", "0n", "RangeError")]
+    [TestCase("a % b", "-4", "2", "number -0")]
+    [TestCase("a % b", "5", "-Infinity", "number 5")]
+    [TestCase("a % b", "-2147483648", "-1", "number -0")]
+    [TestCase("a % b", "-7n", "2n", "bigint -1")]
+    [TestCase("a % b", "1n", "0n", "RangeError")]
+    [TestCase("a ** b", "1", "Infinity", "number NaN")]
+    [TestCase("a ** b", "NaN", "0", "number 1")]
+    [TestCase("a ** b", "2n", "-1n", "RangeError")]
+    [TestCase("a & b", "4294967295", "-1", "number -1")]
+    [TestCase("a | b", "2147483648", "0", "number -2147483648")]
+    [TestCase("a ^ b", "NaN", "5.9", "number 5")]
+    [TestCase("a << b", "1", "33", "number 2")]
+    [TestCase("a >> b", "-8", "1", "number -4")]
+    [TestCase("a >>> b", "-1", "0", "number 4294967295")]
+    [TestCase("a >>> b", "1n", "0n", "TypeError")]
+    [TestCase("a * b", "1n", "1", "TypeError")]
+    [TestCase("a < b", "'10'", "'9'", "boolean true")]
+    [TestCase("a < b", "'10'", "9", "boolean false")]
+    [TestCase("a <= b", "undefined", "undefined", "boolean false")]
+    [TestCase("a >= b", "null", "0", "boolean true")]
+    [TestCase("a < b", "2n", "2.5", "boolean true")]
+    [TestCase("a > b", "1n", "-Infinity", "boolean true")]
+    [TestCase("a < b", "-Infinity", "Infinity", "boolean true")]
+    [TestCase("a <= b", "1n", "'x'", "boolean false")]
+    [TestCase("a == b", "null", "undefined", "boolean true")]
+    [TestCase("a == b", "'1'", "1n", "boolean true")]
+    [TestCase("a == b", "NaN", "NaN", "boolean false")]
+    [TestCase("-a", "0", "", "number -0")]
+    [TestCase("-a", "'3'", "", "number -3")]
+    [TestCase("~a", "4294967295", "", "number 0")]
+    [TestCase("~a", "5n", "", "bigint -6")]
+    [TestCase("+a", "1n", "", "TypeError")]
+    public void AnOperatorGivesWhatTheSpecificationSays(string expression, string left, string right, string expected)
+    {
+        var engine = new Engine();
+        engine.Evaluate(Prelude + $"run((a, b) => {expression}, {left}, {(right.Length == 0 ? "0" : right)})").AsString()
+            .Should().MatchRegex("^" + System.Text.RegularExpressions.Regex.Escape(expected) + "(:.*)? \\[\\]$");
+    }
+
+    [Test]
+    public void MinusOneIsNotAllocated()
+    {
+        JsNumber.Create(-1L).Should().BeSameAs(JsNumber.Create(-1));
+        JsNumber.Create(-1d).Should().BeSameAs(JsNumber.Create(-1));
+    }
+
+    /// <summary>
     /// Two BigInt objects are BigInts once they are converted, so <c>+=</c> adds them, as <c>+</c> does
     /// (https://tc39.es/ecma262/#sec-applystringornumericbinaryoperator).
     /// </summary>
@@ -208,7 +284,76 @@ public class OperatorFormsTests
     [TestCase("o.x *= ~s;")]
     public void AnErrorIsReportedAtTheUnaryOperator(string statement)
     {
-        ErrorPosition(statement).Should().Be(statement.IndexOf('s', statement.IndexOf(' ', StringComparison.Ordinal)));
+        ErrorPosition(statement).Should().Be(statement.IndexOf('s', statement.IndexOf(" ", StringComparison.Ordinal)));
+    }
+
+    /// <summary>
+    /// Converting an operand can run script, which has positions of its own. What fails after it is still the operator's.
+    /// </summary>
+    [TestCase("o", "Symbol()")]
+    [TestCase("Symbol()", "o")]
+    [TestCase("o", "1n")]
+    [TestCase("returnsSymbol", "1")]
+    [TestCase("1", "returnsSymbol")]
+    [TestCase("returnsObjects", "1")]
+    [TestCase("1", "returnsObjects")]
+    [TestCase("exotic", "Symbol()")]
+    [TestCase("exoticReturnsObject", "1")]
+    [TestCase("getsNoMethod", "1")]
+    public void AnErrorAfterAnOperandRanScriptIsReportedAtTheOperator(string left, string right)
+    {
+        string[] arithmetic = ["+", "-", "*", "/", "%", "**", "&", "|", "^", "<<", ">>", ">>>"];
+        var statements = new List<(string Text, string Expression)>();
+        foreach (var op in arithmetic)
+        {
+            statements.Add(($"return  [l {op} r][0];", "l " + op));
+            statements.Add(($"  l {op}= r;", "l " + op));
+            statements.Add(($"var p = {{ x: l }};  p.x {op}= r;", "p.x " + op));
+        }
+
+        statements.Add(("var s = 'begin';  s += 'more'; s += l;  s += r;", "s += " + (left == "o" || left == "exotic" || left == "1" ? "r" : "l")));
+        statements.Add(("return  (l + r) + 'x';", "l + r"));
+        if (right != "1n")
+        {
+            foreach (var op in new[] { "<", ">", "<=", ">=" })
+            {
+                statements.Add(($"return  [l {op} r][0];", "l " + op));
+                statements.Add(($"if (  l {op} r) return 1;", "l " + op));
+            }
+        }
+
+        foreach (var (text, expression) in statements)
+        {
+            var engine = new Engine();
+            engine.Execute($$"""
+                function returns(value) {
+                    return function () {
+                        var v = value;
+                        return v; };
+                }
+                var o = { valueOf: returns(2) };
+                var returnsSymbol = { valueOf: returns(Symbol()) };
+                var returnsObjects = { valueOf: returns({}), toString: returns({}) };
+                var exotic = { [Symbol.toPrimitive]: returns(2) };
+                var exoticReturnsObject = { [Symbol.toPrimitive]: returns({}) };
+                var getsNoMethod = Object.defineProperty({ valueOf: returns({}), toString: returns({}) },
+                    Symbol.toPrimitive, { get: returns(undefined) });
+                function run(l, r) {
+                {{text}} }
+                """);
+
+            // twice: a chain of + remembers what its first run gave
+            for (var i = 0; i < 2; i++)
+            {
+                if (text.Contains("s += l") && right == "1n")
+                {
+                    continue;
+                }
+
+                var error = Invoking(() => engine.Execute($"run({left}, {right})")).Should().ThrowExactly<JavaScriptException>(text).Which;
+                error.JavaScriptStackTrace.Should().StartWith($"    at run (<anonymous>:14:{text.IndexOf(expression, StringComparison.Ordinal) + 1})", text);
+            }
+        }
     }
 
     private static int ErrorPosition(string statement)
@@ -227,6 +372,7 @@ public class OperatorFormsTests
         foreach (var overloading in new[] { false, true })
         {
             var engine = new Engine(options => options.Interop.AllowOperatorOverloading = overloading);
+            engine.SetValue("host", new HostNumber(4));
             var differences = engine.Evaluate(Prelude + $$"""
                 var forms = {{forms}};
                 var values = [{{string.Join(",\n", _values.Select(static v => $"() => ({v})"))}}];

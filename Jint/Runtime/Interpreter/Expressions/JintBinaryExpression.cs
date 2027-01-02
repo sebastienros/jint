@@ -1246,32 +1246,25 @@ internal abstract class JintBinaryExpression : JintExpression
             return false;
         }
 
-        // Collect all operands by walking the left-recursive chain
-        var operands = new List<Expression>();
-        CollectAdditionOperands(expression, operands);
-
-        // The early return above guarantees at least 3 operands.
-        if (operands.Count < 3)
-        {
-            return false;
-        }
+        // At least two, for the three operands or more that the test above guarantees.
+        var additions = CollectAdditions(expression);
 
         // A chain whose opening pair is statically numeric can never become a string concatenation,
         // so leave it on PlusBinaryExpression and keep that node's unboxed numeric lanes
         // (BoxedNumericOperandLane / AreIntegerOperands) which the flattened form does not have.
-        if (IsStaticallyNumeric(operands[0]) && IsStaticallyNumeric(operands[1]))
+        if (IsStaticallyNumeric(additions[0].Left) && IsStaticallyNumeric(additions[0].Right))
         {
             return false;
         }
 
-        result = new AdditionChainExpression(expression, operands.ToArray());
+        result = new AdditionChainExpression(expression, additions);
 
         // The flattened lane evaluates every operand from this node, past where the nested tree would have carried
         // probes on its spine, and the hoisting walk counts an operand below such a place as just past one, even in
         // a short chain that ends a longer one (`a + b + … || x || …`). So a chain whose nested form would have
         // carried one carries a probe of its own, ahead of all its operands: one level per nested addition, and one
         // for the deepest operand. Every chain over the interval does; a short one only at a depth near a multiple.
-        if (SyntaxNesting.SpansEvaluationProbeDepth(operands.Count - 1))
+        if (SyntaxNesting.SpansEvaluationProbeDepth(additions.Length))
         {
             result = JintStackProbeExpression.Around(result);
         }
@@ -1286,19 +1279,24 @@ internal abstract class JintBinaryExpression : JintExpression
     private static bool IsStaticallyNumeric(Expression expression)
         => expression is NumericLiteral;
 
-    private static void CollectAdditionOperands(Expression expression, List<Expression> operands)
+    /// <summary>
+    /// The additions of a chain, the first one to run first. Its operands are the left one of the first addition and the
+    /// right one of each.
+    /// </summary>
+    private static NonLogicalBinaryExpression[] CollectAdditions(NonLogicalBinaryExpression expression)
     {
         // A loop down the left spine rather than a recursion: the chain is as deep as it has operands, and
         // the parser builds one of any length.
-        var current = expression;
-        while (current is NonLogicalBinaryExpression { Operator: Operator.Addition } binary)
+        var additions = new List<NonLogicalBinaryExpression>();
+        Expression current = expression;
+        while (current is NonLogicalBinaryExpression { Operator: Operator.Addition } addition)
         {
-            operands.Add(binary.Right);
-            current = binary.Left;
+            additions.Add(addition);
+            current = addition.Left;
         }
 
-        operands.Add(current);
-        operands.Reverse();
+        additions.Reverse();
+        return additions.ToArray();
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1307,19 +1305,20 @@ internal abstract class JintBinaryExpression : JintExpression
         return left._type != InternalTypes.BigInt && right._type != InternalTypes.BigInt;
     }
 
-    internal static void AssertValidBigIntArithmeticOperands(JsValue left, JsValue right)
+    private static void AssertValidBigIntArithmeticOperands(JsValue left, JsValue right, Node? location = null)
     {
         if (left.Type != right.Type)
         {
-            Throw.TypeErrorNoEngine("Cannot mix BigInt and other types, use explicit conversions");
+            Throw.TypeErrorNoEngine("Cannot mix BigInt and other types, use explicit conversions", location);
         }
     }
 
     /// <summary>
     /// Converts both operands with ToNumeric, the left one first. True when they are Numbers, false when they are
-    /// BigInts; a mixed pair throws.
+    /// BigInts; a mixed pair throws, an error whose <see cref="JavaScriptException.Location"/> is that of the statement
+    /// unless <paramref name="location"/> names another node.
     /// </summary>
-    private static bool ToNumericOperands(EvaluationContext context, Node node, ref JsValue left, ref JsValue right)
+    private static bool ToNumericOperands(EvaluationContext context, Node node, ref JsValue left, ref JsValue right, Node? location = null)
     {
         context.ReportErrorsAt(node, left, right);
         left = TypeConverter.ToNumeric(left);
@@ -1329,7 +1328,7 @@ internal abstract class JintBinaryExpression : JintExpression
             return true;
         }
 
-        AssertValidBigIntArithmeticOperands(left, right);
+        AssertValidBigIntArithmeticOperands(left, right, location);
         return false;
     }
 
@@ -2125,7 +2124,9 @@ internal abstract class JintBinaryExpression : JintExpression
             NotString,
         }
 
-        private readonly Expression[] _operandExpressions;
+        // See CollectAdditions. An error is reported at the addition it belongs to, as in the nested tree: operand i, but
+        // for the first, is the right one of addition i - 1.
+        private readonly NonLogicalBinaryExpression[] _additions;
         private JintExpression[]? _operands;
 
         // The depth, as probes are placed, this node was built at: its operands are built lazily, from the top of a
@@ -2146,10 +2147,10 @@ internal abstract class JintBinaryExpression : JintExpression
         /// </summary>
         private ChainKind _kind;
 
-        public AdditionChainExpression(NonLogicalBinaryExpression expression, Expression[] operandExpressions)
+        public AdditionChainExpression(NonLogicalBinaryExpression expression, NonLogicalBinaryExpression[] additions)
             : base(expression)
         {
-            _operandExpressions = operandExpressions;
+            _additions = additions;
             _probeDepth = SyntaxNesting.ProbeDepth;
         }
 
@@ -2172,13 +2173,13 @@ internal abstract class JintBinaryExpression : JintExpression
         [MethodImpl(MethodImplOptions.NoInlining)]
         private JintExpression[] BuildOperands()
         {
-            var count = _operandExpressions.Length;
+            var count = _additions.Length + 1;
             var operands = new JintExpression[count];
             for (var i = 0; i < count; i++)
             {
                 using (SyntaxNesting.BuildAsIfAt(_probeDepth + count - Math.Max(i, 1)))
                 {
-                    operands[i] = Build(_operandExpressions[i]);
+                    operands[i] = Build(i == 0 ? _additions[0].Left : _additions[i - 1].Right);
                 }
             }
 
@@ -2288,7 +2289,7 @@ internal abstract class JintBinaryExpression : JintExpression
                     }
 
                     // nothing is evaluated from here to the end of this round
-                    context.ReportErrorsAt(_expression);
+                    context.ReportErrorsAt(_additions[Math.Max(nextFold - 1, 0)]);
                     while (nextPrimitive < target)
                     {
                         buffer[nextPrimitive] = TypeConverter.ToPrimitive(buffer[nextPrimitive]);
@@ -2372,7 +2373,7 @@ internal abstract class JintBinaryExpression : JintExpression
             // Opening pair: both evaluated before either is coerced.
             var raw0 = operands[0].GetValue(context);
             var raw1 = operands[1].GetValue(context);
-            context.ReportErrorsAt(_expression, raw0, raw1);
+            context.ReportErrorsAt(_additions[0], raw0, raw1);
             var p0 = TypeConverter.ToPrimitive(raw0);
             var p1 = TypeConverter.ToPrimitive(raw1);
 
@@ -2383,7 +2384,7 @@ internal abstract class JintBinaryExpression : JintExpression
                 for (var i = 2; i < count; i++)
                 {
                     var raw = operands[i].GetValue(context);
-                    context.ReportErrorsAt(_expression, accumulator, raw);
+                    context.ReportErrorsAt(_additions[i - 1], accumulator, raw);
                     accumulator = ApplyAdditionToPrimitives(context, accumulator, TypeConverter.ToPrimitive(raw));
                 }
 
@@ -2396,14 +2397,14 @@ internal abstract class JintBinaryExpression : JintExpression
 
             if (count == 3)
             {
-                var s2 = NextOperandCoerced(context, operands[2]);
+                var s2 = NextOperandCoerced(context, operands, 2);
                 return ConcatThree(context, s0, s1, s2);
             }
 
             if (count == 4)
             {
-                var s2 = NextOperandCoerced(context, operands[2]);
-                var s3 = NextOperandCoerced(context, operands[3]);
+                var s2 = NextOperandCoerced(context, operands, 2);
+                var s3 = NextOperandCoerced(context, operands, 3);
                 return ConcatFour(context, s0, s1, s2, s3);
             }
 
@@ -2413,7 +2414,7 @@ internal abstract class JintBinaryExpression : JintExpression
             long total = LengthOf(s0) + (long) LengthOf(s1);
             for (var i = 2; i < count; i++)
             {
-                var next = NextOperandCoerced(context, operands[i]);
+                var next = NextOperandCoerced(context, operands, i);
                 parts[i] = next;
                 total += LengthOf(next);
             }
@@ -2427,10 +2428,10 @@ internal abstract class JintBinaryExpression : JintExpression
         /// operand is coerced before the next one is evaluated.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private object NextOperandCoerced(EvaluationContext context, JintExpression operand)
+        private object NextOperandCoerced(EvaluationContext context, JintExpression[] operands, int index)
         {
-            var value = operand.GetValue(context);
-            context.ReportErrorsAt(_expression, value);
+            var value = operands[index].GetValue(context);
+            context.ReportErrorsAt(_additions[index - 1], value);
             return Coerce(TypeConverter.ToPrimitive(value));
         }
 
@@ -2871,13 +2872,18 @@ internal abstract class JintBinaryExpression : JintExpression
         }
 
         number = 0;
+        return JsBigInt.Create(left.AsBigInt() / GetDivisor(context, right));
+    }
+
+    private static BigInteger GetDivisor(EvaluationContext context, JsValue right)
+    {
         var divisor = right.AsBigInt();
         if (divisor.IsZero)
         {
             Throw.RangeError(context.Engine.Realm, "Division by zero");
         }
 
-        return JsBigInt.Create(left.AsBigInt() / divisor);
+        return divisor;
     }
 
     private sealed class EqualBinaryExpression : JintBinaryExpression
@@ -3193,31 +3199,6 @@ internal abstract class JintBinaryExpression : JintExpression
                 return null;
             }
 
-            if (nx == ny)
-            {
-                return false;
-            }
-
-            if (double.IsPositiveInfinity(nx))
-            {
-                return false;
-            }
-
-            if (double.IsPositiveInfinity(ny))
-            {
-                return true;
-            }
-
-            if (double.IsNegativeInfinity(ny))
-            {
-                return false;
-            }
-
-            if (double.IsNegativeInfinity(nx))
-            {
-                return true;
-            }
-
             return nx < ny;
         }
 
@@ -3527,13 +3508,7 @@ internal abstract class JintBinaryExpression : JintExpression
         }
 
         number = 0;
-        var divisor = right.AsBigInt();
-        if (divisor.IsZero)
-        {
-            Throw.RangeError(context.Engine.Realm, "Division by zero");
-        }
-
-        return JsBigInt.Create(left.AsBigInt() % divisor);
+        return JsBigInt.Create(left.AsBigInt() % GetDivisor(context, right));
     }
 
     private sealed class BitwiseBinaryExpression : JintBinaryExpression
@@ -3693,18 +3668,10 @@ internal abstract class JintBinaryExpression : JintExpression
             return null;
         }
 
-        context.ReportErrorsAt(node, left, right);
-        left = TypeConverter.ToNumeric(left);
-        right = TypeConverter.ToNumeric(right);
-        if (AreNonBigIntOperands(left, right))
+        if (ToNumericOperands(context, node, ref left, ref right, location: node))
         {
             number = EvaluateBitwiseDouble(op, Unsafe.As<JsNumber>(left)._value, Unsafe.As<JsNumber>(right)._value);
             return null;
-        }
-
-        if (left.Type != right.Type)
-        {
-            Throw.TypeErrorNoEngine("Cannot mix BigInt and other types, use explicit conversions", node);
         }
 
         number = 0;

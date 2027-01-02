@@ -217,8 +217,7 @@ internal sealed class JintUnaryExpression : JintExpression
             switch (_operator)
             {
                 case Operator.UnaryPlus:
-                    context.ReportErrorsAt(_expression, argVal);
-                    number = TypeConverter.ToNumber(argVal);
+                    number = ToNumber(context, _expression, argVal);
                     return null;
                 case Operator.UnaryNegation:
                     return Negate(context, _expression, argVal, out number);
@@ -249,8 +248,7 @@ internal sealed class JintUnaryExpression : JintExpression
                         return result;
                     }
 
-                    context.ReportErrorsAt(_expression, v);
-                    return TypeConverter.ToNumber(v);
+                    return ToNumber(context, _expression, v);
                 }
             case Operator.UnaryNegation:
                 {
@@ -401,6 +399,16 @@ internal sealed class JintUnaryExpression : JintExpression
                 Throw.ArgumentException();
                 return null;
         }
+    }
+
+    /// <summary>
+    /// <c>+value</c> on an evaluated operand (https://tc39.es/ecma262/#sec-unary-plus-operator-runtime-semantics-evaluation).
+    /// An error is reported at <paramref name="node"/>.
+    /// </summary>
+    internal static double ToNumber(EvaluationContext context, Node node, JsValue value)
+    {
+        context.ReportErrorsAt(node, value);
+        return TypeConverter.ToNumber(value);
     }
 
     /// <summary>
