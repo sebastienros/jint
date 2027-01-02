@@ -1,4 +1,4 @@
 page: errors
 kind: fix
 title: "An error after a getter, trap or iterator step names its caller"
-refs: [5370]
+refs: [5393]
