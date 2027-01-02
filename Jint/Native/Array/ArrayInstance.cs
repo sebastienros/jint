@@ -878,25 +878,31 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
         }
 
         var length = (uint) number._value;
-        if (_dense is { } dense)
+        if (_dense is { } dense && length < (uint) dense.Length)
         {
-            if (length < (uint) dense.Length)
-            {
-                System.Array.Clear(dense, (int) length, dense.Length - (int) length);
-            }
+            System.Array.Clear(dense, (int) length, dense.Length - (int) length);
         }
-        else
+
+        // also beside dense values, where a materialized descriptor would pass its attributes on to a later element
+        if (_sparse is { } sparse)
         {
-            foreach (var index in new List<uint>(_sparse!.Keys))
+            foreach (var index in new List<uint>(sparse.Keys))
             {
                 if (index >= length)
                 {
-                    _sparse.Remove(index);
+                    sparse.Remove(index);
                 }
             }
         }
 
-        _lengthDescriptor = new PropertyDescriptor(JsNumber.Create(length), desc.Writable ? PropertyFlag.OnlyWritable : PropertyFlag.AllForbidden);
+        // the mark that Array.prototype puts on its length has to stay
+        var flags = desc.Writable ? PropertyFlag.OnlyWritable : PropertyFlag.AllForbidden;
+        if (_lengthDescriptor is { } current)
+        {
+            flags |= current._flags & PropertyDescriptor.WritesThroughDefineOwnProperty;
+        }
+
+        _lengthDescriptor = new PropertyDescriptor(JsNumber.Create(length), flags);
         _lengthValue = null;
         TrackReadOnlyLength();
     }

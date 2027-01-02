@@ -23,9 +23,9 @@ namespace Jint.Native.Object;
 /// <item><description>The <c>length</c> of an array stays an array length. The write takes the value and the
 /// writability, drops the elements past the new end, and raises a <c>RangeError</c> for any other value. An
 /// element past the end makes the array longer, also when its <c>length</c> is not writable.</description></item>
-/// <item><description>An object that computes its own properties goes on answering for their names: the elements of
-/// a typed array, the exports of a module namespace, a proxy, a storage object, or a host type that overrides
-/// <see cref="ObjectInstance.GetOwnProperty(JsValue)"/>.</description></item>
+/// <item><description>An object whose properties come from somewhere else, such as a wrapped CLR object, the
+/// characters of a string or a host type that overrides <see cref="ObjectInstance.GetOwnProperty(JsValue)"/>, goes on
+/// answering from there, whatever is written under such a name.</description></item>
 /// </list>
 /// </summary>
 public partial class ObjectInstance
@@ -110,7 +110,7 @@ public partial class ObjectInstance
     /// <summary>
     /// Stores <paramref name="desc"/> when this object keeps <paramref name="property"/> in a field and not in the property
     /// storage, and returns whether it did. An override raises <see cref="_propertiesVersion"/> when an inline cache can
-    /// depend on the field. An object that only has to make room for the store does so and returns
+    /// depend on the field. An object that only has to prepare for the store, or to notice it, does so and returns
     /// <see langword="false"/>.
     /// </summary>
     private protected virtual bool TrySetFieldProperty(JsValue property, PropertyDescriptor desc) => false;

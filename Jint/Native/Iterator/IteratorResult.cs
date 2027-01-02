@@ -50,7 +50,7 @@ internal sealed class IteratorResult : ObjectInstance
         {
             if (_valueDesc is not null)
             {
-                return _valueDesc.Value;
+                return UnwrapJsValue(_valueDesc, receiver);
             }
             return _value ?? base.Get(property, receiver);
         }
@@ -59,7 +59,7 @@ internal sealed class IteratorResult : ObjectInstance
         {
             if (_doneDesc is not null)
             {
-                return _doneDesc.Value;
+                return UnwrapJsValue(_doneDesc, receiver);
             }
             return _done ?? base.Get(property, receiver);
         }

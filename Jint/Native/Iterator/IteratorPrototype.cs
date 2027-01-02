@@ -269,7 +269,7 @@ internal partial class IteratorPrototype : Prototype
     /// The lookup goes one link up at most: this prototype's own <c>@@iterator</c>, else its prototype's when that is a
     /// built-in iterator prototype. Anything else answers <see langword="false"/>, and the caller takes the specified
     /// path. The descriptor found is cached with both objects' own-property versions, which a symbol-keyed change moves
-    /// here (<see cref="SetOwnProperty"/>), and with this prototype's own prototype, which <c>setPrototypeOf</c> moves.
+    /// here (<see cref="TrySetFieldProperty"/>), and with this prototype's own prototype, which <c>setPrototypeOf</c> moves.
     /// An assignment or a data redefinition changes the cached descriptor's value in place, which is re-read every time.
     /// <c>IteratorInstance.TryGetIterator</c> asks it (sebastienros/jint#4405).
     /// </para>
@@ -321,22 +321,30 @@ internal partial class IteratorPrototype : Prototype
     /// A symbol-keyed own property is stored apart from the string-keyed ones, and adding, replacing or removing one
     /// does not move <see cref="ObjectInstance._propertiesVersion"/>. On a built-in iterator prototype it does, because
     /// the cached <c>@@iterator</c> lookup is validated against it (<see cref="InheritsOriginalIteratorMethod"/>).
-    /// Every script route to a new descriptor comes through here or <see cref="RemoveOwnProperty"/>, which is also why a
+    /// Every route to a new descriptor comes through here or <see cref="RemoveOwnProperty"/>, which is also why a
     /// <c>return</c> put here sets <see cref="Engine._builtinIteratorChainMayHaveReturn"/>, from which point
     /// <see cref="InstancesInheritNoReturnMethod"/> answers from its version-checked lookup.
     /// </summary>
-    protected internal override void SetOwnProperty(JsValue property, PropertyDescriptor desc)
+    private protected override bool TrySetFieldProperty(JsValue property, PropertyDescriptor desc)
     {
         if (CommonProperties.Return.Equals(property))
         {
             _engine._builtinIteratorChainMayHaveReturn = true;
         }
 
-        base.SetOwnProperty(property, desc);
         if (property.IsSymbol())
         {
             unchecked { _propertiesVersion++; }
         }
+
+        return false;
+    }
+
+    /// <inheritdoc cref="TrySetFieldProperty"/>
+    protected internal override void SetOwnProperty(JsValue property, PropertyDescriptor desc)
+    {
+        TrySetFieldProperty(property, desc);
+        base.SetOwnProperty(property, desc);
     }
 
     /// <summary>
@@ -353,7 +361,7 @@ internal partial class IteratorPrototype : Prototype
         return base.SetPrototypeOf(value);
     }
 
-    /// <inheritdoc cref="SetOwnProperty"/>
+    /// <inheritdoc cref="TrySetFieldProperty"/>
     public override void RemoveOwnProperty(JsValue property)
     {
         base.RemoveOwnProperty(property);

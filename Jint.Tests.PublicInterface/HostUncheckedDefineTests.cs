@@ -284,9 +284,160 @@ public class HostUncheckedDefineTests
         type.GetOwnPropertyKeys().Count(static k => k == "name").Should().Be(1);
     }
 
+    [TestCase(typeof(HasStaticNames))]
+    [TestCase(typeof(HasLowerCaseStaticNames))]
+    [TestCase(typeof(HasEnumNames))]
+    public void AStaticMemberDoesNotHideWhatATypeReferenceIsAsAFunction(Type type)
+    {
+        var engine = new Engine();
+        var reference = Jint.Runtime.Interop.TypeReference.CreateTypeReference(engine, type);
+        engine.SetValue("T", reference);
+
+        for (var i = 0; i < 2; i++)
+        {
+            reference.Get("name").Should().Be("typereference");
+            reference.Get("length").Should().Be(0);
+            engine.Evaluate("T.name + T.length + typeof T.prototype + Object.getOwnPropertyDescriptor(T, 'name').value")
+                .Should().Be("typereference0objecttypereference");
+        }
+    }
+
+    [Test]
+    public void AScriptClassExtendsATypeWithAStaticMemberCalledPrototype()
+    {
+        var engine = new Engine();
+        engine.SetValue("T", Jint.Runtime.Interop.TypeReference.CreateTypeReference(engine, typeof(HasStaticNames)));
+
+        engine.Evaluate("class X extends T { }; Object.getPrototypeOf(X.prototype) === T.prototype").Should().Be(true);
+        engine.Evaluate("T.Name + T.Length + T.Prototype").Should().Be("static12");
+    }
+
+    [Test]
+    public void AnAccessorOnAnIteratorResultIsCalledWithTheReceiver()
+    {
+        foreach (var name in new[] { "value", "done" })
+        {
+            foreach (var isUnchecked in new[] { false, true })
+            {
+                var engine = new Engine();
+                var result = engine.Evaluate("var r = [1][Symbol.iterator]().next(); r").AsObject();
+                var accessor = new GetSetPropertyDescriptor(engine.Evaluate("(function () { return this; })"), JsValue.Undefined, enumerable: true, configurable: true);
+
+                if (isUnchecked)
+                {
+                    result.DefineOwnPropertyUnchecked(name, accessor);
+                }
+                else
+                {
+                    result.DefineOwnProperty(name, accessor).Should().BeTrue();
+                }
+
+                engine.Evaluate($"typeof r.{name} + (r.{name} === r)").Should().Be("objecttrue");
+                engine.Evaluate($"var o = Object.create(r); o.{name} === o").Should().Be(true);
+                engine.Evaluate($"Object.defineProperty(r, '{name}', {{ get: undefined }}); typeof r.{name}").Should().Be("undefined");
+            }
+        }
+    }
+
+    [Test]
+    public void AnElementAfterAnUncheckedCutTakesNoAttributesOfTheOldOne()
+    {
+        var engine = new Engine();
+        var array = engine.Evaluate("var a = [1, 2, 3]; a").AsObject();
+        array.GetOwnProperty("2").Writable = false;
+
+        array.DefineOwnDataPropertyUnchecked("length", 2);
+
+        engine.Evaluate("a.push(4); Object.getOwnPropertyDescriptor(a, '2').writable").Should().Be(true);
+        engine.Evaluate("a[2] = 5; a.join()").Should().Be("1,2,5");
+    }
+
+    [Test]
+    public void AnUncheckedLengthOfTheArrayPrototypeKeepsCuttingOnAssignment()
+    {
+        var engine = new Engine();
+        engine.Evaluate("Array.prototype").AsObject().DefineOwnDataPropertyUnchecked("length", 2);
+
+        engine.Evaluate("""
+            var p = Array.prototype;
+            function cut() { p.length = 0; }
+            for (var i = 0; i < 5; i++) { p[1] = 1; cut(); }
+            p.length + ' ' + (1 in p)
+            """).Should().Be("0 false");
+    }
+
+    [Test]
+    public void AnUncheckedIndexOnThePrototypeOfObjectsIsInherited()
+    {
+        var engine = new Engine();
+        engine.Evaluate("[,,][1]").Should().Be(JsValue.Undefined);
+
+        engine.Evaluate("Object.prototype").AsObject().DefineOwnDataPropertyUnchecked("1", "new");
+
+        engine.Evaluate("[,,][1]").Should().Be("new");
+    }
+
+    [Test]
+    public void AnUncheckedNextOfArrayIteratorsIsUsed()
+    {
+        var engine = new Engine();
+        var prototype = engine.Evaluate("var p = Object.getPrototypeOf([][Symbol.iterator]()); [...[1, 2]]; p").AsObject();
+
+        prototype.DefineOwnDataPropertyUnchecked("next", engine.Evaluate("(function () { return { done: true }; })"));
+
+        engine.Evaluate("[...[1, 2]].length").Should().Be(0);
+    }
+
+    [TestCase("Object.prototype")]
+    [TestCase("Object.getPrototypeOf([][Symbol.iterator]())")]
+    [TestCase("Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]()))")]
+    public void AnUncheckedReturnOfIteratorsIsCalledOnClose(string prototype)
+    {
+        var engine = new Engine();
+        engine.Execute("var closed = 0; function loop() { for (var x of [1, 2]) { break; } var [y] = [1, 2]; } loop();");
+
+        engine.Evaluate(prototype).AsObject().DefineOwnDataPropertyUnchecked("return", engine.Evaluate("(function () { closed++; return {}; })"));
+
+        engine.Evaluate("loop(); closed").Should().Be(2);
+    }
+
+    [Test]
+    public void AnUncheckedIteratorMethodOfIteratorsIsUsed()
+    {
+        var engine = new Engine();
+        var prototype = engine.Evaluate("var s = new Set([1]); [...s.values()]; Object.getPrototypeOf(s.values())").AsObject();
+
+        prototype.DefineOwnPropertyUnchecked(
+            engine.Evaluate("Symbol.iterator"),
+            new PropertyDescriptor(engine.Evaluate("(function () { return [7][Symbol.iterator](); })"), writable: true, enumerable: false, configurable: true));
+
+        engine.Evaluate("[...s.values()].join()").Should().Be("7");
+    }
+
     public static class HasStaticName
     {
         public static string name => "static";
+    }
+
+    public class HasStaticNames
+    {
+        public static string Name => "static";
+        public static int Length => 1;
+        public static int Prototype => 2;
+    }
+
+    public class HasLowerCaseStaticNames
+    {
+        public static string name => "static";
+        public static int length => 1;
+        public static int prototype => 2;
+    }
+
+    public enum HasEnumNames
+    {
+        name = 1,
+        length = 2,
+        prototype = 3,
     }
 
     private sealed class TestFunction(Engine engine) : HostFunction(engine, "old", 1)
