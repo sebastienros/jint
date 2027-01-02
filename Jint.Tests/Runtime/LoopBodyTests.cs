@@ -137,6 +137,24 @@ public class LoopBodyTests
     [TestCase("const get = []; let i = 0; while (get.push(() => i) < 3) { const t = i; i++; } return get.map(f => f()).join();", "value 2,2,2 | ")]
     [TestCase("let i = 0, s = 'a'; while (i < 2) { let t = s; t += 'b'; i++; log.push(t, s); }", "value undefined | ab,a,ab,a")]
     [TestCase("const t = 'outer'; try { while (true) { const t = 1; if (t) return 1; } } finally { log.push(t); }", "value 1 | outer")]
+    // and in a block inside the body, which has a scope of its own
+    [TestCase("const t = 'outer'; let s = ''; for (let i = 0; i < 3; i++) { if (i === 1) { const t = i; s += t; } else { s += t; } } return s;", "value outer1outer | ")]
+    [TestCase("for (let i = 0; i < 2; i++) { if (i >= 0) { let t; log.push(t); t = i; } }", "value undefined | ,")]
+    [TestCase("const t = 'outer'; for (let i = 0; i < 4; i++) { if (i > 0) { const t = i; if (t === 1) continue; if (t === 3) break; log.push(t); } log.push(t); }", "value undefined | outer,2,outer")]
+    [TestCase("const t = 'outer'; try { while (true) { if (n) { const t = 1; return t; } } } finally { log.push(t); }", "value 1 | outer")]
+    [TestCase("const t = 'outer'; try { while (true) { if (n) { const t = 1; throw t; } } } catch (e) { return e + t; }", "value 1outer | ")]
+    [TestCase("const t = 'outer'; try { while (true) { if (n) { const t = 1; null.x; } } } catch { return t; }", "value outer | ")]
+    [TestCase("const t = 'outer'; try { while (true) { if (n) { const t = null.x; } } } catch { return t; }", "value outer | ")]
+    [TestCase("const t = 'outer'; for (let i = 0; i < 2; i++) { try { if (i >= 0) { const t = i; if (t) { const t = 'deep'; null.x; } log.push(t); } } catch { log.push(t); } }", "value undefined | 0,outer")]
+    [TestCase("const t = 'outer'; for (const x of iterable(1, () => log.push(t))) { if (n) { const t = x; throw t; } }", "error 0 0 | return,outer")]
+    [TestCase("const t = 'outer'; for (const x of iterable(1, () => log.push(t))) { if (n) { const t = x; break; } }", "value undefined | return,outer")]
+    [TestCase("const get = []; for (let i = 0; i < 3; i++) { if (i !== 1) { const t = i * 10; get.push(() => t); } } return get.map(f => f()).join();", "value 0,20 | ")]
+    [TestCase("const get = []; var i = 0; while (i < 3) { if (n) { let t = i++; get.push(() => t++); } } get[0](); return get.map(f => f()).join();", "value 1,1,2 | ")]
+    [TestCase("function f(k) { let s = ''; for (let i = 0; i < 2; i++) { if (i >= 0) { const t = k + '.' + i; if (k > 0) s += f(k - 1); s += t + ' '; } } return s; } return f(1);", "value 0.0 0.1 1.0 0.0 0.1 1.1  | ")]
+    [TestCase("for (let i = 0; i < 2; i++) { { const t = i; { let t = 'deep'; log.push(t); } log.push(t); } { var v = i; } log.push(v); }", "value undefined | deep,0,0,deep,1,1")]
+    [TestCase("let s = 0; for (let i = 0; i < 2; i++) { if (n) { const { a, b: [c = 5] } = { a: i, b: [] }; s += a + c; } } return s;", "value 11 | ")]
+    [TestCase("let s = 0; for (let i = 0; i < 2; i++) { if (n) { const a = 1, b = 1, c = 1, d = 1, e = 1, f = 1, g = 1, h = 1, j = 1, k = 1, l = 1, m = 1, o = 1, p = 1, q = 1, r = 1, t = i; s += a + r + t; } } return s;", "value 5 | ")]
+    [TestCase("for (let i = 0; i < 2; i++) { if (n) { const t = i; log.push(eval('t + 1')); } }", "value undefined | 1,2")]
     public void ADeclarationInTheBodyIsNewInEveryPass(string body, string expected)
     {
         Outcome(body, general: false).Should().Be(expected);
@@ -167,6 +185,14 @@ public class LoopBodyTests
     [TestCase("let i = 0; while (i < n)\n 1n + i;")]
     [TestCase("let i = 0; do { i++;\n if (i * 1n) { i; } } while (i < n);")]
     [TestCase("for (let i = 0; i < n; i++) {\n if (n.a.b) continue; }")]
+    [TestCase("while (true) { if (n) {\n log.push(1);\n t;\n const t = 1; } }")]
+    [TestCase("while (true) { if (n) {\n const t = t; } }")]
+    [TestCase("while (true) { if (n) {\n const t = 1;\n t = 2; } }")]
+    [TestCase("while (true) { if (n) {\n const t = 1;\n Symbol() + t; } }")]
+    [TestCase("while (true) { if (n) {\n const t = Symbol() + 1; } }")]
+    [TestCase("while (true) { if (n) {\n const t = 1;\n hostThrows(); } }")]
+    [TestCase("while (true) { if (n) {\n const t = 1;\n throw new Error('made here'); } }")]
+    [TestCase("while (true) {\n {\n n;\n Symbol() + 1; } }")]
     // an error raised without an engine is placed at the statement in the innermost block
     [TestCase("while (true) { if (n < 0) break;\n Symbol() + 1; }")]
     [TestCase("while (true) { if (n < 0) break;\n if (n)\n Symbol() + 1; }")]
@@ -230,6 +256,8 @@ public class LoopBodyTests
     [TestCase("for (const x of list) { s = x; s = x; s = x; }")]
     [TestCase("for (const x of list) { const t = x; if (t < 0) break; s = t; }")]
     [TestCase("for (const k in list) { const t = k; if (t === '') break; s = t; }")]
+    [TestCase("for (let i = 0; i < n; i++) { if (i < 0) { const t = i; s = t; } s = i; s = i; }")]
+    [TestCase("for (let i = 0; i < n; i++) { { var t = i; } s = t; s = i; }")]
     public void APassCountsTheStatementsOfItsBody(string loop)
     {
         // Every 22nd pass takes the 64 steps below zero.
@@ -280,6 +308,9 @@ public class LoopBodyTests
     [TestCase("let i = 0; while (i < n) { let t = i * 2; if (t < 0) break; s = t; i++; }")]
     [TestCase("let i = 0; do { const t = i * 2; s = t; i++; } while (i < n);")]
     [TestCase("for (const x of list) { const t = x * 2; if (t < 0) continue; s = t; }")]
+    [TestCase("for (let i = 0; i < n; i++) { if (i >= 0) { const t = i * 2; s = t; } }")]
+    [TestCase("let i = 0; while (i < n) { const u = i * 2; i++; if (u >= 0) { const t = u * 2; if (t < 0) break; s = t; } }")]
+    [TestCase("for (const x of list) { { let t = x * 2; s = t; } }")]
     [NonParallelizable]
     public void ADeclarationInTheBodyAllocatesNothing(string loop)
     {

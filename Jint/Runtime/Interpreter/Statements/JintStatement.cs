@@ -68,9 +68,28 @@ internal abstract class JintStatement
     }
 
     /// <summary>
-    /// Whether <see cref="ExecuteDirect"/> can run <paramref name="statement"/>. It may hold a jump, which the caller then
-    /// looks for, but none to a label.
+    /// Whether <see cref="ExecuteDirect"/> can run <paramref name="statement"/>. This is the one place that decides it, for a
+    /// loop, a function body and every statement inside them.
     /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The answer depends on the syntax alone, so it is the same for every engine and every run. True promises, for the
+    /// statement and for all that are nested in it:
+    /// </para>
+    /// <list type="bullet">
+    /// <item>It is an expression, a declaration with <c>var</c>, <c>let</c> or <c>const</c>, an <c>if</c>, a block, a jump or
+    /// empty.</item>
+    /// <item>It is left at its end, or with a <c>return</c>, a throw, or a <c>break</c> or <c>continue</c> without a label. The
+    /// last two are for a loop around the statement, because no loop and no <c>switch</c> is in it.</item>
+    /// <item>It registers no resource to dispose and declares no function or class. So nothing but the restored scope is due when
+    /// a block in it is left.</item>
+    /// </list>
+    /// <para>
+    /// It does not promise that the statement cannot suspend (<see cref="SuspensionPoints.MaySuspend"/>), that no closure keeps a
+    /// scope in it (<see cref="JintBlockStatement.BlockState.CanReuseEnvironment"/>), or that nobody watches the single
+    /// statements. The caller asks for those.
+    /// </para>
+    /// </remarks>
     internal static bool CanExecuteDirect(Statement statement)
     {
         switch (statement.Type)
@@ -99,11 +118,11 @@ internal abstract class JintStatement
             case NodeType.IfStatement:
                 // A chain of else if can have thousands of arms, so it is walked in a loop.
                 var ifStatement = (IfStatement) statement;
-                while (CanExecuteBranchDirect(ifStatement.Consequent))
+                while (CanExecuteDirect(ifStatement.Consequent))
                 {
                     if (ifStatement.Alternate is not IfStatement elseIf)
                     {
-                        return ifStatement.Alternate is null || CanExecuteBranchDirect(ifStatement.Alternate);
+                        return ifStatement.Alternate is null || CanExecuteDirect(ifStatement.Alternate);
                     }
 
                     ifStatement = elseIf;
@@ -111,6 +130,10 @@ internal abstract class JintStatement
 
                 return false;
 
+            case NodeType.BlockStatement:
+                return CanExecuteDirect(in ((BlockStatement) statement).Body);
+
+            // Among them the function that sloppy code may declare as a branch: if (c) function f() {}
             default:
                 return false;
         }
@@ -130,27 +153,6 @@ internal abstract class JintStatement
         }
 
         return true;
-    }
-
-    private static bool CanExecuteBranchDirect(Statement branch)
-    {
-        // sloppy-mode `if (c) function f() {}` takes the AnnexB var-scope copy path at runtime
-        if (branch is NestedBlockStatement block)
-        {
-            foreach (var statement in block.Body)
-            {
-                // a lexical declaration would require the nested block's own environment
-                if (statement is VariableDeclaration { Kind: not VariableDeclarationKind.Var }
-                    || !CanExecuteDirect(statement))
-                {
-                    return false;
-                }
-            }
-
-            return true;
-        }
-
-        return CanExecuteDirect(branch);
     }
 
     /// <summary>

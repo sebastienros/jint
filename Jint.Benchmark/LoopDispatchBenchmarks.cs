@@ -14,6 +14,8 @@ namespace Jint.Benchmark;
 /// declares a <c>const</c>, so that every iteration has a scope of its own.
 /// <see cref="GuardThrowLoop"/> has a guard whose <c>throw</c> never runs. In <see cref="CaughtThrowLoop"/> every tenth
 /// iteration throws to a <c>catch</c> around the loop in the same function.
+/// <see cref="BranchConstLoop"/> declares a <c>const</c> in the block of an <c>if</c>, which every second iteration enters.
+/// <see cref="BranchVarLoop"/> is its control: the same work with a <c>var</c>, which needs no scope.
 /// <see cref="WhileIncrement"/> is a <c>while</c> loop with one small statement. It is set up last: it showed that the JIT
 /// can build a loop from what it saw in the loops before, which a row that runs first cannot show.
 ///
@@ -52,6 +54,8 @@ public class LoopDispatchBenchmarks
     private IsolatedScript _forOfConstBody;
     private IsolatedScript _guardThrowLoop;
     private IsolatedScript _caughtThrowLoop;
+    private IsolatedScript _branchConstLoop;
+    private IsolatedScript _branchVarLoop;
     private IsolatedScript _whileIncrement;
 
     /// <summary>
@@ -65,6 +69,16 @@ public class LoopDispatchBenchmarks
             for (var i = 0; i < 100000; i++) { {{body}} }
             if (acc !== 2399616) { throw new Error('wrong result: ' + acc); }
             return acc;
+        }
+        f();
+        """));
+
+    private static IsolatedScript WarmBranchLoop(string declaration) => IsolatedScript.Warm(Engine.PrepareScript($$"""
+        function f() {
+            var n = 0;
+            for (var i = 0; i < 100000; i++) { if (i & 1) { {{declaration}} x = i & 63; n += x; } }
+            if (n !== 1599744) { throw new Error('wrong result: ' + n); }
+            return n;
         }
         f();
         """));
@@ -223,6 +237,9 @@ public class LoopDispatchBenchmarks
             f();
             """));
 
+        _branchConstLoop = WarmBranchLoop("const");
+        _branchVarLoop = WarmBranchLoop("var");
+
         _whileIncrement = IsolatedScript.Warm(Engine.PrepareScript("""
             function f() { var i = 0; while (i < 100000) { i++; } return i; }
             f();
@@ -288,6 +305,12 @@ public class LoopDispatchBenchmarks
 
     [Benchmark]
     public JsValue CaughtThrowLoop() => _caughtThrowLoop.Run();
+
+    [Benchmark]
+    public JsValue BranchConstLoop() => _branchConstLoop.Run();
+
+    [Benchmark]
+    public JsValue BranchVarLoop() => _branchVarLoop.Run();
 
     [Benchmark]
     public JsValue WhileIncrement() => _whileIncrement.Run();
