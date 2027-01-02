@@ -395,6 +395,18 @@ public class DirectBodyTests
         return -1;
     }
 
+    [TestCase("for (var i = 0; i < 3; i++) {\n if (i === 1) {\n  1n + 1;\n }\n}")]
+    [TestCase("for (var i = 0; i < 3; i++) {\n if (i === 1) {\n  var q = 1n + 1;\n }\n}")]
+    [TestCase("var i = 0; while (i < 3) {\n if (i++ === 1) {\n  Symbol() + '';\n }\n}")]
+    [TestCase("function f() { for (var i = 0; i < 3; i++) {\n if (i === 1) {\n  1n + 1;\n }\n} }\nf();")]
+    public void AnErrorInABranchOfALoopNamesItsStatement(string script)
+    {
+        var exception = Invoking(() => new Engine().Execute(script, "loop.js")).Should().Throw<JavaScriptException>().Which;
+
+        exception.Location.Start.Line.Should().Be(3);
+        exception.Location.Start.Column.Should().Be(2);
+    }
+
     [Test]
     public void AStatementLimitIsReachedAtTheSameStatement()
     {
