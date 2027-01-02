@@ -83,6 +83,38 @@ public class PassingThrowTests
         Thrown(10).Should().Be(Thrown(2));
     }
 
+    [TestCase("for (let i = 0; i < 5; i++) { if (i === 2) throw i; }")]
+    [TestCase("for (let i = 0; i < 5; i++) { const m = i; if (m === 2) { log.length; throw m; } }")]
+    [TestCase("let i = 0; while (true) if (i++ === 2) throw i - 1;")]
+    [TestCase("let i = 0; do { if (i === 2) { throw i; } i++; } while (true);")]
+    [TestCase("for (const i of [1, 2]) { if (i === 2) throw i; }")]
+    [TestCase("for (const i of [1, 2]) { for (const x of closes('a')) { const m = i + x; if (m === 3) throw i; break; } }")]
+    [TestCase("for (const i in [0, 1, 2]) { if (i === '2') throw +i; }")]
+    public void AThrowInALoopReachesACatchInTheSameFunctionWithoutAnException(string loop)
+    {
+        var engine = new Engine();
+        engine.Execute(Prelude + "function caught() { try { " + loop + " } catch (e) { return e; } } function passed() { " + loop + " }");
+
+        CountThrown(() => engine.Evaluate("caught()").Should().Be(2)).Should().Be(0);
+        CountThrown(() => engine.Evaluate("var r; try { passed(); } catch (e) { r = e; } r").Should().Be(2)).Should().Be(1);
+    }
+
+    [Test]
+    [NonParallelizable]
+    public void AThrowCaughtInTheSameFunctionAllocatesNothing()
+    {
+        const int N = 20_000;
+        var engine = new Engine();
+        engine.Execute("function run(n) { var s = 0; for (var r = 0; r < n; r++) { try { for (var i = 0; i < 9; i++) { if (i === 1) throw i; } } catch (e) { s += e; } } return s; }");
+        var run = engine.GetValue("run");
+        engine.Invoke(run, N);
+        engine.Invoke(run, N).Should().Be(N);
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        engine.Invoke(run, N);
+        ((GC.GetAllocatedBytesForCurrentThread() - before) / (double) N).Should().BeLessThan(2);
+    }
+
     [TestCaseSource(nameof(_levels))]
     public void TheHostGetsTheSameErrorWithAndWithoutADebugger(string level)
     {
@@ -102,6 +134,10 @@ public class PassingThrowTests
     }
 
     // What the code around a throw does, and what it logs.
+    // thrower runs directly, so its throw and the one of the loop use the same ThrownValue
+    [TestCase("try { try { while (true) { throw 1; } } finally { try { thrower(2); } catch (e) { log.push(e); } } } catch (e) { log.push(e); }", "2,1")]
+    [TestCase("function inner() { try { thrower(2); } catch (e) { return e; } } try { while (true) { throw [1, inner()]; } } catch (e) { log.push(e); }", "1,2")]
+    [TestCase("const it = { [Symbol.iterator]() { return this; }, next() { return { value: 1, done: false }; }, return() { try { thrower(2); } catch (e) { log.push(e); } return {}; } }; try { for (const x of it) { throw x; } } catch (e) { log.push(e); }", "2,1")]
     [TestCase("let x = 'outer'; try { if (true) { let x = 'inner'; thrower(1); } } catch { log.push(x); }", "outer")]
     [TestCase("let x = 'outer'; try { if (true) { let x = 'inner'; log.push((() => x)()); thrower(1); } } catch { log.push(x); }", "inner,outer")]
     [TestCase("let x = 'outer'; try { { let x = 1; { let x = 2; thrower(x); } } } finally { log.push(x); return; }", "outer")]

@@ -402,7 +402,12 @@ public class DirectBodyTests
     [TestCase("for (var i = 0; i < 3; i++) {\n if (i === 1) {\n  var q = 1n + 1;\n }\n}")]
     [TestCase("var i = 0; while (i < 3) {\n if (i++ === 1) {\n  Symbol() + '';\n }\n}")]
     [TestCase("function f() { for (var i = 0; i < 3; i++) {\n if (i === 1) {\n  1n + 1;\n }\n} }\nf();")]
-    public void AnErrorInABranchOfALoopNamesItsStatement(string script)
+    [TestCase("for (var i = 0; i < 3; i++) {\n i;\n  1n + 1;\n}")]
+    [TestCase("function f() { for (var i = 0; i < 3; i++) {\n i;\n  1n + 1;\n} }\nf();")]
+    [TestCase("function f() { var i = 0; while (i < 3) {\n i++;\n  const q = 1n + i;\n} }\nf();")]
+    [TestCase("function f() { var i = 0; do {\n i++;\n  var q = Symbol() + i;\n} while (i < 3); }\nf();")]
+    [TestCase("function f() { for (const i of [1, 2]) {\n i;\n  1n + i;\n} }\nf();")]
+    public void AnErrorInALoopNamesItsStatement(string script)
     {
         var exception = Invoking(() => new Engine().Execute(script, "loop.js")).Should().Throw<JavaScriptException>().Which;
 

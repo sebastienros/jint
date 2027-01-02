@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Jint.Native;
 using Jint.Runtime.Interpreter.Expressions;
 
@@ -8,64 +9,36 @@ namespace Jint.Runtime.Interpreter.Statements;
 /// </summary>
 internal sealed class JintWhileStatement : JintIterationStatement<WhileStatement>
 {
-    private readonly string? _labelSetName;
     private readonly ProbablyBlockStatement _body;
     private readonly JintExpression _test;
     private readonly bool _testMaySuspend;
 
-    // Tight-lane state, mirroring JintForStatement: a structurally-Normal body executes via
-    // ExecuteDirect with no per-statement ceremony, in a loop that cannot suspend. While has
-    // no loop-env flattening machinery, so bodies with lexical declarations (which need a fresh
-    // block environment per iteration) stay on the generic path.
-    private readonly bool _tightBodyEligible;
-    private readonly JintStatement? _tightSingleStatement;
-    private readonly JintStatementList? _tightBodyList;
+    // Null for a body that has to run as the statement it is.
+    private readonly LoopBody? _loopBody;
 
     public JintWhileStatement(WhileStatement statement) : base(statement)
     {
-        _labelSetName = statement.LabelSet?.Name;
         _body = new ProbablyBlockStatement(statement.Body);
         _test = JintExpression.Build(statement.Test);
         _testMaySuspend = SuspensionPoints.MaySuspend(statement.Test);
 
-        if (!SuspensionPoints.MaySuspend(statement) && JintForStatement.IsTightBodyShape(statement.Body))
-        {
-            if (_body.BlockStatement is { } bodyBlock)
-            {
-                if (bodyBlock.State.Declarations.Count == 0)
-                {
-                    _tightBodyEligible = true;
-                    // single-statement blocks live in SingleStatement, larger (and empty) ones in the list
-                    _tightSingleStatement = bodyBlock.SingleStatement;
-                    _tightBodyList = _tightSingleStatement is null ? bodyBlock.StatementList : null;
-                }
-            }
-            else
-            {
-                _tightBodyEligible = true;
-                if (_body.Statement is not JintEmptyStatement)
-                {
-                    // an EmptyStatement body leaves both references null (nothing to run per iteration)
-                    _tightSingleStatement = _body.Statement;
-                }
-            }
-        }
+        _loopBody = SuspensionPoints.MaySuspend(statement) ? null : LoopBody.TryCreate(in _body, statement.Body);
     }
 
     protected override Completion ExecuteInternal(EvaluationContext context)
     {
-        // Same gate as JintForStatement.ForBodyEvaluation: with a structurally-Normal body
-        // that cannot suspend, no per-statement (exact) constraint/debug checks and dead
-        // completion values, nothing per iteration remains observable but the test and the
-        // body expressions. Amortized constraints stay live through the shared countdown.
-        if (_tightBodyEligible
-            && !context.CompletionValuesObservable
-            && !context.ShouldRunPerStatementChecks
-            && !context.DebugMode)
+        if (_loopBody is not null && LoopBody.CanRun(context))
         {
-            return TightWhileBody(context);
+            return RunLoop<LoopBody.WhileLoop>(context, _loopBody, _test, update: null);
         }
 
+        return ExecuteStatements(context);
+    }
+
+    // Out of line, because its frame is large, and a body that runs through RunLoop may call this function again.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private Completion ExecuteStatements(EvaluationContext context)
+    {
         var v = JsValue.Undefined;
         var suspensionNode = GetSuspensionNode(context.Engine.ExecutionContext.Suspendable);
         var skipTestOnce = suspensionNode is not null && IsNodeInsideRange(suspensionNode, _statement.Body.Range);
@@ -110,61 +83,15 @@ internal sealed class JintWhileStatement : JintIterationStatement<WhileStatement
                 return new Completion(CompletionType.Return, suspendedValue, _statement);
             }
 
-            if (completion.Type != CompletionType.Continue || (completion.Target is { } target && !LabelSetContains(target)))
+            if (BreaksLoop(in completion))
             {
-                if (completion.Type == CompletionType.Break && (completion.Target == null || string.Equals(completion.Target, _labelSetName, StringComparison.Ordinal)))
-                {
-                    return new Completion(CompletionType.Normal, v, _statement);
-                }
+                return new Completion(CompletionType.Normal, v, _statement);
+            }
 
-                if (completion.Type != CompletionType.Normal)
-                {
-                    return completion;
-                }
+            if (completion.Type != CompletionType.Normal && !ContinuesLoop(in completion))
+            {
+                return completion;
             }
         }
-    }
-
-    /// <summary>
-    /// The bare per-iteration loop for structurally-Normal bodies: test and discarded body
-    /// statements. The loop's Normal completion value is dead by the caller's gate, so Undefined
-    /// stands in. Amortized constraints are driven once per iteration through the context's shared
-    /// countdown; exact constraints and debug mode never reach this lane by the caller's gate.
-    /// </summary>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-    private Completion TightWhileBody(EvaluationContext context)
-    {
-        var test = _test;
-        var single = _tightSingleStatement;
-        var list = _tightBodyList;
-
-        // See JintForStatement.TightForBody: a non-single body costs the generic lane one extra
-        // statement-counter charge per iteration (the block, or the bare EmptyStatement body).
-        var chargeBodyEnvelope = single is null;
-
-        while (test.GetBooleanValue(context))
-        {
-            context.RunAmortizedConstraintChecks();
-
-            if (chargeBodyEnvelope)
-            {
-                context.ChargeStatement();
-            }
-
-            if (single is not null)
-            {
-                single.ExecuteDirect(context);
-            }
-            else if (list is not null)
-            {
-                for (var i = 0; i < list.Count; i++)
-                {
-                    var statement = list.GetStatement(i);
-                    statement.ExecuteDirect(context);
-                }
-            }
-        }
-
-        return new Completion(CompletionType.Normal, JsValue.Undefined, _statement);
     }
 }
