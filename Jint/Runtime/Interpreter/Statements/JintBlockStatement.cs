@@ -317,12 +317,11 @@ internal sealed class JintBlockStatement : JintStatement<NestedBlockStatement>
         {
             if (thrown is JintException)
             {
-                blockValue = JintStatementList.HandleException(context, thrown, _singleStatement);
+                blockValue = JintStatementList.HandleException(context, thrown, _singleStatement!._statement);
             }
             else
             {
-                var locationNode = (Node?) context.Engine._lastSyntaxElement ?? _singleStatement!._statement;
-                ExceptionDataHelper.TryAttachJavaScriptLocation(thrown, context.Engine, locationNode.Location);
+                JintStatementList.AttachLocation(context.Engine, thrown, _singleStatement!._statement);
                 throw;
             }
         }
