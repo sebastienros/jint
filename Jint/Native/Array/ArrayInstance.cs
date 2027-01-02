@@ -11,46 +11,70 @@ namespace Jint.Native.Array;
 
 public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
 {
-    // The "length" own property. To avoid a per-array PropertyDescriptor allocation in the common case,
-    // the value is stored inline in _lengthValue and a descriptor (_lengthDescriptor) is materialized and
-    // cached only when a caller needs the object: [[GetOwnProperty]], [[DefineOwnProperty]] (incl. making
-    // length non-writable), or reflection. Once _lengthDescriptor is non-null it is authoritative.
-    // Inline state is always the default (writable, non-enumerable, non-configurable) because the only ways
-    // to alter length's attributes go through DefineLength, which materializes first. Both fields null means
-    // length has been removed (only reachable internally; length is normally non-configurable).
-    private JsNumber? _lengthValue;
+    // The "length" own property. In the common case it is a raw number in _lengthValue, so that a push or a pop makes
+    // no object, and a descriptor (_lengthDescriptor) is materialized and cached only when a caller needs it:
+    // [[GetOwnProperty]], [[DefineOwnProperty]] (incl. making length non-writable), or reflection. Once
+    // _lengthDescriptor is non-null it is authoritative. The raw length always has the default attributes (writable,
+    // non-enumerable, non-configurable), because the only ways to alter them go through DefineLength, which
+    // materializes first. Neither of the two means length has been removed (only reachable internally; length is
+    // normally non-configurable).
+    private uint _lengthValue;
+
+    // The raw length as an object, from the first read that needs one until the length changes: a loop that compares
+    // with a.length makes one object and not one per round.
+    private JsNumber? _lengthObject;
+
     private protected PropertyDescriptor? _lengthDescriptor;
+
+    private bool HasInlineLength
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => (_objectChangeFlags & ObjectChangeFlags.InlineLength) != ObjectChangeFlags.None;
+    }
 
     /// <summary>Current length value (PositiveZero if length was removed).</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private JsNumber GetJsNumberLength()
-        => _lengthDescriptor is not null ? (JsNumber) _lengthDescriptor._value! : (_lengthValue ?? JsNumber.PositiveZero);
+        => _lengthDescriptor is not null
+            ? (JsNumber) _lengthDescriptor._value!
+            : _lengthObject ??= JsNumber.Create(_lengthValue);
 
-    private bool HasLength => _lengthDescriptor is not null || _lengthValue is not null;
+    private bool HasLength => _lengthDescriptor is not null || HasInlineLength;
 
-    // Matches `_length is { Writable: true }`: present AND writable. Inline length is always writable
-    // (non-writable length only arises via DefineLength, which materializes the descriptor first).
-    private bool LengthIsWritable => _lengthDescriptor is not null ? _lengthDescriptor.Writable : _lengthValue is not null;
+    // Present AND writable. A raw length is always writable (non-writable length only arises via DefineLength, which
+    // materializes the descriptor first).
+    private bool LengthIsWritable => _lengthDescriptor is not null ? _lengthDescriptor.Writable : HasInlineLength;
 
     /// <summary>Materialize and cache the length descriptor for spec/reflection paths. Null only if removed.</summary>
     private PropertyDescriptor? GetLengthDescriptor()
-        => _lengthDescriptor ??= _lengthValue is null ? null : new PropertyDescriptor(_lengthValue, PropertyFlag.OnlyWritable);
+        => _lengthDescriptor ??= HasInlineLength ? new PropertyDescriptor(GetJsNumberLength(), PropertyFlag.OnlyWritable) : null;
 
-    /// <summary>Update the length value (mutates the materialized descriptor when present, else inline).</summary>
+    /// <summary>Update the length value (mutates the materialized descriptor when present, else the raw number).</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal void SetLengthValue(JsNumber value)
+    internal void SetLengthValue(uint value)
     {
         if (_lengthDescriptor is not null)
         {
-            _lengthDescriptor.Value = value;
+            _lengthDescriptor.Value = JsNumber.Create(value);
         }
         else
         {
             _lengthValue = value;
+            _lengthObject = null;
+            _objectChangeFlags |= ObjectChangeFlags.InlineLength;
         }
     }
 
-    internal ulong GetLongLength() => (ulong) GetJsNumberLength()._value;
+    /// <summary>Puts <paramref name="descriptor"/> in the place of the raw length, or removes length with null.</summary>
+    private void ReplaceLengthDescriptor(PropertyDescriptor? descriptor)
+    {
+        _lengthDescriptor = descriptor;
+        _lengthValue = 0;
+        _lengthObject = null;
+        _objectChangeFlags &= ~ObjectChangeFlags.InlineLength;
+    }
+
+    internal ulong GetLongLength() => GetLength();
 
     private const int MaxDenseArrayLength = 10_000_000;
     internal const int MaxDenseArrayLengthInternal = MaxDenseArrayLength;
@@ -91,7 +115,7 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
             _sparse = new Dictionary<uint, PropertyDescriptor?>(1024);
         }
 
-        _lengthValue = JsNumber.Create(length);
+        SetLengthValue(length);
     }
 
     private protected ArrayInstance(Engine engine, JsValue[] items, ArrayConstructor? constructor = null) : base(engine, type: InternalTypes.Object | InternalTypes.Array)
@@ -115,7 +139,7 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
             _dense = exact;
         }
 
-        _lengthValue = JsNumber.Create(items.Length);
+        SetLengthValue((uint) items.Length);
     }
 
     /// <summary>
@@ -394,7 +418,7 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal uint GetLength() => (uint) GetJsNumberLength()._value;
+    internal uint GetLength() => _lengthDescriptor is null ? _lengthValue : (uint) ((JsNumber) _lengthDescriptor._value!)._value;
 
     // An array's "length" is an own data property that is always an array length, so the read observes nothing.
     internal sealed override ulong LengthOfArrayLike() => GetLength();
@@ -736,7 +760,7 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
                 && jsNumber._value >= GetLength())
             {
                 // we don't need explicit resize
-                SetLengthValue(jsNumber);
+                SetLengthValue((uint) jsNumber._value);
                 return true;
             }
         }
@@ -821,8 +845,7 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
         }
         else if (CommonProperties.Length.Equals(property))
         {
-            _lengthDescriptor = desc;
-            _lengthValue = null;
+            ReplaceLengthDescriptor(desc);
             TrackReadOnlyLength();
         }
         else
@@ -850,7 +873,7 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
             WriteArrayValue(index, desc);
             if (index >= GetLength())
             {
-                SetLengthValue(JsNumber.Create(index + 1));
+                SetLengthValue(index + 1);
             }
 
             return true;
@@ -903,8 +926,7 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
             flags |= current._flags & PropertyDescriptor.WritesThroughDefineOwnProperty;
         }
 
-        _lengthDescriptor = new PropertyDescriptor(JsNumber.Create(length), flags);
-        _lengthValue = null;
+        ReplaceLengthDescriptor(new PropertyDescriptor(JsNumber.Create(length), flags));
         TrackReadOnlyLength();
     }
 
@@ -958,8 +980,7 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
 
         if (CommonProperties.Length.Equals(property))
         {
-            _lengthDescriptor = null;
-            _lengthValue = null;
+            ReplaceLengthDescriptor(null);
         }
 
         base.RemoveOwnProperty(property);
@@ -1039,22 +1060,15 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
             return;
         }
 
-        SetLength(JsNumber.Create(length));
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal void SetLength(JsNumber length)
-    {
-        // Fast path requires length present with the default (writable, non-enum, non-config) attributes —
-        // which is exactly the inline state, or a materialized descriptor still carrying OnlyWritable.
-        if (Extensible && (_lengthDescriptor is null ? _lengthValue is not null : _lengthDescriptor._flags == PropertyFlag.OnlyWritable))
+        // The short way needs a length that is present with its default (writable, non-enum, non-config) attributes:
+        // the raw number, or a materialized descriptor still carrying OnlyWritable.
+        if (Extensible && (_lengthDescriptor is null ? HasInlineLength : _lengthDescriptor._flags == PropertyFlag.OnlyWritable))
         {
-            SetLengthValue(length);
+            SetLengthValue((uint) length);
         }
         else
         {
-            // slow path
-            Set(CommonProperties.Length, length, true);
+            Set(CommonProperties.Length, JsNumber.Create(length), true);
         }
     }
 
@@ -1349,14 +1363,14 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
             return false;
         }
 
-        if (index != (uint) GetJsNumberLength()._value || index >= MaxDenseArrayLength)
+        if (index != GetLength() || index >= MaxDenseArrayLength)
         {
             return false;
         }
 
         EnsureCapacityAmortized(index + 1);
         WriteDenseUnchecked(_dense!, index, value);
-        SetLengthValue(JsNumber.Create(index + 1));
+        SetLengthValue(index + 1);
         return true;
     }
 
@@ -1550,7 +1564,7 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
         // Lazy-backed arrays from `new Array(N)` start with _dense.Length=0 but _length=N;
         // a write to an index within N is not sparse intent, just realising the lazy capacity.
         // Compare against the larger of the physical backing length and the declared length.
-        var declaredLength = (uint) GetJsNumberLength()._value;
+        var declaredLength = GetLength();
         var denseHeadroom = System.Math.Max((uint) (dense?.Length ?? 0), declaredLength);
 
         var canUseDense = dense != null
@@ -1835,7 +1849,7 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
         // check if we can set length fast without breaking ECMA specification
         if (n < uint.MaxValue && CanSetLength())
         {
-            SetLengthValue(JsNumber.Create(newLength));
+            SetLengthValue(newLength);
         }
         else
         {
@@ -1889,7 +1903,7 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
         // check if we can set length fast without breaking ECMA specification
         if (n < ArrayOperations.MaxArrayLength && CanSetLength())
         {
-            SetLengthValue(JsNumber.Create(n));
+            SetLengthValue((uint) n);
         }
         else
         {
@@ -1904,14 +1918,14 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
 
     public JsValue Pop()
     {
-        var len = GetJsNumberLength();
-        if (JsNumber.PositiveZero.Equals(len))
+        var len = GetLength();
+        if (len == 0)
         {
-            SetLength(len);
+            SetLength(0);
             return Undefined;
         }
 
-        var newLength = (uint) len._value - 1;
+        var newLength = len - 1;
 
         if (!Delete(newLength, unwrapFromNonDataDescriptor: true, out var element))
         {
@@ -2256,7 +2270,7 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
 
         // a length that is not writable refuses the Set whatever the value (OrdinarySetWithOwnDescriptor), so it is
         // asked even when the length already matches
-        if (!LengthIsWritable || GetJsNumberLength()._value != length)
+        if (!LengthIsWritable || GetLength() != length)
         {
             Set(CommonProperties.Length, JsNumber.Create(length), true);
         }
