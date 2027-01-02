@@ -2603,23 +2603,7 @@ public sealed partial class ArrayPrototype : ArrayInstance
             {
                 _engine!.RunBeforeExecuteStatementChecks(null);
 
-                // _comparableArray is an exact JsValue[2]; bypass the per-comparison covariance check
-                // (stelem.ref -> CastHelpers.StelemRef) a plain store pays because JsValue is not sealed.
-                Arguments.WriteNoTypeCheck(_comparableArray, 0, x!);
-                Arguments.WriteNoTypeCheck(_comparableArray, 1, y!);
-
-                var s = TypeConverter.ToNumber(_compare.Call(Undefined, _comparableArray));
-                if (s < 0)
-                {
-                    return -1;
-                }
-
-                if (s > 0)
-                {
-                    return 1;
-                }
-
-                return 0;
+                return SortExtensions.CompareWithFunction(_compare, _comparableArray, x!, y!);
             }
 
             var xString = TypeConverter.ToString(x!);
