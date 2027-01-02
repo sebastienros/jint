@@ -428,7 +428,7 @@ internal sealed class JintAssignmentExpression : JintExpression
                             : jsString.Append(context.Engine.Realm, TypeConverter.ToString(rprim));
                     }
 
-                    if (JintBinaryExpression.AreNonBigIntOperands(originalLeftValue, rval))
+                    if (JintBinaryExpression.AreNonBigIntOperands(lprim, rprim))
                     {
                         return JsNumber.Create(TypeConverter.ToNumber(lprim) + TypeConverter.ToNumber(rprim));
                     }
