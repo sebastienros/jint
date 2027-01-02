@@ -96,14 +96,28 @@ foreach (var enableOperators in new[] { false, true })
     Check(rejected, "reflection-dependent options must fail closed");
 }
 
-Check(!OptInTypes.Any(IsInJint), "web APIs and Node modules that nothing enables must be trimmed away");
+#if NO_DYNAMIC_CODE
+// As in a Native AOT application, which has this switch off too: the option does nothing, and the check below still holds.
+#pragma warning disable JINT0002 // the compiler is a preview area
+using (var engine = new Engine(options => options.Compilation.Enabled = true))
+{
+    Check(engine.Evaluate("function twice(n) { return n * 2; } let sum = 0; for (let i = 0; i < 300; i++) sum += twice(i); sum").AsNumber() == 89700, "compiling turned on where .NET cannot compile");
+}
+#pragma warning restore JINT0002
+#endif
+
+Check(!OptInTypes.Any(IsInJint), "web APIs, Node modules and the compiler must be trimmed away");
 
 Console.WriteLine($"Reflection-free managed trimming: {passed} checks passed.");
 
 internal static partial class Program
 {
     // Each is the way in to an area that a host has to ask for.
-    private static readonly string[] OptInTypes = ["Jint.WebApi.WebApiRegistration", "Jint.NodeCompat.NodeBuiltinModuleLoader"];
+    private static readonly string[] OptInTypes = [
+        "Jint.WebApi.WebApiRegistration",
+        "Jint.NodeCompat.NodeBuiltinModuleLoader",
+        "Jint.Runtime.Compilation.ExpressionTreeWriter",
+    ];
 
     [UnconditionalSuppressMessage("Trimming", "IL2026:RequiresUnreferencedCode", Justification = "Whether trimming removed the type is the question.")]
     private static bool IsInJint(string typeName) => typeof(Engine).Assembly.GetType(typeName) is not null;

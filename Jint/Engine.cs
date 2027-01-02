@@ -16,6 +16,7 @@ using Jint.Native.Symbol;
 using Jint.Pooling;
 using Jint.Runtime;
 using Jint.Runtime.CallStack;
+using Jint.Runtime.Compilation;
 using Jint.Runtime.Coverage;
 using Jint.Runtime.Debugger;
 using Jint.Runtime.Descriptors;
@@ -1863,6 +1864,9 @@ public sealed partial class Engine : IDisposable
     // track depth at all from the same value (see the JintCallStack construction below).
     internal readonly int _maxRecursionDepth;
 
+    // Null unless Options.Compilation is on and this engine can run compiled code.
+    internal readonly ScriptCompiler? _compiler;
+
     internal Constraint[] ActiveConstraintsForSecurityDiagnostics => _constraints;
     internal readonly EngineSecurityConfigurationSnapshot _securityConfigurationSnapshot;
 
@@ -2143,6 +2147,7 @@ public sealed partial class Engine : IDisposable
         _hasMaxArraySize = Options.ConfiguredConstraints.MaxArraySize != uint.MaxValue;
 
         _operatorOverloadingAllowed = Options.ConfiguredInterop.AllowOperatorOverloading;
+        _compiler = Options.ConfiguredCompilation.CreateCompiler(this);
 
         // The installed ClrTypeConverter is deliberately not part of this: the one
         // question resolution asks it is whether a member name converts to an index key, which only a type

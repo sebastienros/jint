@@ -89,7 +89,7 @@ internal sealed class JintAssignmentExpression : JintExpression
         _ => TypeConverter.ToBoolean(value),
     };
 
-    private static Operator GetBinaryOperator(Operator compound) => compound switch
+    internal static Operator GetBinaryOperator(Operator compound) => compound switch
     {
         Operator.AdditionAssignment => Operator.Addition,
         Operator.SubtractionAssignment => Operator.Subtraction,

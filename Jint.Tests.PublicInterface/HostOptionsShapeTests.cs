@@ -290,6 +290,9 @@ public class HostOptionsShapeTests
             ("Options.Temporal", static o => _ = o.Temporal, static o => o.Temporal.TimeZoneProvider = null!),
             ("Options.Json", static o => _ = o.Json, static o => o.Json.MaxParseDepth = 8),
             ("Options.Profiling", static o => _ = o.Profiling, static o => o.Profiling.Enabled = true),
+#pragma warning disable JINT0002 // the compiler is a preview area
+            ("Options.Compilation", static o => _ = o.Compilation, static o => o.Compilation.Enabled = true),
+#pragma warning restore JINT0002
         };
 
 #if NET8_0_OR_GREATER

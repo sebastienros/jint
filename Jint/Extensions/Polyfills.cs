@@ -331,6 +331,26 @@ internal static class TypePolyfills
 #endif
 }
 
+#if NETFRAMEWORK
+internal static class RuntimeFeaturePolyfills
+{
+    extension(RuntimeFeature)
+    {
+        internal static bool IsDynamicCodeSupported => true;
+
+        internal static bool IsDynamicCodeCompiled => true;
+    }
+}
+#elif NETSTANDARD2_0
+internal static class RuntimeFeature
+{
+    // Such a runtime cannot be asked. It may be one that only interprets what it is given to compile.
+    internal static bool IsDynamicCodeSupported => false;
+
+    internal static bool IsDynamicCodeCompiled => false;
+}
+#endif
+
 internal static class MemoryMarshalPolyfills
 {
     extension(MemoryMarshal)

@@ -81,6 +81,28 @@ For high-volume host-defined data, prefer built-in projection types over general
 `JsObject.Create` with a shared `JsObjectLayout` for fixed records, `ArrayLikeObject` for live indexed
 collections, and `NamedPropertyObject` for named records.
 
+## Compile functions that run often
+
+Jint interprets scripts. With this option it compiles functions that were called often to .NET code:
+
+```csharp
+#pragma warning disable JINT0002 // a preview
+
+var engine = new Engine(options => options.Compilation.Enabled = true);
+```
+
+It is a preview and off by default. For now it covers functions that calculate with their own parameters and variables, with `if` and loops.
+All others are interpreted as before. Results, errors and limits stay the same. Measure your own scripts before you turn it on:
+compiling takes time and memory once per function, so it pays only for functions that run often. Engines that run the same
+[prepared script](#prepare-repeated-programs) share the code.
+
+A time limit includes the time that compiling takes, which is longest for the first function of a process, so leave room for it. A memory limit does not count what the compiler allocates.
+
+Nothing is compiled in an engine with the debugger, code coverage or operator overloading, or under Native AOT.
+
+Code that you evaluate through `engine.Debugger` while a compiled function runs does not see the parameters and variables of that
+function. Set `options.Debugger.Enabled = true` if you need them: then nothing is compiled.
+
 ## Instrumentation changes execution cost
 
 Statement coverage and exact custom constraints disable tight-loop optimizations. The evented profiler records

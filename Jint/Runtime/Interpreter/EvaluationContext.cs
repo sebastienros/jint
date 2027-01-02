@@ -45,7 +45,7 @@ internal sealed class EvaluationContext
         _statementCounter = _bypassStatementFastPaths ? null : engine._inlineStatementCounter;
         _shouldRunPerStatementChecks = (engine._exactConstraints.Length > 0 || _bypassStatementFastPaths)
                                        && _statementCounter is null;
-        _runsAmortizedChecks = ResolveAmortizedChecks(engine);
+        RefreshAmortizedChecks();
     }
 
     // for fast evaluation checks only
@@ -75,13 +75,23 @@ internal sealed class EvaluationContext
     /// close during the engine's life, and so does an <c>*Async</c> entry's token; the context is built once
     /// per engine.
     /// </summary>
-    internal void RefreshAmortizedChecks() => _runsAmortizedChecks = ResolveAmortizedChecks(Engine);
+    internal void RefreshAmortizedChecks()
+    {
+        _runsAmortizedChecks = ResolveAmortizedChecks(Engine);
+        HasStatementChecks = _runsAmortizedChecks || _shouldRunPerStatementChecks || _statementCounter is not null;
+    }
 
     /// <summary>
     /// Whether the amortized cadence is currently driven at all. Read by tests pinning that a host token which
     /// can never be cancelled leaves the interpreter on the path it ran before.
     /// </summary>
     internal bool RunsAmortizedChecks => _runsAmortizedChecks;
+
+    /// <summary>
+    /// Whether <see cref="RunBeforeExecuteStatementChecks"/> has anything to do. Compiled code asks this before each
+    /// statement, in place of the call.
+    /// </summary>
+    internal bool HasStatementChecks { get; private set; }
 
     /// <summary>
     /// Frozen per context (exact constraints or debug mode at creation); statement fast paths

@@ -209,35 +209,42 @@ internal sealed class JintUpdateExpression : JintExpression
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal JsValue ComputeUpdate(EvaluationContext context, ref JsValue value)
+        => ComputeUpdate(context, _expression, _change, ref value);
+
+    /// <summary>
+    /// The same for the update <paramref name="node"/>, where an error is reported, that adds <paramref name="change"/>.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static JsValue ComputeUpdate(EvaluationContext context, Node node, int change, ref JsValue value)
     {
-        if (TryAddChange(value) is { } newValue)
+        if (TryAddChange(value, change) is { } newValue)
         {
             return newValue;
         }
 
-        value = ConvertOperand(context, value);
-        return AddChange(value);
+        value = ConvertOperand(context, node, value);
+        return AddChange(value, change);
     }
 
     /// <summary>
     /// Number::add or BigInt::add of the change, or null for an operand that ToNumeric has to convert first.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private JsValue? TryAddChange(JsValue value)
+    private static JsValue? TryAddChange(JsValue value, int change)
     {
         if (value._type == InternalTypes.Integer)
         {
-            return JsNumber.Create((long) value.AsInteger() + _change);
+            return JsNumber.Create((long) value.AsInteger() + change);
         }
 
         if (value._type == InternalTypes.Number)
         {
-            return JsNumber.Create(((JsNumber) value)._value + _change);
+            return JsNumber.Create(((JsNumber) value)._value + change);
         }
 
         if (value._type == InternalTypes.BigInt)
         {
-            return JsBigInt.Create(((JsBigInt) value)._value + _change);
+            return JsBigInt.Create(((JsBigInt) value)._value + change);
         }
 
         return null;
@@ -274,7 +281,7 @@ internal sealed class JintUpdateExpression : JintExpression
                     Throw.SyntaxError(engine.Realm);
                 }
 
-                var newValue = TryAddChange(current);
+                var newValue = TryAddChange(current, _change);
                 if (newValue is null)
                 {
                     if (current.IsObject())
@@ -285,8 +292,8 @@ internal sealed class JintUpdateExpression : JintExpression
 
                     // a primitive, which ToNumeric converts without running user code; `current` becomes the old
                     // numeric value a postfix update returns
-                    current = ConvertOperand(context, current);
-                    newValue = AddChange(current);
+                    current = ConvertOperand(context, _expression, current);
+                    newValue = AddChange(current, _change);
                 }
 
                 descriptor._value = newValue;
@@ -352,15 +359,15 @@ internal sealed class JintUpdateExpression : JintExpression
     /// neither a Number nor a BigInt reaches it, so it stays out of line.
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private JsValue AddChange(JsValue numeric) => TryAddChange(numeric)!;
+    private static JsValue AddChange(JsValue numeric, int change) => TryAddChange(numeric, change)!;
 
     /// <summary>
     /// ToNumeric of an operand that is neither a Number nor a BigInt. An error is reported at the update.
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private JsValue ConvertOperand(EvaluationContext context, JsValue value)
+    private static JsValue ConvertOperand(EvaluationContext context, Node node, JsValue value)
     {
-        context.ReportErrorsAt(_expression);
+        context.ReportErrorsAt(node);
         return TypeConverter.ToNumeric(value);
     }
 
@@ -387,8 +394,8 @@ internal sealed class JintUpdateExpression : JintExpression
         var identifier = _leftIdentifier!;
         var write = new CachedGlobalWrite(identifier._cachedGlobalEnv!, descriptor);
 
-        var oldValue = ConvertOperand(context, current);
-        var newValue = AddChange(oldValue);
+        var oldValue = ConvertOperand(context, _expression, current);
+        var newValue = AddChange(oldValue, _change);
         write.Complete(identifier.Identifier, newValue, context.Engine.ExecutionContext.Strict);
 
         return _prefix ? newValue : oldValue;

@@ -177,6 +177,7 @@ public sealed partial class Options
     internal CoverageOptions ConfiguredCoverage => _coverage ?? Untouched<CoverageOptions>.Group;
     internal HostOptions ConfiguredHost => _host ?? Untouched<HostOptions>.Group;
     internal ModuleOptions ConfiguredModules => _modules ?? Untouched<ModuleOptions>.Group;
+    internal CompilationOptions ConfiguredCompilation => _compilation ?? Untouched<CompilationOptions>.Group;
 
     /// <summary>
     /// Execution constraints for the engine.
@@ -670,6 +671,9 @@ public sealed partial class Options
         // already starts at the restrictive answer whatever the first one chose.
         "Profiling",
 
+        // Only speed. Compiled code keeps every limit of the engine that runs it.
+        "Compilation",
+
         // Locale data. Reference-typed providers, not restrictions; which data a second engine gets is the
         // host's to hand over. So a worker writes English and has .NET's time zones until its provider calls
         // UseLocalization of Jint.Localization, whatever its creator called.
@@ -825,6 +829,7 @@ public sealed partial class Options
         clone._temporal = _temporal?.Clone();
         clone._json = _json?.Clone();
         clone._profiling = _profiling?.Clone();
+        clone._compilation = _compilation?.Clone();
 #if NET8_0_OR_GREATER
         clone._webApi = _webApi?.Clone();
 #endif

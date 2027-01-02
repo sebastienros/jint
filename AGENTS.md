@@ -16,6 +16,7 @@ These files also govern code elsewhere:
 | anything that bounds execution, `Jint/Constraint.cs` | [Constraints](Jint/Constraints/AGENTS.md) |
 | `Jint/Engine.Modules.cs` | [Modules](Jint/Runtime/Modules/AGENTS.md) |
 | `Jint/Runtime/Coverage/`, anything stored on the AST or a `Prepared<T>` | [Interpreter](Jint/Runtime/Interpreter/AGENTS.md) |
+| an operator, or when a statement is counted | [Compilation](Jint/Runtime/Compilation/AGENTS.md), which calls the same methods |
 | `JsObject*.cs`, a type or hook that a host subclasses | [Object](Jint/Native/Object/AGENTS.md) |
 | `[JsAccessible]`, a CLR exception that reaches script | [Interop](Jint/Runtime/Interop/AGENTS.md) |
 | a call to an API that `net472` or `netstandard` lacks | [Extensions](Jint/Extensions/AGENTS.md) |

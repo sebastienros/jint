@@ -46,6 +46,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Shared so that a whole suite can run compiled code: see JINT_COMPILATION in the first. -->
+    <Compile Include="..\Jint.Tests\CompilationSwitch.cs" Link="CompilationSwitch.cs" />
+    <Compile Include="..\Jint.Tests\CompilationFloor.cs" Link="CompilationFloor.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Content Include=".config\dotnet-tools.json" />
   </ItemGroup>
 

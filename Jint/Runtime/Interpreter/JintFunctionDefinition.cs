@@ -7,6 +7,7 @@ using Jint.Native.AsyncGenerator;
 using Jint.Native.Disposable;
 using Jint.Native.Generator;
 using Jint.Native.Promise;
+using Jint.Runtime.Compilation;
 using Jint.Runtime.Environments;
 using Jint.Runtime.Interpreter.Expressions;
 using Jint.Runtime.Interpreter.Statements;
@@ -75,6 +76,10 @@ internal sealed class JintFunctionDefinition
     internal int _activationCount;
     internal int _recursionEpoch;
 
+    // For ScriptCompiler: the compiled body as this engine runs it, and the calls until there is one.
+    internal CompiledCodeState? _compiledCode;
+    internal RunCounter _runCounter;
+
     // Stores the AST node needed for creating the source text.
     // (This might be different from the Function node, e.g., in the case of class methods.)
     public readonly INode SourceTextNode;
@@ -113,6 +118,8 @@ internal sealed class JintFunctionDefinition
         _bodyExpression = null;
         _bodyStatementList = null;
         _parameterList = null;
+        _compiledCode = null;
+        _runCounter = default;
 
         // A Function-constructor definition parks the last call environment on its State; see
         // State._dynamicCachedEnv. Read without Initialize, which would build a State nobody asked for.
@@ -869,6 +876,12 @@ internal sealed class JintFunctionDefinition
         public FunctionEnvironment? _dynamicCachedEnv;
 
         public SourceText SourceText;
+
+        /// <summary>
+        /// How often all engines have called the function, and what it was compiled to. Only with <c>Options.Compilation</c>.
+        /// It belongs to no engine. Engines may create it at the same time, and then one loses its count.
+        /// </summary>
+        public SharedRunCount? SharedRunCount;
 
         internal readonly record struct VariableValuePair(Key Name, JsValue? InitialValue);
 

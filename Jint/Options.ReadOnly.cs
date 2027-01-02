@@ -108,6 +108,7 @@ public sealed partial class Options
         SetReadOnly(_temporal, value);
         SetReadOnly(_json, value);
         SetReadOnly(_profiling, value);
+        SetReadOnly(_compilation, value);
 #if NET8_0_OR_GREATER
         SetReadOnly(_webApi, value);
 #endif
@@ -298,6 +299,21 @@ public sealed partial class Options
             if (_readOnly)
             {
                 Throw.OptionsReadOnly("Options.Profiling." + setting);
+            }
+        }
+    }
+
+    public sealed partial class CompilationOptions : IOptionsGroup
+    {
+        private bool _readOnly;
+
+        void IOptionsGroup.SetReadOnly(bool value) => _readOnly = value;
+
+        private void ThrowIfReadOnly([CallerMemberName] string? setting = null)
+        {
+            if (_readOnly)
+            {
+                Throw.OptionsReadOnly("Options.Compilation." + setting);
             }
         }
     }

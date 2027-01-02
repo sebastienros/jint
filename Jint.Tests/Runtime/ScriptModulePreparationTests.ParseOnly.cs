@@ -79,6 +79,7 @@ public partial class ScriptModulePreparationTests
         }
     }
 
+    [InterpreterOnly("compiled code runs no handler that puts its state on the tree")]
     [Test]
     public void ParseOnlyPreparationPublishesNothingOntoAScriptAst()
     {
@@ -114,6 +115,7 @@ public partial class ScriptModulePreparationTests
         identifier.UserData.Should().BeNull();
     }
 
+    [InterpreterOnly("compiled code runs no handler that puts its state on the tree")]
     [Test]
     public void ParseOnlyPreparationPublishesNothingOntoAModuleAst()
     {

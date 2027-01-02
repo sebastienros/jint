@@ -6,6 +6,7 @@ using Jint.Native.Promise;
 using Jint.Pooling;
 using Jint.Runtime;
 using Jint.Runtime.CallStack;
+using Jint.Runtime.Compilation;
 using Jint.Runtime.Descriptors;
 using Jint.Runtime.Environments;
 using Jint.Runtime.Interpreter;
@@ -641,16 +642,18 @@ public sealed class ScriptFunction : Function, IConstructor
         where TArgs : struct, IArgumentSource
     {
         var engine = _engine;
+        var compiled = engine._compiler is { } compiler ? compiler.GetCode(engine, _functionDefinition!, state) : null;
         FunctionEnvironment? localEnv = null;
         Node? position = null;
         Exception? abrupt = null;
 
         try
         {
-            if (state.SupportsLeafCall)
+            if (state.SupportsLeafCall || compiled is not null)
             {
                 // No binding to create and nothing that would ask this activation for its this value, so its environment
-                // would only point to the captured one. Arguments have no parameter to go to.
+                // would only point to the captured one. Arguments have no parameter to go to. Compiled code has its
+                // variables in itself.
                 engine.EnterFunctionExecutionContext(this, _environment!, _strict, ownsFrame);
             }
             else
@@ -674,6 +677,11 @@ public sealed class ScriptFunction : Function, IConstructor
             var context = engine._evaluationContext;
             try
             {
+                if (compiled is not null)
+                {
+                    return compiled.Run(context, _functionDefinition!.Function.Body, args.At(0), args.At(1), args.At(2), args.At(3), ref position);
+                }
+
                 return _functionDefinition!.EvaluateBodyFast(context, localEnv, ref position);
             }
             catch (Exception e) when (position is not null && LeavesBody(context, e, position, ref abrupt))

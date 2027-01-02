@@ -220,7 +220,7 @@ internal abstract class JintExpression
     /// The answer of <see cref="EvaluateNumberOrValue"/> for a value that is evaluated already.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private protected static JsValue? NumberOrValue(JsValue value, out double number)
+    internal static JsValue? NumberOrValue(JsValue value, out double number)
     {
         if (value.IsNumber())
         {
@@ -236,7 +236,7 @@ internal abstract class JintExpression
     /// The other way round: one value from what a method that answers a raw number or a value gave.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private protected static JsValue BoxNumber(JsValue? value, double number) => value ?? JsNumber.Create(number);
+    internal static JsValue BoxNumber(JsValue? value, double number) => value ?? JsNumber.Create(number);
 
     /// <summary>
     /// If we'd get Esprima source, we would just refer to it, but this makes error messages easier to decipher.
@@ -343,7 +343,7 @@ internal abstract class JintExpression
     /// ECMAScript algorithm for all special cases.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    protected static double RemainderUnboxed(double left, double right)
+    internal static double RemainderUnboxed(double left, double right)
     {
         // int32-representable check: NaN/±Infinity/fractional values fail the round-trip
         // equality and defer to fmod, as does a zero divisor (fmod gives the spec NaN);

@@ -148,6 +148,9 @@ public class HostOptionsReadOnlyTests
             { "Options.Temporal.TimeZoneProvider", static o => o.Temporal.TimeZoneProvider = null! },
             { "Options.Profiling.Enabled", static o => o.Profiling.Enabled = true },
             { "Options.Profiling.MaxEvents", static o => o.Profiling.MaxEvents = 8 },
+#pragma warning disable JINT0002 // the compiler is a preview area
+            { "Options.Compilation.Enabled", static o => o.Compilation.Enabled = true },
+#pragma warning restore JINT0002
         };
 
 #if NET8_0_OR_GREATER

@@ -54,6 +54,9 @@ The [web APIs](../guide/web-apis.md) and the `node:` modules are removed from an
 with the web APIs .NET's HTTP and cryptography code. Enabling one web API keeps all of them: about 7 MB in a Native AOT
 application.
 
+Setting `Options.Compilation.Enabled` does nothing in a Native AOT application, and the
+[compiler](../guide/performance.md) is always removed from it.
+
 ### Remove reflection
 
 If scripts get only `JsValue`, `ClrFunction` and your own `ObjectConverter`s, a trimmed application can leave out the

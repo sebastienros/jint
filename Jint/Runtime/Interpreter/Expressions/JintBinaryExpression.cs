@@ -1213,7 +1213,7 @@ internal abstract class JintBinaryExpression : JintExpression
         => expression is Identifier { Name: "undefined" } identifier
            && identifier.UserData is not Jint.Runtime.Environments.Environment.BindingName { CalculatedValue: not null };
 
-    // typeof only ever returns these interned singletons (JintTypeOfExpression.GetTypeOfString and
+    // typeof only ever returns these interned singletons (JintUnaryExpression.GetTypeOfString and
     // the unresolvable-reference shortcut), so a mapped literal compares by reference and an
     // unmapped literal can never match — the operand still evaluates for its side effects.
     private static JsString? MapTypeofResultSingleton(string literal) => literal switch

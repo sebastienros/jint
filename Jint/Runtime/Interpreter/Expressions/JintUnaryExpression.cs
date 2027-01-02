@@ -118,41 +118,44 @@ internal sealed class JintUnaryExpression : JintExpression
 
             return GetTypeOfString(v);
         }
+    }
 
-        private static JsString GetTypeOfString(JsValue v)
+    /// <summary>
+    /// The string that <c>typeof</c> gives for a value (https://tc39.es/ecma262/#sec-typeof-operator).
+    /// </summary>
+    internal static JsString GetTypeOfString(JsValue v)
+    {
+        if (v.IsUndefined())
         {
-            if (v.IsUndefined())
-            {
-                return JsString.UndefinedString;
-            }
+            return JsString.UndefinedString;
+        }
 
-            if (v.IsNull())
-            {
-                return JsString.ObjectString;
-            }
-
-            // IsHTMLDDA: typeof returns "undefined"
-            if ((v._type & InternalTypes.IsHTMLDDA) != InternalTypes.Empty)
-            {
-                return JsString.UndefinedString;
-            }
-
-            switch (v.Type)
-            {
-                case Types.Boolean: return JsString.BooleanString;
-                case Types.Number: return JsString.NumberString;
-                case Types.BigInt: return JsString.BigIntString;
-                case Types.String: return JsString.StringString;
-                case Types.Symbol: return JsString.SymbolString;
-            }
-
-            if (v.HasCall)
-            {
-                return JsString.FunctionString;
-            }
-
+        if (v.IsNull())
+        {
             return JsString.ObjectString;
         }
+
+        // IsHTMLDDA: typeof returns "undefined"
+        if ((v._type & InternalTypes.IsHTMLDDA) != InternalTypes.Empty)
+        {
+            return JsString.UndefinedString;
+        }
+
+        switch (v.Type)
+        {
+            case Types.Boolean: return JsString.BooleanString;
+            case Types.Number: return JsString.NumberString;
+            case Types.BigInt: return JsString.BigIntString;
+            case Types.String: return JsString.StringString;
+            case Types.Symbol: return JsString.SymbolString;
+        }
+
+        if (v.HasCall)
+        {
+            return JsString.FunctionString;
+        }
+
+        return JsString.ObjectString;
     }
 
     public override JsValue GetValue(EvaluationContext context)

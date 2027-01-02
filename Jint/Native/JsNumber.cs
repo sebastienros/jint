@@ -80,8 +80,11 @@ public sealed class JsNumber : JsValue, IEquatable<JsNumber>
             return (int) _value != 0;
         }
 
-        return _value != 0 && !double.IsNaN(_value);
+        return IsTruthy(_value);
     }
+
+    /// <summary>https://tc39.es/ecma262/#sec-toboolean for a number.</summary>
+    internal static bool IsTruthy(double value) => value != 0 && !double.IsNaN(value);
 
     internal static JsNumber Create(object value)
     {
