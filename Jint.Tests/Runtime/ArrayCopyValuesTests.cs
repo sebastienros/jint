@@ -412,6 +412,21 @@ public class ArrayCopyValuesTests
                 a.constructor = { [Symbol.species]: function (n) { var r = new Array(n); Object.defineProperty(r, 'length', { writable: false }); return r; } };
                 try { a.slice(1, 1); 'returned'; } catch (e) { e instanceof TypeError ? 'TypeError' : 'other ' + e.name; }
                 """, "TypeError");
+            rows.Add("SliceIntoItsOwnSource", """
+                var a = [1, 2, 3, 4];
+                a.constructor = { [Symbol.species]: function () { return a; } };
+                show(a.slice(1));
+                """, "3[v:2,v:3,v:4]");
+            rows.Add("SliceHoleyIntoItsOwnSource", """
+                var a = [1, 2, , 4];
+                a.constructor = { [Symbol.species]: function () { return a; } };
+                show(a.slice(1));
+                """, "3[v:2,v:2,v:4]");
+            rows.Add("ConcatOfTheSpeciesTargetReadsWhatItWrote", """
+                var a = [9], b = [1, 2, 3];
+                a.constructor = { [Symbol.species]: function () { return b; } };
+                show(a.concat(b));
+                """, "4[v:9,v:9,v:9,v:9]");
             rows.Add("ConcatIntoPrefilledSpeciesTarget", """
                 var a = [1, 2];
                 a.constructor = { [Symbol.species]: function (n) { var r = []; r[0] = 'x'; r[1] = 'y'; return r; } };

@@ -956,7 +956,7 @@ public sealed partial class ArrayConstructor : Constructor
 
         var c = originalArray.Get(CommonProperties.Constructor);
 
-        if (c.IsConstructor)
+        if (!ReferenceEquals(c, this) && c.IsConstructor)
         {
             var realmC = GetFunctionRealm(c);
             if (!ReferenceEquals(_realm, realmC))
@@ -980,6 +980,12 @@ public sealed partial class ArrayConstructor : Constructor
         if (c.IsUndefined())
         {
             return ArrayCreate(length);
+        }
+
+        if (ReferenceEquals(c, this) && length <= ArrayOperations.MaxArrayLength)
+        {
+            // What the Construct below makes of this constructor and a length, without an argument list for it.
+            return ArrayCreateLazy(length);
         }
 
         if (!c.IsConstructor)
