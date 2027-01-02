@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using Jint.Runtime.Descriptors;
 
 namespace Jint.Native.Object;
@@ -15,6 +14,10 @@ namespace Jint.Native.Object;
 /// <see cref="JsObject.CreateFromEntries(Engine, ReadOnlySpan{KeyValuePair{string, JsValue}})"/> over
 /// populating a fresh <see cref="JsObject"/> through these helpers: those build directly into the
 /// hidden-class representation instead of deoptimizing out of it.
+/// </para>
+/// <para>
+/// The write also reaches the properties a function keeps outside its property storage, such as its <c>name</c>,
+/// <c>length</c> and <c>prototype</c>.
 /// </para>
 /// </summary>
 public partial class ObjectInstance
@@ -46,7 +49,15 @@ public partial class ObjectInstance
     /// </remarks>
     public void FastSetProperty(string name, PropertyDescriptor value)
     {
-        SetProperty(name, value);
+        // Neither of these has a field to ask for, so the write needs no JsString.
+        if (this is JsObject or JsArray)
+        {
+            SetProperty(name, value);
+        }
+        else
+        {
+            FastSetProperty(JsString.Create(name), value);
+        }
     }
 
     /// <summary>
@@ -76,8 +87,20 @@ public partial class ObjectInstance
     /// </remarks>
     public void FastSetProperty(JsValue property, PropertyDescriptor value)
     {
-        SetProperty(property, value);
+        // As SetProperty does, and for the same reason: a pending Initialize() must not replace what is stored here.
+        EnsureInitialized();
+        if (!TrySetFieldProperty(property, value))
+        {
+            SetProperty(property, value);
+        }
     }
+
+    /// <summary>
+    /// Stores <paramref name="desc"/> when this object keeps <paramref name="property"/> in a field and not in the property
+    /// storage, and returns whether it did. An override raises <see cref="_propertiesVersion"/> when an inline cache can
+    /// depend on the field.
+    /// </summary>
+    private protected virtual bool TrySetFieldProperty(JsValue property, PropertyDescriptor desc) => false;
 
     /// <summary>
     /// Stores <paramref name="value"/> as a configurable, enumerable, writable own data property named
@@ -114,9 +137,8 @@ public partial class ObjectInstance
     /// sharing a layout share one hidden class.
     /// </para>
     /// </remarks>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void FastSetDataProperty(string name, JsValue value)
     {
-        SetProperty(name, new PropertyDescriptor(value, PropertyFlag.ConfigurableEnumerableWritable));
+        FastSetProperty(name, new PropertyDescriptor(value, PropertyFlag.ConfigurableEnumerableWritable));
     }
 }
