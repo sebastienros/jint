@@ -1,4 +1,4 @@
 page: errors
 kind: fix
 title: "The debugger lists a function's `let` and `const` names in one scope"
-refs: [5292]
+refs: [5292, 5348]
