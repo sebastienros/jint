@@ -192,12 +192,12 @@ internal sealed class JintFunctionDefinition
     /// parameters and has the exception handler. A throw leaves as an exception.
     /// </summary>
     /// <param name="context">The context of the engine.</param>
-    /// <param name="environment">The environment of the activation.</param>
+    /// <param name="environment">The environment of the activation, or <see langword="null"/> when it has none of its own.</param>
     /// <param name="position">
     /// Receives the statement or expression that runs, where nothing but the caller can locate a throw in it.
     /// </param>
     [MethodImpl(MethodImplOptions.AggressiveInlining | (MethodImplOptions) 512)]
-    internal JsValue EvaluateBodyFast(EvaluationContext context, FunctionEnvironment environment, ref Node? position)
+    internal JsValue EvaluateBodyFast(EvaluationContext context, FunctionEnvironment? environment, ref Node? position)
     {
         System.Diagnostics.Debug.Assert(!Function.Generator && !Function.Async);
 
@@ -231,20 +231,15 @@ internal sealed class JintFunctionDefinition
             return end ?? JsValue.Undefined;
         }
 
-        // Fixed slots also mean that the body has no environment but the function's own.
-        return environment.DisposeResources(list.Execute(context)).GetReturnValueOrThrow(context.Engine) ?? JsValue.Undefined;
-    }
+        var result = list.Execute(context);
+        if (environment is not null)
+        {
+            // Without an environment of its own the function has no resources either, and those of the captured one are not
+            // its to dispose.
+            result = environment.DisposeResources(result);
+        }
 
-    /// <summary>
-    /// Body evaluation for env-less leaf calls (<see cref="State.SupportsLeafCall"/>): FDI is a
-    /// no-op by the flag's gate and the body is a plain synchronous statement list, so nothing
-    /// remains but executing it.
-    /// </summary>
-    internal Completion EvaluateLeafBody(EvaluationContext context)
-    {
-        System.Diagnostics.Debug.Assert(Function.Body is FunctionBody && !Function.Generator && !Function.Async);
-        var list = _bodyStatementList ?? BuildBodyStatementList(context);
-        return list.ExecuteFunctionBody(context);
+        return result.GetReturnValueOrThrow(context.Engine) ?? JsValue.Undefined;
     }
 
     /// <summary>
@@ -771,24 +766,22 @@ internal sealed class JintFunctionDefinition
         /// <summary>
         /// True when a plain [[Call]] can run without a callee FunctionEnvironment at all: the
         /// ExecutionContext's lexical/variable environment is the function's captured environment
-        /// directly. Requires <see cref="CanUseEmptyFDI"/> (no bindings to create),
-        /// <see cref="CanSkipThisBinding"/> (no this/super/new.target route; implies
-        /// !EnvironmentMayEscape — no closures/classes/with/direct-eval that could resolve
-        /// through or capture the frame — and non-arrow/non-generator/non-async), and a statement
-        /// body. Callers must additionally gate on !Engine._isDebugMode (the debugger walks the
-        /// frame) and !_isClassConstructor at runtime.
+        /// directly. Requires <see cref="SupportsRegisterCall"/>, whose lane makes such calls, <see cref="CanUseEmptyFDI"/>
+        /// (no bindings to create), !<see cref="EnvironmentMayEscape"/> (no closures/classes/with/direct-eval that could
+        /// resolve through or capture the frame), and no this/super/new.target that the frame would answer:
+        /// <see cref="CanSkipThisBinding"/>, or an arrow function, which asks the captured environment anyway.
         /// </summary>
         public bool SupportsLeafCall;
 
         /// <summary>
         /// The static half of the register-lane gate (<c>ScriptFunction.CallCore</c>): a plain
-        /// synchronous call whose instantiation is the fixed-slot fast path. Requires
-        /// <see cref="CanUseFastFDI"/> (so there is no arguments object and no parameter-default
-        /// evaluation) plus non-generator and non-async (so there is no suspension machinery and
+        /// synchronous call whose instantiation is the fixed-slot fast path or nothing at all. Requires
+        /// <see cref="CanUseFastFDI"/> or <see cref="CanUseEmptyFDI"/> (so there is no arguments object and no
+        /// parameter-default evaluation) plus non-generator and non-async (so there is no suspension machinery and
         /// no deferred DisposeResources). Precomputed rather than re-derived per call because
         /// <c>IFunction.Generator</c>/<c>.Async</c> are interface properties on a polymorphic AST
         /// node. Callers additionally gate on !Engine._isDebugMode and !_isClassConstructor at
-        /// runtime, exactly as <see cref="SupportsLeafCall"/>'s callers do.
+        /// runtime (<c>ScriptFunction.GetRegisterCallState</c>).
         /// </summary>
         public bool SupportsRegisterCall;
 
@@ -1206,7 +1199,7 @@ internal sealed class JintFunctionDefinition
             && varsToInitialize.Count == 0
             && state.LexicalDeclarations is null;
 
-        state.SupportsRegisterCall = state.CanUseFastFDI && !function.Generator && !function.Async;
+        state.SupportsRegisterCall = (state.CanUseFastFDI || state.CanUseEmptyFDI) && !function.Generator && !function.Async;
 
         // Compute EnvironmentMayEscape unconditionally so consumers (e.g. FunctionEnvironment pooling)
         // can rely on it without first checking UseFixedSlots. Generators / async functions / direct eval
@@ -1240,16 +1233,17 @@ internal sealed class JintFunctionDefinition
         if (!state.EnvironmentMayEscape && function.Type != NodeType.ArrowFunctionExpression)
         {
             state.CanSkipThisBinding = !ThisSuperNewTargetAstVisitor.HasReference(function);
-
-            // ...and when instantiation is additionally a complete no-op, the callee environment
-            // itself is dead: it would hold no bindings and an unread this-binding, existing only
-            // as a chain pointer to the environment the function captured. Such calls push that
-            // captured environment directly (identifier resolution already skips the empty env —
-            // this removes its allocation/reset/write-back and the extra hop).
-            state.SupportsLeafCall = state.CanSkipThisBinding
-                && state.CanUseEmptyFDI
-                && function.Body is FunctionBody;
         }
+
+        // ...and when instantiation is additionally a complete no-op, the callee environment itself is dead: it would hold
+        // no bindings and an unread this-binding, existing only as a chain pointer to the environment the function captured.
+        // Such calls push that captured environment directly (identifier resolution already skips the empty env — this
+        // removes its allocation/reset/write-back and the extra hop). An arrow function has no this-binding of its own
+        // (https://tc39.es/ecma262/#sec-getthisenvironment).
+        state.SupportsLeafCall = state.SupportsRegisterCall
+            && state.CanUseEmptyFDI
+            && !state.EnvironmentMayEscape
+            && (state.CanSkipThisBinding || function.Type == NodeType.ArrowFunctionExpression);
 
         // Detect direct named self-call (function fib(n) { ...fib(n-1)... }). For these, the single-env
         // reuse cache is useless — only the topmost frame would ever be reusable, every deeper frame

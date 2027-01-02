@@ -372,21 +372,9 @@ public sealed class ScriptFunction : Function, IConstructor
         var strict = _strict;
         _functionDefinition.EnsureTailCallMarkers(state, strict);
 
-        // Env-less leaf call: no bindings to create, no this/arguments/new.target route, no
-        // closures — the callee FunctionEnvironment would exist only as a chain pointer, so the
-        // frame runs against the captured environment directly. `arguments` are intentionally
-        // ignored (0 params, no arguments object). Strictness rides on the pushed execution
-        // context (set in CallLeaf), so no separate scope is needed here.
-        if (state.SupportsLeafCall && !_engine._isDebugMode && !_isClassConstructor)
-        {
-            return CallLeaf(strict);
-        }
-
-        // Fixed-slot synchronous call: shares its whole body with the register-argument entry point
-        // (CallFromRegisters) through CallCore, which the ArrayArguments source specializes back to
-        // reading this very array. Disjoint from the leaf arm above — SupportsLeafCall requires
-        // CanUseEmptyFDI (no slots at all) while SupportsRegisterCall requires CanUseFastFDI (at
-        // least one). Anything else falls through to the general arm below unchanged.
+        // Fixed-slot or binding-free synchronous call: shares its whole body with the register-argument entry point
+        // (CallFromRegisters) through CallCore, which the ArrayArguments source specializes back to reading this very
+        // array. Anything else falls through to the general arm below.
         if (state.SupportsRegisterCall && !_engine._isDebugMode && !_isClassConstructor)
         {
             return CallCore(thisObject, new ArrayArguments(arguments), state);
@@ -639,10 +627,10 @@ public sealed class ScriptFunction : Function, IConstructor
     /// </summary>
     /// <remarks>
     /// Covers only what both callers gate on: <see cref="JintFunctionDefinition.State.SupportsRegisterCall"/>
-    /// (fixed-slot FDI, neither generator nor async), not in debug mode, not a class constructor.
-    /// Those preconditions are exactly what removes the three things <see cref="Call"/>'s general arm
-    /// still carries — the async DisposeResources deferral, the JsArguments materialization (fixed
-    /// slots require !ArgumentsObjectNeeded) and the debugger's OnReturnPoint hook. Everything else
+    /// (an instantiation with fixed slots or none at all, neither generator nor async), not in debug mode, not a class
+    /// constructor. Those preconditions are exactly what removes the three things <see cref="Call"/>'s general arm
+    /// still carries — the async DisposeResources deferral, the JsArguments materialization (the gate
+    /// requires !ArgumentsObjectNeeded) and the debugger's OnReturnPoint hook. Everything else
     /// is step for step the general arm.
     /// </remarks>
     private JsValue CallCore<TArgs>(JsValue thisObject, in TArgs args, JintFunctionDefinition.State state)
@@ -655,16 +643,28 @@ public sealed class ScriptFunction : Function, IConstructor
 
         try
         {
-            localEnv = PrepareForOrdinaryCall(Undefined, state, _strict);
-
-            // Bodies that provably never resolve this/super/new.target leave the this-binding
-            // Uninitialized. Debug mode, which always binds, is excluded by the gate.
-            if (!state.CanSkipThisBinding)
+            if (state.SupportsLeafCall)
             {
-                OrdinaryCallBindThis(localEnv, thisObject);
+                // No binding to create and nothing that would ask this activation for its this value, so its environment
+                // would only point to the captured one. Arguments have no parameter to go to.
+                engine.EnterFunctionExecutionContext(this, _environment!, _strict);
             }
+            else
+            {
+                localEnv = PrepareForOrdinaryCall(Undefined, state, _strict);
 
-            Engine.FunctionDeclarationInstantiationFast(localEnv, state, in args);
+                // Bodies that provably never resolve this/super/new.target leave the this-binding
+                // Uninitialized. Debug mode, which always binds, is excluded by the gate.
+                if (!state.CanSkipThisBinding)
+                {
+                    OrdinaryCallBindThis(localEnv, thisObject);
+                }
+
+                if (state.CanUseFastFDI)
+                {
+                    Engine.FunctionDeclarationInstantiationFast(localEnv, state, in args);
+                }
+            }
 
             // actual call
             var context = engine._evaluationContext;
@@ -885,38 +885,6 @@ public sealed class ScriptFunction : Function, IConstructor
                     callStack.ReleaseTailRetention(entry.Key, entry.Value);
                 }
             }
-        }
-    }
-
-    /// <summary>
-    /// The env-less [[Call]] arm for <see cref="JintFunctionDefinition.State.SupportsLeafCall"/>
-    /// functions: pushes an execution context whose environments are the captured environment
-    /// itself, runs the body statement list, and maps the completion exactly like the ordinary
-    /// arm (Return → value, fall-through → undefined, Throw → JavaScriptException).
-    /// Function-level DisposeResources is skipped deliberately: a leaf body cannot register
-    /// function-level dispose resources (no lexical declarations), and running dispose against
-    /// the CAPTURED environment would drain the enclosing function's pending `using` resources
-    /// mid-lifetime. Nested blocks own their disposal end-to-end.
-    /// </summary>
-    private JsValue CallLeaf(bool strict)
-    {
-        var engine = _engine;
-        engine.EnterFunctionExecutionContext(this, _environment!, strict);
-        try
-        {
-            var context = engine._evaluationContext;
-            var result = _functionDefinition!.EvaluateLeafBody(context);
-
-            if (result.Type == CompletionType.Throw)
-            {
-                Throw.JavaScriptException(engine, result.Value, in result);
-            }
-
-            return result.Type == CompletionType.Return ? result.Value : Undefined;
-        }
-        finally
-        {
-            engine.LeaveExecutionContext();
         }
     }
 
