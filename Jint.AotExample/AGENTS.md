@@ -30,8 +30,8 @@ them.
   `catch` would report "no matching overload" for a method that exists.
 - **A fallback catches what the native runtime throws:** `NotSupportedException` or `MissingMethodException`.
 - **Test a fallback with writes and resizes too**, not only with reads.
-- **Code that builds .NET code at run time is reached only after `DynamicCode.CanCompile`,** asked in the method that leads to it. A
-  native build drops what is behind that check, and keeps the code when a method it calls asks instead.
+- **Code that builds .NET code only to be faster than reflection is reached after `DynamicCode.CanCompile`,** asked in the method that
+  leads to it. A native build drops what is behind that check, and keeps the code when a method it calls asks instead.
 - **Do not root generic types for the host.** Each one makes every AOT program larger, and Jint cannot know which ones a host needs.
 
 ### Annotations

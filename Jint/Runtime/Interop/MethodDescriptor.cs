@@ -239,8 +239,7 @@ internal sealed class MethodDescriptor
     private ConstructorInvoker? _constructorInvoker;
 
     // lazily built strongly-typed invoker for the exact-type numeric/string/bool fast lane.
-    // Once _compiledInvokerUnavailable is set the method is permanently ineligible (or the runtime
-    // cannot JIT the lambda) and we never retry.
+    // Once _compiledInvokerUnavailable is set the method is permanently ineligible and we never retry.
     private CompiledMethodInvoker.Invoker? _compiledInvoker;
     private bool _compiledInvokerUnavailable;
 
