@@ -12,6 +12,7 @@ internal static class XmlCorpusCache
     internal const string ArchiveUrl = "https://www.w3.org/XML/Test/xmlts20130923.tar.gz";
     internal const string ArchiveFileName = "xmlts20130923.tar.gz";
     private const int DownloadAttempts = 3;
+    private const int ReadAttempts = 20;
 
     internal static string Directory => Path.Combine(XmlCorpus.Root, "Cache");
 
@@ -45,12 +46,15 @@ internal static class XmlCorpusCache
     }
 
     /// <summary>Returns the cached bytes when they match the pin; otherwise <c>null</c>, so a stale or torn file is replaced.</summary>
-    internal static byte[]? TryReadVerified(string path, string sha256)
+    /// <param name="path">The cached file.</param>
+    /// <param name="sha256">The pin.</param>
+    /// <param name="waitForFile">What to do before another attempt while the file is in use. Sleeps by default.</param>
+    internal static byte[]? TryReadVerified(string path, string sha256, Action? waitForFile = null)
     {
         byte[] bytes;
         try
         {
-            bytes = File.ReadAllBytes(path);
+            bytes = ReadWhileReplaced(path, waitForFile ?? (static () => Thread.Sleep(50)));
         }
         catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
         {
@@ -60,7 +64,31 @@ internal static class XmlCorpusCache
     }
 
     /// <summary>
-    /// Writes through a unique sibling and renames it into place, so the net8.0 and net10.0 test processes
+    /// Reads a file that the other test process may be moving into place. On Windows the mover still has a handle that may
+    /// delete the file, and <see cref="File.ReadAllBytes(string)"/> does not share it with such a handle, so it throws.
+    /// </summary>
+    private static byte[] ReadWhileReplaced(string path, Action waitForFile)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var buffer = new MemoryStream();
+                file.CopyTo(buffer);
+                return buffer.ToArray();
+            }
+            catch (Exception error) when (attempt < ReadAttempts
+                                          && error is IOException or UnauthorizedAccessException
+                                          && error is not (FileNotFoundException or DirectoryNotFoundException))
+            {
+                waitForFile();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Writes through a unique sibling and renames it into place, so the test processes of the frameworks
     /// that share this folder never observe a partial file.
     /// </summary>
     internal static void WriteAtomically(string path, byte[] bytes)

@@ -55,11 +55,7 @@ public class XmlCorpusCacheTests
     [Test]
     public void CachedArchiveMustStillMatchItsDigest()
     {
-        var directory = Path.Combine(Path.GetTempPath(), "jint-xml-cache-" + Guid.NewGuid().ToString("N"));
-        var path = Path.Combine(directory, XmlCorpusCache.ArchiveFileName);
-        byte[] bytes = [0, 1, 2, 255];
-        var digest = XmlCorpusCache.Hash(bytes);
-        try
+        WithCacheFile(static (directory, path, bytes, digest) =>
         {
             XmlCorpusCache.TryReadVerified(path, digest).Should().BeNull();
             XmlCorpusCache.WriteAtomically(path, bytes);
@@ -69,6 +65,43 @@ public class XmlCorpusCacheTests
             XmlCorpusCache.WriteAtomically(path, bytes);
             XmlCorpusCache.TryReadVerified(path, digest).Should().Equal(bytes);
             System.IO.Directory.GetFiles(directory).Should().ContainSingle();
+        });
+    }
+
+    /// <summary>The handle of a process that has just moved the file into place may delete it.</summary>
+    [Test]
+    public void AFileThatIsBeingMovedIntoPlaceIsReadAtOnce()
+    {
+        WithCacheFile(static (_, path, bytes, digest) =>
+        {
+            XmlCorpusCache.WriteAtomically(path, bytes);
+            using var mover = new FileStream(
+                path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, bufferSize: 1, FileOptions.DeleteOnClose);
+
+            XmlCorpusCache.TryReadVerified(path, digest, static () => Assert.Fail("the file was in use")).Should().Equal(bytes);
+        });
+    }
+
+    /// <summary>The first attempt is refused while another handle has the file for itself.</summary>
+    [Test]
+    public void AFileThatIsInUseIsReadWhenItIsFree()
+    {
+        WithCacheFile(static (_, path, bytes, digest) =>
+        {
+            XmlCorpusCache.WriteAtomically(path, bytes);
+            using var other = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
+
+            XmlCorpusCache.TryReadVerified(path, digest, other.Dispose).Should().Equal(bytes);
+        });
+    }
+
+    private static void WithCacheFile(Action<string, string, byte[], string> test)
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "jint-xml-cache-" + Guid.NewGuid().ToString("N"));
+        byte[] bytes = [0, 1, 2, 255];
+        try
+        {
+            test(directory, Path.Combine(directory, XmlCorpusCache.ArchiveFileName), bytes, XmlCorpusCache.Hash(bytes));
         }
         finally
         {
