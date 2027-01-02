@@ -5006,7 +5006,7 @@ public sealed partial class Engine : IDisposable
         var items = _jsValueArrayPool.RentArray(arguments.Length);
         for (var i = 0; i < arguments.Length; ++i)
         {
-            items[i] = JsValue.FromObject(this, arguments[i]);
+            items[i] = JsValue.FromObjectInHostCall(this, arguments[i]);
         }
 
         // Ensure logic is in sync between Call, Construct, engine.Invoke and JintCallExpression: the
@@ -5020,7 +5020,7 @@ public sealed partial class Engine : IDisposable
         // not restore the symmetry; Jint/Constraints/AGENTS.md carries the rule and what it guards.
 
         JsValue result;
-        var thisObject = JsValue.FromObject(this, thisObj);
+        var thisObject = JsValue.FromObjectInHostCall(this, thisObj);
         if (callable is Function functionInstance)
         {
             var callStack = CallStack;

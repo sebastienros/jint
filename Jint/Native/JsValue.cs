@@ -419,6 +419,15 @@ public abstract partial class JsValue : IEquatable<JsValue>
     public static JsValue FromObjectWithType(Engine engine, object? value, Type? type)
     {
         using var ownership = engine.EnterHostCall();
+        return FromObjectInHostCall(engine, value, type);
+    }
+
+    /// <summary>
+    /// <see cref="FromObjectWithType"/> for a caller that has entered the engine (<see cref="Engine.EnterHostCall"/>) and
+    /// converts several values.
+    /// </summary>
+    internal static JsValue FromObjectInHostCall(Engine engine, object? value, Type? type = null)
+    {
         if (value is null)
         {
             return Null;
