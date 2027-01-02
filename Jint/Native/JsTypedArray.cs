@@ -53,10 +53,28 @@ public sealed class JsTypedArray : ObjectInstance
 
     public uint Length => GetLength();
 
-    internal uint GetLength()
+    internal uint GetLength(ArrayBufferOrder order = ArrayBufferOrder.Unordered)
     {
-        var record = IntrinsicTypedArrayPrototype.MakeTypedArrayWithBufferWitnessRecord(this, ArrayBufferOrder.Unordered);
+        var record = IntrinsicTypedArrayPrototype.MakeTypedArrayWithBufferWitnessRecord(this, order);
         return record.IsTypedArrayOutOfBounds ? 0 : record.TypedArrayLength;
+    }
+
+    /// <summary>
+    /// What <c>[[Get]]("length")</c> answers, without a call of the getter, while that getter is the original one:
+    /// https://tc39.es/ecma262/#sec-get-%typedarray%.prototype.length. Declines, having done nothing, when this array or
+    /// its prototype has a <c>length</c> of its own, when the getter was replaced, and for an instance of a subclass.
+    /// </summary>
+    internal bool TryReadLength(out uint length)
+    {
+        if (_prototype is ConcreteTypedArrayPrototype { InheritsOriginalLength: true }
+            && (_properties is null || ProbeOwnPropertyChecked(CommonProperties.Length) == OwnPropertyProbe.Missing))
+        {
+            length = GetLength(ArrayBufferOrder.SeqCst);
+            return true;
+        }
+
+        length = 0;
+        return false;
     }
 
     /// <summary>

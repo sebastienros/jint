@@ -8,7 +8,7 @@ using Jint.Runtime.Interop;
 namespace Jint.Native.TypedArray;
 
 [JsObject(UseShape = true)]
-internal sealed partial class Uint8ArrayPrototype : Prototype
+internal sealed partial class Uint8ArrayPrototype : ConcreteTypedArrayPrototype
 {
     [JsProperty(Name = "constructor", Flags = PropertyFlag.NonEnumerable)]
     private readonly TypedArrayConstructor _constructor;

@@ -33,6 +33,8 @@ internal sealed partial class IntrinsicTypedArrayPrototype : Prototype
     [JsProperty(Name = "constructor", Flags = PropertyFlag.NonEnumerable)]
     private readonly IntrinsicTypedArrayConstructor _constructor;
 
+    private ObjectInstance? _originalLengthGetter;
+
     internal IntrinsicTypedArrayPrototype(
         Engine engine,
         Realm realm,
@@ -53,6 +55,19 @@ internal sealed partial class IntrinsicTypedArrayPrototype : Prototype
         // function object as %Array.prototype.toString%. Fill the reserved [JsInstanceSlot] with the lazy
         // descriptor (resolved on first read, so touching %TypedArray%.prototype doesn't force Array init).
         SetBuiltinSlotByName("toString", new LazyPropertyDescriptor<IntrinsicTypedArrayPrototype>(this, static prototype => prototype._realm.Intrinsics.Array.PrototypeObject.Get("toString"), PropertyFlags));
+
+        _originalLengthGetter = GetOwnProperty(CommonProperties.Length).Get as ObjectInstance;
+    }
+
+    /// <summary>Whether the own <c>length</c> is still the accessor with the getter below.</summary>
+    internal bool HasOriginalLength
+    {
+        get
+        {
+            // The lookup comes first, because it initializes this object.
+            var getter = GetOwnProperty(CommonProperties.Length).Get;
+            return getter is not null && ReferenceEquals(getter, _originalLengthGetter);
+        }
     }
 
     /// <summary>
@@ -119,13 +134,7 @@ internal sealed partial class IntrinsicTypedArrayPrototype : Prototype
             Throw.TypeError(_realm, "Method get TypedArray.prototype.length called on incompatible receiver");
         }
 
-        var taRecord = MakeTypedArrayWithBufferWitnessRecord(o, ArrayBufferOrder.SeqCst);
-        if (taRecord.IsTypedArrayOutOfBounds)
-        {
-            return JsNumber.PositiveZero;
-        }
-
-        return JsNumber.Create(taRecord.TypedArrayLength);
+        return JsNumber.Create(o.GetLength(ArrayBufferOrder.SeqCst));
     }
 
     internal readonly record struct TypedArrayWithBufferWitnessRecord(JsTypedArray Object, int CachedBufferByteLength)

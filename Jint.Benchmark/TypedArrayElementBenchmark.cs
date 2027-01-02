@@ -16,6 +16,8 @@ public class TypedArrayElementBenchmark
     private Prepared<Script> _intWriteRead;
     private Prepared<Script> _floatWriteRead;
     private Prepared<Script> _dataViewMixed;
+    private Prepared<Script> _sumInFunction;
+    private Prepared<Script> _sumOfPlainArrayInFunction;
 
     [GlobalSetup]
     public void Setup()
@@ -26,7 +28,14 @@ var i16 = new Int16Array(1024), u16 = new Uint16Array(1024);
 var i32 = new Int32Array(1024), u32 = new Uint32Array(1024);
 var b64 = new BigInt64Array(1024);
 var f64 = new Float64Array(1024), f32 = new Float32Array(1024);
-var dv = new DataView(new ArrayBuffer(4096));");
+var dv = new DataView(new ArrayBuffer(4096));
+var numbers = Array.from(f64, (_, i) => i * 1.5);
+function sum(a) { var s = 0; for (var i = 0; i < a.length; i++) s += a[i]; return s; }
+function sumOfPlainArray(a) { var s = 0; for (var i = 0; i < a.length; i++) s += a[i]; return s; }");
+
+        // The loop that most scripts write: the bound reads the length each time.
+        _sumInFunction = Engine.PrepareScript("sum(f64);");
+        _sumOfPlainArrayInFunction = Engine.PrepareScript("sumOfPlainArray(numbers);");
 
         // Integer typed-array element writes then reads — the allocation-sensitive path.
         _intWriteRead = Engine.PrepareScript(@"
@@ -61,4 +70,10 @@ s;");
 
     [Benchmark]
     public void DataViewMixed() => _engine.Evaluate(_dataViewMixed);
+
+    [Benchmark]
+    public void SumInFunction() => _engine.Evaluate(_sumInFunction);
+
+    [Benchmark]
+    public void SumOfPlainArrayInFunction() => _engine.Evaluate(_sumOfPlainArrayInFunction);
 }

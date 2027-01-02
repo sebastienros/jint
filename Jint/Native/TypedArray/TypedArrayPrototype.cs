@@ -7,7 +7,7 @@ namespace Jint.Native.TypedArray;
 /// https://tc39.es/ecma262/#sec-properties-of-typedarray-prototype-objects
 /// </summary>
 [JsObject(UseShape = true)]
-internal sealed partial class TypedArrayPrototype : Prototype
+internal sealed partial class TypedArrayPrototype : ConcreteTypedArrayPrototype
 {
     [JsProperty(Name = "constructor", Flags = PropertyFlag.NonEnumerable)]
     private readonly TypedArrayConstructor _constructor;
