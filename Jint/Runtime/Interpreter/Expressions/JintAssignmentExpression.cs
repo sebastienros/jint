@@ -631,7 +631,7 @@ internal sealed class JintAssignmentExpression : JintExpression
     /// </summary>
     internal JsValue? EvaluateCompoundNumberOrValue(EvaluationContext context, double left, out double number)
     {
-        var rval = EvaluateRightNumberOrValue(context, out var right);
+        var rval = EvaluateRightNumberOrValue(context, _right, _rightIsBinary, out var right);
         if (rval is null && _operator != Operator.ExponentiationAssignment)
         {
             number = ComputeCompoundNumber(left, right);
@@ -662,10 +662,9 @@ internal sealed class JintAssignmentExpression : JintExpression
     /// <see cref="JintExpression.GetValue"/> leaves it. The operator and the store run next, and what they throw is
     /// reported there.
     /// </summary>
-    private JsValue? EvaluateRightNumberOrValue(EvaluationContext context, out double number)
+    internal static JsValue? EvaluateRightNumberOrValue(EvaluationContext context, JintExpression right, bool rightIsBinary, out double number)
     {
-        var right = _right;
-        if (_rightIsBinary)
+        if (rightIsBinary)
         {
             var oldSyntaxElement = context.LastSyntaxElement;
             context.PrepareFor(right._expression);
@@ -981,6 +980,7 @@ internal sealed class JintAssignmentExpression : JintExpression
         // only routes this shape through EvaluateAndDiscard; every other assignment keeps its exact path.
         private readonly bool _structurallyNumeric;
         private readonly bool _hasIdentifierLeft;
+        private readonly bool _hasComputedLeft;
         private readonly bool _maySuspend;
 
         // Sum-of-products right-hand sides (the 3d-cube matrix kernels) evaluate on raw doubles
@@ -994,10 +994,12 @@ internal sealed class JintAssignmentExpression : JintExpression
         // in the interpreter, so both move to fields.
         private bool _rightIsAnonymousClassExpression;
         private bool _rightNeedsFunctionName;
+        private bool _rightIsBinary;
 
         public SimpleAssignmentExpression(AssignmentExpression expression) : base(expression)
         {
             _hasIdentifierLeft = expression.Left is Identifier;
+            _hasComputedLeft = expression.Left is MemberExpression { Computed: true };
             _structurallyNumeric = IsNumericAssignmentShape(expression);
             _maySuspend = SuspensionPoints.MaySuspend(expression);
         }
@@ -1045,6 +1047,8 @@ internal sealed class JintAssignmentExpression : JintExpression
                                                && _right._expression.IsAnonymousFunctionDefinition();
             _rightNeedsFunctionName = _right._expression.IsFunctionDefinition()
                                       && _right is not JintClassExpression;
+
+            _rightIsBinary = assignmentExpression.Right is NonLogicalBinaryExpression;
 
             TryEnableNumericFastPath(assignmentExpression);
             if (_leftIdentifier is null)
@@ -1198,7 +1202,7 @@ internal sealed class JintAssignmentExpression : JintExpression
             return true;
         }
 
-        internal override bool HasDiscardFastPath => _hasIdentifierLeft;
+        internal override bool HasDiscardFastPath => _hasIdentifierLeft || _hasComputedLeft;
 
         internal override void EvaluateAndDiscard(EvaluationContext context)
         {
@@ -1222,6 +1226,18 @@ internal sealed class JintAssignmentExpression : JintExpression
                 && TryAssignSlotDiscard(context))
             {
                 return;
+            }
+
+            if (_hasComputedLeft && !_maySuspend && _left is JintMemberExpression memberLeft)
+            {
+                var oldSyntaxElement = context.LastSyntaxElement;
+                context.PrepareFor(_expression);
+                var assigned = memberLeft.TryAssignComputedFast(context, _right, _rightIsBinary, _rightSumOfProducts, discardResult: true, out _);
+                context.LastSyntaxElement = oldSyntaxElement;
+                if (assigned)
+                {
+                    return;
+                }
             }
 
             if (_structurallyNumeric)
@@ -1372,7 +1388,7 @@ internal sealed class JintAssignmentExpression : JintExpression
             if (!_maySuspend
                 && _left is JintMemberExpression memberLeft
                 && (memberLeft.TryAssignFast(context, _right, out var fastResult)
-                    || memberLeft.TryAssignComputedFast(context, _right, _rightSumOfProducts, out fastResult)))
+                    || memberLeft.TryAssignComputedFast(context, _right, _rightIsBinary, _rightSumOfProducts, discardResult: false, out fastResult)))
             {
                 return fastResult;
             }

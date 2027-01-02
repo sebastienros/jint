@@ -1839,13 +1839,16 @@ internal sealed class JintMemberExpression : JintExpression
     /// number that such a store takes as its key. As in <see cref="TryAssignFast"/>, <c>false</c> means that nothing
     /// was evaluated. Otherwise base, key and right-hand side are evaluated once each, in that order, and what is no
     /// element store completes through <see cref="Engine.PutValue"/>, which is where a nullish base throws and the key
-    /// is converted.
+    /// is converted. With <paramref name="discardResult"/> nobody reads <paramref name="result"/>, so a number that goes
+    /// into a typed array is not boxed either.
     /// https://tc39.es/ecma262/#sec-assignment-operators-runtime-semantics-evaluation
     /// </summary>
     internal bool TryAssignComputedFast(
         EvaluationContext context,
         JintExpression right,
+        bool rightIsBinary,
         JintBinaryExpression.SumOfProductsLane? rightSumOfProducts,
+        bool discardResult,
         out JsValue result)
     {
         // A literal string key names a property as `obj.prop` does, and TryAssignFast has taken it.
@@ -1873,6 +1876,26 @@ internal sealed class JintMemberExpression : JintExpression
         {
             key = _propertyExpression!.GetValue(context);
             number = 0;
+        }
+
+        if (discardResult && key is null && baseValue is JsTypedArray typedArray)
+        {
+            JsValue? value = null;
+            if (rightSumOfProducts is null || !rightSumOfProducts.TryEvaluate(context, out var element))
+            {
+                value = JintAssignmentExpression.EvaluateRightNumberOrValue(context, right, rightIsBinary, out element);
+            }
+
+            context.LastSyntaxElement = _expression;
+
+            // The right-hand side can detach or shrink the buffer; TryWriteNumber looks at it as it is afterwards.
+            if (value is not null || !typedArray.TryWriteNumber(number, element))
+            {
+                PutComputed(context.Engine, baseValue, _determinedProperty ?? JsNumber.Create(number), value ?? JsNumber.Create(element));
+            }
+
+            result = JsValue.Undefined;
+            return true;
         }
 
         result = rightSumOfProducts is not null && rightSumOfProducts.TryEvaluate(context, out var sum)

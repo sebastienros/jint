@@ -300,6 +300,8 @@ public class TypedArrayElementAccessTests
     [TestCase("t[i] += s;", "s")]
     [TestCase("t[i] += s * 1;", "s * 1")]
     [TestCase("t[i] = s;", "i]")]
+    [TestCase("t[i] = s * 1;", "s * 1")]
+    [TestCase("t[i] = s * s + s * s;", "s * s")]
     [TestCase("var x = 1 + t[s * 1];", "s * 1")]
     public void AnErrorIsReportedWhereItWas(string statement, string node)
     {
@@ -329,6 +331,24 @@ public class TypedArrayElementAccessTests
         engine.Call(sum, JsNumber.Create(1000));
 
         // 8,000 products; one box each would be over 180,000 bytes
+        (GC.GetAllocatedBytesForCurrentThread() - before).Should().BeLessThan(20_000);
+    }
+
+    [TestCase("t[i & 7] = i + 100000.5;")]
+    [TestCase("t[i & 7] = i * 0.5 + i * 2;")]
+    [TestCase("x = i + 0.5; t[i & 7] = x;")]
+    [TestCase("t[0] = i / 3;")]
+    public void AStoreWhoseResultIsNotReadMakesNoObject(string statement)
+    {
+        using var engine = new Engine();
+        engine.Execute("var t = new Float64Array(8); function fill(n) { var x = 0; for (var i = 0; i < n; i++) { " + statement + " } }");
+        var fill = engine.GetValue("fill");
+        engine.Call(fill, JsNumber.Create(100));
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        engine.Call(fill, JsNumber.Create(8000));
+
+        // one box for each of the 8,000 values would be over 180,000 bytes
         (GC.GetAllocatedBytesForCurrentThread() - before).Should().BeLessThan(20_000);
     }
 }

@@ -1,4 +1,5 @@
 using BenchmarkDotNet.Attributes;
+using Jint.Native;
 
 namespace Jint.Benchmark;
 
@@ -16,6 +17,8 @@ public class TypedArrayElementBenchmark
     private Prepared<Script> _intWriteRead;
     private Prepared<Script> _floatWriteRead;
     private Prepared<Script> _dataViewMixed;
+    private IsolatedScript _storeInFunction;
+    private IsolatedScript _storeInFunctionArray;
 
     [GlobalSetup]
     public void Setup()
@@ -52,6 +55,24 @@ for (var i = 0; i < 512; i++) {
 }
 s;");
     }
+
+    /// <summary>In a function nobody reads the value of the assignment, so the number needs no box.</summary>
+    [GlobalSetup(Target = nameof(StoreInFunction))]
+    public void SetupStoreInFunction() => _storeInFunction = Store("new Float64Array(8)");
+
+    [GlobalSetup(Target = nameof(StoreInFunction_Array))]
+    public void SetupStoreInFunctionArray() => _storeInFunctionArray = Store("[0, 0, 0, 0, 0, 0, 0, 0]");
+
+    private static IsolatedScript Store(string target)
+        => IsolatedScript.Warm(Engine.PrepareScript(
+            "(function () { var t = " + target + "; for (var i = 0; i < 10000; i++) { t[i & 7] = i * 1.5; } return t[7]; })()"));
+
+    [Benchmark]
+    public JsValue StoreInFunction() => _storeInFunction.Run();
+
+    /// <summary>A control: an array holds the number as an object.</summary>
+    [Benchmark]
+    public JsValue StoreInFunction_Array() => _storeInFunctionArray.Run();
 
     [Benchmark]
     public void IntWriteRead() => _engine.Evaluate(_intWriteRead);
