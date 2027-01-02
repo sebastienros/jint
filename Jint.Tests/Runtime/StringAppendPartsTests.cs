@@ -1,0 +1,277 @@
+#nullable enable
+
+using Jint.Native;
+using Jint.Runtime;
+
+namespace Jint.Tests.Runtime;
+
+/// <summary>
+/// The parts of a template and the number of a <c>+=</c> are written straight into the text that is being built
+/// (<see cref="ConcatenationBuilder"/>, <see cref="JsString.ConcatenatedString"/>). What a script sees is what it sees
+/// when each part is made a string first: the same text, the same conversions in the same order, and no change to a
+/// string that something else holds.
+/// </summary>
+public class StringAppendPartsTests
+{
+    private static readonly string[] _numbers =
+    [
+        "0", "-0", "1", "-1", "7", "1023", "1024", "-1024", "4294967296", "9007199254740991", "-9007199254740991",
+        "9007199254740993", "NaN", "Infinity", "-Infinity", "1e21", "-1e21", "1e20", "123456789012345680000", "1e-7", "1e-6",
+        "-1.5e-7", "0.1", "0.1 + 0.2", "1.5", "-2.25", "1 / 3", "-1 / 3", "5e-324", "1.7976931348623157e308",
+        "-2.2250738585072014e-308", "123456.789",
+    ];
+
+    /// <summary>
+    /// A local's slot, a binding looked up by name, and a variable of the script, which never owns its string.
+    /// </summary>
+    private static readonly string[] _scopes =
+    [
+        "(function () { BODY })()",
+        "(function () { eval(''); BODY })()",
+        "(function () { eval(\"var s = 'a', r\"); return (function () { REST })(); })()",
+        "(0, eval)(`BODY`.replace(/return ([^;]*);$/, '$1'))",
+    ];
+
+    private static string InScope(string scope, string rest)
+    {
+        rest = scope.Contains('`') ? rest.Replace("`", "\\`").Replace("${", "\\${") : rest;
+        return scope.Replace("BODY", "var s = 'a', r; " + rest).Replace("REST", rest);
+    }
+
+    [Test]
+    public void ANumberIsWrittenAsItsString([ValueSource(nameof(_numbers))] string number)
+    {
+        foreach (var scope in _scopes)
+        {
+            var engine = new Engine();
+            engine.Execute($"var n = {number}, text = String(n);");
+
+            engine.Evaluate(InScope(scope, "s += 'b'; s += n; s += ','; s += `<${n}>`; s += `${n}${n}`; return s;")).AsString()
+                .Should().Be(engine.Evaluate("'ab' + text + ',<' + text + '>' + text + text").AsString());
+            engine.Evaluate("`${n}` + `${n}|${-n}|${n}`").AsString()
+                .Should().Be(engine.Evaluate("text + text + '|' + String(-n) + '|' + text").AsString());
+        }
+    }
+
+    [TestCase("var i = 1, j = 2; s += i + j + ','; s += i + j; s += `${i + j}${i}${j}`;", "a3,3312")]
+    [TestCase("var i = 1n, j = 2n; s += i + j + ','; s += i; s += `${i + j}${i}${j}`;", "a3,1312")]
+    [TestCase("s += 'b'; s += -0; s += 0 * -1; s += `${-0}`;", "ab000")]
+    [TestCase("s += 'b'; s += true; s += null; s += undefined; s += `${true}${null}${undefined}`;", "abtruenullundefinedtruenullundefined")]
+    [TestCase("s += 'b'; s += [1, [2, 3]]; s += `${[1, [2, 3]]}`; s += {}; s += `${{}}`;", "ab1,2,31,2,3[object Object][object Object]")]
+    [TestCase("s += 'b'; s += ``; s += `${''}`; s += `${``}${'c'}`;", "abc")]
+    [TestCase("s += 'b'; s += `-${s}-${s}`; s += `${s.length}`;", "ab-ab-ab8")]
+    public void AnAppendGivesTheTextOfItsParts(string statements, string expected)
+    {
+        foreach (var scope in _scopes)
+        {
+            new Engine().Evaluate(InScope(scope, statements + " return s;")).AsString().Should().Be(expected, scope);
+        }
+    }
+
+    /// <summary>
+    /// A template converts each substitution with ToString before it evaluates the next one
+    /// (https://tc39.es/ecma262/#sec-template-literals-runtime-semantics-evaluation); <c>+=</c> converts with ToPrimitive
+    /// without a hint.
+    /// </summary>
+    [Test]
+    public void ConversionsKeepTheirHintsAndTheirOrder()
+    {
+        foreach (var scope in _scopes)
+        {
+            var engine = new Engine();
+            engine.Execute("""
+                var log = [];
+                function o(name) { log.push('get ' + name); return { [Symbol.toPrimitive](hint) { log.push(name + ' ' + hint); return hint === 'string' ? name : 5; } }; }
+                """);
+
+            engine.Evaluate(InScope(scope, "s += 'b'; s += o('x'); s += `${o('y')}-${o('z')}`; s += o('p') + o('q'); return s;")).AsString()
+                .Should().Be("ab5y-z10");
+            engine.Evaluate("log.join()").AsString()
+                .Should().Be("get x,x default,get y,y string,get z,z string,get p,get q,p default,q default");
+
+            engine.Evaluate(InScope(scope, "var d = new Date(0); s += 'b'; s += d; s += `${d}`; return s === 'ab' + d.toString() + d.toString();"))
+                .AsBoolean().Should().BeTrue();
+        }
+    }
+
+    [TestCase("s += Symbol('x');", "")]
+    [TestCase("s += `<${Symbol('x')}${log.push('next')}>`;", "")]
+    [TestCase("s += `<${log.push('first')}${Symbol('x')}${log.push('next')}>`;", "first")]
+    public void ASymbolThrowsBeforeTheNextPartIsEvaluated(string append, string log)
+    {
+        foreach (var scope in _scopes)
+        {
+            var engine = new Engine();
+            engine.Execute("var log = [];");
+
+            engine.Evaluate(InScope(scope, "s += 'b'; try { " + append + " } catch (e) { r = e.name; } s += 'c'; return r + s;")).AsString()
+                .Should().Be("TypeErrorabc");
+            engine.Evaluate("log.join()").AsString().Should().Be(log);
+        }
+    }
+
+    [TestCase("s += `1${r = s}2`;", "ab1ab2|ab")]
+    [TestCase("s += `1${(r = s, 3)}2`;", "ab132|ab")]
+    [TestCase("s += `1${(s = 'z', 3)}2`; r = s;", "ab132|ab132")]
+    [TestCase("s += `1${(s += 'z', 3)}2`;", "ab132|undefined")]
+    [TestCase("s += `1${(s += 4, 3)}2`;", "ab132|undefined")]
+    [TestCase("s += `1${(s += 'z', r = s, s = 'q', 3)}2`;", "ab132|abz")]
+    [TestCase("s += `1${s += `x${5}`}2`;", "ab1abx52|undefined")]
+    [TestCase("s += { valueOf() { r = s; return 7; } };", "ab7|ab")]
+    [TestCase("s += `${{ toString() { s += 'z'; r = s; return 't'; } }}`;", "abt|abz")]
+    [TestCase("r = s; s += 7; s += `${8}`;", "ab78|ab")]
+    [TestCase("r = (s += 7); s += 8; s += `${9}`;", "ab789|ab7")]
+    [TestCase("r = (s += `<${7}>`); s += `${8}`;", "ab<7>8|ab<7>")]
+    [TestCase("try { s += `1${(s += 'z', r = 3)}2${nope}`; } catch (e) { s += e.name; }", "abzReferenceError|3")]
+    [TestCase("try { s += `1${null.x}`; } catch (e) { s += `${1}`; }", "ab1|undefined")]
+    public void WhatTheRightSideDoesToTheVariableChangesNoTextSomethingElseHolds(string statements, string expected)
+    {
+        foreach (var scope in _scopes)
+        {
+            new Engine().Evaluate(InScope(scope, "s += 'b'; " + statements + " s += ''; return s + '|' + r;")).AsString()
+                .Should().Be(expected, scope);
+        }
+    }
+
+    /// <summary>A called function that changes a captured variable: it replaces its value, or the array of its scope.</summary>
+    [TestCase("function f() { let s = 'a'; const g = () => { s += 'z'; return 1; }; s += 'b'; s += `<${g()}>`; s += g(); return s; } f()", "ab<1>1")]
+    [TestCase("function f() { let s = 'a'; const g = () => { s = 'z'; return 1; }; s += 'b'; s += `<${g()}>`; s += g(); return s; } f()", "ab<1>1")]
+    [TestCase("function f(n) { let s = 'a'; s += n; if (n > 0) { s += `<${f(n - 1)}>`; } s += n; return s; } f(3)", "a3<a2<a1<a00>1>2>3")]
+    [TestCase("function f() { const s = 'a'; try { s += `${1}`; } catch (e) { return e.name + s; } } f()", "TypeErrora")]
+    [TestCase("function f() { const s = 'a'; try { s += 1; } catch (e) { return e.name + s; } } f()", "TypeErrora")]
+    [TestCase("function f() { const s = 'a'.concat('b'); try { s += `${1}`; } catch (e) { return e.name + s; } } f()", "TypeErrorab")]
+    [TestCase("var o = { s: 'o' }; function f() { var s = 'a'; with (o) { s += 'b'; s += 1; s += `<${2}>`; } s += 3; return s + o.s; } f()", "a3ob1<2>")]
+    [TestCase("var o = {}; function f() { var s = 'a'; with (o) { s += 'b'; s += 1; s += `<${o.s = 2}>`; } return s + o.s; } f()", "ab1<2>2")]
+    [TestCase("function f() { s += 1; s += `${2}`; let s = 'a'; } try { f() } catch (e) { e.name }", "ReferenceError")]
+    public void AnAppendReachesTheBindingItsNameResolvedTo(string script, string expected)
+    {
+        new Engine().Evaluate(script).AsString().Should().Be(expected);
+    }
+
+    [Test]
+    public void ALongPartIsNotCopiedTwiceNorLost()
+    {
+        foreach (var scope in _scopes)
+        {
+            new Engine().Evaluate(InScope(scope, """
+                var big = 'x'.repeat(600); s += 'b'; s += `<${1}${big}${2}${big}${3}>`; s += `${big}`; s += 4;
+                return s === ['ab<1', big, '2', big, '3>', big, '4'].join('') ? 'same' : s;
+                """)).AsString().Should().Be("same");
+        }
+    }
+
+    [Test]
+    public void APartThatSuspendsKeepsWhatCameBefore()
+    {
+        var engine = new Engine();
+
+        engine.Evaluate("""
+            (function () {
+              function* g() { var s = 'a', i = 5; s += 'b'; s += `<${i}${yield s}${i}>`; s += yield s; s += `${i}`; return s; }
+              var it = g(), held = [it.next().value, it.next(7).value, it.next(8).value];
+              return held.join('|');
+            })()
+            """).AsString().Should().Be("ab|ab<575>|ab<575>85");
+
+        engine.Evaluate("""
+            (async function () {
+              var s = 'a', i = 5.5; s += 'b'; var held = s;
+              s += `<${i}${await 7}${i}>`; s += await 8; s += `${i}`;
+              return held + '|' + s;
+            })()
+            """).UnwrapIfPromise().AsString().Should().Be("ab|ab<5.575.5>85.5");
+    }
+
+    /// <summary>A literal is one constant on the tree that every engine reads, so no append may extend it.</summary>
+    [Test]
+    public void EnginesThatShareAPreparedScriptDoNotSeeEachOthersAppends()
+    {
+        var prepared = Engine.PrepareScript("""
+            (function () { var s = 'literal'; s += n; s += `<${n}>`; var t = 'literal'; t += `<${n}>`; return s + t + 'literal'; })()
+            """);
+
+        for (var i = 0; i < 3; i++)
+        {
+            foreach (var n in new[] { 1.5, 20000, 3 })
+            {
+                var engine = new Engine();
+                engine.SetValue("n", n);
+                var text = TypeConverter.ToString(n);
+                engine.Evaluate(prepared).AsString().Should().Be($"literal{text}<{text}>literal<{text}>literal");
+            }
+        }
+    }
+
+    /// <summary>
+    /// The length is checked where a part is added, so a template past the limit throws before its next substitution runs.
+    /// </summary>
+    [TestCase("s += `${1}${(log += 'x', big)}${big}${log += 'y'}`;", "x")]
+    [TestCase("s += `${big}${12}${log += 'y'}`;", "")]
+    [TestCase("s += `${big}${'12'}${log += 'y'}`;", "")]
+    [TestCase("s += `${big}12${log += 'y'}`;", "")]
+    public void AnAppendPastTheLengthLimitIsACatchableRangeError(string append, string log)
+    {
+        var engine = new Engine();
+        // the longest string there may be, less one character, without its text
+        engine.SetValue("big", new LengthOnlyString(JsString.MaxLength - 1));
+        engine.Execute("var log = '';");
+
+        engine.Evaluate("(function () { var s = 'a'; s += 'b'; try { " + append + " return 'no error'; } catch (e) { return e.name + ': ' + e.message; } })()")
+            .AsString().Should().Be("RangeError: Invalid string length");
+        engine.Evaluate("log").AsString().Should().Be(log);
+    }
+
+    [TestCase("s += `<${i}>`;")]
+    [TestCase("s += `${i},${i + 0.5};`;")]
+    [TestCase("s += i;")]
+    public void TheMemoryLimitStopsALoopOfAppends(string append)
+    {
+        if (!GCPolyfills.AllocatedBytesForCurrentThreadIsSupported)
+        {
+            return;
+        }
+
+        var engine = new Engine(options => options.LimitMemory(4_000_000));
+        Invoking(() => engine.Execute("(function () { var s = ''; for (var i = 1000000; ; i++) { " + append + " } })()"))
+            .Should().Throw<MemoryLimitExceededException>();
+    }
+
+    /// <summary>
+    /// Counts are of the whole loop. The appended characters take two bytes each; a temporary string for a number or a
+    /// template takes at least 32 more per append.
+    /// </summary>
+    [TestCase("s += i;", 7, TestName = "{m}(number)")]
+    [TestCase("s += `<${i}>`;", 9, TestName = "{m}(template)")]
+    [TestCase("s += `${i},${i}`;", 15, TestName = "{m}(template of two numbers)")]
+    public void AnAppendOfNumbersAllocatesNoTemporaryText(string append, int characters)
+    {
+        if (!GCPolyfills.AllocatedBytesForCurrentThreadIsSupported)
+        {
+            return;
+        }
+
+        foreach (var declaration in new[] { "var s = '';", "eval(\"var s = ''\");" })
+        {
+            var engine = new Engine();
+            engine.Execute("function f(n) { " + declaration + " for (var i = 1000000; i < n; i++) { " + append + " } return s.length; }");
+            engine.Evaluate("f(1000100)");
+
+            GCPolyfills.TryGetAllocatedBytesForCurrentThread(out var before);
+            engine.Evaluate("f(1020000)").AsNumber().Should().Be(20_000 * characters);
+            GCPolyfills.TryGetAllocatedBytesForCurrentThread(out var after);
+
+            // the loop variable of a function with a direct eval is a number object each
+            var perAppend = (after - before) / 20_000d - 2 * characters;
+            perAppend.Should().BeLessThan(declaration.StartsWith("eval", StringComparison.Ordinal) ? 56 : 24);
+        }
+    }
+
+    private sealed class LengthOnlyString : LazyJsString
+    {
+        public LengthOnlyString(int length) : base(length)
+        {
+        }
+
+        protected override string Materialize() => throw new InvalidOperationException("the text is not needed");
+    }
+}

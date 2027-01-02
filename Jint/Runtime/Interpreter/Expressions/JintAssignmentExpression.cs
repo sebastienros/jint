@@ -20,6 +20,7 @@ internal sealed class JintAssignmentExpression : JintExpression
     private readonly bool _maySuspend;
 
     private readonly JintExpression _right;
+    private readonly JintTemplateLiteralExpression? _rightTemplate;
     private readonly Operator _operator;
 
     // A primitive literal right-hand side runs no code, evaluated or converted, so a binding that owned its string
@@ -57,6 +58,7 @@ internal sealed class JintAssignmentExpression : JintExpression
         _leftMember = _left as JintMemberExpression;
 
         _right = Build(expression.Right);
+        _rightTemplate = _right as JintTemplateLiteralExpression;
         _operator = expression.Operator;
         _maySuspend = SuspensionPoints.MaySuspend(expression);
         _isCompoundMemberEligible = _leftMember is not null
@@ -386,18 +388,33 @@ internal sealed class JintAssignmentExpression : JintExpression
             // nothing. It may also append to the binding, which leaves it owning the same string, only longer: the
             // length says so, and the append then starts from the text as it was read.
             var length = concatenated.Length;
-            var text = TypeConverter.ToString(TypeConverter.ToPrimitive(_right.GetValue(context)));
+            string? text;
+            double number = 0;
+            if (_rightTemplate is null)
+            {
+                text = EvaluateRightText(context, out number);
+            }
+            else
+            {
+                text = AppendTemplate(context, _rightTemplate, environment, slots: null, slotIndex: -1, concatenated);
+                if (text is null)
+                {
+                    stored = true;
+                    return concatenated;
+                }
+            }
+
             if (ownsString
                 && concatenated.IsExtensibleInPlace
                 && concatenated.Length == length
                 && (_rightIsLiteral || environment.StillOwns(name, concatenated)))
             {
-                concatenated.AppendInPlace(context.Engine.Realm, text);
+                Append(concatenated, context, text, number);
                 stored = true;
                 return concatenated;
             }
 
-            result = concatenated.AsReadAt(length).Append(context.Engine.Realm, text);
+            result = concatenated.AsReadAt(length).Append(context.Engine.Realm, text ?? TypeConverter.ToString(number));
         }
         else
         {
@@ -631,7 +648,7 @@ internal sealed class JintAssignmentExpression : JintExpression
     /// </summary>
     internal JsValue? EvaluateCompoundNumberOrValue(EvaluationContext context, double left, out double number)
     {
-        var rval = EvaluateRightNumberOrValue(context, out var right);
+        var rval = EvaluateOperandNumberOrValue(context, _right, _rightIsBinary, out var right);
         if (rval is null && _operator != Operator.ExponentiationAssignment)
         {
             number = ComputeCompoundNumber(left, right);
@@ -658,32 +675,82 @@ internal sealed class JintAssignmentExpression : JintExpression
     }
 
     /// <summary>
-    /// <see cref="JintExpression.EvaluateNumberOrValue"/> of the right-hand side, which leaves the current node where
-    /// <see cref="JintExpression.GetValue"/> leaves it. The operator and the store run next, and what they throw is
-    /// reported there.
+    /// The right-hand side of <c>s += t</c> as text, or null and a number, which the append then writes without a string of
+    /// its own. Only for a node whose operands cannot suspend, without operator overloading.
     /// </summary>
-    private JsValue? EvaluateRightNumberOrValue(EvaluationContext context, out double number)
+    private string? EvaluateRightText(EvaluationContext context, out double number)
     {
-        var right = _right;
-        if (_rightIsBinary)
+        var rval = EvaluateOperandNumberOrValue(context, _right, _rightIsBinary, out number);
+        return rval is null ? null : TypeConverter.ToString(TypeConverter.ToPrimitive(rval));
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void Append(JsString.ConcatenatedString owned, EvaluationContext context, string? text, double number)
+    {
+        if (text is null)
         {
-            var oldSyntaxElement = context.LastSyntaxElement;
-            context.PrepareFor(right._expression);
-            var value = right.EvaluateNumberOrValue(context, out number);
+            owned.AppendInPlace(context.Engine.Realm, number);
+        }
+        else
+        {
+            owned.AppendInPlace(context.Engine.Realm, text);
+        }
+    }
+
+    /// <summary>
+    /// Evaluates <paramref name="template"/>, the right-hand side of <c>s += `…`</c>, and appends its parts to
+    /// <paramref name="owned"/> without making a string of them. Returns the text instead when the string can no longer be
+    /// extended in place, or when a long part was joined rather than copied, and null when it has appended it.
+    /// </summary>
+    /// <param name="context">The context of the running script.</param>
+    /// <param name="template">The right-hand side.</param>
+    /// <param name="environment">The environment of the binding.</param>
+    /// <param name="slots">The slots the binding was found in, or null to look it up by name.</param>
+    /// <param name="slotIndex">Its index in <paramref name="slots"/>.</param>
+    /// <param name="owned">The string the binding held before the template ran.</param>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private string? AppendTemplate(
+        EvaluationContext context,
+        JintTemplateLiteralExpression template,
+        DeclarativeEnvironment environment,
+        Binding[]? slots,
+        int slotIndex,
+        JsString.ConcatenatedString owned)
+    {
+        var length = owned.Length;
+        var oldSyntaxElement = context.LastSyntaxElement;
+        context.PrepareFor(template._expression);
+
+        var parts = new ConcatenationBuilder(context);
+        try
+        {
+            template.EvaluateParts(context, ref parts);
             context.LastSyntaxElement = oldSyntaxElement;
-            return value;
-        }
 
-        if (right is JintIdentifierExpression)
+            if (parts.Deferred is null
+                && owned.IsExtensibleInPlace
+                && owned.Length == length
+                && (slots is null
+                    ? environment.StillOwns(_leftIdentifier!.Identifier.Key, owned)
+                    : SlotStillOwns(environment, slots, slotIndex, owned)))
+            {
+                owned.AppendInPlace(context.Engine.Realm, parts.Text);
+                return null;
+            }
+
+            return parts.ToJsString().ToString();
+        }
+        finally
         {
-            context.LastSyntaxElement = right._expression;
-            return right.EvaluateNumberOrValue(context, out number);
+            parts.Dispose();
         }
+    }
 
-        // The unboxed lane of a member read leaves the node where its GetValue does; that of a unary operator does not.
-        return right is JintMemberExpression
-            ? right.EvaluateNumberOrValue(context, out number)
-            : NumberOrValue(right.GetValue(context), out number);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool SlotStillOwns(DeclarativeEnvironment environment, Binding[] slots, int slotIndex, JsString.ConcatenatedString owned)
+    {
+        ref var binding = ref slots[slotIndex];
+        return ReferenceEquals(environment._slots, slots) && binding.OwnsString && ReferenceEquals(binding.PeekValue, owned);
     }
 
     /// <summary>
@@ -773,7 +840,6 @@ internal sealed class JintAssignmentExpression : JintExpression
         var originalLeftValue = binding.PeekValue!;
         var concatenated = originalLeftValue as JsString.ConcatenatedString;
         var length = concatenated is null ? 0 : concatenated.Length;
-        var rval = _right.GetValue(context);
 
         JsValue newLeftValue;
         if (concatenated is not null && _operator == Operator.AdditionAssignment)
@@ -782,22 +848,36 @@ internal sealed class JintAssignmentExpression : JintExpression
             // a string, so ToPrimitive leaves it as it is and the integer lane cannot apply. ToPrimitive of the
             // right-hand side may run user code, which may read the binding (ending its ownership) or assign it, so
             // ownership is checked after it, against the slot itself.
-            var text = TypeConverter.ToString(TypeConverter.ToPrimitive(rval));
+            string? text;
+            double number = 0;
+            if (_rightTemplate is null)
+            {
+                text = EvaluateRightText(context, out number);
+            }
+            else
+            {
+                text = AppendTemplate(context, _rightTemplate, environment, slots, slotIndex, concatenated);
+                if (text is null)
+                {
+                    result = concatenated;
+                    return CompoundOutcome.DoneOwned;
+                }
+            }
+
             if (concatenated.IsExtensibleInPlace
                 && concatenated.Length == length
-                && ReferenceEquals(environment._slots, slots)
-                && binding.OwnsString
-                && ReferenceEquals(binding.PeekValue, concatenated))
+                && SlotStillOwns(environment, slots, slotIndex, concatenated))
             {
-                concatenated.AppendInPlace(context.Engine.Realm, text);
+                Append(concatenated, context, text, number);
                 result = concatenated;
                 return CompoundOutcome.DoneOwned;
             }
 
-            newLeftValue = concatenated.AsReadAt(length).Append(context.Engine.Realm, text);
+            newLeftValue = concatenated.AsReadAt(length).Append(context.Engine.Realm, text ?? TypeConverter.ToString(number));
         }
         else
         {
+            var rval = _right.GetValue(context);
             newLeftValue = ComputeCompound(context, concatenated is null ? originalLeftValue : concatenated.AsReadAt(length), rval);
         }
 
