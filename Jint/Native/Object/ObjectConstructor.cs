@@ -105,10 +105,9 @@ public sealed partial class ObjectConstructor : Constructor
         // whose shape arm interns the layout (or deopts on integer-like keys / megamorphic growth).
         var obj = ConstructShapeBuilding();
 
-        var adder = CreateDataPropertyOnObject.Instance;
         var iterator = iterable.GetIterator(_realm);
 
-        IteratorProtocol.AddEntriesFromIterable(_realm, obj, iterator, adder);
+        IteratorProtocol.AddEntriesFromIterable(_realm, _engine, iterator, new CreateDataPropertyOnObject(obj));
 
         return obj;
     }
@@ -574,24 +573,16 @@ public sealed partial class ObjectConstructor : Constructor
         return obj;
     }
 
-    private sealed class CreateDataPropertyOnObject : ICallable
+    private readonly struct CreateDataPropertyOnObject : IEntryAdder
     {
-        internal static readonly CreateDataPropertyOnObject Instance = new();
+        private readonly ObjectInstance _target;
 
-        private CreateDataPropertyOnObject()
+        internal CreateDataPropertyOnObject(ObjectInstance target)
         {
+            _target = target;
         }
 
-        public JsValue Call(JsValue thisObject, params JsCallArguments arguments)
-        {
-            var o = (ObjectInstance) thisObject;
-            var key = arguments.At(0);
-            var value = arguments.At(1);
-            var propertyKey = TypeConverter.ToPropertyKey(key);
-
-            o.CreateDataPropertyOrThrow(propertyKey, value);
-
-            return Undefined;
-        }
+        public void Add(JsValue key, JsValue value)
+            => _target.CreateDataPropertyOrThrow(TypeConverter.ToPropertyKey(key), value);
     }
 }

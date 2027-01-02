@@ -4,6 +4,7 @@ using Jint.Native.Function;
 using Jint.Native.Object;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
+using FunctionInstance = Jint.Native.Function.Function;
 
 namespace Jint.Native.Set;
 
@@ -21,6 +22,10 @@ internal sealed partial class SetPrototype : Prototype
     private readonly SetConstructor _constructor;
 
     [JsSymbol("ToStringTag", Flags = PropertyFlag.Configurable)] private static readonly JsString SetToStringTag = new("Set");
+
+    // Captured by CreateProperties_Generated (via CaptureField below); the constructor compares the adder it read with
+    // this to detect one that script replaced.
+    internal FunctionInstance OriginalAddFunction { get; private set; } = null!;
 
     internal SetPrototype(
         Engine engine,
@@ -61,15 +66,12 @@ internal sealed partial class SetPrototype : Prototype
     /// or <c>size</c> read depends on.
     /// </remarks>
     [JsFunction(FastCall = true, Leaf = true,
-        LeafReceiver = FastCallGuard.Set, LeafArg0 = FastCallGuard.AnyValue)]
+        LeafReceiver = FastCallGuard.Set, LeafArg0 = FastCallGuard.AnyValue,
+        CaptureField = nameof(OriginalAddFunction))]
     private JsValue Add(JsValue thisObject, JsValue value)
     {
         var set = AssertSetInstance(thisObject);
-        if (value is JsNumber number && number.IsNegativeZero())
-        {
-            value = JsNumber.PositiveZero;
-        }
-        set.Add(value);
+        set.Add(value.CanonicalizeKeyedCollectionKey());
         return thisObject;
     }
 
