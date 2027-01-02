@@ -359,7 +359,7 @@ internal sealed class PrivateUpdateExpression : JintExpression
         // not null: the object does not suspend
         var target = _argument.EvaluateBase(context)!;
         var value = _argument.GetElement(context, target);
-        var newValue = _general.ComputeUpdate(ref value);
+        var newValue = _general.ComputeUpdate(context, ref value);
         _argument.SetElement(context, target, newValue);
         return _prefix ? newValue : value;
     }

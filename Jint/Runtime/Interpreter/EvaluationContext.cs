@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Jint.Constraints;
+using Jint.Native;
 using Jint.Native.Generator;
 using Jint.Runtime.Interpreter.Statements;
 
@@ -259,4 +260,35 @@ internal sealed class EvaluationContext
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void PrepareFor(Node node) => LastSyntaxElement = node;
+
+    /// <summary>
+    /// An operator is about to convert its operands, and what that throws is reported at <paramref name="node"/>, the
+    /// operator's own expression. Folding constants runs operators without an engine, where nothing is reported.
+    /// </summary>
+    public void ReportErrorsAt(Node node)
+    {
+        var engine = Engine;
+        if (engine is not null)
+        {
+            engine._lastSyntaxElement = node;
+        }
+    }
+
+    /// <summary>
+    /// <see cref="ReportErrorsAt(Node)"/> where it costs nothing for the operands that most scripts have: converting one
+    /// throws or runs code only for an object, a symbol or a BigInt.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void ReportErrorsAt(Node node, JsValue left, JsValue right)
+    {
+        const InternalTypes MayThrow = InternalTypes.Object | InternalTypes.Symbol | InternalTypes.BigInt;
+        if (((left._type | right._type) & MayThrow) != InternalTypes.Empty)
+        {
+            ReportErrorsAt(node);
+        }
+    }
+
+    /// <inheritdoc cref="ReportErrorsAt(Node, JsValue, JsValue)"/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void ReportErrorsAt(Node node, JsValue operand) => ReportErrorsAt(node, operand, operand);
 }
