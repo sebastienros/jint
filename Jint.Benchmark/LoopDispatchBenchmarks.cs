@@ -14,6 +14,8 @@ namespace Jint.Benchmark;
 /// declares a <c>const</c>, so that every iteration has a scope of its own.
 /// <see cref="GuardThrowLoop"/> has a guard whose <c>throw</c> never runs. In <see cref="CaughtThrowLoop"/> every tenth
 /// iteration throws to a <c>catch</c> around the loop in the same function.
+/// <see cref="WhileIncrement"/> is a <c>while</c> loop with one small statement. It is set up last: it showed that the JIT
+/// can build a loop from what it saw in the loops before, which a row that runs first cannot show.
 ///
 /// <para><b>Engine isolation.</b> Every row gets its own engine, warmed with its own script and
 /// nothing else (see <see cref="IsolatedScript"/>). It used to be one engine warmed with all
@@ -50,6 +52,7 @@ public class LoopDispatchBenchmarks
     private IsolatedScript _forOfConstBody;
     private IsolatedScript _guardThrowLoop;
     private IsolatedScript _caughtThrowLoop;
+    private IsolatedScript _whileIncrement;
 
     /// <summary>
     /// The base64 decoder shape: a table of 128 numbers in which every fourth entry is -1 and is skipped.
@@ -219,6 +222,11 @@ public class LoopDispatchBenchmarks
             }
             f();
             """));
+
+        _whileIncrement = IsolatedScript.Warm(Engine.PrepareScript("""
+            function f() { var i = 0; while (i < 100000) { i++; } return i; }
+            f();
+            """));
     }
 
     [Benchmark(Baseline = true)]
@@ -280,4 +288,7 @@ public class LoopDispatchBenchmarks
 
     [Benchmark]
     public JsValue CaughtThrowLoop() => _caughtThrowLoop.Run();
+
+    [Benchmark]
+    public JsValue WhileIncrement() => _whileIncrement.Run();
 }
