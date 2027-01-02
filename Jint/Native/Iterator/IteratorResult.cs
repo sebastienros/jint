@@ -126,19 +126,27 @@ internal sealed class IteratorResult : ObjectInstance
 
     protected internal override void SetOwnProperty(JsValue property, PropertyDescriptor desc)
     {
+        if (!TrySetFieldProperty(property, desc))
+        {
+            base.SetOwnProperty(property, desc);
+        }
+    }
+
+    private protected override bool TrySetFieldProperty(JsValue property, PropertyDescriptor desc)
+    {
         if (CommonProperties.Value.Equals(property))
         {
             _valueDesc = desc;
-            return;
+            return true;
         }
 
         if (CommonProperties.Done.Equals(property))
         {
             _doneDesc = desc;
-            return;
+            return true;
         }
 
-        base.SetOwnProperty(property, desc);
+        return false;
     }
 
     public override void RemoveOwnProperty(JsValue property)

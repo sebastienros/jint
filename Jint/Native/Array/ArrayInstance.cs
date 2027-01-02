@@ -831,6 +831,76 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
         }
     }
 
+    /// <summary>
+    /// The raw store of the unchecked defines. <see cref="SetOwnProperty"/> does not use it, because its callers keep
+    /// <c>length</c> in step themselves.
+    /// </summary>
+    private protected sealed override bool TrySetFieldProperty(JsValue property, PropertyDescriptor desc)
+    {
+        if (IsArrayIndex(property, out var index))
+        {
+            TrackChanges(property, desc, isArrayIndex: true);
+            if (!desc.IsDefaultArrayValueDescriptor())
+            {
+                _objectChangeFlags |= ObjectChangeFlags.NonDefaultDataDescriptorUsage;
+            }
+
+            // a descriptor materialized for the replaced element would pass its attributes on to this one
+            _sparse?.Remove(index);
+            WriteArrayValue(index, desc);
+            if (index >= GetLength())
+            {
+                SetLengthValue(JsNumber.Create(index + 1));
+            }
+
+            return true;
+        }
+
+        if (CommonProperties.Length.Equals(property))
+        {
+            ReplaceLength(desc);
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Takes the value and the writability of <paramref name="desc"/> whatever the present length and elements allow. The
+    /// engine reads the length as a number everywhere, so a value that is no array length is refused.
+    /// </summary>
+    private void ReplaceLength(PropertyDescriptor desc)
+    {
+        if (desc.Value is not JsNumber number || number._value != (uint) number._value)
+        {
+            Throw.RangeError(_engine.Realm, "Invalid array length");
+            return;
+        }
+
+        var length = (uint) number._value;
+        if (_dense is { } dense)
+        {
+            if (length < (uint) dense.Length)
+            {
+                System.Array.Clear(dense, (int) length, dense.Length - (int) length);
+            }
+        }
+        else
+        {
+            foreach (var index in new List<uint>(_sparse!.Keys))
+            {
+                if (index >= length)
+                {
+                    _sparse.Remove(index);
+                }
+            }
+        }
+
+        _lengthDescriptor = new PropertyDescriptor(JsNumber.Create(length), desc.Writable ? PropertyFlag.OnlyWritable : PropertyFlag.AllForbidden);
+        _lengthValue = null;
+        TrackReadOnlyLength();
+    }
+
     private void TrackChanges(JsValue property, PropertyDescriptor desc, bool isArrayIndex)
     {
         EnsureInitialized();
@@ -1487,11 +1557,9 @@ public class ArrayInstance : ObjectInstance, IEnumerable<JsValue>
 
     private void WriteArrayValueUnlikely(uint index, PropertyDescriptor? value)
     {
-        if (_sparse == null)
-        {
-            ConvertToSparse();
-        }
-
+        // Not only without a sparse store: one that holds materialized descriptors stands beside the dense values, which
+        // are what a read asks for as long as they exist.
+        ConvertToSparse();
         _sparse![index] = value;
     }
 

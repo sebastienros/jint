@@ -418,6 +418,16 @@ public sealed class JsArguments : ObjectInstance
         return base.Set(property, value, receiver);
     }
 
+    /// <summary>
+    /// Nothing is stored here: a mapped index leaves the parameter map, whose value would otherwise go on hiding the
+    /// stored one.
+    /// </summary>
+    private protected override bool TrySetFieldProperty(JsValue property, PropertyDescriptor desc)
+    {
+        ParameterMap?.Delete(property);
+        return false;
+    }
+
     public override bool DefineOwnProperty(JsValue property, PropertyDescriptor desc)
     {
         EnsureInitialized();

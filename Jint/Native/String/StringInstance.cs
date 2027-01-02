@@ -146,14 +146,21 @@ internal class StringInstance : ObjectInstance, IJsPrimitive
 
     protected internal sealed override void SetOwnProperty(JsValue property, PropertyDescriptor desc)
     {
-        if (CommonProperties.Length.Equals(property))
-        {
-            _length = desc;
-        }
-        else
+        if (!TrySetFieldProperty(property, desc))
         {
             base.SetOwnProperty(property, desc);
         }
+    }
+
+    private protected sealed override bool TrySetFieldProperty(JsValue property, PropertyDescriptor desc)
+    {
+        if (CommonProperties.Length.Equals(property))
+        {
+            _length = desc;
+            return true;
+        }
+
+        return false;
     }
 
     public sealed override void RemoveOwnProperty(JsValue property)

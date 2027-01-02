@@ -275,6 +275,16 @@ public sealed class TypeReference : Constructor, IObjectWrapper
         return false;
     }
 
+    /// <summary>
+    /// Nothing is stored here: a static CLR member hides the <c>name</c>, <c>length</c> and <c>prototype</c> fields of the
+    /// function, and the property storage hides both. So the field is emptied, and the store goes to the storage.
+    /// </summary>
+    private protected override bool TrySetFieldProperty(JsValue property, PropertyDescriptor desc)
+    {
+        RemoveOwnProperty(property);
+        return false;
+    }
+
     public override bool Delete(JsValue property)
     {
         return false;
@@ -323,6 +333,11 @@ public sealed class TypeReference : Constructor, IObjectWrapper
                     _properties[key] = descriptor;
                     return descriptor;
                 }
+            }
+            else
+            {
+                // Function.GetOwnProperty answers a name that it keeps in a field without asking the storage
+                return descriptor!;
             }
         }
 

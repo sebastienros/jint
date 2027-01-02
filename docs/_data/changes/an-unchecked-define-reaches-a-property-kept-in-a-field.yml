@@ -1,0 +1,4 @@
+page: host-objects
+kind: fix
+title: "`DefineOwnPropertyUnchecked` replaces the `name`, `length` and `prototype` of a function"
+refs: [5349]
