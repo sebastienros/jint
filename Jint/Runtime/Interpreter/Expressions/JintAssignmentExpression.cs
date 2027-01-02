@@ -704,6 +704,7 @@ internal sealed class JintAssignmentExpression : JintExpression
     /// <summary>
     /// The text of a right-hand side, whose conversion reports an error at the operator: the <c>+</c> or the <c>+=</c>.
     /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private string ConvertToText(EvaluationContext context, JsValue value)
     {
         context.ReportErrorsAt(_appendingExpression ?? _expression, value);
