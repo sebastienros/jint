@@ -37,6 +37,10 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
 {
     private protected bool _initialized;
     private protected bool _extensible;
+
+    /// <summary>See <see cref="JsObject.StartShapeBuildingWithFixedNames"/>. Here and not there, because it takes no room here.</summary>
+    private protected bool _newShapesForFixedNamesOnly;
+
     private readonly ObjectClass _class;
 
     internal PropertyDictionary? _properties;
@@ -3124,10 +3128,11 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
                 // spec enumeration orders them first, which the shape's insertion-ordered keys cannot
                 // express (GetOwnPropertyKeysFromShape deopts), so admitting them would guarantee a
                 // build-then-deopt and intern junk "0"→"1"→… chains under the shared per-prototype root;
-                // they take the dictionary fallback below instead.
+                // they take the dictionary fallback below instead. An object that a write with a fixed name started to
+                // fill may be a map, and here its keys may be computed: TryShapeAddData creates no shape for those.
                 if ((_type & InternalTypes.ShapeBuilding) != InternalTypes.Empty
                     && !Shape.IsIntegerIndexLikeKey(key.Name)
-                    && jo.TryShapeAdd(in key, v))
+                    && jo.TryShapeAddData(in key, v))
                 {
                     return true;
                 }

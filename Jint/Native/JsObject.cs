@@ -202,6 +202,18 @@ public sealed partial class JsObject : ObjectInstance
     }
 
     /// <summary>
+    /// <see cref="StartShapeBuilding"/> for an object that script fills with writes such as <c>o.a = 1</c>. Only such
+    /// writes create new shapes for it. A name that may be computed takes a transition that exists, and otherwise the
+    /// object becomes a dictionary: word counts and other maps often start with a fixed name, and their keys would fill
+    /// the tree of <c>Object.prototype</c>, which every plain object shares for as long as the engine lives.
+    /// </summary>
+    internal void StartShapeBuildingWithFixedNames(Shape emptyRoot)
+    {
+        StartShapeBuilding(emptyRoot);
+        _newShapesForFixedNamesOnly = true;
+    }
+
+    /// <summary>
     /// Adds a brand-new configurable+enumerable+writable data property to a shape-mode object by
     /// transitioning to the interned child shape and storing the value in the next slot (in-object, or
     /// growing the overflow array). Returns <c>false</c> — leaving the object untouched — when a megamorphic
@@ -211,6 +223,26 @@ public sealed partial class JsObject : ObjectInstance
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal bool TryShapeAdd(in Key key, JsValue value) => TryShapeAdd(in key, value, out _);
+
+    /// <summary>
+    /// <see cref="TryShapeAdd(in Key, JsValue)"/> for a name that may come from data, see
+    /// <see cref="StartShapeBuildingWithFixedNames"/>.
+    /// </summary>
+    internal bool TryShapeAddData(in Key key, JsValue value)
+    {
+        if (!_newShapesForFixedNamesOnly)
+        {
+            return TryShapeAdd(in key, value);
+        }
+
+        if (!_shape!.TryGetChild(in key, out var child))
+        {
+            return false;
+        }
+
+        ApplyCachedShapeAdd(child, _shape.SlotCount, value);
+        return true;
+    }
 
     /// <summary>
     /// Same as <see cref="TryShapeAdd(in Key, JsValue)"/>, additionally reporting whether the shape

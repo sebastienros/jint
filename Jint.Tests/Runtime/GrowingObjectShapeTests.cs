@@ -23,7 +23,6 @@ public class GrowingObjectShapeTests
 
     [TestCase("var o = {}; o.a = 1; o.b = 2;")]
     [TestCase("var o = new Object(); o.a = 1; o.b = 2;")]
-    [TestCase("var o = {}; o.a = 1; o[key] = 2;")]
     public void FixedNamesShareAShapeFromTheSecondObject(string body)
     {
         var objects = Build(body);
@@ -64,6 +63,57 @@ public class GrowingObjectShapeTests
 
         late.Select(x => HasShape((JsObject) x)).Should().AllBeEquivalentTo(true);
         HasShape((JsObject) engine.Evaluate(shaped ? "f()" : "m('k5')")).Should().Be(shaped);
+    }
+
+    [Test]
+    public void AComputedNameFollowsATransitionThatExistsAndCreatesNone()
+    {
+        var engine = new Engine();
+        engine.Execute("""
+            function fixed() { var o = {}; o.a = 1; o.b = 2; return o; }
+            function computed(key) { var o = {}; o.a = 1; o[key] = 2; return o; }
+            fixed(); fixed(); computed('b');
+            """);
+        var root = engine.GetEmptyShape(engine.Realm.Intrinsics.Object.PrototypeObject);
+        var shapes = root.TreeSize;
+
+        var known = (JsObject) engine.Evaluate("computed('b')");
+        var unknown = (JsObject) engine.Evaluate("computed('c')");
+
+        HasShape(known).Should().BeTrue();
+        known.ShapeOf.Should().BeSameAs(((JsObject) engine.Evaluate("fixed()")).ShapeOf);
+        HasShape(unknown).Should().BeFalse();
+        root.TreeSize.Should().Be(shapes);
+        engine.Evaluate("JSON.stringify([computed('b'), computed('c')])").AsString().Should().Be("""[{"a":1,"b":2},{"a":1,"c":2}]""");
+    }
+
+    [Test]
+    public void MapsThatStartWithAFixedNameLeaveTheTreeAlone()
+    {
+        var engine = new Engine();
+        engine.Execute("""
+            function count(i) { var o = {}; o.total = 0; o['w' + (i % 8)] = 1; for (var j = 0; j < 60; j++) o['d' + i + '_' + j] = 1; return o; }
+            for (var i = 0; i < 300; i++) count(i);
+            """);
+
+        engine.GetEmptyShape(engine.Realm.Intrinsics.Object.PrototypeObject).TreeSize.Should().Be(1);
+        HasShape((JsObject) engine.Evaluate("JSON.parse('{\"late\":1}')")).Should().BeTrue();
+        engine.Evaluate("Object.keys(count(3)).length").AsNumber().Should().Be(62);
+    }
+
+    [Test]
+    public void ASetterThatIsRemovedLeavesTheWritesRight()
+    {
+        var engine = new Engine();
+
+        engine.Evaluate("""
+            var seen = [];
+            function make(v) { var o = {}; o.a = v; o.b = v; return JSON.stringify(o); }
+            Object.defineProperty(Object.prototype, 'a', { set(v) { seen.push(v); }, configurable: true });
+            for (var i = 0; i < 4; i++) make(i);
+            delete Object.prototype.a;
+            [seen.join(), make(4), make(5), make(6)].join('|');
+            """).AsString().Should().Be("""0,1,2,3|{"a":4,"b":4}|{"a":5,"b":5}|{"a":6,"b":6}""");
     }
 
     [Test]

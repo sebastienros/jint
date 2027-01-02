@@ -59,7 +59,8 @@ internal sealed class Shape
     // - a whole layout at once goes through AddRange, which refuses nothing. Engine.LiteralShapeBudget bounds object
     //   literals, and Engine.HostShapeTransitionBudget a JsObjectLayout.
     // - the first property that a write with a fixed name adds to {} goes the way of the literals, see
-    //   Engine.TryEnsureFirstShape.
+    //   Engine.TryEnsureFirstShape. For such an object only writes with fixed names create shapes, see
+    //   JsObject.StartShapeBuildingWithFixedNames.
     internal const int MaxTreeSize = 16 * 1024;
 
     // The root of this tree, itself for the root. A reference, because a literal may have thousands of names and

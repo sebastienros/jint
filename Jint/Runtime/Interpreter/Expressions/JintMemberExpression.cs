@@ -2145,7 +2145,7 @@ internal sealed class JintMemberExpression : JintExpression
             && ReferenceEquals(addCache.FromShape, emptyShape)
             && PrototypesAreUnchanged(addCache, target))
         {
-            target.StartShapeBuilding(emptyShape);
+            target.StartShapeBuildingWithFixedNames(emptyShape);
             target.ApplyCachedShapeAdd(addCache.ToShape, addCache.Slot, value);
             return true;
         }
@@ -2159,7 +2159,7 @@ internal sealed class JintMemberExpression : JintExpression
             return false;
         }
 
-        target.StartShapeBuilding(emptyShape);
+        target.StartShapeBuildingWithFixedNames(emptyShape);
         return TryPopulateAndApplyShapeAdd(target, emptyShape, determinedProperty, value);
     }
 
