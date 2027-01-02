@@ -1107,8 +1107,10 @@ public class StructuredCloneTests
             "IteratorHelperPrototype._iteratorPrototype",
             "IteratorPrototype._originalIteratorFunction",
             "IteratorPrototype._originalNextFunction",
+            "MapPrototype.<OriginalSetFunction>k__BackingField",
             "RegExpPrototype._defaultExec",
             "RegExpPrototype._execFunction",
+            "SetPrototype.<OriginalAddFunction>k__BackingField",
             "UrlSearchParamsPrototype._iteratorPrototype",
             "WeakSetPrototype.<OriginalAddFunction>k__BackingField",
         ];
