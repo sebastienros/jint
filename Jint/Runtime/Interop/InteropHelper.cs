@@ -315,6 +315,16 @@ internal sealed class InteropHelper
                     return ScoreForDifferentTypeButFittingNumberRange;
                 }
 
+                if (paramType == typeof(IntPtr) && FitsIntPtr(numValue))
+                {
+                    return ScoreForDifferentTypeButFittingNumberRange;
+                }
+
+                if (paramType == typeof(UIntPtr) && FitsUIntPtr(numValue))
+                {
+                    return ScoreForDifferentTypeButFittingNumberRange;
+                }
+
                 // check if we can narrow without exception throwing versions (CanChangeType). The comparisons read
                 // the double itself rather than a (int) cast of it, which for an out-of-range value produces a
                 // framework-dependent number - .NET saturates the conversion, .NET Framework does not - and the
@@ -375,6 +385,11 @@ internal sealed class InteropHelper
         if (CanChangeType(objectValue, paramType))
         {
             // forcing conversion isn't ideal, but works, especially for int -> double for example
+            return 3;
+        }
+
+        if (objectValue is double doubleValue && TryConvertNumberToNativeInt(doubleValue, paramType, out _))
+        {
             return 3;
         }
 
@@ -723,6 +738,9 @@ internal sealed class InteropHelper
     // (double) long.MaxValue rounds up to 2^63 which overflows long, the bound must be exclusive
     private const double LongMaxValueExclusiveUpperBound = 9223372036854775808d;
 
+    // (double) ulong.MaxValue rounds up to 2^64 which overflows ulong, the bound must be exclusive
+    private const double ULongMaxValueExclusiveUpperBound = 18446744073709551616d;
+
     /// <summary>
     /// Whether an <see cref="int"/> can hold this value. Asked by overload scoring and by the conversion it
     /// scores for, so the two cannot disagree about what fits.
@@ -736,6 +754,64 @@ internal sealed class InteropHelper
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool FitsInt64(double value) => value is >= long.MinValue and < LongMaxValueExclusiveUpperBound;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool FitsUInt32(double value) => value is >= uint.MinValue and <= uint.MaxValue;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool FitsUInt64(double value) => value is >= ulong.MinValue and < ULongMaxValueExclusiveUpperBound;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool FitsIntPtr(double value) => IntPtr.Size == 8 ? FitsInt64(value) : FitsInt32(value);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool FitsUIntPtr(double value) => UIntPtr.Size == 8 ? FitsUInt64(value) : FitsUInt32(value);
+
+    /// <summary>
+    /// Converts a JavaScript number (<see cref="double"/>) to <see cref="IntPtr"/> or <see cref="UIntPtr"/>
+    /// using the same banker's rounding and range check that <see cref="Convert.ChangeType(object, Type, IFormatProvider)"/>
+    /// applies to <see cref="long"/> and <see cref="ulong"/>, bounded to the platform's pointer width.
+    /// </summary>
+    internal static bool TryConvertNumberToNativeInt(double value, Type targetType, [NotNullWhen(true)] out object? converted)
+    {
+        if (targetType == typeof(IntPtr))
+        {
+            var rounded = Math.Round(value, MidpointRounding.ToEven);
+            if (IntPtr.Size == 8)
+            {
+                if (FitsInt64(rounded))
+                {
+                    converted = new IntPtr((long) rounded);
+                    return true;
+                }
+            }
+            else if (FitsInt32(rounded))
+            {
+                converted = new IntPtr((int) rounded);
+                return true;
+            }
+        }
+        else if (targetType == typeof(UIntPtr))
+        {
+            var rounded = Math.Round(value, MidpointRounding.ToEven);
+            if (UIntPtr.Size == 8)
+            {
+                if (FitsUInt64(rounded))
+                {
+                    converted = new UIntPtr((ulong) rounded);
+                    return true;
+                }
+            }
+            else if (FitsUInt32(rounded))
+            {
+                converted = new UIntPtr((uint) rounded);
+                return true;
+            }
+        }
+
+        converted = null;
+        return false;
+    }
 
     /// <summary>
     /// Fast conversion for the dominant numeric argument shapes, avoiding the generic

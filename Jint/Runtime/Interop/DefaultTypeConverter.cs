@@ -602,6 +602,23 @@ public class DefaultTypeConverter : ClrTypeConverter
             return true;
         }
 
+        if (value is double numberValue && (type == typeof(IntPtr) || type == typeof(UIntPtr)))
+        {
+            if (InteropHelper.TryConvertNumberToNativeInt(numberValue, type, out converted))
+            {
+                return true;
+            }
+
+            var overflow = new OverflowException($"Value {numberValue} is outside the range of {type}.");
+            if (propagateException)
+            {
+                ThrowRefusal(overflow);
+            }
+
+            problemMessage = overflow.Message;
+            return false;
+        }
+
         // A probe (overload scoring asks TryConvert of every candidate it has no rule for, #4337) must not pay a
         // first-chance exception for a conversion Convert.ChangeType is certain to refuse, so take the very path the
         // catch below takes, minus the throw. A caller that asked for the exception to propagate still gets it from
@@ -881,6 +898,17 @@ public class DefaultTypeConverter : ClrTypeConverter
             }
         }
 #endif
+
+        var targetType = Nullable.GetUnderlyingType(conversionType) ?? conversionType;
+        if (value is double numberValue && (targetType == typeof(IntPtr) || targetType == typeof(UIntPtr)))
+        {
+            if (InteropHelper.TryConvertNumberToNativeInt(numberValue, targetType, out var nativeValue))
+            {
+                return nativeValue;
+            }
+
+            throw new OverflowException($"Value {numberValue} is outside the range of {targetType}.");
+        }
 
         if (value == null || value is IConvertible)
             return System.Convert.ChangeType(value, conversionType, provider);
