@@ -530,6 +530,32 @@ public class DirectBodyTests
         }
         f(2)
         """,
+        """
+        function g() { return 1; }
+        function f(n) {
+            for (let i = 0; i < 1; i++) {
+                n;
+                for (const x of g()) { }
+            }
+        }
+        f(3)
+        """,
+        """
+        function g() { return 1; }
+        function f(n) {
+            while (true)
+                for (const x of g()) ;
+        }
+        f(3)
+        """,
+        """
+        function g() { return 1; }
+        for (let i = 0; i < 1; i++) {
+            i;
+            for (const x of g()) { }
+        }
+        'nobody reads the value of the loop';
+        """,
     ];
 
     private static Engine CreateEngine(Action<Options>? configure = null)
