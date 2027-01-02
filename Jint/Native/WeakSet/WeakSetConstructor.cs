@@ -1,7 +1,6 @@
 using Jint.Native.Function;
 using Jint.Native.Iterator;
 using Jint.Native.Object;
-using Jint.Native.Promise;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
 
@@ -50,60 +49,28 @@ internal sealed class WeakSetConstructor : Constructor
                 Throw.TypeError(_realm, "add must be callable");
             }
 
-            // Read an array by index in place of its iterator while that is unobservable: the built-in adder, the
-            // built-in iterator, and no `return` for a throwing adder's IteratorClose to call. Each step makes the one
-            // %ArrayIteratorPrototype%.next would (https://tc39.es/ecma262/#sec-%arrayiteratorprototype%.next): the
-            // length read again, so a getter that grows or shrinks the array is seen, and a hole read as undefined,
-            // which the adder refuses (https://tc39.es/ecma262/#sec-weakset-iterable, sebastienros/jint#4761).
-            JsValue? iteratorMethod = null;
-            if (arg1 is JsArray array
-                && ReferenceEquals(adder, _realm.Intrinsics.WeakSet.PrototypeObject.OriginalAddFunction)
-                && array.HasOriginalIterator(out iteratorMethod)
-                && (!_engine._builtinIteratorChainMayHaveReturn || array.OriginalIteratorInheritsNoReturnMethod))
-            {
-                for (uint index = 0; index < array.GetLength(); index++)
-                {
-                    // Check constraints periodically so a huge source array cannot run uninterrupted.
-                    if (index > 0 && index % Engine.ConstraintCheckInterval == 0)
-                    {
-                        _engine.Constraints.Check();
-                    }
-
-                    set.WeakSetAdd(array.GetElement(index));
-                }
-
-                return set;
-            }
-
-            if (!arg1.TryGetIteratorFromRead(_realm, iteratorMethod, out var iterator))
-            {
-                Throw.TypeError(_realm, "The value is not iterable");
-            }
-
-            var iterable = new IteratorRecord(iterator);
-            Exception? interruption = null;
-            try
-            {
-                var args = new JsValue[1];
-                while (iterable.TryIteratorStepValue(out var nextValue))
-                {
-                    args[0] = nextValue;
-                    adder.Call(set, args);
-                    _engine.CheckAmortizedConstraintsAfterNativeStep();
-                }
-            }
-            catch (Exception e) when (Interruption.Note(e, out interruption))
-            {
-                throw;
-            }
-            finally
-            {
-                // Step 8.d closes for the adder's own abrupt completion (step 8.c); step 8.a's does
-                // not, and [[Done]] is what tells the two apart on every iteration, not just the first.
-                iterable.CloseIfNotDone(CompletionType.Throw, interruption);
-            }
+            IteratorProtocol.AddValuesFromIterable(
+                _realm,
+                set,
+                arg1,
+                adder,
+                _realm.Intrinsics.WeakSet.PrototypeObject.OriginalAddFunction,
+                new ValueAdder(set));
         }
 
         return set;
+    }
+
+    /// <summary>What the original <c>WeakSet.prototype.add</c> does, which runs no script.</summary>
+    private readonly struct ValueAdder : IValueAdder
+    {
+        private readonly JsWeakSet _set;
+
+        internal ValueAdder(JsWeakSet set)
+        {
+            _set = set;
+        }
+
+        public void Add(JsValue value) => _set.WeakSetAdd(value);
     }
 }

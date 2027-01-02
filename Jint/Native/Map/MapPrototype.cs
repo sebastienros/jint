@@ -4,6 +4,7 @@ using Jint.Native.Function;
 using Jint.Native.Object;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
+using FunctionInstance = Jint.Native.Function.Function;
 
 namespace Jint.Native.Map;
 
@@ -20,6 +21,10 @@ internal sealed partial class MapPrototype : Prototype
     private readonly MapConstructor _mapConstructor;
 
     [JsSymbol("ToStringTag", Flags = PropertyFlag.Configurable)] private static readonly JsString MapToStringTag = new("Map");
+
+    // Captured by CreateProperties_Generated (via CaptureField below); the constructor compares the adder it read with
+    // this to detect one that script replaced.
+    internal FunctionInstance OriginalSetFunction { get; private set; } = null!;
 
     internal MapPrototype(
         Engine engine,
@@ -129,7 +134,8 @@ internal sealed partial class MapPrototype : Prototype
     /// framed path. The stored value is never converted either, hence <c>LeafArg1 = AnyValue</c>.
     /// </remarks>
     [JsFunction(Name = "set", FastCall = true, Leaf = true,
-        LeafReceiver = FastCallGuard.Map, LeafArg0 = FastCallGuard.AnyValue, LeafArg1 = FastCallGuard.AnyValue)]
+        LeafReceiver = FastCallGuard.Map, LeafArg0 = FastCallGuard.AnyValue, LeafArg1 = FastCallGuard.AnyValue,
+        CaptureField = nameof(OriginalSetFunction))]
     private JsValue MapSet(JsValue thisObject, JsValue key, JsValue value)
     {
         var map = AssertMapInstance(thisObject);

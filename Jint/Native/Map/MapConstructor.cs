@@ -34,14 +34,14 @@ public sealed partial class MapConstructor : Constructor
         CreateSymbols_Generated();
     }
 
-    public JsMap Construct() => ConstructMap(this);
+    public JsMap Construct() => ConstructMap(this, capacity: 0);
 
     /// <summary>
     /// https://tc39.es/ecma262/#sec-map-iterable
     /// </summary>
     public override ObjectInstance Construct(JsCallArguments arguments, JsValue newTarget)
     {
-        var map = ConstructMap(newTarget);
+        var map = ConstructMap(newTarget, KeyedCollectionData.GetInitialCapacity(arguments.At(0)));
 
         if (arguments.Length > 0 && !arguments[0].IsNullOrUndefined())
         {
@@ -54,13 +54,20 @@ public sealed partial class MapConstructor : Constructor
 
             var iterator = arguments.At(0).GetIterator(_realm);
 
-            IteratorProtocol.AddEntriesFromIterable(_realm, map, iterator, adder);
+            if (ReferenceEquals(adder, _realm.Intrinsics.Map.PrototypeObject.OriginalSetFunction))
+            {
+                IteratorProtocol.AddEntriesFromIterable(_realm, _engine, iterator, new EntryAdder(map));
+            }
+            else
+            {
+                IteratorProtocol.AddEntriesFromIterable(_realm, map, iterator, adder);
+            }
         }
 
         return map;
     }
 
-    private JsMap ConstructMap(JsValue newTarget)
+    private JsMap ConstructMap(JsValue newTarget, int capacity)
     {
         if (newTarget.IsUndefined())
         {
@@ -69,7 +76,7 @@ public sealed partial class MapConstructor : Constructor
 
         if (ReferenceEquals(newTarget, this))
         {
-            return new JsMap(_engine)
+            return new JsMap(_engine, capacity)
             {
                 _prototype = PrototypeObject
             };
@@ -104,5 +111,18 @@ public sealed partial class MapConstructor : Constructor
     private static JsValue Species(JsValue thisObject)
     {
         return thisObject;
+    }
+
+    /// <summary>What the original <c>Map.prototype.set</c> does, which runs no script.</summary>
+    private readonly struct EntryAdder : IEntryAdder
+    {
+        private readonly JsMap _map;
+
+        internal EntryAdder(JsMap map)
+        {
+            _map = map;
+        }
+
+        public void Add(JsValue key, JsValue value) => _map.Set(key, value);
     }
 }

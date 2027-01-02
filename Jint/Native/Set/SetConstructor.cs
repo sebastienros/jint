@@ -1,6 +1,6 @@
 using Jint.Native.Function;
+using Jint.Native.Iterator;
 using Jint.Native.Object;
-using Jint.Native.Promise;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
 
@@ -28,14 +28,14 @@ public sealed partial class SetConstructor : Constructor
 
     protected override void Initialize() => CreateSymbols_Generated();
 
-    public JsSet Construct() => ConstructSet(this);
+    public JsSet Construct() => ConstructSet(this, capacity: 0);
 
     /// <summary>
     /// https://tc39.es/ecma262/#sec-set-iterable
     /// </summary>
     public override ObjectInstance Construct(JsCallArguments arguments, JsValue newTarget)
     {
-        var set = ConstructSet(newTarget);
+        var set = ConstructSet(newTarget, KeyedCollectionData.GetInitialCapacity(arguments.At(0)));
 
         if (arguments.Length > 0 && !arguments[0].IsNullOrUndefined())
         {
@@ -46,35 +46,19 @@ public sealed partial class SetConstructor : Constructor
                 Throw.TypeError(_realm, "add must be callable");
             }
 
-            var iterable = arguments.At(0).GetIterator(_realm);
-
-            Exception? interruption = null;
-            try
-            {
-                var args = new JsValue[1];
-                while (iterable.TryIteratorStepValue(out var nextValue))
-                {
-                    args[0] = nextValue;
-                    adder.Call(set, args);
-                    _engine.CheckAmortizedConstraintsAfterNativeStep();
-                }
-            }
-            catch (Exception e) when (Interruption.Note(e, out interruption))
-            {
-                throw;
-            }
-            finally
-            {
-                // Step 8.d closes for the adder's own abrupt completion (step 8.c); step 8.a's does
-                // not, and [[Done]] is what tells the two apart on every iteration, not just the first.
-                iterable.CloseIfNotDone(CompletionType.Throw, interruption);
-            }
+            IteratorProtocol.AddValuesFromIterable(
+                _realm,
+                set,
+                arguments[0],
+                adder,
+                _realm.Intrinsics.Set.PrototypeObject.OriginalAddFunction,
+                new ValueAdder(set));
         }
 
         return set;
     }
 
-    private JsSet ConstructSet(JsValue newTarget)
+    private JsSet ConstructSet(JsValue newTarget, int capacity)
     {
         if (newTarget.IsUndefined())
         {
@@ -83,7 +67,7 @@ public sealed partial class SetConstructor : Constructor
 
         if (ReferenceEquals(newTarget, this))
         {
-            return new JsSet(_engine)
+            return new JsSet(_engine, new KeyedCollectionData(capacity))
             {
                 _prototype = PrototypeObject
             };
@@ -100,5 +84,18 @@ public sealed partial class SetConstructor : Constructor
     private static JsValue Species(JsValue thisObject)
     {
         return thisObject;
+    }
+
+    /// <summary>What the original <c>Set.prototype.add</c> does, which runs no script.</summary>
+    private readonly struct ValueAdder : IValueAdder
+    {
+        private readonly JsSet _set;
+
+        internal ValueAdder(JsSet set)
+        {
+            _set = set;
+        }
+
+        public void Add(JsValue value) => _set.Add(value.CanonicalizeKeyedCollectionKey());
     }
 }

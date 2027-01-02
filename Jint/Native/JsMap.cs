@@ -8,9 +8,9 @@ public sealed class JsMap : ObjectInstance, IEnumerable<KeyValuePair<JsValue, Js
 {
     internal readonly KeyedCollectionData _data;
 
-    internal JsMap(Engine engine) : base(engine)
+    internal JsMap(Engine engine, int capacity = 0) : base(engine)
     {
-        _data = new KeyedCollectionData();
+        _data = new KeyedCollectionData(capacity);
         // Every Map reaches this constructor, subclass instances included, so the bit is exactly the
         // brand MapPrototype's methods check. It is set here rather than passed through the internal
         // ObjectInstance constructor because that one skips DeriveAccessSemantics, and this type does
@@ -68,11 +68,7 @@ public sealed class JsMap : ObjectInstance, IEnumerable<KeyValuePair<JsValue, Js
 
     public new void Set(JsValue key, JsValue value)
     {
-        if (key is JsNumber number && number.IsNegativeZero())
-        {
-            key = JsNumber.PositiveZero;
-        }
-        _data.Set(key, value);
+        _data.Set(key.CanonicalizeKeyedCollectionKey(), value);
     }
 
     /// <summary>

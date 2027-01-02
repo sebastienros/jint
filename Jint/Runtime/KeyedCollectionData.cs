@@ -93,6 +93,18 @@ internal sealed class KeyedCollectionData
         _index = new Dictionary<JsValue, int>(capacity, SameValueZeroComparer.Instance);
     }
 
+    /// <summary>
+    /// How much room a collection made from <paramref name="iterable"/> starts with. Nothing script can observe is read.
+    /// An array can repeat its elements or have more holes than elements, so it gets room for a small number at most.
+    /// </summary>
+    internal static int GetInitialCapacity(JsValue iterable) => iterable switch
+    {
+        JsArray array => (int) Math.Min(array.GetLength(), 128),
+        JsMap map => map.Size,
+        JsSet set => set.Size,
+        _ => 0,
+    };
+
     /// <summary>The number of live entries — the spec's SetDataSize.</summary>
     internal int Count => _index.Count;
 
