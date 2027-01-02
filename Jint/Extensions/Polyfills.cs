@@ -540,6 +540,25 @@ internal static class MathPolyfills
             return value < min ? min : value > max ? max : value;
         }
 #endif
+
+#if !NET5_0_OR_GREATER
+        /// <summary>The 128 bits of a product: the upper half is returned, the lower half is in <paramref name="low"/>.</summary>
+        public static ulong BigMul(ulong a, ulong b, out ulong low)
+        {
+            var aLow = (ulong) (uint) a;
+            var aHigh = a >> 32;
+            var bLow = (ulong) (uint) b;
+            var bHigh = b >> 32;
+
+            // None of the three sums can exceed 64 bits: (2^32 - 1)^2 + 2 * (2^32 - 1) is 2^64 - 1.
+            var lowProduct = aLow * bLow;
+            var middle = aHigh * bLow + (lowProduct >> 32);
+            var otherMiddle = aLow * bHigh + (uint) middle;
+
+            low = (otherMiddle << 32) | (uint) lowProduct;
+            return aHigh * bHigh + (middle >> 32) + (otherMiddle >> 32);
+        }
+#endif
     }
 }
 

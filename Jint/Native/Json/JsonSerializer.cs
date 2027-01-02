@@ -640,22 +640,9 @@ public sealed class JsonSerializer
         {
             var doubleValue = ((JsNumber) value)._value;
 
-            if (value.IsInteger())
+            if (double.IsFinite(doubleValue))
             {
-                json.Append((long) doubleValue);
-                return SerializeResult.NotUndefined;
-            }
-
-            var isFinite = double.IsFinite(doubleValue);
-            if (isFinite)
-            {
-                if (TypeConverter.CanBeStringifiedAsLong(doubleValue))
-                {
-                    json.Append((long) doubleValue);
-                    return SerializeResult.NotUndefined;
-                }
-
-                json.Append(NumberPrototype.ToNumberString(doubleValue));
+                TypeConverter.AppendNumber(ref json, doubleValue);
                 return SerializeResult.NotUndefined;
             }
 

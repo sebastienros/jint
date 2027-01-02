@@ -880,6 +880,7 @@ ecma262 sec-symbol.prototype.tostring
 ecma262 sec-symbol.prototype.valueof
 ecma262 sec-symboldescriptivestring
 ecma262 sec-systemtimezoneidentifier
+ecma262 sec-template-literals-runtime-semantics-evaluation
 ecma262 sec-testintegritylevel
 ecma262 sec-thenfinallyfunctions
 ecma262 sec-thisnumbervalue
