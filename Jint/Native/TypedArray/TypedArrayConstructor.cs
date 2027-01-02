@@ -131,7 +131,6 @@ public abstract partial class TypedArrayConstructor : Constructor
 
         var elementType = o._arrayElementType;
         var srcType = srcArray._arrayElementType;
-        var srcElementSize = srcType.GetElementSize();
         var srcByteOffset = srcArray._byteOffset;
 
         var srcRecord = IntrinsicTypedArrayPrototype.MakeTypedArrayWithBufferWitnessRecord(srcArray, ArrayBufferOrder.SeqCst);
@@ -159,17 +158,7 @@ public abstract partial class TypedArrayConstructor : Constructor
                 Throw.TypeError(_realm, "Content types differ");
             }
 
-            var srcByteIndex = srcByteOffset;
-            var targetByteIndex = 0;
-            var count = elementLength;
-            while (count > 0)
-            {
-                var value = srcData.GetValueFromBuffer(srcByteIndex, srcType, isTypedArray: true, ArrayBufferOrder.Unordered);
-                data.SetValueInBuffer(targetByteIndex, elementType, value, isTypedArray: true, ArrayBufferOrder.Unordered);
-                srcByteIndex += srcElementSize;
-                targetByteIndex += elementSize;
-                count--;
-            }
+            IntrinsicTypedArrayPrototype.ConvertElements(_engine, srcData, srcByteOffset, srcType, data, 0, elementType, elementLength);
         }
 
         o._viewedArrayBuffer = data;
@@ -287,12 +276,17 @@ public abstract partial class TypedArrayConstructor : Constructor
         o._byteOffset = (int) offset;
     }
 
-    private static void InitializeTypedArrayFromList(JsTypedArray o, List<JsValue> values)
+    private void InitializeTypedArrayFromList(JsTypedArray o, List<JsValue> values)
     {
         var len = values.Count;
         o.AllocateTypedArrayBuffer((uint) len);
         for (var k = 0; k < len; ++k)
         {
+            if (k > 0 && k % Engine.ConstraintCheckInterval == 0)
+            {
+                _engine.Constraints.Check();
+            }
+
             o[k] = values[k];
         }
     }
@@ -300,13 +294,18 @@ public abstract partial class TypedArrayConstructor : Constructor
     /// <summary>
     /// https://tc39.es/ecma262/#sec-initializetypedarrayfromarraylike
     /// </summary>
-    private static void InitializeTypedArrayFromArrayLike(JsTypedArray o, ObjectInstance arrayLike)
+    private void InitializeTypedArrayFromArrayLike(JsTypedArray o, ObjectInstance arrayLike)
     {
         var operations = ArrayOperations.For(arrayLike, forWrite: false);
         var len = operations.GetLongLength();
         o.AllocateTypedArrayBuffer(len);
         for (uint k = 0; k < len; ++k)
         {
+            if (k > 0 && k % Engine.ConstraintCheckInterval == 0)
+            {
+                _engine.Constraints.Check();
+            }
+
             o[(int) k] = operations.Get(k);
         }
     }

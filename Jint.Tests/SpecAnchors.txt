@@ -74,6 +74,7 @@ ecma262 sec-%typedarray%.prototype.some
 ecma262 sec-%typedarray%.prototype.sort
 ecma262 sec-%typedarray%.prototype.subarray
 ecma262 sec-%typedarray%.prototype.tolocalestring
+ecma262 sec-%typedarray%.prototype.tosorted
 ecma262 sec-%typedarray%.prototype.values
 ecma262 sec-%typedarray%.prototype.with
 ecma262 sec-%wrapforvaliditeratorprototype%-object
@@ -433,6 +434,7 @@ ecma262 sec-initializehostdefinedrealm
 ecma262 sec-initializeinstanceelements
 ecma262 sec-initializetypedarrayfromarraybuffer
 ecma262 sec-initializetypedarrayfromarraylike
+ecma262 sec-initializetypedarrayfromlist
 ecma262 sec-initializetypedarrayfromtypedarray
 ecma262 sec-innermoduleevaluation
 ecma262 sec-installerrorcause
