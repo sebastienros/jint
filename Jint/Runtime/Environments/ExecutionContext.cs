@@ -58,26 +58,25 @@ internal readonly struct ExecutionContext : IRefStackElement
     public readonly bool Strict;
 
     /// <summary>
-    /// How many calls were on the call stack when this context began. <see cref="ExecutionContextStack"/> keeps it for a
-    /// context that can share its environment with the one below; for the others it has no meaning, see
-    /// <see cref="RunsInOwnEnvironment"/>.
+    /// How many calls were on the call stack when this context began, or <see cref="HasOwnCall"/>.
     /// </summary>
     public readonly int Calls;
 
     /// <summary>
-    /// Whether this is the context of a function that has an environment of its own, so that the calls it made can be told
-    /// by their environment.
+    /// The <see cref="Calls"/> of a function that has a frame on the call stack: its own call was the innermost one when it
+    /// began. Most functions begin this way, and need no number.
     /// </summary>
-    public bool RunsInOwnEnvironment => Function is not null && !ReferenceEquals(VariableEnvironment, Function._environment);
+    internal const int HasOwnCall = -1;
 
     public bool IsVacant => Realm is null;
 
     /// <summary>
-    /// Makes the context at <paramref name="target"/>, a place in the array of a stack, equal to this one.
+    /// Makes the context at <paramref name="target"/>, a place in the array of a stack, equal to this one, except for its
+    /// <paramref name="calls"/>.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal void WriteTo(ref ExecutionContext target)
-        => Write(ref target, ScriptOrModule, LexicalEnvironment, VariableEnvironment, PrivateEnvironment, Realm, Function, Generator, ParserOptions, AsyncFunction, AsyncGenerator, Strict);
+    internal void WriteTo(ref ExecutionContext target, int calls)
+        => Write(ref target, ScriptOrModule, LexicalEnvironment, VariableEnvironment, PrivateEnvironment, Realm, Function, Generator, ParserOptions, AsyncFunction, AsyncGenerator, Strict, calls);
 
     /// <summary>
     /// Writes every field of the context at <paramref name="target"/>, a place in the array of a stack.
@@ -95,7 +94,8 @@ internal readonly struct ExecutionContext : IRefStackElement
         ParserOptions? parserOptions,
         AsyncFunctionInstance? asyncFunction,
         AsyncGeneratorInstance? asyncGenerator,
-        bool strict)
+        bool strict,
+        int calls)
     {
         ReferenceField.SetReadOnly(in target.ScriptOrModule, scriptOrModule);
         ReferenceField.SetReadOnly(in target.LexicalEnvironment, lexicalEnvironment);
@@ -110,6 +110,7 @@ internal readonly struct ExecutionContext : IRefStackElement
         // MA0168: see ExecutionContextStack.ReplaceTopStrict.
 #pragma warning disable MA0168
         Unsafe.AsRef(in target.Strict) = strict;
+        Unsafe.AsRef(in target.Calls) = calls;
 #pragma warning restore MA0168
     }
 

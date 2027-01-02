@@ -31,6 +31,7 @@ public class MethodCallBenchmark
     private IsolatedScript _methodCallCaptured;
     private IsolatedScript _freeFunctionCall;
     private IsolatedScript _earlyReturnCall;
+    private IsolatedScript _arrowWithoutParametersCall;
 
     /// <summary>Also the script of the recursion-limit pair in <see cref="ConstrainedExecutionBenchmark"/>.</summary>
     internal const string FreeFunctionCallSource = """
@@ -75,6 +76,13 @@ public class MethodCallBenchmark
             s;
             """, strict: true), CreateEngine);
 
+        _arrowWithoutParametersCall = IsolatedScript.Warm(Engine.PrepareScript("""
+            const f = () => 1;
+            var s = 0;
+            for (var i = 0; i < 1000000; i++) { s = f(); }
+            s;
+            """, strict: true), CreateEngine);
+
         _arrayPushPop = IsolatedScript.Warm(Engine.PrepareScript(
             "var a = []; for (var i = 0; i < 1000000; i++) { a.push(i); a.pop(); } a.length;", strict: true), CreateEngine);
         _userProtoMethod = IsolatedScript.Warm(Engine.PrepareScript("""
@@ -100,6 +108,13 @@ public class MethodCallBenchmark
     /// </summary>
     [Benchmark]
     public JsValue EarlyReturnCall() => _earlyReturnCall.Run();
+
+    /// <summary>
+    /// The smallest call there is: nothing to bind, so the function runs without an environment of its own.
+    /// <c>ArrayCallbackBenchmark.ForEachWithoutParameters</c> is the same as a callback.
+    /// </summary>
+    [Benchmark]
+    public JsValue ArrowWithoutParametersCall() => _arrowWithoutParametersCall.Run();
 
     // Prototype-method calls — resolved on the receiver's prototype, the case the prototype-method inline
     // cache targets (own-method calls above already hit the own-property cache). Prepared in Setup().

@@ -55,6 +55,17 @@ public class CallbackFrameTests
         ["let depth = 0;\nfunction f() { if (depth++ > 0) { HIT } return +{ valueOf: f }; }\nf();", "f < f"],
         ["let depth = 0;\nfunction f(a) { if (depth++ > 0) { HIT } return +{ valueOf: f }; }\nf();", "f < f"],
 
+        // A function without an environment of its own is on both sides: called, constructed, and run without a call.
+        ["let depth = 0;\nfunction f() { if (depth++ > 1) { HIT } return depth === 1 ? f() : +{ valueOf: f }; }\nf();", "f < f < f"],
+        ["let depth = 0;\nfunction f() { if (depth++ > 1) { HIT } return depth === 1 ? +{ valueOf: f } : f(); }\nf();", "f < f < f"],
+        ["let depth = 0;\nfunction f() { if (depth++ > 1) { HIT } return depth === 1 ? [1].map(f) : f(); }\nf();", "f < f < map < f"],
+        ["let depth = 0;\nfunction f() { if (depth++ > 1) { HIT } return depth === 1 ? f() : [1].map(f); }\nf();", "f < map < f < f"],
+        ["let depth = 0;\nconst f = () => { if (depth++ > 1) { HIT } f(); };\n[1].map(() => { f(); });", "f < f < f < (anonymous) < map"],
+        ["let depth = 0;\nfunction f() { if (depth++ > 1) { HIT } f(); }\n[1].map(function cb(x) { f(); });", "f < f < f < cb < map"],
+        ["let depth = 0;\nfunction f() { if (depth++ > 0) { HIT } new f(); }\n[1].map(function cb() { f(); });", "f < f < cb < map"],
+        ["let depth = 0;\nfunction f() { if (depth++ > 0) { HIT } new f(); }\n[1].map(function cb(x) { f(); });", "f < f < cb < map"],
+        ["let depth = 0;\nfunction f() { if (depth++ > 0) { HIT } Reflect.construct(f, []); }\n[1].map(function cb() { f(); });", "f < construct < f < cb < map"],
+
         // constructors
         ["class A { constructor() { HIT } }\nclass B extends A { constructor() { super(); } }\nnew B();", "A < B"],
         ["class A { constructor() { HIT } }\nclass B extends A { }\nclass C extends B { }\nnew C();", "A < C"],
@@ -131,6 +142,70 @@ public class CallbackFrameTests
 
         Stack("({ get x() { return [].reduce(null); } }).x").Should().Be("reduce < get x");
         Stack("[1].map(() => 1n + 1)").Should().Be("(anonymous) < map");
+    }
+
+    /// <summary>
+    /// The environment of a call serves the next one while a closure still holds it, when the closure reads nothing from it.
+    /// </summary>
+    [TestCase("function p(m) { if (m) return () => q(); HIT }\nconst q = p; const a = p(true); a();", "p < a")]
+    [TestCase("function p(m) { if (m === true) return () => [1].map(q); HIT }\nconst q = p; const a = p(true); a();", "p < map < a")]
+    [TestCase("function* g() { yield () => it.next(); HIT }\nconst it = g(); const a = it.next().value; a();", "g < next < a")]
+    public void AnEnvironmentThatIsUsedAgainMovesNoFrame(string code, string expected)
+    {
+        var engine = new Engine();
+        for (var i = 0; i < 2; i++)
+        {
+            var exception = Caught.Exception(() => engine.Evaluate("{ " + code.Replace("HIT", "1n + 1;") + " }", "a.js")).Should().BeOfType<JavaScriptException>().Subject;
+            NamesOf(exception.JavaScriptStackTrace!).Should().Be(expected);
+        }
+    }
+
+    [TestCase("", "f")]
+    [TestCase("await null;", "f")]
+    public void AnAsyncFunctionHasOneFrame(string before, string expected)
+    {
+        var engine = new Engine();
+        engine.Execute("let stack; async function f() { " + before + " stack = new Error().stack; }\nf();", "a.js");
+
+        NamesOf(engine.Evaluate("stack").AsString()).Should().Be(expected);
+    }
+
+    [TestCase("null.x;")]
+    [TestCase("1n + 1;")]
+    [TestCase("null.f();")]
+    public void AnErrorWhileAnotherOneIsMadeKeepsItsFunction(string code)
+    {
+        var engine = new Engine();
+        engine.Execute("let inner; try { new TypeError({ toString() { " + code + " } }); } catch (e) { inner = e; }", "a.js");
+
+        NamesOf(engine.Evaluate("inner.stack").AsString()).Should().Be("toString < TypeError");
+        NamesOf(engine.Evaluate("new TypeError({ toString() { return 'm'; } }).stack", "a.js").AsString()).Should().BeEmpty();
+    }
+
+    [TestCase("[1].map(caller);", "called < map")]
+    [TestCase("caller();", "called")]
+    [TestCase("[1].map(function cb() { caller(); });", "called < cb < map")]
+    [TestCase("[1].map(function cb(x) { caller(); });", "called < cb < map")]
+    public void ATailCallTakesThePlaceOfItsCaller(string script, string expected)
+    {
+        var engine = new Engine();
+        engine.Execute("let stack; function called() { stack = new Error().stack; } function caller() { 'use strict'; return called(); }");
+
+        engine.Execute(script, "a.js");
+
+        NamesOf(engine.Evaluate("stack").AsString()).Should().Be(expected);
+    }
+
+    [TestCase("[1].map(function cb() { f(); });")]
+    [TestCase("[1].map(function cb(x) { f(); });")]
+    public void AnErrorBeforeTheFunctionRunsAddsNoFrame(string script)
+    {
+        // the call that finds the native stack used up has its place on the stack of calls, and no execution context yet
+        var exception = Caught.Exception(() => new Engine().Execute("const f = () => 1 + f();\n" + script, "a.js")).Should().BeOfType<JavaScriptException>().Subject;
+
+        var names = NamesOf(exception.JavaScriptStackTrace!).Split([" < "], StringSplitOptions.None);
+        names.Should().HaveCountGreaterThan(10);
+        names.SkipWhile(name => name == "f").Should().Equal("cb", "map");
     }
 
     [Test]

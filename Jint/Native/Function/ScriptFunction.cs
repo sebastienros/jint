@@ -267,7 +267,7 @@ public sealed class ScriptFunction : Function, IConstructor
             return CallOnEmptyStack(thisObject, arguments, ownsFrame: false);
         }
 
-        var result = CallOnce(thisObject, arguments);
+        var result = CallOnce(thisObject, arguments, ownsFrame: false);
         return result is TailCallRequest ? ContinueTailCalls(result, ownsFrame: false) : result;
     }
 
@@ -279,7 +279,7 @@ public sealed class ScriptFunction : Function, IConstructor
             return CallOnEmptyStack(thisObject, arguments, ownsFrame: true);
         }
 
-        var result = CallOnce(thisObject, arguments);
+        var result = CallOnce(thisObject, arguments, ownsFrame: true);
         return result is TailCallRequest ? ContinueTailCalls(result, ownsFrame: true) : result;
     }
 
@@ -287,7 +287,7 @@ public sealed class ScriptFunction : Function, IConstructor
     private JsValue CallOnEmptyStack(JsValue thisObject, JsCallArguments arguments, bool ownsFrame)
         => _engine._stackGuard.RunOnEmptyStack(static call =>
         {
-            var result = call.Function.CallOnce(call.ThisObject, call.Arguments);
+            var result = call.Function.CallOnce(call.ThisObject, call.Arguments, call.OwnsFrame);
             return result is TailCallRequest ? call.Function.ContinueTailCalls(result, call.OwnsFrame) : result;
         }, (Function: this, ThisObject: thisObject, Arguments: arguments, OwnsFrame: ownsFrame));
 
@@ -355,7 +355,7 @@ public sealed class ScriptFunction : Function, IConstructor
             ? state
             : null;
 
-    private JsValue CallOnce(JsValue thisObject, JsCallArguments arguments)
+    private JsValue CallOnce(JsValue thisObject, JsCallArguments arguments, bool ownsFrame)
     {
         var state = _functionDefinition!.BuiltState;
         if (state is null)
@@ -377,7 +377,7 @@ public sealed class ScriptFunction : Function, IConstructor
         // array. Anything else falls through to the general arm below.
         if (state.SupportsRegisterCall && !_engine._isDebugMode && !_isClassConstructor)
         {
-            return CallCore(thisObject, new ArrayArguments(arguments), state);
+            return CallCore(thisObject, new ArrayArguments(arguments), state, ownsFrame);
         }
 
         FunctionEnvironment? localEnv = null;
@@ -386,7 +386,7 @@ public sealed class ScriptFunction : Function, IConstructor
 
         try
         {
-            localEnv = PrepareForOrdinaryCall(Undefined, state, strict);
+            localEnv = PrepareForOrdinaryCall(Undefined, state, strict, ownsFrame);
 
             if (_isClassConstructor)
             {
@@ -633,7 +633,11 @@ public sealed class ScriptFunction : Function, IConstructor
     /// requires !ArgumentsObjectNeeded) and the debugger's OnReturnPoint hook. Everything else
     /// is step for step the general arm.
     /// </remarks>
-    private JsValue CallCore<TArgs>(JsValue thisObject, in TArgs args, JintFunctionDefinition.State state)
+    /// <param name="thisObject">The receiver.</param>
+    /// <param name="args">The argument values.</param>
+    /// <param name="state">The state of the definition.</param>
+    /// <param name="ownsFrame">Whether the innermost frame of the call stack is the one of this call.</param>
+    private JsValue CallCore<TArgs>(JsValue thisObject, in TArgs args, JintFunctionDefinition.State state, bool ownsFrame)
         where TArgs : struct, IArgumentSource
     {
         var engine = _engine;
@@ -647,11 +651,11 @@ public sealed class ScriptFunction : Function, IConstructor
             {
                 // No binding to create and nothing that would ask this activation for its this value, so its environment
                 // would only point to the captured one. Arguments have no parameter to go to.
-                engine.EnterFunctionExecutionContextWithoutEnvironment(this, _strict);
+                engine.EnterFunctionExecutionContext(this, _environment!, _strict, ownsFrame);
             }
             else
             {
-                localEnv = PrepareForOrdinaryCall(Undefined, state, _strict);
+                localEnv = PrepareForOrdinaryCall(Undefined, state, _strict, ownsFrame);
 
                 // Bodies that provably never resolve this/super/new.target leave the this-binding
                 // Uninitialized. Debug mode, which always binds, is excluded by the gate.
@@ -730,7 +734,7 @@ public sealed class ScriptFunction : Function, IConstructor
         _engine._stackGuard.EnsureNativeStackHeadroom();
 
         _functionDefinition!.EnsureTailCallMarkers(state, _strict);
-        var result = CallCore(thisObject, new RegisterArguments(arg0, arg1, arg2, arg3, argCount), state);
+        var result = CallCore(thisObject, new RegisterArguments(arg0, arg1, arg2, arg3, argCount), state, ownsFrame);
         return result is TailCallRequest ? ContinueTailCalls(result, ownsFrame) : result;
     }
 
@@ -844,11 +848,12 @@ public sealed class ScriptFunction : Function, IConstructor
                     }
 
                     result = registerState is null
-                        ? target.CallOnce(thisObject, arguments)
+                        ? target.CallOnce(thisObject, arguments, ownsFrame: true)
                         : target.CallCore(
                             thisObject,
                             new RegisterArguments(arg0, arg1, arg2, arg3, argCount),
-                            registerState);
+                            registerState,
+                            ownsFrame: true);
                 }
                 finally
                 {
@@ -977,11 +982,11 @@ public sealed class ScriptFunction : Function, IConstructor
 
         if (state.IsSynthesizedConstructor && !_engine._evaluationContext.BypassStatementFastPaths)
         {
-            return ConstructSynthesized(arguments, newTarget, thisArgument as ObjectInstance);
+            return ConstructSynthesized(arguments, newTarget, thisArgument as ObjectInstance, ownsFrame);
         }
 
         var strict = _thisMode == FunctionThisMode.Strict;
-        var constructorEnv = PrepareForOrdinaryCall(newTarget, state, strict);
+        var constructorEnv = PrepareForOrdinaryCall(newTarget, state, strict, ownsFrame);
         TailCallRequest? tailCallRequest = null;
         var environmentIsReusable = EnvironmentIsReusableWhenInterrupted(state);
 
@@ -1077,11 +1082,12 @@ public sealed class ScriptFunction : Function, IConstructor
     /// <param name="arguments">The arguments of the construction.</param>
     /// <param name="newTarget">The constructor <c>new</c> was applied to.</param>
     /// <param name="instance">The new object of a base class, or null for a derived class, whose parent makes it.</param>
+    /// <param name="ownsFrame">Whether the innermost frame of the call stack is the one of this construction.</param>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private ObjectInstance ConstructSynthesized(JsCallArguments arguments, JsValue newTarget, ObjectInstance? instance)
+    private ObjectInstance ConstructSynthesized(JsCallArguments arguments, JsValue newTarget, ObjectInstance? instance, bool ownsFrame)
     {
         var engine = _engine;
-        engine.EnterFunctionExecutionContextWithoutEnvironment(this, strict: true);
+        engine.EnterFunctionExecutionContext(this, _environment!, strict: true, ownsFrame);
         try
         {
             var context = engine._evaluationContext;

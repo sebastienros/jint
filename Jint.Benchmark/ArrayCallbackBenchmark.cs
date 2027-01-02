@@ -25,6 +25,7 @@ public class ArrayCallbackBenchmark
     private IsolatedScript _reduceSum;
     private IsolatedScript _reduceToObject;
     private IsolatedScript _forEachSum;
+    private IsolatedScript _forEachWithoutParameters;
     private IsolatedScript _someMiss;
     private IsolatedScript _everyHit;
     private IsolatedScript _mapFilterReduceChain;
@@ -70,6 +71,8 @@ public class ArrayCallbackBenchmark
 
         _forEachSum = IsolatedScript.Warm(Engine.PrepareScript(ForEachSumSource), CreateEngine);
 
+        _forEachWithoutParameters = IsolatedScript.Warm(Engine.PrepareScript("data.forEach(() => 1);"), CreateEngine);
+
         // full-scan miss: predicate never satisfied
         _someMiss = IsolatedScript.Warm(Engine.PrepareScript("data.some(function (x) { return x < 0; });"), CreateEngine);
 
@@ -87,6 +90,13 @@ public class ArrayCallbackBenchmark
 
     [Benchmark]
     public JsValue ForEachSum() => _forEachSum.Run();
+
+    /// <summary>
+    /// A callback with nothing to bind, which runs without an environment of its own.
+    /// <c>MethodCallBenchmark.ArrowWithoutParametersCall</c> is the same as a call by name.
+    /// </summary>
+    [Benchmark]
+    public JsValue ForEachWithoutParameters() => _forEachWithoutParameters.Run();
 
     [Benchmark]
     public JsValue SomeMiss() => _someMiss.Run();

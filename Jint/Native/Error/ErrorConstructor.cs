@@ -94,8 +94,10 @@ public sealed partial class ErrorConstructor : Constructor
         var currentFunction = callStack.TryPeek(out var element) ? element.Function : null;
 
         // If the current function is the error constructor itself (i.e. "throw new Error(...)" was called
-        // from script), exclude it from the stack trace, because the trace should begin at the throw point.
-        return BuildStackTraceCapture(engine, currentFunction == constructor ? 1 : 0);
+        // from script), exclude it from the stack trace, because the trace should begin at the throw point. Not when it has
+        // called script since, the toString of its message for example: then it is the constructor of another error.
+        var isConstructing = currentFunction == constructor && engine.ExecutionContext.Calls < callStack.Count;
+        return BuildStackTraceCapture(engine, isConstructing ? 1 : 0);
     }
 
     /// <summary>

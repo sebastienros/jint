@@ -313,42 +313,46 @@ internal sealed class JintCallStack
         var count = calls;
         var next = calls;
         var target = elements?.Length ?? 0;
-        var last = contexts.Count - 1;
-        var begin = last > 0 ? CallsBefore(in contexts[last], _stack._size) : 0;
-        for (var depth = last; depth > 0; depth--)
+        var begin = _stack._size;
+        for (var depth = contexts.Count - 1; depth > 0; depth--)
         {
             ref readonly var context = ref contexts[depth];
-            ref readonly var caller = ref contexts[depth - 1];
-            var callerBegin = depth > 1 ? CallsBefore(in caller, begin) : 0;
-
-            // the calls below this function that the code of the caller has made
-            var calledByCaller = begin > callerBegin;
-            if (begin <= calls
-                && context.Function is { } function
-                && !(calledByCaller && ReferenceEquals(_stack._array[begin - 1].Function, function))
-                && (context.Suspendable is not null || function._functionDefinition?.Function is not { } node || !ClassDefinition.IsSynthesizedConstructor(node)))
+            if (context.Calls == ExecutionContext.HasOwnCall)
             {
-                count++;
-                if (elements is not null)
-                {
-                    while (next > begin)
-                    {
-                        elements[--target] = _stack._array[--next];
-                    }
-
-                    // A built-in is shown where it was called. Nothing keeps the node of an operation, except for yield*.
-                    var place = calledByCaller
-                        ? _stack._array[begin - 1].Expression?._expression
-                        : (caller.Generator?._delegatingYieldNode ?? caller.AsyncGenerator?._delegatingYieldNode) as Expression;
-                    elements[--target] = new CallStackElement(function, place is null ? null : new CallSite(place), new CallStackExecutionContext(in caller));
-                    if (calledFrom is not null && !calledByCaller)
-                    {
-                        calledFrom[target] = depth;
-                    }
-                }
+                continue;
             }
 
-            begin = callerBegin;
+            // the same as Calls, unless the host has reset the stack since
+            begin = Math.Min(begin, context.Calls);
+            if (begin > calls
+                || context.Function is not { } function
+                || (function._functionDefinition?.Function is { } node && ClassDefinition.IsSynthesizedConstructor(node)))
+            {
+                continue;
+            }
+
+            count++;
+            if (elements is null)
+            {
+                continue;
+            }
+
+            while (next > begin)
+            {
+                elements[--target] = _stack._array[--next];
+            }
+
+            // A built-in is shown where it was called. Nothing keeps the node of an operation, except for yield*.
+            ref readonly var caller = ref contexts[depth - 1];
+            var calledByBuiltIn = HasCalled(in caller, begin);
+            var place = calledByBuiltIn
+                ? _stack._array[begin - 1].Expression?._expression
+                : (caller.Generator?._delegatingYieldNode ?? caller.AsyncGenerator?._delegatingYieldNode) as Expression;
+            elements[--target] = new CallStackElement(function, place is null ? null : new CallSite(place), new CallStackExecutionContext(in caller));
+            if (calledFrom is not null && !calledByBuiltIn)
+            {
+                calledFrom[target] = depth;
+            }
         }
 
         if (elements is not null)
@@ -361,25 +365,13 @@ internal sealed class JintCallStack
     }
 
     /// <summary>
-    /// How many calls were running when <paramref name="context"/> began, given how many were when the context above it
-    /// began.
+    /// Whether the innermost of the outermost <paramref name="calls"/> calls is one that the code of
+    /// <paramref name="context"/> made, and not the one of that code itself or one from before it.
     /// </summary>
-    private int CallsBefore(in ExecutionContext context, int callsBeforeNext)
-    {
-        if (!context.RunsInOwnEnvironment)
-        {
-            return Math.Min(context.Calls, callsBeforeNext);
-        }
-
-        // the calls that the code of this context has made
-        var calls = callsBeforeNext;
-        while (calls > 0 && ReferenceEquals(_stack._array[calls - 1].CallingExecutionContext.LexicalEnvironment, context.LexicalEnvironment))
-        {
-            calls--;
-        }
-
-        return calls;
-    }
+    private bool HasCalled(in ExecutionContext context, int calls)
+        => context.Calls == ExecutionContext.HasOwnCall
+            ? calls > 0 && !ReferenceEquals(_stack._array[calls - 1].Function, context.Function)
+            : calls > context.Calls;
 
     /// <summary>
     /// Pops frames until only <paramref name="targetDepth"/> remain. Used when an unhandled throw

@@ -2,7 +2,6 @@ using System.Runtime.CompilerServices;
 using Jint.Collections;
 using Jint.Native.AsyncGenerator;
 using Jint.Native.Generator;
-using Jint.Runtime.CallStack;
 using Jint.Runtime.Environments;
 using Environment = Jint.Runtime.Environments.Environment;
 
@@ -11,9 +10,6 @@ namespace Jint.Runtime;
 internal sealed class ExecutionContextStack
 {
     private readonly RefStack<ExecutionContext> _stack;
-
-    // Null only while the engine is being built, when no call is running.
-    internal JintCallStack? _callStack;
 
     public ExecutionContextStack(int capacity)
     {
@@ -100,30 +96,13 @@ internal sealed class ExecutionContextStack
     public ref readonly ExecutionContext Peek(int fromTop) => ref _stack.Peek(fromTop);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void Push(in ExecutionContext context)
-    {
-        context.WriteTo(ref _stack.Push());
-        RememberCalls();
-    }
+    public void Push(in ExecutionContext context, int calls) => context.WriteTo(ref _stack.Push(), calls);
 
     /// <summary>
-    /// Notes in the top context how many calls were running when it began (<see cref="ExecutionContext.Calls"/>).
+    /// Adds the context of a call, written straight to its place.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void RememberCalls()
-    {
-        // MA0168: see ReplaceTopStrict.
-#pragma warning disable MA0168
-        Unsafe.AsRef(in _stack._array[_stack._size - 1].Calls) = _callStack?.Count ?? 0;
-#pragma warning restore MA0168
-    }
-
-    /// <summary>
-    /// Adds the context of a call, written straight to its place. When <paramref name="environment"/> is not the
-    /// function's own, the caller adds <see cref="RememberCalls"/>.
-    /// </summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void PushFunction(Native.Function.Function function, Environment environment, bool strict)
+    public void PushFunction(Native.Function.Function function, Environment environment, bool strict, int calls)
         => ExecutionContext.Write(
             ref _stack.Push(),
             function._scriptOrModule,
@@ -136,7 +115,8 @@ internal sealed class ExecutionContextStack
             parserOptions: null,
             asyncFunction: null,
             asyncGenerator: null,
-            strict);
+            strict,
+            calls);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Pop() => _stack.Pop();

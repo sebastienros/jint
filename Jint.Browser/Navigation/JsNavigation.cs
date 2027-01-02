@@ -205,7 +205,7 @@ internal sealed class JsNavigation : JsEventTarget
         if (!Enabled) return false;
         var waiting = false;
         // HTML prepares to run script around the entire event/commit sequence, not around each listener.
-        Engine.EnterExecutionContext(Engine.ExecutionContext);
+        PrepareToRunScript();
         try
         {
             while (_ongoing is { } previous)
@@ -363,7 +363,7 @@ internal sealed class JsNavigation : JsEventTarget
 
     private void Complete(NavigationOperation operation)
     {
-        Engine.EnterExecutionContext(Engine.ExecutionContext);
+        PrepareToRunScript();
         try
         {
             _ongoing = null;
@@ -380,11 +380,21 @@ internal sealed class JsNavigation : JsEventTarget
         }
     }
 
+    /// <summary>
+    /// https://html.spec.whatwg.org/multipage/webappapis.html#prepare-to-run-script. The context has no function: a copy of
+    /// the running one would show the function that navigates twice in a stack trace.
+    /// </summary>
+    private void PrepareToRunScript()
+    {
+        var realm = Engine.Realm;
+        Engine.EnterExecutionContext(realm.GlobalEnv, realm.GlobalEnv, realm, privateEnvironment: null, strict: Engine.Options.Strict);
+    }
+
     private bool IsOngoing(NavigationOperation operation) => Active && ReferenceEquals(_ongoing, operation) && !operation.Event.Signal.Aborted;
 
     private void Abort(NavigationOperation operation, JsValue reason, bool finish = false)
     {
-        Engine.EnterExecutionContext(Engine.ExecutionContext);
+        PrepareToRunScript();
         try
         {
             if (ReferenceEquals(_ongoing, operation)) _ongoing = null;

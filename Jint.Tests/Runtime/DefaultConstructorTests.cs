@@ -162,6 +162,7 @@ public class DefaultConstructorTests
     [TestCase("class A {} class B extends A {} Object.setPrototypeOf(B, {});", "new B(1)", "TypeError|Not a constructor|    at B (<anonymous>:1:12)\n    at <anonymous>:2:11")]
     [TestCase("class A {} class B extends A {} Object.setPrototypeOf(B, null);", "new B(1)", "TypeError|Not a constructor|    at B (<anonymous>:1:12)\n    at <anonymous>:2:11")]
     [TestCase("class E extends Error {} class B extends E {}", "throw new B('m')", "Error|m|    at B (<anonymous>:1:1)\n    at <anonymous>:2:17")]
+    // A known gap: nothing keeps where super() is, so B is shown at 1:22, which is the constructor of A.
     [TestCase("class A { constructor() { throw new Error('m'); } } class B extends A {}", "new B(1)", "Error|m|    at A (<anonymous>:1:33)\n    at B (<anonymous>:1:22)\n    at <anonymous>:2:11")]
     [TestCase("class A { constructor() { return Object.freeze({}); } } class B extends A { y = 1; }", "new B()", "TypeError|Cannot define property y, object is not extensible|    at B (<anonymous>:1:81)\n    at <anonymous>:2:11")]
     [TestCase("class A { constructor() { return Object.freeze({}); } } class B extends A { y; }", "new B()", "TypeError|Cannot define property y, object is not extensible|    at B (<anonymous>:1:77)\n    at <anonymous>:2:11")]

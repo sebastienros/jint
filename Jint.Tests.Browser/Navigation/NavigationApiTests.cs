@@ -79,6 +79,22 @@ public sealed class NavigationApiTests
     }
 
     [Test]
+    public async Task AFunctionThatNavigatesHasOneFrameInTheStackOfAListener()
+    {
+        await using var fixture = await LoadedAsync();
+        (await fixture.Page.EvaluateAsync<string>(
+            """
+            (() => {
+              let stack;
+              navigation.addEventListener('navigate', function listener() { stack = new Error().stack; });
+              function f() { navigation.navigate('#x'); }
+              [1].forEach(f);
+              return stack.split('\n').map(line => line.trim().split(' ')[1]).slice(0, 4).join(' < ');
+            })()
+            """)).Should().Be("listener < navigate < f < forEach");
+    }
+
+    [Test]
     public async Task InterceptionCommitsBeforeHandlersAndSettlesInSpecOrder()
     {
         await using var fixture = await LoadedAsync();
