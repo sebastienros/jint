@@ -597,16 +597,11 @@ public class JsString : JsValue, IEquatable<JsString>, IEquatable<string>
                     return true;
                 }
 
-                if (iteratorMethod.IsNullOrUndefined())
+                method = AsMethod(realm, iteratorMethod, GlobalSymbolRegistry.Iterator);
+                if (method is null)
                 {
                     iterator = null;
                     return false;
-                }
-
-                method = iteratorMethod as ICallable;
-                if (method is null)
-                {
-                    Throw.TypeError(realm, $"Value returned for property '{GlobalSymbolRegistry.Iterator}' of object is not a function");
                 }
             }
             else if (ReferenceEquals(method, stringPrototype._originalIteratorFunction))

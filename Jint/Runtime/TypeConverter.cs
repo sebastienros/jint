@@ -65,11 +65,7 @@ public static class TypeConverter
                 _ => JsString.DefaultString
             };
 
-            // see CallConversion
-            var engine = oi.Engine;
-            var node = engine._lastSyntaxElement;
-            var str = exoticToPrim.Call(oi, hint);
-            engine._lastSyntaxElement = node;
+            var str = JsValue.CallKeepingNode(oi.Engine, exoticToPrim, oi, [hint]);
             if (str.IsPrimitive())
             {
                 return str;
@@ -77,7 +73,7 @@ public static class TypeConverter
 
             if (str.IsObject())
             {
-                Throw.TypeError(engine.Realm, "Cannot convert object to primitive value");
+                Throw.TypeError(oi.Engine.Realm, "Cannot convert object to primitive value");
             }
         }
 
@@ -119,23 +115,15 @@ public static class TypeConverter
 
     /// <summary>
     /// Calls <c>valueOf</c> or <c>toString</c>: a primitive, or null when there is no such method or it gives an object.
-    /// Both the getter and the method may be script, which moves the node errors are reported at. What fails after
-    /// either belongs to whoever asked for the conversion, so the node is put back after each.
     /// </summary>
     private static JsValue? CallConversion(ObjectInstance input, JsString property)
     {
-        var engine = input.Engine;
-        var node = engine._lastSyntaxElement;
-
-        var method = input.Get(property) as ICallable;
-        engine._lastSyntaxElement = node;
-        if (method is null)
+        if (input.Get(property) is not ICallable method)
         {
             return null;
         }
 
-        var value = method.Call(input, Arguments.Empty);
-        engine._lastSyntaxElement = node;
+        var value = JsValue.CallKeepingNode(input.Engine, method, input, Arguments.Empty);
         return value.IsPrimitive() ? value : null;
     }
 

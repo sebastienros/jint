@@ -1257,7 +1257,13 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
             var function = Unsafe.As<Function.Function>(getter);
             // Function.HasCall is a sealed `=> true`, so the callability test the rare path still makes is
             // already decided here.
-            return function._engine.Call(function, thisObject, Arguments.Empty, expression: null);
+            var engine = function._engine;
+
+            // As CallGetter, for the overload that takes a Function.
+            var node = engine._lastSyntaxElement;
+            var value = engine.Call(function, thisObject, Arguments.Empty, expression: null);
+            engine._lastSyntaxElement = node;
+            return value;
         }
 
         return UnwrapFromRareGetter(getter, thisObject);
@@ -1277,8 +1283,19 @@ public partial class ObjectInstance : JsValue, IEquatable<ObjectInstance>
             return Undefined;
         }
 
-        var callable = (ICallable) getter;
-        return ((ObjectInstance) getter)._engine.Call(callable, thisObject, Arguments.Empty, null);
+        return CallGetter(((ObjectInstance) getter)._engine, (ICallable) getter, thisObject);
+    }
+
+    /// <summary>
+    /// Calls a getter in a frame of its own and puts back the node errors are reported at, as
+    /// <see cref="JsValue.CallKeepingNode"/> does.
+    /// </summary>
+    private static JsValue CallGetter(Engine engine, ICallable getter, JsValue thisObject)
+    {
+        var node = engine._lastSyntaxElement;
+        var value = engine.Call(getter, thisObject, Arguments.Empty, null);
+        engine._lastSyntaxElement = node;
+        return value;
     }
 
     /// <summary>

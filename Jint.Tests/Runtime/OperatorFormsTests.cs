@@ -377,6 +377,154 @@ public class OperatorFormsTests
         error.JavaScriptStackTrace.Should().StartWith("    at <anonymous>:1:11");
     }
 
+    /// <summary>
+    /// A getter that supplies a method is script, and so is a method of an iterator. What is wrong with the result is the
+    /// error of whoever asked for it, so the position is the one of the same error without a getter. The <c>^</c> marks it.
+    /// </summary>
+    [TestCase("  trapped.a;",
+              "          ^", "'get' trap of proxy handler is not a function")]
+    [TestCase("  trapped.a = 1;",
+              "          ^", "'set' trap of proxy handler is not a function")]
+    [TestCase("  'a' in trapped;",
+              "  ^", "'has' trap of proxy handler is not a function")]
+    [TestCase("  delete trapped.a;",
+              "  ^", "'deleteProperty' trap of proxy handler is not a function")]
+    [TestCase("  trapped();",
+              "  ^", "'apply' trap of proxy handler is not a function")]
+    [TestCase("  new trapped();",
+              "  ^", "'construct' trap of proxy handler is not a function")]
+    [TestCase("  Object.keys(trapped);",
+              "              ^", "'ownKeys' trap of proxy handler is not a function")]
+    [TestCase("  Object.getPrototypeOf(trapped);",
+              "                        ^", "'getPrototypeOf' trap of proxy handler is not a function")]
+    [TestCase("  var [x] = getsReturn;",
+              "            ^", "Value returned for property 'return' of object is not a function")]
+    [TestCase("  var [, x] = getsReturn;",
+              "              ^", "Value returned for property 'return' of object is not a function")]
+    [TestCase("  var x; [x] = getsReturn;",
+              "               ^", "Value returned for property 'return' of object is not a function")]
+    [TestCase("  var [x] = plainReturn;",
+              "            ^", "Value returned for property 'return' of object is not a function")]
+    [TestCase("  var [x] = getsDoneAndValue;",
+              "            ^", "Value returned for property 'return' of object is not a function")]
+    [TestCase("  var [x] = generatorWithReturn;",
+              "            ^", "Value returned for property 'return' of object is not a function")]
+    [TestCase("  var [x] = returnsNumber;",
+              "            ^", "Iterator returned non-object")]
+    [TestCase("  var [x] = nextReturnsNumber;",
+              "            ^", "Iterator result 1 is not an object")]
+    [TestCase("  var [...x] = nextReturnsNumber;",
+              "               ^", "Iterator result 1 is not an object")]
+    [TestCase("  var [x] = getsNext;",
+              "            ^", "Iterator does not have a next method")]
+    [TestCase("  var [x] = iteratorIsNumber;",
+              "            ^", "Result of the Symbol.iterator method is not an object")]
+    [TestCase("  var [x] = arrayThatGetsIterator;",
+              "            ^", "Value returned for property 'Symbol(Symbol.iterator)' of object is not a function")]
+    [TestCase("  for (var x of nextReturnsNumber) { }",
+              "                ^", "Iterator result 1 is not an object")]
+    [TestCase("  Array.from(nextReturnsNumber);",
+              "             ^", "Iterator result 1 is not an object")]
+    [TestCase("  new Map([[1, 1]]);",
+              "  ^", "set must be callable")]
+    [TestCase("  new Set([1]);",
+              "  ^", "add must be callable")]
+    [TestCase("  new WeakMap([[{}, 1]]);",
+              "  ^", "set must be callable")]
+    [TestCase("  new WeakSet([{}]);",
+              "  ^", "add must be callable")]
+    [TestCase("  new Set().union(getsHas);",
+              "                  ^", "The .has property of the object is not a function")]
+    [TestCase("  new Set().union(getsKeys);",
+              "                  ^", "The .keys property of the object is not a function")]
+    [TestCase("  [getsToLocaleString].toLocaleString();",
+              "                       ^", "Property 'toLocaleString' of object is not a function")]
+    [TestCase("  getsThen.catch(1);",
+              "           ^", "Can only invoke functions")]
+    [TestCase("  getsMethod.m();",
+              "             ^", "Property 'm' of object is not a function")]
+    [TestCase("  getsMethod['m' + '']();",
+              "  ^", "Property 'm' of object is not a function")]
+    [TestCase("  class P { get #m() { return returns(1)(); } run() { this.#m(); } } new P().run();",
+              "                                                      ^", "Property 'm' of object is not a function")]
+    [TestCase("  Reflect.ownKeys(new Proxy({}, { ownKeys: returns(1) }));",
+              "          ^", "CreateListFromArrayLike called on non-object")]
+    [TestCase("  Object.getPrototypeOf(new Proxy({}, { getPrototypeOf: returns(1) }));",
+              "         ^", "'getPrototypeOf' on proxy: trap returned neither object nor null")]
+    [TestCase("  getsMethod.m?.();",
+              "  ^", "Property 'm' of object is not a function")]
+    [TestCase("  getsMethod.o();",
+              "             ^", "o is not a function")]
+    public void AMethodThatCannotBeUsedIsReportedWhereItIsAskedFor(string script, string marker, string message)
+    {
+        var error = Invoking(() => EngineWithSuppliedMethods().Execute(script)).Should().ThrowExactly<JavaScriptException>().Which;
+
+        error.Message.Should().Be(message);
+        FirstPosition(error.JavaScriptStackTrace).Should().Be($"<anonymous>:1:{marker.Length}");
+    }
+
+    [TestCase("all", "gets(Promise, 'resolve', 1);", "resolve is not a function")]
+    [TestCase("all", "Promise.resolve = Object;", "Passed non Promise-like value")]
+    [TestCase("allSettled", "Promise.resolve = Object;", "Passed non Promise-like value")]
+    [TestCase("any", "Promise.resolve = Object;", "Passed non Promise-like value")]
+    [TestCase("race", "Promise.resolve = Object;", "then is not a function")]
+    public void AMethodThatAPromiseCombinatorCannotUseIsReportedAtItsCall(string combinator, string setup, string message)
+    {
+        var engine = EngineWithSuppliedMethods();
+        engine.Execute(setup + " var caught, items = [gets({}, 'then', 1)];", "supplied.js");
+        engine.Execute($"  Promise.{combinator}(items).catch(e => {{ caught = e; }});");
+
+        var caught = engine.GetValue("caught");
+        caught.Get("message").Should().Be(message);
+        FirstPosition(caught.Get("stack").AsString()).Should().Be($"<anonymous>:1:{"  Promise.".Length + combinator.Length + 2}");
+    }
+
+    private static Engine EngineWithSuppliedMethods()
+    {
+        var engine = new Engine();
+        engine.Execute("""
+            function returns(value) {
+                return function () {
+                    var v = value;
+                    return v; };
+            }
+            function gets(target, key, value) { return Object.defineProperty(target, key, { get: returns(value) }); }
+            function iterates(iterator) { return { [Symbol.iterator]: returns(iterator) }; }
+            function steps() { return { next: returns({ done: false, value: 1 }) }; }
+
+            var handler = {};
+            for (var trap of ['get', 'set', 'has', 'deleteProperty', 'apply', 'construct', 'ownKeys', 'getPrototypeOf']) gets(handler, trap, 1);
+            var trapped = new Proxy(function () { }, handler);
+
+            var getsReturn = iterates(gets(steps(), 'return', 1));
+            var plainReturn = iterates(Object.assign(steps(), { return: 1 }));
+            var getsDoneAndValue = iterates({ next: returns(gets(gets({}, 'done', false), 'value', 1)), return: 1 });
+            var generatorWithReturn = (function* () { yield 1; })();
+            generatorWithReturn.return = 1;
+            var returnsNumber = iterates(Object.assign(steps(), { return: returns(1) }));
+            var nextReturnsNumber = iterates({ next: returns(1) });
+            var getsNext = iterates(gets({}, 'next', 1));
+            var iteratorIsNumber = iterates(1);
+            var arrayThatGetsIterator = gets([], Symbol.iterator, 1);
+
+            for (var type of [Map, WeakMap]) gets(type.prototype, 'set', 1);
+            for (var type of [Set, WeakSet]) gets(type.prototype, 'add', 1);
+            var getsHas = gets({ size: 1, keys() { } }, 'has', 1);
+            var getsKeys = gets({ size: 1, has() { } }, 'keys', 1);
+
+            var getsToLocaleString = gets({}, 'toLocaleString', 1);
+            var getsThen = gets(Promise.resolve(1), 'then', 1);
+            var getsMethod = gets(gets({}, 'm', 1), 'o', {});
+            """, "supplied.js");
+        return engine;
+    }
+
+    private static string FirstPosition(string? stackTrace)
+    {
+        var line = stackTrace!.Split('\n')[0].Trim();
+        return line.Substring(line.LastIndexOf(' ') + 1).Trim('(', ')');
+    }
+
     private static int ErrorPosition(string statement)
     {
         var engine = new Engine();
