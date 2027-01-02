@@ -5,16 +5,14 @@ using Jint.Native;
 #if NET8_0_OR_GREATER
 using System.Collections.Concurrent;
 using System.Linq.Expressions;
-using System.Runtime.CompilerServices;
 using Expression = System.Linq.Expressions.Expression;
 using ConditionalExpression = System.Linq.Expressions.ConditionalExpression;
 #endif
 
 // The delegates are compiled with System.Linq.Expressions; every member they reference is public
 // (JsValue implicit operators, JsValueExtensions accessors, JsValue.Null, Math.Floor) so the
-// generated dynamic methods need no reflection-visibility relaxation. The lane is gated on
-// RuntimeFeature.IsDynamicCodeCompiled in CanCompile and on IsDynamicCodeSupported again in
-// TryCreateOpenDelegate, which is what an AOT publish can actually see.
+// generated dynamic methods need no reflection-visibility relaxation. Each Get method asks
+// DynamicCode.CanCompile before anything is built.
 
 namespace Jint.Runtime.Interop.Reflection;
 
@@ -84,6 +82,11 @@ internal static class CompiledMemberAccessor
     internal static Func<object, JsValue>? GetJsValueGetter(MemberInfo member)
     {
 #if NET8_0_OR_GREATER
+        if (!DynamicCode.CanCompile)
+        {
+            return null;
+        }
+
         return _jsValueGetters.GetOrAdd(member, static m => BuildJsValueGetter(m));
 #else
         return null;
@@ -97,6 +100,11 @@ internal static class CompiledMemberAccessor
     internal static Func<object, object?>? GetRawGetter(MemberInfo member)
     {
 #if NET8_0_OR_GREATER
+        if (!DynamicCode.CanCompile)
+        {
+            return null;
+        }
+
         return _rawGetters.GetOrAdd(member, static m => BuildRawGetter(m));
 #else
         return null;
@@ -110,6 +118,11 @@ internal static class CompiledMemberAccessor
     internal static JsValueSetter? GetJsValueSetter(MemberInfo member)
     {
 #if NET8_0_OR_GREATER
+        if (!DynamicCode.CanCompile)
+        {
+            return null;
+        }
+
         return _jsValueSetters.GetOrAdd(member, static m => BuildJsValueSetter(m));
 #else
         return null;
@@ -124,6 +137,11 @@ internal static class CompiledMemberAccessor
     internal static Action<object, object?>? GetRawSetter(MemberInfo member)
     {
 #if NET8_0_OR_GREATER
+        if (!DynamicCode.CanCompile)
+        {
+            return null;
+        }
+
         return _rawSetters.GetOrAdd(member, static m => BuildRawSetter(m));
 #else
         return null;
@@ -327,13 +345,6 @@ internal static class CompiledMemberAccessor
         memberType = null;
         isStatic = false;
 
-        // Under AOT and an interpreted-only Expression.Compile (e.g. the Mono interpreter) an
-        // interpreted lambda is slower than the reflection path it replaces, so decline entirely.
-        if (!RuntimeFeature.IsDynamicCodeCompiled)
-        {
-            return false;
-        }
-
         var type = member.DeclaringType;
         if (type is null || !type.IsVisible)
         {
@@ -393,12 +404,9 @@ internal static class CompiledMemberAccessor
         delegateType = null;
 
         // Expression.TryGetFuncType / TryGetActionType close Func<> and Action<> over the argument types,
-        // which is [RequiresDynamicCode]. The lane as a whole already declines when the runtime will not
-        // JIT (CanCompile above), but the guard has to be repeated HERE for it to mean anything to an AOT
-        // publish: the trim analyzer and ILC reason one method at a time, and IsDynamicCodeSupported is a
-        // feature guard they fold, so restating it turns two IL3050 in every embedder's build into a
-        // branch the compiler removes.
-        if (!RuntimeFeature.IsDynamicCodeSupported)
+        // which is [RequiresDynamicCode]. The Get methods have asked already. This is for a program that keeps
+        // all of Jint: its AOT build sees this method too, and would warn about it.
+        if (!DynamicCode.CanCompile)
         {
             return false;
         }

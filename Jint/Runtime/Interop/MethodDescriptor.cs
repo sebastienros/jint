@@ -239,8 +239,7 @@ internal sealed class MethodDescriptor
     private ConstructorInvoker? _constructorInvoker;
 
     // lazily built strongly-typed invoker for the exact-type numeric/string/bool fast lane.
-    // Once _compiledInvokerUnavailable is set the method is permanently ineligible (or the runtime
-    // cannot JIT the lambda) and we never retry.
+    // Once _compiledInvokerUnavailable is set the method is permanently ineligible and we never retry.
     private CompiledMethodInvoker.Invoker? _compiledInvoker;
     private bool _compiledInvokerUnavailable;
 
@@ -340,7 +339,7 @@ internal sealed class MethodDescriptor
             return invoker;
         }
 
-        if (_compiledInvokerUnavailable)
+        if (_compiledInvokerUnavailable || !DynamicCode.CanCompile)
         {
             return null;
         }
@@ -349,12 +348,7 @@ internal sealed class MethodDescriptor
             Method,
             static (_, descriptor) =>
             {
-                // Build the delegate ONLY when the runtime will JIT it to native code. Under AOT and
-                // under an interpreted-only Expression.Compile (e.g. Mono interpreter)
-                // IsDynamicCodeCompiled is false, and an interpreted lambda is slower than the
-                // cached MethodInvoker reflection path, so we decline and keep that path.
-                if (!RuntimeFeature.IsDynamicCodeCompiled
-                    || !CompiledMethodInvoker.TryBuild(descriptor, out var compiled))
+                if (!CompiledMethodInvoker.TryBuild(descriptor, out var compiled))
                 {
                     return null;
                 }
