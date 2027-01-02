@@ -120,6 +120,8 @@ internal sealed class JintStatementList
         _isDirectBody = letsThrowsPass && statement is FunctionBody && JintStatement.CanExecuteDirect(in statements);
     }
 
+    internal int Count => _jintStatements.Length;
+
     /// <summary>
     /// Whether <see cref="ExecuteDirect"/> can run this list as the body of a function. A debugger has to stop at the
     /// statements, and coverage has to count them.

@@ -209,8 +209,8 @@ public class LoopBodyTests
     }
 
     /// <summary>
-    /// A limit that is checked at a rate counts one step for each pass of such a loop, and one for each statement of any
-    /// other.
+    /// A limit that is checked at a rate counts the three statements of each of these bodies, once for the whole pass. On the
+    /// general path the block counts as well, which shows that these loops do not take it.
     /// </summary>
     [TestCase("for (let i = 0; i < n; i++) { if (i < 0) break; s = i; s = i; }")]
     [TestCase("for (let i = 0; i < n; i++) { if (i < 0) continue; s = i; s = i; }")]
@@ -225,17 +225,46 @@ public class LoopBodyTests
     [TestCase("for (const x of list) { s = x; s = x; s = x; }")]
     [TestCase("for (const x of list) { const t = x; if (t < 0) break; s = t; }")]
     [TestCase("for (const k in list) { const t = k; if (t === '') break; s = t; }")]
-    public void APassIsOneStep(string loop)
+    public void APassCountsTheStatementsOfItsBody(string loop)
     {
-        const int N = 6_400;
+        // Every 22nd pass takes the 64 steps below zero.
+        CountChecks(loop, 6_400, general: false).Should().BeInRange(6_400 / 22 - 1, 6_400 / 22 + 5);
+        CountChecks(loop, 6_400, general: true).Should().BeGreaterThanOrEqualTo(6_400 * 4 / 64);
+    }
+
+    /// <summary>
+    /// However long the body is, a limit that is checked at a rate waits for fewer than 64 statements and one pass.
+    /// </summary>
+    [TestCase("for (let i = 0; i < n; i++) { BODY }")]
+    [TestCase("for (var i = 0; i < n; i++) { const t = i; if (t < 0) break; BODY }")]
+    [TestCase("let i = 0; while (true) { if (i++ === n) break; BODY }")]
+    [TestCase("let i = 0; do { BODY } while (++i < n);")]
+    [TestCase("for (const x of list) { if (x < 0) return; BODY }")]
+    [TestCase("for (const k in list) { BODY }")]
+    [TestCase("for (let i = 0; i < n; i++) { if (i >= 0) { BODY } }")]
+    public void ALongPassDoesNotPutOffALimit(string loop)
+    {
+        const int Passes = 20;
+        CountChecks(loop.Replace("BODY", string.Concat(Enumerable.Repeat("s++; ", 400))), Passes, general: false).Should().BeGreaterThanOrEqualTo(Passes);
+        CountChecks(loop.Replace("BODY", string.Concat(Enumerable.Repeat("s++; ", 40))), Passes, general: false).Should().BeGreaterThanOrEqualTo(Passes / 2);
+    }
+
+    private static int CountChecks(string loop, int passes, bool general)
+    {
         var rate = new AskedAtARate();
-        var engine = new Engine(options => options.AddConstraint(rate));
-        engine.Execute("var list = Array.from({ length: " + N + " }, (_, i) => i); function run(n) { let s = 0; " + loop + " return s; }");
+        var engine = new Engine(options =>
+        {
+            options.AddConstraint(rate);
+            if (general)
+            {
+                options.AddConstraint(new AskedForEachStatement());
+            }
+        });
+        engine.Execute("var list = Array.from({ length: " + passes + " }, (_, i) => i); function run(n) { let s = 0; " + loop + " return s; }");
 
         var before = rate.Checks;
-        engine.Execute("run(" + N + ");");
-
-        (rate.Checks - before).Should().BeInRange(90, 150);
+        engine.Execute("run(" + passes + ");");
+        return rate.Checks - before;
     }
 
     /// <summary>

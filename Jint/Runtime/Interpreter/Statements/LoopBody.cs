@@ -20,6 +20,9 @@ internal sealed class LoopBody
     private readonly JintStatementList? _list;
     private readonly bool _isBlock;
 
+    // The statements of a pass for the amortized checks. A block in an if makes its own.
+    private readonly int _steps;
+
     // What to put back before each pass, because a name can be read before its declaration has run in that pass.
     private readonly SlotLayout? _resetLayout;
     private readonly int _firstResetSlot;
@@ -29,6 +32,7 @@ internal sealed class LoopBody
         _isBlock = isBlock;
         _single = single;
         _list = list;
+        _steps = Math.Max(1, list?.Count ?? 1);
         Scope = scope;
         _resetLayout = resetLayout;
         _firstResetSlot = firstResetSlot;
@@ -105,7 +109,11 @@ internal sealed class LoopBody
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal JsValue? Run(EvaluationContext context, DeclarativeEnvironment? scope, ref Node? position)
     {
-        context.RunAmortizedConstraintChecks();
+        if (context.RunsAmortizedChecks)
+        {
+            // Asked here as well, so that an engine without such limits does not read the number.
+            context.RunAmortizedConstraintChecks(_steps);
+        }
 
         var single = _single;
         if (single is null)
