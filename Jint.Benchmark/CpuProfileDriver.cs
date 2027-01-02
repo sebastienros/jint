@@ -63,7 +63,11 @@ internal static class CpuProfileDriver
 
         void RunOnce()
         {
-            var engine = new Engine(static options => options.Strict = true);
+            var engine = new Engine(static options =>
+            {
+                options.Strict = true;
+                options.Interop.AllowWrite = true;
+            });
             if (isInterop)
             {
                 engine.SetValue("host", new EngineComparisonInteropBenchmark.InteropHost());

@@ -1,7 +1,10 @@
 # Agent instructions: benchmarks
 
-[`README.md`](README.md) has the comparison with other engines. `Get-Help ./Jint.Benchmark/measure-paired.ps1 -Full` has the procedure
-of a paired measurement and how to read its table.
+[`README.md`](README.md) has the comparison with other engines. A script writes its tables and the page of the site; to refresh them,
+follow [the skill](../.claude/skills/engine-comparison-update/SKILL.md).
+
+`Get-Help ./Jint.Benchmark/measure-paired.ps1 -Full` has the procedure of a paired measurement and
+how to read its table.
 
 ### Measure
 
