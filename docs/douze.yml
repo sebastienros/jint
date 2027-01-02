@@ -34,6 +34,7 @@ steps:
     match: ["upgrade/**/*.md", "guide/**/*.md", "packages/**/*.md", "reference/**/*.md", "architecture/**/*.md", "4.x/**/*.md"]
     with:
       permalink: "{{ url | replace: 'index.html', 'index.html.md' }}"
+      links: "{{ link }}index.html.md"
       content: "# {{ title }}\n\n> {% if url contains '/4.x/' %}Jint 4.x, the stable version.{% else %}Jint 5, a preview. The stable version is 4.x: https://sebastienros.github.io/jint/4.x/index.html.md{% endif %}{% if description %} {{ description }}{% endif %}\n\n{{ content }}"
       data: { markdown: false }
   markdown:        { needs: twins, uses: markdown }
